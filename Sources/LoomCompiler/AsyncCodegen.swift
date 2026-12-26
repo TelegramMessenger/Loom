@@ -234,16 +234,37 @@ extension Codegen {
     }
 
     mutating func compileLoweredLocal(_ name: String, _ mutable: Bool, _ declaredType: LoomType?, _ steps: [StmtAST], _ value: ExprAST, _ scope: Scope, _ tail: ArraySlice<StmtAST>, _ ctx: CPSContext, _ loc: Location) throws -> [ActionOp] {
-        guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
-        let after = Scope(parent: scope)
-        after.bindLocal(name, mutable: mutable, isLet: !mutable)
-        if let declaredType { after.localTypes[name] = declaredType }
+        let after = try awaitLocalScope(name, mutable: mutable, declaredType: declaredType, scope, loc)
         var inner = ctx
         inner.nextAction = try compileTail(tail, after, ctx)
         let working = Scope(parent: scope)
         let destination = nextTemp("result")
         working.bindLocal(destination, mutable: true)
         return try compileCPSRaw((steps + [.assign(destination, value, loc)])[...], working, inner)
+    }
+
+    private mutating func addAwaitOperations(_ name: String, _ args: [ExprAST], _ timeout: ExprAST?, result: Int32, scope: Scope, after: Scope, tail: ArraySlice<StmtAST>, context: CPSContext, loc: Location, to ops: inout [ActionOp]) throws {
+        if isAwaitGroup(name) {
+            let resume = try compileTail(tail, after, context)
+            ops.append(try awaitGroup(name, args: args, timeout: timeout, result: result, resume: resume, scope: scope, context: context, loc: loc))
+        } else if name.contains(".") {
+            let fnIdx = try hostFunction(name, args.count, kind: .async, loc, module: scope.module)
+            let argRefs = try exprRefs(args, scope)
+            let timeoutRef = try exprRef(orNone: timeout, scope)
+            let resumeIdx = try compileTail(tail, after, context)
+            ops.append(.awaitHost(function: fnIdx, args: argRefs, timeout: timeoutRef, resultLocal: result, resume: resumeIdx, catchLocal: context.catchLocal, onError: context.catchAction))
+        } else {
+            if timeout != nil { throw error("timeout: applies to library async functions", loc) }
+            ops += try inlineActionCall(name: name, args: args, resultSlot: result, afterScope: after, tail: tail, callerScope: scope, ctx: context, loc: loc, awaited: true)
+        }
+    }
+
+    private func awaitLocalScope(_ name: String, mutable: Bool, declaredType: LoomType?, _ parent: Scope, _ loc: Location) throws -> Scope {
+        guard parent.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
+        let inner = Scope(parent: parent)
+        inner.bindLocal(name, mutable: mutable, isLet: !mutable)
+        if let declaredType { inner.localTypes[name] = declaredType }
+        return inner
     }
 
     mutating func compileCPSRaw(_ stmts: ArraySlice<StmtAST>, _ scope: Scope, _ ctx: CPSContext) throws -> [ActionOp] {
@@ -263,26 +284,8 @@ extension Codegen {
                     ops += try compileLoweredLocal(name, mutable, declaredType, pre, call, scope, tail, ctx, loc)
                     return ops
                 }
-                guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
-                let inner = Scope(parent: scope)
-                let resSlot = inner.localCount
-                inner.bindLocal(name, mutable: mutable, isLet: !mutable)
-                if let declaredType { inner.localTypes[name] = declaredType }
-                if isAwaitGroup(fnName) {
-                    let resume = try compileTail(tail, inner, ctx)
-                    ops.append(try awaitGroup(fnName, args: args, timeout: timeout, result: resSlot, resume: resume, scope: scope, context: ctx, loc: callLoc))
-                    return ops
-                }
-                if fnName.contains(".") {
-                    let fnIdx = try hostFunction(fnName, args.count, kind: .async, callLoc, module: scope.module)
-                    let argRefs = try exprRefs(args, scope)
-                    let timeoutRef = try exprRef(orNone: timeout, scope)
-                    let resumeIdx = try compileTail(tail, inner, ctx)
-                    ops.append(.awaitHost(function: fnIdx, args: argRefs, timeout: timeoutRef, resultLocal: resSlot, resume: resumeIdx, catchLocal: ctx.catchLocal, onError: ctx.catchAction))
-                    return ops
-                }
-                if timeout != nil { throw error("timeout: applies to library async functions", callLoc) }
-                ops += try inlineActionCall(name: fnName, args: args, resultSlot: resSlot, afterScope: inner, tail: tail, callerScope: scope, ctx: ctx, loc: callLoc, awaited: true)
+                let inner = try awaitLocalScope(name, mutable: mutable, declaredType: declaredType, scope, loc)
+                try addAwaitOperations(fnName, args, timeout, result: scope.localCount, scope: scope, after: inner, tail: tail, context: ctx, loc: callLoc, to: &ops)
                 return ops
 
             case let .awaitStmt(fnName, args, timeout, loc):
@@ -293,21 +296,7 @@ extension Codegen {
                     ops += try compileLowered(pre + [call], scope, tail, ctx)
                     return ops
                 }
-                if isAwaitGroup(fnName) {
-                    let resume = try compileTail(tail, scope, ctx)
-                    ops.append(try awaitGroup(fnName, args: args, timeout: timeout, result: -1, resume: resume, scope: scope, context: ctx, loc: loc))
-                    return ops
-                }
-                if fnName.contains(".") {
-                    let fnIdx = try hostFunction(fnName, args.count, kind: .async, loc, module: scope.module)
-                    let argRefs = try exprRefs(args, scope)
-                    let timeoutRef = try exprRef(orNone: timeout, scope)
-                    let resumeIdx = try compileTail(tail, scope, ctx)
-                    ops.append(.awaitHost(function: fnIdx, args: argRefs, timeout: timeoutRef, resultLocal: -1, resume: resumeIdx, catchLocal: ctx.catchLocal, onError: ctx.catchAction))
-                    return ops
-                }
-                if timeout != nil { throw error("timeout: applies to library async functions", loc) }
-                ops += try inlineActionCall(name: fnName, args: args, resultSlot: -1, afterScope: scope, tail: tail, callerScope: scope, ctx: ctx, loc: loc, awaited: true)
+                try addAwaitOperations(fnName, args, timeout, result: -1, scope: scope, after: scope, tail: tail, context: ctx, loc: loc, to: &ops)
                 return ops
 
             case let .callAction(fnName, args, loc):
@@ -337,32 +326,12 @@ extension Codegen {
                 return ops
 
             case let .local(name, e, mutable, loc, declaredType):
-                let declaredType = linkedType(declaredType, scope)
-                if let declaredType {
-                    try validateType(declaredType, loc)
-                    if !containsAwait(e) { try requireType(e, declaredType, scope: scope, loc: loc) }
-                }
-                if let target = Self.closure(e, in: scope) {
-                    guard !mutable else { throw error("a closure needs an immutable let binding", loc) }
-                    let inner = Scope(parent: scope)
-                    inner.params[name] = (target.expression, target.scope)
-                    inner.lets.insert(name)
-                    scope = inner
-                    continue
-                }
-                if containsAwait(e) {
+                let local = try addActionLocal(name, e, mutable: mutable, declaredType: declaredType, continuation: true, to: &ops, &scope, loc)
+                if local.awaits {
                     let (pre, pe) = try lowerExpr(e)
-                    ops += try compileLoweredLocal(name, mutable, declaredType, pre, pe, scope, tail, ctx, loc)
+                    ops += try compileLoweredLocal(name, mutable, local.type, pre, pe, scope, tail, ctx, loc)
                     return ops
                 }
-                guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
-                let slotIdx = scope.localCount
-                ops.append(.setLocal(index: slotIdx, expr: try exprRef(e, scope)))
-                let inner = Scope(parent: scope)
-                inner.bindLocal(name, mutable: mutable, isLet: !mutable && loc.line > 0)
-                if let declaredType { inner.localTypes[name] = declaredType }
-                else if checksTypes { inner.localTypes[name] = inferredLocalType(loweredExpressions[name] ?? e, mutable: mutable, scope) }
-                scope = inner
 
             case let .timer(kind, key, delay, binding, body, loc):
                 guard !containsAwait(delay), key.map(\.containsAwait) != true else { throw error("await is not allowed in a timer", loc) }
