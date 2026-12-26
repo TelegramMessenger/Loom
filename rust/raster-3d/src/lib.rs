@@ -396,6 +396,7 @@ impl Renderer {
                 self.lanes[0].draw(frame, 0, pixels, depth, info);
             } else {
                 thread::scope(|scope| -> Result<(), Error> {
+                    let last = (0..frame.bands.len()).rfind(|&band| frame.active(band));
                     let mut top = 0;
                     for (i, lane) in self.lanes.iter_mut().enumerate() {
                         let bottom = ((i + 1) * frame.bands.len() / count * BAND).min(height);
@@ -407,10 +408,13 @@ impl Renderer {
                         depth = rest;
                         let (meta, rest) = info.split_at_mut(n);
                         info = rest;
-                        let mut draw = move || lane.draw(frame, top, rgba, z, meta);
-                        if i + 1 == count {
-                            draw()
+                        let end = bottom.div_ceil(BAND);
+                        if !(top / BAND..end).any(|band| frame.active(band)) {
+                            rgba.as_chunks_mut::<4>().0.fill(frame.clear.to_le_bytes());
+                        } else if last.is_some_and(|band| band < end) {
+                            lane.draw(frame, top, rgba, z, meta);
                         } else {
+                            let draw = move || lane.draw(frame, top, rgba, z, meta);
                             thread::Builder::new().spawn_scoped(scope, draw).map_err(|_| Error::Worker)?;
                         }
                         top = bottom;

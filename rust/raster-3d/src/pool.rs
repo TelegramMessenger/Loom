@@ -21,7 +21,7 @@ struct Output {
 }
 
 impl Frame {
-    fn active(&self, band: usize) -> bool {
+    pub(crate) fn active(&self, band: usize) -> bool {
         self.ascii || !self.bands[band].is_empty() || self.cards.draws(band)
     }
 }
