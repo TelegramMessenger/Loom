@@ -24,8 +24,8 @@ impl SwipeSpring {
     }
 
     pub fn snap(&mut self, value: f64) {
-        self.value = value;
-        self.target = value;
+        self.value = if value.is_finite() { value } else { 0.0 };
+        self.target = self.value;
         self.velocity = 0.0;
     }
 
@@ -41,7 +41,7 @@ impl SwipeSpring {
         if !(steps.seconds > 0.0 && steps.seconds.is_finite()) {
             return;
         }
-        if self.is_at_rest() {
+        if self.is_at_rest() || !((self.value - self.target).abs() + self.velocity.abs()).is_finite() {
             self.settle();
             return;
         }

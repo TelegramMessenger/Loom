@@ -223,7 +223,7 @@ impl KeyframeClock {
 
     pub fn progress(&self, now: f64) -> Option<f64> {
         let elapsed = self.elapsed(now);
-        if elapsed >= self.total {
+        if elapsed.is_nan() || self.total.is_nan() || elapsed >= self.total {
             return None;
         }
         if elapsed <= 0.0 {

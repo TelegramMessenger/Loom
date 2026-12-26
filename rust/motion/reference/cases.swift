@@ -436,6 +436,11 @@ private func add(_ parts: LoomLinearParts, _ record: inout Record) {
     record.add(parts.container); record.add(parts.fetching); record.add(parts.preview); record.add(parts.progress); record.add(parts.scrubber)
 }
 
+private func places(_ parts: LoomLinearParts) -> [Double] {
+    let scrubber = parts.scrubber?.origin ?? .zero
+    return [parts.progress.size.width, scrubber.x, scrubber.y]
+}
+
 private func linearGeometry(_ random: inout Random) -> LoomLinearGeometry {
     var g = LoomLinearGeometry()
     g.options.align = [.bottom, .center, .top][random.below(3)]
@@ -487,14 +492,14 @@ func linear(_ random: inout Random, _ record: inout Record) {
             record.add(moving.isOver(at: clock.now))
             if moving.isOver(at: clock.now) {
                 let last = moving.place(end, at: clock.now + 1), later = moving.place(end, at: clock.now + 1e6)
-                record.rest(last == later && moving.isOver(at: clock.now + 1) && moving.isOver(at: clock.now + 1e6))
+                record.rest(same(places(last), places(later)) && moving.isOver(at: clock.now + 1) && moving.isOver(at: clock.now + 1e6))
                 glide = nil
             }
             _ = clock.tick(&random)
         }
         if let moving = glide {
             let late = clock.now + 1e5, later = clock.now + 1e6
-            record.rest(moving.place(end, at: late) == moving.place(end, at: later) && moving.isOver(at: late) && moving.isOver(at: later))
+            record.rest(same(places(moving.place(end, at: late)), places(moving.place(end, at: later))) && moving.isOver(at: late) && moving.isOver(at: later))
         }
     }
     var run = LoomLinearPlayback()

@@ -176,7 +176,8 @@ impl LinearGlide {
     pub fn new(from: Option<&LinearParts>, to: &LinearParts, curve: Option<Curve>, time: f64) -> Option<Self> {
         let (from, curve) = (from?, curve?);
         let is_same = from.container == to.container && from.progress == to.progress && from.scrubber == to.scrubber;
-        (!is_same).then_some(Self { from: *from, to: *to, curve, start: time })
+        let has_end = (curve.delay + curve.duration).is_finite();
+        (has_end && !is_same).then_some(Self { from: *from, to: *to, curve, start: time })
     }
 
     pub fn from(&self) -> &LinearParts {

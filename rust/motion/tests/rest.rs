@@ -81,3 +81,43 @@ fn a_bar_a_press_and_a_timer_that_ended_ask_for_nothing() {
         assert!(timer.due(time, true).is_none() && timer.events(time, true) == FireTimerEvents::default());
     }
 }
+
+#[test]
+fn movements_with_broken_numbers_end() {
+    for broken in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for (start, speed, width) in [(0.0, 0.0, 400.0), (300.0, broken, 400.0), (300.0, 0.0, broken)] {
+            let mut motion = SwipeMotion::default();
+            motion.configure(SwipeParameters { width: 400.0, count: 2, ..SwipeParameters::default() });
+            motion.begin(0.0);
+            motion.change(start, 0.0, f64::MAX, false);
+            motion.change(broken, speed, f64::MAX, false);
+            motion.configure(SwipeParameters { width, ..*motion.parameters() });
+            motion.end(broken, speed, false, true);
+            (0..1200).for_each(|_| motion.advance(1.0 / 120.0));
+            assert!(motion.is_at_rest() && motion.body().value.is_finite(), "{broken} {start} {width}");
+        }
+        let edges = Edges { furthest: 9000.0, length: 600.0, bounces_at_start: true, bounces_at_end: true };
+        let still = GlidePlan::new(10.0, 500.0, broken, edges, 2.0, None);
+        assert_eq!([still.finish(), still.offset(10.0), still.offset(20.0)], [10.0, 500.0, 500.0]);
+        assert!(
+            GlidePlan::new(10.0, 500.0, 3000.0, Edges { furthest: broken, ..edges }, 2.0, None).finish().is_finite()
+        );
+        let geometry = LinearGeometry::default();
+        let bounds = Rect::new(0.0, 0.0, 200.0, 20.0);
+        let (from, to) = (geometry.parts(0.2, &bounds, 2.0, None), geometry.parts(0.8, &bounds, 2.0, None));
+        for (duration, delay) in [(broken, 0.0), (1.0, broken)] {
+            assert!(LinearGlide::new(Some(&from), &to, Some(Curve::named("linear", duration, delay)), 0.0).is_none());
+        }
+    }
+    assert_eq!(KeyframeClock::starting(&KeyframeOptions::default(), f64::NAN).progress(5.0), None);
+}
+
+#[test]
+fn a_glide_without_an_end_gives_no_endless_list_of_keys() {
+    let edges = Edges { furthest: 9000.0, length: 600.0, bounces_at_start: false, bounces_at_end: false };
+    let frames = GlideFrames::new(10.0, 1.0 / 120.0);
+    let plan = GlidePlan::new(f64::INFINITY, 500.0, 3000.0, edges, 2.0, Some(frames));
+    let mut samples = GlideSamples::default();
+    plan.samples(10.0, None, &mut samples);
+    assert_eq!(samples.times, [10.0, f64::INFINITY]);
+}

@@ -678,6 +678,11 @@ fn show_parts(parts: &LinearParts, record: &mut Record) {
     record.maybe_rect(parts.scrubber.as_ref());
 }
 
+fn places(parts: &LinearParts) -> [f64; 3] {
+    let scrubber = parts.scrubber.unwrap_or(Rect::ZERO).origin;
+    [parts.progress.size.width, scrubber.x, scrubber.y]
+}
+
 fn linear_geometry(random: &mut Random) -> LinearGeometry {
     let options = LinearOptions {
         align: [Align::Bottom, Align::Center, Align::Top][random.below(3)],
@@ -745,7 +750,7 @@ fn linear(random: &mut Random, record: &mut Record) {
             record.flag(moving.is_over(clock.now));
             if moving.is_over(clock.now) {
                 let (next, late) = (clock.now + 1.0, clock.now + 1e6);
-                let is_still = moving.place(end, next) == moving.place(end, late);
+                let is_still = same(&places(&moving.place(end, next)), &places(&moving.place(end, late)));
                 record.rest(is_still && moving.is_over(next) && moving.is_over(late));
                 glide = None;
             }
@@ -753,7 +758,7 @@ fn linear(random: &mut Random, record: &mut Record) {
         }
         if let Some(moving) = glide {
             let (late, later) = (clock.now + 1e5, clock.now + 1e6);
-            let is_still = moving.place(end, late) == moving.place(end, later);
+            let is_still = same(&places(&moving.place(end, late)), &places(&moving.place(end, later)));
             record.rest(is_still && moving.is_over(late) && moving.is_over(later));
         }
     }

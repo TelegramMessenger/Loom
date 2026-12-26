@@ -74,6 +74,7 @@ impl GlidePlan {
 
     pub fn new(time: f64, anchor: f64, velocity: f64, edges: Edges, scale: f64, frames: Option<GlideFrames>) -> Self {
         let scale = max(1.0, scale);
+        let velocity = if velocity.is_finite() { velocity } else { 0.0 };
         let input = MomentumInput { origin: anchor, velocity, tolerance: 1.0 / scale, ..MomentumInput::default() };
         let frames = frames.unwrap_or_else(|| GlideFrames::new(time, Self::REPLAY_PERIOD));
         Self::along(time, input, edges, scale, frames)
@@ -102,7 +103,7 @@ impl GlidePlan {
             scale,
             frames,
             momentum,
-            finish: time + duration,
+            finish: time + if duration.is_finite() { duration } else { 0.0 },
             rest: min(max(edge, 0.0), high),
             bounce_time: momentum.duration_until_rubber_band().map(|start| time + start),
             lower,
@@ -196,6 +197,7 @@ impl GlidePlan {
         times.clear();
         offsets.clear();
         let done = max(min(self.finish, limit.unwrap_or(self.finish)), start);
+        let last = if done == f64::INFINITY { start } else { done };
         let half = self.frames.period / 2.0;
         let mut index = self.frames.nearest_index(start);
         let mut value = self.offset(self.frames.frame(index));
@@ -205,7 +207,7 @@ impl GlidePlan {
             index += 1.0;
             let frame = self.frames.frame(index);
             let key = frame - half;
-            if key.is_nan() || done.is_nan() || key >= done {
+            if key.is_nan() || last.is_nan() || key >= last {
                 break;
             }
             let next = self.offset(frame);
