@@ -23,6 +23,10 @@ public struct LoomScrollStretch {
 
         public func reaches(_ offset: CGFloat) -> Bool { stretches(offset) && held(offset) == offset }
 
+        public func stretches(_ element: Element, by delta: CGFloat) -> Bool {
+            element.kind.isScroll && (delta > 0 ? element.scrollPosition <= 0 : element.scrollPosition >= element.furthestScrollOffset) && reaches(element.scrollPosition - delta)
+        }
+
         public func held(_ offset: CGFloat) -> CGFloat {
             min(max(offset, start ? -.infinity : 0), end ? .infinity : furthest)
         }
@@ -41,6 +45,7 @@ public struct LoomScrollStretch {
     private var band: ScrollRubberBandModel?
     private var time: Double?
     private(set) var settling: LoomGlidePlan?
+    private var placed = (offset: CGFloat(0), over: CGFloat(0))
 
     public init() {}
 
@@ -94,6 +99,19 @@ public struct LoomScrollStretch {
         guard let plan = settling else { return nil }
         if now >= plan.finish { settling = nil }
         return plan.offset(at: now)
+    }
+
+    public func isPlaced(in element: Element) -> Bool {
+        abs(element.overscroll - placed.over) < 0.5 && (element.overscroll != 0 || element.scrollPosition == placed.offset)
+    }
+    public mutating func place(in element: Element) { placed = (element.scrollPosition, element.overscroll) }
+    public mutating func bounce(_ element: Element, by delta: CGFloat, since last: Double?, at now: Double, along track: Track, scale: CGFloat) {
+        settle(from: element.scrollPosition, velocity: -delta / CGFloat(last.map { min(0.1, max(1.0 / 240, now - $0)) } ?? 1.0 / 60), along: track, scale: scale, at: now)
+        place(in: element)
+    }
+    public mutating func settledOffset(of element: Element, at now: Double) -> CGFloat? {
+        follow(.init(element), stretched: element.overscroll)
+        return settledOffset(at: now)
     }
 }
 

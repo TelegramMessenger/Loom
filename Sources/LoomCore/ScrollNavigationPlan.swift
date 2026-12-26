@@ -15,7 +15,7 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
     public let trailUntil: Double
     public let isBottomTarget: Bool
 
-    public static func spring(duration: Double) -> LoomCurve {
+    public static func spring(duration: Double, settle: Double = LoomScrollNavigationPlan.settle) -> LoomCurve {
         let w = settle / max(0.05, duration)
         return LoomCurve(kind: .spring(mass: 1, stiffness: w * w, damping: 2 * w), duration: duration, delay: 0)
     }
@@ -36,6 +36,16 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
         maxOffset: CGFloat
     ) -> Bool {
         !animated && overscrollY != 0 && abs(target - min(max(0, currentOffset), maxOffset)) <= settleTolerance
+    }
+
+    public static func shouldIgnoreUnanimatedOverscroll(for scroll: Element, animated: Bool, target: CGFloat) -> Bool {
+        shouldIgnoreUnanimatedOverscroll(animated: animated, overscrollY: scroll.overscrollY, currentOffset: scroll.scrollOffset.y, target: target, maxOffset: scroll.maxScrollOffset)
+    }
+
+    public static func plan(for scroll: Element, from oldOffset: CGFloat, presented: CGFloat, to target: CGFloat,
+                            replacing: Bool = false, contentPositionY: CGFloat? = nil, duration: Double = LoomRevealMotion.duration, now: Double) -> LoomScrollNavigationPlan {
+        plan(oldOffset: oldOffset, presentedOffset: presented, target: target, viewportHeight: scroll.frame.height, maxOffset: scroll.maxScrollOffset,
+             replacing: replacing, contentPositionY: contentPositionY ?? -presented, duration: duration, now: now)
     }
 
     public static func isSettled(_ currentOffset: CGFloat, target: CGFloat) -> Bool {

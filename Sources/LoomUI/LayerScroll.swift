@@ -223,8 +223,8 @@ final class LoomLayerScrollMotion {
 
     private func scrollByWheel(_ dy: CGFloat, on e: Element) {
         guard let view else { return }
-        if e.overscrollY != 0 { place(e, min(max(0, e.scrollOffset.y), e.maxScrollOffset), force: true) }
-        if min(max(0, e.scrollOffset.y + dy), e.maxScrollOffset) != e.scrollOffset.y { reportWheel(e) }
+        if e.overscrollY != 0 { place(e, e.clampedScrollOffset(e.scrollOffset.y), force: true) }
+        if e.clampedScrollOffset(e.scrollOffset.y + dy) != e.scrollOffset.y { reportWheel(e) }
         view.scrollMotionStep = true
         view.scrollByUser(e, by: dy)
         view.scrollMotionStep = false
@@ -258,8 +258,7 @@ final class LoomLayerScrollMotion {
         if (y < 0 || y > maxY), !e.elasticOffsets { e.elasticOffsets = true }
         guard y != e.scrollOffset.y || force else { return }
         view.releaseHeldPositionForNavigation(e)
-        e.scrollOffset.y = y
-        e.sticksToBottom = y >= maxY - 0.5
+        e.settleScroll(at: y)
         view.scrollMotionStep = true
         view.applyScroll(e)
         view.scrollMotionStep = false
@@ -375,11 +374,12 @@ final class LoomLayerScrollMotion {
         }
     }
 
-    private func scrollerTarget(at p: CGPoint) -> (Element, ScrollLayer, CGRect)? {
-        guard let view, let e = view.layerScrollTarget(at: p), let l = e.renderObject as? ScrollLayer, l.indicatorScrollable else { return nil }
+    private func scrollerTarget(at p: CGPoint) -> (Element, ScrollLayer, LoomScrollTrack, CGRect)? {
+        guard let view, let e = view.layerScrollTarget(at: p), let l = e.renderObject as? ScrollLayer,
+              !l.horizontal, l.showsIndicator, let track = l.scrollTrack(contentSize: e.contentSize) else { return nil }
         let r = view.rect(of: e)
-        guard p.x >= r.maxX - ScrollLayer.scrollerHitWidth, r.contains(p) else { return nil }
-        return (e, l, r)
+        guard track.contains(CGPoint(x: p.x - r.minX, y: p.y - r.minY), at: e.scrollOffset.y) else { return nil }
+        return (e, l, track, r)
     }
 
     func hover(at p: CGPoint?) {
@@ -392,13 +392,13 @@ final class LoomLayerScrollMotion {
     }
 
     func scrollerMouseDown(at p: CGPoint) -> Bool {
-        guard let view, let (e, l, r) = scrollerTarget(at: p) else { return false }
+        guard let view, let (e, l, track, r) = scrollerTarget(at: p) else { return false }
         if hovered !== l {
             hovered?.setIndicatorExpanded(false)
             hovered = l
         }
         l.setIndicatorExpanded(true)
-        let knob = l.knobRect(offset: e.scrollOffset.y, contentSize: e.contentSize).offsetBy(dx: r.minX, dy: r.minY)
+        let knob = track.rect(at: e.scrollOffset.y, expanded: l.indicatorExpanded, scale: max(1, l.contentsScale)).offsetBy(dx: r.minX, dy: r.minY)
         switch LoomScrollerPress(at: p.y, knob: knob.minY, length: knob.height, jumps: LoomView.input.modifiers.contains(.option), page: e.pageDistance) {
         case let .holds(grab, moves):
             knobDrag = (e, grab)
@@ -412,9 +412,8 @@ final class LoomLayerScrollMotion {
     func scrollerMouseDragged(at p: CGPoint) -> Bool {
         guard let view, let drag = knobDrag else { return false }
         let e = drag.element
-        guard let l = e.renderObject as? ScrollLayer else { knobDrag = nil; return false }
-        let knob = l.knobRect(offset: e.scrollOffset.y, contentSize: e.contentSize)
-        let offset = l.scroller(contentSize: e.contentSize).offset(dragging: p.y - view.rect(of: e).minY, grab: drag.grabFraction, length: knob.height)
+        guard let l = e.renderObject as? ScrollLayer, let track = l.scrollTrack(contentSize: e.contentSize) else { knobDrag = nil; return false }
+        let offset = track.offset(at: p.y - view.rect(of: e).minY, grab: drag.grabFraction, from: e.scrollOffset.y, scale: max(1, l.contentsScale))
         view.scroll(e, toOffset: offset, animated: false)
         l.showIndicator()
         return true

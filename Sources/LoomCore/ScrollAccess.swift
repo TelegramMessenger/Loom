@@ -43,4 +43,18 @@ extension Element {
     }
 
     public func clampedScrollOffset(_ offset: CGFloat) -> CGFloat { min(furthestScrollOffset, max(0, offset)) }
+
+    public var isAtBottom: Bool { scrollOffset.y >= maxScrollOffset - LoomScrollNavigationPlan.settleTolerance }
+
+    public func settleScroll(at offset: CGFloat) {
+        scrollPosition = offset
+        if kind != .hscroll { sticksToBottom = isAtBottom }
+    }
+
+    public func moveScroll(by distance: CGFloat) -> Bool {
+        let offset = clampedScrollOffset(scrollPosition + distance)
+        guard offset != scrollPosition else { return false }
+        settleScroll(at: offset)
+        return true
+    }
 }

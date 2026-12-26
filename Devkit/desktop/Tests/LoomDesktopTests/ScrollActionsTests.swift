@@ -573,4 +573,17 @@ final class ScrollActionsTests: ScreenTestCase {
         let row = try XCTUnwrap(find(screen, "row-1"))
         XCTAssertEqual(screen.window(row).bounds(CGRect(origin: .zero, size: row.frame.size)).minY, 0)
     }
+
+    func testUnanimatedScrollActionDoesNotEndOverscroll() throws {
+        let screen = try open("ScrollView { VStack { Rect().frame(height: 1000) } }.anchor(.bottom).id(\"list\")\non top() { scroll.to(\"list\", \"top\", false) }\non bottom() { scroll.to(\"list\", \"bottom\", false) }")
+        let list = try XCTUnwrap(find(screen, "list"))
+        (list.elasticOffsets, list.scrollOffset.y) = (true, -12)
+        XCTAssertTrue(screen.runtime.handle("top", []))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertEqual(list.scrollOffset.y, -12)
+        (list.scrollOffset.y, list.sticksToBottom) = (list.maxScrollOffset + 12, false)
+        XCTAssertTrue(screen.runtime.handle("bottom", []))
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertTrue(list.scrollOffset.y == list.maxScrollOffset + 12 && list.sticksToBottom)
+    }
 }

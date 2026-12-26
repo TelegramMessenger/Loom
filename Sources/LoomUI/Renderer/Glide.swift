@@ -73,15 +73,9 @@ struct WheelPath {
 struct PageSwipe {
     private(set) weak var pager: Element?
     let width: CGFloat
-    let selectedAtStart: Int
-    var samples: [LoomPagingState.Sample] = []
+    var state = LoomPagingState()
     var cancel: () -> Void = {}
-
-    init(_ pager: Element, width: CGFloat) {
-        self.pager = pager
-        self.width = width
-        selectedAtStart = pager.selectedPage
-    }
+    init(_ pager: Element, width: CGFloat) { (self.pager, self.width, state.selectedAtStart) = (pager, width, pager.selectedPage) }
 }
 
 extension Screen {
@@ -280,32 +274,24 @@ extension Screen {
     func swipe(_ pager: Element, to x: CGFloat) {
         let width = pager.pageWidth
         guard width > 0 else { return }
-        let selected = pager.selectedPage, id = ObjectIdentifier(pager)
-        let offset = max(-width, min(width, pager.pagerOffset(showing: x)))
+        let id = ObjectIdentifier(pager), offset = max(-width, min(width, pager.pagerOffset(showing: x)))
         var swipe = pageSwipes[id] ?? PageSwipe(pager, width: width)
         swipe.cancel()
-        swipe.samples.append(LoomPagingState.Sample(timestamp: clock.now, delta: Double(offset - pager.pagerOffset)))
-        swipe.samples.removeAll { clock.now - $0.timestamp > LoomPagingState.velocityWindow }
+        swipe.state.record(delta: Double(offset - pager.pagerOffset), at: clock.now)
         swipe.cancel = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.settlePage(id) }
         pageSwipes[id] = swipe
-        pager.pagerOffset = offset
-        pager.pagerKeep = LoomPagingState.neighbor(of: selected, offset: Double(offset)) ?? -1
-        pager.scrollOffset.x = LayoutEngine.pagerScroll(pager, page: selected, offset: offset, width: width)
-        runtime.reportPage(of: pager, position: CGFloat(selected) - offset / width, animated: false)
+        pager.pagerKeep = LoomPagingState.neighbor(of: pager.selectedPage, offset: Double(offset)) ?? -1
+        pager.placePager(offset: offset, width: width)
+        runtime.reportPage(of: pager, position: pager.pagerPosition(width: width), animated: false)
     }
 
     private func settlePage(_ id: ObjectIdentifier, cancelled: Bool = false) {
-        guard let swipe = pageSwipes.removeValue(forKey: id) else { return }
+        guard var swipe = pageSwipes.removeValue(forKey: id) else { return }
         swipe.cancel()
         guard let pager = swipe.pager, pager.parent != nil || pager === runtime.root else { return }
-        let selected = pager.selectedPage, velocity = LoomPagingState.velocity(at: clock.now, samples: swipe.samples)
-        let target = LoomPagingState.releaseTarget(
-            startedAt: swipe.selectedAtStart, selected: selected, count: pager.pageCount, disabled: pager.style.disabled,
-            offset: Double(pager.pagerOffset), width: Double(swipe.width), velocity: velocity
-        )
-        pager.revealAnimationFrom = pager.scrollOffset.x
-        pager.pagerOffset = 0
-        pager.scrollOffset.x = LayoutEngine.pagerRest(pager, page: selected, width: swipe.width)
+        let selected = pager.selectedPage
+        let target = swipe.state.finish(selected: selected, count: pager.pageCount, disabled: pager.style.disabled, offset: pager.pagerOffset, width: swipe.width, at: clock.now)
+        (pager.revealAnimationFrom, pager.pagerOffset, pager.scrollOffset.x) = (pager.scrollOffset.x, 0, LayoutEngine.pagerRest(pager, page: selected, width: swipe.width))
         if cancelled {
             pager.pagerKeep = -1
             loom_host_redraw()

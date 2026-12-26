@@ -20,7 +20,7 @@ extension Screen: DocumentEventHost {
             liveScrollIsGesture = precise
             reportLiveScroll(e, started: true)
             let offset = step.newOffset + Double(e.scrollOffset.y - start)
-            step = ScrollStep(targetID: step.targetID, axis: step.axis, newOffset: min(max(0, offset), Double(max(0, e.maxScrollOffset))), consumed: step.consumed)
+            step = ScrollStep(targetID: step.targetID, axis: step.axis, newOffset: Double(e.clampedScrollOffset(CGFloat(offset))), consumed: step.consumed)
         }
         apply(step, to: e)
         reportLiveScrollStep(e)

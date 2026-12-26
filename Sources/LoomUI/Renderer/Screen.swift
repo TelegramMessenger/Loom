@@ -1369,10 +1369,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func autoscroll(_ reorder: Reorder, _ p: CGPoint) {
         guard let e = reorder.scroll else { return }
-        let horizontal = reorder.drag.horizontal, past = Double(reorder.drag.autoscroll(at: p, in: window(e).bounds(CGRect(origin: .zero, size: e.frame.size))))
-        let target = ScrollTarget(id: "reorder", axis: horizontal ? .horizontal : .vertical, offset: Double(e.scrollPosition), maxOffset: Double(e.furthestScrollOffset))
-        var router = ScrollRouter()
-        for step in router.route(chain: [target], dx: horizontal ? -past : 0, dy: horizontal ? 0 : -past, precise: false, time: clock.now).steps { apply(step, to: e) }
+        let past = reorder.drag.autoscroll(at: p, in: window(e).bounds(CGRect(origin: .zero, size: e.frame.size)))
+        let next = e.clampedScrollOffset(e.scrollPosition + past)
+        if abs(next - e.scrollPosition) > 1e-6 { apply(ScrollStep(to: next, of: e), to: e) }
     }
 
     private func dropRow() -> Bool {
@@ -2492,7 +2491,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if e.isPager, blocksPaging, !owned { continue }
             var target = ScrollTarget(id: id, axis: ScrollAxis(e), offset: Double(e.scrollPosition), maxOffset: Double(e.furthestScrollOffset))
             if e.kind == .hscroll, !e.isPager {
-                target.mapsVerticalWheel = e.mapsVerticalWheelToStrip || !precise && e.passingWheelDistance(CGFloat(dy)) != nil
+                target.mapsVerticalWheel = e.mapsVerticalWheel(dy: CGFloat(dy), precise: precise)
                 target.mirrorsVerticalWheel = !precise && e.mirrorsPlainWheel
                 if target.maxOffset > 0 { blocksPaging = true }
             }
@@ -2561,8 +2560,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         slides[ObjectIdentifier(e)] = nil
         _ = e.takeRevealAnimation()
         if step.axis == .vertical {
-            e.scrollOffset.y = CGFloat(step.newOffset)
-            e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
+            e.settleScroll(at: CGFloat(step.newOffset))
             if !fromAction { painter.scrolled = (e, clock.now) }
         } else if e.isPager {
             swipe(e, to: CGFloat(step.newOffset))
@@ -2577,7 +2575,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func showBar(_ hits: ScrollBar.Hits) -> Bool {
         if painter.bar.isPressed { return true }
-        let found = painter.bar.target(hits, in: self)?.track.element
+        let found = painter.bar.target(hits, in: self)?.element
         if let old = painter.bar.show(found) { painter.scrolled = (old, clock.now) }
         return found != nil
     }
@@ -3997,8 +3995,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if scroll.kind == .hscroll {
                 scroll.scrollOffset.x = max(0, min(scroll.contentSize.width - size.width, scroll.scrollOffset.x + step(frame.minX, frame.maxX, 0, size.width)))
             } else {
-                scroll.scrollOffset.y = max(0, min(scroll.maxScrollOffset, scroll.scrollOffset.y + step(frame.minY, frame.maxY, room.top, room.bottom)))
-                scroll.sticksToBottom = scroll.scrollOffset.y >= scroll.maxScrollOffset - 0.5
+                scroll.settleScroll(at: max(0, min(scroll.maxScrollOffset, scroll.scrollOffset.y + step(frame.minY, frame.maxY, room.top, room.bottom))))
             }
         }
     }
