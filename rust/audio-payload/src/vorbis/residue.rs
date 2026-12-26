@@ -8,8 +8,16 @@ pub(super) struct Residue {
     classes: usize,
     chooser: usize,
     choices: usize,
+    class_words: Vec<u8>,
     table: Vec<[Option<usize>; 8]>,
     passes: usize,
+}
+#[derive(Default)]
+pub(super) struct Scratch {
+    joined: Vec<f32>,
+    active: Vec<usize>,
+    kinds: Vec<u8>,
+    entries: Vec<usize>,
 }
 impl Residue {
     pub fn new(b: &mut Bits<'_>, books: &[Book]) -> Result<Self, Error> {
@@ -55,7 +63,22 @@ impl Residue {
                     .ok_or(Error::BadFormat)?;
             }
         }
+        let mut class_words = Vec::new();
+        if classes > 1 && choices <= 8192 {
+            let count = choices
+                .checked_mul(book.dimensions)
+                .ok_or(Error::BadFormat)?;
+            class_words.resize(count, 0);
+            for (value, word) in class_words.chunks_exact_mut(book.dimensions).enumerate() {
+                let mut digit = value;
+                for place in word.iter_mut().rev() {
+                    *place = (digit % classes) as u8;
+                    digit /= classes;
+                }
+            }
+        }
         Ok(Self {
+            class_words,
             kind,
             start,
             end,
@@ -75,21 +98,39 @@ impl Residue {
         channels: &[usize],
         heard: &[bool],
         count: usize,
+        scratch: &mut Scratch,
     ) {
-        let active: Vec<_> = channels.iter().copied().filter(|&c| heard[c]).collect();
+        let Scratch {
+            joined,
+            active,
+            kinds,
+            entries,
+        } = scratch;
+        active.clear();
+        active.extend(channels.iter().copied().filter(|&c| heard[c]));
         if active.is_empty() {
             return;
         }
         if self.kind == 2 {
-            let mut joined = vec![vec![0.0; count * channels.len()]];
-            self.read(b, books, &mut joined, &[0], count * channels.len());
+            let len = count * channels.len();
+            joined.resize(len, 0.0);
+            joined.fill(0.0);
+            self.read(
+                b,
+                books,
+                std::slice::from_mut(joined),
+                &[0],
+                len,
+                kinds,
+                entries,
+            );
             for (i, &ch) in channels.iter().enumerate() {
                 for j in 0..count {
-                    planes[ch][j] = joined[0][j * channels.len() + i];
+                    planes[ch][j] = joined[j * channels.len() + i];
                 }
             }
         } else {
-            self.read(b, books, planes, &active, count);
+            self.read(b, books, planes, active, count, kinds, entries);
         }
     }
     fn read(
@@ -99,6 +140,8 @@ impl Residue {
         planes: &mut [Vec<f32>],
         channels: &[usize],
         count: usize,
+        kinds: &mut Vec<u8>,
+        entries: &mut Vec<usize>,
     ) -> Option<()> {
         let start = self.start.min(count);
         let parts = (self.end.min(count) - start) / self.size;
@@ -107,20 +150,24 @@ impl Residue {
         }
         let chooser = &books[self.chooser];
         let step = chooser.dimensions;
-        let mut kinds = vec![vec![0; parts]; channels.len()];
+        kinds.resize(parts * channels.len(), 0);
+        kinds.fill(0);
         for pass in 0..self.passes {
             for p in (0..parts).step_by(step) {
                 let end = (p + step).min(parts);
                 if pass == 0 {
-                    for row in &mut kinds {
+                    for row in kinds.chunks_exact_mut(parts) {
                         let mut v = chooser.decode(b)?;
                         if v >= self.choices {
                             return None;
                         }
-                        if self.classes > 1 {
+                        if !self.class_words.is_empty() {
+                            let start = v * step;
+                            row[p..end].copy_from_slice(&self.class_words[start..start + end - p]);
+                        } else if self.classes > 1 {
                             for k in (p..p + step).rev() {
                                 if k < parts {
-                                    row[k] = v % self.classes;
+                                    row[k] = (v % self.classes) as u8;
                                 }
                                 v /= self.classes;
                             }
@@ -128,10 +175,10 @@ impl Residue {
                     }
                 }
                 for k in p..end {
-                    for (row, &ch) in kinds.iter().zip(channels) {
-                        if let Some(j) = self.table[row[k]][pass] {
+                    for (row, &ch) in kinds.chunks_exact(parts).zip(channels) {
+                        if let Some(j) = self.table[row[k] as usize][pass] {
                             let at = start + k * self.size;
-                            self.add(b, &books[j], &mut planes[ch][at..at + self.size])?;
+                            self.add(b, &books[j], &mut planes[ch][at..at + self.size], entries)?;
                         }
                     }
                 }
@@ -139,17 +186,53 @@ impl Residue {
         }
         Some(())
     }
-    fn add(&self, b: &mut Bits<'_>, book: &Book, to: &mut [f32]) -> Option<()> {
+    fn add(
+        &self,
+        b: &mut Bits<'_>,
+        book: &Book,
+        to: &mut [f32],
+        entries: &mut Vec<usize>,
+    ) -> Option<()> {
         let dim = book.dimensions;
         if self.kind == 0 {
             let step = to.len() / dim;
-            let entries: Option<Vec<_>> = (0..step).map(|_| book.place(b)).collect();
-            for (off, entry) in entries?.into_iter().enumerate() {
+            entries.clear();
+            for _ in 0..step {
+                entries.push(book.place(b)?);
+            }
+            for (off, &entry) in entries.iter().enumerate() {
                 for k in 0..dim {
                     to[off + k * step] += book.values[entry * dim + k];
                 }
             }
         } else {
+            fn add_words<const N: usize>(
+                b: &mut Bits<'_>,
+                book: &Book,
+                to: &mut [f32],
+            ) -> Option<()> {
+                let (groups, rest) = to.as_chunks_mut::<N>();
+                let values = book.values.as_chunks::<N>().0;
+                for samples in groups {
+                    let entry = &values[book.place(b)?];
+                    for k in 0..N {
+                        samples[k] += entry[k];
+                    }
+                }
+                if !rest.is_empty() {
+                    let entry = &values[book.place(b)?];
+                    for (sample, v) in rest.iter_mut().zip(entry) {
+                        *sample += v;
+                    }
+                }
+                Some(())
+            }
+            match dim {
+                2 => return add_words::<2>(b, book, to),
+                4 => return add_words::<4>(b, book, to),
+                8 => return add_words::<8>(b, book, to),
+                _ => {}
+            }
             for chunk in to.chunks_mut(dim) {
                 let entry = book.place(b)?;
                 for (s, &v) in chunk.iter_mut().zip(&book.values[entry * dim..]) {

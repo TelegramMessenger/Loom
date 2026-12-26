@@ -884,7 +884,10 @@ impl Codegen<'_> {
             Overlap::Together,
         );
         Ok(vec![
-            ActionOp::SetLocal { index: list_slot, expr: self.expr_ref(items, scope)? },
+            ActionOp::SetLocal {
+                index: list_slot,
+                expr: self.expr_ref(&Ast::Call("$entries".into(), vec![items.clone()], loc), scope)?,
+            },
             ActionOp::SetLocal { index: idx_slot, expr: self.expr_ref(&Ast::Literal(Value::Int(0)), scope)? },
             ActionOp::Jump { action: header },
         ])

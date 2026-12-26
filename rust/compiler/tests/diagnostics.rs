@@ -111,3 +111,28 @@ fn lifted_is_known_only_in_the_rows_of_a_reorderable_loop() {
                     Text(\"\\(lifted + 1)\")\n    }.onMove { }\n}";
     assert!(compiled(shadowed).is_ok());
 }
+
+#[test]
+fn modifier_failures_point_at_the_invalid_argument() {
+    for (modifier, expected) in [
+        ("crossfade(host: true)", "1:21: crossfade takes seconds and hosted:"),
+        ("counter(mode: \"b\")", "1:11: counter() has one behaviour; it takes count:, kerned: and reversed:"),
+        ("glassGroup(4, 5)", "1:11: glassGroup takes one value, spacing:"),
+        ("aboveNatives(bad: true)", "1:24: aboveNatives takes a condition and inScroll:"),
+    ] {
+        let diagnostic = compiled(&format!("Text(\"a\").{modifier}")).err().unwrap();
+        assert_eq!(diagnostic.to_string(), expected);
+    }
+}
+
+#[test]
+fn inline_loops_require_a_bounded_literal() {
+    let message = "inline for repeats a list literal when compiling: write the list in place or pass it through component parameters and record fields, with at most 256 items; use for to repeat a list that is known only at run time";
+    let source = "state rows = []\ninline for row in rows { Text(row) }";
+    assert_eq!(compiled(source).err().unwrap().to_string(), format!("2:1: {message}"));
+    let source = "inline for x in [] { Text(x) }.id(\"x\")";
+    assert_eq!(compiled(source).err().unwrap().to_string(), "1:31: an inline for takes no modifiers");
+    let page = |n| format!("inline for x in [{}] {{ Text(str(x)) }}", vec!["0"; n].join(","));
+    assert!(compiled(&page(256)).is_ok());
+    assert_eq!(compiled(&page(257)).err().unwrap().to_string(), format!("1:1: {message}"));
+}

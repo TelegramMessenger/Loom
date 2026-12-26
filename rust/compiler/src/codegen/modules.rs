@@ -190,7 +190,8 @@ fn remap_view(view: &View, table: &BTreeMap<String, String>) -> View {
             View::Local(name.clone(), e.clone(), *loc, ty.as_ref().map(|t| remap(t, table)))
         }
         View::Conditional(c, then, otherwise) => View::Conditional(c.clone(), all(then), otherwise.as_deref().map(all)),
-        View::ForEach { item, index, items, key, body, modifiers, loc } => View::ForEach {
+        View::ForEach { inline, item, index, items, key, body, modifiers, loc } => View::ForEach {
+            inline: *inline,
             item: item.clone(),
             index: index.clone(),
             items: items.clone(),

@@ -1,4 +1,4 @@
-use std::f64::consts::PI;
+use std::{f64::consts::PI, sync::OnceLock};
 
 #[derive(Clone, Copy, Default)]
 struct Point {
@@ -36,18 +36,21 @@ impl Point {
     }
 }
 
-pub(crate) struct Transform {
+struct Plan {
     twists: Vec<[Point; 4]>,
     roots: Vec<[Point; 4]>,
     order: Vec<usize>,
+}
+
+pub(crate) struct Transform {
+    plan: &'static Plan,
     points: Vec<[Point; 4]>,
 }
 
-impl Transform {
-    pub(crate) fn new(size: usize, divisor: f64) -> Option<Self> {
-        if !(32..=4096).contains(&size) || !size.is_power_of_two() || divisor <= 0.0 {
-            return None;
-        }
+static PLANS: [[OnceLock<Plan>; 8]; 2] = [const { [const { OnceLock::new() }; 8] }; 2];
+
+impl Plan {
+    fn new(size: usize, divisor: f64) -> Self {
         let count = size / 8;
         let scale = 1.0 / divisor.sqrt();
         let twists = (0..count)
@@ -72,14 +75,33 @@ impl Transform {
         let order = (0..count)
             .map(|i| i.reverse_bits() >> (usize::BITS - width))
             .collect();
-        Some(Self {
+        Self {
             twists,
             roots,
             order,
-            points: vec![[Point::default(); 4]; count],
+        }
+    }
+}
+
+impl Transform {
+    pub(crate) fn new(size: usize, divisor: f64) -> Option<Self> {
+        if !(32..=4096).contains(&size) || !size.is_power_of_two() {
+            return None;
+        }
+        let class = if divisor == 1.0 {
+            0
+        } else if divisor == size as f64 * 32768.0 {
+            1
+        } else {
+            return None;
+        };
+        let slot = (size.trailing_zeros() - 5) as usize;
+        let plan = PLANS[class][slot].get_or_init(|| Plan::new(size, divisor));
+        Some(Self {
+            plan,
+            points: vec![[Point::default(); 4]; size / 8],
         })
     }
-
     pub(crate) fn inverse(&mut self, spectrum: &[f32], output: &mut [f32]) -> Option<()> {
         let count = self.points.len();
         let size = count * 8;
@@ -92,7 +114,7 @@ impl Transform {
                         real: spectrum[size - 1 - (index * 4 + lane) * 2],
                         imaginary: spectrum[(index * 4 + lane) * 2],
                     }
-                    .turned(self.twists[index][lane])
+                    .turned(self.plan.twists[index][lane])
                 };
                 let even = point(i);
                 let odd = point(i + count / 2);
@@ -106,46 +128,58 @@ impl Transform {
                     real: -d.imaginary,
                     imaginary: d.real,
                 };
-                self.points[self.order[i * 4 + lane]] =
+                self.points[self.plan.order[i * 4 + lane]] =
                     [a.sum(b), c.sum(d), a.difference(b), c.difference(d)];
             }
         }
         let mut span = 1;
         while span < count {
-            for start in (0..count).step_by(2 * span) {
-                for i in 0..span {
+            let roots = &self.plan.roots[span - 1..2 * span - 1];
+            for block in self.points.chunks_exact_mut(2 * span) {
+                let (left, right) = block.split_at_mut(span);
+                for ((lo, hi), root) in left.iter_mut().zip(right).zip(roots) {
                     for lane in 0..4 {
-                        let low = self.points[start + i][lane];
-                        let high = self.points[start + i + span][lane]
-                            .turned(self.roots[span - 1 + i][lane]);
-                        self.points[start + i][lane] = low.sum(high);
-                        self.points[start + i + span][lane] = low.difference(high);
+                        let low = lo[lane];
+                        let high = hi[lane].turned(root[lane]);
+                        lo[lane] = low.sum(high);
+                        hi[lane] = low.difference(high);
                     }
                 }
             }
             span *= 2;
         }
-        for (point, twist) in self.points.iter_mut().zip(&self.twists) {
+        for (point, twist) in self.points.iter_mut().zip(&self.plan.twists) {
             for lane in 0..4 {
                 point[lane] = point[lane].turned(twist[lane]);
             }
         }
-        for i in 0..count / 2 {
+        let (first, rest) = output.split_at_mut(count * 4);
+        let (second, rest) = rest.split_at_mut(count * 4);
+        let (third, fourth) = rest.split_at_mut(count * 4);
+        for (i, (((first, second), third), fourth)) in first
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(second.as_chunks_mut::<8>().0.iter_mut())
+            .zip(third.as_chunks_mut::<8>().0.iter_mut())
+            .zip(fourth.as_chunks_mut::<8>().0.iter_mut())
+            .enumerate()
+        {
             let inner = self.points[count / 2 + i];
             let mirrored = self.points[count / 2 - 1 - i];
             let outer = self.points[i];
             let last = self.points[count - 1 - i];
             for lane in 0..4 {
-                let k = i * 8 + lane * 2;
+                let k = lane * 2;
                 let m = 3 - lane;
-                output[k] = inner[lane].imaginary;
-                output[k + 1] = -mirrored[m].real;
-                output[count * 4 + k] = outer[lane].real;
-                output[count * 4 + k + 1] = -last[m].imaginary;
-                output[count * 8 + k] = inner[lane].real;
-                output[count * 8 + k + 1] = -mirrored[m].imaginary;
-                output[count * 12 + k] = -outer[lane].imaginary;
-                output[count * 12 + k + 1] = last[m].real;
+                first[k] = inner[lane].imaginary;
+                first[k + 1] = -mirrored[m].real;
+                second[k] = outer[lane].real;
+                second[k + 1] = -last[m].imaginary;
+                third[k] = inner[lane].real;
+                third[k + 1] = -mirrored[m].imaginary;
+                fourth[k] = -outer[lane].imaginary;
+                fourth[k + 1] = last[m].real;
             }
         }
         Some(())

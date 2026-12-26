@@ -1,12 +1,21 @@
 use std::cell::RefCell;
 
 pub fn clusters(source: &str) -> Vec<(u32, u32)> {
+    boundaries(source, false)
+}
+
+pub(crate) fn source_columns(source: &str) -> Vec<(u32, u32)> {
+    boundaries(source, true)
+}
+
+fn boundaries(source: &str, split_delimiters: bool) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::with_capacity(source.len());
     let mut previous: Option<char> = None;
     let mut regional = 0;
     for (start, c) in source.char_indices() {
         let end = (start + c.len_utf8()) as u32;
         let joins = match previous {
+            Some('"' | ')') if split_delimiters => false,
             Some('\r') => c == '\n' && out.last().is_some_and(|(s, e)| e - s == 1),
             Some(p) if is_control(p) => false,
             Some('\u{200D}') => !is_control(c),
@@ -122,7 +131,7 @@ mod tests {
 }
 
 pub fn utf16_column(line: &str, column: u32) -> usize {
-    let before = clusters(line).into_iter().take(column.saturating_sub(1) as usize);
+    let before = source_columns(line).into_iter().take(column.saturating_sub(1) as usize);
     before.map(|(start, end)| line[start as usize..end as usize].encode_utf16().count()).sum()
 }
 

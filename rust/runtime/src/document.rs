@@ -1,0 +1,515 @@
+use crate::binary::{Constants, DecodeError, DecodeProfile, Reader, Result, StateSlot};
+use crate::model::*;
+
+#[derive(Debug)]
+pub enum Instruction {
+    Push(Value),
+    Slot(SlotId),
+    Local(u8),
+    Field(StringId),
+    Index,
+    Unary(u8),
+    Binary(u8),
+    Jump(u32),
+    JumpIfFalse(u32),
+    Call(u8, u8),
+    Concat(u32),
+    List(u32),
+    Record(TableRange),
+    Host(u32, u8),
+    Apply(ExprId, u8),
+    Each(u8, ExprId, u8),
+    Frame(u8),
+    Store(u8),
+    ShortCircuit(u8, u32),
+}
+
+#[derive(Debug)]
+pub struct HostCall {
+    pub function: u32,
+    pub arguments: TableRange,
+}
+
+#[derive(Debug)]
+pub struct Continuation {
+    pub timeout: Option<ExprId>,
+    pub result_local: Option<u8>,
+    pub resume: Option<ActionId>,
+    pub error_local: Option<u8>,
+    pub on_error: Option<ActionId>,
+}
+
+#[derive(Debug)]
+pub enum TimerTarget {
+    Discard,
+    Bind,
+    Local(u8),
+    State(SlotId),
+}
+
+#[derive(Debug)]
+pub enum ActionOp {
+    Set(SlotId, ExprId),
+    Append(SlotId, ExprId),
+    Remove(SlotId, ExprId),
+    Toggle(SlotId),
+    Emit(StringId, TableRange),
+    SetField(SlotId, ExprId, StringId, ExprId),
+    Animate(u32, TableRange),
+    If(ExprId, TableRange, TableRange),
+    Host(HostCall),
+    Bind(ExprId),
+    SetLocal(u8, ExprId),
+    SetIndex(SlotId, ExprId, ExprId),
+    Timer(u8, ExprId, Option<ExprId>, TimerTarget, TableRange),
+    CancelTimer(ExprId),
+    AwaitHost(HostCall, Continuation),
+    Jump(ActionId),
+    AwaitGroup(bool, TableRange, Continuation),
+}
+
+#[derive(Debug)]
+pub struct Action {
+    pub ops: TableRange,
+    pub exclusive: bool,
+}
+
+#[derive(Debug)]
+pub struct Handler {
+    pub name: StringId,
+    pub parameters: u8,
+    pub action: ActionId,
+}
+
+#[derive(Debug)]
+pub struct Source {
+    pub slot: SlotId,
+    pub call: HostCall,
+}
+
+#[derive(Debug, Default)]
+pub struct Program {
+    pub expressions: Vec<TableRange>,
+    pub instructions: Vec<Instruction>,
+    pub literal_keys: Vec<StringId>,
+    pub actions: Vec<Action>,
+    pub operations: Vec<ActionOp>,
+    pub arguments: Vec<ExprId>,
+    pub branches: Vec<HostCall>,
+}
+
+#[derive(Debug)]
+pub struct Document<'a> {
+    pub title: StringId,
+    pub slots: Vec<StateSlot>,
+    pub functions: Vec<StringId>,
+    pub constants: Constants<'a>,
+    pub program: Program,
+    pub tree: NodeTable,
+    pub root: NodeId,
+    pub handlers: Vec<Handler>,
+    pub sources: Vec<Source>,
+    pub meta: Option<Value>,
+}
+
+#[derive(Default)]
+struct Counts {
+    slots: u32,
+    functions: u32,
+    expressions: u32,
+    actions: u32,
+}
+
+impl Reader<'_> {
+    fn charge(&mut self, count: u32) -> Result<()> {
+        self.instructions_left = self
+            .instructions_left
+            .checked_sub(count as usize)
+            .ok_or_else(|| self.error("too many instructions"))?;
+        Ok(())
+    }
+
+    fn instruction(&mut self, p: &mut Program, c: &Counts) -> Result<Instruction> {
+        use Instruction::*;
+        Ok(match self.byte()? {
+            0 => Push(self.value(0)?),
+            1 => Slot(SlotId(self.index(c.slots)?)),
+            2 => Local(self.uint(255)? as u8),
+            3 => Field(self.string_id()?),
+            4 => Index,
+            5 => {
+                let op = self.byte()?;
+                if op > 1 {
+                    return Err(self.error("bad unary"));
+                }
+                Unary(op)
+            }
+            6 => {
+                let op = self.byte()?;
+                if op > 13 {
+                    return Err(self.error("bad binary"));
+                }
+                Binary(op)
+            }
+            7 => Jump(self.uint(4096)?),
+            8 => JumpIfFalse(self.uint(4096)?),
+            9 => {
+                let op = self.byte()?;
+                if op > 112 || self.version < 7 && op >= 41 || self.version < 8 && op >= 62 {
+                    return Err(self.error("bad builtin"));
+                }
+                Call(op, self.byte()?)
+            }
+            10 => Concat(self.uint(4096)?),
+            11 => List(self.uint(4096)?),
+            12 => {
+                let start = p.literal_keys.len() as u32;
+                let count = self.uint(256)?;
+                for _ in 0..count {
+                    p.literal_keys.push(self.string_id()?);
+                }
+                Record(TableRange { start, count })
+            }
+            13 => {
+                let f = self.index(c.functions)?;
+                let n = self.byte()?;
+                if n > 16 {
+                    return Err(self.error("too many arguments"));
+                }
+                Host(f, n)
+            }
+            14 => {
+                let f = ExprId(self.index(c.expressions)?);
+                let n = self.byte()?;
+                if n > 64 {
+                    return Err(self.error("too many arguments"));
+                }
+                Apply(f, n)
+            }
+            15 => {
+                let op = self.byte()?;
+                if op > 12 || self.version < 7 && op == 12 {
+                    return Err(self.error("bad each op"));
+                }
+                Each(op, ExprId(self.index(c.expressions)?), self.byte()?)
+            }
+            16 if self.version >= 8 => {
+                let n = self.byte()?;
+                if n > 64 {
+                    return Err(self.error("frame too large"));
+                }
+                Frame(n)
+            }
+            17 if self.version >= 8 => {
+                let n = self.byte()?;
+                if n >= 64 {
+                    return Err(self.error("bad store"));
+                }
+                Store(n)
+            }
+            18 if self.version >= 10 => {
+                let op = self.byte()?;
+                if !(11..=13).contains(&op) {
+                    return Err(self.error("bad short circuit"));
+                }
+                ShortCircuit(op, self.uint(4096)?)
+            }
+            _ => return Err(self.error("bad instr")),
+        })
+    }
+
+    fn args(&mut self, p: &mut Program, c: &Counts, max: u32) -> Result<TableRange> {
+        let start = p.arguments.len() as u32;
+        let count = self.uint(max)?;
+        for _ in 0..count {
+            p.arguments.push(ExprId(self.index(c.expressions)?));
+        }
+        Ok(TableRange { start, count })
+    }
+
+    fn host(&mut self, p: &mut Program, c: &Counts) -> Result<HostCall> {
+        Ok(HostCall {
+            function: self.index(c.functions)?,
+            arguments: self.args(p, c, 16)?,
+        })
+    }
+
+    fn continuation(&mut self, c: &Counts) -> Result<Continuation> {
+        Ok(Continuation {
+            timeout: self.uint(c.expressions)?.checked_sub(1).map(ExprId),
+            result_local: self.uint(255)?.checked_sub(1).map(|i| i as u8),
+            resume: self.uint(c.actions)?.checked_sub(1).map(ActionId),
+            error_local: self.uint(255)?.checked_sub(1).map(|i| i as u8),
+            on_error: self.uint(c.actions)?.checked_sub(1).map(ActionId),
+        })
+    }
+
+    fn expr(&mut self, c: &Counts) -> Result<ExprId> {
+        self.index(c.expressions).map(ExprId)
+    }
+    fn slot(&mut self, c: &Counts) -> Result<SlotId> {
+        self.index(c.slots).map(SlotId)
+    }
+
+    fn ops(&mut self, p: &mut Program, c: &Counts, depth: u8) -> Result<TableRange> {
+        use ActionOp::*;
+        if depth >= 16 {
+            return Err(self.error("actions too deep"));
+        }
+        let count = self.uint(1024)?;
+        self.charge(count)?;
+        let mut ops = Vec::new();
+        for _ in 0..count {
+            ops.push(match self.byte()? {
+                0 => Set(self.slot(c)?, self.expr(c)?),
+                1 => Append(self.slot(c)?, self.expr(c)?),
+                2 => Remove(self.slot(c)?, self.expr(c)?),
+                3 => Toggle(self.slot(c)?),
+                4 => Emit(self.string_id()?, self.args(p, c, 64)?),
+                5 => SetField(
+                    self.slot(c)?,
+                    self.expr(c)?,
+                    self.string_id()?,
+                    self.expr(c)?,
+                ),
+                6 => Animate(self.uint(60_000)?, self.ops(p, c, depth + 1)?),
+                7 => If(
+                    self.expr(c)?,
+                    self.ops(p, c, depth + 1)?,
+                    self.ops(p, c, depth + 1)?,
+                ),
+                8 => Host(self.host(p, c)?),
+                9 => Bind(self.expr(c)?),
+                10 => SetLocal(self.uint(255)? as u8, self.expr(c)?),
+                11 => SetIndex(self.slot(c)?, self.expr(c)?, self.expr(c)?),
+                12 if self.version >= 7 => {
+                    let kind = self.byte()?;
+                    if kind > 3 {
+                        return Err(self.error("bad timer kind"));
+                    }
+                    let delay = self.expr(c)?;
+                    let key = self.uint(c.expressions)?.checked_sub(1).map(ExprId);
+                    if key.is_some() != (kind >= 2) {
+                        return Err(self.error("bad timer key"));
+                    }
+                    let target = match self.byte()? {
+                        0 => TimerTarget::Discard,
+                        1 => TimerTarget::Bind,
+                        2 => TimerTarget::Local(self.uint(255)? as u8),
+                        3 => TimerTarget::State(self.slot(c)?),
+                        _ => return Err(self.error("bad timer target")),
+                    };
+                    Timer(kind, delay, key, target, self.ops(p, c, depth + 1)?)
+                }
+                13 if self.version >= 7 => CancelTimer(self.expr(c)?),
+                14 if self.version >= 7 => AwaitHost(self.host(p, c)?, self.continuation(c)?),
+                15 if self.version >= 7 => Jump(ActionId(self.index(c.actions)?)),
+                16 if self.version >= 8 => {
+                    let mode = self.byte()?;
+                    let count = self.uint(8)?;
+                    if mode > 1 || count < 2 {
+                        return Err(self.error("bad await group"));
+                    }
+                    let start = p.branches.len() as u32;
+                    for _ in 0..count {
+                        let call = self.host(p, c)?;
+                        p.branches.push(call);
+                    }
+                    AwaitGroup(
+                        mode == 1,
+                        TableRange { start, count },
+                        self.continuation(c)?,
+                    )
+                }
+                _ => return Err(self.error("bad action op")),
+            });
+        }
+        let start = p.operations.len() as u32;
+        p.operations.extend(ops);
+        Ok(TableRange { start, count })
+    }
+
+    fn program(&mut self, c: &mut Counts) -> Result<Program> {
+        let mut p = Program::default();
+        c.expressions = self.uint(200_000)?;
+        for _ in 0..c.expressions {
+            let count = self.uint(4096)?;
+            self.charge(count)?;
+            let start = p.instructions.len() as u32;
+            let mut invalid = false;
+            for pc in 0..count {
+                let op = self.instruction(&mut p, c)?;
+                if let Instruction::Jump(t)
+                | Instruction::JumpIfFalse(t)
+                | Instruction::ShortCircuit(_, t) = op
+                {
+                    invalid |= t <= pc || t > count;
+                }
+                p.instructions.push(op);
+            }
+            if invalid {
+                return Err(self.error("bad jump target"));
+            }
+            p.expressions.push(TableRange { start, count });
+        }
+        c.actions = self.uint(200_000)?;
+        for _ in 0..c.actions {
+            let ops = self.ops(&mut p, c, 0)?;
+            p.actions.push(Action {
+                ops,
+                exclusive: false,
+            });
+        }
+        Ok(p)
+    }
+
+    fn nodes(&mut self, c: &Counts) -> Result<(NodeTable, NodeId)> {
+        let node_count = self.uint(200_000)?;
+        let mut tree = NodeTable::default();
+        for _ in 0..node_count {
+            let kind = self.byte()?;
+            if kind > 48 || matches!(kind, 40 | 46) {
+                return Err(self.error("bad node kind"));
+            }
+            let locals = self.byte()?;
+            let properties = TableRange {
+                start: tree.properties.len() as u32,
+                count: self.uint(64)?,
+            };
+            for _ in 0..properties.count {
+                let low = self.byte()?;
+                let tag = self.byte()?;
+                if tag >= 4 && self.version < 9 {
+                    return Err(self.error("bad prop tag"));
+                }
+                let key = (u16::from(tag >> 2) << 8) | u16::from(low);
+                if key > 293 || matches!(key, 190 | 191 | 214) {
+                    return Err(self.error("bad prop key"));
+                }
+                let value = match tag & 3 {
+                    0 => PropertyValue::Constant(self.value(0)?),
+                    1 => PropertyValue::Expression(self.expr(c)?),
+                    2 => PropertyValue::Binding(self.slot(c)?),
+                    _ => PropertyValue::Action(ActionId(self.index(c.actions)?)),
+                };
+                tree.properties.push(Property { key, value });
+            }
+            let children = TableRange {
+                start: tree.children.len() as u32,
+                count: self.uint(node_count)?,
+            };
+            for _ in 0..children.count {
+                tree.children.push(NodeId(self.index(node_count)?));
+            }
+            tree.nodes.push(Node {
+                kind,
+                locals,
+                properties,
+                children,
+            });
+        }
+        Ok((tree, NodeId(self.index(node_count.max(1))?)))
+    }
+}
+
+fn validate_tree(tree: &NodeTable, root: NodeId, limit: usize) -> Result<()> {
+    let mut seen = vec![false; tree.nodes.len()];
+    let mut stack = vec![(root, 0)];
+    seen[root.0 as usize] = true;
+    while let Some((node, depth)) = stack.pop() {
+        let range = tree.nodes[node.0 as usize].children;
+        for child in &tree.children[range.start as usize..(range.start + range.count) as usize] {
+            let i = child.0 as usize;
+            if seen[i] {
+                return Err(DecodeError {
+                    offset: i,
+                    message: "node graph is not a tree".into(),
+                });
+            }
+            if depth >= limit {
+                return Err(DecodeError {
+                    offset: i,
+                    message: "tree too deep".into(),
+                });
+            }
+            seen[i] = true;
+            if tree.nodes[i].children.count != 0 {
+                stack.push((*child, depth + 1));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn decode(bytes: &[u8], profile: DecodeProfile) -> Result<Document<'_>> {
+    let mut r = Reader::new(bytes, profile)?;
+    let (title, slots, functions) = r.read_state()?;
+    let mut c = Counts {
+        slots: slots.len() as u32,
+        functions: functions.len() as u32,
+        ..Counts::default()
+    };
+    let mut program = r.program(&mut c)?;
+    let (tree, root) = r.nodes(&c)?;
+    let mut handlers = Vec::new();
+    if r.version >= 3 {
+        let count = r.uint(256)?;
+        for _ in 0..count {
+            handlers.push(Handler {
+                name: r.name(64, false)?,
+                parameters: r.uint(16)? as u8,
+                action: ActionId(r.index(c.actions)?),
+            });
+        }
+    }
+    let mut sources = Vec::new();
+    let mut meta = None;
+    if r.version >= 4 {
+        let count = r.uint(64)?;
+        for _ in 0..count {
+            sources.push(Source {
+                slot: r.slot(&c)?,
+                call: r.host(&mut program, &c)?,
+            });
+        }
+        let value = r.value(0)?;
+        let Value::Record(id) = value else {
+            return Err(r.error("bad meta"));
+        };
+        if r.constants
+            .record(id)
+            .is_none_or(|(keys, _)| keys.len() > 64)
+        {
+            return Err(r.error("too much meta"));
+        }
+        meta = Some(value);
+    }
+    if r.version >= 5 && r.uint(4096)? != 0 {
+        return Err(r.error("unsupported vector table"));
+    }
+    if r.version >= 7 && r.position < bytes.len() {
+        let count = r.uint(c.actions)?;
+        for _ in 0..count {
+            program.actions[r.index(c.actions)? as usize].exclusive = true;
+        }
+    }
+    if tree.nodes.is_empty() {
+        return Err(r.error("no nodes"));
+    }
+    if r.position != bytes.len() {
+        return Err(r.error("trailing bytes"));
+    }
+    validate_tree(&tree, root, profile.depth())?;
+    Ok(Document {
+        title,
+        slots,
+        functions,
+        constants: r.constants,
+        program,
+        tree,
+        root,
+        handlers,
+        sources,
+        meta,
+    })
+}

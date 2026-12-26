@@ -69,6 +69,7 @@ pub enum ArgValue {
 
 #[derive(Clone, Debug)]
 pub struct Arg {
+    pub loc: Option<Location>,
     pub label: Option<String>,
     pub value: ArgValue,
 }
@@ -93,6 +94,7 @@ pub enum View {
     },
     Conditional(Expr, Vec<View>, Option<Vec<View>>),
     ForEach {
+        inline: bool,
         item: String,
         index: Option<String>,
         items: Expr,

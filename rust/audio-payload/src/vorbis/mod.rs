@@ -1,6 +1,8 @@
 mod book;
 mod floor;
 mod ogg;
+mod parallel;
+use std::sync::Arc;
 mod residue;
 use crate::{Error, Limits, Payload, transform::Transform};
 use book::{Bits, Book, width};
@@ -66,7 +68,7 @@ impl Mapping {
         })
     }
 }
-struct Decoder {
+struct Setup {
     sizes: [usize; 2],
     books: Vec<Book>,
     floors: Vec<Floor>,
@@ -74,10 +76,14 @@ struct Decoder {
     mappings: Vec<Mapping>,
     modes: Vec<(bool, usize)>,
     windows: [Vec<f32>; 2],
+}
+struct Decoder {
+    setup: Arc<Setup>,
     transforms: [Transform; 2],
     spectra: Vec<Vec<f32>>,
     tails: Vec<Vec<f32>>,
     wave: Vec<f32>,
+    residue_scratch: residue::Scratch,
 }
 impl Decoder {
     fn new(channels: usize, sizes: [usize; 2], setup: &[u8]) -> Result<Self, Error> {
@@ -122,45 +128,55 @@ impl Decoder {
                 })
                 .collect()
         });
+        Self::from_setup(
+            Arc::new(Setup {
+                sizes,
+                books,
+                floors,
+                residues,
+                mappings,
+                modes,
+                windows,
+            }),
+            channels,
+        )
+    }
+    fn from_setup(setup: Arc<Setup>, channels: usize) -> Result<Self, Error> {
+        let sizes = setup.sizes;
         let transforms = [
             Transform::new(sizes[0] / 2, 1.0).ok_or(Error::BadFormat)?,
             Transform::new(sizes[1] / 2, 1.0).ok_or(Error::BadFormat)?,
         ];
         Ok(Self {
-            sizes,
-            books,
-            floors,
-            residues,
-            mappings,
-            modes,
-            windows,
+            setup,
             transforms,
             spectra: vec![vec![0.0; sizes[1] / 2]; channels],
             tails: vec![Vec::new(); channels],
             wave: vec![0.0; sizes[1]],
+            residue_scratch: residue::Scratch::default(),
         })
     }
     fn mode(&self, b: &mut Bits<'_>) -> Result<(bool, usize), Error> {
         let audio = !b.flag();
-        let index = b.read(width(self.modes.len() - 1));
+        let index = b.read(width(self.setup.modes.len() - 1));
         if !audio || !b.has(0) {
             return Err(Error::BadFormat);
         }
-        self.modes.get(index).copied().ok_or(Error::BadFormat)
+        self.setup.modes.get(index).copied().ok_or(Error::BadFormat)
     }
     fn decode(&mut self, p: &[u8], planes: &mut [Vec<f32>]) -> Result<(), Error> {
         let mut b = Bits::new(p)?;
         let (long, map) = self.mode(&mut b)?;
         let kind = usize::from(long);
-        let count = self.sizes[kind] / 2;
+        let count = self.setup.sizes[kind] / 2;
         if long {
             b.skip(2);
         }
-        let map = &self.mappings[map];
+        let map = &self.setup.mappings[map];
         let shapes: Vec<_> = map
             .floors
             .iter()
-            .map(|&f| self.floors[f].decode(&mut b, &self.books))
+            .map(|&f| self.setup.floors[f].decode(&mut b, &self.setup.books))
             .collect();
         let mut heard: Vec<_> = shapes.iter().map(Option::is_some).collect();
         for &(a, c) in &map.couples {
@@ -175,7 +191,15 @@ impl Decoder {
             }
         }
         for (chs, r) in &map.groups {
-            self.residues[*r].decode(&mut b, &self.books, &mut self.spectra, chs, &heard, count);
+            self.setup.residues[*r].decode(
+                &mut b,
+                &self.setup.books,
+                &mut self.spectra,
+                chs,
+                &heard,
+                count,
+                &mut self.residue_scratch,
+            );
         }
         for &(a, c) in map.couples.iter().rev() {
             if heard[a] || heard[c] {
@@ -190,7 +214,7 @@ impl Decoder {
         }
         for (i, plane) in planes.iter_mut().enumerate() {
             if let Some(shape) = &shapes[i] {
-                self.floors[map.floors[i]].apply(shape, &mut self.spectra[i][..count]);
+                self.setup.floors[map.floors[i]].apply(shape, &mut self.spectra[i][..count]);
                 self.transforms[kind]
                     .inverse(&self.spectra[i], &mut self.wave)
                     .ok_or(Error::BadFormat)?;
@@ -203,16 +227,18 @@ impl Decoder {
                 let shared = count.min(last);
                 let before = (last - shared) / 2;
                 let skipped = (count - shared) / 2;
-                let rise = &self.windows[usize::from(shared != self.sizes[0] / 2)];
+                let rise = &self.setup.windows[usize::from(shared != self.setup.sizes[0] / 2)];
                 plane
                     .try_reserve((last + count) / 2)
                     .map_err(|_| Error::LimitExceeded)?;
                 plane.extend_from_slice(&tail[..before]);
-                for j in 0..shared {
-                    plane.push(
-                        tail[before + j] * rise[shared - 1 - j] + self.wave[skipped + j] * rise[j],
-                    );
-                }
+                plane.extend(
+                    tail[before..before + shared]
+                        .iter()
+                        .zip(rise.iter().rev())
+                        .zip(self.wave[skipped..skipped + shared].iter().zip(rise))
+                        .map(|((&old, &fall), (&new, &gain))| old * fall + new * gain),
+                );
                 plane.extend_from_slice(&self.wave[skipped + shared..count]);
             }
             tail.clear();
@@ -252,7 +278,7 @@ pub fn decode_ogg(input: &[u8], limits: Limits) -> Result<Payload, Error> {
     }
     open(packet(1), 3)?;
     let mut decoder = Decoder::new(channels, sizes, packet(2))?;
-    let longest = (limits.max_seconds * f64::from(rate)) as i64;
+    let longest = limits.max_frames(i64::from(rate));
     let mut marks = file.marks.iter().filter(|m| m.packets > 3);
     let first = marks.next();
     let final_mark = marks.last().or(first);
@@ -294,10 +320,18 @@ pub fn decode_ogg(input: &[u8], limits: Limits) -> Result<Payload, Error> {
     if end - skipped > longest {
         return Err(Error::LimitExceeded);
     }
+    if skipped > longest {
+        return Err(Error::LimitExceeded);
+    }
+    let frames = usize::try_from(end - skipped).map_err(|_| Error::LimitExceeded)?;
+    if frames >= 131072 && frames <= (1 << 22) / channels && packets.len() >= 64 {
+        return decoder.decode_parallel(rate, &packets, skipped as usize, end as usize);
+    }
     crate::track::decode(
         rate,
         channels,
         packets,
+        decoder.setup.sizes[1] / 2,
         skipped as usize,
         end as usize,
         file.bytes.len(),

@@ -61,3 +61,33 @@ fn subscription_limit_for_external_documents() {
     }
     assert!(check(&source, Trust::App).is_ok());
 }
+
+#[test]
+fn repeated_constant_folding_uses_one_document_budget() {
+    let items = |count| (0..count).map(|n: usize| n.to_string()).collect::<Vec<_>>().join(", ");
+    let page = |outer| {
+        format!(
+            "VStack {{ inline for a in [{}] {{\ninline for b in [{}] {{\nText(str(sum(map(range(9000), x => x * x))))\n}} }} }}",
+            items(outer),
+            items(256)
+        )
+    };
+    let message = check(&page(8), Trust::App).unwrap_err();
+    assert!(message.starts_with("3:"), "{message}");
+    assert!(message.ends_with("the document takes more than 10000000 steps to compile"), "{message}");
+    check(&page(1), Trust::App).unwrap();
+}
+
+#[test]
+fn expanding_a_shared_constant_counts_each_use() {
+    let lines =
+        (0..400).map(|i| format!("Text(\"a\").onTap {{ emit(\"e\", [v, t, {i}]) }}")).collect::<Vec<_>>().join("\n");
+    let page = |levels| {
+        format!(
+            "state t = 1\nVStack {{\nlet v = reduce(range({levels}), 1, (a, x) => [\"a\": a, \"b\": a])\n{lines}\n}}"
+        )
+    };
+    let message = check(&page(15), Trust::App).unwrap_err();
+    assert!(message.ends_with("the document takes more than 10000000 steps to compile"), "{message}");
+    check(&page(4), Trust::App).unwrap();
+}

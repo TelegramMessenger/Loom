@@ -107,6 +107,9 @@ fn effect_key(name: &str) -> Option<PropKey> {
         "shadow" => PropKey::ShadowStyle,
         "rotation3D" => PropKey::Rotation3D,
         "mask" => PropKey::Mask,
+        "backdrop" => PropKey::Backdrop,
+        "aboveNatives" => PropKey::AboveNatives,
+        "crossfade" => PropKey::Crossfade,
         "particles" => PropKey::Particles,
         "replicate" => PropKey::Replicate,
         "transform" => PropKey::Transform,
@@ -242,7 +245,7 @@ pub(super) fn color_modifier(m: &Modifier) -> Result<Option<Modifier>> {
     args.extend(opacity);
     let label = (m.name == "border").then(|| "color".to_owned());
     let mut out = m.clone();
-    out.args = std::iter::once(Arg { label, value: ArgValue::Expr(Ast::Call("color".into(), args, m.loc)) })
+    out.args = std::iter::once(Arg { loc: None, label, value: ArgValue::Expr(Ast::Call("color".into(), args, m.loc)) })
         .chain(rest)
         .collect();
     Ok(Some(out))
@@ -253,7 +256,7 @@ pub(super) fn titled_button_style(modifiers: &[Modifier], loc: Location) -> Vec<
         name: name.into(),
         args: args
             .into_iter()
-            .map(|(label, e)| Arg { label: label.map(str::to_owned), value: ArgValue::Expr(e) })
+            .map(|(label, e)| Arg { loc: None, label: label.map(str::to_owned), value: ArgValue::Expr(e) })
             .collect(),
         loc,
         views: None,
@@ -325,11 +328,26 @@ impl Codegen<'_> {
         }
         refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         match m.name.as_str() {
+            "onChange" if m.args.iter().any(|a| a.label.as_deref() == Some("of")) => {
+                let usage = ".onChange(of: value) { … } takes one value and one action block, which reads newValue and oldValue";
+                let watched = m.args.iter().find(|a| a.label.as_deref() == Some("of"));
+                let block = m.args.iter().find(|a| a.label.is_none());
+                let (
+                    2,
+                    Some(Arg { value: ArgValue::Expr(watched), .. }),
+                    Some(Arg { value: ArgValue::Action(stmts), .. }),
+                ) = (m.args.len(), watched, block)
+                else {
+                    return Err(error(usage, Some(m.loc)));
+                };
+                props.push(Prop::new(PropKey::ChangeOf, PropValue::Expr(self.expr_ref(watched, scope)?)));
+                return self.action_prop(PropKey::OnChangeOf, stmts, scope, false, props);
+            }
             "onMove" => return Err(error(".onMove applies to a for loop", Some(m.loc))),
             "geometry" => {
                 let usage = ".geometry takes one state binding: .geometry($size)";
                 let e = match m.args.as_slice() {
-                    [Arg { label: None, value: ArgValue::Expr(e) }] => e,
+                    [Arg { label: None, value: ArgValue::Expr(e), .. }] => e,
                     _ => return Err(error(usage, Some(m.loc))),
                 };
                 let target = self.slot_target(e, usage, m.loc, scope)?;
@@ -349,8 +367,11 @@ impl Codegen<'_> {
                 return Ok(());
             }
             "onSwipeDrag" => {
-                let mut args =
-                    vec![Arg { label: Some("drag".into()), value: ArgValue::Expr(Ast::Literal(Value::Bool(true))) }];
+                let mut args = vec![Arg {
+                    loc: None,
+                    label: Some("drag".into()),
+                    value: ArgValue::Expr(Ast::Literal(Value::Bool(true))),
+                }];
                 for a in &m.args {
                     match &a.value {
                         ArgValue::Action(stmts) => {
@@ -369,7 +390,7 @@ impl Codegen<'_> {
                                 })
                                 .collect();
                             body.extend(stmts.iter().cloned());
-                            args.push(Arg { label: None, value: ArgValue::Action(body) });
+                            args.push(Arg { loc: None, label: None, value: ArgValue::Action(body) });
                         }
                         ArgValue::Expr(_) => {
                             if !a.label.as_deref().is_some_and(|l| SWIPE_DRAG_LABELS.contains(&l)) {
@@ -420,21 +441,50 @@ impl Codegen<'_> {
                 }
                 return Ok(());
             }
-            "backdrop" => {
-                let usage = ".backdrop takes material:, the name of one of the app's colors";
-                let mut fields = Vec::new();
-                for a in &m.args {
-                    let (Some(label), ArgValue::Expr(e)) = (a.label.as_deref(), &a.value) else {
-                        return Err(error(usage, Some(m.loc)));
-                    };
-                    if label != "material" {
-                        refuse(Kind::Modifier, &format!("backdrop.{label}"), Some(m.loc))?;
-                        return Err(error(usage, Some(m.loc)));
-                    }
-                    fields.push((label.to_owned(), e.clone()));
+            "counter" => {
+                if m.args.iter().any(|a| matches!(a.label.as_deref(), None | Some("mode"))) {
+                    return Err(error(
+                        "counter() has one behaviour; it takes count:, kerned: and reversed:",
+                        Some(m.loc),
+                    ));
                 }
-                if fields.is_empty() {
-                    return Err(error(usage, Some(m.loc)));
+                if !m.args.is_empty() {
+                    props.push(Prop::new(PropKey::Counter, PropValue::Constant(Value::Bool(true))));
+                }
+            }
+            "crossfade" if m.args.iter().any(|a| a.label.is_some()) => {
+                if let Some(arg) = m.args.iter().find(|a| {
+                    !matches!(a.label.as_deref(), None | Some("hosted")) || !matches!(a.value, ArgValue::Expr(_))
+                }) {
+                    return Err(error("crossfade takes seconds and hosted:", arg.loc.or(Some(m.loc))));
+                }
+            }
+            "glassGroup" => {
+                if m.args.len() > 1 {
+                    return Err(error("glassGroup takes one value, spacing:", Some(m.loc)));
+                }
+                let value = match m.args.first() {
+                    None => PropValue::Constant(Value::Int(0)),
+                    Some(a) => {
+                        let ArgValue::Expr(e) = &a.value else {
+                            return Err(error("glassGroup takes spacing:", Some(m.loc)));
+                        };
+                        if a.label.as_deref().is_some_and(|label| label != "spacing") {
+                            return Err(error("glassGroup takes spacing:", Some(m.loc)));
+                        }
+                        self.prop_value(e, scope)?
+                    }
+                };
+                props.push(Prop::new(PropKey::GlassGroup, value));
+                return Ok(());
+            }
+            "glass" => {
+                let mut fields = vec![("material".into(), Ast::Literal(Value::string("glass")))];
+                for a in &m.args {
+                    let ArgValue::Expr(e) = &a.value else {
+                        return Err(error("glass takes values, not actions", a.loc.or(Some(m.loc))));
+                    };
+                    fields.push((a.label.clone().unwrap_or_else(|| "radius".into()), e.clone()));
                 }
                 props.push(Prop::new(PropKey::Backdrop, self.prop_value(&Ast::Record(fields), scope)?));
                 return Ok(());
@@ -451,13 +501,18 @@ impl Codegen<'_> {
             _ => {}
         }
         let labelled = m.args.iter().any(|a| a.label.is_some());
-        if let Some(key) = effect_key(&m.name).filter(|_| labelled) {
+        let shape = m.name == "mask" && m.args.len() == 1 && m.args[0].label.as_deref() == Some("shape");
+        if let Some(key) = effect_key(&m.name).filter(|_| labelled && !shape) {
             let mut fields = Vec::new();
             for a in &m.args {
                 let ArgValue::Expr(e) = &a.value else {
                     return Err(error(format!("{} takes values, not actions", m.name), Some(m.loc)));
                 };
-                fields.push((a.label.clone().unwrap_or_else(|| "value".into()), e.clone()));
+                let label = a.label.clone().unwrap_or_else(|| "value".into());
+                if key == PropKey::AboveNatives && !matches!(label.as_str(), "value" | "inScroll") {
+                    return Err(error("aboveNatives takes a condition and inScroll:", a.loc.or(Some(m.loc))));
+                }
+                fields.push((label, e.clone()));
             }
             props.push(Prop::new(key, self.prop_value(&Ast::Record(fields), scope)?));
             return Ok(());
@@ -567,7 +622,14 @@ impl Codegen<'_> {
                 ArgValue::Expr(e) => e,
             };
             let key = match a.label.as_deref() {
+                Some("shape") if shape => Some(PropKey::Mask),
                 Some(label) => match m.name.as_str() {
+                    "counter" => match label {
+                        "count" => Some(PropKey::CounterCount),
+                        "kerned" => Some(PropKey::CounterKerned),
+                        "reversed" => Some(PropKey::CounterReversed),
+                        _ => None,
+                    },
                     "padding" => padding_key(label),
                     "margin" => margin_key(label),
                     "lineHeight" => match label {
@@ -684,6 +746,7 @@ impl Codegen<'_> {
         use PropKey::*;
         let names: &[&str] = match key {
             OnChange => &["newValue"],
+            OnChangeOf => &["newValue", "oldValue"],
             OnLink => &["url"],
             OnDrag => &["dx", "dy", "ended", "x", "y"],
             OnReveal | OnAccessibilityAction => &["action"],

@@ -379,21 +379,42 @@ impl Aac {
         let previous = c.previous_shape;
         let overlap = &mut self.overlaps[index];
         if c.windows.sequence == 2 {
+            let short = &*SHORT;
             for w in 0..8 {
                 self.short
                     .inverse(&spectrum[w * 128..], &mut self.block[..])
                     .ok_or(Error::BadFormat)?;
-                let rise = &SHORT[if w == 0 { previous } else { shape }];
+                let rise = &short[if w == 0 { previous } else { shape }];
                 let offset = 448 + w * 128;
                 for i in 0..128 {
                     overlap[offset + i] += self.block[i] * rise[i];
-                    overlap[offset + 128 + i] += self.block[128 + i] * SHORT[shape][127 - i];
+                    overlap[offset + 128 + i] += self.block[128 + i] * short[shape][127 - i];
                 }
             }
         } else {
             self.long
                 .inverse(spectrum, &mut self.block[..])
                 .ok_or(Error::BadFormat)?;
+            if c.windows.sequence == 0 {
+                let windows = &*LONG;
+                output.try_reserve(1024).map_err(|_| Error::LimitExceeded)?;
+                output.extend(
+                    overlap[..1024]
+                        .iter()
+                        .zip(&self.block[..1024])
+                        .zip(&windows[previous])
+                        .map(|((&old, &value), &gain)| old + value * gain),
+                );
+                for ((tail, value), gain) in overlap[..1024]
+                    .iter_mut()
+                    .zip(&self.block[1024..])
+                    .zip(windows[shape].iter().rev())
+                {
+                    *tail = value * gain;
+                }
+                c.previous_shape = shape;
+                return Ok(());
+            }
             let (quiet, rise) = if c.windows.sequence == 3 {
                 (448, &SHORT[previous])
             } else {
@@ -404,15 +425,24 @@ impl Aac {
             } else {
                 (0, &LONG[shape])
             };
-            for (i, w) in rise.iter().enumerate() {
-                overlap[quiet + i] += self.block[quiet + i] * w;
+            for ((sample, block), w) in overlap[quiet..quiet + rise.len()]
+                .iter_mut()
+                .zip(&self.block[quiet..quiet + rise.len()])
+                .zip(rise)
+            {
+                *sample += block * w;
             }
             for i in quiet + rise.len()..1024 {
                 overlap[i] += self.block[i];
             }
             overlap[1024..1024 + flat].copy_from_slice(&self.block[1024..1024 + flat]);
-            for (i, w) in fall.iter().rev().enumerate() {
-                overlap[1024 + flat + i] = self.block[1024 + flat + i] * w;
+            let start = 1024 + flat;
+            for ((sample, block), w) in overlap[start..start + fall.len()]
+                .iter_mut()
+                .zip(&self.block[start..start + fall.len()])
+                .zip(fall.iter().rev())
+            {
+                *sample = block * w;
             }
         }
         output.try_reserve(1024).map_err(|_| Error::LimitExceeded)?;

@@ -12,6 +12,7 @@ pub fn is_role(name: &str) -> bool {
             | "checkbox"
             | "switch"
             | "radioButton"
+            | "radioGroup"
             | "radio"
             | "staticText"
             | "text"

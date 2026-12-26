@@ -15,3 +15,9 @@ python3 -B compiler/compare.py --swift /path/to/loomc-telegram --rust target/rel
 Use a new output directory. The driver exports the expanded host profile, includes modules from the Telegram checkout, and runs both compilers over the same ordered inputs. Pass explicit source paths for a subset. Omit --telegram and use plain loomc for standalone files. Both compilers' diagnostics include the same absolute input path. A failure on both sides counts as a diagnostic comparison only. Missing output, a crash or a mismatch fails the run. The binary fixtures in tests/bytecode.rs cover successive format versions and come from the Swift CLI. The AST fixtures are historical parser cases from the import.
 
 This checks compilation and diagnostics only. The host module resolver in the comparison runner restricts relative files to the input directory. Do not use this development executable on external input.
+
+## Source CLI preview
+
+The Rust loomc binary currently accepts a source path, -o, --dump, --skip-modules, --profile, --prelude and --library. --profile reads the exported libraries and prelude. For the Telegram comparison pass --modules pointing at the host module directory. Host vocabulary, the remaining commands, validation by decoding, and the Swift engine companion are pending. This executable is not installed.
+
+The batch binary and loomc use the same compilation driver. Add --dump to compare.py to compare the complete Swift and Rust stdout transcripts including compiled instructions. The driver always compares stdout, stderr, status and bytes. With --dump it also reports inputs with an SVG node in the Swift document separately, including those whose first Rust error has another cause. Such differences still fail the comparison.

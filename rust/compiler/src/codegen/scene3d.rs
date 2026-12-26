@@ -366,7 +366,9 @@ impl Codegen<'_> {
                 "stop" => {
                     match m.args.as_slice() {
                         [] => set_field("stop", Ast::Literal(Value::Bool(true)), &mut fields),
-                        [Arg { label: None, value: ArgValue::Expr(e) }] => set_field("stop", e.clone(), &mut fields),
+                        [Arg { label: None, value: ArgValue::Expr(e), .. }] => {
+                            set_field("stop", e.clone(), &mut fields)
+                        }
                         _ => return Err(error(".stop takes no arguments or one boolean", Some(m.loc))),
                     }
                     continue;

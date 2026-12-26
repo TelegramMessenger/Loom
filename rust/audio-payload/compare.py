@@ -10,12 +10,14 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Compare Rust and Swift audio reads, including the exact wire bytes or error.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
+parser.add_argument("--swift-tree", type=Path, help="independent Loom checkout containing the reference Sources and Tests")
 parser.add_argument("--save-inputs", type=Path, help="write the compressed corpus for cross-architecture replay")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+swift_tree = (args.swift_tree or crate.parents[1]).resolve()
+sources = swift_tree / "Sources"
 reference = out / "main.swift"
 reference.write_text(r"""import Foundation
 
@@ -37,8 +39,14 @@ if CommandLine.arguments.dropFirst().first == "--flac-fixtures" {
         file.add(FLACBuilder.split(first, second, stereo), Array(repeating: .init(kind: .fixed(2), wasted: 1), count: 2), stereo: stereo)
         print(file.file.base64EncodedString())
     }
-} else if CommandLine.arguments.dropFirst().first == "--aac-fixtures" {
+} else if CommandLine.arguments.dropFirst().first == "--sound-fixtures" {
     for channelCount in 1...2 {
+        for seed in [UInt64(977), UInt64(channelCount * 977), 3, 97] {
+            for (perPage, shift, cut) in [(1, 0, 0), (4, 0, 0), (4, 16, 23), (12, 20, 12)] {
+                let file = VorbisBuilder.file(channels: channelCount, count: 40, seed: seed, perPage: perPage, shift: shift, cut: cut)
+                print("o " + Data(file).base64EncodedString())
+            }
+        }
         let setup = SoundBuilder.setup(channels: channelCount)
         let packets = (0..<4).map { frame in
             SoundBuilder.packet { bits in
@@ -65,6 +73,7 @@ while let line = readLine() {
     do {
         let result: LoomAudioPayload
         switch parts[0] {
+        case "s": result = try LoomAudioPayload.decodeFile(data, limits: limits)
         case "p": result = try LoomAudioPayload.decode(data, limits: limits)
         case "w": result = try LoomAudioPayload.decodeWave(data, limits: limits)
         case "o":
@@ -107,8 +116,8 @@ flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules")]
 subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", "LoomWireBytes",
                 "-emit-module-path", module, sources / "LoomWireBytes" / "WireBytes.swift", "-o", obj], check=True, cwd=out)
 inputs = sorted((sources / "LoomAudioPayload").glob("*.swift"))
-swift_tests = crate.parents[1] / "Tests/LoomAudioPayloadTests"
-inputs.extend(swift_tests / name for name in ("FLACBuilder.swift", "SoundBuilder.swift"))
+swift_tests = swift_tree / "Tests/LoomAudioPayloadTests"
+inputs.extend(swift_tests / name for name in ("FLACBuilder.swift", "SoundBuilder.swift", "VorbisBuilder.swift"))
 subprocess.run([swiftc, *flags, "-I", out, *inputs, reference, obj, "-o", swift_program], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                env=env, check=True)
@@ -208,12 +217,22 @@ vorbis_samples = (swift_tests / "VorbisSamples.swift").read_text()
 for value in re.findall(r'static let (?:joint|low) = decode\("""(.*?)"""\)',vorbis_samples,re.S):
     add_aac("o",base64.b64decode(value))
 
-generated = subprocess.run([swift_program, "--aac-fixtures"], text=True, capture_output=True, check=True)
+for seed in alac_seeds:
+    add_aac("s",seed)
+sound_samples = (swift_tests / "SoundSamples.swift").read_text()
+for value in re.findall(r'static let \w+ = decode\("""(.*?)"""\)',sound_samples,re.S):
+    add_aac("s",base64.b64decode(value))
+
+generated = subprocess.run([swift_program, "--sound-fixtures"], text=True, capture_output=True, check=True)
 for line in generated.stdout.splitlines():
     mode, encoded = line.split(" ")
-    add_aac(mode, base64.b64decode(encoded))
+    data = base64.b64decode(encoded)
+    if mode == "o":
+        cases.add((mode, data))
+    else:
+        add_aac(mode, data)
 
-fixtures = (crate.parents[1] / "Tests/LoomAudioPayloadTests/FLACTests.swift").read_text()
+fixtures = (swift_tests / "FLACTests.swift").read_text()
 encoded_flac = re.findall(r'private static let (?:stereoFile|deepFile) = decode\("""(.*?)"""\)', fixtures, re.S)
 if len(encoded_flac) != 2:
     raise RuntimeError("Expected the two Swift FLAC reference fixtures")

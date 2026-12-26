@@ -1,6 +1,6 @@
 use loom_audio_payload::{
-    Error, Limits, Pcm, decode_adts, decode_caf, decode_flac, decode_interchange, decode_movie,
-    decode_ogg, decode_wave,
+    Error, Limits, Pcm, decode_adts, decode_caf, decode_file, decode_flac, decode_interchange,
+    decode_movie, decode_ogg, decode_wave,
 };
 use std::io::{self, BufRead, BufWriter, Write};
 
@@ -22,6 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             input.push(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?);
         }
         let result = match mode {
+            "s" => decode_file(&input, limits),
             "p" => Pcm::parse(&input, limits).and_then(|p| p.decode()),
             "o" => decode_ogg(&input, limits),
             "a" => decode_adts(&input, limits),

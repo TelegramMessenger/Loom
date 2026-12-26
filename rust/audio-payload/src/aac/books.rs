@@ -37,61 +37,125 @@ static INDEX: LazyLock<[Book; 12]> = LazyLock::new(|| {
     })
 });
 
-fn read_symbol(bits: &mut Bits<'_>, number: usize) -> usize {
-    let book = &INDEX[number];
-    let window = bits.window();
+fn codeword(book: &Book, window: u64) -> (usize, usize) {
     let entry = book.quick[(window >> 55) as usize];
     if entry != 0 {
-        bits.skip(usize::from(entry & 31));
-        return usize::from(entry >> 5);
+        return (usize::from(entry >> 5), usize::from(entry & 31));
     }
     let (mut first, mut base) = (0usize, 0usize);
     for (i, &count) in book.counts.iter().enumerate() {
         let code = (window >> (63 - i)) as usize;
         if code >= first && code - first < usize::from(count) {
-            bits.skip(i + 1);
-            return usize::from(book.symbols[base + code - first]);
+            return (usize::from(book.symbols[base + code - first]), i + 1);
         }
         base += usize::from(count);
         first = (first + usize::from(count)) << 1;
     }
-    0
+    (0, 0)
 }
-
 pub(super) fn factor(bits: &mut Bits<'_>) -> i32 {
-    read_symbol(bits, 0) as i32 - 60
+    let (value, length) = codeword(&INDEX[0], bits.window());
+    bits.skip(length);
+    value as i32 - 60
 }
 
-fn tuple(bits: &mut Bits<'_>, book: usize) -> Result<[f32; 4], Error> {
-    let symbol = read_symbol(bits, book) as i32;
-    let (values, signed) = match book {
-        1..=4 => {
-            let signed = book <= 2;
-            let shift = i32::from(signed);
-            (
-                [symbol / 27, symbol / 9 % 3, symbol / 3 % 3, symbol % 3].map(|v| v - shift),
-                signed,
-            )
+#[derive(Clone, Copy)]
+struct Symbol {
+    values: [f32; 4],
+    signs: u8,
+    escapes: u8,
+}
+static SYMBOLS: LazyLock<[Vec<Symbol>; 12]> = LazyLock::new(|| {
+    std::array::from_fn(|book| {
+        (0..BOOKS[book].1.len() as i32)
+            .map(|symbol| {
+                let (values, signed) = match book {
+                    1..=4 => {
+                        let signed = book <= 2;
+                        let shift = i32::from(signed);
+                        (
+                            [symbol / 27, symbol / 9 % 3, symbol / 3 % 3, symbol % 3]
+                                .map(|v| v - shift),
+                            signed,
+                        )
+                    }
+                    5..=11 => {
+                        let (base, shift) = match book {
+                            5 | 6 => (9, 4),
+                            7 | 8 => (8, 0),
+                            9 | 10 => (13, 0),
+                            _ => (17, 0),
+                        };
+                        (
+                            [symbol / base - shift, symbol % base - shift, 0, 0],
+                            shift > 0,
+                        )
+                    }
+                    _ => ([0; 4], false),
+                };
+                let signs = if signed {
+                    0
+                } else {
+                    values
+                        .iter()
+                        .fold(0u8, |mask, &v| (mask << 1) | u8::from(v != 0))
+                };
+                let escapes = values
+                    .iter()
+                    .fold(0u8, |mask, &v| (mask << 1) | u8::from(v == 16));
+                Symbol {
+                    values: values.map(|v| {
+                        let x = POWERS[v.unsigned_abs() as usize];
+                        if v < 0 { -x } else { x }
+                    }),
+                    signs,
+                    escapes,
+                }
+            })
+            .collect()
+    })
+});
+static SIGN_BITS: [[[u32; 4]; 16]; 16] = {
+    let mut table = [[[0; 4]; 16]; 16];
+    let mut mask = 1usize;
+    while mask < 16 {
+        let mut signs = 0;
+        while signs < 1usize << mask.count_ones() {
+            let mut bit = mask.count_ones();
+            let mut lane = 0;
+            while lane < 4 {
+                if mask & (8 >> lane) != 0 {
+                    bit -= 1;
+                    table[mask][signs][lane] = ((signs as u32 >> bit) & 1) << 31;
+                }
+                lane += 1;
+            }
+            signs += 1;
         }
-        5..=11 => {
-            let (base, shift) = match book {
-                5 | 6 => (9, 4),
-                7 | 8 => (8, 0),
-                9 | 10 => (13, 0),
-                _ => (17, 0),
-            };
-            (
-                [symbol / base - shift, symbol % base - shift, 0, 0],
-                shift > 0,
-            )
-        }
-        _ => return Err(Error::BadFormat),
-    };
-    let signs = values.map(|v| v < 0 || (!signed && v != 0 && bits.read(1) != 0));
-    let mut out = [0.0; 4];
-    for lane in 0..4 {
-        let mut n = values[lane].unsigned_abs() as usize;
-        if !signed && n == 16 {
+        mask += 1;
+    }
+    table
+};
+fn tuple(bits: &mut Bits<'_>, book: &Book, symbols: &[Symbol]) -> Result<[f32; 4], Error> {
+    let window = bits.window();
+    let (symbol, length) = codeword(book, window);
+    let entry = symbols[symbol];
+    let count = entry.signs.count_ones() as usize;
+    bits.skip(length + count);
+    if count == 0 {
+        return Ok(entry.values);
+    }
+    let signs = ((window << length) >> (64 - count)) as usize;
+    let flips = SIGN_BITS[entry.signs as usize][signs];
+    let mut out = entry.values;
+    if entry.escapes == 0 {
+        return Ok(std::array::from_fn(|lane| {
+            f32::from_bits(out[lane].to_bits() ^ flips[lane])
+        }));
+    }
+    for (lane, value) in out.iter_mut().enumerate() {
+        let flag = 1 << (3 - lane);
+        if entry.escapes & flag != 0 {
             let mut width = 4;
             while bits.read(1) != 0 {
                 width += 1;
@@ -99,18 +163,22 @@ fn tuple(bits: &mut Bits<'_>, book: usize) -> Result<[f32; 4], Error> {
                     return Err(Error::BadFormat);
                 }
             }
-            n = (1 << width) + bits.read(width) as usize;
+            *value = POWERS[(1 << width) + bits.read(width) as usize];
         }
-        out[lane] = if signs[lane] { -POWERS[n] } else { POWERS[n] };
+        *value = f32::from_bits(value.to_bits() ^ flips[lane]);
     }
     Ok(out)
 }
 
-pub(super) fn lines(bits: &mut Bits<'_>, number: usize) -> Result<[f32; 4], Error> {
-    let mut result = tuple(bits, number)?;
-    if number >= 5 {
-        let second = tuple(bits, number)?;
-        result[2..].copy_from_slice(&second[..2]);
+pub(super) fn decode_lines(number: usize) -> impl Fn(&mut Bits<'_>) -> Result<[f32; 4], Error> {
+    let book = &INDEX[number];
+    let symbols = &SYMBOLS[number];
+    move |bits| {
+        let mut result = tuple(bits, book, symbols)?;
+        if number >= 5 {
+            let second = tuple(bits, book, symbols)?;
+            result[2..].copy_from_slice(&second[..2]);
+        }
+        Ok(result)
     }
-    Ok(result)
 }

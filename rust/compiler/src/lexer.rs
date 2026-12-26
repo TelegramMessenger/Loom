@@ -2,7 +2,7 @@ use crate::parse_double;
 
 use crate::CompileError;
 use crate::syntax::Location;
-use crate::text::{clusters, is_letter, is_number, is_whitespace};
+use crate::text::{is_letter, is_number, is_whitespace, source_columns};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenKind {
@@ -57,7 +57,7 @@ enum Region {
 
 impl<'a> Lexer<'a> {
     pub fn new(source: &'a str, offset_base: u64, line: u32) -> Self {
-        Lexer { source, chars: clusters(source), i: 0, line, col: 1, u16: offset_base, one_line_strings: false }
+        Lexer { source, chars: source_columns(source), i: 0, line, col: 1, u16: offset_base, one_line_strings: false }
     }
 
     fn at(&self, k: usize) -> &'a str {

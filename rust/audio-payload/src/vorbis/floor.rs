@@ -272,6 +272,15 @@ impl Floor {
                     if h < 0 {
                         continue;
                     }
+                    if h == y {
+                        let gain = LEVELS[y as usize];
+                        let end = next.min(plane.len());
+                        for v in plane.get_mut(x..end).into_iter().flatten() {
+                            *v *= gain;
+                        }
+                        x = next;
+                        continue;
+                    }
                     let dx = (next - x) as i32;
                     let diff = h - y;
                     let base = diff / dx;
@@ -279,8 +288,9 @@ impl Floor {
                     let rest = diff.abs() - base.abs() * dx;
                     let mut error = 0;
                     let mut level = y;
+                    let levels = &*LEVELS;
                     for v in plane.iter_mut().take(next).skip(x) {
-                        *v *= LEVELS[level as usize];
+                        *v *= levels[level as usize];
                         error += rest;
                         if error >= dx {
                             error -= dx;
@@ -292,8 +302,9 @@ impl Floor {
                     x = next;
                     y = h;
                 }
+                let gain = LEVELS[y as usize];
                 for v in plane.iter_mut().skip(x) {
-                    *v *= LEVELS[y as usize];
+                    *v *= gain;
                 }
             }
             _ => {}

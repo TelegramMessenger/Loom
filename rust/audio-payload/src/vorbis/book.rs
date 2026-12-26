@@ -24,6 +24,9 @@ impl<'a> Bits<'a> {
     }
     fn window(&self) -> u64 {
         let data = self.data.get(self.position / 8..).unwrap_or_default();
+        if let Some(word) = data.first_chunk::<8>() {
+            return u64::from_le_bytes(*word) >> (self.position % 8);
+        }
         let mut word = [0; 8];
         let len = data.len().min(8);
         word[..len].copy_from_slice(&data[..len]);
@@ -247,5 +250,138 @@ impl Book {
         } else {
             self.numbers.get(p).copied()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bits, Book};
+
+    #[test]
+    fn skips_over_word_boundaries_and_counts_missing_bits() {
+        let mut b = Bits::new(&[
+            0xaa, 0x55, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33,
+        ])
+        .unwrap();
+        assert_eq!(b.read(0), 0);
+        assert_eq!(b.read(8), 0xaa);
+        b.skip(3);
+        assert_eq!(b.read(5), 0x55 >> 3);
+        assert_eq!(b.read(32), 0x78563412);
+        b.skip(40);
+        assert_eq!(b.end - b.position, 16);
+        assert_eq!(b.read(16), 0x3322);
+        assert_eq!(b.position, b.end);
+        b.skip(7);
+        assert_eq!(b.position - b.end, 7);
+        assert_eq!(b.read(4), 0);
+        assert_eq!(b.position - b.end, 11);
+        let mut short = Bits::new(&[0x5a, 0xa5]).unwrap();
+        short.skip(96);
+        assert_eq!(short.position - short.end, 80);
+        short.skip(5);
+        assert_eq!(short.position - short.end, 85);
+    }
+
+    #[test]
+    fn sparse_books_keep_source_entry_numbers_and_decode_only_used_values() {
+        let mut room = (1 << 20, 1 << 22);
+        let mut bits = Bits::new(&[
+            66, 67, 86, 2, 0, 9, 0, 0, 10, 12, 12, 196, 0, 0, 128, 120, 0, 0, 128, 216, 8, 58,
+        ])
+        .unwrap();
+        let shared = Book::new(&mut bits, &mut room).unwrap();
+        assert!(shared.has_values);
+        assert_eq!(shared.values.len(), 6);
+        let mut probe = Bits::new(&[13, 0, 0, 0]).unwrap();
+        let positions: [usize; 3] = std::array::from_fn(|_| shared.place(&mut probe).unwrap());
+        assert_eq!(positions, [1, 2, 0]);
+        let mut probe = Bits::new(&[13, 0, 0, 0]).unwrap();
+        assert_eq!(
+            std::array::from_fn::<_, 3, _>(|_| shared.decode(&mut probe)),
+            [Some(3), Some(6), Some(1)]
+        );
+        for (index, expected) in positions.into_iter().zip([
+            [-2.0 / 16.0, 1.0 / 16.0],
+            [-2.0 / 16.0, 4.0 / 16.0],
+            [1.0 / 16.0, -2.0 / 16.0],
+        ]) {
+            assert_eq!(&shared.values[index * 2..index * 2 + 2], &expected);
+        }
+        let mut bits = Bits::new(&[
+            66, 67, 86, 2, 0, 4, 0, 0, 10, 4, 50, 0, 0, 32, 30, 0, 0, 32, 54, 67, 134, 202, 14, 1,
+        ])
+        .unwrap();
+        let direct = Book::new(&mut bits, &mut room).unwrap();
+        assert_eq!(direct.values.len(), 4);
+        let mut probe = Bits::new(&[2, 0, 0, 0]).unwrap();
+        for expected in [[0.0, 1.0 / 16.0], [4.0 / 16.0, 9.0 / 16.0]] {
+            let index = direct.place(&mut probe).unwrap() * 2;
+            assert_eq!(&direct.values[index..index + 2], &expected);
+        }
+    }
+    fn length_book(lengths: &[usize]) -> Result<Book, crate::Error> {
+        let mut bytes = Vec::new();
+        let mut cursor = 0;
+        let mut write = |value: usize, width| {
+            for bit in 0..width {
+                if cursor % 8 == 0 {
+                    bytes.push(0);
+                }
+                bytes[cursor / 8] |= (((value >> bit) & 1usize) as u8) << (cursor % 8);
+                cursor += 1;
+            }
+        };
+        let sparse = lengths.contains(&0);
+        write(0x564342, 24);
+        write(1, 16);
+        write(lengths.len(), 24);
+        write(0, 1);
+        write(usize::from(sparse), 1);
+        for &length in lengths {
+            if sparse {
+                write(usize::from(length > 0), 1);
+            }
+            if length > 0 {
+                write(length - 1, 5);
+            }
+        }
+        write(0, 4);
+        Book::new(&mut Bits::new(&bytes)?, &mut (1 << 20, 1 << 22))
+    }
+
+    #[test]
+    fn huffman_lengths_fill_the_tree() {
+        for lengths in [
+            &[1, 1, 1][..],
+            &[1, 2],
+            &[2, 2, 2],
+            &[0, 2],
+            &[1, 2, 3, 3, 3],
+            &[32, 32],
+        ] {
+            assert!(length_book(lengths).is_err());
+        }
+        for lengths in [&[1, 1][..], &[0, 1], &[0, 0], &[2, 1, 2]] {
+            assert!(length_book(lengths).is_ok());
+        }
+        let lengths: Vec<_> = (1..=31).chain([32, 32]).collect();
+        let deep = length_book(&lengths).unwrap();
+        for entry in 0usize..33 {
+            let ones = entry.min(32);
+            let word = (1u64 << ones) - 1;
+            let length = (entry + 1).min(32);
+            let mut bytes = word.to_le_bytes()[..length.div_ceil(8)].to_vec();
+            bytes.extend_from_slice(&[0; 8]);
+            let mut bits = Bits::new(&bytes).unwrap();
+            assert_eq!(deep.decode(&mut bits), Some(entry));
+            assert_eq!(bits.end - bits.position, bytes.len() * 8 - length);
+        }
+        assert_eq!(
+            length_book(&[0, 0])
+                .unwrap()
+                .decode(&mut Bits::new(&[255]).unwrap()),
+            None
+        );
     }
 }

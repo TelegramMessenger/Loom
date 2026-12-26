@@ -124,6 +124,7 @@ impl Channel {
             if !(1..=11).contains(&book) {
                 continue;
             }
+            let decode_lines = books::decode_lines(book);
             let scale = if pulsed {
                 1.0
             } else {
@@ -131,7 +132,7 @@ impl Channel {
             };
             for range in band.ranges() {
                 for values in spectrum[range].chunks_exact_mut(4) {
-                    let decoded = books::lines(bits, book)?;
+                    let decoded = decode_lines(bits)?;
                     for lane in 0..4 {
                         values[lane] = decoded[lane] * scale;
                     }

@@ -493,6 +493,9 @@ impl Parser {
         self.next();
         let l = self.loc();
         let name = self.ident()?;
+        if name == "openingMeta" {
+            return Err(self.error("on openingMeta is written by the compiler for `meta` values that read state"));
+        }
         let mut params = Vec::new();
         if self.is_symbol("(") {
             self.next();
@@ -729,7 +732,10 @@ impl Parser {
         if self.is_ident("if") {
             return self.if_view();
         }
-        if self.is_ident("for") || self.is_ident("ForEach") {
+        if self.is_ident("for")
+            || self.is_ident("ForEach")
+            || (self.is_ident("inline") && matches!(self.peek_ident(1), Some("for" | "ForEach")))
+        {
             return self.for_view();
         }
         if self.is_ident("slot") && self.peek_ident(1).is_some() {
@@ -764,6 +770,10 @@ impl Parser {
     #[inline(never)]
     fn for_view(&mut self) -> Result<View> {
         let l = self.loc();
+        let inline = self.is_ident("inline");
+        if inline {
+            self.next();
+        }
         self.next();
         let item = self.ident()?;
         let mut index = None;
@@ -777,13 +787,16 @@ impl Parser {
         self.next();
         let items = self.expr()?;
         let mut key = None;
-        if self.is_ident("key") || self.is_ident("id") {
+        if !inline && (self.is_ident("key") || self.is_ident("id")) {
             self.next();
             key = Some(self.expr()?);
         }
         let body = self.view_block()?;
+        if inline && self.is_symbol(".") {
+            return Err(self.error("an inline for takes no modifiers"));
+        }
         let modifiers = self.modifier_list()?;
-        Ok(View::ForEach { item, index, items, key, body, modifiers, loc: l })
+        Ok(View::ForEach { inline, item, index, items, key, body, modifiers, loc: l })
     }
 
     #[inline(never)]
@@ -866,7 +879,7 @@ impl Parser {
                 continue;
             }
             if self.is_symbol("{") {
-                args.push(Arg { label: None, value: ArgValue::Action(self.action_block()?) });
+                args.push(Arg { loc: Some(self.loc()), label: None, value: ArgValue::Action(self.action_block()?) });
             }
             modifiers.push(Modifier { name, args, loc: ml, views: None });
         }
@@ -877,10 +890,11 @@ impl Parser {
         self.expect("(")?;
         let mut args = Vec::new();
         while !self.is_symbol(")") {
+            let loc = Some(self.loc());
             let label = self.take_label();
             let value =
                 if self.is_symbol("{") { ArgValue::Action(self.action_block()?) } else { ArgValue::Expr(self.expr()?) };
-            args.push(Arg { label, value });
+            args.push(Arg { loc, label, value });
             self.comma_or(")")?;
         }
         self.next();

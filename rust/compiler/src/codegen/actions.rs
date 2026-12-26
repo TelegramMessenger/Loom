@@ -246,6 +246,12 @@ impl Codegen<'_> {
                     ops.push(ActionOp::Animate { duration, curve: None, ops: self.action_ops(inner, &scope)? });
                 }
                 Stmt::IfElse(c, t, o) => {
+                    if self.unrolling > 0
+                        && let Some(value) = self.constant(c, &scope)?
+                    {
+                        ops.extend(self.action_ops(if value.is_truthy() { t } else { o }, &scope)?);
+                        continue;
+                    }
                     let cond = self.expr_ref(c, &scope)?;
                     let then = self.action_ops(t, &scope)?;
                     ops.push(ActionOp::IfElse { cond, then, otherwise: self.action_ops(o, &scope)? });
