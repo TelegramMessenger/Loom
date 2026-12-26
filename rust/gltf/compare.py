@@ -3,6 +3,7 @@ import base64
 import gzip
 import json
 import os
+import random
 from pathlib import Path
 import struct
 import subprocess
@@ -70,7 +71,6 @@ def compare(rows):
 def fixtures():
     seeds=subprocess.check_output([swift,"seeds"]).splitlines()
     if args.stage=="textures":
-        import random
         rng=random.Random(390)
         case=json.loads(base64.b64decode(seeds[2]))
         case["textures"]=[dict(source=0)]
@@ -134,6 +134,54 @@ def fixtures():
                     for w in ([],[0.5],[10,0,0.8],[-1001]):
                         case["nodes"][1]["weights"]=w
                         yield base64.b64encode(json.dumps(case).encode())
+        clip=json.loads(open(pkg/"tests/clip.rs").read().split('br#"')[1].split('"#')[0])
+        yield base64.b64encode(json.dumps(clip).encode())
+        nan=struct.unpack("<f",struct.pack("<I",0x7fc00000))[0]
+        inf=float("inf")
+        patterns=([0,1,2],[0,1,1,2],[1,1,1],[0,0],[0,2**-149,2*2**-149],[0,1e30,3e38],[0,0.5,0.25],[-1,0,1],[nan,1,2],[0,nan,2],[0,1,nan],[nan,nan],[0,1,inf],[inf,inf],[0,0.001,0.002,0.003,5,5,5,9],[0.25])
+        for pattern_index,(first,second) in enumerate([(a,b) for a in patterns for b in ([0,1,2],[0,0.5,1,1.5],[2,3],[nan,1])]):
+            for mode in ("LINEAR","STEP","CUBICSPLINE"):
+                rng=random.Random(pattern_index*3+len(mode))
+                case=json.loads(base64.b64decode(seeds[2]))
+                def accessor(numbers,kind,width):
+                    data=struct.pack("<"+"f"*len(numbers),*numbers)
+                    case["buffers"].append(dict(byteLength=len(data),uri="data:application/octet-stream;base64,"+base64.b64encode(data).decode()))
+                    case["bufferViews"].append(dict(buffer=len(case["buffers"])-1,byteLength=len(data)))
+                    case["accessors"].append(dict(bufferView=len(case["bufferViews"])-1,componentType=5126,count=len(numbers)//width,type=kind))
+                    return len(case["accessors"])-1
+                case["nodes"][0].pop("rotation",None)
+                samplers,channels=[],[]
+                for node,path,kind,width,times in ((0,"rotation","VEC4",4,first),(1,"translation","VEC3",3,second),(1,"rotation","VEC4",4,second)):
+                    rows=len(times)*(3 if mode=="CUBICSPLINE" else 1)
+                    values=[rng.uniform(-1,1) for _ in range(rows*width)]
+                    samplers.append(dict(input=accessor(times,"SCALAR",1),output=accessor(values,kind,width),interpolation=mode))
+                    channels.append(dict(sampler=len(samplers)-1,target=dict(node=node,path=path)))
+                case["animations"]=[dict(samplers=samplers,channels=channels)]
+                yield base64.b64encode(json.dumps(case).encode())
+        for case_index in range(40):
+            rng=random.Random(700+case_index)
+            keys=rng.choice([2,3,15,16,17,33,100])
+            pool=[[0,0,0,0],[0,0,0,1],[0,0,0,-1],[1,0,0,0],[0,-1,0,0],[1e-20,0,0,0],[1e20,1e20,0,0],[0.5,0.5,0.5,0.5],[-0.5,-0.5,-0.5,-0.5],[3e-7,0,0,0],[1e-6,0,0,0]]
+            case=json.loads(base64.b64decode(seeds[2]))
+            case["nodes"][0].pop("rotation",None)
+            def accessor(numbers,kind,width):
+                data=struct.pack("<"+"f"*len(numbers),*numbers)
+                case["buffers"].append(dict(byteLength=len(data),uri="data:application/octet-stream;base64,"+base64.b64encode(data).decode()))
+                case["bufferViews"].append(dict(buffer=len(case["buffers"])-1,byteLength=len(data)))
+                case["accessors"].append(dict(bufferView=len(case["bufferViews"])-1,componentType=5126,count=len(numbers)//width,type=kind))
+                return len(case["accessors"])-1
+            times=sorted(rng.choice([0,0.5,1,1.5,2,2.5,3,rng.random()*3]) for _ in range(keys))
+            other=sorted(rng.random()*3 for _ in range(rng.choice([1,2,5,40])))
+            values=[]
+            for _ in range(keys):
+                values.extend(rng.choice(pool) if rng.random()<0.4 else [rng.gauss(0,1) for _ in range(4)])
+            second=[]
+            for _ in other:
+                second.extend([rng.gauss(0,1) for _ in range(4)])
+            samplers=[dict(input=accessor(times,"SCALAR",1),output=accessor(values,"VEC4",4),interpolation="LINEAR"),
+                      dict(input=accessor(other,"SCALAR",1),output=accessor(second,"VEC4",4),interpolation="LINEAR")]
+            case["animations"]=[dict(samplers=samplers,channels=[dict(sampler=0,target=dict(node=1,path="rotation")),dict(sampler=1,target=dict(node=0,path="rotation"))])]
+            yield base64.b64encode(json.dumps(case).encode())
         return
     if args.stage=="static":
         for count in (3,300000):

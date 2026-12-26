@@ -1,4 +1,10 @@
-use super::{math::*, scene::sanitize, skin::Skeleton, *};
+use super::{
+    math::*,
+    scene::sanitize,
+    skin::Skeleton,
+    slerp::{LANES, Unit, slerp, slerp_lanes},
+    *,
+};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
@@ -370,31 +376,6 @@ pub(super) fn track_times(
     }
     Ok(times)
 }
-fn slerp(a: V4, b: V4, t: f32) -> V4 {
-    let dot = |a: V4, b: V4| {
-        let [x, y, z, w] = std::array::from_fn(|i| a[i] * b[i]);
-        if cfg!(target_vendor = "apple") {
-            (x + z) + (y + w)
-        } else {
-            x + y + z + w
-        }
-    };
-    let b = if dot(a, b) < 0. { b.map(|v| -v) } else { b };
-    let a = normalized(a);
-    let mut b = normalized(b);
-    if dot(a, b) < 0. {
-        b = b.map(|v| -v)
-    }
-    let angle = 2.
-        * length4(std::array::from_fn(|i| a[i] - b[i]))
-            .atan2(length4(std::array::from_fn(|i| a[i] + b[i])));
-    let sinc = |x: f32| if x == 0. { 1. } else { x.sin() / x };
-    let scale = quaternion_reciprocal(sinc(angle));
-    let x = sinc((1. - t) * angle) * scale * (1. - t);
-    let y = sinc(t * angle) * scale * t;
-    let v = std::array::from_fn(|i| x * a[i] + y * b[i]);
-    rotation_normalize(v)
-}
 impl Data {
     fn pieces(&self, start: f32, end: f32) -> Result<usize> {
         let middle = start + (end - start) * 0.5;
@@ -432,24 +413,98 @@ impl Data {
         Ok(pieces as usize)
     }
     fn sampled(&self, times: &[f32]) -> Vec<f32> {
-        let mut values = Vec::with_capacity(times.len() * self.components);
-        for &t in times {
-            let mut v = self.sample(t);
-            if self.components == 4 {
+        let c = self.components;
+        let mut values = vec![0.; times.len() * c];
+        let ordered = self.times.iter().all(|t| !t.is_nan());
+        let rotating = c == 4 && self.mode == Mode::Linear;
+        let units: Vec<Unit> = if rotating {
+            (0..self.times.len())
+                .map(|k| Unit::new(self.key(k)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut pending = Vec::with_capacity(LANES);
+        let mut places = Vec::with_capacity(LANES);
+        let (mut cursor, mut before) = (0, f32::NEG_INFINITY);
+        for (index, &t) in times.iter().enumerate() {
+            let hi = if ordered && t >= before {
+                before = t;
+                while cursor < self.times.len() && self.times[cursor] <= t {
+                    cursor += 1;
+                }
+                cursor
+            } else {
+                self.times.partition_point(|&x| x <= t)
+            };
+            let inside = hi >= 1
+                && hi < self.times.len()
+                && t > self.times[0]
+                && t < self.times[self.times.len() - 1];
+            if inside && self.mode == Mode::Linear {
+                let (lo, span) = (hi - 1, self.times[hi] - self.times[hi - 1]);
+                let u = if span > 1e-9 {
+                    ((t - self.times[lo]) / span).clamp(0., 1.)
+                } else {
+                    0.
+                };
+                if c == 3 {
+                    let (a, b) = (
+                        &self.values[lo * 3..lo * 3 + 3],
+                        &self.values[hi * 3..hi * 3 + 3],
+                    );
+                    values[index * 3..index * 3 + 3].copy_from_slice(&[
+                        a[0] + u * (b[0] - a[0]),
+                        a[1] + u * (b[1] - a[1]),
+                        a[2] + u * (b[2] - a[2]),
+                    ]);
+                    continue;
+                }
+                if rotating {
+                    pending.push((units[lo], units[hi], u));
+                    places.push(index);
+                    if pending.len() == LANES {
+                        self.flush(&mut values, &mut pending, &mut places);
+                    }
+                    continue;
+                }
+            }
+            let mut v = self.sample(t, hi, &units);
+            if c == 4 {
                 v = normalized(v)
             }
-            values.extend_from_slice(&v[..self.components])
+            values[index * c..index * c + c].copy_from_slice(&v[..c]);
         }
+        self.flush(&mut values, &mut pending, &mut places);
         values
     }
-    fn sample(&self, t: f32) -> V4 {
+    fn flush(
+        &self,
+        values: &mut [f32],
+        pending: &mut Vec<(Unit, Unit, f32)>,
+        places: &mut Vec<usize>,
+    ) {
+        if pending.is_empty() {
+            return;
+        }
+        let results = slerp_lanes(pending);
+        for (&index, v) in places.iter().zip(results) {
+            values[index * 4..index * 4 + 4].copy_from_slice(&v);
+        }
+        pending.clear();
+        places.clear();
+    }
+    fn key(&self, k: usize) -> V4 {
+        let c = self.components;
+        let data = &self.values[k * c..k * c + c];
+        let mut key = [0.; 4];
+        key[..c].copy_from_slice(data);
+        key
+    }
+    fn sample(&self, t: f32, hi: usize, units: &[Unit]) -> V4 {
         let c = self.components;
         let cubic = self.mode == Mode::Cubic;
-        let read = |k: usize| {
-            let data = &self.values[k * c..];
-            [data[0], data[1], data[2], if c == 4 { data[3] } else { 0. }]
-        };
-        let value = |k| read(if cubic { k * 3 + 1 } else { k });
+        let value = |k| self.key(if cubic { k * 3 + 1 } else { k });
         let last = self.times.len() - 1;
         if last == 0 || t <= self.times[0] {
             return value(0);
@@ -457,7 +512,6 @@ impl Data {
         if t >= self.times[last] {
             return value(last);
         }
-        let hi = self.times.partition_point(|&x| x <= t);
         let lo = hi - 1;
         let span = self.times[hi] - self.times[lo];
         let u = if span > 1e-9 {
@@ -469,7 +523,7 @@ impl Data {
         let b = value(hi);
         match self.mode {
             Mode::Step => a,
-            Mode::Linear if c == 4 => slerp(a, b, u),
+            Mode::Linear if c == 4 => slerp(units[lo], units[hi], u),
             Mode::Linear => std::array::from_fn(|i| a[i] + u * (b[i] - a[i])),
             Mode::Cubic => {
                 let u2 = u * u;
@@ -478,8 +532,8 @@ impl Data {
                 let h10 = u3 - 2. * u2 + u;
                 let h01 = -2. * u3 + 3. * u2;
                 let h11 = u3 - u2;
-                let x = read(lo * 3 + 2);
-                let y = read(hi * 3);
+                let x = self.key(lo * 3 + 2);
+                let y = self.key(hi * 3);
                 std::array::from_fn(|i| {
                     h00 * a[i] + h10 * span * x[i] + h01 * b[i] + h11 * span * y[i]
                 })

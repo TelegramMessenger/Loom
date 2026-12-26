@@ -214,4 +214,5 @@ pub use model::{encoded_payload, encoded_payload_with_budget};
 mod animation;
 mod image;
 mod skin;
+mod slerp;
 mod texture;

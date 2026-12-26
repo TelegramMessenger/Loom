@@ -118,7 +118,7 @@ def colours(count, rng):
     return array("f", (rng.random() for _ in range(count * 4)))
 
 
-def static_model(side, wide=True, normals=True, uv=False, colour=False, copies=1, scale=1.0):
+def static_model(side, wide=True, normals=True, uv=False, colour=False, copies=1, scale=1.0, colour16=False):
     rng = random.Random(7)
     model = Model()
     meshes, nodes = [], []
@@ -133,6 +133,8 @@ def static_model(side, wide=True, normals=True, uv=False, colour=False, copies=1
             attributes["TEXCOORD_0"] = model.add(coordinate.tobytes(), 5126, "VEC2", count, target=34962)
         if colour:
             attributes["COLOR_0"] = model.add(colours(count, rng).tobytes(), 5126, "VEC4", count, target=34962)
+        if colour16:
+            attributes["COLOR_0"] = model.add(array("H", (rng.randrange(65536) for _ in range(count * 4))).tobytes(), 5123, "VEC4", count, normalized=True, target=34962)
         data = indices if wide else array("H", indices)
         index = model.add(data.tobytes(), 5125 if wide else 5123, "SCALAR", len(indices), target=34963)
         meshes.append({"primitives": [{"attributes": attributes, "indices": index}]})
@@ -264,6 +266,7 @@ makers = {
     "1M triangles, 32 bit indices, normals, uv, colour": lambda: static_model(708, uv=True, colour=True),
     "1M triangles, 16 bit indices, 8 meshes with normals": lambda: static_model(256, wide=False, copies=8),
     "1M triangles, quantised attributes": lambda: quantised_model(708),
+    "1M triangles, 16 bit colours": lambda: static_model(708, colour16=True),
     "10,000 nodes, 4,000 small meshes": many_meshes,
     "skin with 256 joints, 600 keys per channel": skinned,
     "16 morph targets of 100k vertices, 2000 keys": morphing,

@@ -12,22 +12,54 @@ pub(super) struct Skeleton {
     pub rigid: Vec<Option<usize>>,
     pub maps: Vec<Vec<u16>>,
 }
+fn pairs(p: V4, q: V4) -> [f32; 6] {
+    [
+        p[0] * q[1] - q[0] * p[1],
+        p[0] * q[2] - q[0] * p[2],
+        p[0] * q[3] - q[0] * p[3],
+        p[1] * q[2] - q[1] * p[2],
+        p[1] * q[3] - q[1] * p[3],
+        p[2] * q[3] - q[2] * p[3],
+    ]
+}
 fn inverse(m: &Matrix) -> Option<Matrix> {
-    let [a, b, c, t] = m.map(xyz);
-    let columns = [cross(b, c), cross(c, a), cross(a, b)];
-    let det = dot(a, columns[0]);
-    let [x, y, z] = [a, b, c].map(|v| dot(v, v).sqrt());
+    let [a, b, c, d] = *m;
+    let [va, vb, vc] = [a, b, c].map(xyz);
+    let det = dot(va, cross(vb, vc));
+    let [x, y, z] = [va, vb, vc].map(|v| dot(v, v).sqrt());
     if !(det.abs() > 1e-7 * (x * y * z)) {
         return None;
     }
-    let mut inv = IDENTITY;
-    let scale = 1.0 / det;
-    for (row, col) in columns.into_iter().enumerate() {
-        for i in 0..3 {
-            inv[i][row] = col[i] * scale
-        }
-        inv[3][row] = 0.0 - dot(t, col) * scale;
-    }
+    let (l, u) = (pairs(a, b), pairs(c, d));
+    let first = l[0] * u[5] - l[1] * u[4] + l[2] * u[3];
+    let scale = 1.0 / (first + l[3] * u[2] - l[4] * u[1] + l[5] * u[0]);
+    let inv = [
+        [
+            b[1] * u[5] - b[2] * u[4] + b[3] * u[3],
+            a[2] * u[4] - a[1] * u[5] - a[3] * u[3],
+            d[1] * l[5] - d[2] * l[4] + d[3] * l[3],
+            c[2] * l[4] - c[1] * l[5] - c[3] * l[3],
+        ],
+        [
+            b[2] * u[2] - b[0] * u[5] - b[3] * u[1],
+            a[0] * u[5] - a[2] * u[2] + a[3] * u[1],
+            d[2] * l[2] - d[0] * l[5] - d[3] * l[1],
+            c[0] * l[5] - c[2] * l[2] + c[3] * l[1],
+        ],
+        [
+            b[0] * u[4] - b[1] * u[2] + b[3] * u[0],
+            a[1] * u[2] - a[0] * u[4] - a[3] * u[0],
+            d[0] * l[4] - d[1] * l[2] + d[3] * l[0],
+            c[1] * l[2] - c[0] * l[4] - c[3] * l[0],
+        ],
+        [
+            b[1] * u[1] - b[0] * u[3] - b[2] * u[0],
+            a[0] * u[3] - a[1] * u[1] + a[2] * u[0],
+            d[1] * l[1] - d[0] * l[3] - d[2] * l[0],
+            c[0] * l[3] - c[1] * l[1] + c[2] * l[0],
+        ],
+    ]
+    .map(|column| column.map(|v| v * scale));
     finite(&inv).then_some(inv)
 }
 fn translation(m: &Matrix, sign: f32) -> Matrix {

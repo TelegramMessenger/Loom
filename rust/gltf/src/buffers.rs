@@ -674,7 +674,11 @@ impl Store<'_> {
         let out = if let FloatCache::Packed(view) = self.cache[i] {
             self.packed(view, a, what)?
         } else {
-            self.read(i, a, what, |n| a.float(n))?
+            if a.component == 5126 {
+                self.read(i, a, what, f32::from_bits)?
+            } else {
+                self.read(i, a, what, |n| a.float(n))?
+            }
         };
         if out.iter().any(|v| !v.is_finite()) {
             return Err(Malformed(format!("{what} has non-finite values")));
