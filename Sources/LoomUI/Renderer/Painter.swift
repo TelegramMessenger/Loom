@@ -2416,10 +2416,17 @@ public final class Painter {
             recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked, mode), isPending: pending))
             return pending
         }
-        let id = shown.id
-        let size = shown.size
-        if size.width > 0 { _ = c.image(id, rect, picture: (LoomImagePlacement(mode) ?? .fit).rect(of: size, in: rect), radii, time: time, tint: tint) }
-        recordPicture(id, tint: tint, hosted: (name, asked, mode), isHeld: held != nil)
+        func paint(_ picture: HostPicture, on c: Canvas) {
+            let size = picture.size
+            if size.width > 0 { _ = c.image(picture.id, rect, picture: (LoomImagePlacement(mode) ?? .fit).rect(of: size, in: rect), radii, time: time, tint: tint) }
+        }
+        if let leaving = shown.leaving {
+            cross(.fade, leaving.arrival, by: rect.size, on: c, from: { paint(HostPicture(id: leaving.id, scale: shown.scale), on: $0) }, to: { paint(shown, on: $0) })
+            again(1.0 / 60)
+        } else {
+            paint(shown, on: c)
+        }
+        recordPicture(shown.id, tint: tint, hosted: (name, asked, mode), isHeld: held != nil)
         if let next = picture?.next { expect(next) }
         return true
     }

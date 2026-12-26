@@ -893,34 +893,36 @@ final class HostImageTests: XCTestCase {
             return LoomImageRequest {}
         }
 
-        func deliver(_ picture: LoomPixelImage?, to name: String) { pending[name]?.forEach { $0(picture, false) } }
+        func deliver(_ picture: LoomPixelImage?, to name: String, animated: Bool = false) { pending[name]?.forEach { $0(picture, animated) } }
     }
 
     private enum Step {
         case asks(String, side: Int = 40)
-        case arrives(String, String?)
+        case arrives(String, String?, animated: Bool = false)
         case passes(Double)
     }
 
-    private func shown(_ modifiers: String = "", over other: String = "", inRow: Bool = false, after steps: [Step]) throws -> (color: String, asked: [String], replayed: Int) {
+    private func shown(_ modifiers: String = "", over other: String = "", inRow: Bool = false, after steps: [Step]) throws -> (color: String, asked: [String], replayed: Int, pixel: (r: Int, g: Int, b: Int), wake: Double?) {
         let image = "Image(name).contentMode(\"stretch\").frame(width: side, height: 40)" + modifiers
         let body = inRow ? "ScrollView { List(spacing: 0) { for i in range(9) key i { HStack(spacing: 0) { \(image) Spacer() } } } }" : "ZStack(alignment: .topLeading) { \(other) \(image) }"
         let window = LoomViewWindow(size: size), peers = Peers(), (red, green) = try pictures()
         try DesktopStage(window, title: "Peers").show()
         let view = try show(.light, peers, in: window, source: "state name = \"peer:1\"\nstate side = 40\n\(body).fillWidth().fillHeight()")
         shownTime = 1
+        LoomHostMotion.now = { self.shownTime ?? LoomHostClock.now }
         nextFrame = { index in
             guard index < steps.count else { return false }
             switch steps[index] {
             case let .asks(name, side):
                 view.runtime.set("name", .string(name))
                 view.runtime.set("side", .int(side))
-            case let .arrives(name, color): peers.deliver(color.map { $0 == "red" ? red : green }, to: name)
+            case let .arrives(name, color, animated): peers.deliver(color.map { $0 == "red" ? red : green }, to: name, animated: animated)
             case let .passes(seconds): self.shownTime = (self.shownTime ?? 0) + seconds
             }
             return true
         }
-        return (seen(try capture(), 0)[0], peers.asked, (view.surface as? Screen)?.painter.replayed ?? 0)
+        let picture = try capture(), painter = (view.surface as? Screen)?.painter
+        return (seen(picture, 0)[0], peers.asked, painter?.replayed ?? 0, picture.rgb(28, 48), painter?.wake)
     }
 
     func testANewVersionIsAskedForAndReplacesTheOldOneWithoutAFadeWhenItArrives() throws {
@@ -1010,6 +1012,72 @@ final class HostImageTests: XCTestCase {
         let steps: [Step] = [.arrives("peer:1", "red"), .asks("peer:1", side: 48), .arrives("peer:1", "red"), .passes(0.1)]
         XCTAssertEqual(try shown(tinted, after: Array(steps.prefix(1))).color, "green")
         XCTAssertEqual(try shown(tinted, after: steps).color, "red")
+    }
+
+    func testAPictureThatItsSourceAnimatesFadesInEvenlyOverTheOneBefore() throws {
+        for inRow in [false, true] {
+            let label = "in a row: \(inRow)", red = Step.arrives("peer:1", "red"), green = Step.arrives("peer:1", "green", animated: true)
+            func color(_ steps: Step...) throws -> String { try shown(inRow: inRow, after: [red] + steps).color }
+            XCTAssertEqual(try color(green), "red", label)
+            for (seconds, r, g) in [(0.05, 172, 68), (0.15, 78, 142)] {
+                let pixel = try shown(inRow: inRow, after: [red, green, .passes(seconds)]).pixel
+                XCTAssertTrue(abs(pixel.r - r) <= 4 && abs(pixel.g - g) <= 4 && abs(pixel.b - 20) <= 4, "\(label) after \(seconds): \(pixel)")
+            }
+            XCTAssertEqual(try color(green, .passes(0.3)), "green", label)
+            XCTAssertEqual(try color(.arrives("peer:1", "green")), "green", label)
+            XCTAssertEqual(try color(green, .passes(0.1), .arrives("peer:1", nil)), "empty", label)
+            XCTAssertEqual(try color(.arrives("peer:1", nil), green), "green", label)
+            XCTAssertEqual(try shown(inRow: inRow, after: [green]).color, "green", label)
+        }
+    }
+
+    func testANewVersionOrSizeFadesOnlyWhenItsSourceAnimatesIt() throws {
+        for (name, side) in [("peer:1@large", 40), ("peer:1", 48)] {
+            func color(animated: Bool) throws -> String {
+                try shown(after: [.arrives("peer:1", "red"), .asks(name, side: side), .arrives(name, "green", animated: animated), .passes(0.1)]).color
+            }
+            XCTAssertEqual(try color(animated: true), "mixed", "\(name) \(side)")
+            XCTAssertEqual(try color(animated: false), "green", "\(name) \(side)")
+        }
+    }
+
+    func testARunningFadeOutlivesAPlainPictureAndANewSizeButNotAnotherAnimatedOne() throws {
+        let fading: [Step] = [.arrives("peer:1", "red"), .arrives("peer:1", "green", animated: true), .passes(0.1)]
+        func color(_ steps: Step...) throws -> String { try shown(after: fading + steps).color }
+        XCTAssertEqual(try color(.arrives("peer:1", "green")), "mixed")
+        XCTAssertEqual(try color(.asks("peer:1", side: 48)), "mixed")
+        XCTAssertEqual(try color(.asks("peer:1", side: 48), .arrives("peer:1", "green")), "mixed")
+        XCTAssertEqual(try color(.asks("peer:1", side: 48), .arrives("peer:1", "green"), .passes(0.2)), "green")
+        XCTAssertEqual(try color(.arrives("peer:1", "red", animated: true)), "green")
+        XCTAssertEqual(try color(.arrives("peer:1", "red", animated: true), .passes(0.15)), "mixed")
+        XCTAssertEqual(try color(.arrives("peer:1", "red", animated: true), .passes(0.3)), "red")
+    }
+
+    func testAnArrivingPictureAsksForFramesOnlyWhileItFades() throws {
+        for inRow in [false, true] {
+            func after(_ times: [Double], animated: Bool = true) throws -> (replayed: Int, wake: Double?) {
+                let resting: [Step] = [.arrives("peer:1", "red")] + Array(repeating: .passes(0.25), count: 4)
+                let shown = try shown(inRow: inRow, after: resting + [.arrives("peer:1", "green", animated: animated)] + times.map { Step.passes($0) })
+                return (shown.replayed, shown.wake)
+            }
+            let label = "in a row: \(inRow)", ended = try after([0.1, 0.2])
+            for times in [[], [0.1]] {
+                XCTAssertEqual(try after(times).wake, 1.0 / 60, label)
+                XCTAssertNotEqual(try after(times, animated: false).wake, 1.0 / 60, label)
+            }
+            XCTAssertEqual(ended.wake, try after([0.1, 0.2], animated: false).wake, label)
+            if inRow { XCTAssertGreaterThan(try after([0.1, 0.2] + Array(repeating: 0.25, count: 16)).replayed, ended.replayed) }
+        }
+    }
+
+    func testAShotShowsAnAnimatedPictureWhole() throws {
+        let window = LoomViewWindow(size: size), peers = Peers(), (red, green) = try pictures()
+        _ = try show(.light, peers, in: window, source: shelf("peer:1"))
+        let picture = try shot(window, ["--wait", "0.1"], during: {
+            peers.deliver(red, to: "peer:1")
+            peers.deliver(green, to: "peer:1", animated: true)
+        }).picture
+        XCTAssertEqual(seen(picture, 0), ["green"])
     }
 }
 #endif

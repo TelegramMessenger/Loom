@@ -131,14 +131,8 @@ extension Painter {
         }
         func ellipse(_ r: CGRect, _ ink: Ink, _ c: Canvas) {
             guard r.width > 0, r.height > 0 else { return }
-            let x = Double(r.midX), y = Double(r.midY), rx = Double(r.width) / 2, ry = Double(r.height) / 2, bend = 0.5522847498
             loom_path_begin()
-            c.move(x + rx, y)
-            for (px, py) in [(1.0, 0.0), (0, 1), (-1, 0), (0, -1)] {
-                let (nx, ny) = (-py, px)
-                c.cubic(x + rx * (px + nx * bend), y + ry * (py + ny * bend), x + rx * (nx + px * bend), y + ry * (ny + py * bend), x + rx * nx, y + ry * ny)
-            }
-            loom_path_close()
+            c.ellipse(Double(r.midX), Double(r.midY), Double(r.width) / 2, Double(r.height) / 2)
             loom_path_fill(ink.packed, false)
         }
         func whole(_ c: Canvas) {

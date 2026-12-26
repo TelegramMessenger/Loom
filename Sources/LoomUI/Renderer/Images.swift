@@ -21,6 +21,7 @@ public struct HostPicture {
     var next: Double?
     var scale = 1.0
     var isLent = false
+    var leaving: (id: UInt32, arrival: Double)?
 
     public init(id: UInt32, next: Double? = nil, scale: Double = 1.0) {
         (self.id, self.next, self.scale) = (id, next, scale)

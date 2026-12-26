@@ -575,10 +575,6 @@ public enum LoomVectorLayerTools {
         p.addSublayer(c)
     }
 
-    public static func setMask(_ mask: LoomHostLayer?, on layer: LoomHostLayer) {
-        layer.appKitLayer?.mask = mask?.appKitLayer
-    }
-
     public static func setBitmap(_ host: LoomVectorLayer, image: CGImage?, scale: CGFloat) {
         host.contentsScale = scale
         host.contentsGravity = .resize

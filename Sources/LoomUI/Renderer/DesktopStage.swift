@@ -826,23 +826,36 @@ public final class DesktopStage: LoomWindowSystem {
         let number: Int
         private(set) var picture: Picture?
         private(set) var lent: Picture?
+        private var arrivals = LoomSourceImageState<LoomPixelImage>()
+        private var fade: LoomContentSwap<Picture>?
         var request: LoomImageRequest?
         private(set) var answered: Int?
         var turn = 0
         var isOwed: Bool { answered == nil && request != nil && Loaded.clock - asked < DesktopStage.picturePatience }
         var isLate: Bool { isOwed || answered == turn }
 
-        init(_ source: LoomImageSource, identity: String, number: Int, lent: Picture?) { (self.source, self.identity, self.number, self.lent) = (source, identity, number, lent) }
+        init(_ source: LoomImageSource, identity: String, number: Int, lent: Loaded?) { (self.source, self.identity, self.number, self.lent, fade) = (source, identity, number, lent?.picture, lent?.fade) }
 
         deinit { request?.cancel() }
 
-        func show(_ image: LoomPixelImage?) {
+        func show(_ image: LoomPixelImage?, animated: Bool) {
+            let older = picture ?? lent
             (answered, lent) = (turn, nil)
-            picture = image.map { image in
-                let picture = self.picture ?? Picture()
-                picture.show(image)
-                return picture
+            guard case let .shown(seconds) = arrivals.arrive(image, animated: animated && older != nil && Shot.start == nil, holdsFirst: false), let image else {
+                (picture, fade) = (nil, nil)
+                return
             }
+            if let older, let transition = seconds.flatMap({ LoomContentTransition.image($0, from: .hosted, to: .hosted, hosted: true) }) {
+                (picture, fade) = (nil, LoomContentSwap(from: older, transition, at: LoomHostMotion.now()))
+            }
+            let shown = picture ?? Picture()
+            shown.show(image)
+            picture = shown
+        }
+
+        func leaving(at time: Double) -> (id: UInt32, arrival: Double)? {
+            if fade?.isRunning(at: time) == false { fade = nil }
+            return fade.map { ($0.old.id, $0.progress(at: time)) }
         }
     }
 
@@ -1697,6 +1710,7 @@ public final class DesktopStage: LoomWindowSystem {
         guard let entry = load(name, size, mode: mode, of: view), let shown = entry.picture ?? entry.lent else { return nil }
         var picture = HostPicture(id: shown.id, scale: Double(max(1, window.backingScaleFactor)))
         picture.isLent = entry.picture == nil
+        picture.leaving = entry.leaving(at: LoomHostMotion.now())
         return picture
     }
 
@@ -1717,13 +1731,13 @@ public final class DesktopStage: LoomWindowSystem {
         }
         let lent = loaded.filter { $0.value.source === source && $0.key.scale == asked.scale && $0.value.identity == identity && $0.value.picture != nil }.max { rank($0) < rank($1) }
         requests += 1
-        let entry = Loaded(source, identity: identity, number: requests, lent: lent?.value.picture)
+        let entry = Loaded(source, identity: identity, number: requests, lent: lent?.value)
         entry.turn = turn
         loaded[asked] = entry
-        entry.request = source.loadImage(name, size: size, scale: scale, options: options) { [weak entry] image, _ in
+        entry.request = source.loadImage(name, size: size, scale: scale, options: options) { [weak entry] image, animated in
             let show = {
                 guard let entry else { return }
-                entry.show(image)
+                entry.show(image, animated: animated)
                 loom_host_redraw()
             }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }

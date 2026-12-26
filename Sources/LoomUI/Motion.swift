@@ -594,7 +594,7 @@ extension Renderer {
             function.getControlPoint(at: 2, values: &second)
             return (Double(first[0]), Double(first[1]), Double(second[0]), Double(second[1]))
         }
-        return (samples.map { NSValue(point: LoomEffects.conicEnd(center, angle: CGFloat($0.angle))) }, samples.map(\.time))
+        return (samples.map { NSValue(point: LoomGradientPlan.conicEnd(center, angle: CGFloat($0.angle))) }, samples.map(\.time))
     }
 
     static func strokeShapes(_ l: LoomLayer) -> [CAShapeLayer] {

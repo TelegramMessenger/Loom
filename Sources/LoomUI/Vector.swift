@@ -355,10 +355,6 @@ struct VectorLayerBuilder {
     var count = 0
     var failed = false
 
-    func plain() -> VectorPlainLayer {
-        LoomVectorLayerTools.makePlain(bounds: bounds)
-    }
-
     func tinted(_ color: CGColor) -> CGColor {
         guard let tint = tint else { return color }
         return tint.copy(alpha: tint.alpha * color.alpha) ?? tint
@@ -400,10 +396,10 @@ struct VectorLayerBuilder {
     }
 
     private mutating func group(_ n: VectorNode, _ t: CGAffineTransform, in parent: LoomHostLayer) -> LoomHostLayer {
-        let g = plain()
+        let g = LoomVectorLayerTools.makePlain(bounds: bounds)
         g.opacity = n.opacity
         if n.clip >= 0 {
-            LoomVectorLayerTools.setMask(clipMask(n.clip, t), on: g)
+            g.mask = clipMask(n.clip, t)
             count += 1
         }
         LoomVectorLayerTools.addSublayer(g, to: parent)
@@ -476,9 +472,9 @@ struct VectorLayerBuilder {
             start: place.start,
             end: place.end
         )
-        let holder = plain()
+        let holder = LoomVectorLayerTools.makePlain(bounds: bounds)
         holder.opacity = Float(alpha)
-        LoomVectorLayerTools.setMask(mask, on: holder)
+        holder.mask = mask
         LoomVectorLayerTools.addSublayer(layer, to: holder)
         LoomVectorLayerTools.addSublayer(holder, to: target)
         count += 3

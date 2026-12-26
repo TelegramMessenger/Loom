@@ -524,15 +524,15 @@ extension MetalGlassTests {
         XCTAssertNotNil(lib.makeFunction(name: "gc_mix_frag_tex"))
         XCTAssertNotNil(lib.makeFunction(name: "gc_lift_frag_tex"))
         XCTAssertNotNil(lib.makeFunction(name: "gc_most_frag_tex"))
-        let savedClock = LoomMetalGlassSettings.clock
+        let savedClock = LoomMetalGlass.clock
         defer {
-            LoomMetalGlassSettings.forceNoFramebufferFetch = false
-            LoomMetalGlassSettings.clock = savedClock
+            LoomMetalGlassPipelines.forceFetchFree = false
+            LoomMetalGlass.clock = savedClock
         }
         func shot(fetchFree: Bool) throws -> Data {
-            LoomMetalGlassSettings.forceNoFramebufferFetch = fetchFree
+            LoomMetalGlassPipelines.forceFetchFree = fetchFree
             var now = 100.0
-            LoomMetalGlassSettings.clock = { now }
+            LoomMetalGlass.clock = { now }
             let source = """
             state tab = 0
             ZStack(alignment: .topLeading) {

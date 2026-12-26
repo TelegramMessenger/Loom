@@ -126,30 +126,14 @@ public enum LoomEffects {
         return path
     }
 
-    static func number(_ v: Value?) -> CGFloat? { LoomGradientPlan.number(v) }
-
     static func field(_ v: Value, _ name: String) -> Value? { LoomSurfaceValues.field(v, name) }
 
     static func rotation3D(_ v: Value) -> CATransform3D? {
         LoomRotation3D(v).map { CATransform3D($0.transform) }
     }
 
-    static func unitPoint(_ v: Value?) -> CGPoint? { LoomGradientPlan.unitPoint(v) }
-
-    static func radialPoints(_ g: LoomRecord) -> (CGPoint, CGPoint) { LoomGradientPlan.radialPoints(g) }
-
-    static func conicEnd(_ center: CGPoint, angle: CGFloat) -> CGPoint { LoomGradientPlan.conicEnd(center, angle: angle) }
-
     static func pathTransform(_ path: CGPath, in bounds: CGRect, style: ElementStyle) -> CGAffineTransform {
         LoomEffectGeometry.pathTransform(boundingBox: path.boundingBoxOfPath, in: bounds, contentMode: style.contentMode)
-    }
-
-    static func fit(_ box: CGRect, in bounds: CGRect) -> CGAffineTransform {
-        LoomEffectGeometry.fit(box, in: bounds)
-    }
-
-    static func gradientPoints(angle: CGFloat) -> (CGPoint, CGPoint) {
-        LoomGradientPlan.gradientPoints(angle: angle)
     }
 
     static func outline(_ spec: LoomPathOutlineSpec) -> LoomPathOutline {

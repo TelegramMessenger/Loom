@@ -22,38 +22,6 @@ final class LoomMetalGlassLayer: LoomActionlessCALayer {
     }
 }
 
-public enum LoomMetalGlassSettings {
-    @_spi(LoomTools) public static var enabled: Bool {
-        get { LoomMetalGlass.enabled }
-        set { LoomMetalGlass.enabled = newValue }
-    }
-
-    @_spi(LoomTools) public static var clock: (() -> Double)? {
-        get { LoomMetalGlass.clock }
-        set { LoomMetalGlass.clock = newValue }
-    }
-
-    @_spi(LoomTools) public static var frameGrid: MetalGlassSegmentedLens.FrameGrid? {
-        get { LoomMetalGlass.frameGrid }
-        set { LoomMetalGlass.frameGrid = newValue }
-    }
-
-    @_spi(LoomTools) public static var workingSpace: CGColorSpace? {
-        get { LoomMetalGlass.workingSpace }
-        set { LoomMetalGlass.workingSpace = newValue }
-    }
-
-    @_spi(LoomTools) public static var forceNoFramebufferFetch: Bool {
-        get {
-            if #available(macOS 10.14, *) { return LoomMetalGlassPipelines.forceFetchFree }
-            return true
-        }
-        set {
-            if #available(macOS 10.14, *) { LoomMetalGlassPipelines.forceFetchFree = newValue }
-        }
-    }
-}
-
 final class LoomMetalGlass {
     static var enabled = ProcessInfo.processInfo.environment["TG_LOOM_METAL_GLASS"] == "1" || LoomGlassBackends.shared.isRequestedByEnvironment
     static var reduceTransparency: () -> Bool = { LoomAccessibilityDisplay.reduceTransparency() }

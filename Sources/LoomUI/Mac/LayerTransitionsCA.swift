@@ -10,11 +10,6 @@ final class LoomCardFlip {
     private static var key = 0
     private static var hasFlips = false
 
-    static func continuousCorners(_ layer: CALayer) -> Bool {
-        if #available(macOS 10.15, *) { return layer.cornerCurve == .continuous }
-        return false
-    }
-
     private final class Face: LoomActionlessCALayer {
         override init() {
             super.init()
@@ -26,7 +21,6 @@ final class LoomCardFlip {
 
     private weak var host: CALayer?
     private let container = Face()
-    private let incoming = Face()
     private var savedFrame: CGRect = .zero
     private var savedIndex: UInt32 = 0
     private weak var savedSuperlayer: CALayer?
@@ -61,17 +55,17 @@ final class LoomCardFlip {
     }
 
     @discardableResult
-    static func start(host: CALayer, from snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) -> LoomCardFlip? {
+    static func start(host: CALayer, from snapshot: CGImage, cornerRadius: CGFloat) -> LoomCardFlip? {
         finish(on: host)
         guard let superlayer = host.superlayer, let index = superlayer.sublayers?.firstIndex(where: { $0 === host }) else { return nil }
         let flip = LoomCardFlip()
-        flip.begin(host: host, superlayer: superlayer, index: UInt32(index), snapshot: snapshot, cornerRadius: cornerRadius, continuousCorners: continuousCorners)
+        flip.begin(host: host, superlayer: superlayer, index: UInt32(index), snapshot: snapshot, cornerRadius: cornerRadius)
         hasFlips = true
         objc_setAssociatedObject(host, &key, flip, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return flip
     }
 
-    private func face(_ bounds: CGRect, radius: CGFloat, continuous: Bool) -> (Face, Face) {
+    private func face(_ bounds: CGRect, radius: CGFloat) -> (Face, Face) {
         let face = Face()
         face.frame = bounds
         face.isDoubleSided = false
@@ -87,7 +81,7 @@ final class LoomCardFlip {
         return (face, shade)
     }
 
-    private func begin(host: CALayer, superlayer: CALayer, index: UInt32, snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) {
+    private func begin(host: CALayer, superlayer: CALayer, index: UInt32, snapshot: CGImage, cornerRadius: CGFloat) {
         self.host = host
         savedSuperlayer = superlayer
         savedIndex = index
@@ -99,7 +93,7 @@ final class LoomCardFlip {
         var perspective = CATransform3DIdentity
         perspective.m34 = -1.0 / 650.0
         container.sublayerTransform = perspective
-        let (outgoing, outgoingShade) = face(bounds, radius: cornerRadius, continuous: continuousCorners)
+        let (outgoing, outgoingShade) = face(bounds, radius: cornerRadius)
         let image = Face()
         image.frame = bounds
         image.contents = snapshot
@@ -107,12 +101,7 @@ final class LoomCardFlip {
         image.contentsGravity = .resize
         outgoing.addSublayer(image)
         outgoing.addSublayer(outgoingShade)
-        let (_, incomingShade) = face(bounds, radius: cornerRadius, continuous: continuousCorners)
-        incoming.frame = bounds
-        incoming.isDoubleSided = false
-        incoming.masksToBounds = true
-        incoming.cornerRadius = cornerRadius
-        if #available(macOS 10.15, *) { incoming.cornerCurve = .circular }
+        let (incoming, incomingShade) = face(bounds, radius: cornerRadius)
         superlayer.insertSublayer(container, at: index + 1)
         host.removeFromSuperlayer()
         host.frame = bounds
@@ -145,17 +134,14 @@ final class LoomCardFlip {
         self.host = nil
         objc_setAssociatedObject(host, &LoomCardFlip.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         LoomLayerTransaction.begin(animated: false)
-        let current = LoomRect(x: host.frame.origin.x, y: host.frame.origin.y, width: host.frame.size.width, height: host.frame.size.height)
-        let saved = LoomRect(x: savedFrame.origin.x, y: savedFrame.origin.y, width: savedFrame.size.width, height: savedFrame.size.height)
-        let restored = LoomCardFlipCurve.restoredFrame(current: current, saved: saved)
-        let target = CGRect(x: restored.origin.x, y: restored.origin.y, width: restored.size.width, height: restored.size.height)
+        let restored = LoomCardFlipCurve.restoredFrame(current: LoomRect(host.frame), saved: LoomRect(savedFrame))
         host.removeFromSuperlayer()
         if let superlayer = savedSuperlayer, container.superlayer === superlayer, let index = superlayer.sublayers?.firstIndex(where: { $0 === container }) {
             superlayer.insertSublayer(host, at: UInt32(index))
         } else {
             savedSuperlayer?.insertSublayer(host, at: min(savedIndex, UInt32(savedSuperlayer?.sublayers?.count ?? 0)))
         }
-        host.frame = target
+        host.frame = restored.cgRect
         container.removeFromSuperlayer()
         LoomLayerTransaction.commit()
     }
@@ -329,15 +315,14 @@ final class LoomRippleLayer: CALayer {
 
     static func radius(from point: CGPoint, in bounds: CGRect) -> CGFloat {
         LoomRippleGeometry.radius(
-            from: LoomPoint(x: point.x, y: point.y),
-            in: LoomRect(x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width, height: bounds.size.height)
+            from: LoomPoint(point),
+            in: LoomRect(bounds)
         )
     }
 
     static func grow(in host: CALayer, at point: CGPoint, color: CGColor) -> LoomRippleLayer? {
         let bounds = host.bounds
-        let portableBounds = LoomRect(x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width, height: bounds.size.height)
-        guard let waveRect = LoomRippleGeometry.waveFrame(from: LoomPoint(x: point.x, y: point.y), in: portableBounds) else { return nil }
+        guard let waveRect = LoomRippleGeometry.waveFrame(from: LoomPoint(point), in: LoomRect(bounds)) else { return nil }
         let ripple = LoomRippleLayer()
         LoomLayerTransaction.begin(animated: false)
         ripple.frame = bounds
@@ -345,7 +330,7 @@ final class LoomRippleLayer: CALayer {
         ripple.loomCopyCornerCurve(from: host)
         ripple.maskedCorners = host.maskedCorners
         ripple.masksToBounds = true
-        ripple.wave.frame = CGRect(x: waveRect.origin.x, y: waveRect.origin.y, width: waveRect.size.width, height: waveRect.size.height)
+        ripple.wave.frame = waveRect.cgRect
         ripple.wave.path = CGPath(ellipseIn: ripple.wave.bounds, transform: nil)
         ripple.wave.fillColor = color
         ripple.addSublayer(ripple.wave)

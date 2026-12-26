@@ -1716,7 +1716,7 @@ final class Renderer {
         for (layer, transition) in swaps { layer.add(transition, forKey: kCATransition) }
         for (l, image) in flips {
             let radius = l.cornerRadius > 0 ? l.cornerRadius : (l.owner?.style.cornerRadius ?? 0)
-            LoomCardFlip.start(host: l, from: image, cornerRadius: radius, continuousCorners: LoomCardFlip.continuousCorners(l))
+            LoomCardFlip.start(host: l, from: image, cornerRadius: radius)
         }
         endPass()
         initial = false

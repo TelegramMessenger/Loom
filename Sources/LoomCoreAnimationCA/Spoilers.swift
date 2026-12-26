@@ -154,9 +154,6 @@ public final class LoomShimmerCornerMask: LoomNearestLayer {}
 
 public final class LoomShimmerOutsideLayer: LoomNearestLayer {}
 
-public typealias LoomShimmerHostLayer = CALayer
-public typealias LoomShimmerAnimation = CAAnimation
-
 public enum LoomShimmerAnimations {
     public static func make(vertical: Bool, travel: CGFloat, duration: Double, isStatic: Bool, groupDuration: Double) -> CAAnimation {
         let a = CABasicAnimation(vertical ? "position.y" : "position.x", from: 0, to: travel, seconds: duration, curve: .init(name: .easeOut))
