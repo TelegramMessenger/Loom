@@ -1,7 +1,14 @@
 #![forbid(unsafe_code)]
 
-use loom_audio_mixer::{Clip, Command, Filters, Kind, Mixer, Params};
+use loom_audio_mixer::{Clip, Command, Filters, Kind, Mixer, Params, SAMPLE_RATE};
 use std::io::{self, Write};
+
+fn write_pcm(output: &mut impl Write, samples: impl IntoIterator<Item = f32>) -> io::Result<()> {
+    for sample in samples {
+        output.write_all(&sample.to_le_bytes())?;
+    }
+    Ok(())
+}
 
 fn compare(
     filters: &Filters,
@@ -23,10 +30,7 @@ fn compare(
     let mut render = |commands: &[_], frames: usize| -> io::Result<()> {
         let mut block = vec![f32::NAN; frames * 2];
         mixer.render(commands, &mut block).expect("сбой микшера");
-        for sample in block {
-            output.write_all(&sample.to_le_bytes())?;
-        }
-        Ok(())
+        write_pcm(output, block)
     };
     let play = |voice, kind, looping, pitch, offset| Command::Play {
         voice,
@@ -126,6 +130,42 @@ fn compare(
     render(&[Command::Stop(0), Command::Stop(1), Command::Stop(2)], 519)
 }
 
+fn pause_at_loop_boundary(filters: &Filters, output: &mut impl Write) -> io::Result<()> {
+    let pcm = (-49.0_f32 / 256.0).to_le_bytes();
+    let clip = Clip::pcm_le(&pcm, 1, SAMPLE_RATE).expect("неверный формат PCM");
+    let mut mixer = Mixer::new(1, 1);
+    mixer
+        .render(
+            &[Command::Play {
+                voice: 0,
+                clip,
+                pace: filters.prepare(SAMPLE_RATE, 1.0),
+                kind: Kind::Spatial,
+                looping: true,
+                offset: 0.0,
+            }],
+            &mut [0.0; 1952 * 2],
+        )
+        .expect("сбой перед паузой");
+    mixer
+        .render(&[Command::Pause(0)], &mut [])
+        .expect("сбой на паузе");
+    let mut resumed = [0.0; 7 * 2];
+    mixer
+        .render(
+            &[
+                Command::Rate {
+                    voice: 0,
+                    pace: filters.prepare(SAMPLE_RATE, 0.75),
+                },
+                Command::Resume(0),
+            ],
+            &mut resumed,
+        )
+        .expect("сбой при возобновлении");
+    write_pcm(output, resumed)
+}
+
 fn main() -> io::Result<()> {
     let filters = Filters::default();
     let mut output = io::BufWriter::new(io::stdout().lock());
@@ -138,5 +178,6 @@ fn main() -> io::Result<()> {
             }
         }
     }
+    pause_at_loop_boundary(&filters, &mut output)?;
     output.flush()
 }

@@ -26,8 +26,8 @@ build_swift main
 cargo run --quiet "${flags[@]}" --example compare > "$work/rust.pcm"
 cmp -- "$work/swift.pcm" "$work/rust.pcm"
 size=$(wc -c < "$work/rust.pcm")
-[[ "$size" -eq 2746368 ]]
-printf 'Совпали %d сэмплов в 96 сценариях.\n' "$((size / 4))"
+[[ "$size" -eq 2746424 ]]
+printf 'Совпали %d сэмплов в 97 сценариях.\n' "$((size / 4))"
 
 if [[ ${1:-} == bench ]]; then
     build_swift timing
