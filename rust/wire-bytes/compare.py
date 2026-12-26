@@ -180,15 +180,15 @@ def split_lengths(count, longest):
         parts.append(parts[place])
     return parts
 
-def dynamic_block(literal_lengths, distance_lengths, symbols, meta_lengths=(5,) * 13 + (4, 4, 5, 5, 4, 3)):
+def dynamic_block(literal_lengths, distance_lengths, symbols, is_last=True, meta_lengths=(4,) * 13 + (5,) * 6):
     order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
-    stream = Bits().add(5, 3).add(len(literal_lengths) - 257, 5).add(len(distance_lengths) - 1, 5).add(15, 4)
+    stream = Bits().add(4 + is_last, 3).add(len(literal_lengths) - 257, 5).add(len(distance_lengths) - 1, 5).add(15, 4)
     for place in order:
         stream.add(meta_lengths[place], 3)
     meta = codes(meta_lengths)
     for length in [*literal_lengths, *distance_lengths]:
         stream.code(*meta.get(length, (0, 1)))
-    literals, distances = codes(literal_lengths), codes(distance_lengths)
+    literals, distances = ({**codes(lengths), -1: (1, 1)} for lengths in (literal_lengths, distance_lengths))
     for symbol, length_bits, distance, distance_bits in symbols:
         if symbol not in literals or symbol > 256 and distance not in distances:
             continue
@@ -211,6 +211,10 @@ contents = [b"", b"a", b"abc" * 5, bytes(300), rng.randbytes(70), bytes(rng.choi
             b"".join(struct.pack("<I", index * index // 9) for index in range(120))]
 large = [bytes(200_000), rng.randbytes(70_000), bytes(rng.choice(b"etaoin shrdlu") for _ in range(300_000)),
          b"".join(rng.randbytes(rng.randrange(1, 9)) * rng.randrange(1, 60) for _ in range(3000))]
+packed_body = zlib.compress(b"header")[2:]
+for header in range(0, 1 << 16, 31):
+    add(b"z", 6, header.to_bytes(2, "big") + packed_body)
+
 for content in contents + large:
     for level, strategy in ((0, 0), (1, 0), (6, 0), (9, 0), (9, 2), (9, 3), (9, 4)):
         for width in (15, 9):
@@ -230,6 +234,41 @@ patterns = [(rng.randbytes(distance) * length)[:length] for distance in range(1,
 for content in patterns + [bytes(8 << 20)]:
     for expected in (len(content), len(content) + 1, len(content) - 1):
         add(b"z", expected, zlib.compress(content, 9))
+
+fixed = codes([8] * 144 + [9] * 112 + [7] * 24 + [8] * 8)
+stored = struct.pack("<HH", 100, 100 ^ 0xFFFF) + bytes(100)
+for count in (0, 3, 400, 33_000):
+    start = Bits().add(2, 3)
+    for _ in range(count):
+        start.code(*fixed[65])
+    for symbol, distance, distance_bits in ((286, 0, 0), (287, 0, 0), (257, 30, 0), (257, 31, 0), (257, 30, 14), (257, 31, 14), (257, 29, 13), (257, 0, 0)):
+        for has_end in (False, True):
+            stream = Bits().add(start.value, start.count).code(*fixed[symbol]).code(distance, 5).add(0, distance_bits)
+            if has_end:
+                stream.code(*fixed[256])
+            stream.add(1, 3).add(0, -stream.count % 8)
+            for length in (0, 3, 4, 258, 259):
+                add(b"r", count + 100 + length, stream.bytes() + stored)
+
+for literal_count in range(257, 289):
+    for distance_count in range(1, 33):
+        literal_lengths = [int(symbol in (65, 256)) for symbol in range(literal_count)]
+        distance_lengths = [1] + [0] * (distance_count - 1)
+        add(b"r", 5, dynamic_block(literal_lengths, distance_lengths, [(65, 0, 0, 0)] * 5))
+for literal_lengths, distance_lengths, unknown in (([0] * 256 + [1], [0], (-1, 0, 0, 0)), ([0] * 65 + [2] + [0] * 190 + [2, 1], [0], (257, 0, -1, 0)),
+                                                   ([0] * 65 + [2] + [0] * 190 + [2, 1], [1], (257, 0, -1, 0)), ([0] * 65 + [2] + [0] * 190 + [2, 1], [1], (257, 0, 0, 0))):
+    for before in (1, 400):
+        for after in (0, 400):
+            data = dynamic_block(literal_lengths, distance_lengths, [(65, 0, 0, 0)] * before + [unknown] + [(65, 0, 0, 0)] * after)
+            for expected in (0, 1, before + after, before + after + 1, before + after + 3):
+                add(b"r", expected, data)
+for before in ([], [(65, 0, 0, 0)] * 400):
+    literal_lengths = [0] * 256 + [1] if not before else [0] * 65 + [1] + [0] * 190 + [1]
+    add(b"r", len(before) + 100, dynamic_block(literal_lengths, [0], [*before, (-1, 0, 0, 0), (256, 0, 0, 0)], False) + stored)
+for kind in range(4):
+    for is_last in range(2):
+        for content in (b"", b"\1\0\0\xFF\xFF", bytes(20)):
+            add(b"r", 0, Bits().add(is_last, 1).add(kind, 2).bytes() + content)
 
 for round in range(6000):
     literal_count, distance_count = rng.randrange(257, 289), rng.randrange(1, 33)
@@ -263,6 +302,50 @@ def frame(blocks, descriptor=0, header=b"\x58"):
 
 def packed(*content):
     return block(2, len(content), bytes(content))
+
+def shares_table(log, shares):
+    stream, remaining, zeros = Bits().add(log - 5, 4), 1 << log, None
+    for share in shares:
+        if remaining == 0:
+            break
+        if zeros is not None and share == 0:
+            zeros += 1
+            continue
+        if zeros is not None:
+            stream.add(4 ** (zeros // 3) - 1, zeros // 3 * 2).add(zeros % 3, 2)
+            zeros = None
+        short = (remaining + 1).bit_length() - 1
+        spare = (2 << short) - 2 - remaining
+        value = share + 1
+        stream.add(value + spare * (value >> short), short + (value >= spare))
+        remaining -= abs(share)
+        zeros = 0 if share == 0 else None
+    return stream.bytes()
+
+def random_shares(log, count):
+    shares, remaining = [0] * count, 1 << log
+    for symbol in rng.sample(range(count), rng.randrange(1, min(count, remaining) + 1)):
+        shares[symbol] = rng.choice([-1, 1, 1, rng.randrange(1, remaining + 1)])
+        remaining -= abs(shares[symbol])
+        if remaining == 0:
+            return shares
+    shares[-1] += remaining + 2 * (shares[-1] < 0)
+    return shares
+
+def huffman_literals(weights, count):
+    total = sum(1 << weight >> 1 for weight in weights)
+    rest = (1 << total.bit_length()) - total
+    place, table = 0, []
+    for weight, symbol in sorted((weight, symbol) for symbol, weight in enumerate([*weights, (rest & -rest).bit_length()]) if weight):
+        table.append((place >> weight - 1, total.bit_length() + 1 - weight))
+        place += 1 << weight >> 1
+    value = 1
+    for code, length in rng.choices(table, k=count):
+        value = value << length | code
+    halves = [*weights, 0]
+    tree = bytes([127 + len(weights)]) + bytes(halves[place] << 4 | halves[place + 1] for place in range(0, len(weights), 2))
+    section = tree + value.to_bytes((value.bit_length() + 7) // 8, "little")
+    return little(2 | count << 4 | len(section) << 14, 3) + section + b"\0"
 
 def add_frame(size, data, bits=range(8)):
     for expected in (size, size + 1, size - 1, size * 2, *UNSEEN):
@@ -310,6 +393,42 @@ if zstd:
 for _ in range(20000):
     add(b"s", rng.randrange(300), frame(packed(*rng.randbytes(rng.randrange(1, 40)))))
 
+for _ in range(6000):
+    lengths = split_lengths(rng.randrange(2, 129), rng.randrange(8, 14))
+    weights = [max(lengths) + 1 - length for length in lengths[:-rng.choice([1, 1, 2, 3])]]
+    weights += [0] * rng.randrange(129 - len(weights)) if rng.random() < 0.5 else []
+    rng.shuffle(weights)
+    if weights:
+        add(b"s", 40, frame(packed(*huffman_literals(weights, 40))))
+for largest in range(2, 256):
+    for shares in ([0, 16] + [0] * (largest - 2) + [16], [0, 28] + [0] * (largest - 2) + [4]):
+        for _ in range(8):
+            section = shares_table(5, shares) + rng.randbytes(rng.randrange(1, 9)) + b"\1"
+            add(b"s", 9, frame(packed(*little(2 | 9 << 4 | (len(section) + 5) << 14, 3), len(section), *section, *rng.randbytes(3), 1, 0)))
+for place, symbols, largest_log in ((6, 36, 9), (4, 32, 8), (2, 53, 9)):
+    for _ in range(4000):
+        log = rng.randrange(5, largest_log + 2)
+        table = shares_table(log, random_shares(log, rng.choice([rng.randrange(1, symbols + 5), symbols, symbols + 1])))
+        table = rng.choice([table, table, table[:rng.randrange(len(table) + 1)], rng.randbytes(rng.randrange(1, 7))])
+        rest = rng.choice([b"", rng.randbytes(rng.randrange(1, 8)) + bytes([rng.randrange(1, 256)])])
+        for expected in (3, 4, 5, 8):
+            add(b"s", expected, frame(packed(3 << 3, 65, 66, 67, 1, 2 << place, *table, *rest)))
+    for value in range(1 << 16):
+        if value & 15 < 6 and value >> 13 & 7 in (0, 4):
+            add(b"s", 3, frame(packed(3 << 3, 65, 66, 67, 1, 2 << place, *little(value, 2))))
+
+for _ in range(3000):
+    blocks, size = block(0, 64, rng.randbytes(64), False), 64
+    for left in reversed(range(rng.randrange(1, 9))):
+        count, length, offset, match = rng.randrange(1, 7), rng.randrange(2), rng.choice([0, 1, 1, 1, 2, 3, 4, 5]), rng.randrange(3)
+        value = 1
+        for _ in range(count):
+            value = value << offset | rng.getrandbits(offset)
+        literals = count * length + rng.randrange(3)
+        content = bytes([literals << 3]) + rng.randbytes(literals) + bytes([count, 0x54, length, offset, match]) + little(value, value.bit_length() + 7 >> 3)
+        blocks += block(2, len(content), content, left == 0)
+        size += literals + count * (3 + match)
+    add(b"s", size, frame(blocks))
 for count in [*range(140), 5551, 5552, 5553, 70_000]:
     for data in (rng.randbytes(count), b"\xFF" * count):
         add(b"c", 0, data)
@@ -338,6 +457,10 @@ for data in documents:
             add(b"j", options, data)
             if len(data) < 200:
                 damage(b"j", options, data, range(8) if options in (0, 21) else ())
+for byte in range(0x80):
+    for place in range(12):
+        for tail in (b"", b"a" * 9):
+            add(b"j", 0, b'"' + b"a" * place + bytes([byte]) + tail + b'"')
 for high in range(0x80, 0x100):
     for low in (0x22, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0):
         for tail in (b"", b"\x80", b"\x80\x80", b"\xBF\x22"):
@@ -353,6 +476,10 @@ for index, number in enumerate(numbers):
         for exponent in exponents if index < 16 else rng.sample(exponents, 3):
             for mode in range(3):
                 add(b"j", mode, f"{sign}{number}{exponent}".encode())
+
+for line in (root / "rust/wire-bytes/tests/recorded.txt").read_text().splitlines():
+    kind, option, data, _ = line.split(" ")
+    add(kind.encode(), int(option), base64.b64decode(data))
 
 cases = list(cases)
 accepted = 0

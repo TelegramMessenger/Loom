@@ -1,3 +1,5 @@
+mod answers;
+
 use loom_wire_bytes::json::{Number, NumberMode, Scanner};
 use loom_wire_bytes::{
     adler32, crc32, decode_base64, decode_zstandard, inflate_raw, inflate_zlib, sha256, xxhash64,
@@ -6,6 +8,8 @@ use loom_wire_bytes::{
 const ZLIB: &str =
     "eAEFwTERgCAAAMD3jsVNR0fuLEADBgvQgcUItqAGEdwp4p1B+IcFASs2HDiRkFFQ8aChY+ADRFy40fDix44JG68H5Q==";
 const LONG_RUN: &str = "eNrtwQEBAAAAgJD+r+4ICgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGoADwAB";
+const BLOCK: &str =
+    "jIuhEsRQEMI+9pmKpTuZmvTvizt7DgJZGI+XL2fQMby3UffBoozk4BYGNmuVgVCUK0tL7+nKNv5E/xT9AAAA//8=";
 const FRAME: &str =
     "KLUv/QRorQEAAkYMF8CnNdB779Yz/27N37a1sn8YDMNDKHYKV1+O/F5cOPsrT378bpz48ODA29fT0c/NBwB9prF0";
 
@@ -19,6 +23,17 @@ fn cells() -> Vec<u8> {
             }
         })
         .collect()
+}
+
+fn stored(count: u16) -> Vec<u8> {
+    let zeros = vec![0; usize::from(count)];
+    [
+        &[1],
+        &count.to_le_bytes()[..],
+        &(!count).to_le_bytes(),
+        &zeros,
+    ]
+    .concat()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -68,7 +83,21 @@ fn memory_follows_the_input_and_not_the_stated_size() {
 }
 
 #[test]
+fn long_and_short_streams_unpack_to_the_same_bytes() {
+    let block = decode_base64(BLOCK.as_bytes()).unwrap();
+    for count in [0, 5000] {
+        let source = [block.as_slice(), &stored(count)].concat();
+        let output = inflate_raw(&source, 135 + usize::from(count)).unwrap();
+        assert_eq!(crc32(&output[..135]), 0xD019_5129);
+        assert_eq!(output[135..], vec![0; usize::from(count)]);
+    }
+    assert_eq!(inflate_raw(&stored(400), 10), None);
+}
+
+#[test]
 fn hashes_match_the_known_values() {
+    assert_eq!(crc32(&[0xFF; 70_000]), 0x80F9_5A0A);
+    assert_eq!(adler32(&[0xFF; 70_000]), 0x2A28_6E81);
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     assert_eq!(adler32(b"123456789"), 0x091E_01DE);
     assert_eq!(
@@ -134,5 +163,22 @@ fn json_refuses_broken_text_and_numbers() {
         (format!("1e{}23", zeros(20_000)), None),
     ] {
         assert_eq!(read(&text, NumberMode::Exact), expected.map(Number::Double));
+    }
+}
+
+#[test]
+fn recorded_inputs_keep_the_answers_of_swift() {
+    for line in include_str!("recorded.txt").lines() {
+        let mut parts = line.split(' ');
+        let kind = parts.next().unwrap().as_bytes()[0];
+        let option = parts.next().unwrap().parse().unwrap();
+        let input = decode_base64(parts.next().unwrap().as_bytes()).unwrap();
+        let expected = match parts.next().unwrap() {
+            "refused" => None,
+            sum => Some(sum.to_string()),
+        };
+        let found =
+            answers::answer(kind, option, &input).map(|output| hex(&crc32(&output).to_be_bytes()));
+        assert_eq!(found, expected, "{line}");
     }
 }
