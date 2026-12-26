@@ -25,6 +25,7 @@ def telegram(repo, folder):
     resources = repo / "packages/LoomTelegram/Sources/LoomTelegram/Resources"
     profile = folder / "profile"
     profile.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(repo / "Telegram-Mac/en.lproj/Localizable.strings", profile / "Localizable.strings")
     libraries = []
     for library in json.loads((resources / "TelegramLibraries.json").read_text()):
         if library.get("scope") == "host":
@@ -65,6 +66,11 @@ def telegram(repo, folder):
         core += f"component {component(name)}({', '.join(params)}) {{ {call} }}\n"
     for family in sorted((resources / "families").glob("*.loom")):
         core += "\n//@family " + family.stem + "\n" + family.read_text()
+    t = [i / 32 for i in range(33)]
+    alphas = [0.6] + [0.6 * (1 - x ** 3 * (x * (x * 6 - 15) + 10)) for x in t]
+    colors = ", ".join(f"color(.background, opacity: {a})" for a in alphas)
+    stops = ", ".join(str(0.4 + 0.6 * x) for x in t)
+    core = core.replace("{{barFadeColors}}", f"[{colors}]").replace("{{barFadeStops}}", f"[0.0, {stops}]")
     (profile / "prelude.loom").write_text(core)
     (profile / "profile.json").write_text(json.dumps(dict(name="Telegram", prelude="prelude.loom", libraries=libraries)))
     shutil.copytree(resources / "modules", profile / "modules", dirs_exist_ok=True)
@@ -90,7 +96,10 @@ def page(path):
 def local(swift, folder):
     generated = folder / "generated"
     subprocess.run([swift, "generate", generated], check=True)
-    for item in sorted(generated.glob("*.loom")):
+    fixture = ROOT / "Tests/Fixtures/demos/message-finder.mock.json"
+    shutil.copyfile(fixture, generated / "gallery/game-message-finder/page.mock.json")
+    yield from sorted(generated.glob("gallery/*/page.loom"))
+    for item in sorted(generated.glob("fuzz-*.loom")):
         yield item
     for name in sorted(subprocess.check_output(["git", "ls-files", "*.loom", "*.loomb"], cwd=ROOT, text=True).splitlines()):
         source = ROOT / name
@@ -110,8 +119,8 @@ def main():
     parser.add_argument("--telegram", type=Path)
     parser.add_argument("--swift", type=Path, default=OUT / "swift/release/loom-runtime-record")
     parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--rust-decoder", type=Path)
     parser.add_argument("--compare", type=Path, default=OUT / "rust/release/loom-runtime-proof")
-    parser.add_argument("--retry", action="store_true")
     args = parser.parse_args()
     os.environ.update(TZ="UTC", LC_ALL="C")
     base = OUT / "proof" / args.selection
@@ -126,20 +135,15 @@ def main():
             parser.error("supply --telegram CHECKOUT")
         cases.extend(telegram(args.telegram, base / "telegram"))
     manifest = base / "results.jsonl"
-    passed = set()
-    if args.retry and manifest.exists():
-        passed = {item["page"] for item in map(json.loads, manifest.read_text().splitlines()) if item["same"]}
     print(len(cases), "inputs", flush=True)
 
     def check(pair):
         index, path = pair
         env = os.environ.copy()
-        if base / "telegram" in path.parents:
+        if base / "telegram" in path.parents or args.telegram and ROOT / "Devkit/desktop/fixtures" in path.parents and (base / "telegram/profile").is_dir():
             env["LOOM_PROOF_PROFILE"] = str(base / "telegram/profile")
         bundle = base / "bundles" / str(index)
         result = dict(page=str(path), bundle=str(bundle), recorded=False, same=False)
-        if str(path) in passed and (bundle / "name").read_text() == str(path):
-            return dict(result, recorded=True, same=True)
         try:
             if path.name == "counter.loom" and (path.parent / "host.json").exists():
                 target = base / "widget" / path.name
@@ -148,8 +152,24 @@ def main():
                     shutil.copyfile(sibling, target.parent / sibling.name)
                 shutil.copyfile(path.parent / "host.json", target.with_suffix(".libraries.json"))
                 path = target
+            if path.name == "message-finder.loom":
+                target = base / "finder" / str(index) / path.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+                shutil.copyfile(ROOT / "Tests/Fixtures/demos/message-finder.mock.json", target.with_suffix(".mock.json"))
+                path = target
             subprocess.run([args.swift, "prepare", path, bundle], env=env, capture_output=True, check=True, timeout=120)
-            subprocess.run([args.compare, args.swift, args.candidate or args.swift, bundle], env=env, capture_output=True, check=True, timeout=180)
+            if args.rust_decoder:
+                binary = str(bundle / "page.loomb")
+                decoded = subprocess.run([args.rust_decoder], input=binary + "\n", text=True, capture_output=True, timeout=30)
+                expected = binary + "\t" + (bundle / "model.tsv").read_text() + "\n"
+                result["rust_model_same"] = decoded.returncode == 0 and decoded.stdout == expected
+                if not result["rust_model_same"]:
+                    result["rust_model_error"] = decoded.stderr.strip() or decoded.stdout.strip()
+            checked = subprocess.run([args.compare, args.swift, args.candidate or args.swift, bundle], env=env, capture_output=True, check=True, timeout=180)
+            assertions = sorted(set(line for line in checked.stderr.decode(errors="replace").splitlines() if line.startswith("ASSERT ")))
+            if assertions:
+                result["assertions"] = assertions
             result.update(same=True, recorded=True)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             result["error"] = (error.stderr or str(error).encode()).decode(errors="replace")[:2000]
@@ -161,16 +181,19 @@ def main():
                     pass
         return result
 
-    same = recorded = 0
+    same = recorded = assertions = model_failed = 0
     with manifest.open("w") as results, ThreadPoolExecutor(max_workers=2) as workers:
         for item in workers.map(check, enumerate(cases)):
             print(json.dumps(item), file=results, flush=True)
+            assertions += len(item.get("assertions", []))
+            model_failed += item.get("rust_model_same") is False
             same += item["same"]
             recorded += item["recorded"]
             if not item["same"]:
                 print(item["page"], item["error"][:220], flush=True)
     print(f"{recorded} of {len(cases)} pages recorded, {same} of {len(cases)} pages the same")
-    return int(same != len(cases))
+    print(f"{assertions} failed fixture assertions")
+    return int(same != len(cases) or assertions > 0 or model_failed > 0)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ import Foundation
 import Loom3D
 import LoomBenchScenes
 import LoomFuzz
+import LoomGalleryDemos
 import LoomCompiler
 @_spi(LoomTools) import LoomCore
 import LoomNavigation
@@ -29,6 +30,15 @@ struct Plan: Codable {
     var functions: [Symbol]
 }
 
+func proofScenarios(_ page: URL) throws -> LoomScenarioFile {
+    let json = page.deletingPathExtension().appendingPathExtension("mock.json")
+    let loom = page.deletingPathExtension().appendingPathExtension("mock.loom")
+    if FileManager.default.fileExists(atPath: json.path), !FileManager.default.fileExists(atPath: loom.path) {
+        return try LoomScenarioFile(desktopFile: json)
+    }
+    return try LoomScenarioFile.load(beside: page)
+}
+
 func prepare(_ page: URL, into dir: URL, tools: LoomDeveloperTools) throws {
     let fm = FileManager.default, registry = try tools.fixtureRegistry(for: page)
     let document = try page.pathExtension == "loomb" ? Document(data: Data(contentsOf: page), limits: .bundled) :
@@ -36,13 +46,15 @@ func prepare(_ page: URL, into dir: URL, tools: LoomDeveloperTools) throws {
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     let target = dir.appendingPathComponent("page.loomb")
     try (page.pathExtension == "loomb" ? Data(contentsOf: page) : document.encoded()).write(to: target)
+    let counts = [document.state.count, document.functions.count, document.exprs.count, document.actions.count, document.nodes.count, Int(document.root)]
+    try Data(counts.map(String.init).joined(separator: "\t").utf8).write(to: dir.appendingPathComponent("model.tsv"))
     func sibling(_ url: URL, _ suffix: String) -> URL { url.deletingPathExtension().appendingPathExtension(suffix) }
     for suffix in ["libraries.json", "mock.loom", "mock.json", "test.loom"] {
         let file = sibling(page,suffix)
         if fm.fileExists(atPath: file.path) { try Data(contentsOf: file).write(to: sibling(target,suffix)) }
         else if fm.fileExists(atPath: sibling(target,suffix).path) { try fm.removeItem(at: sibling(target,suffix)) }
     }
-    let scenarios = try LoomScenarioFile.load(beside: page)
+    let scenarios = try proofScenarios(page)
     func mockSteps(_ name: String) throws -> [Step] {
         try scenarios.resolve(name).actions.indices.map { Step(op: "mock", index: $0) }
     }
@@ -84,6 +96,7 @@ func prepare(_ page: URL, into dir: URL, tools: LoomDeveloperTools) throws {
 
 final class SceneFrames {
     var scenes = [ObjectIdentifier: SceneDriver3D]()
+    func pixels(for element: Element) -> [UInt8]? { scenes[ObjectIdentifier(element)]?.pixels }
     var previous = 0.0
     func frame(_ screen: LoomTestScreen) {
         let elapsed = screen.test.seconds - previous
@@ -111,17 +124,22 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     let data = try Data(contentsOf: file)
     let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: dir.appendingPathComponent("script.json")))
     guard plan.version == 1, !plan.scripts.isEmpty else { throw LoomToolError("unsupported or empty plan") }
-    let scenarios = try LoomScenarioFile.load(beside: file)
+    let scenarios = try proofScenarios(file)
     let tests = dir.appendingPathComponent("page.test.loom")
     let blocks = FileManager.default.fileExists(atPath: tests.path) ? try LoomFixtureBlock.parse(String(contentsOf: tests, encoding: .utf8), keyword: "test") : []
     let registry = try tools.fixtureRegistry(for: file)
     var step = 0
     for script in plan.scripts {
-        let scenario = try scenarios.resolve(script.scenario)
+        var scenario = try scenarios.resolve(script.scenario)
+        if registry.function("theme.key") != nil, scenario.libraries["theme.key"] == nil {
+            scenario.libraries["theme.key"] = .int(scenario.theme == "dark" ? 2 : 1)
+        }
         var clock: (() -> Double) = { 0 }
         let now = { clock() }
         LoomHostMotion.now = now
         LoomStandardLibrary.hostTime = LoomHostTime(now: now, date: { 1_700_000_000 + now() }, wait: { _,_ in {} })
+        var identifier = 0
+        LoomStandardLibrary.hostTime?.timerIdentifier = { identifier += 1; return String(identifier) }
         let start = DispatchTime.now().uptimeNanoseconds
         var document = try Document(data: data, limits: .bundled)
         let symbols = LoomDebugSymbols()
@@ -142,17 +160,19 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         func sample(_ name: String, since start: UInt64) {
             if bench {
                 let elapsed = DispatchTime.now().uptimeNanoseconds - start
-                var usage = rusage()
-                getrusage(RUSAGE_SELF, &usage)
-                print("\(step)\t\(name)\t\(elapsed)\t\(usage.ru_maxrss)")
+                var usage = proc_taskinfo()
+                let size = Int32(MemoryLayout.size(ofValue: usage))
+                guard proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &usage, size) == size else { fatalError("resident memory unavailable") }
+                print("\(step)\t\(name)\t\(elapsed)\t\(usage.pti_resident_size)")
             } else {
-                snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light)
+                snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: frame.pixels)
             }
             step += 1
         }
         sample("open " + script.name, since: start)
         for command in script.steps {
             let start = DispatchTime.now().uptimeNanoseconds
+            var assertion: String?
             do {
                 switch command.op {
                 case "mock":
@@ -164,7 +184,14 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     try screen.execute(.record(["handle": .record(["name": .string(name), "args": .list(Array(repeating: .null, count: count))])]))
                 case "fixture":
                     guard let block = blocks.first(where: { $0.name == command.source }), let i = command.index, block.steps.indices.contains(i) else { throw LoomToolError("invalid fixture command") }
-                    try screen.execute(block.steps[i])
+                    let fixture = block.steps[i]
+                    do {
+                        try screen.execute(fixture)
+                    } catch where fixture.name == "expect" || fixture.name == "expectCall" || fixture.name == "expectEvent" {
+                        let message = "\(script.name), step \(step), fixture line \(fixture.line): \(error)"
+                        FileHandle.standardError.write(Data(("ASSERT " + message.replacingOccurrences(of: "\n", with: "\\n") + "\n").utf8))
+                        assertion = message
+                    }
                 case "scrollIfPresent":
                     if let target = screen.firstScrollable(includeHorizontal: true) { screen.scroll(target, by: 240) }
                     screen.update()
@@ -178,6 +205,9 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 frame.frame(screen)
             } catch { throw LoomToolError("\(script.name), step \(step) \(command.source ?? command.op): \(error)") }
             sample(command.source.map { command.op + " " + $0 } ?? command.op, since: start)
+            if let assertion, !bench {
+                FileHandle.standardOutput.write(Data("\(step - 1)\t-\tassertion\t\(string(assertion))\n".utf8))
+            }
         }
         if !bench {
             FileHandle.standardOutput.write(Data("\(step - 1)\t-\tcomplete\tt\n".utf8))
@@ -197,13 +227,22 @@ do {
             }
         }
     }
-    let tools = LoomDeveloperTools(profile: profile)
+    var tooling = profile.tooling
+    tooling.stringsPath = "Localizable.strings"
+    let root = ProcessInfo.processInfo.environment["LOOM_PROOF_PROFILE"].map { URL(fileURLWithPath: $0) }
+    let tools = LoomDeveloperTools(root: root, libraries: [LoomGallery.messageFinderLibrary, tooling.galleryMessages], profile: profile.with(tooling: tooling))
     LoomStandardLibrary.reduceMotionOverride = false
     LoomView.makeSurface = { ProofSurface($0) }
     switch (args[0], args.count) {
     case ("generate",2):
         let folder = URL(fileURLWithPath: args[1])
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for page in LoomGallery.pages {
+            let dir = folder.appendingPathComponent("gallery").appendingPathComponent(page.id)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(page.source.utf8).write(to: dir.appendingPathComponent("page.loom"))
+            for (key, text) in page.modules { try Data(text.utf8).write(to: dir.appendingPathComponent(key)) }
+        }
         for (i, source) in LoomFuzz.samples.enumerated() {
             try Data(source.utf8).write(to: folder.appendingPathComponent("fuzz-\(i).loom"))
         }
