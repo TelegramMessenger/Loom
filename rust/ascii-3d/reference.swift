@@ -272,3 +272,65 @@ func unusualTables() {
 randomTables()
 randomImages()
 unusualTables()
+
+func layouts() {
+    var r = AsciiRandom(state: 6023)
+    let names = ["stars", "hueShift", "shade", "exposure", "edgeThreshold", "glow", "vignette",
+                 "quiet", "focus", "groundDim", "aerial", "levels"]
+    for i in 0..<1024 {
+        let pairs = i < 3 || i % 3 != 1
+        var cell = [r.unit() * 48, r.unit() * 56]
+        var view = SIMD2(1 + r.below(4096), 1 + r.below(4096))
+        var scale = r.unit() * 4 - 0.1
+        var budget = 1 << (18 + r.below(10))
+        switch i {
+        case 0: cell = [6, 10]; view = SIMD2(16384, 16384); scale = 1; budget = 1 << 18
+        case 1: cell = [6, 10]; view = SIMD2(2048, 2048); scale = 0.01; budget = 4 << 20
+        case 2: cell = [4, 16]; view = SIMD2(2000, 2048); scale = 0.5; budget = (24 << 20) - 2000 * 2048 * 4
+        case 3: scale = .nan
+        case 4: budget = 0
+        case 5: view.x = 0
+        default: break
+        }
+        var values = (0..<names.count).map { _ in r.unit() * 3 - 0.75 }
+        values[11] = Float(r.below(128))
+        if i % 5 == 1 { values[i % 11] = .nan }
+        if i > 3, i % 7 == 2 { cell[0] = .infinity }
+        func scalar(_ v: Float) -> Scalar { Scalar(asDouble: Double(v)) }
+        func list(_ a: [Float]) -> Scalar { Scalar(asList: a.map(scalar)) }
+        let near = r.unit() * 200000, far = r.unit() * 100000
+        var fields = Dictionary(uniqueKeysWithValues: zip(names, values.map(scalar)))
+        fields["cell"] = pairs ? list(cell) : scalar(cell[0])
+        fields["fog"] = list([near, far])
+        fields["aerialRange"] = list([far, near])
+        let c = Ascii3DConfig(numbers: fields)
+        var record = Record()
+        record.word(2)
+        record.flag(pairs)
+        record.array(cell + values + [near, far])
+        record.array([c.cell.x, c.cell.y, c.stars, c.hueShift, c.shade, c.exposure, c.edgeThreshold, c.glow,
+                      c.vignette, c.quiet, c.focus, c.groundDim, c.aerial, Float(c.levels),
+                      c.fog!.x, c.fog!.y, c.asciiAerialRange.x, c.asciiAerialRange.y])
+        record.int(view.x)
+        record.int(view.y)
+        record.float(scale)
+        record.int(budget)
+        let grid = AsciiGrid3D.desktop(drawable: view, scale: scale, config: c, budget: budget)
+        record.flag(grid != nil)
+        if let grid {
+            for v in [grid.cellPixels, grid.grid, grid.sceneSize] { record.int(v.x); record.int(v.y) }
+            let m = AsciiGrid3D.projection(gridPixels: grid.gridPixels, view: view)
+            record.array([m.columns.0, m.columns.1, m.columns.2, m.columns.3])
+            var rects = [F4(0, 0, .nan, 1)]
+            for _ in 0..<35 {
+                let x = r.unit() - 0.1, y = r.unit() - 0.05
+                rects.append(F4(x, y, x + r.unit() * 0.25, y + r.unit() * 0.18))
+            }
+            record.array(rects)
+            record.array(AsciiGrid3D.fineCellRects(cellPixels: grid.cellPixels, grid: grid.grid, rects, target: view))
+        }
+        file.write(record.data)
+    }
+}
+
+layouts()

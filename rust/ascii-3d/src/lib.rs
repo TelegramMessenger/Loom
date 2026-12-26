@@ -4,7 +4,9 @@ mod cells;
 mod color;
 mod config;
 mod edges;
+mod grid;
 mod image;
+pub use grid::Grid;
 pub use image::{Composer, Image, Masks};
 
 pub use cells::{Analyzer, Table};

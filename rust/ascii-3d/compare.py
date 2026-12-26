@@ -23,6 +23,7 @@ def reference(out):
 
     config = ascii_file("Config")
     style = ascii_file("Style")
+    matrices = sources / "LoomPortableSIMD/Matrices.swift"
     source = [
         "import Foundation",
         section(sources / "LoomPortableSIMD/LoomPortableSIMD.swift", "@inlinable public func simd_min", "@inlinable public func simd_clamp"),
@@ -36,7 +37,22 @@ def reference(out):
         section(style, "public enum AsciiNodeStyle", "    static func parse"), "}",
         section(style, "enum AsciiColor").replace("= cbrt(", "= cubeRoot("),
         section(ascii_file("Buffer"), "struct AsciiNodeSets", "    private(set) var sets"), "}",
-        section(ascii_file("Grid"), "struct AsciiGrid3D", "    let cellPixels:"), "}",
+        section(matrices, "public struct simd_float4x4:", "    @inlinable public init(columns:").replace(": Equatable, Sendable", ""),
+        section(matrices, "    @inlinable public init(diagonal: SIMD4", "    @inlinable public subscript(column:"), "}",
+        "typealias M4 = simd_float4x4",
+        "enum SceneRaster3D {", section(portable / "SceneRaster3D.swift", "    static let maxLanes =", "\n"), "}",
+        "enum RasterLane3D {", section(portable / "RasterLane3D.swift", "    static let bandHeight =", "\n"), "}",
+        section(ascii_file("Grid"), "struct AsciiGrid3D", "extension Scene3DModel"),
+        "struct Scalar { var asDouble: Double? = nil; var asList: [Scalar]? = nil }",
+        "extension Ascii3DConfig {",
+        section(config, "    static func number", "struct AsciiGlyphSet").replace("Value?", "Scalar?"),
+        "extension Ascii3DConfig { init(numbers r: [String: Scalar]) { self.init()",
+        section(config, '        if let c = r["cell"]', '        if let s = r["ramp"]'),
+        section(config, "        stars = Self.number", "        if let list = r["),
+        section(config, "        hueShift = Self.number", '        if let c = r["fogColor"]'),
+        section(config, "        shade = Self.number", '        if let a = r["animate"]'),
+        section(config, '        if let l = r["levels"]', "        (outline, outlineColor)"),
+        section(config, "        focus = Self.number", "    static func outline"), "}",
         section(ascii_file("Pass"), "struct AsciiMasks3D", "final class AsciiPass3D"),
         section(tests / "SceneStage.swift", "struct AsciiRandom", "extension LoomRuntime"),
     ]

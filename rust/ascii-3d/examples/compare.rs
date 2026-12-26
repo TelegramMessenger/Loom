@@ -52,8 +52,103 @@ impl<R: Read> Input<R> {
             .collect())
     }
 
+    fn layout(&mut self, index: usize) -> Result<()> {
+        let pair = self.flag()?;
+        let values = self.words()?;
+        let [
+            w,
+            h,
+            stars,
+            hue_shift,
+            shade,
+            exposure,
+            edge_threshold,
+            glow,
+            vignette,
+            quiet,
+            focus,
+            ground_dim,
+            aerial,
+            levels,
+            near,
+            far,
+        ] = <[u32; 16]>::try_from(values).map_err(|_| Error::other("number count"))?.map(f32::from_bits);
+        let c = Config {
+            cell: if pair { [w, h] } else { Config::scalar_cell(w) },
+            stars,
+            hue_shift,
+            shade,
+            exposure,
+            edge_threshold,
+            glow,
+            vignette,
+            quiet,
+            focus,
+            ground_dim,
+            aerial,
+            levels: levels as u8,
+            fog: Some([near, far]),
+            aerial_range: Some([far, near]),
+            ..Config::default()
+        }
+        .normalized();
+        let [n, f] = c.fog.ok_or(Error::other("fog"))?;
+        let [a, b] = c.aerial_range.ok_or(Error::other("aerial"))?;
+        let result = [
+            c.cell[0],
+            c.cell[1],
+            c.stars,
+            c.hue_shift,
+            c.shade,
+            c.exposure,
+            c.edge_threshold,
+            c.glow,
+            c.vignette,
+            c.quiet,
+            c.focus,
+            c.ground_dim,
+            c.aerial,
+            c.levels as f32,
+            n,
+            f,
+            a,
+            b,
+        ]
+        .map(f32::to_bits);
+        if self.words()? != result {
+            return Err(Error::other(format!("config {index}")));
+        }
+        let view = [self.size()?, self.size()?];
+        let scale = self.float()?;
+        let budget = self.size()?;
+        let grid = loom_ascii_3d::Grid::desktop(view, scale, &c, budget);
+        if self.flag()? != grid.is_some() {
+            return Err(Error::other(format!("layout {index}: availability")));
+        }
+        if let Some(g) = grid {
+            for pair in [g.cell, g.size, g.scene] {
+                if [self.size()?, self.size()?] != pair {
+                    return Err(Error::other(format!("layout {index}: {g:?}")));
+                }
+            }
+            if self.vectors()? != g.projection(view) {
+                return Err(Error::other(format!("projection {index}")));
+            }
+            let mut rects = [[0.; 4]; loom_ascii_3d::MAX_FINE_RECTS];
+            let count = g.fine_rects(view, &self.vectors()?, &mut rects);
+            if self.vectors()? != rects[..count] {
+                return Err(Error::other(format!("rects {index}")));
+            }
+        }
+        Ok(())
+    }
+
     fn record(&mut self, analyzer: &mut Analyzer, composer: &mut Composer, counts: &mut Counts) -> Result<()> {
         let kind = self.word()?;
+        if kind == 2 {
+            counts.layouts += 1;
+            return self.layout(counts.layouts - 1);
+        }
         let index = counts.tables;
         let (width, height, cols, rows) = (self.size()?, self.size()?, self.size()?, self.size()?);
         let cell = [self.size()?, self.size()?];
@@ -68,6 +163,7 @@ impl<R: Read> Input<R> {
             stars: self.word()? as u8,
         };
         let config = Config {
+            cell: [6., 10.],
             crisp: self.flag()?,
             levels: self.word()? as u8,
             vignette: self.float()?,
@@ -185,6 +281,7 @@ impl<R: Read> Input<R> {
 
 #[derive(Default)]
 struct Counts {
+    layouts: usize,
     tables: usize,
     cells: usize,
     edges: usize,
@@ -200,10 +297,12 @@ fn main() -> Result<()> {
     while !input.0.fill_buf()?.is_empty() {
         input.record(&mut analyzer, &mut composer, &mut counts)?;
     }
-    let Counts { tables, cells, edges, images, pixels } = counts;
-    if tables < 3500 || cells == 0 || edges == 0 || images < 584 || pixels == 0 {
+    let Counts { layouts, tables, cells, edges, images, pixels } = counts;
+    if layouts != 1024 || tables < 3500 || cells == 0 || edges == 0 || images < 584 || pixels == 0 {
         return Err(Error::other("incomplete corpus"));
     }
-    println!("{tables} table cases, {cells} cells, {edges} edge bytes, {images} images, {pixels} pixels matched");
+    println!(
+        "{layouts} layouts, {tables} table cases, {cells} cells, {edges} edge bytes, {images} images, {pixels} pixels matched"
+    );
     Ok(())
 }
