@@ -4,6 +4,7 @@ import random
 import re
 import statistics
 import subprocess
+import sys
 from pathlib import Path
 
 crate = Path(__file__).resolve().parent
@@ -89,10 +90,13 @@ def build_swift(out, counting):
     return package / ".build" / "release" / "svgref"
 
 
-def build_rust(out):
-    env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
+def build_rust(out, checked=False):
+    target = out / ("checked" if checked else "target")
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+    if checked:
+        env["CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS"] = "true"
     subprocess.run(["cargo", "build", "--release", "--offline", "-j", "8", "--manifest-path", crate / "Cargo.toml", "--example", "compare"], env=env, check=True)
-    return out / "target" / "release" / "examples" / "compare"
+    return target / "release" / "examples" / "compare"
 
 
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "0": "\0", "'": "'"}
@@ -529,7 +533,7 @@ def decoded(line):
 
 def compare(out, count, seed):
     swift = build_swift(out, True)
-    rust = build_rust(out)
+    rust = build_rust(out, True)
     env = dict(os.environ, SWIFT_DETERMINISTIC_HASHING="1")
     cases = corpus(count, seed)
     different = []
@@ -571,6 +575,7 @@ def compare(out, count, seed):
     written.write_text("".join(f"mode {m}\n{t!r}\nswift {a}\nrust  {b}\n\n" for m, t, a, b in sorted(different, key=lambda d: len(d[1]))), errors="replace")
     (out / "kinds.txt").write_text("".join(f"{v} {k}\n" for k, v in sorted(kinds.items(), key=lambda i: -i[1])))
     print(f"seed {seed}: {len(cases)} inputs, {accepted} accepted ({drawn} with drawing), {refused} refused, {crashed} crashed Swift, {len(kinds)} kinds of message, {len(different)} differences, {len(unstable)} more where Swift itself answers differently from run to run")
+    return not different
 
 
 def bench(out, swift_only):
@@ -610,7 +615,8 @@ def main():
     if args.bench:
         bench(out, args.swift_only)
     else:
-        compare(out, args.count, args.seed)
+        if not compare(out, args.count, args.seed):
+            sys.exit(f"differences are in {out / 'differences.txt'}")
 
 
 if __name__ == "__main__":
