@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, charts, find, free,
     radial, read, regex, spelling, text_tools,
@@ -233,6 +234,127 @@ extern "C" fn loom_bridge_free(id: u64) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_words(text: *const u16, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(text, length, spelling::words))
+}
+
+fn state(done: Option<()>) -> u32 {
+    done.map_or(REFUSED, |()| DONE)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_new() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, mixer::new)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_stage(mixer: u64) -> u64 {
+    guard(0, || mixer::stage(mixer).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_render(stage: u64, output: *mut f32, length: usize) -> u32 {
+    guard(FAILED, || {
+        lend_mut(output, length, |output| state(mixer::render(stage, output)))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_add_graph(mixer: u64) -> u64 {
+    guard(0, || mixer::add_graph(mixer).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_add_player(mixer: u64, graph: u64, kind: u32) -> u64 {
+    guard(0, || {
+        mixer::add_player(mixer, graph, kind).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_send(
+    mixer: u64,
+    order: u32,
+    target: u64,
+    values: *const f32,
+    count: usize,
+) -> u32 {
+    guard(FAILED, || {
+        lend(values, count, |values| {
+            state(mixer::send(mixer, order, target, values))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_load(mixer: u64, player: u64, clip: u64, loops: u32, offset: f64) -> u32 {
+    guard(FAILED, || {
+        state(mixer::load(mixer, player, clip, loops != 0, offset))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_bytes(mixer: u64, player: u64) -> usize {
+    guard(0, || mixer::bytes(mixer, player).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_sweep(mixer: u64, all: u32) -> bool {
+    guard(false, || mixer::sweep(mixer, all != 0).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_clip(channels: u32, rate: u32, frames: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || mixer::clip(channels, rate, frames))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_clip_add(clip: u64, samples: *const f32, count: usize) -> u32 {
+    guard(FAILED, || {
+        lend(samples, count, |samples| {
+            state(mixer::add_samples(clip, samples))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_clip_read(
+    clip: u64,
+    channel: u32,
+    start: usize,
+    samples: *mut f32,
+    count: usize,
+) -> u32 {
+    guard(FAILED, || {
+        lend_mut(samples, count, |samples| {
+            state(mixer::read(clip, channel, start, samples))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_synth(name: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(name, length, mixer::synth))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_placement(
+    pan: f32,
+    offset: LoomMixerPoint,
+    range: f32,
+    rolloff: f32,
+) -> LoomMixerPlacement {
+    guard(LoomMixerPlacement::default(), || {
+        mixer::placement(pan, offset, range, rolloff)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_point(
+    pan: f32,
+    position: LoomMixerPoint,
+    forward: LoomMixerPoint,
+    up: LoomMixerPoint,
+) -> LoomMixerPoint {
+    guard(position, || mixer::point(pan, position, forward, up))
 }
 
 #[unsafe(no_mangle)]

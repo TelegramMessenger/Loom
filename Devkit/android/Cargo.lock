@@ -1818,9 +1818,14 @@ name = "loom-animation-clock"
 version = "0.1.0"
 
 [[package]]
+name = "loom-audio-mixer"
+version = "0.1.0"
+
+[[package]]
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-audio-mixer",
  "loom-charts",
  "loom-motion",
  "loom-physics-ffi",
@@ -1921,8 +1926,14 @@ dependencies = [
  "loom-motion",
  "loom-raster-3d",
  "loom-runtime",
+ "loom-shader-program",
  "loom-terrain-particles",
+ "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-shader-program"
+version = "0.1.0"
 
 [[package]]
 name = "loom-spelling"

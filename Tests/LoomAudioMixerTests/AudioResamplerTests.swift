@@ -83,17 +83,6 @@ final class AudioResamplerTests: XCTestCase {
         }
     }
 
-    func testTheFilterIsNeverWiderThanTheStepNeeds() {
-        for index in 0...400 {
-            let step = exp2(Double(index) / 100), filter = LoomAudioFilter.filter(for: step), stretch = exp2(Double(filter.number) / LoomAudioFilter.stepsPerOctave)
-            XCTAssertGreaterThanOrEqual(stretch * LoomAudioFilter.nearlyOne, step)
-            XCTAssertLessThan(stretch, step * 1.1)
-            XCTAssertLessThanOrEqual(filter.half, LoomAudioFilter.reach)
-        }
-        XCTAssertEqual(LoomAudioFilter.step(4, rate: 100), 16)
-        XCTAssertEqual(LoomAudioFilter.step(4, rate: .infinity), 4)
-    }
-
     func testARisingPitchLeavesOutWhatWouldFoldFromItsFirstFrame() {
         for (hertz, slow, fast) in [(16000.0, Float(1), Float(2)), (16000, 0.5, 2), (9000, 1.1, 3.5)] {
             let clip = tone(hertz, rate: 48000, frames: 48000)

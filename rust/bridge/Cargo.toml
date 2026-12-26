@@ -10,6 +10,7 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 loom-charts = { path = "../charts" }
+loom-audio-mixer = { path = "../audio-mixer" }
 loom-motion = { path = "../motion" }
 loom-physics-ffi = { path = "../physics-ffi" }
 loom-regex = { path = "../regex" }
