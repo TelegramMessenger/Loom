@@ -24,9 +24,18 @@ pub(crate) struct Projected {
 impl Projected {
     #[inline]
     fn classify(&mut self, half: [f32; 2]) {
-        let [x, y, z, w] = self.clip;
         let finite = |v: [f32; 3]| v[0].is_finite() & v[1].is_finite() & v[2].is_finite();
-        if !(finite(self.world) & finite(self.normal) & finite([x, y, z]) & w.is_finite()) {
+        if !(finite(self.world) & finite(self.normal)) {
+            self.code = INVALID;
+            return;
+        }
+        self.classify_clip(half);
+    }
+
+    #[inline]
+    fn classify_clip(&mut self, half: [f32; 2]) {
+        let [x, y, z, w] = self.clip;
+        if !(x.is_finite() & y.is_finite() & z.is_finite() & w.is_finite()) {
             self.code = INVALID;
             return;
         }
@@ -349,7 +358,11 @@ impl Frame {
             && !view.ascii
             && !view.light.fogs()
             && self.cards.cards.is_empty()
-            && scene.instances.iter().all(|i| i.mesh.0.uniform && plain(&i.surface));
+            && scene.instances.iter().all(|i| {
+                i.mesh.0.flat_color.is_some()
+                    && plain(&i.surface)
+                    && i.transform.iter().flatten().all(|c| c.abs() <= 1e12)
+            });
         let reuse = eligible
             && self.flat_color.is_some() == compact
             && self.width == width
@@ -436,21 +449,23 @@ impl Frame {
             }
             budget -= count;
             self.casters.clear();
-            let base = if !self.linear
+            let base = if compact {
+                self.place_flat(object, view.view_proj)?;
+                0
+            } else if !self.linear
                 && let Some(bindings) = &object.mesh.0.model
             {
                 self.place_model(object, bindings, view)?
             } else {
                 self.place(object, view.view_proj)?
             };
-            if compact {
-                self.flat_color = Some(pack(xyz(self.vertices[base as usize].color)));
-            }
             self.add_surface(object, base, &scene.detail)?;
             if compact {
                 self.discarded += self.vertices.len();
-                self.vertices.clear();
             }
+        }
+        if compact {
+            self.vertices.clear();
         }
         self.add_blended(&scene.detail)?;
         if self.linear {
@@ -472,6 +487,27 @@ impl Frame {
                 transform: i.transform,
                 color: i.color,
             }));
+        }
+        Ok(())
+    }
+
+    fn place_flat(&mut self, object: &Instance, projection: Matrix) -> Result<(), Error> {
+        let vertices = object.mesh.vertices();
+        if self.discarded + vertices.len() > MAX_TRIANGLES * 3 {
+            return Err(Error::Limit);
+        }
+        let rgb = |color: u32| xyz(color.to_le_bytes().map(|v| v as f32 / 255.));
+        self.flat_color = object.mesh.0.flat_color.map(|color| pack(mul(rgb(color), rgb(object.color))));
+        let whole = object.transform.map(|col| transform(projection, col));
+        if self.vertices.len() < vertices.len() {
+            self.vertices.try_reserve(vertices.len() - self.vertices.len()).map_err(|_| Error::Limit)?;
+        }
+        self.vertices.resize(vertices.len(), Projected::default());
+        for (v, p) in vertices.iter().zip(&mut self.vertices) {
+            let [x, y, z] = v.position;
+            p.clip = transform(whole, [x, y, z, 1.]);
+            p.code = 0;
+            p.classify_clip(self.half);
         }
         Ok(())
     }

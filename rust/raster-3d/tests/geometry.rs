@@ -182,3 +182,55 @@ fn ascii_node_defaults_and_packed_indices_use_the_swift_layout() {
         assert_eq!(table.bits([i as f32, 0., 0., 0.], [0.; 4]), ((i & 3) << 26) | ((i >> 2) << 31));
     }
 }
+
+#[test]
+fn flat_mesh_scratch_matches_vertex_shading_across_edits() {
+    let grid = |n: u32, uniform: bool| {
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for y in 0..=n {
+            for x in 0..=n {
+                let u = 2. * x as f32 / n as f32 - 1.;
+                let v = 2. * y as f32 / n as f32 - 1.;
+                vertices.push(Vertex {
+                    position: [u, v, 0.25 + 0.4 * u * v],
+                    normal: [0., 0., 1.],
+                    color: 0xff9b_e357,
+                    uv: [0.; 2],
+                });
+                if x > 0 && y > 0 {
+                    let i = y * (n + 1) + x;
+                    indices.extend([i - n - 2, i - n - 1, i, i - n - 2, i, i - 1]);
+                }
+            }
+        }
+        if !uniform {
+            vertices.push(Vertex { color: 0, ..vertices[0] });
+        }
+        Mesh::new(vertices, indices).expect("grid")
+    };
+    let make = |uniform| {
+        let mut scene = Scene::default();
+        for (i, n) in [9, 2, 6].into_iter().enumerate() {
+            let mut instance = square(0., [0xff1d_44ff, 0xff56_1234, 0xff89_e132][i]);
+            instance.mesh = grid(n, uniform);
+            instance.transform[3][0] = i as f32 * 0.25 - 0.25;
+            instance.transform[3][2] = i as f32 * 0.02;
+            scene.instances.push(instance);
+        }
+        scene
+    };
+    let mut scene = make(true);
+    let mut reference = make(false);
+    let mut a = Renderer::default();
+    let mut b = Renderer::default();
+    a.set_lanes(6);
+    b.set_lanes(1);
+    for offset in [0., 0.125, 0.125, 0.625, -0.375] {
+        scene.view.view_proj[3][0] = offset;
+        reference.view.view_proj = scene.view.view_proj;
+        let expected = b.draw(&reference, 105, 97).expect("full vertices");
+        let actual = a.draw(&scene, 105, 97).expect("flat vertices");
+        assert!(actual.pixels == expected.pixels);
+    }
+}
