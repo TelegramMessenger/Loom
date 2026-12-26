@@ -73,6 +73,7 @@ struct MeshData {
     indices: Vec<u32>,
     model: Option<Vec<Binding>>,
     cards: bool,
+    uniform: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -81,7 +82,8 @@ pub struct Mesh(Arc<MeshData>, Option<Arc<[Matrix]>>);
 impl Mesh {
     pub fn new(vertices: Vec<Vertex>, indices: Vec<u32>) -> Result<Self, Error> {
         Self::validate(&vertices, &indices)?;
-        Ok(Self(Arc::new(MeshData { vertices, indices, model: None, cards: false }), None))
+        let uniform = vertices.windows(2).all(|pair| pair[0].color == pair[1].color);
+        Ok(Self(Arc::new(MeshData { vertices, indices, model: None, cards: false, uniform }), None))
     }
     fn validate(vertices: &[Vertex], indices: &[u32]) -> Result<(), Error> {
         if vertices.len() > MAX_TRIANGLES * 3 || indices.len() > MAX_TRIANGLES * 3 {

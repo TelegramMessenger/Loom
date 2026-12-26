@@ -1,3 +1,4 @@
+use crate::geometry::Face;
 use crate::{BAND, Coverage, Pass, Triangle, blend, gloss, material::opacity};
 use std::ops::Range;
 
@@ -32,6 +33,8 @@ impl Triangle {
         let dy = (y - self.min_y) as u32 as f32;
         std::array::from_fn(|i| self.weight[i] + self.weight_y[i] * dy + self.weight_x[i] * dx)
     }
+}
+impl Face {
     #[inline(always)]
     fn span(&self, y: usize) -> Span {
         let low = self.min_x as u32 as f64;
@@ -83,6 +86,10 @@ fn average(colors: [u32; 4]) -> u32 {
 }
 
 impl Pass<'_> {
+    fn face(&self, id: u32) -> &Face {
+        if self.faces.is_empty() { &self.triangles[id as usize].face } else { &self.faces[id as usize] }
+    }
+
     #[inline]
     fn pixel(&self, id: u32, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
         if id == 0 {
@@ -197,11 +204,22 @@ impl Lane {
     }
 
     #[inline]
-    fn cover<const CUT: bool>(&mut self, frame: &Pass<'_>, t: &Triangle, id: u32, top: usize, bottom: usize) {
+    fn cover(&mut self, t: &Face, id: u32, width: usize, top: usize, bottom: usize) {
+        for y in t.min_y.max(top)..(t.max_y + 1).min(bottom) {
+            let span = t.span(y);
+            if span.first >= span.end {
+                continue;
+            }
+            let row = (y - top) * width;
+            let range = row + span.first..row + span.end;
+            cover_span(&span, t.depth[1], t.min_x, id, &mut self.depth[range.clone()], &mut self.owner[range]);
+        }
+    }
+
+    fn cutout(&mut self, frame: &Pass<'_>, t: &Triangle, id: u32, top: usize, bottom: usize) {
         let width = frame.width;
         let surface = &frame.surfaces[t.surface as usize];
-        let glyph =
-            if CUT { crate::glyph::GlyphTriangle::new(&frame.scene.detail, t.corners(frame), surface) } else { None };
+        let glyph = crate::glyph::GlyphTriangle::new(&frame.scene.detail, t.corners(frame), surface);
         for y in t.rows(top, bottom) {
             let span = t.span(y);
             if span.first >= span.end {
@@ -209,10 +227,6 @@ impl Lane {
             }
             let row = (y - top) * width;
             let range = row + span.first..row + span.end;
-            if !CUT {
-                cover_span(&span, t.depth[1], t.min_x, id, &mut self.depth[range.clone()], &mut self.owner[range]);
-                continue;
-            }
             let line = self.depth[range.clone()].iter_mut().zip(&mut self.owner[range]);
             for (i, (depth, owner)) in line.enumerate() {
                 let x = span.first + i;
@@ -222,8 +236,7 @@ impl Lane {
                 {
                     continue;
                 }
-                if CUT
-                    && let Coverage::Mask(cutoff) = surface.coverage
+                if let Coverage::Mask(cutoff) = surface.coverage
                     && opacity(t.corners(frame), surface, t.overlay(x, y)) < cutoff - 0.001
                 {
                     continue;
@@ -268,17 +281,27 @@ impl Lane {
         self.owner[..rows.len()].fill([if direct { frame.clear } else { 0 }; 4]);
         let mut left = width;
         let mut end = 0;
-        let (solid, overlays) =
-            ids.split_at(ids.partition_point(|&id| (id as usize) < frame.first_blend.min(frame.first_panel)));
+        let (solid, overlays) = if direct {
+            (ids.as_slice(), &[][..])
+        } else {
+            ids.split_at(ids.partition_point(|&id| (id as usize) < frame.first_blend.min(frame.first_panel)))
+        };
         for &id in solid {
+            if direct {
+                let t = frame.face(id);
+                left = left.min(t.min_x);
+                end = end.max(t.max_x + 1);
+                self.cover(t, t.even.unwrap_or(frame.clear), width, top, bottom);
+                continue;
+            }
             let t = &frame.triangles[id as usize];
             left = left.min(t.min_x);
             end = end.max(t.max_x + 1);
             let surface = &frame.surfaces[t.surface as usize];
             if matches!(surface.coverage, Coverage::Mask(_)) || surface.glyph.is_some() {
-                self.cover::<true>(frame, t, id + 1, top, bottom);
+                self.cutout(frame, t, id + 1, top, bottom);
             } else {
-                self.cover::<false>(frame, t, if direct { t.even.unwrap_or(frame.clear) } else { id + 1 }, top, bottom);
+                self.cover(t, id + 1, width, top, bottom);
             }
         }
         if direct {
@@ -452,7 +475,7 @@ fn draw_runs(frame: &Pass<'_>, ids: &[u32], y: usize, line: &mut [[u8; 4]]) {
     let mut runs = [Run::default(); MAX_RUNS];
     let mut count = 0;
     for &id in ids {
-        let t = &frame.triangles[id as usize];
+        let t = frame.face(id);
         if y < t.min_y || y > t.max_y {
             continue;
         }
