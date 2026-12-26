@@ -67,11 +67,45 @@ pub(crate) struct Document<'a> {
 }
 
 #[derive(Clone)]
+struct Prefixes {
+    usual: Option<&'static str>,
+    more: Vec<String>,
+}
+
+impl Prefixes {
+    fn new(usual: &'static str) -> Self {
+        Self {
+            usual: Some(usual),
+            more: Vec::new(),
+        }
+    }
+
+    fn contains(&self, prefix: &str) -> bool {
+        self.usual == Some(prefix) || self.more.iter().any(|known| known == prefix)
+    }
+
+    fn len(&self) -> usize {
+        usize::from(self.usual.is_some()) + self.more.len()
+    }
+
+    fn forget(&mut self, prefix: &str) {
+        if self.usual == Some(prefix) {
+            self.usual = None;
+        }
+        self.more.retain(|known| known != prefix);
+    }
+
+    fn add(&mut self, prefix: &str) {
+        self.more.push(prefix.to_string());
+    }
+}
+
+#[derive(Clone)]
 struct Namespaces {
     home: Option<String>,
     foreign: Option<String>,
-    svg: Vec<String>,
-    xlink: Vec<String>,
+    svg: Prefixes,
+    xlink: Prefixes,
 }
 
 impl Namespaces {
@@ -93,16 +127,16 @@ impl Namespaces {
             }
             let prefix = &key[6..];
             for (set, address) in [(&mut self.svg, SVG), (&mut self.xlink, XLINK)] {
-                set.retain(|known| known != prefix);
+                set.forget(prefix);
                 if value == address {
-                    set.push(prefix.to_string());
+                    set.add(prefix);
                 }
             }
         }
     }
 
     fn link(&self, attrs: &mut Attributes) {
-        let usual = self.xlink.iter().any(|p| p == "xlink");
+        let usual = self.xlink.contains("xlink");
         if attrs.others.is_empty() && usual {
             return;
         }
@@ -117,8 +151,7 @@ impl Namespaces {
             .others
             .iter()
             .find(|(key, _)| {
-                text::ends_with(key, ":href")
-                    && self.xlink.iter().any(|p| p == text::drop_last(key, 5))
+                text::ends_with(key, ":href") && self.xlink.contains(text::drop_last(key, 5))
             })
             .map(|(_, value)| value.clone());
         if let Some(value) = found {
@@ -138,7 +171,7 @@ impl Namespaces {
                 _ => name,
             };
         };
-        if !self.svg.iter().any(|p| p == &name[..colon]) {
+        if !self.svg.contains(&name[..colon]) {
             return name;
         }
         match name {
@@ -197,6 +230,7 @@ struct Reader<'a> {
     entities: HashMap<String, Rc<[u8]>>,
     expanded_bytes: usize,
     entity_depth: usize,
+    spare: Vec<(Name, Text<'a>)>,
 }
 
 fn find(bytes: &[u8], from: usize, wanted: &[u8]) -> Option<usize> {
@@ -209,6 +243,49 @@ fn find(bytes: &[u8], from: usize, wanted: &[u8]) -> Option<usize> {
 
 fn skip_past(bytes: &[u8], at: usize, wanted: &str) -> Result<usize, Error> {
     find(bytes, at, wanted.as_bytes()).map_or_else(|| error("unterminated markup"), Ok)
+}
+
+fn scan_value(bytes: &[u8], mut at: usize, quote: u8) -> (usize, bool) {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let quotes = u64::from(quote) * ONES;
+    let special = |word: u64| {
+        let zero = |word: u64| word.wrapping_sub(ONES) & !word & HIGH;
+        zero(word ^ quotes)
+            | zero(word ^ (u64::from(b'&') * ONES))
+            | (word.wrapping_sub(ONES * 0x20) & !word & HIGH)
+    };
+    let mut plain = true;
+    let step = |at: &mut usize, plain: &mut bool| match bytes.get(*at) {
+        Some(&byte) if byte != quote => {
+            *plain &= !(byte < 0x20 || byte == b'&');
+            *at += 1;
+            true
+        }
+        _ => false,
+    };
+    for _ in 0..16 {
+        if !step(&mut at, &mut plain) {
+            return (at, plain);
+        }
+    }
+    loop {
+        while let Some(block) = bytes.get(at..at + 32) {
+            let mut found = 0;
+            for &word in block.as_chunks::<8>().0 {
+                found |= special(u64::from_le_bytes(word));
+            }
+            if found != 0 {
+                break;
+            }
+            at += 32;
+        }
+        for _ in 0..32 {
+            if !step(&mut at, &mut plain) {
+                return (at, plain);
+            }
+        }
+    }
 }
 
 fn name_end(bytes: &[u8], start: usize) -> Result<usize, Error> {
@@ -461,7 +538,7 @@ impl<'a> Reader<'a> {
         let bytes = source.bytes();
         let mut i = name_end(bytes, start)?;
         let tag = source.text(start, i);
-        let mut attrs = Attributes::default();
+        let mut attrs = Attributes::reusing(std::mem::take(&mut self.spare));
         let mut raw_d = None;
         let mut closed = false;
         loop {
@@ -498,11 +575,8 @@ impl<'a> Reader<'a> {
             };
             i += 1;
             let from = i;
-            let mut plain = true;
-            while i < bytes.len() && bytes[i] != quote {
-                plain &= !(bytes[i] < 0x20 || bytes[i] == b'&');
-                i += 1;
-            }
+            let plain;
+            (i, plain) = scan_value(bytes, i, quote);
             if i >= bytes.len() {
                 return error(format!("unterminated attribute {key}"));
             }
@@ -542,7 +616,7 @@ impl<'a> Reader<'a> {
             Rc::make_mut(&mut namespaces).declare(&attrs, self.stack.len() == 1);
         }
         namespaces.link(&mut attrs);
-        attrs.fit();
+        attrs.settle(&mut self.spare);
         let name = namespaces.local(tag);
         self.has_style |= name == "style";
         let index = self.elements.len();
@@ -611,18 +685,26 @@ pub(crate) fn parse(
     let namespaces = Namespaces {
         home: None,
         foreign: None,
-        svg: vec!["svg".into()],
-        xlink: vec!["xlink".into()],
+        svg: Prefixes::new("svg"),
+        xlink: Prefixes::new("xlink"),
     };
     let mut reader = Reader {
-        elements: vec![Element::new(
-            Text::Borrowed("#document"),
-            Attributes::default(),
-        )],
-        stack: vec![Open {
-            element: 0,
-            namespaces: Rc::new(namespaces),
-        }],
+        elements: {
+            let mut elements = Vec::with_capacity(source.len() / 128 + 4);
+            elements.push(Element::new(
+                Text::Borrowed("#document"),
+                Attributes::default(),
+            ));
+            elements
+        },
+        stack: {
+            let mut stack = Vec::with_capacity(8);
+            stack.push(Open {
+                element: 0,
+                namespaces: Rc::new(namespaces),
+            });
+            stack
+        },
         count: 0,
         max_elements,
         max_depth,
@@ -632,6 +714,7 @@ pub(crate) fn parse(
         entities: HashMap::new(),
         expanded_bytes: 0,
         entity_depth: 0,
+        spare: Vec::new(),
     };
     reader.read(Source::Document(source))?;
     if reader.stack.len() != 1 {

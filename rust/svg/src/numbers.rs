@@ -2,34 +2,45 @@ pub(crate) fn is_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
 }
 
+const POWERS: [f64; 20] = [
+    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19,
+];
+
 pub(crate) fn read(bytes: &[u8], index: &mut usize, limit: usize) -> Option<f64> {
+    let data = &bytes[..limit.min(bytes.len())];
     let begin = *index;
     let mut k = begin;
-    let at = |k: usize| if k < limit { bytes[k] } else { 0 };
+    let at = |k: usize| data.get(k).copied().unwrap_or(0);
     let negative = at(k) == b'-';
     if negative || at(k) == b'+' {
         k += 1;
     }
-    let mut digits = 0usize;
     let mut significand = 0u64;
-    let mut scale = 1u64;
-    while at(k).is_ascii_digit() {
+    let integer = k;
+    while let Some(&byte) = data.get(k)
+        && byte.is_ascii_digit()
+    {
         significand = significand
             .wrapping_mul(10)
-            .wrapping_add(u64::from(at(k) - b'0'));
+            .wrapping_add(u64::from(byte - b'0'));
         k += 1;
-        digits += 1;
     }
+    let mut digits = k - integer;
+    let mut fraction = 0usize;
     if at(k) == b'.' {
         k += 1;
-        while at(k).is_ascii_digit() {
+        let first = k;
+        while let Some(&byte) = data.get(k)
+            && byte.is_ascii_digit()
+        {
             significand = significand
                 .wrapping_mul(10)
-                .wrapping_add(u64::from(at(k) - b'0'));
-            scale = scale.wrapping_mul(10);
+                .wrapping_add(u64::from(byte - b'0'));
             k += 1;
-            digits += 1;
         }
+        fraction = k - first;
+        digits += fraction;
     }
     if digits == 0 {
         return None;
@@ -49,14 +60,20 @@ pub(crate) fn read(bytes: &[u8], index: &mut usize, limit: usize) -> Option<f64>
     }
     *index = k;
     if k == end && digits <= 19 && significand <= 1 << 53 {
-        let value = if scale == 1 {
-            significand as f64
+        let value = if fraction == 0 {
+            significand as i64 as f64
         } else {
-            significand as f64 / scale as f64
+            significand as i64 as f64 / POWERS[fraction]
         };
         return Some(if negative { -value } else { value });
     }
-    std::str::from_utf8(&bytes[begin..k])
+    long(&bytes[begin..k])
+}
+
+#[cold]
+#[inline(never)]
+fn long(text: &[u8]) -> Option<f64> {
+    std::str::from_utf8(text)
         .ok()?
         .parse()
         .ok()

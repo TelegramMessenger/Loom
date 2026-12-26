@@ -7,7 +7,7 @@ use crate::path::PathSink;
 use crate::style::{Style, fraction, is_inherit, keyword};
 use crate::transform::{aspect, fit};
 use crate::vector::{Clip, Node, Paint, Verb};
-use crate::walk::{Group, Task, Visit};
+use crate::walk::{Group, Masked, Task, Visit};
 use crate::xml::Element;
 use crate::{Error, error, numbers, text};
 
@@ -78,14 +78,14 @@ impl<'a> Builder<'a> {
             .or(first)
     }
 
-    pub fn visit(&mut self, visit: Visit) -> Result<(), Error> {
-        let Visit {
-            e,
-            root,
-            parent,
-            pending,
-            extra,
-        } = visit;
+    pub fn visit(
+        &mut self,
+        e: usize,
+        root: bool,
+        parent: &Style,
+        pending: Transform,
+        extra: Transform,
+    ) -> Result<(), Error> {
         self.spend_visit(1)?;
         let name = self.tree[e].name.clone();
         if IGNORED.contains(&name.as_ref()) || !self.tree[e].is_for_english() {
@@ -104,12 +104,12 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         let font_size = self.font_size;
-        let style = self.inherit(&parent, &p, root);
+        let style = self.inherit(parent, &p, root);
         if style.font_size != font_size {
             self.work.push(Task::Font(font_size));
         }
         self.font_size = style.font_size;
-        self.styled(e, &name, &mut p, root, &parent, style, pending, extra)
+        self.styled(e, &name, &mut p, root, parent, style, pending, extra)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -119,7 +119,7 @@ impl<'a> Builder<'a> {
         name: &str,
         p: &mut Rc<Attributes<'a>>,
         root: bool,
-        parent: &Rc<Style>,
+        parent: &Style,
         style: Style,
         pending: Transform,
         extra: Transform,
@@ -148,21 +148,21 @@ impl<'a> Builder<'a> {
             && self.masked != Some(e)
             && let Some(target) = p.get(Name::Mask).and_then(|mask| self.mask_reference(mask))
         {
-            self.work.push(Task::Masked {
+            self.work.push(Task::Masked(Box::new(Masked {
                 e,
                 target,
                 space: local.then(pending),
                 previous: self.masked,
                 start: self.c.nodes.len(),
-            });
+            })));
             self.masked = Some(e);
-            self.work.push(Task::Visit(Visit {
+            self.work.push(Task::Visit(Box::new(Visit {
                 e,
                 root,
-                parent: Rc::clone(parent),
+                parent: Rc::new(parent.clone()),
                 pending,
                 extra,
-            }));
+            })));
             return Ok(());
         }
         let opacity = if filtered {
@@ -196,7 +196,7 @@ impl<'a> Builder<'a> {
         name: &str,
         p: &mut Rc<Attributes<'a>>,
         root: bool,
-        parent: &Rc<Style>,
+        parent: &Style,
         style: Style,
         mut pending: Transform,
         mut local: Transform,
@@ -297,7 +297,7 @@ impl<'a> Builder<'a> {
                 } else {
                     (None, placed)
                 };
-                self.work.push(Task::Group(Box::new(Group {
+                self.groups.push(Group {
                     index,
                     start,
                     visible: visible.map(|visible| (visible, placed)),
@@ -305,7 +305,8 @@ impl<'a> Builder<'a> {
                     next: 0,
                     style: Rc::new(style),
                     pending: inner,
-                })));
+                });
+                self.work.push(Task::Group);
                 Ok(())
             }
             "use" => self.use_element(e, p, &style, local, pending, opacity, clip),

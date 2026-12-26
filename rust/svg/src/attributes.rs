@@ -258,8 +258,17 @@ impl Clone for Attributes<'_> {
 }
 
 impl<'a> Attributes<'a> {
-    pub fn fit(&mut self) {
-        self.values.shrink_to_fit();
+    pub fn reusing(values: Vec<(Name, Text<'a>)>) -> Self {
+        Self {
+            values,
+            ..Self::default()
+        }
+    }
+
+    pub fn settle(&mut self, spare: &mut Vec<(Name, Text<'a>)>) {
+        let mut exact = Vec::with_capacity(self.values.len());
+        exact.append(&mut self.values);
+        *spare = std::mem::replace(&mut self.values, exact);
     }
 
     pub fn for_each(&self, mut visit: impl FnMut(&str, &str)) {
