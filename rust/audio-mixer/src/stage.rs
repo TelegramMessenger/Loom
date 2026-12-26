@@ -180,13 +180,40 @@ fn link(slots: &mut [Slot], list: &mut Option<(u32, u32)>, slot: u32) {
     *list = Some((first, slot));
 }
 
+impl Player {
+    fn new(kind: Kind) -> Self {
+        Self {
+            kind,
+            next: None,
+            current: None,
+            endings: None,
+            rest: None,
+            pace: None,
+            is_playing: false,
+            is_binaural: false,
+            level: 1.0,
+            pan: 0.0,
+            position: [0.0; 3],
+            aim: STEADY,
+            turn: 0,
+        }
+    }
+}
+
+fn touched<T>(count: usize, value: impl FnMut() -> T) -> Vec<T> {
+    let mut list = Vec::new();
+    list.resize_with(count, value);
+    list.clear();
+    list
+}
+
 impl Stage {
     pub(crate) fn with_room(room: Room) -> Self {
         Self {
-            graphs: Vec::with_capacity(room.graphs),
-            attached: Vec::with_capacity(room.attached),
-            players: Vec::with_capacity(room.players),
-            slots: Vec::with_capacity(room.sounds),
+            graphs: touched(room.graphs, Graph::new),
+            attached: touched(room.attached, u32::default),
+            players: touched(room.players, || Player::new(Kind::Stereo)),
+            slots: touched(room.sounds, Slot::default),
             free: None,
             returned: Vec::with_capacity(room.sounds),
         }
@@ -296,22 +323,7 @@ impl Stage {
     }
 
     fn add_player(&mut self, graph: u32, index: u32, kind: Kind) {
-        let player = Player {
-            kind,
-            next: None,
-            current: None,
-            endings: None,
-            rest: None,
-            pace: None,
-            is_playing: false,
-            is_binaural: false,
-            level: 1.0,
-            pan: 0.0,
-            position: [0.0; 3],
-            aim: STEADY,
-            turn: 0,
-        };
-        put(&mut self.players, index, player);
+        put(&mut self.players, index, Player::new(kind));
         let graph = self.graph(graph);
         match graph.last.replace(index) {
             Some(last) => self.player(last).next = Some(index),
