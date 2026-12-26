@@ -84,9 +84,9 @@ class DesktopStageTestCase: XCTestCase {
 class LayerWindowTestCase: OpenStageTestCase {
     var size = CGSize(width: 400, height: 300)
 
-    func openWindow(_ title: String, with view: LoomHostView? = nil) throws {
-        window = LoomViewWindow(size: size)
-        if let view { window.root.addSubview(view) }
+    func openWindow(_ title: String, with views: LoomHostView..., in existingWindow: LoomViewWindow? = nil) throws {
+        window = existingWindow ?? LoomViewWindow(size: size)
+        for view in views { window.root.addSubview(view) }
         stage = try DesktopStage(window, title: title)
         stage.show()
     }

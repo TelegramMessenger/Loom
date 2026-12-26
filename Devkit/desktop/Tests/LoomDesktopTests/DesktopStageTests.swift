@@ -548,9 +548,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), sheet = TestSheet(frame: CGRect(x: 10, y: 20, width: 100, height: 50)), picture = loom_image_create()
         sheet.picture = picture
         addTeardownBlock { loom_image_close(picture) }
-        window.root.addSubview(sheet)
-        let stage = try DesktopStage(window, title: "Sheet")
-        stage.show()
+        try openWindow("Sheet", with: sheet, in: window)
         stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
         return (window, sheet, stage)
     }
@@ -6016,8 +6014,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
         views[1].addSubview(sheet)
         hold(Screen.isWindowActive, { true }) { Screen.isWindowActive = $0 }
-        let stage = try DesktopStage(window, title: "Pane")
-        stage.show()
+        try openWindow("Pane", in: window)
         stage.arrange(in: CGSize(width: 200, height: 100), scale: 1, time: 0)
         for x: Float in [100, 20, 30] { mouse(0, x, 30, 0, 0, 0) }
         XCTAssertEqual(sheet.log, ["mouse 0 10,10", "mouse 0 20,10"])
@@ -6953,8 +6950,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             window.root.addSubview(view)
             views[document.stops[0]] = view
         }
-        let stage = try DesktopStage(window, title: "Walk")
-        stage.show()
+        try openWindow("Walk", in: window)
         let (drew, screen, shown) = (Desktop.drawsFrames, Desktop.screen, Desktop.stage)
         addTeardownBlock { (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (drew, screen, shown) }
         (Desktop.drawsFrames, Desktop.screen, Desktop.stage) = (true, stage.screen, stage)
@@ -7059,11 +7055,7 @@ final class DesktopStageTests: LayerWindowTestCase {
                                  frame: CGRect(x: 20, y: 20, width: 200, height: 40), trust: .app)
         let editorView = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"),
                                   frame: CGRect(x: 20, y: 100, width: 200, height: 80), trust: .app)
-        let window = LoomViewWindow(size: size)
-        window.root.addSubview(fieldView)
-        window.root.addSubview(editorView)
-        let stage = try DesktopStage(window, title: "IME")
-        stage.show()
+        try openWindow("IME", with: fieldView, editorView, in: LoomViewWindow(size: size))
         defer { Desktop.leaveStage() }
         let editor = LoomTypesetEditor()
         editor.caretBlinkInterval = 0
