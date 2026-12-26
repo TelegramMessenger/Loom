@@ -174,4 +174,41 @@ func randomTables() {
     }
 }
 
+func captureEdges(_ f: AsciiInput3D) -> [UInt8] {
+    var analyzer = AsciiCells3D()
+    _ = analyzer.capture(f, glyphs: AsciiGlyphSet(config: f.config) { _ in true })
+    return asciiEdges(f)
+}
+
+func unusualTables() {
+    var r = AsciiRandom(state: 173)
+    var analyzer = AsciiCells3D()
+    let glyphs = AsciiGlyphSet(config: Ascii3DConfig()) { _ in true }
+    for width in [1, 3, 4, 5, 31, 16384] {
+        var f = asciiFrame(&r, cols: width, rows: 1, width: width, height: 1)
+        f.cellWidth = 32
+        f.cellHeight = 48
+        f.time = .nan
+        for i in f.depth.indices where i % 4 == 0 { f.depth[i] = [.nan, .infinity, -.infinity][(i / 4) % 3] }
+        _ = analyzer.capture(f, glyphs: glyphs)
+    }
+    for k in 0..<10 {
+        var f = asciiFrame(&r, cols: 1, rows: 1, width: 2, height: 1)
+        switch k {
+        case 0: f.width = 0; f.pixels = []; f.depth = []; f.info = []
+        case 1: f.height = 0
+        case 2: f.width = 16385
+        case 3: f.rows = 1000000
+        case 4: f.cols = 0
+        case 5: f.info.removeLast()
+        case 6: f.depth = []
+        case 7: f.cellHeight = 0
+        case 8: f.config.edges = false; f.depth = []
+        default: f.pixels.append(0)
+        }
+        _ = analyzer.capture(f, glyphs: glyphs)
+    }
+}
+
 randomTables()
+unusualTables()

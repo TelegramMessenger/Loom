@@ -42,11 +42,13 @@ def reference(out):
     for name in ["Input", "Cells", "Edges"]:
         source.append(ascii_file(name).read_text(encoding="utf-8"))
     suites = []
-    for name in ["AsciiCells3DTests", "AsciiFastPathTests"]:
+    for name in ["AsciiCells3DTests", "AsciiFastPathTests", "AsciiReferenceTests"]:
         text = (tests / f"{name}.swift").read_text(encoding="utf-8")
         if name == "AsciiFastPathTests":
-            text = text[:text.index("    func testEdges")] + text[text.index("    func testCells"):]
-        source.append(text.replace(".analyze(", ".capture("))
+            text = text[:text.index("    func testPicture")] + text[text.index("    func testCells"):]
+        if name == "AsciiReferenceTests":
+            text = text[:text.index("    static func picture")] + "}"
+        source.append(text.replace(".analyze(", ".capture(").replace("asciiEdges(input)", "captureEdges(input)"))
         suites += [f'run("{name}.{m}") {{ try {name}().{m}() }}' for m in re.findall(r"    func (test\w+)\(", text)]
     source.append((crate / "reference.swift").read_text(encoding="utf-8"))
     source += suites + ["finish()"]

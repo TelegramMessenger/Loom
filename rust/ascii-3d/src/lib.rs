@@ -3,6 +3,7 @@
 mod cells;
 mod color;
 mod config;
+mod edges;
 
 pub use cells::{Analyzer, Table};
 use color::{Rgb, UNIT};

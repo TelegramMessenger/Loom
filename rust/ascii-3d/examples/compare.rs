@@ -115,11 +115,19 @@ impl<R: Read> Input<R> {
         let coarse = self.cells()?;
         let detail = self.cells()?;
         let mut output = vec![Cell::default(); coarse.len()];
-        let table = analyzer.analyze(&frame, glyphs, Some(glyphs), &edges, &mut output);
+        let table = analyzer.analyze(&frame, glyphs, Some(glyphs), &mut output);
         if coarse.is_empty() && frame.validate().is_err() && table.is_err() {
             return Ok(0);
         }
         let table = table.map_err(|e| Error::other(format!("table {index}: {e:?}")))?;
+        if edges != table.edges {
+            let pos = edges.iter().zip(table.edges).take_while(|(a, b)| a == b).count();
+            return Err(Error::other(format!(
+                "table {index} edge {pos}: Swift {:?}, Rust {:?}",
+                edges.get(pos),
+                table.edges.get(pos)
+            )));
+        }
         for (name, expected, actual) in
             [("coarse", coarse.as_slice(), table.coarse), ("detail", detail.as_slice(), table.detail)]
         {

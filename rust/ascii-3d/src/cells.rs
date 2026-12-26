@@ -9,12 +9,14 @@ const HERO: usize = 5;
 
 #[derive(Default)]
 pub struct Analyzer {
+    edges: crate::edges::Edges,
     columns: Vec<usize>,
     rows: Vec<usize>,
     detail: Vec<Cell>,
 }
 
 pub struct Table<'a> {
+    pub edges: &'a [u8],
     pub coarse: &'a [Cell],
     pub detail: &'a [Cell],
 }
@@ -36,7 +38,6 @@ impl Analyzer {
         frame: &Frame<'_>,
         glyphs: Glyphs,
         fine: Option<Glyphs>,
-        edges: &[u8],
         output: &'a mut [Cell],
     ) -> Result<Table<'a>, Error> {
         frame.validate()?;
@@ -44,11 +45,11 @@ impl Analyzer {
         if let Some(g) = fine {
             g.validate()?;
         }
-        if output.len() != frame.cols * frame.rows
-            || edges.len() != if frame.config.needs_edges() { frame.info.len() } else { 0 }
-        {
+        if output.len() != frame.cols * frame.rows {
             return Err(Error::Length);
         }
+        self.edges.run(frame)?;
+        let edges = &self.edges.codes;
         self.detail.clear();
         let pass = Pass::new(frame, glyphs, edges, 1);
         coordinates(&mut self.columns, frame.cols, frame.width, 6, 1)?;
@@ -85,7 +86,7 @@ impl Analyzer {
                 }
             }
         }
-        Ok(Table { coarse: output, detail: &self.detail })
+        Ok(Table { edges, coarse: output, detail: &self.detail })
     }
 }
 
