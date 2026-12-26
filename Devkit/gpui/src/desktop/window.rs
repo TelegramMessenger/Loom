@@ -4,11 +4,13 @@ use super::webkit;
 use gpui::{
     App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    ParentElement, Platform, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
     WindowHandle, WindowKind, WindowOptions, Pixels, Point, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
+#[cfg(target_os = "windows")]
+use std::mem::ManuallyDrop;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -70,6 +72,8 @@ thread_local! {
     static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
     static SHADERS: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    #[cfg(target_os = "windows")]
+    static PREPARED: Cell<Option<ManuallyDrop<Rc<dyn Platform>>>> = const { Cell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
     static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
@@ -1136,6 +1140,8 @@ pub fn loom_host_title(text: char_p::Ref<'_>) {
 #[ffi_export]
 pub fn loom_host_attend(work: extern "C" fn()) {
     ATTEND.set(Some(work));
+    #[cfg(target_os = "windows")]
+    prepare(|| gpui_platform::current_platform(false));
 }
 
 #[ffi_export]
@@ -1258,6 +1264,19 @@ fn refuse(cx: &mut App) {
     cx.quit();
 }
 
+#[cfg(target_os = "windows")]
+fn prepare(create: fn() -> Rc<dyn Platform>) {
+    PREPARED.set(PREPARED.take().or_else(|| std::panic::catch_unwind(create).ok().map(ManuallyDrop::new)));
+}
+
+fn platform() -> Rc<dyn Platform> {
+    #[cfg(target_os = "windows")]
+    if let Some(prepared) = PREPARED.take() {
+        return ManuallyDrop::into_inner(prepared);
+    }
+    gpui_platform::current_platform(false)
+}
+
 #[ffi_export]
 pub fn loom_host_run(
     title: char_p::Ref<'_>,
@@ -1275,7 +1294,7 @@ pub fn loom_host_run(
     let extent = place::extent(width, height);
     REFUSED.set(false);
     let ended = std::panic::catch_unwind(|| {
-        let platform = gpui_platform::current_platform(false);
+        let platform = platform();
         text::install_platform(platform.text_system());
         let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
@@ -1783,6 +1802,8 @@ mod sway_tests;
 #[cfg(all(test, target_os = "linux"))]
 pub mod x11_tests;
 
+#[cfg(all(test, target_os = "windows"))]
+mod prepared_tests;
 #[cfg(all(test, feature = "capture"))]
 mod step_tests;
 #[cfg(all(test, feature = "capture"))]
