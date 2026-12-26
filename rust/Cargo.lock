@@ -11,6 +11,10 @@ name = "loom-audio-payload"
 version = "0.1.0"
 
 [[package]]
+name = "loom-charts"
+version = "0.1.0"
+
+[[package]]
 name = "loom-compiler"
 version = "0.1.0"
 

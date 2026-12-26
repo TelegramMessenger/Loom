@@ -1,0 +1,227 @@
+use crate::number::{max, scale_number, usd_amount};
+use crate::scale::{VerticalScale, lower_bound, upper_bound};
+use crate::types::{ChartKind, Span, XFormat};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateStyle {
+    MonthDay,
+    Time,
+    Medium,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Label {
+    Text(String),
+    Date { seconds: f64, style: DateStyle },
+}
+
+impl Label {
+    pub fn text(&self, format: impl FnOnce(f64, DateStyle) -> String) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Date { seconds, style } => {
+                let text = format(*seconds, *style);
+                if text.is_empty() { scale_number(*seconds) } else { text }
+            }
+        }
+    }
+
+    fn date(seconds: f64, style: DateStyle) -> Self {
+        if seconds.is_finite() { Self::Date { seconds, style } } else { Self::Text(scale_number(seconds)) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TickLabel {
+    Text(String),
+    Decimal { value: f64, suffix: &'static str },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct YTick {
+    pub value: f64,
+    pub normalized_y: f64,
+    pub label: TickLabel,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct YTicks {
+    pub groups_digits: bool,
+    pub fraction_digits: usize,
+    pub ticks: Vec<YTick>,
+}
+
+fn components(value: f64, currency: &str) -> (f64, &'static str, usize) {
+    if currency == "TON" {
+        return (value / 1_000_000_000.0, "", 9);
+    }
+    match value.abs() {
+        size if currency.is_empty() && size >= 1_000_000.0 => (value / 1_000_000.0, "M", 6),
+        size if currency.is_empty() && size >= 10_000.0 => (value / 1_000.0, "K", 3),
+        _ => (value, "", 0),
+    }
+}
+
+pub fn vertical_ticks(scale: VerticalScale, displayed: Span, currency: &str, rate: Option<f64>) -> YTicks {
+    let span = displayed.upper - displayed.lower;
+    if span <= 0.0 || span.is_nan() || scale.count == 0 {
+        return YTicks::default();
+    }
+    let ton = currency == "TON";
+    let last = scale.start + (scale.count - 1) as f64 * scale.step;
+    let shift = components(max(scale.start.abs(), last.abs()), currency).2;
+    let mut fraction_digits = if ton { 9 } else { scale.fraction_digits };
+    if !ton && shift > 0 && scale.step > 0.0 {
+        let digits = shift as f64 - scale.step.log10();
+        if digits > fraction_digits as f64 {
+            fraction_digits = digits.ceil() as usize + 1;
+        }
+    }
+    let tick = |index: usize| {
+        let value = scale.start + index as f64 * scale.step;
+        if ton && value != value.round() {
+            return None;
+        }
+        let label = match rate {
+            Some(rate) => TickLabel::Text(usd_amount(if ton { value / 1_000_000_000.0 } else { value } * rate)),
+            None => {
+                let (value, suffix, _) = components(value, currency);
+                TickLabel::Decimal { value, suffix }
+            }
+        };
+        Some(YTick { value, normalized_y: (value - displayed.lower) / span, label })
+    };
+    YTicks { groups_digits: !ton, fraction_digits, ticks: (0..scale.count).filter_map(tick).collect() }
+}
+
+pub fn resolved_x_format(format: XFormat, x: &[f64], step_interval: f64) -> XFormat {
+    let ([first, ..], [.., last]) = (x, x) else { return if format == XFormat::Auto { XFormat::Day } else { format } };
+    if format != XFormat::Auto {
+        format
+    } else if *first >= 0.0 && *last <= 24.0 && step_interval <= 2.0 {
+        XFormat::TimeOfDay
+    } else if step_interval > 0.0 && step_interval <= 600.0 {
+        XFormat::Minutes5
+    } else if step_interval > 0.0 && step_interval < 43_200.0 {
+        XFormat::Hour
+    } else {
+        XFormat::Day
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct XTicks {
+    pub plot_width: f64,
+    pub side_inset: f64,
+    pub format: XFormat,
+    pub step_interval: f64,
+    pub range: Span,
+    pub kind: ChartKind,
+}
+
+pub fn x_tick_indices(x: &[f64], plan: XTicks, indices: &mut Vec<usize>) {
+    indices.clear();
+    let ([first, ..], [.., last]) = (x, x) else { return };
+    if !(plan.plot_width > 0.0 && plan.step_interval > 0.0) {
+        return;
+    }
+    let start = first - plan.kind.leading_interval(plan.step_interval);
+    let span = last - start;
+    let lower = start + plan.range.lower * span;
+    let upper = start + plan.range.upper * span;
+    let visible = upper - lower;
+    let daily = matches!(plan.format, XFormat::Day | XFormat::TimeOfDay);
+    let most = plan.plot_width / if daily { 50.0 } else { 40.0 };
+    let samples = sample_position(upper, x, plan.step_interval) - sample_position(lower, x, plan.step_interval);
+    let target = samples / most;
+    let mut stride = 1;
+    while (stride as f64) < target && stride < x.len() {
+        stride *= 2;
+    }
+    let bleed = plan.side_inset / plan.plot_width * visible;
+    let first = upper_bound(x, lower - bleed);
+    let anchor = x.len() - 1;
+    if first > anchor {
+        return;
+    }
+    let mut index = anchor - (anchor - first) / stride * stride;
+    let distance = visible / most;
+    let edge = upper + bleed;
+    while index <= anchor {
+        let value = x[index];
+        let next = index + stride;
+        match indices.last_mut() {
+            Some(previous) if value - x[*previous] < distance => {
+                if value <= edge && (next > anchor || x[next] > edge) {
+                    *previous = index;
+                }
+            }
+            _ => indices.push(index),
+        }
+        if value > edge {
+            break;
+        }
+        index = next;
+    }
+}
+
+fn sample_position(value: f64, x: &[f64], step_interval: f64) -> f64 {
+    let next = lower_bound(x, value);
+    if next == 0 {
+        (value - x[0]) / step_interval
+    } else if next == x.len() {
+        (x.len() - 1) as f64
+    } else {
+        next as f64 - (x[next] - value) / (x[next] - x[next - 1])
+    }
+}
+
+pub fn x_label(value: f64, format: XFormat) -> Label {
+    if format == XFormat::TimeOfDay || (format == XFormat::Auto && (0.0..=24.0).contains(&value)) {
+        let hour = value.trunc();
+        return Label::Text(if (0.0..=24.0).contains(&hour) {
+            format!("{}:00", hour as i64)
+        } else {
+            scale_number(value)
+        });
+    }
+    let time = matches!(format, XFormat::Hour | XFormat::Minutes5);
+    Label::date(value, if time { DateStyle::Time } else { DateStyle::MonthDay })
+}
+
+pub fn detail_date(value: f64, zoomed: bool) -> Label {
+    Label::date(value, if zoomed { DateStyle::Time } else { DateStyle::Medium })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RangeTitle {
+    pub from: f64,
+    pub to: f64,
+}
+
+pub fn range_title(
+    x: &[f64],
+    range: Span,
+    format: XFormat,
+    step_interval: f64,
+    kind: ChartKind,
+    dual_axis: bool,
+) -> Option<RangeTitle> {
+    let (first, last) = (*x.first()?, *x.last()?);
+    let hours = resolved_x_format(format, x, step_interval) == XFormat::TimeOfDay;
+    if !first.is_finite() || !last.is_finite() || hours || (kind == ChartKind::Step && !dual_axis) {
+        return None;
+    }
+    let leading = kind.leading_interval(step_interval);
+    let start = first - leading;
+    let span = last - start;
+    let offset = match kind {
+        ChartKind::Line | ChartKind::Area | ChartKind::Step => 3600.0,
+        ChartKind::Bars | ChartKind::StackedBars => leading,
+        ChartKind::Pie => 86_401.0,
+        ChartKind::StackedArea | ChartKind::Percent => 1.0,
+    };
+    let lower = start + range.lower * span;
+    let to = start + range.upper * span;
+    Some(RangeTitle { from: if lower + offset <= to { lower + offset } else { lower }, to })
+}
