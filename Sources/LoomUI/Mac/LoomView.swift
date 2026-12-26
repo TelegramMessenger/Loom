@@ -1749,7 +1749,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let pins = heldPins?.compactMap { heldPin in
             guard !preservedOffsets.contains(ObjectIdentifier(heldPin.scroll)) else { return nil }
             var pin = heldPin
-            pin.offset = pin.scroll.scrollOffset.y
+            pin.offset = pin.scroll.scrollPosition
             return pin
         } ?? capturePins(excluding: preservedOffsets)
         heldPins = nil
@@ -4693,30 +4693,28 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private var settleAnchors: [ObjectIdentifier: Element] = [:]
 
-    func verticalListTop(_ fe: Element) -> (scroll: Element, top: CGFloat)? { fe.verticalListPlace }
-
     private var scrollListsCache: (generation: Int, scroll: ObjectIdentifier, lists: [Element])?
 
     private func lazyLists(in s: Element) -> [Element] {
         let generation = runtime.lazyListGeneration
         if let c = scrollListsCache, c.generation == generation, c.scroll == ObjectIdentifier(s) { return c.lists }
-        let lists = runtime.lazyForEaches.filter { verticalListTop($0)?.scroll === s }
+        let lists = runtime.lazyForEaches.filter { $0.verticalListPlace?.scroll === s }
         scrollListsCache = (runtime.lazyListGeneration, ObjectIdentifier(s), lists)
         return lists
     }
 
     func capturePins(limit: Int = LoomScrollPin.rowLimit, only: Element? = nil, excluding: Set<ObjectIdentifier> = []) -> [LoomScrollPin] {
-        guard !renderer.scrolls.isEmpty else { return [] }
         var pins: [LoomScrollPin] = []
         for s in only.map({ [$0] }) ?? Array(renderer.scrolls.values) where s.kind == .scroll && s.rendered && !excluding.contains(ObjectIdentifier(s)) {
             pins.append(LoomScrollPin(s, held: heldBlocksFastPath(s)))
         }
-        guard !pins.isEmpty else { return pins }
-        for fe in only.map({ lazyLists(in: $0) }) ?? runtime.lazyForEaches {
-            guard LoomScrollPin.hasPlacedRows(fe), let (s, top) = verticalListTop(fe), let k = pins.firstIndex(where: { $0.scroll === s }), pins[k].takesRows else { continue }
+        for fe in only.map({ lazyLists(in: $0) + runtime.lazyForEaches.filter { $0.layoutParent?.kind == .hlist } }) ?? runtime.lazyForEaches {
+            guard LoomScrollPin.hasPlacedRows(fe), let (s, top) = fe.listPlace else { continue }
+            if s.kind == .hscroll, s.rendered, !excluding.contains(ObjectIdentifier(s)), !pins.contains(where: { $0.scroll === s }), case let pin = LoomScrollPin(s, held: false), pin.takesRows { pins.append(pin) }
+            guard let k = pins.firstIndex(where: { $0.scroll === s }), pins[k].takesRows else { continue }
             var shown = pins[k].offset
-            if let l = s.renderObject as? ScrollLayer, l.hasResiduals { shown += l.residualOffsetY() }
-            pins[k].pinRows(of: fe, top: top, shownOffset: shown, settled: settleAnchors.isEmpty ? nil : settleAnchors[ObjectIdentifier(s)], limit: limit)
+            if s.kind == .scroll, let l = s.renderObject as? ScrollLayer, l.hasResiduals { shown += l.residualOffsetY() }
+            pins[k].pinRows(of: fe, top: top, shownOffset: shown, settled: settleAnchors.isEmpty ? nil : settleAnchors[ObjectIdentifier(s)], limit: limit, unmeasured: limit == 1 && s.kind == .hscroll)
         }
         for k in pins.indices { pins[k].sortRows() }
         return pins
@@ -4753,7 +4751,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             #if DEBUG
             if LoomView.anchorLog { logAnchor(keep ? "update" : "layout", p, row: anchor.row, old: anchor.y, new: y, target: target) }
             #endif
-            guard target != s.scrollOffset.y else { continue }
+            guard target != s.scrollPosition else { continue }
             setAnchoredOffset(s, target)
             moved = true
         }
@@ -4884,9 +4882,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
-        traceGlideShift(s, y - s.scrollOffset.y, source: heldRows.first != nil ? "held" : "anchor")
-        s.settleScroll(at: y)
+        traceGlideShift(s, y - s.scrollPosition, source: heldRows.first != nil ? "held" : "anchor")
+        if s.kind == .hscroll { s.scrollOffset.x = y } else { s.settleScroll(at: y) }
         s.touchToRoot()
+        guard s.kind == .scroll else { return }
         onScroll?(s)
         if documentLiveScroll === s { reportLiveScrollStep(s, now: false) }
     }
@@ -4958,7 +4957,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func recordShifts(_ pins: [LoomScrollPin]) {
-        for p in pins {
+        for p in pins where p.scroll.kind == .scroll || !p.rows.isEmpty {
             let s = p.scroll
             let d = p.shift
             guard d != 0 else { continue }
@@ -4968,6 +4967,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 renderer.contentResiduals[id] = d
             } else {
                 renderer.setRowShift(id, d)
+                guard s.kind == .scroll else { continue }
                 s.touchRows(of: runtime.lazyForEaches)
                 if let l = s.renderObject as? ScrollLayer {
                     l.shiftTrail(d)
@@ -4975,20 +4975,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 }
             }
         }
-    }
-
-    private func lazyAnchors() -> [LoomStripAnchor] { runtime.lazyForEaches.compactMap(LoomStripAnchor.init) }
-
-    @discardableResult
-    private func keepAnchors(_ anchors: [LoomStripAnchor]) -> Bool {
-        var shifted = false
-        for a in anchors {
-            guard let x = a.target else { continue }
-            a.scroll.scrollOffset.x = x
-            shifted = true
-            a.scroll.touchToRoot()
-        }
-        return shifted
     }
 
     private func settleLazyRows(prefetch: Bool = false, only: Element? = nil, excludingAnchors: Set<ObjectIdentifier> = []) -> [Element] {
@@ -5012,7 +4998,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let r = flushRuntime()
             removed += r.removed
             let t1 = CACurrentMediaTime()
-            let anchors = lazyAnchors()
             let pins = alignment == nil ? capturePins(limit: 1, only: only, excluding: excludingAnchors) : []
             if !committed && startsWithColdTextCache {
                 layoutShapingInParallel(bounds.size, minimum: 8)
@@ -5022,7 +5007,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 }
                 layoutEngine.layout(runtime.root, in: bounds.size)
             }
-            if keepAnchors(anchors) { prefetchNear = true }
             if applyPins(pins) { prefetchNear = true }
             if let alignment, let target = alignment.nextOffset {
                 setAnchoredOffset(alignment.scroll, target)
@@ -5270,7 +5254,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func listScrollOffsets(_ scroll: Element) -> Range<CGFloat>? {
         for list in lazyLists(in: scroll) where list.stickyRows == nil && !list.isLazyGrid {
-            guard let (_, origin) = verticalListTop(list), let span = list.realizedSpan,
+            guard let (_, origin) = list.verticalListPlace, let span = list.realizedSpan,
                   let steady = LoomRowSearch.steadyOffsets(at: scroll.scrollOffset.y, height: scroll.frame.height, origin: origin, offsets: list.rowOffsets, realized: span) else { continue }
             return steady
         }
@@ -5458,7 +5442,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let lists = lazyLists(in: e)
         guard onlyScrollTouched(e, path), lists.count == 1, let fe = lists.first, !fe.isLazyGrid, fe.stickyRows == nil,
               fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, fe.rowHeightList.contains(where: LayoutEngine.measured),
-              let (_, origin) = verticalListTop(fe) else { return false }
+              let (_, origin) = fe.verticalListPlace else { return false }
         var needed = LoomRowWindow(top: e.scrollOffset.y - origin, viewport: e.frame.height, padding: lazyViewportPadding)
         if let reach = layer.glideAhead(at: e.scrollOffset.y) {
             needed.cover(from: reach.lowerBound, to: reach.upperBound, origin: origin)
@@ -5477,14 +5461,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         guard let missing = needed.missing(in: fe, offsets: offsets, limit: LoomView.glideRowsPerFrame) else { return false }
         if !missing.isEmpty {
-            let anchors = lazyAnchors()
             let pins = capturePins(limit: 1, only: e)
             for k in missing { runtime.realize(fe, row: k) }
             removed += flushRuntime().removed
             layoutEngine.layout(runtime.root, in: bounds.size)
-            let anchored = keepAnchors(anchors)
-            let pinned = applyPins(pins)
-            guard !anchored, !pinned, removed.isEmpty, !runtime.hasPendingChanges, onlyScrollTouched(e, path) else { return false }
+            guard !applyPins(pins), removed.isEmpty, !runtime.hasPendingChanges, onlyScrollTouched(e, path) else { return false }
         }
         let keep = needed.kept(viewports: lazyKeep, slack: 0.5)
         if !staleRows(fe, offsets, keepLo: keep.lower, keepHi: keep.upper, pinned: -1, retained: -1, limit: 1).isEmpty { prefetchPending = true }
