@@ -56,13 +56,14 @@ while let line = readLine() {
 """
 names = ["LoomAssetWire/CMSVerifierProtocol", "LoomCMSVerifierServer/CMSSignature", "LoomCMSVerifierServer/CMSSignerExtractor",
          "LoomCMSVerifierServer/SignatureKey", "LoomCMSVerifierServer/CurveField"]
-sources = [root / f"Sources/{name}.swift" for name in names]
-sources += [path for path in (root / "Sources/LoomWireBytes").glob("*.swift") if "LoomWireSHA256" in path.read_text()]
+last_swift = "3036ee4ee97596c840deaa3f46f8a67f9654092d"
+sources = {f"{name.split('/')[1]}.swift": subprocess.run(["git", "show", f"{last_swift}:Sources/{name}.swift"], cwd=root, encoding="utf-8", capture_output=True, check=True).stdout
+           for name in names}
+sources |= {path.name: path.read_text() for path in (root / "Sources/LoomWireBytes").glob("*.swift") if "LoomWireSHA256" in path.read_text()}
 copies = []
-for source in sources:
-    copy = out / source.name
-    copy.write_text(re.sub(r"^import Loom\w+\n", "", source.read_text(), flags=re.M))
-    copies.append(copy)
+for name, text in sources.items():
+    copies.append(out / name)
+    copies[-1].write_text(re.sub(r"^import Loom\w+\n", "", text, flags=re.M))
 (out / "main.swift").write_text("import Dispatch\nimport Foundation\n" + driver)
 suffix = ".exe" if os.name == "nt" else ""
 swift = out / f"swift-reference{suffix}"

@@ -7,7 +7,8 @@ use crate::{
     charts, clock, find, free,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    physics_2d, pixels, radial, read, regex, spelling, svg, text_tools, tile_gids, wire_bytes,
+    physics_2d, pixels, radial, read, regex, signatures, spelling, svg, text_tools, tile_gids,
+    wire_bytes,
 };
 use loom_physics_2d::Kernels;
 use loom_physics_ffi::{
@@ -1143,6 +1144,31 @@ extern "C" fn loom_tile_gids_decode(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_signatures_verify(
+    signature: *const u8,
+    signature_length: usize,
+    digest: *const u8,
+    digest_length: usize,
+    certificate: *const u8,
+    certificate_length: usize,
+) -> bool {
+    guard(false, || {
+        lend(signature, signature_length, |signature| {
+            lend(digest, digest_length, |digest| {
+                lend(certificate, certificate_length, |certificate| {
+                    signatures::verify(signature, digest, certificate)
+                })
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_signatures_record(message: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(message, length, signatures::record))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_schema(document: *const u8, length: usize, trust: u32) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         lend(document, length, |bytes| crate::page::schema(bytes, trust))
@@ -1780,6 +1806,26 @@ mod tests {
             DONE
         );
         assert_eq!(shared, [11, 6, 7]);
+    }
+
+    #[test]
+    fn each_part_of_a_signature_is_checked() {
+        let (bytes, free) = ([0x30u8, 0], without_provenance(1));
+        let check = |first, second, third| loom_signatures_verify(first, 2, second, 2, third, 2);
+        for part in [bytes.as_ptr(), null()] {
+            assert!(!check(part, bytes.as_ptr(), bytes.as_ptr()));
+            assert!(!check(bytes.as_ptr(), part, bytes.as_ptr()));
+            assert!(!check(bytes.as_ptr(), bytes.as_ptr(), part));
+        }
+        assert!(!loom_signatures_verify(free, 0, free, 0, free, 0));
+        for (message, length) in [
+            (bytes.as_ptr(), 2),
+            (null(), 2),
+            (free, 0),
+            (free, usize::MAX),
+        ] {
+            assert_eq!(loom_signatures_record(message, length).state, REFUSED);
+        }
     }
 
     #[test]

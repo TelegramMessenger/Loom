@@ -1,4 +1,4 @@
-use loom_signatures::{record, verify, verify_rsa};
+use loom_signatures::{Curve, integers, record, verify, verify_rsa};
 use loom_wire_bytes::sha256;
 use std::path::Path;
 
@@ -10,6 +10,7 @@ const SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
 const DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01];
 const SIGNED: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
 const NULL: &[u8] = &[0x05, 0x00];
+const SQUARE: &str = "//3///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/8/Oz/L59p95t/6a/Pv9/vr/+9/+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/v7+/w==";
 
 fn read(path: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
@@ -219,6 +220,72 @@ fn rsa_keys_have_their_sizes_and_exponents() {
         assert_eq!(is_valid, key[4].flag(), "{}", key[0].text());
     }
     assert_eq!(keys.items().len(), 8);
+}
+
+#[test]
+fn keys_outside_their_curve_or_size_are_refused() {
+    let one = [&[0; 31][..], &[1]].concat();
+    let outside = [&[4][..], &one, &one].concat();
+    let (low, high) = (
+        [&[4][..], &[0; 64]].concat(),
+        [&[4][..], &[0xff; 64]].concat(),
+    );
+    let points = [vec![], vec![0], low, high, outside];
+    for (point, digest) in points
+        .iter()
+        .zip([[1; 32], [1; 32], [1; 32], [1; 32], [0; 32]])
+    {
+        assert!(!Curve::P256.verify(&[1], &[1], &digest, point));
+    }
+    let moduli = [
+        vec![],
+        vec![15],
+        vec![0xff; 127],
+        vec![0xff; 1025],
+        vec![0xfe; 256],
+    ];
+    for modulus in &moduli {
+        assert!(!verify_rsa(
+            &vec![0; modulus.len()],
+            &[1; 32],
+            modulus,
+            &[1, 0, 1]
+        ));
+    }
+    for exponent in [&[][..], &[0], &[1], &[2], &[1; 9]] {
+        assert!(!verify_rsa(&[1; 256], &[1; 32], &[0xff; 256], exponent));
+    }
+}
+
+#[test]
+fn forgeries_with_weak_exponents_are_refused() {
+    let digest = [&[1; 31][..], &[2]].concat();
+    let prefix = b"\x30\x31\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x05\x00\x04\x20";
+    let encoded = [&[0, 1][..], &[0xff; 202], &[0], prefix, &digest].concat();
+    let digest = digest.try_into().unwrap();
+    for exponent in [&[1][..], &[0, 0, 0, 0, 0, 0, 0, 0, 1]] {
+        assert!(!verify_rsa(&encoded, &digest, &[0xff; 256], exponent));
+    }
+    let root = [[0; 128], [0xff; 128]].concat();
+    let square = Value::parse(&format!("\"{SQUARE}\"")).base64();
+    assert!(!verify_rsa(&root, &digest, &square, &[2]));
+}
+
+#[test]
+fn integers_are_the_shortest_and_positive() {
+    let right = [0x30, 7, 2, 1, 5, 2, 2, 0, 0x80];
+    assert_eq!(integers(&right), Some((&[5][..], &[0x80][..])));
+    let wrong: [&[u8]; 6] = [
+        &[0x30, 7, 2, 1, 5, 2, 2, 0, 0x7f],
+        &[0x30, 6, 2, 1, 5, 2, 1, 0x80],
+        &[0x30, 5, 2, 1, 5, 2, 0],
+        &[0x30, 0x81, 6, 2, 1, 5, 2, 1, 5],
+        &[0x30, 6, 2, 1, 5, 2, 1, 5, 0],
+        &[0x30, 9, 2, 1, 5, 2, 1, 5, 2, 1, 5],
+    ];
+    for bytes in wrong {
+        assert_eq!(integers(bytes), None);
+    }
 }
 
 #[test]

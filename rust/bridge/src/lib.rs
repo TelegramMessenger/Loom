@@ -15,6 +15,7 @@ mod physics_2d;
 mod pixels;
 mod radial;
 mod regex;
+mod signatures;
 mod spelling;
 mod text_tools;
 mod wire_bytes;
