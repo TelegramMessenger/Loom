@@ -1,6 +1,6 @@
 use crate::geometry::{Rect, Size};
 use crate::number::{max, min, unit};
-use crate::swipe::{SwipeGeometry, SwipeMotion, SwipeParameters};
+use crate::swipe::{SwipeButton, SwipeGeometry, SwipeMotion, SwipeParameters};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SwipeIcon {
@@ -166,9 +166,9 @@ impl SwipeLayout {
 
     pub fn button_frame(&self, motion: &SwipeMotion, index: usize, distance: f64) -> ButtonFrame {
         let is_left = self.direction > 0.0;
-        let order = self.order(index);
         let parameters = motion.parameters();
-        let Some(button) = motion.buttons().get(order).filter(|_| order < parameters.count) else {
+        let Some((order, button)) = self.shown_button(motion, index).filter(|(order, _)| *order < parameters.count)
+        else {
             return ButtonFrame::default();
         };
         let expansion = motion.expansion().value;
@@ -195,8 +195,10 @@ impl SwipeLayout {
         header
     }
 
-    fn order(&self, index: usize) -> usize {
-        if self.direction > 0.0 { index } else { self.buttons.len() - 1 - index }
+    fn shown_button<'a>(&self, motion: &'a SwipeMotion, index: usize) -> Option<(usize, &'a SwipeButton)> {
+        let mirrored = self.buttons.len().checked_sub(index)?.checked_sub(1)?;
+        let order = if self.direction > 0.0 { index } else { mirrored };
+        motion.buttons().get(order).map(|button| (order, button))
     }
 
     fn pixel(&self, value: f64) -> f64 {
@@ -273,8 +275,7 @@ pub fn icon_plays(scale: f64, opacity: f64, playing: bool) -> bool {
 }
 
 pub fn icon_plays_in(motion: &SwipeMotion, index: usize, layout: &SwipeLayout, playing: bool) -> bool {
-    motion
-        .buttons()
-        .get(layout.order(index))
-        .is_some_and(|button| icon_plays(button.scale.value, button.opacity.value, playing))
+    layout
+        .shown_button(motion, index)
+        .is_some_and(|(_, button)| icon_plays(button.scale.value, button.opacity.value, playing))
 }

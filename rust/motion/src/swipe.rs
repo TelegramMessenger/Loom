@@ -198,7 +198,7 @@ impl<'a> Reveal<'a> {
         let distance = max(0.0, reveal);
         let consolidation = if parameters.is_destructive { 0.0 } else { unit(expansion) };
         let open = parameters.open_distance();
-        let covered = if distance > open + 0.001 && parameters.count > 1 {
+        let covered = if distance > open + 0.001 {
             let share = min(1.0, distance / max(1.0, parameters.confirmation_distance()));
             (1.0 - share * 0.7) * (1.0 - consolidation)
         } else {

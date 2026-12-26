@@ -168,3 +168,22 @@ fn a_reset_row_keeps_its_measures() {
     assert_eq!((motion.state(), motion.body().value), (SwipeState::Closed, 0.0));
     assert_eq!((*motion.parameters(), motion.buttons().len()), (parameters, 2));
 }
+
+#[test]
+fn a_button_after_the_last_one_has_a_place_but_is_not_drawn() {
+    let parameters = SwipeParameters { count: 1, ..*dragged(0.0, false).parameters() };
+    let share = 0.95;
+    let after = SwipeGeometry::at(1, parameters.confirmation_distance() * share, 0.0, &parameters);
+    assert_near(after.opacity, 1.0 - share * 0.7, 1e-12);
+    let mut motion = SwipeMotion::default();
+    motion.configure(layout(4, -1.0, true).parameters(false));
+    motion.settle(200.0, 0.0, false, false);
+    for direction in [-1.0, 1.0] {
+        let layout = layout(2, direction, true);
+        for index in [2, 3, 9, usize::MAX] {
+            assert_eq!(layout.button_frame(&motion, index, 200.0), ButtonFrame::default());
+            assert!(!icon_plays_in(&motion, index, &layout, true));
+        }
+        assert!(icon_plays_in(&motion, 1, &layout, true));
+    }
+}
