@@ -130,17 +130,10 @@ private struct WaveFormat {
 
     @inline(__always)
     private func fill(_ samples: inout [Float], width: Int, floatingPoint: Bool, word: (Int) -> UInt64) -> Bool {
-        let frames = samples.count / channels, stride = channels * width
-        var valid = true
-        for channel in 0..<channels {
-            let first = channel &* width, plane = channel &* frames
-            for frame in 0..<frames {
-                let (sample, fits) = convert(word(first &+ frame &* stride), width: width, floatingPoint: floatingPoint)
-                samples[plane &+ frame] = sample
-                valid = fits && valid
-            }
+        let frames = samples.count / channels
+        return PCMFile.fillPlanes(&samples, width: width, frames: frames, channels: channels) {
+            convert(word($0), width: width, floatingPoint: floatingPoint)
         }
-        return valid
     }
 
     @inline(__always)
