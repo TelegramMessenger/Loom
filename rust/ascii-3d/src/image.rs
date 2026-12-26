@@ -7,7 +7,7 @@ pub struct Masks<'a> {
     pub alpha: &'a [u8],
 }
 
-impl Masks<'_> {
+impl<'a> Masks<'a> {
     fn validate(self, size: [usize; 2]) -> Result<(), Error> {
         let [w, h] = self.slot;
         if w < size[0] || h < size[1] || w > MAX_SIZE || h > MAX_SIZE {
@@ -19,13 +19,18 @@ impl Masks<'_> {
         Ok(())
     }
 
-    fn row(&self, glyph: u8, y: usize) -> &[u8] {
+    fn line(self, y: usize) -> impl Fn(u8) -> &'a [u8] {
         let [w, h] = self.slot;
-        if glyph as usize >= self.alpha.len() / (w * h) {
-            return &[];
+        let stride = w * h;
+        let count = self.alpha.len() / stride;
+        let offset = y * w;
+        move |glyph| {
+            if glyph as usize >= count {
+                return &[][..];
+            }
+            let start = glyph as usize * stride + offset;
+            &self.alpha[start..][..w]
         }
-        let start = (glyph as usize * h + y) * w;
-        &self.alpha[start..][..w]
     }
 }
 
@@ -79,27 +84,228 @@ struct Tile {
 #[derive(Default)]
 pub struct Composer {
     columns: Vec<Place>,
+    taps: Vec<Tap>,
     tiles: Vec<Tile>,
-    upper: Vec<Rgb>,
-    lower: Vec<Rgb>,
+    papers: Vec<Rgb>,
+    upper: Line,
+    lower: Line,
+    ink: Line,
+    coverage: Vec<f32>,
+    mask: Vec<f32>,
+    plain: Vec<std::ops::Range<usize>>,
+    active: Vec<u64>,
 }
 
-fn blend_row(row: &[Cell], columns: &[Place], out: &mut [Rgb]) {
-    for (c, p) in out.iter_mut().zip(columns) {
-        *c = blend(color(row[p.first].paper), color(row[p.second].paper), p.share);
+#[derive(Default)]
+struct Line {
+    solid: Option<[u8; 3]>,
+    r: Vec<f32>,
+    g: Vec<f32>,
+    b: Vec<f32>,
+}
+
+impl Line {
+    fn prepare(&mut self, width: usize) -> Result<(), Error> {
+        for v in [&mut self.r, &mut self.g, &mut self.b] {
+            resize(v, width, 0.)?;
+        }
+        Ok(())
     }
+    fn get(&self, i: usize) -> Rgb {
+        Rgb(self.r[i], self.g[i], self.b[i])
+    }
+    fn blend_row(&mut self, row: &[Cell], columns: &[Place], papers: &mut [Rgb]) {
+        self.solid = row.iter().all(|c| c.paper == row[0].paper).then_some(row[0].paper);
+        if let Some(paper) = self.solid
+            && paper == [0; 3]
+        {
+            self.r.fill(0.);
+            self.g.fill(0.);
+            self.b.fill(0.);
+            return;
+        }
+        for (paper, cell) in papers.iter_mut().zip(row) {
+            *paper = color(cell.paper);
+        }
+        let n = columns.len();
+        let (r0, g0, b0) = (&mut self.r[..n], &mut self.g[..n], &mut self.b[..n]);
+        for (i, p) in columns.iter().enumerate() {
+            let Rgb(r, g, b) = blend(papers[p.first], papers[p.second], p.share);
+            r0[i] = r;
+            g0[i] = g;
+            b0[i] = b;
+        }
+    }
+    fn fill(&mut self, cells: &[Cell], cw: usize) {
+        if cw == 6 && self.r.len().is_multiple_of(6) {
+            let (r, g, b) =
+                (self.r.as_chunks_mut::<6>().0, self.g.as_chunks_mut::<6>().0, self.b.as_chunks_mut::<6>().0);
+            for (((r, g), b), c) in r.iter_mut().zip(g).zip(b).zip(cells) {
+                let ink = color(c.ink);
+                r.fill(ink.0);
+                g.fill(ink.1);
+                b.fill(ink.2);
+            }
+            return;
+        }
+        for (i, c) in cells.iter().take(self.r.len().div_ceil(cw)).enumerate() {
+            let start = i * cw;
+            let end = (start + cw).min(self.r.len());
+            let Rgb(r, g, b) = color(c.ink);
+            self.r[start..end].fill(r);
+            self.g[start..end].fill(g);
+            self.b[start..end].fill(b);
+        }
+    }
+}
+
+#[inline(never)]
+fn paint<const MASK: bool>(dst: &mut [[u8; 4]], upper: &Line, lower: &Line, ink: &Line, alpha: &[f32], share: f32) {
+    let n = dst.len();
+    let (ur, ug, ub) = (&upper.r[..n], &upper.g[..n], &upper.b[..n]);
+    let (lr, lg, lb) = (&lower.r[..n], &lower.g[..n], &lower.b[..n]);
+    let (ir, ig, ib) = (&ink.r[..n], &ink.g[..n], &ink.b[..n]);
+    let mask = &alpha[..n];
+    for i in 0..n {
+        let a = if MASK { mask[i] } else { 0. };
+        let channel = |u: f32, l: f32, ink: f32| {
+            let paper = u * (1. - share) + l * share;
+            let c = if MASK { paper * (1. - a) + ink * a } else { paper };
+            (c * 255. + 8388608.).to_bits() & 255
+        };
+        let r = channel(ur[i], lr[i], ir[i]);
+        let g = channel(ug[i], lg[i], ig[i]);
+        let b = channel(ub[i], lb[i], ib[i]);
+        dst[i] = (r | (g << 8) | (b << 16) | 0xff000000).to_le_bytes();
+    }
+}
+
+fn coverage<const W: usize>(mask: &[f32], y: usize, cells: &[Cell], cw: usize, out: &mut [f32]) {
+    let row = &mask[y * 65 * cw..][..65 * cw];
+    let copy = |dst: &mut [f32], cell: &Cell| {
+        let start = cell.glyph.min(64) as usize * cw;
+        dst.copy_from_slice(&row[start..][..dst.len()]);
+    };
+    if W == 0 {
+        for (dst, c) in out.chunks_mut(cw).zip(cells) {
+            copy(dst, c);
+        }
+    } else {
+        let (blocks, tail) = out.as_chunks_mut::<W>();
+        for (dst, c) in blocks.iter_mut().zip(cells) {
+            copy(dst, c);
+        }
+        if !tail.is_empty() {
+            copy(tail, &cells[blocks.len()]);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Tap {
+    first: u16,
+    second: u16,
+    nearest: u16,
+    share: f32,
+}
+
+impl Tap {
+    fn new(position: usize, grid: f32, length: usize) -> Self {
+        let at = ((position as f32 + 0.5) / grid) * length as f32;
+        let v = (at - 0.5).clamp(0., (length - 1) as f32);
+        let first = v as usize;
+        Self {
+            first: first as u16,
+            second: (first + 1).min(length - 1) as u16,
+            nearest: (at as usize).min(length - 1) as u16,
+            share: v - first as f32,
+        }
+    }
+}
+
+#[inline(never)]
+fn sample_quad([p, q, r, s]: [[u8; 4]; 4], x: f32, y: f32) -> Rgb {
+    let rgb = |[r, g, b, _]: [u8; 4]| color([r, g, b]);
+    blend(blend(rgb(p), rgb(q), x), blend(rgb(r), rgb(s), x), y)
+}
+
+#[inline(never)]
+fn plain_four<const ALIGNED: bool>(quads: [[[u8; 4]; 4]; 4], xs: [f32; 4], y: f32) -> [[u8; 4]; 4] {
+    let mut result = [0u32; 4];
+    for (k, out) in result.iter_mut().enumerate() {
+        let [p, q, r, s] = quads[k].map(u32::from_le_bytes);
+        let x = xs[k];
+        let channel = |shift: u32| {
+            let unit = |word: u32| crate::color::unit((word >> shift) as u8);
+            let (top, bottom) = if ALIGNED {
+                (unit(p), unit(r))
+            } else {
+                (unit(p) * (1. - x) + unit(q) * x, unit(r) * (1. - x) + unit(s) * x)
+            };
+            (((top * (1. - y) + bottom * y) * 255. + 8388608.).to_bits() & 255) << shift
+        };
+        *out = channel(0) | channel(8) | channel(16) | 0xff000000;
+    }
+    result.map(u32::to_le_bytes)
+}
+
+fn plain_row(
+    f: &Frame<'_>,
+    y: Tap,
+    taps: &[Tap],
+    dst: &mut [[u8; 4]],
+    unscaled: bool,
+    scale: impl Fn(usize) -> f32,
+) -> Result<(), Error> {
+    let pixels = f.pixels.as_chunks::<4>().0;
+    let top = &pixels[y.first as usize * f.width..][..f.width];
+    let bottom = &pixels[y.second as usize * f.width..][..f.width];
+    let info = &f.info[y.nearest as usize * f.width..][..f.width];
+    let quad =
+        |x: Tap| [top[x.first as usize], top[x.second as usize], bottom[x.first as usize], bottom[x.second as usize]];
+    if unscaled && matches!(f.sets, [[1., ..]]) {
+        let mut indices = 0;
+        let (groups, tail) = dst.as_chunks_mut::<4>();
+        let n = groups.len() * 4;
+        for (dst, xs) in groups.iter_mut().zip(taps.as_chunks::<4>().0) {
+            for x in xs {
+                indices |= info[x.nearest as usize][2];
+            }
+            let shares = xs.map(|t| t.share);
+            *dst = if shares == [0.; 4] {
+                let pairs = xs.map(|x| {
+                    let col = x.first as usize;
+                    [top[col], top[col], bottom[col], bottom[col]]
+                });
+                plain_four::<true>(pairs, shares, y.share)
+            } else {
+                plain_four::<false>(xs.map(quad), shares, y.share)
+            };
+        }
+        for (out, &x) in tail.iter_mut().zip(&taps[n..]) {
+            indices |= info[x.nearest as usize][2];
+            let [p, q, r, s] = quad(x);
+            *out = if (p == q) & (p == r) & (p == s) {
+                (u32::from_le_bytes(p) | 0xff000000).to_le_bytes()
+            } else {
+                word(sample_quad([p, q, r, s], x.share, y.share))
+            };
+        }
+        if indices != 0 {
+            return Err(Error::Length);
+        }
+    } else {
+        for (k, (out, &x)) in dst.iter_mut().zip(taps).enumerate() {
+            let set = info[x.nearest as usize][2] as usize;
+            let exposure = f.sets.get(set).ok_or(Error::Length)?[0];
+            let Rgb(r, g, b) = sample_quad(quad(x), x.share, y.share) * exposure * scale(k);
+            *out = [byte(r), byte(g), byte(b), 255];
+        }
+    }
+    Ok(())
 }
 
 impl Image<'_> {
-    fn plain(&self, u: f32, v: f32) -> Result<Rgb, Error> {
-        let f = self.frame;
-        let x = ((u * f.width as f32) as usize).min(f.width - 1);
-        let y = ((v * f.height as f32) as usize).min(f.height - 1);
-        let set = f.info[y * f.width + x][2] as usize;
-        let exposure = f.sets.get(set).ok_or(Error::Length)?[0];
-        Ok(f.sample(u, v) * exposure)
-    }
-
     fn subcell(&self, atlas: Masks<'_>, start: usize, x: usize, y: usize, steps: f32) -> Rgb {
         let f = self.frame;
         let [cw, ch] = f.cell;
@@ -109,13 +315,110 @@ impl Image<'_> {
         let sx = (x / w).min(col + level - 1);
         let sy = (y / h).min(row + level - 1);
         let cell = self.detail[start + (sy - row) * level + sx - col];
-        let mask = atlas.row(cell.glyph, (y - sy * h).min(h - 1));
+        let mask = atlas.line((y - sy * h).min(h - 1))(cell.glyph);
         let cover = mask.get((x - sx * w).min(w - 1)).copied().unwrap_or(0);
         blend(quantize(color(cell.paper), steps), quantize(color(cell.ink), steps), UNIT[cover as usize])
     }
 }
 
+fn word(Rgb(r, g, b): Rgb) -> [u8; 4] {
+    let channel = |v: f32| (v * 255. + 8388608.).to_bits() as u8;
+    [channel(r), channel(g), channel(b), 255]
+}
+
+fn draw_crisp(dst: &mut [[u8; 4]], mask: &[u8], tile: Tile) {
+    if mask.is_empty() {
+        dst.fill(word(tile.paper));
+        return;
+    }
+    let ink = word(tile.ink);
+    let paper = word(tile.paper);
+    for (out, &a) in dst.iter_mut().zip(mask) {
+        *out = match a {
+            0 => paper,
+            255 => ink,
+            _ => word(blend(tile.paper, tile.ink, UNIT[a as usize])),
+        };
+    }
+}
+
+fn unit_blend(vignette: f32, steps: f32) -> bool {
+    vignette == 0. && steps == 0.
+}
+
 impl Composer {
+    fn prepare_masks(
+        &mut self,
+        atlas: Masks<'_>,
+        [cw, ch]: [usize; 2],
+        width: usize,
+        height: usize,
+    ) -> Result<(), Error> {
+        self.ink.prepare(width)?;
+        resize(&mut self.coverage, width, 0.)?;
+        resize(&mut self.mask, 65 * cw * ch.min(height), 0.)?;
+        self.mask.fill(0.);
+        resize(&mut self.plain, width.div_ceil(cw), 0..0)?;
+        resize(&mut self.active, ch.min(height), 0)?;
+        self.active.fill(0);
+        let [w, h] = atlas.slot;
+        for (g, slot) in atlas.alpha.chunks_exact(w * h).enumerate() {
+            for (y, (bits, row)) in self.active.iter_mut().zip(slot.chunks_exact(w)).enumerate() {
+                let start = (y * 65 + g) * cw;
+                for (dst, &a) in self.mask[start..][..cw].iter_mut().zip(row) {
+                    *dst = UNIT[a as usize];
+                }
+                if row[..cw.min(width)].iter().any(|&a| a != 0) {
+                    *bits |= 1 << g;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn start_row(&mut self, cells: &[Cell], cw: usize, width: usize) -> u64 {
+        self.ink.fill(cells, cw);
+        self.plain.clear();
+        let mut glyphs = 0;
+        for (i, c) in cells.iter().take(width.div_ceil(cw)).enumerate() {
+            if c.glyph < 64 {
+                glyphs |= 1 << c.glyph;
+            }
+            if c.mode == 2 {
+                let x = i * cw;
+                let end = (x + cw).min(width);
+                if let Some(prev) = self.plain.last_mut()
+                    && prev.end == x
+                {
+                    prev.end = end;
+                } else {
+                    self.plain.push(x..end);
+                }
+            }
+        }
+        glyphs
+    }
+
+    fn paint_row(&mut self, dst: &mut [[u8; 4]], cells: &[Cell], cw: usize, y: usize, glyphs: u64, share: f32) {
+        if self.active[y] & glyphs != 0 {
+            let cover = match cw {
+                6 => coverage::<6>,
+                8 => coverage::<8>,
+                10 => coverage::<10>,
+                12 => coverage::<12>,
+                _ => coverage::<0>,
+            };
+            cover(&self.mask, y, cells, cw, &mut self.coverage);
+            paint::<true>(dst, &self.upper, &self.lower, &self.ink, &self.coverage, share);
+        } else if let Some([r, g, b]) = self.upper.solid
+            && self.lower.solid == self.upper.solid
+        {
+            dst.fill([r, g, b, 255]);
+        } else {
+            paint::<false>(dst, &self.upper, &self.lower, &self.ink, &self.coverage, share);
+        }
+    }
+
     pub fn compose(&mut self, image: &Image<'_>, width: usize, height: usize, pixels: &mut [u8]) -> Result<(), Error> {
         let f = image.frame;
         f.validate()?;
@@ -147,22 +450,39 @@ impl Composer {
         let crisp = f.config.crisp;
         let vig = (f.config.vignette * 0.225).max(0.);
         let (gw, gh) = ((f.cols * cw) as f32, (f.rows * ch) as f32);
-        resize(&mut self.tiles, f.cols, Tile::default())?;
+        let unit = unit_blend(vig, steps);
+        let fast = !crisp && unit && block == 0 && cw * ch <= 1024;
+        if !fast {
+            resize(&mut self.tiles, f.cols, Tile::default())?;
+        }
         if !crisp {
             resize(&mut self.columns, width, Place::default())?;
-            resize(&mut self.upper, width, Rgb::ZERO)?;
-            resize(&mut self.lower, width, Rgb::ZERO)?;
+            resize(&mut self.papers, f.cols, Rgb::ZERO)?;
+            self.upper.prepare(width)?;
+            self.lower.prepare(width)?;
             for (x, p) in self.columns.iter_mut().enumerate() {
                 *p = Place::new(x, cw, f.cols, width);
             }
         }
+        if image.coarse.iter().any(|cell| cell.mode == 2) {
+            resize(&mut self.taps, width, Tap::default())?;
+            for (x, tap) in self.taps.iter_mut().enumerate() {
+                *tap = Tap::new(x, gw, f.width);
+            }
+        }
+        if fast {
+            self.prepare_masks(image.atlas, f.cell, width, height)?;
+        }
+        let mut glyphs = 0u64;
         let mut next = 0;
         let mut previous = None;
         let row_cells = |y: usize| &image.coarse[y * f.cols..][..f.cols];
         for (y, line) in pixels.chunks_exact_mut(width * 4).enumerate() {
             let row = y / ch;
             let place = Place::new(y, ch, f.rows, height);
-            if y % ch == 0 {
+            if y % ch == 0 && fast {
+                glyphs = self.start_row(row_cells(row), cw, width);
+            } else if y % ch == 0 {
                 let mid_y = ((row * ch) as f32 + ch as f32 * 0.5) / height as f32 * 2. - 1.;
                 for (col, (tile, c)) in self.tiles.iter_mut().zip(row_cells(row)).enumerate() {
                     let mid_x = ((col * cw) as f32 + cw as f32 * 0.5) / width as f32 * 2. - 1.;
@@ -185,27 +505,57 @@ impl Composer {
                 if previous.is_some() {
                     std::mem::swap(&mut self.upper, &mut self.lower);
                 } else {
-                    blend_row(row_cells(place.first), &self.columns, &mut self.upper);
+                    self.upper.blend_row(row_cells(place.first), &self.columns, &mut self.papers);
                 }
-                blend_row(row_cells(place.second), &self.columns, &mut self.lower);
+                self.lower.blend_row(row_cells(place.second), &self.columns, &mut self.papers);
                 previous = Some(place.first);
             }
-            for (col, span) in line.chunks_mut(cw * 4).enumerate() {
-                let cell = row_cells(row)[col];
+            let vertical = Tap::new(y, gh, f.height);
+            if fast {
+                let dst = line.as_chunks_mut::<4>().0;
+                self.paint_row(dst, row_cells(row), cw, y % ch, glyphs, place.share);
+                for run in &self.plain {
+                    plain_row(f, vertical, &self.taps[run.clone()], &mut dst[run.clone()], true, |_| 1.)?;
+                }
+                continue;
+            }
+            let masks = image.atlas.line(y % ch);
+            let line = line.as_chunks_mut::<4>().0;
+            let mut last = None;
+            for (col, &cell) in row_cells(row).iter().take(width.div_ceil(cw)).enumerate() {
+                let x = col * cw;
+                let end = (x + cw).min(width);
+                if last == Some(cell) {
+                    line.copy_within(x - cw..end - cw, x);
+                    continue;
+                }
+                last = None;
+                let span = &mut line[x..end];
                 let tile = self.tiles[col];
-                let mask = image.atlas.row(cell.glyph, y % ch);
-                for (k, dst) in span.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                if cell.mode == 2 {
+                    plain_row(f, vertical, &self.taps[x..], span, false, |k| {
+                        if crisp { tile.vignette } else { 1. - vig * (self.columns[x + k].edge + place.edge) }
+                    })?;
+                    continue;
+                }
+                let mask = masks(cell.glyph);
+                if crisp && tile.detail.is_none() && unit {
+                    if block == 0 {
+                        last = Some(cell);
+                    }
+                    draw_crisp(span, mask, tile);
+                    continue;
+                }
+                for (k, dst) in span.iter_mut().enumerate() {
                     let x = col * cw + k;
-                    let c = if cell.mode == 2 {
-                        image.plain((x as f32 + 0.5) / gw, (y as f32 + 0.5) / gh)?
-                    } else if let (Some(start), Some(fine)) = (tile.detail, image.fine) {
+                    let c = if let (Some(start), Some(fine)) = (tile.detail, image.fine) {
                         image.subcell(fine, start, x, y, steps)
                     } else {
                         let cover = mask.get(k).copied().unwrap_or(0);
                         let base = if crisp {
                             tile.paper
                         } else {
-                            quantize(blend(self.upper[x], self.lower[x], place.share), steps)
+                            quantize(blend(self.upper.get(x), self.lower.get(x), place.share), steps)
                         };
                         blend(base, tile.ink, UNIT[cover as usize])
                     };

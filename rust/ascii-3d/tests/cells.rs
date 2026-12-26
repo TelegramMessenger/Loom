@@ -95,3 +95,154 @@ fn silhouettes_survive_suppressed_edges_and_scratch_reuse() {
     assert_eq!(table.edges, &[0; 48]);
     assert_eq!(table.coarse[0].glyph, 6);
 }
+
+#[test]
+fn fine_cell_limit_does_not_truncate_a_table() {
+    let count = loom_ascii_3d::MAX_FINE_CELLS + 1;
+    let pixels = vec![128; count * 4];
+    let info = vec![[128, 7, 0, 128]; count];
+    let mut frame = Frame {
+        width: count,
+        cols: count,
+        pixels: &pixels,
+        info: &info,
+        fine_level: 2,
+        fine_rects: &[[0., 0., 5000., 1.]],
+        ..single()
+    };
+    let glyphs = Glyphs::default();
+    let mut out = vec![Cell::default(); count];
+    let mut analyzer = Analyzer::default();
+    let table = analyzer.analyze(&frame, glyphs, Some(glyphs), &mut out).expect("large table");
+    assert_eq!(table.coarse.len(), count);
+    assert!(table.detail.is_empty());
+    frame.fine_rects = &[[0., 0., 4096., 1.]];
+    let table = analyzer.analyze(&frame, glyphs, Some(glyphs), &mut out).expect("at limit");
+    assert_eq!(table.detail.len(), 4096 * 4);
+}
+
+#[test]
+fn streamed_cells_match_the_full_map_across_skipped_and_repeated_rows() {
+    let mut analyzer = Analyzer::default();
+    let mut state = 19u32;
+    let mut next = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state >> 24) as u8
+    };
+    for (width, height, cols, rows) in [(61, 873, 3, 2), (113, 227, 11, 5), (33, 11, 28, 9), (1, 1, 1, 1)] {
+        let n = width * height;
+        let mut pixels: Vec<_> = (0..4 * n).map(|_| next()).collect();
+        for y in 1..height {
+            if y % 13 != 0 {
+                pixels.copy_within((y - 1) * width * 4..y * width * 4, y * width * 4);
+            }
+        }
+        let info: Vec<_> = (0..n).map(|_| [next(), 0, 0, next()]).collect();
+        let depth: Vec<_> = info.iter().map(|p| p[0] as f32 / 255.).collect();
+        let frame = Frame {
+            width,
+            height,
+            cols,
+            rows,
+            pixels: &pixels,
+            info: &info,
+            depth: &depth,
+            config: Config { edge_threshold: 0.02, outline: 0.75, ..Config::default() },
+            ..Frame::default()
+        };
+        let mut full = vec![Cell::default(); cols * rows];
+        let mut streamed = full.clone();
+        analyzer.analyze(&frame, Glyphs::default(), None, &mut full).expect("full");
+        analyzer.analyze_cells(&frame, Glyphs::default(), &mut streamed).expect("streamed");
+        assert_eq!(full, streamed);
+    }
+}
+
+#[test]
+fn sky_majorities_can_skip_edges_but_ties_still_vote() {
+    let (width, height) = (73, 32);
+    let pixels = vec![123; width * height * 4];
+    let depth: Vec<_> = (0..width * height).map(|i| (i % width % 3) as f32 * 0.5).collect();
+    let info: Vec<_> = (0..width * height)
+        .map(|i| {
+            let y = i / width;
+            let sky = y % 8 < [5, 4, 8, 0][y / 8];
+            [if sky { 255 } else { 100 }, 0, 0, 0]
+        })
+        .collect();
+    let frame = Frame {
+        width,
+        height,
+        cols: 8,
+        rows: 4,
+        pixels: &pixels,
+        depth: &depth,
+        info: &info,
+        config: Config { outline: 1., edge_threshold: 0.02, ..Config::default() },
+        ..Frame::default()
+    };
+    let mut analyzer = Analyzer::default();
+    let mut full = [Cell::default(); 32];
+    let mut streamed = full;
+    analyzer.analyze(&frame, Glyphs::default(), None, &mut full).expect("full");
+    analyzer.analyze_cells(&frame, Glyphs::default(), &mut streamed).expect("streamed");
+    assert_eq!(streamed, full);
+    assert!(full[8..16].iter().any(|c| c.glyph >= Glyphs::default().ramp));
+}
+
+#[test]
+fn packed_counts_match_individual_votes_with_ties_and_repeated_samples() {
+    for (width, cols) in [(8, 7), (21, 10), (25, 10), (31, 10), (47, 9), (72, 12), (231, 12)] {
+        let n = width * 16;
+        let pixels: Vec<_> = (0..n * 4).map(|i| (i * 31) as u8).collect();
+        let depth: Vec<_> = (0..n).map(|i| if i % width % 4 < 2 { 0.25 } else { 1. }).collect();
+        let info: Vec<_> = (0..n)
+            .map(|i| [if i % 4 < 2 { 255 } else { 1 }, [0, 7, 1, 2, 4, 5, 6, 255][i % 8], 0, (i * 17) as u8])
+            .collect();
+        let mut frame = Frame {
+            width,
+            height: 16,
+            cols,
+            rows: 2,
+            pixels: &pixels,
+            depth: &depth,
+            info: &info,
+            config: Config { outline: 0.5, edge_threshold: 0.02, ..Config::default() },
+            ..Frame::default()
+        };
+        let mut analyzer = Analyzer::default();
+        let mut fast = vec![Cell::default(); cols * 2];
+        let mut ordinary = fast.clone();
+        analyzer.analyze_cells(&frame, Glyphs::default(), &mut fast).expect("packed votes");
+        frame.sets = &[[1., 0., 0., 1.], [0.; 4]];
+        analyzer.analyze(&frame, Glyphs::default(), None, &mut ordinary).expect("individual votes");
+        assert_eq!(fast, ordinary);
+    }
+}
+
+#[test]
+fn sky_bands_preserve_stars_and_grass_dimming() {
+    let (width, height) = (83, 16);
+    let pixels: Vec<_> = (0..width * height * 4).map(|i| (i * 57) as u8).collect();
+    let depth = vec![1.; width * height];
+    let info: Vec<_> = (0..width * height).map(|i| [if i / width % 8 < 5 { 255 } else { 2 }, 2, 0, 0]).collect();
+    let mut analyzer = Analyzer::default();
+    for (stars, ground_dim) in [(0., 0.), (0.25, 0.), (0., 0.75)] {
+        let frame = Frame {
+            width,
+            height,
+            cols: 12,
+            rows: 2,
+            pixels: &pixels,
+            depth: &depth,
+            info: &info,
+            config: Config { stars, ground_dim, ..Config::default() },
+            ..Frame::default()
+        };
+        let mut full = [Cell::default(); 24];
+        let mut streamed = full;
+        analyzer.analyze(&frame, Glyphs::default(), None, &mut full).expect("full");
+        analyzer.analyze_cells(&frame, Glyphs::default(), &mut streamed).expect("streamed");
+        assert_eq!(streamed, full);
+    }
+}

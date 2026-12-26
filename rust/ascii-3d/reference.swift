@@ -1,7 +1,12 @@
-let file = FileHandle(forWritingAtPath: CommandLine.arguments[1])!
-
 let usesSystemRoot = CommandLine.arguments.contains("--system-root")
 func cubeRoot(_ x: Float) -> Float { usesSystemRoot ? cbrt(x) : Float(cbrt(Double(x))) }
+
+if CommandLine.arguments.contains("--benchmark") {
+    benchmark()
+    exit(0)
+}
+
+let file = FileHandle(forWritingAtPath: CommandLine.arguments[1])!
 
 class XCTestCase {}
 struct Missing: Error {}
@@ -335,3 +340,112 @@ func layouts() {
 }
 
 layouts()
+
+func customGlyphTables() {
+    var r = AsciiRandom(state: 598)
+    var analyzer = AsciiCells3D()
+    for k in 0..<256 {
+        let w = 1 + r.below(30), h = 1 + r.below(16)
+        var f = asciiFrame(&r, cols: 1 + r.below(w), rows: 1 + r.below(h), width: w, height: h)
+        f.config.ramp = String(" abcdefghijklmnopqrstuvw".prefix(1 + r.below(24)))
+        f.config.water = String(" ≈~-=+,.".prefix(1 + r.below(8)))
+        f.config.grass = String(" .,!;|/+".prefix(1 + r.below(8)))
+        f.config.edges = k % 2 == 0
+        f.config.outline = k % 5 == 0 ? 0.75 : 0
+        f.config.stars = 0.25
+        f.sets = []
+        f.tints = []
+        for i in f.info.indices {
+            let row = i / w
+            let x = i % w
+            if row > 0, row % 6 != 0 {
+                for c in 0..<4 { f.pixels[i * 4 + c] = f.pixels[(i - w) * 4 + c] }
+            }
+            f.info[i].y = UInt8(k % 8)
+            f.info[i].z = 255
+            if k % 9 == 0 { f.info[i].x = 255 }
+            if k % 7 == 0 { f.depth[i] = 0.4 + Float(x) * 0.01 + Float(row) * 0.004142 }
+        }
+        let g = AsciiGlyphSet(config: f.config) { ch in ch != "·" && ch != "!" }
+        _ = analyzer.capture(f, glyphs: g)
+    }
+}
+
+customGlyphTables()
+
+func rasterSamples() {
+    var analyzer = AsciiCells3D()
+    let glyphs = AsciiGlyphSet(config: Ascii3DConfig()) { _ in true }
+    func check(_ pixels: [UInt8], _ depth: [Float], _ info: [SIMD4<UInt8>]) {
+        let f = AsciiInput3D(width: depth.count, height: 1, cols: 1, rows: 1, pixels: pixels,
+                             depth: depth, info: info, config: Ascii3DConfig())
+        _ = analyzer.capture(f, glyphs: glyphs)
+    }
+    check([255, 0, 0, 255, 0, 0, 255, 255], [0.5, 0.5], [.zero, .zero])
+    check([0, 255, 0, 255], [0.25], [SIMD4(128, 3, 0, 189)])
+    check([128, 0, 0, 255], [1], [SIMD4(255, 0, 0, 128)])
+    check([255, 255, 255, 255], [0.6875], [SIMD4(73, 0, 0, 197)])
+}
+
+rasterSamples()
+
+func benchmark() {
+    let args = CommandLine.arguments
+    let width = Int(args[1])!, height = Int(args[2])!, cols = Int(args[3])!, rows = Int(args[4])!
+    let noise = args[5] == "noise"
+    let count = width * height
+    var f = AsciiInput3D(width: width, height: height, cols: cols, rows: rows,
+                         pixels: [UInt8](repeating: 255, count: count * 4),
+                         depth: [Float](repeating: 1, count: count),
+                         info: [SIMD4<UInt8>](repeating: .zero, count: count), config: Ascii3DConfig())
+    var state: UInt32 = 123
+    for y in 0..<height {
+        for x in 0..<width {
+            let i = y * width + x
+            state = state &* 1664525 &+ 1013904223
+            let surface = ((x + y / 3) / 111 + y / 73) % 6
+            let sky = y < height / 5
+            f.pixels[i * 4] = UInt8(truncatingIfNeeded: noise ? Int(state >> 24) : (x / 5 + surface * 25))
+            f.pixels[i * 4 + 1] = UInt8(truncatingIfNeeded: noise ? Int(state >> 16) : y / 4 + surface * 21)
+            f.pixels[i * 4 + 2] = UInt8(truncatingIfNeeded: noise ? Int(state >> 8) : 180 - surface * 20 + x / 16)
+            let depth = noise ? Int(state & 255) : sky ? 255 : 40 + surface * 36 + y / 64
+            let facing = noise ? Int((state >> 16) & 255) : 40 + surface * 30 + x / 48
+            f.depth[i] = Float(depth) / 255
+            f.info[i] = SIMD4(UInt8(depth), sky ? 0 : UInt8(surface == 3 ? 0 : surface), 0, UInt8(facing))
+        }
+    }
+    let atlas = AsciiMasks3D(slot: SIMD2(f.cellWidth, f.cellHeight), config: f.config) { text, w, h, _ in
+        let scalar = Int(text.unicodeScalars.first?.value ?? 0)
+        return (0..<w*h).map { i in
+            if text == " " || i % w == 0 || i < w || i >= (h - 1) * w { return UInt8(0) }
+            return UInt8(truncatingIfNeeded: i * 13 + scalar * 7)
+        }
+    }
+    try! Data(atlas.alpha).write(to: URL(fileURLWithPath: args[7]))
+    var analyzer = AsciiCells3D()
+    var samples: [UInt64] = [], drawing: [UInt64] = []
+    var pixels: [UInt8] = []
+    var checksum = 0
+    for run in 0..<5 {
+        let start = DispatchTime.now().uptimeNanoseconds
+        let result = analyzer.analyze(f, glyphs: atlas.glyphs)
+        let middle = DispatchTime.now().uptimeNanoseconds
+        let image = AsciiImage3D(frame: f, atlas: atlas, coarse: result, fine: nil, detail: [])
+        image.compose(width: cols * f.cellWidth, height: rows * f.cellHeight, pixels: &pixels)
+        let end = DispatchTime.now().uptimeNanoseconds
+        if run >= 2 {
+            samples.append(middle - start)
+            drawing.append(end - middle)
+        }
+        checksum += result[(run * 743 + result.count / 2) % result.count].glyph
+        checksum += Int(pixels[(run * 557 + pixels.count / 2) % pixels.count])
+        if run == 4 {
+            let status = try! String(contentsOfFile: "/proc/self/status", encoding: .utf8)
+            let line = status.split(separator: "\n").first { $0.hasPrefix("VmHWM:") }!
+            let peak = Int(line.split(whereSeparator: { $0.isWhitespace })[1])!
+            try! result.withUnsafeBytes { try Data($0).write(to: URL(fileURLWithPath: args[6])) }
+            try! Data(pixels).write(to: URL(fileURLWithPath: args[6] + ".rgba"))
+            print(samples.sorted()[1], drawing.sorted()[1], peak, checksum)
+        }
+    }
+}

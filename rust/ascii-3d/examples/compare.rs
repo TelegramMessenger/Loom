@@ -275,6 +275,13 @@ impl<R: Read> Input<R> {
                 )));
             }
         }
+        let mut streamed = vec![Cell::default(); output.len()];
+        analyzer
+            .analyze_cells(&frame, glyphs, &mut streamed)
+            .map_err(|e| Error::other(format!("streaming table {index}: {e:?}")))?;
+        if streamed != output {
+            return Err(Error::other(format!("streaming table {index} differs from full analysis")));
+        }
         counts.cells += coarse.len() + detail.len();
         counts.edges += edges.len();
         Ok(())
@@ -319,7 +326,7 @@ fn main() -> Result<()> {
         input.record(&mut analyzer, &mut composer, &mut counts)?;
     }
     let Counts { layouts, tables, cells, edges, images, pixels, others, glyphs, tables_changed, step, .. } = counts;
-    if layouts != 1024 || tables < 3500 || cells == 0 || edges == 0 || images < 584 || pixels == 0 {
+    if layouts != 1024 || tables < 3954 || cells == 0 || edges == 0 || images < 584 || pixels == 0 {
         return Err(Error::other("incomplete corpus"));
     }
     if is_system_root {

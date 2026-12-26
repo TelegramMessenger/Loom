@@ -123,3 +123,25 @@ fn resize<T: Clone>(out: &mut Vec<T>, len: usize, fill: T) -> Result<(), Error> 
     out.resize(len, fill);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bilinear_sampling_clamps_and_preserves_raster_channel_order() {
+        let f = Frame {
+            width: 2,
+            height: 1,
+            cols: 1,
+            rows: 1,
+            pixels: &[255, 0, 0, 255, 0, 0, 255, 255],
+            info: &[[0; 4]; 2],
+            depth: &[0.5; 2],
+            ..Frame::default()
+        };
+        assert_eq!(f.sample(-1., 0.), Rgb(1., 0., 0.));
+        assert_eq!(f.sample(0.5, 0.5), Rgb(0.5, 0., 0.5));
+        assert_eq!(f.sample(1., 2.), Rgb(0., 0., 1.));
+    }
+}

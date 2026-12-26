@@ -54,3 +54,134 @@ fn missing_plain_node_is_an_error() {
     };
     assert_eq!(Composer::default().compose(&image, 1, 1, &mut [0; 4]), Err(Error::Length));
 }
+
+#[test]
+fn clipped_mask_rows_match_per_pixel_blends() {
+    let mut composer = Composer::default();
+    for cw in [1, 4, 5, 6, 7, 8, 9, 10, 12, 17] {
+        let ch = 5;
+        let slot = [cw + 2, ch + 1];
+        let mut alpha = vec![0; slot[0] * slot[1] * 64];
+        for (i, a) in alpha.iter_mut().enumerate() {
+            let y = i / slot[0] % slot[1];
+            if y > 0 {
+                *a = [0, 1, 254, 255, 127, 128][(i + y) % 6];
+            }
+        }
+        let cell = Cell { glyph: 63, ink: [1, 255, 31], paper: [254, 0, 144], mode: 0 };
+        let cells = [
+            cell,
+            cell,
+            Cell { ink: [1, 254, 31], ..cell },
+            Cell { glyph: 64, ..cell },
+            Cell { paper: [255, 0, 144], ..cell },
+            Cell { glyph: 0, ..cell },
+            Cell { glyph: 255, ..cell },
+            cell,
+        ];
+        for crisp in [false, true] {
+            let frame = Frame {
+                width: 4,
+                height: 2,
+                cols: 4,
+                rows: 2,
+                cell: [cw, ch],
+                pixels: &[0; 32],
+                info: &[[0; 4]; 8],
+                config: Config { crisp, edges: false, ..Config::default() },
+                ..Frame::default()
+            };
+            let image =
+                Image { frame: &frame, atlas: Masks { slot, alpha: &alpha }, coarse: &cells, fine: None, detail: &[] };
+            for (width, height) in [(4 * cw, 2 * ch), (4 * cw - cw / 2, 2 * ch - 1), (cw + cw.div_ceil(2), ch), (1, 2)]
+            {
+                let mut pixels = vec![0; width * height * 4];
+                composer.compose(&image, width, height, &mut pixels).expect("mask rows");
+                let coordinate = |p: usize, step: usize| ((p as f32 + 0.5) / step as f32 - 0.5).max(0.);
+                let mix = |a: f32, b: f32, t: f32| a * (1. - t) + b * t;
+                for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                    let (x, y) = (i % width, i / width);
+                    let c = cells[y / ch * 4 + x / cw];
+                    let offset = (c.glyph as usize * slot[1] + y % ch) * slot[0] + x % cw;
+                    let a = alpha.get(offset).copied().unwrap_or(0) as f32 / 255.;
+                    let (u, v) = (coordinate(x, cw), coordinate(y, ch));
+                    let (left, top) = (u as usize, v as usize);
+                    for k in 0..3 {
+                        let row = |j: usize| {
+                            let at = |l: usize| cells[j.min(1) * 4 + l.min(3)].paper[k] as f32 / 255.;
+                            mix(at(left), at(left + 1), u.fract())
+                        };
+                        let paper =
+                            if crisp { c.paper[k] as f32 / 255. } else { mix(row(top), row(top + 1), v.fract()) };
+                        let value = mix(paper, c.ink[k] as f32 / 255., a);
+                        assert_eq!(pixel[k], (value * 255.).round_ties_even() as u8, "{cw} {x} {y} {k} {crisp}");
+                    }
+                    assert_eq!(pixel[3], 255);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn changing_atlases_and_plain_runs_match_the_general_path() {
+    let mut composer = Composer::default();
+    let mut reference = Composer::default();
+    let pixels: Vec<_> = (0..17 * 9 * 4).map(|i| (i * 83) as u8).collect();
+    let info = [[0; 4]; 17 * 9];
+    let base = Cell { ink: [1, 231, 73], paper: [12, 46, 211], glyph: 1, mode: 0 };
+    let plain = Cell { mode: 2, ..base };
+    let cells = [base, plain, plain, base, base, base, plain, plain];
+    for (cw, ch, count) in [(32, 32, 2), (41, 25, 1), (8, 7, 0), (6, 10, 2), (6, 10, 1), (4, 8, 2)] {
+        let width = if cw == 4 { 16 } else { 17 };
+        let frame = Frame {
+            width,
+            height: 9,
+            cols: 4,
+            rows: 2,
+            cell: [cw, ch],
+            info: &info[..width * 9],
+            pixels: &pixels[..width * 9 * 4],
+            fine_level: 2,
+            config: Config { edges: false, ..Config::default() },
+            ..Frame::default()
+        };
+        let alpha: Vec<_> = (0..cw * ch * count).map(|i| (i * 67) as u8).collect();
+        let atlas = Masks { slot: [cw, ch], alpha: &alpha };
+        let mut image = Image { frame: &frame, atlas, coarse: &cells, fine: None, detail: &[] };
+        let (w, h) = (cw * 4 - 3, ch * 2 - 1);
+        let mut got = vec![0; w * h * 4];
+        let mut expected = got.clone();
+        composer.compose(&image, w, h, &mut got).expect("ordinary");
+        image.fine = Some(atlas);
+        reference.compose(&image, w, h, &mut expected).expect("general");
+        assert_eq!(got, expected);
+    }
+}
+
+#[test]
+fn plain_runs_check_every_node_including_the_tail() {
+    for i in 0..7 {
+        let mut info = [[0; 4]; 7];
+        info[i][2] = 1;
+        let frame = Frame {
+            width: 7,
+            height: 1,
+            cols: 1,
+            rows: 1,
+            cell: [7, 1],
+            pixels: &[112; 28],
+            depth: &[0.5; 7],
+            info: &info,
+            ..Frame::default()
+        };
+        let image = Image {
+            frame: &frame,
+            atlas: Masks { slot: frame.cell, alpha: &[] },
+            coarse: &[Cell { mode: 2, ..Cell::default() }],
+            fine: None,
+            detail: &[],
+        };
+        assert_eq!(Composer::default().compose(&image, 7, 1, &mut [0; 28]), Err(Error::Length));
+    }
+}

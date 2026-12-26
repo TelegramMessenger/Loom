@@ -1,4 +1,4 @@
-use crate::color::{DISPLAY, Display, Rgb, UNIT, luma};
+use crate::color::{DISPLAY, Display, Rgb, UNIT, linear_channel, luma};
 use crate::{Cell, Config, DEFAULT_NODE, Error, Frame, Glyphs, MAX_FINE_CELLS, MAX_FINE_RECTS, NODE_COUNT, resize};
 
 const WATER: usize = 1;
@@ -32,13 +32,63 @@ fn coordinates(out: &mut Vec<usize>, count: usize, size: usize, samples: usize, 
     Ok(())
 }
 
+#[derive(Clone, Copy, Default)]
+struct Scan<'a> {
+    offset: usize,
+    edges: &'a [u8],
+}
+
+fn scans<'a>(rows: &[usize], codes: &'a [u8], w: usize, full: bool) -> [Scan<'a>; 8] {
+    let mut lines = [Scan::default(); 8];
+    for (k, &offset) in rows.iter().enumerate() {
+        let start = if full { offset } else { k * w };
+        let edges = if codes.is_empty() { &[][..] } else { &codes[start..][..w] };
+        lines[k] = Scan { offset, edges };
+    }
+    lines
+}
+
+fn sky_band(frame: &Frame<'_>, rows: &[usize]) -> bool {
+    let mut sky = 0;
+    for (i, &offset) in rows.iter().enumerate() {
+        let row = &frame.info[offset..][..frame.width];
+        let (blocks, tail) = row.as_chunks::<32>();
+        if blocks.iter().all(|block| block.iter().fold(true, |ok, p| ok & (p[0] == 255)))
+            && tail.iter().all(|p| p[0] == 255)
+        {
+            sky += 1;
+            if sky > rows.len() / 2 {
+                return true;
+            }
+        } else if i + 1 - sky >= rows.len() / 2 {
+            return false;
+        }
+    }
+    false
+}
+
 impl Analyzer {
+    pub fn analyze_cells(&mut self, frame: &Frame<'_>, glyphs: Glyphs, output: &mut [Cell]) -> Result<(), Error> {
+        self.analyze_inner(frame, glyphs, None, output, false).map(|_| ())
+    }
+
     pub fn analyze<'a>(
         &'a mut self,
         frame: &Frame<'_>,
         glyphs: Glyphs,
         fine: Option<Glyphs>,
         output: &'a mut [Cell],
+    ) -> Result<Table<'a>, Error> {
+        self.analyze_inner(frame, glyphs, fine, output, true)
+    }
+
+    fn analyze_inner<'a>(
+        &'a mut self,
+        frame: &Frame<'_>,
+        glyphs: Glyphs,
+        fine: Option<Glyphs>,
+        output: &'a mut [Cell],
+        full: bool,
     ) -> Result<Table<'a>, Error> {
         frame.validate()?;
         glyphs.validate()?;
@@ -48,27 +98,59 @@ impl Analyzer {
         if output.len() != frame.cols * frame.rows {
             return Err(Error::Length);
         }
-        self.edges.run(frame)?;
-        let edges = &self.edges.codes;
+        self.edges.prepare(frame, full)?;
         self.detail.clear();
-        let pass = Pass::new(frame, glyphs, edges, 1);
+        let pass = Pass::new(frame, glyphs, 1);
         coordinates(&mut self.columns, frame.cols, frame.width, 6, 1)?;
         coordinates(&mut self.rows, frame.rows, frame.height, 8, frame.width)?;
+        let basic = pass.simple && frame.config.quiet <= 0. && frame.config.fog.is_none() && frame.config.aerial <= 0.;
+        let mut previous = Light::default();
         for (row, cells) in output.chunks_exact_mut(frame.cols).enumerate() {
             let paper = pass.sky_paper(row);
-            let ys = &self.rows[row * 8..][..8];
+            let offsets = &self.rows[row * 8..][..8];
+            let sky = !full && !self.edges.codes.is_empty() && sky_band(frame, offsets);
+            if sky && pass.simple && frame.fine_level <= 1 && frame.config.ground_dim == 0. {
+                let pixels = frame.pixels.as_chunks::<4>().0;
+                for (x, (cell, xs)) in cells.iter_mut().zip(self.columns.as_chunks::<6>().0).enumerate() {
+                    let mut s = Samples { sky: 48, ..Samples::default() };
+                    for &offset in offsets {
+                        for &col in xs {
+                            let [r, g, b, _] = pixels[offset + col];
+                            s.sum = s.sum + Rgb(UNIT[r as usize], UNIT[g as usize], UNIT[b as usize]);
+                        }
+                    }
+                    *cell = pass.shade(x, row, &s, paper, &mut previous);
+                }
+                continue;
+            }
+            let codes: &[u8] = if full || self.edges.codes.is_empty() {
+                &self.edges.codes[..]
+            } else if sky {
+                &[]
+            } else {
+                self.edges.sample(frame, offsets, &self.columns);
+                &self.edges.codes
+            };
+            let ys = &scans(offsets, codes, frame.width, full);
             for (x, (cell, xs)) in cells.iter_mut().zip(self.columns.as_chunks::<6>().0).enumerate() {
-                let s = pass.collect(xs, ys);
-                *cell = pass.shade(x, row, &s, paper);
+                let s = if !basic {
+                    pass.collect(xs, ys)
+                } else if frame.width < frame.cols * 4 {
+                    pass.repeated(xs, ys)
+                } else {
+                    pass.basic(xs, ys)
+                };
+                *cell = pass.shade(x, row, &s, paper, &mut previous);
             }
         }
+        let edges = &self.edges.codes;
         let level = frame.fine_level;
         if let Some(g) = fine
             && (2..=4).contains(&level)
         {
             let count = output.iter().filter(|c| c.mode == 1).count();
             if (1..=MAX_FINE_CELLS).contains(&count) {
-                let pass = Pass::new(frame, g, edges, level);
+                let pass = Pass::new(frame, g, level);
                 let (sx, sy) = (6 / level, 8 / level);
                 coordinates(&mut self.columns, frame.cols * level, frame.width, sx, 1)?;
                 coordinates(&mut self.rows, frame.rows * level, frame.height, sy, frame.width)?;
@@ -78,9 +160,10 @@ impl Analyzer {
                     let y0 = i / frame.cols * level;
                     for y in y0..y0 + level {
                         let paper = pass.sky_paper(y);
+                        let ys = scans(&self.rows[y * sy..][..sy], edges, frame.width, true);
                         for x in x0..x0 + level {
-                            let s = pass.collect(&self.columns[x * sx..][..sx], &self.rows[y * sy..][..sy]);
-                            self.detail.push(pass.shade(x, y, &s, paper));
+                            let s = pass.collect(&self.columns[x * sx..][..sx], &ys[..sy]);
+                            self.detail.push(pass.shade(x, y, &s, paper, &mut previous));
                         }
                     }
                 }
@@ -121,13 +204,43 @@ impl Samples {
         best
     }
     fn direction(&self) -> usize {
-        let mut best = 0;
-        for i in 1..4 {
-            if self.votes[i] > self.votes[best] {
-                best = i;
-            }
+        let [a, b, c, d] = self.votes;
+        let left = usize::from(b > a);
+        let right = 2 + usize::from(d > c);
+        if c.max(d) > a.max(b) { right } else { left }
+    }
+}
+
+#[derive(Default)]
+struct Light {
+    input: Rgb,
+    linear: Rgb,
+    illuminated: Rgb,
+    lab: Rgb,
+}
+
+impl Light {
+    fn convert(&mut self, input: Rgb, exposure: f32, glow: Rgb) -> (Rgb, Rgb, Rgb) {
+        let channel = |x: f32, old: f32, last: f32| {
+            if x.to_bits() == old.to_bits() { last } else { linear_channel(x) }
+        };
+        let avg = Rgb(
+            channel(input.0, self.input.0, self.linear.0),
+            channel(input.1, self.input.1, self.linear.1),
+            channel(input.2, self.input.2, self.linear.2),
+        );
+        let lit = avg * exposure;
+        let light = lit + glow * 0.3;
+        if light.0.to_bits() != self.illuminated.0.to_bits()
+            || light.1.to_bits() != self.illuminated.1.to_bits()
+            || light.2.to_bits() != self.illuminated.2.to_bits()
+        {
+            self.lab = light.lab();
+            self.illuminated = light;
         }
-        best
+        self.input = input;
+        self.linear = avg;
+        (avg, lit, self.lab)
     }
 }
 
@@ -135,7 +248,6 @@ struct Pass<'a> {
     frame: &'a Frame<'a>,
     config: &'a Config<'a>,
     glyphs: Glyphs,
-    edges: &'a [u8],
     fine: bool,
     grid: [f32; 2],
     count: usize,
@@ -175,8 +287,16 @@ fn slot(value: f32, count: u8) -> u8 {
     (value as u8).min(count - 1)
 }
 
+fn has_glow(info: &[[u8; 4]]) -> bool {
+    let (blocks, tail) = info.as_chunks::<32>();
+    blocks
+        .iter()
+        .any(|row| row.iter().fold(false, |found, p| found | ((u32::from_le_bytes(*p) & 0xff00) == (GLOW as u32) << 8)))
+        || tail.iter().any(|p| p[1] == GLOW as u8)
+}
+
 impl<'a> Pass<'a> {
-    fn new(frame: &'a Frame<'a>, glyphs: Glyphs, edges: &'a [u8], level: usize) -> Self {
+    fn new(frame: &'a Frame<'a>, glyphs: Glyphs, level: usize) -> Self {
         let c = &frame.config;
         let sets = std::array::from_fn(|i| frame.sets.get(i).copied().unwrap_or(DEFAULT_NODE));
         let tints = std::array::from_fn(|i| {
@@ -193,7 +313,7 @@ impl<'a> Pass<'a> {
         for (p, &v) in palette.iter_mut().zip(c.palette) {
             *p = Rgb::packed(v).linear().lab();
         }
-        let halo = (c.glow > 0. && frame.info.iter().any(|v| v[1] == GLOW as u8)).then(|| {
+        let halo = (c.glow > 0. && has_glow(frame.info)).then(|| {
             let ratio = frame.cell[1] as f32 / frame.cell[0] as f32;
             std::array::from_fn(|k| {
                 let angle = k as f32 * std::f32::consts::FRAC_PI_6 + if k >= 6 { 0.26 } else { 0. };
@@ -206,7 +326,6 @@ impl<'a> Pass<'a> {
             frame,
             config: c,
             glyphs,
-            edges,
             fine: level > 1,
             grid: [(frame.cols * level) as f32, (frame.rows * level) as f32],
             count,
@@ -228,7 +347,105 @@ impl<'a> Pass<'a> {
         }
     }
 
-    fn collect(&self, xs: &[usize], ys: &[usize]) -> Samples {
+    fn basic(&self, xs: &[usize; 6], ys: &[Scan<'_>; 8]) -> Samples {
+        const STYLES: [u64; 256] = {
+            let mut t = [1 << 56; 256];
+            let mut i = 0;
+            while i < 7 {
+                t[i] = 1 << (i * 8);
+                i += 1;
+            }
+            t
+        };
+        const VOTES: [u64; 256] = {
+            let mut t = [0; 256];
+            let mut i = 0;
+            while i < 4 {
+                t[i + 1] = 1 << (i * 8);
+                t[i + 5] = t[i + 1] + (1 << 32);
+                i += 1;
+            }
+            t
+        };
+        let pixels = self.frame.pixels.as_chunks::<4>().0;
+        let n = self.frame.width;
+        let mut sum = Rgb::ZERO;
+        let mut styles = 0u64;
+        let mut votes = 0u64;
+        let mut sky = 0;
+        for &Scan { offset, edges } in ys {
+            let info = &self.frame.info[offset..][..n];
+            let colors = &pixels[offset..][..n];
+            let edges = if edges.is_empty() { None } else { Some(&edges[..n]) };
+            for &x in xs {
+                let [d, style, _, _] = info[x];
+                sky += usize::from(d == 255);
+                styles += STYLES[style as usize];
+                if let Some(edges) = edges {
+                    votes += VOTES[edges[x] as usize];
+                }
+                let [r, g, b, _] = colors[x];
+                sum = sum + Rgb(UNIT[r as usize], UNIT[g as usize], UNIT[b as usize]);
+            }
+        }
+        let [a, b, c, d, silhouette, ..] = votes.to_le_bytes();
+        Samples { sum, sky, styles: styles.to_le_bytes(), votes: [a, b, c, d], silhouette, ..Samples::default() }
+    }
+
+    fn repeated(&self, xs: &[usize; 6], ys: &[Scan<'_>; 8]) -> Samples {
+        let mut runs = [(0usize, 0u8); 6];
+        let mut last = 0;
+        runs[0] = (xs[0], 1);
+        for &x in &xs[1..] {
+            if x != runs[last].0 {
+                last += 1;
+                runs[last].0 = x;
+            }
+            runs[last].1 += 1;
+        }
+        match runs[..=last] {
+            [a, b] => self.groups([a, b], ys),
+            [a, b, c] => self.groups([a, b, c], ys),
+            _ => self.basic(xs, ys),
+        }
+    }
+
+    fn groups<const N: usize>(&self, groups: [(usize, u8); N], ys: &[Scan<'_>; 8]) -> Samples {
+        let pixels = self.frame.pixels.as_chunks::<4>().0;
+        let mut s = Samples::default();
+        for &Scan { offset: row, edges } in ys {
+            for (x, n) in groups {
+                let p = row + x;
+                let [depth, style, _, _] = self.frame.info[p];
+                s.sky += if depth == 255 { n as usize } else { 0 };
+                s.styles[style.min(7) as usize] += n;
+                if !edges.is_empty() {
+                    let code = edges[x];
+                    if code > 0 {
+                        s.votes[((code - 1) & 3) as usize] += n;
+                        if code > 4 {
+                            s.silhouette += n;
+                        }
+                    }
+                }
+                let [r, g, b, _] = pixels[p];
+                let color = Rgb(UNIT[r as usize], UNIT[g as usize], UNIT[b as usize]);
+                s.sum = s.sum + color;
+                if n >= 2 {
+                    s.sum = s.sum + color;
+                }
+                if n >= 3 {
+                    s.sum = s.sum + color;
+                }
+                for _ in 3..n {
+                    s.sum = s.sum + color;
+                }
+            }
+        }
+        s
+    }
+
+    fn collect(&self, xs: &[usize], ys: &[Scan<'_>]) -> Samples {
         if self.simple {
             if self.config.quiet > 0. { self.gather::<true, true>(xs, ys) } else { self.gather::<true, false>(xs, ys) }
         } else {
@@ -236,10 +453,10 @@ impl<'a> Pass<'a> {
         }
     }
 
-    fn gather<const SIMPLE: bool, const CONTRAST: bool>(&self, xs: &[usize], ys: &[usize]) -> Samples {
+    fn gather<const SIMPLE: bool, const CONTRAST: bool>(&self, xs: &[usize], ys: &[Scan<'_>]) -> Samples {
         let mut s = Samples::default();
         let pixels = self.frame.pixels.as_chunks::<4>().0;
-        for &row in ys {
+        for &Scan { offset: row, edges } in ys {
             for &x in xs {
                 let i = row + x;
                 let [depth, style, index, _] = self.frame.info[i];
@@ -251,8 +468,8 @@ impl<'a> Pass<'a> {
                     }
                     s.fill += node[1];
                 }
-                if !self.edges.is_empty() {
-                    let code = self.edges[i];
+                if !edges.is_empty() {
+                    let code = edges[x];
                     if code > 4 || (code > 0 && (SIMPLE || node[2] < 0.5)) {
                         s.votes[((code - 1) & 3) as usize] += 1;
                         s.silhouette += u8::from(code > 4);
@@ -368,7 +585,7 @@ impl<'a> Pass<'a> {
         Cell { ink: self.display.rgb(ink.lab_to_linear()), paper: self.display.rgb(paper), glyph, mode }
     }
 
-    fn shade(&self, x: usize, y: usize, s: &Samples, sky_paper: Rgb) -> Cell {
+    fn shade(&self, x: usize, y: usize, s: &Samples, sky_paper: Rgb, previous: &mut Light) -> Cell {
         let (x, y) = (x as f32, y as f32);
         let c = self.config;
         let g = self.glyphs;
@@ -384,11 +601,9 @@ impl<'a> Pass<'a> {
                 .take(MAX_FINE_RECTS)
                 .any(|&[l, t, r, b]| x >= l && x < r && y >= t && y < b);
         let glow = self.glow(x, y);
-        let avg = (s.sum / n).linear();
-        let lit = avg * c.exposure;
-        let mut lab = (lit + glow * 0.3).lab();
+        let (avg, lit, mut lab) = previous.convert(s.sum / n, c.exposure, glow);
         let mut paper = lit * c.shade + glow * 0.1;
-        let seed = hash(x, y);
+        let seed = || hash(x, y);
         let make_ink = |lab: Rgb| {
             let mut ink = Rgb((lab.0 * 1.12 + 0.1).min(1.), lab.1 * 1.2, lab.2 * 1.2);
             if style == GRASS {
@@ -400,7 +615,8 @@ impl<'a> Pass<'a> {
         if s.sky * 2 > self.count {
             let mut ink = make_ink(lab.shifted(c.hue_shift));
             let mut glyph = 0;
-            if seed < c.stars {
+            if c.stars > 0. && seed() < c.stars {
+                let seed = seed();
                 let twinkle =
                     if c.animate { 0.65 + 0.35 * (self.time * (1.3 + seed * 3.) + seed * 40.).sin() } else { 1. };
                 ink = (Rgb(0.86, 0.85, 0.80) * twinkle).lab();
@@ -445,8 +661,9 @@ impl<'a> Pass<'a> {
         let mut glyph = slot(level * g.ramp as f32, g.ramp);
         let mut mode = 0;
         match style {
-            WATER => glyph = self.water([x, y], seed, level, lab.0, &mut ink, &mut paper),
+            WATER => glyph = self.water([x, y], seed(), level, lab.0, &mut ink, &mut paper),
             GRASS => {
+                let seed = seed();
                 glyph = self.grass(x, y, seed, level, &mut ink);
                 if calm {
                     if glyph != g.ramp + 1 {
@@ -513,5 +730,46 @@ impl<'a> Pass<'a> {
             mode = 1;
         }
         self.cell(ink, paper, glyph, mode)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn light_reuse_distinguishes_adjacent_floats() {
+        let mut previous = Light::default();
+        let base = Rgb(0.75, 0.25, 0.5);
+        for input in [
+            base,
+            base,
+            Rgb(base.0.next_up(), base.1, base.2),
+            Rgb(base.0, base.1.next_down(), base.2),
+            Rgb(base.0, base.1, base.2.next_up()),
+        ] {
+            for glow in [Rgb::ZERO, Rgb(0., 0.5, 0.)] {
+                let avg = input.linear();
+                let lit = avg * 1.5;
+                let lab = (lit + glow * 0.3).lab();
+                assert_eq!(previous.convert(input, 1.5, glow), (avg, lit, lab));
+            }
+        }
+    }
+
+    #[test]
+    fn equal_votes_choose_the_first_direction() {
+        for a in 0..4 {
+            for b in 0..4 {
+                for c in 0..4 {
+                    for d in 0..4 {
+                        let s = Samples { votes: [a, b, c, d], ..Samples::default() };
+                        let best = s.direction();
+                        assert!(s.votes[..best].iter().all(|&v| v < s.votes[best]));
+                        assert!(s.votes[best..].iter().all(|&v| v <= s.votes[best]));
+                    }
+                }
+            }
+        }
     }
 }

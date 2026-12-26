@@ -1,6 +1,11 @@
 use std::ops::{Add, Div, Mul, Sub};
 use std::sync::LazyLock;
 
+pub(crate) fn unit(v: u8) -> f32 {
+    let x = v as f32;
+    x * (1. / 256.) + x * (1. / 65280.)
+}
+
 const fn table(weight: f32) -> [f32; 256] {
     let mut result = [0.; 256];
     let mut i = 0;
@@ -48,6 +53,10 @@ impl Div<f32> for Rgb {
     }
 }
 
+pub(crate) fn linear_channel(x: f32) -> f32 {
+    if x > 0. { x.powf(2.2) } else { 0. }
+}
+
 impl Rgb {
     pub const ZERO: Self = Self(0., 0., 0.);
 
@@ -63,11 +72,12 @@ impl Rgb {
     }
 
     pub fn linear(self) -> Self {
-        fn channel(x: f32) -> f32 {
-            if x > 0. { x.powf(2.2) } else { 0. }
+        let r = linear_channel(self.0);
+        if self.0 == self.1 && self.1 == self.2 {
+            Self(r, r, r)
+        } else {
+            Self(r, linear_channel(self.1), linear_channel(self.2))
         }
-        let r = channel(self.0);
-        if self.0 == self.1 && self.1 == self.2 { Self(r, r, r) } else { Self(r, channel(self.1), channel(self.2)) }
     }
 
     pub fn lab(self) -> Self {
@@ -125,17 +135,24 @@ fn cube_root(x: f32) -> f32 {
 }
 
 pub(crate) fn byte(x: f32) -> u8 {
-    (x.clamp(0., 1.) * 255. + 8388608.).to_bits() as u8
+    if x > 0. { (x.min(1.) * 255. + 8388608.).to_bits() as u8 } else { 0 }
+}
+
+const FIRST: u32 = 96 << 23;
+
+#[derive(Clone, Copy)]
+struct Bucket {
+    value: u8,
+    last: u16,
 }
 
 pub(crate) struct Display {
-    thresholds: [u32; 255],
-    buckets: [[u8; 2]; 4096],
+    buckets: [Bucket; 4096],
 }
 
 pub(crate) static DISPLAY: LazyLock<Display> = LazyLock::new(|| {
     let encode = |x: f32| byte(x.powf(1. / 2.2));
-    let thresholds = std::array::from_fn(|k| {
+    let thresholds: [u32; 255] = std::array::from_fn(|k| {
         let (mut lo, mut hi) = (0, 1f32.to_bits());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -143,23 +160,24 @@ pub(crate) static DISPLAY: LazyLock<Display> = LazyLock::new(|| {
         }
         lo
     });
-    let buckets = std::array::from_fn(|i| [encode(i as f32 / 4096.), encode((i + 1) as f32 / 4096.)]);
-    Display { thresholds, buckets }
+    let mut value = 0;
+    let buckets = std::array::from_fn(|i| {
+        let start = FIRST + ((i as u32) << 16);
+        while value < 255 && thresholds[value] <= start {
+            value += 1;
+        }
+        let end = start | 0xffff;
+        let last = thresholds.get(value).map_or(end, |&next| (next - 1).min(end));
+        Bucket { value: value as u8, last: last as u16 }
+    });
+    Display { buckets }
 });
 
 impl Display {
     fn lookup(&self, x: f32) -> u8 {
-        if x >= 1. {
-            return 255;
-        }
-        if x <= 0. || x.is_nan() {
-            return 0;
-        }
-        let [mut lo, hi] = self.buckets[(x * 4096.) as usize];
-        while lo < hi && x.to_bits() >= self.thresholds[lo as usize] {
-            lo += 1;
-        }
-        lo
+        let bits = x.max(f32::from_bits(FIRST)).min(1.).to_bits();
+        let b = self.buckets[((bits >> 16) & 4095) as usize];
+        b.value + u8::from(bits as u16 > b.last)
     }
     pub fn rgb(&self, c: Rgb) -> [u8; 3] {
         [self.lookup(c.0), self.lookup(c.1), self.lookup(c.2)]
@@ -181,5 +199,31 @@ mod tests {
             assert_eq!(cube_root(x).to_bits(), x.to_bits());
         }
         assert!(cube_root(f32::NAN).is_nan());
+    }
+
+    #[test]
+    fn display_matches_both_sides_of_every_transition() {
+        for (i, b) in DISPLAY.buckets.iter().enumerate() {
+            let start = FIRST + ((i as u32) << 16);
+            if start > 1f32.to_bits() {
+                break;
+            }
+            for bits in [start, start | b.last as u32, (start | b.last as u32) + 1, start | 0xffff] {
+                let x = f32::from_bits(bits);
+                assert_eq!(DISPLAY.lookup(x), byte(x.powf(1. / 2.2)), "{x:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn display_matches_gamma_at_every_bucket_boundary() {
+        assert_eq!(DISPLAY.lookup(f32::NAN), 0);
+        assert_eq!(byte(f32::from_bits(0x7fc00081)), 0);
+        for i in 0..=4096 {
+            let x = i as f32 / 4096.;
+            for v in [x.next_down(), x, x.next_up()] {
+                assert_eq!(DISPLAY.lookup(v), byte(v.max(0.).powf(1. / 2.2)));
+            }
+        }
     }
 }
