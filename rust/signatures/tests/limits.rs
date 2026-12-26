@@ -1,5 +1,5 @@
 use loom_signatures::{record, verify, verify_rsa};
-use sha2::{Digest, Sha256};
+use loom_wire_bytes::sha256;
 use std::path::Path;
 
 mod json;
@@ -211,7 +211,7 @@ fn elements_nest_to_a_depth_of_16() {
 
 #[test]
 fn rsa_keys_have_their_sizes_and_exponents() {
-    let digest = Sha256::digest(Signer::recorded().content).into();
+    let digest = sha256::digest(&Signer::recorded().content);
     let keys = read("tests/keys-at-the-limits.json");
     for key in keys.items() {
         let [modulus, exponent, signature] = [1, 2, 3].map(|index| key[index].base64());

@@ -3,8 +3,12 @@
 mod certificate;
 mod curve;
 mod der;
+mod field;
 mod message;
+mod number;
 mod rsa;
+#[cfg(test)]
+mod tests;
 
 pub use curve::Curve;
 pub use message::{Algorithm, Record, record, verify};

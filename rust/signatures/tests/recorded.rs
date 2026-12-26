@@ -1,5 +1,5 @@
 use loom_signatures::{Curve, integers, record, verify, verify_rsa};
-use sha2::{Digest, Sha256};
+use loom_wire_bytes::sha256;
 use std::path::Path;
 
 mod json;
@@ -13,7 +13,7 @@ fn fixture(name: &str) -> Value {
 }
 
 fn digest(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
+    sha256::digest(bytes)
 }
 
 #[test]
@@ -127,8 +127,7 @@ fn records_have_the_bytes_that_swift_wrote() {
     assert_eq!(records.fields().len(), 8);
 }
 
-#[test]
-fn compressed_points_are_refused() {
+fn valid_signatures() -> Vec<(Curve, [Vec<u8>; 3])> {
     let vectors = fixture("wycheproof-signatures.json");
     let edges = fixture("signature-edge-cases.json");
     let first = |tests: &[Value], answer: usize| tests.iter().position(|test| test[answer].flag());
@@ -141,13 +140,64 @@ fn compressed_points_are_refused() {
         let tests = group["tests"].items();
         let test = &tests[first(tests, 3).unwrap()];
         let (digest, signature) = (digest(&test[1].base64()).to_vec(), test[2].base64());
-        cases.push((curve, group["key"].base64(), digest, signature));
+        cases.push((curve, [group["key"].base64(), digest, signature]));
     }
     let tests = edges["p521"].items();
     let test = &tests[first(tests, 4).unwrap()];
     let [point, digest, signature] = [1, 2, 3].map(|index| test[index].base64());
-    cases.push((Curve::P521, point, digest, signature));
-    for (curve, point, digest, signature) in cases {
+    cases.push((Curve::P521, [point, digest, signature]));
+    cases
+}
+
+#[test]
+fn numbers_take_as_many_bytes_as_in_swift() {
+    let cases = valid_signatures().into_iter().zip([32, 48, 72]);
+    for ((curve, [point, digest, signature]), size) in cases {
+        let (r, s) = integers(&signature).unwrap();
+        let wide = |value: &[u8], size: usize| [&vec![0; size - value.len()], value].concat();
+        let (digest, r, s) = (wide(&digest, size), wide(r, size), wide(s, size));
+        assert!(curve.verify(&r, &s, &digest, &point), "{curve:?}");
+        let longer = [&digest[..], &[0]].concat();
+        assert!(!curve.verify(&r, &s, &longer, &point), "{curve:?}");
+        assert!(
+            !curve.verify(&r, &s, &wide(&digest, size + 1), &point),
+            "{curve:?}"
+        );
+        assert!(
+            !curve.verify(&wide(&r, size + 1), &s, &digest, &point),
+            "{curve:?}"
+        );
+        assert!(
+            !curve.verify(&r, &wide(&s, size + 1), &digest, &point),
+            "{curve:?}"
+        );
+    }
+}
+
+#[test]
+fn signatures_of_ordinary_and_of_the_smallest_keys_get_their_answers() {
+    let root = fixture("../../rust/signatures/tests/small-keys.json");
+    for case in root.items() {
+        let curve = match case["curve"].text() {
+            "p256" => Curve::P256,
+            "p384" => Curve::P384,
+            _ => Curve::P521,
+        };
+        let parts = ["r", "s", "digest", "point"].map(|field| hex(case[field].text()));
+        let verify = |[r, s, digest, point]: &[Vec<u8>; 4]| curve.verify(r, s, digest, point);
+        assert!(verify(&parts), "{curve:?}");
+        for index in 0..4 {
+            let mut parts = parts.clone();
+            *parts[index].last_mut().unwrap() ^= 1;
+            assert!(!verify(&parts), "{curve:?}");
+        }
+    }
+    assert_eq!(root.items().len(), 6);
+}
+
+#[test]
+fn compressed_points_are_refused() {
+    for (curve, [point, digest, signature]) in valid_signatures() {
         let (r, s) = integers(&signature).unwrap();
         assert!(curve.verify(r, s, &digest, &point), "{curve:?}");
         for form in [2, 3] {

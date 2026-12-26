@@ -6,8 +6,4 @@ rust-version = "1.88"
 publish = false
 
 [dependencies]
-p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
-p384 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
-p521 = { version = "0.14.1", default-features = false, features = ["ecdsa"] }
-rsa = { version = "0.10.0", default-features = false, features = ["pkcs1v15"] }
-sha2 = { version = "0.11.3", default-features = false }
+loom-wire-bytes = { path = "../wire-bytes" }

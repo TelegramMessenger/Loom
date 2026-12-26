@@ -176,6 +176,11 @@ else:
         for _ in range(12):
             add("damaged signature", kind, damage(signature, dice), digest, key)
             add("damaged key", kind, signature, digest, damage(key, dice))
+        if kind != "rsa":
+            size = {"p256": 32, "p384": 48, "p521": 72}[kind]
+            for count in range(size - 7, size + 3):
+                add("digest of another length", kind, signature, digest.rjust(count, b"\0")[:count], key)
+                add("digest of another length", kind, signature, digest.ljust(count, b"\0")[:count], key)
         add("last digit of the signature", kind, previous(signature), digest, key)
         add("last digit of the key", kind, signature, digest, previous(key))
 

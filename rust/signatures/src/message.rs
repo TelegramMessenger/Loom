@@ -1,7 +1,7 @@
 use crate::certificate::Certificate;
 use crate::der::{Element, algorithm, children, element, is_canonical};
 use crate::{MAX_CERTIFICATE_BYTES, MAX_SIGNATURE_BYTES};
-use sha2::{Digest, Sha256};
+use loom_wire_bytes::sha256;
 
 const SIGNED_DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
 const PLAIN_DATA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01];
@@ -65,10 +65,6 @@ pub fn verify(signature: &[u8], digest: &[u8], certificate: &[u8]) -> bool {
         && Message::parse(signature)
             .and_then(|message| message.verify(digest, certificate))
             .unwrap_or(false)
-}
-
-fn sha256(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
 }
 
 fn is_sha256(name: &[u8]) -> bool {
@@ -195,9 +191,11 @@ impl<'a> Message<'a> {
         }
         let key = self.signer_certificate(certificate)?.key?;
         let digest = match &self.record.signed_attributes {
-            Some(attributes) if self.attests(&sha256(content))? => sha256(attributes),
+            Some(attributes) if self.attests(&sha256::digest(content))? => {
+                sha256::digest(attributes)
+            }
             Some(_) => return Some(false),
-            None => sha256(content),
+            None => sha256::digest(content),
         };
         Some(match self.record.algorithm {
             Algorithm::RsaSha256 => key.verify_rsa(&self.record.signature, &digest),
