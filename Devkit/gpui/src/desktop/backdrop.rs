@@ -28,7 +28,7 @@ pub struct LoomBackdrop {
     pub tint: u32,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Backdrop {
     pub bounds: Bounds<Pixels>,
     radii: Corners<Pixels>,

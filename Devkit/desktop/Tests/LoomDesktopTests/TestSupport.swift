@@ -184,10 +184,12 @@ func typesetter() throws -> Typesetter {
     try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
 }
 
-func pictureData(_ screen: Screen, _ options: [String] = []) throws -> Data {
+func pictureData(_ screen: Screen, _ options: [String] = [], steps: [Options.Step] = []) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     defer { try? FileManager.default.removeItem(at: file) }
-    XCTAssertTrue(try Desktop.run(screen, Options(["page.loom"] + options + ["--shot", file.path])))
+    var request = try Options(["page.loom"] + options + ["--shot", file.path])
+    request.steps += steps
+    XCTAssertTrue(try Desktop.run(screen, request))
     return try Data(contentsOf: file)
 }
 
@@ -225,6 +227,13 @@ func film(_ screen: Screen, _ size: CGSize, _ scale: Double, steps: Int, rate: D
 }
 
 extension XCTestCase {
+    func picturePixel(_ picture: FlightPicture?, _ x: Int, _ y: Int) throws -> [UInt8] {
+        let id = try XCTUnwrap(picture).id, width = Int(loom_image_width(id)), count = width * Int(loom_image_height(id)) * 4
+        var bgra = [UInt8](repeating: 0, count: count)
+        XCTAssertTrue(loom_image_copy(id, &bgra, count))
+        return Array(bgra[((y * width + x) * 4)...].prefix(4))
+    }
+
     func hold<T>(_ old: T, _ new: T, _ write: @escaping (T) -> Void) {
         write(new)
         addTeardownBlock { write(old) }

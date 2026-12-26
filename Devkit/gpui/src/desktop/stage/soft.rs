@@ -2309,9 +2309,13 @@ pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: 
     })
 }
 
-fn snapshot(s: &mut super::Stage, start: usize, bounds: Bounds<Pixels>) -> Option<Pixmap> {
-    let mut group = Group::gather(s.frame.items.get(start..)?, start, &s.frame.stops, &s.layers.drawn)?;
-    let resolution = s.scale.max(1.).min(media::MAX_SIDE as f32 / f32::from(bounds.size.width.max(bounds.size.height)));
+fn snapshot(s: &mut super::Stage, start: usize, bounds: Bounds<Pixels>, partial: bool) -> Option<Pixmap> {
+    let group = Group::collect(&boundless(), s.frame.items.get(start..)?, start, &s.frame.stops, &s.layers.drawn, partial)?;
+    render_snapshot(group, bounds, s.scale, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs)
+}
+
+fn render_snapshot(mut group: Group, bounds: Bounds<Pixels>, scale: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs) -> Option<Pixmap> {
+    let resolution = scale.max(1.).min(media::MAX_SIDE as f32 / f32::from(bounds.size.width.max(bounds.size.height)));
     group.bounds = bounds;
     for (clip, part) in &mut group.parts {
         if matches!(part, Part::Layer(..)) {
@@ -2319,7 +2323,112 @@ fn snapshot(s: &mut super::Stage, start: usize, bounds: Bounds<Pixels>) -> Optio
         }
     }
     group.parts.retain(|(clip, _)| !clip.intersect(&bounds).is_empty());
-    group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true)
+    group.draw(resolution, drawn, sources, glyphs, true)
+}
+
+pub(in crate::desktop) struct Snapshot {
+    bounds: Bounds<Pixels>,
+    items: Vec<super::Item>,
+    lines: Vec<text::FrozenLine>,
+}
+
+impl Snapshot {
+    fn keep(id: u32, bounds: Bounds<Pixels>, items: &[super::Item]) -> bool {
+        if items.is_empty() || items.len() > 128 {
+            return false;
+        }
+        let mut saved = Self { bounds, items: Vec::with_capacity(items.len()), lines: Vec::new() };
+        for item in items {
+            let shape = match &item.shape {
+                Shape::Backdrop(drop) => Shape::Backdrop(drop.clone()),
+                Shape::Text(id, line, x, y, scale, zoom, opacity, ink) => {
+                    let Some(block) = text::FrozenLine::new(*id) else { return false };
+                    let shape = Shape::Text(block.0, *line, *x, *y, *scale, *zoom, *opacity, *ink);
+                    saved.lines.push(block);
+                    shape
+                }
+                Shape::Quad(_, _, Fill::Solid(_), ..) | Shape::Image(_) => {
+                    let Some(shape) = super::replay::moved(&item.shape, Default::default(), |_, _| 0) else { return false };
+                    shape
+                }
+                _ => return false,
+            };
+            saved.items.push(super::Item { clip: item.clip, curve: item.curve, shape });
+        }
+        media::keep_snapshot(id, saved);
+        true
+    }
+
+    pub(in crate::desktop) fn paint(&self, bounds: Bounds<Pixels>, opacity: f32) {
+        stage(|s| {
+            let Some(outer) = s.visible_clip(Some(bounds)) else { return };
+            let by = bounds.origin - self.bounds.origin;
+            for item in &self.items {
+                let clip = (item.clip + by).intersect(&outer);
+                if clip.is_empty() || s.frame.items.len() >= super::MAX_ITEMS {
+                    continue;
+                }
+                let mut shape = if let Shape::Backdrop(drop) = &item.shape {
+                    let mut drop = drop.clone();
+                    drop.bounds = drop.bounds + by;
+                    Shape::Backdrop(drop)
+                } else if let Some(shape) = super::replay::moved(&item.shape, by, |_, _| 0) {
+                    shape
+                } else {
+                    continue;
+                };
+                match &mut shape {
+                    Shape::Quad(_, _, Fill::Solid(color), _, line) => {
+                        color.a *= opacity;
+                        line.a *= opacity;
+                    }
+                    Shape::Image(draw) => draw.opacity *= opacity,
+                    Shape::Text(_, _, _, _, _, _, alpha, _) => *alpha *= opacity,
+                    _ => {}
+                }
+                s.frame.items.push(super::Item { clip, shape, curve: item.curve });
+            }
+        });
+    }
+}
+
+#[ffi_export]
+pub fn loom_snapshot_mark() -> u64 {
+    thread_local! { static NEXT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+    stage(|s| {
+        if !s.is_painting || s.is_layered() || s.blend.is_some() {
+            return 0;
+        }
+        if s.frame.snapshot == 0 {
+            s.frame.snapshot = NEXT.get().wrapping_add(1).max(1);
+            NEXT.set(s.frame.snapshot);
+        }
+        (u64::from(s.frame.snapshot) << 32) | s.frame.items.len() as u64
+    })
+}
+
+#[ffi_export]
+pub fn loom_snapshot_previous(image: u32, start: u64, end: u64, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let mut kept = false;
+    let map = stage(|s| {
+        let frame = s.replay.last.as_ref()?;
+        let bounds = rect(x, y, w, h);
+        if start == 0 || start >= end || start >> 32 != end >> 32 || start >> 32 != u64::from(frame.snapshot) || bounds.is_empty() {
+            return None;
+        }
+        let items = frame.items.get(start as u32 as usize..end as u32 as usize)?;
+        if Snapshot::keep(image, bounds, items) {
+            kept = true;
+            return None;
+        }
+        let drawn: Vec<_> = items.iter().enumerate().filter_map(|(item, part)| match &part.shape {
+            Shape::Path(path, _) => Some(Drawn { item, contours: Rc::clone(&path.contours) }),
+            _ => None,
+        }).collect();
+        let group = Group::gather(items, 0, &frame.stops, &drawn)?;
+        render_snapshot(group, bounds, s.scale, &drawn, &mut s.layers.sources, &mut s.layers.glyphs)
+    });
+    kept || map.is_some_and(|map| media::show_snapshot(image, map.width(), map.height(), map.take()))
 }
 
 #[ffi_export]
@@ -2330,19 +2439,29 @@ pub fn loom_snapshot_begin() {
 
 #[ffi_export]
 pub fn loom_snapshot_end(image: u32, x: f32, y: f32, w: f32, h: f32) -> bool {
+    finish_snapshot(image, rect(x, y, w, h), false)
+}
+
+#[ffi_export]
+pub fn loom_snapshot_children(image: u32, w: f32, h: f32) -> bool {
+    finish_snapshot(image, rect(0., 0., w, h), true)
+}
+
+fn finish_snapshot(image: u32, bounds: Bounds<Pixels>, partial: bool) -> bool {
+    let mut kept = false;
     let map = stage(|s| {
         if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
             return None;
         }
         let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return None };
         s.clips = outer;
-        let bounds = rect(x, y, w, h);
-        let map = if bounds.is_empty() { None } else { snapshot(s, start, bounds) };
+        kept = partial && s.is_painting && !bounds.is_empty() && Snapshot::keep(image, bounds, &s.frame.items[start..]);
+        let map = if bounds.is_empty() || kept { None } else { snapshot(s, start, bounds, partial) };
         s.frame.items.truncate(start);
         s.layers.forget(start);
         map
     });
-    map.is_some_and(|map| media::loom_image_push(image, map.width(), map.height(), Some(map.data().into())))
+    kept || map.is_some_and(|map| media::show_snapshot(image, map.width(), map.height(), map.take()))
 }
 
 #[ffi_export]
@@ -3777,6 +3896,69 @@ mod tests {
     }
 
     #[test]
+    fn a_page_snapshot_uses_only_the_last_frame_in_its_own_window() {
+        let _guard = exclusive();
+        reset();
+        media::reset();
+        let view = rect(0., 0., 1200., 800.);
+        begin(view, 2.);
+        square(0., 0.);
+        let start = loom_snapshot_mark();
+        square(40., 0.);
+        let end = loom_snapshot_mark();
+        square(80., 0.);
+        drop(super::super::end());
+        let image = media::loom_image_create();
+        let take = || loom_snapshot_previous(image, start, end, 0., 0., 120., 40.);
+        let mut other = super::super::Stage::default();
+        super::super::swap(&mut other);
+        begin(view, 2.);
+        for _ in 0..3 { square(0., 0.); }
+        assert_ne!(loom_snapshot_mark(), end);
+        drop(super::super::end());
+        begin(view, 2.);
+        assert!(!take());
+        drop(super::super::end());
+        super::super::swap(&mut other);
+        begin(view, 2.);
+        assert!(take());
+        let (_, pixels) = snapshot_of([0., 0., 120., 40.], || media::loom_snapshot_paint(image, 0., 0., 120., 40., 1.)).unwrap();
+        assert_eq!([pixels[40], pixels[120], pixels[200]], [[0; 4], [0, 0, 255, 255], [0; 4]]);
+        media::loom_image_close(image);
+        let capped = media::loom_image_create();
+        loom_snapshot_begin();
+        square(0., 0.);
+        assert!(loom_snapshot_end(capped, 0., 0., 1200., 800.));
+        assert_eq!([media::loom_image_width(capped), media::loom_image_height(capped)], [2048, 1366]);
+        square(0., 0.);
+        drop(super::super::end());
+        begin(view, 2.);
+        assert!(!take());
+        media::loom_image_close(capped);
+        reset();
+    }
+
+    #[test]
+    fn a_child_snapshot_skips_an_unsupported_inset_shadow_only() {
+        let _guard = exclusive();
+        reset();
+        media::reset();
+        begin(rect(0., 0., 80., 40.), 1.);
+        let image = media::loom_image_create();
+        loom_snapshot_begin();
+        square(0., 0.);
+        loom_shadow(0., 0., 40., 40., 0., 0., 0., 0., 0., 2., 4., 0., true, 0x000000ff);
+        square(40., 0.);
+        assert!(loom_snapshot_children(image, 80., 40.));
+        let mut pixels = vec![0; 80 * 40 * 4];
+        assert!(media::loom_image_read(image, pixels.as_mut_slice().into()));
+        assert!(pixels.as_chunks::<4>().0.iter().all(|pixel| *pixel == [0, 0, 255, 255]));
+        assert_eq!(count(), 0);
+        media::loom_image_close(image);
+        reset();
+    }
+
+    #[test]
     fn a_snapshot_keeps_the_pixels_of_its_area_and_draws_nothing() {
         let _guard = exclusive();
         reset();
@@ -4310,7 +4492,7 @@ mod shots {
             written(c"👋", 1.);
             let map = stage(|s| {
                 let start = s.layers.open.last()?.start;
-                snapshot(s, start, rect(0., 0., 60., 60.))
+                snapshot(s, start, rect(0., 0., 60., 60.), false)
             });
             SEEN.set(map.map(|map| map.data().to_vec()).unwrap_or_default());
             loom_snapshot_end(0, 0., 0., 60., 60.);

@@ -114,13 +114,6 @@ final class FlightTests: XCTestCase {
         return try XCTUnwrap(found, id)
     }
 
-    private func pixel(_ picture: FlightPicture?, _ x: Int, _ y: Int) throws -> [UInt8] {
-        let id = try XCTUnwrap(picture).id, width = Int(loom_image_width(id)), count = width * Int(loom_image_height(id)) * 4
-        var bgra = [UInt8](repeating: 0, count: count)
-        XCTAssertTrue(loom_image_copy(id, &bgra, count))
-        return Array(bgra[((y * width + x) * 4)...].prefix(4))
-    }
-
     private func shot(scale: Double = 1, advance: @escaping (Int) -> Bool = { _ in false }, _ body: @escaping () -> Void) throws -> Data {
         try captureData(CGSize(width: 400, height: 400), scale, frame: { _ in body() }, step: advance)
     }
@@ -256,7 +249,7 @@ final class FlightTests: XCTestCase {
             XCTAssertTrue(scene["input"].launchFlight("send"), look)
             let held = try XCTUnwrap(scene.window.flights).held
             XCTAssertEqual(held.count, 1, look)
-            XCTAssertEqual(try pixel(held.first, 100, 20), middle, look)
+            XCTAssertEqual(try picturePixel(held.first, 100, 20), middle, look)
         }
     }
 
@@ -292,7 +285,7 @@ final class FlightTests: XCTestCase {
         let inner = scene["inner"], place = inner.placement.apply(.zero), turn = inner.painter.turn
         XCTAssertTrue(scene["input"].launchFlight("send"))
         let picture = scene.window.flights?.held.first
-        XCTAssertEqual([try pixel(picture, 25, 20), try pixel(picture, 100, 20)], [[0, 0, 255, 255], [0, 255, 0, 255]])
+        XCTAssertEqual([try picturePixel(picture, 25, 20), try picturePixel(picture, 100, 20)], [[0, 0, 255, 255], [0, 255, 0, 255]])
         XCTAssertEqual(inner.placement.apply(.zero), place)
         XCTAssertEqual(inner.painter.turn, turn)
     }
@@ -693,7 +686,7 @@ final class FlightTests: XCTestCase {
             try place("box", 230, 30, 30, in: scene["input"])
             XCTAssertTrue(scene["input"].launchFlight("send"))
             let picture = scene.window.flights?.held.first
-            for (x, y) in [(3, 3), (196, 3), (3, 36), (196, 36)] { XCTAssertEqual(try pixel(picture, x, y), [0, 0, 255, 255], view) }
+            for (x, y) in [(3, 3), (196, 3), (3, 36), (196, 36)] { XCTAssertEqual(try picturePixel(picture, x, y), [0, 0, 255, 255], view) }
         }
     }
 
@@ -773,7 +766,7 @@ final class FlightTests: XCTestCase {
             let scene = try open(input: input, layout: layout)
             XCTAssertTrue(scene["input"].launchFlight("send"))
             let picture = try XCTUnwrap(scene.window.flights?.held.first)
-            for (x, y) in [(3, 3), (196, 3), (3, 36), (196, 36)] { XCTAssertEqual(try pixel(picture, x, y), [0, 0, 255, 255]) }
+            for (x, y) in [(3, 3), (196, 3), (3, 36), (196, 36)] { XCTAssertEqual(try picturePixel(picture, x, y), [0, 0, 255, 255]) }
             scene["list"].runtime.set("rows", rows(1...2))
             scene.frame(0.1)
             return (numbers(landings(scene["list"]).first, "x", "y", "w", "h"), loom_image_width(picture.id), loom_image_height(picture.id))

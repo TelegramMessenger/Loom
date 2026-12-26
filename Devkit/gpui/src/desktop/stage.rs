@@ -245,6 +245,7 @@ struct Item {
 
 #[derive(Default)]
 struct Frame {
+    snapshot: u32,
     viewport: Bounds<Pixels>,
     items: Vec<Item>,
     stops: Vec<Stop>,
@@ -255,6 +256,7 @@ struct Frame {
 
 impl Frame {
     fn clear(&mut self) {
+        self.snapshot = 0;
         self.items.clear();
         self.stops.clear();
         self.colors.clear();
