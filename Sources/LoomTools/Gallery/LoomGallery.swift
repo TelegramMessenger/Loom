@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 import LoomUI
 
-public enum LoomGallery {
+extension LoomGallery {
     public static func configuration(_ page: LoomGalleryPage, context: LoomUIContext, prelude: String?, completion: LoomCompletionData, themes: [(name: String, theme: LoomTheme)] = [], initialState: [String: Value] = [:]) -> LoomEditorConfiguration {
         let source = page.isMessageFinder ? messageFinderSource(page.source) : page.source
         var config = LoomEditorConfiguration(title: "Demo · \(page.title)", source: source, context: context, prelude: prelude, completion: completion, initialState: initialState, themes: themes)
@@ -35,20 +35,12 @@ public enum LoomGallery {
         return config
     }
 
-    public static let messageFinderMaskName = "demo.message-finder.mask"
 
     private static func messageFinderTheme(_ theme: LoomTheme, mask: LoomPixelImage?) -> LoomTheme {
         var result = theme
         result.images = { name in name == messageFinderMaskName ? mask : theme.images?(name) }
         return result
     }
-
-    static let messageFinderLibrary = LoomLibrary(name: "finder", summary: "Message Finder presentation and navigation.", functions: [
-        LoomFunction("avatarColor", ["peer"], access: .app, summary: "Placeholder color for a sender."),
-        LoomFunction("initials", ["title", "kind"], access: .app, summary: "Initials for a sender."),
-        LoomFunction("time", ["timestamp"], access: .app, summary: "Time of day in the current locale."),
-        LoomFunction("open", ["messageId", "threadId"], kind: .action, access: .app, summary: "Show the message in its chat.")
-    ])
 
     static func messageFinderSource(_ source: String) -> String {
         let engine = LoomHostTooling.engine.galleryMessages.name

@@ -16,7 +16,7 @@ The executable is development-only. The corpus driver runs two independent proce
 
 Read script.json in array order. Version 1 has a functions array of document function symbols for fixture expressions and a scripts array. Each script opens a fresh page with its named scenario. Use scenario dimensions, then document metadata, then 400 × 700 points. Use one pixel per point for paint. Measure UTF-16 units in 8 × 16 cells, wrapping at the integral column count (minimum one), splitting LF and respecting line limits. Images measure 16 × 16. Use the scenario theme and writing direction. The clock starts at zero, with wall epoch 1700000000. LoomMockSession supplies the recorded libraries, pending replies, timers and await timeouts.
 
-Record open after immediate deliveries, then every step. Indices are zero-based. `mock` executes scenario.actions[index], `update` sets scenario.update, `fixture` executes step index in the original test block named by source (including setup in the indexing). `handle` sends source with args null parameters. `scrollIfPresent` moves the first visible scrollable by 240 points. `frame` advances 1000/60 ms and updates motion and layout. `idle` updates without advancing time. Tests run after scenarios with fresh state. The original fixture parser and assertions apply.
+Record open after immediate deliveries, then every step. Indices are zero-based. `mock` executes scenario.actions[index], `update` sets scenario.update, `fixture` executes step index in the original test block named by source (including setup in the indexing). `handle` sends source with args null parameters. `scrollIfPresent` moves the first visible scrollable by 240 points. `frame` advances 1000/60 ms and updates motion and layout. `idle` updates without advancing time. Tests run after scenarios with fresh state. The fixture parser evaluates each assertion. A failed fixture assertion adds an assertion row after that step and a diagnostic on stderr. Replay continues so subsequent states can be compared. The corpus command reports assertion failures separately and returns a failure status for them. Other execution errors end the recording.
 
 ## Transcript
 
@@ -27,3 +27,17 @@ Each UTF-8 row has four fields separated by ASCII TAB and ends with LF. The fiel
 * display.N is the back-to-front, depth-stable paint sequence starting at 0. A layer carries kind, absolute frame, clip and opacity. Each portable FlatDrawing operation carries its tag and operands in FlatOp order. Colors are sRGB RGBA. Text carries rect, color, text, spans, measured width and height, four insets and alignment. Vector carries rect, encoded bytes, current color and tint. Paint properties supply transform (x,y,scale,scaleX,scaleY,rotation), content and control inputs. This is a logical display list before device compositing.
 * access properties form the logical LoomAccessibilityReader tree in reading order with explicit parent paths, role, label, value, number, on, help and enabled. A dash denotes the root parent.
 * call and event rows have separate per-step indices and contain name, arguments and the selected mock answer or pure result. Only new entries appear. A scripted async answer includes its delay and replies.
+
+## Corpus and Release measurements
+
+Run the following from the checkout after the Swift build. The decoder is the existing example in the runtime crate. Its six fields check slot, function, expression, action and node counts and the root index against model.tsv. Full step comparison requires an executable implementing the record protocol.
+
+    CARGO_TARGET_DIR=../out/rust cargo build --release -j 6 --manifest-path rust/Cargo.toml -p loom-runtime --example decode
+    python3 -B rust/runtime-proof/corpus.py all --telegram /path/to/prland --rust-decoder ../out/rust/release/examples/decode
+    python3 -B rust/runtime-proof/bench.py
+
+Results go to ../out/proof. The corpus includes Telegram modules, English localization, tests and mocks, gallery sources and their modules, runtime fuzz samples and seeded layout benchmark pages. Paths identify source and binary inputs independently. results.jsonl records each page and bundle, preparation or playback error, observed parity, failed assertions and optional Rust decoder result.
+
+The proof host assigns consecutive timer-handle suffixes starting at 1 within each script. Unmocked theme.key yields 1 for light and 2 for dark. paint.scenePixels contains the current portable 3D raster bytes. Host windows, native resources and device compositor output are outside this projection.
+
+The benchmark uses five fresh processes per page. bench BUNDLE returns four tab-separated fields per step (index, operation, elapsed nanoseconds, current whole-process resident bytes). Timings exclude transcript formatting. The list workload uses the seeded 3,000-chat benchmark and changes the connection string once. The game workload synchronizes the portable scene, advances its clock and draws its next frame when dirty. Replay the same bundles with bench.py --prepared --recorder PATH.

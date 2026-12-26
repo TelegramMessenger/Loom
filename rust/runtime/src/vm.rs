@@ -177,7 +177,7 @@ impl Machine<'_, '_> {
                         };
                         self.budget.instruction(cost)?;
                     }
-                    let value = builtins::call(&doc.constants, self.arena, op, args)?;
+                    let value = crate::builtin_table::call(&doc.constants, self.arena, op, args)?;
                     self.stack.truncate(start);
                     value
                 }

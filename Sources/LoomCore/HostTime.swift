@@ -4,6 +4,7 @@ package struct LoomHostTime {
     private static let precision = 1e-6
 
     let now: () -> Double
+    package var timerIdentifier: (() -> String)?
     let date: () -> Double
     let wait: (Double, @escaping () -> Void) -> () -> Void
 

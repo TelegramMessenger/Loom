@@ -5,7 +5,7 @@ use crate::number;
 pub const STRING_BYTES: usize = 1 << 20;
 pub const STATE_BYTES: usize = 16 << 20;
 pub const COLLECTION_LIMIT: usize = 100_000;
-const DYNAMIC: u32 = 1 << 31;
+pub(crate) const DYNAMIC: u32 = 1 << 31;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -21,6 +21,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Default)]
 pub(crate) struct Arena {
+    pub(crate) spans: crate::span_storage::SpanStorage,
     strings: Vec<String>,
     items: Vec<Value>,
     keys: Vec<StringId>,
@@ -29,7 +30,7 @@ pub(crate) struct Arena {
 }
 
 impl Arena {
-    fn charge(&mut self, size: usize) -> Result<()> {
+    pub(crate) fn charge(&mut self, size: usize) -> Result<()> {
         if size > STATE_BYTES - self.bytes {
             return Err(Error::Limit("value arena"));
         }
@@ -159,7 +160,10 @@ impl<'a> Values<'a> {
             Value::String(id) => !self.string(id)?.is_empty(),
             Value::List(range) => !self.list(range)?.is_empty(),
             Value::Record(id) => !self.record(id)?.0.is_empty(),
-            Value::Spans(_) => return Err(Error::Unsupported("spans")),
+            Value::Spans(id) => {
+                let spans = self.spans(id)?;
+                !spans.plain || !self.string(spans.text)?.is_empty()
+            }
         })
     }
 
@@ -234,7 +238,7 @@ impl<'a> Values<'a> {
                 }
                 emit(out, "}");
             }
-            Value::Spans(_) => return Err(Error::Unsupported("spans")),
+            Value::Spans(id) => emit(out, self.string(self.spans(id)?.text)?),
         }
         Ok(())
     }
@@ -260,7 +264,18 @@ impl<'a> Values<'a> {
                 }
                 values
             }
-            Value::Spans(_) => return Err(Error::Unsupported("spans")),
+            Value::Spans(id) => {
+                let spans = self.spans(id)?;
+                *remaining = remaining
+                    .checked_sub(self.string(spans.text)?.len())
+                    .ok_or(limit.clone())?;
+                for run in spans.runs {
+                    *remaining = remaining
+                        .checked_sub(32 + run.attribute_bytes as usize)
+                        .ok_or(limit.clone())?;
+                }
+                return Ok(());
+            }
             _ => return Ok(()),
         };
         if items.len() > COLLECTION_LIMIT {
@@ -316,6 +331,7 @@ impl Values<'_> {
                     .collect::<Result<Vec<_>>>()?;
                 into.record(self.constants, &keys, &items)
             }
+            Value::Spans(id) => self.transfer_spans(id, into, depth),
             v => Ok(v),
         }
     }
