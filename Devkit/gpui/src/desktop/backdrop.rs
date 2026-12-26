@@ -45,6 +45,14 @@ pub fn step(sigma: f32) -> f32 {
 }
 
 impl Backdrop {
+    pub(in crate::desktop) fn place(&mut self, bounds: Bounds<Pixels>, scale: f32, opacity: f32) {
+        self.bounds = bounds;
+        self.radii *= scale;
+        self.look.blur *= scale;
+        self.look.edge *= scale;
+        self.look.opacity *= opacity;
+    }
+
     fn sigma(&self, scale: f32) -> f32 {
         (self.look.blur * scale).clamp(0.01, MAX_SIGMA)
     }

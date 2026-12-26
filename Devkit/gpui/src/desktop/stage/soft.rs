@@ -2360,51 +2360,113 @@ impl Snapshot {
     }
 
     pub(in crate::desktop) fn paint(&self, bounds: Bounds<Pixels>, opacity: f32) {
+        if bounds.is_empty() {
+            return;
+        }
+        let place = SnapshotPlacement::new(self.bounds, bounds);
         stage(|s| {
             let Some(outer) = s.visible_clip(Some(bounds)) else { return };
-            let by = bounds.origin - self.bounds.origin;
+            let unlimited = boundless();
             for item in &self.items {
-                let clip = if outer == boundless() { outer } else { (item.clip + by).intersect(&outer) };
+                let clip = if item.clip == unlimited { outer } else { place.bounds(item.clip).intersect(&outer) };
                 if clip.is_empty() || s.frame.items.len() >= super::MAX_ITEMS {
                     continue;
                 }
-                let mut shape = if let Shape::Backdrop(drop) = &item.shape {
-                    let mut drop = drop.clone();
-                    drop.bounds = drop.bounds + by;
-                    Shape::Backdrop(drop)
-                } else if let Shape::Path(path, Fill::Solid(color)) = &item.shape {
-                    let (dx, dy) = (f32::from(by.x), f32::from(by.y));
-                    let contours = &path.contours;
-                    let steps = contours.steps.iter().map(|step| match *step {
-                        Step::Move(x, y) => Step::Move(x + dx, y + dy),
-                        Step::Line(x, y) => Step::Line(x + dx, y + dy),
-                        Step::Cubic([a, b, c, d, x, y]) => Step::Cubic([a + dx, b + dy, c + dx, d + dy, x + dx, y + dy]),
-                        Step::Close => Step::Close,
-                    }).collect::<Vec<_>>();
-                    let key = super::path_key(contours.style, &contours.dash, &steps);
-                    let contours = Contours::new(contours.style, &steps, &contours.dash);
-                    let area = path.area + by;
-                    s.layers.record(s.keeps_steps(&area), s.frame.items.len(), &contours);
-                    let mut color = *color;
-                    color.a *= opacity;
-                    Shape::Path(super::Outline { contours, bounds: path.bounds + by, area, key }, Fill::Solid(color))
-                } else if let Some(shape) = super::replay::moved(&item.shape, by, |_, _| 0) {
-                    shape
-                } else {
-                    continue;
-                };
-                match &mut shape {
-                    Shape::Quad(_, _, Fill::Solid(color), _, line) => {
+                let shape = match &item.shape {
+                    Shape::Backdrop(drop) => {
+                        let mut drop = drop.clone();
+                        drop.place(place.bounds(drop.bounds), place.scale, opacity);
+                        Shape::Backdrop(drop)
+                    }
+                    Shape::Quad(bounds, radii, Fill::Solid(color), border, line) => {
+                        let (mut radii, mut border, mut color, mut line) = (*radii, *border, *color, *line);
+                        radii *= place.scale;
+                        border *= place.scale;
                         color.a *= opacity;
                         line.a *= opacity;
+                        Shape::Quad(place.bounds(*bounds), radii, Fill::Solid(color), border, line)
                     }
-                    Shape::Image(draw) => draw.opacity *= opacity,
-                    Shape::Text(_, _, _, _, _, _, alpha, _) => *alpha *= opacity,
-                    _ => {}
-                }
+                    Shape::Path(path, Fill::Solid(color)) => {
+                        let path = place.outline(path);
+                        s.layers.record(s.keeps_steps(&path.area), s.frame.items.len(), &path.contours);
+                        let mut color = *color;
+                        color.a *= opacity;
+                        Shape::Path(path, Fill::Solid(color))
+                    }
+                    Shape::Image(draw) => {
+                        let mut radii = draw.radii;
+                        radii *= place.scale;
+                        Shape::Image(media::Draw {
+                            bounds: place.bounds(draw.bounds), image: place.bounds(draw.image), radii,
+                            opacity: draw.opacity * opacity, data: Arc::clone(&draw.data),
+                        })
+                    }
+                    Shape::Text(id, line, x, y, scale, zooms, alpha, ink) => {
+                        let [x, y] = place.point(*x, *y);
+                        Shape::Text(*id, *line, x, y, scale * place.scale, *zooms || place.scale != 1., alpha * opacity, *ink)
+                    }
+                    _ => continue,
+                };
                 s.frame.items.push(super::Item { clip, shape, curve: item.curve });
             }
         });
+    }
+}
+
+struct SnapshotPlacement {
+    transform: Transform,
+    scale: f32,
+}
+
+impl SnapshotPlacement {
+    fn new(from: Bounds<Pixels>, to: Bounds<Pixels>) -> Self {
+        let sx = f32::from(to.size.width) / f32::from(from.size.width);
+        let sy = f32::from(to.size.height) / f32::from(from.size.height);
+        let tx = f32::from(to.origin.x - from.origin.x * sx);
+        let ty = f32::from(to.origin.y - from.origin.y * sy);
+        Self { transform: Transform::from_row(sx, 0., 0., sy, tx, ty), scale: (sx * sy).sqrt() }
+    }
+
+    fn point(&self, x: f32, y: f32) -> [f32; 2] {
+        [x * self.transform.sx + self.transform.tx, y * self.transform.sy + self.transform.ty]
+    }
+
+    fn bounds(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let [x, y] = self.point(bounds.origin.x.into(), bounds.origin.y.into());
+        rect(x, y, f32::from(bounds.size.width) * self.transform.sx, f32::from(bounds.size.height) * self.transform.sy)
+    }
+
+    fn outline(&self, path: &super::Outline) -> super::Outline {
+        if self.transform.is_identity() {
+            return path.clone();
+        }
+        let contours = &path.contours;
+        let steps = contours.steps.iter().map(|step| match *step {
+            Step::Move(x, y) => {
+                let [x, y] = self.point(x, y);
+                Step::Move(x, y)
+            }
+            Step::Line(x, y) => {
+                let [x, y] = self.point(x, y);
+                Step::Line(x, y)
+            }
+            Step::Cubic([a, b, c, d, x, y]) => {
+                let [a, b] = self.point(a, b);
+                let [c, d] = self.point(c, d);
+                let [x, y] = self.point(x, y);
+                Step::Cubic([a, b, c, d, x, y])
+            }
+            Step::Close => Step::Close,
+        }).collect::<Vec<_>>();
+        let mut style = contours.style;
+        let mut dash = std::borrow::Cow::Borrowed(contours.dash.as_slice());
+        if self.scale != 1. && let PathStyleKey::Stroke { width, .. } = &mut style {
+            *width = (f32::from_bits(*width) * self.scale).to_bits();
+            dash = std::borrow::Cow::Owned(dash.iter().map(|length| length * self.scale).collect());
+        }
+        let key = super::path_key(style, &dash, &steps);
+        let contours = Contours::new(style, &steps, &dash);
+        super::Outline { contours, bounds: self.bounds(path.bounds), area: self.bounds(path.area), key }
     }
 }
 
@@ -3909,6 +3971,70 @@ mod tests {
         media::loom_image_close(id);
         assert_eq!(taken, read);
         taken.then(|| (size, bgra.as_chunks::<4>().0.to_vec()))
+    }
+
+    #[test]
+    fn a_saved_backdrop_fades_like_a_live_backdrop() {
+        use crate::desktop::backdrop::{LoomBackdrop, loom_backdrop};
+
+        let _guard = exclusive();
+        reset();
+        media::reset();
+        let levels = std::array::from_fn::<_, 32, _>(|i| 1. - i as f32 / 31.);
+        for edge in [0., 40.] {
+            for (left, opacity) in [(0., 0.5), (30., 0.5), (0., 0.25)] {
+                let draw = |x, opacity| {
+                    let look = LoomBackdrop { blur: 8., saturation: 1., opacity, edge, ..Default::default() };
+                    assert!(loom_backdrop(x, 10., 40., 40., 3., 3., 3., 3., look, levels[..].into()));
+                };
+                start();
+                let mark = loom_snapshot_mark();
+                draw(0., 0.8);
+                let end = loom_snapshot_mark();
+                drop(super::super::end());
+
+                start();
+                let picture = media::loom_image_create();
+                assert!(loom_snapshot_previous(picture, mark, end, 0., 10., 40., 40.));
+                media::loom_snapshot_paint(picture, left, 10., 40., 40., opacity);
+                draw(left, 0.8 * opacity);
+                let frame = super::super::end();
+                assert_eq!(frame.items().len(), 2);
+                assert!(frame.items()[0].shape == frame.items()[1].shape, "edge {edge}, x {left}, opacity {opacity}");
+                media::loom_image_close(picture);
+            }
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_saved_page_scales_like_a_live_page() {
+        let _guard = exclusive();
+        reset();
+        media::reset();
+        let draw = |x: f32, y: f32, scale: f32| {
+            loom_clip_push(x + 4. * scale, y, 40. * scale, 40. * scale);
+            loom_quad(x, y, 20. * scale, 32. * scale, 0., 0., 0., 0., 0xff0000ff, 0., 0);
+            loom_clip_pop();
+        };
+        for (before, after) in [(1., 0.5), (0.5, 1.)] {
+            start();
+            let mark = loom_snapshot_mark();
+            draw(10., 20., before);
+            let end = loom_snapshot_mark();
+            drop(super::super::end());
+
+            start();
+            let picture = media::loom_image_create();
+            assert!(loom_snapshot_previous(picture, mark, end, 10., 20., 40. * before, 40. * before));
+            let actual = snapshot_of([80., 60., 40., 40.], || {
+                media::loom_snapshot_paint(picture, 80., 60., 40. * after, 40. * after, 1.);
+            }).unwrap();
+            let expected = snapshot_of([80., 60., 40., 40.], || draw(80., 60., after)).unwrap();
+            assert!(actual == expected, "scale {before} to {after}");
+            media::loom_image_close(picture);
+        }
+        reset();
     }
 
     #[test]
