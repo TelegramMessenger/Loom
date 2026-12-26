@@ -61,6 +61,38 @@ extension HostWindow {
         stage?.window.origin = corner
     }
 
+    func keepPlace(_ write: @escaping (WindowPlace) throws -> Void) -> () -> Void {
+        let queue = DispatchQueue(label: "loom.window.place")
+        var pending: DispatchWorkItem?
+        var warned = false
+        func save(_ place: WindowPlace) {
+            do { try write(place) } catch {
+                guard !warned else { return }
+                warned = true
+                Log.warn("cannot keep the place of the window: \(error)")
+            }
+        }
+
+        place = nil
+        placeChanged = { place in
+            pending?.cancel()
+            let work = DispatchWorkItem { save(place) }
+            pending = work
+            queue.asyncAfter(deadline: .now() + 0.3, execute: work)
+        }
+        let finish = { [self] in
+            guard placeChanged != nil else { return }
+            placeChanged = nil
+            pending?.cancel()
+            if let place { queue.sync { save(place) } }
+        }
+        let observer = NotificationCenter.default.addObserver(forName: Desktop.willTerminate, object: nil, queue: nil) { _ in finish() }
+        return {
+            NotificationCenter.default.removeObserver(observer)
+            finish()
+        }
+    }
+
     func moved(to place: WindowPlace) {
         guard place != self.place else { return }
         let old = self.place ?? place

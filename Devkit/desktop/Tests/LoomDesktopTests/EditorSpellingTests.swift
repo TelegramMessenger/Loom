@@ -1,49 +1,27 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCompiler
 import LoomCore
-import LoomNavigation
 import LoomSpelling
 @testable import LoomUI
 import XCTest
 
-final class EditorSpellingTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 300)
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
-    private var view: LoomView!
-    private var editor: LoomTypesetEditor!
+final class EditorSpellingTests: EditorWindowTestCase {
     private var session: UInt32 = 0
 
     override func setUpWithError() throws {
-        prepareDesktopText()
-        DesktopStage.install()
+        try super.setUpWithError()
         let words = try XCTUnwrap(LoomSpellingDictionary(affixes: Array("SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n".utf8), words: Array("3\nhello\nworld/S\nthe\n".utf8)))
         Desktop.installSpeller(LoomSpellingChecker { script, done in if script == .latin { done([words]) } })
-        view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 60, width: 300, height: 200), trust: .app)
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Editor")
-        stage.show()
-        editor = LoomTypesetEditor()
-        editor.caretBlinkInterval = 0
-        editor.isContinuousSpellCheckingEnabled = true
-        editor.attach(to: view)
-        settle()
-        for kind: UInt32 in 1...2 { mouse(kind, 60, 80, 0, 1, 0) }
-        settle()
+        try showEditor(height: 200, spelling: true)
+        focusEditor()
         session = Screen.nextSession() - 1
     }
 
     override func tearDown() {
-        editor.detach()
+        super.tearDown()
         (Screen.speller, LoomTypesetEditor.speller) = (nil, nil)
-        Desktop.leaveStage()
-        (window, stage, view, editor) = (nil, nil, nil, nil)
     }
-
-    private func settle() { stageFrames(size, 4, step: 0.5) }
 
     private func type(_ text: String) {
         for letter in text { XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: String(letter), selected: nil)) }

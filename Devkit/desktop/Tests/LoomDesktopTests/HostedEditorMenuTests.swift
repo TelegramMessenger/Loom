@@ -2,47 +2,63 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
 import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class HostedEditorMenuTests: XCTestCase {
+class EditorWindowTestCase: XCTestCase {
     private let size = CGSize(width: 400, height: 300)
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
-    private var view: LoomView!
-    private var editor: LoomTypesetEditor!
-    private var opened: [(place: CGPoint, index: Int)] = []
+    var window: LoomViewWindow!
+    var stage: DesktopStage!
+    var view: LoomView!
+    var editor: LoomTypesetEditor!
 
     override func setUpWithError() throws {
         prepareDesktopText()
         DesktopStage.install()
-        view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 60, width: 300, height: 120), trust: .app)
+    }
+
+    func showEditor(y: CGFloat = 60, height: CGFloat, above page: LoomView? = nil, spelling: Bool = false) throws {
+        view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: y, width: 300, height: height), trust: .app)
         window = LoomViewWindow(size: size)
+        if let page { window.root.addSubview(page) }
         window.root.addSubview(view)
         stage = try DesktopStage(window, title: "Editor")
         stage.show()
         editor = LoomTypesetEditor()
         editor.caretBlinkInterval = 0
+        if spelling { editor.isContinuousSpellCheckingEnabled = true }
         editor.attach(to: view)
-        opened = []
-        view.onHostSecondaryPointer = { [unowned self] event, point in
-            opened.append((view.convert(event.locationInWindow, from: nil), editor.index(at: point)))
-            return true
-        }
+    }
+
+    func settle() { stageFrames(size, 4, step: 0.5) }
+
+    func focusEditor() {
         settle()
         for kind: UInt32 in 1...2 { mouse(kind, 60, 80, 0, 1, 0) }
         settle()
     }
 
     override func tearDown() {
-        editor.detach()
+        editor?.detach()
         Desktop.leaveStage()
         (window, stage, view, editor) = (nil, nil, nil, nil)
     }
+}
 
-    private func settle() { stageFrames(size, 4, step: 0.5) }
+final class HostedEditorMenuTests: EditorWindowTestCase {
+    private var opened: [(place: CGPoint, index: Int)] = []
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try showEditor(height: 120)
+        opened = []
+        view.onHostSecondaryPointer = { [unowned self] event, point in
+            opened.append((view.convert(event.locationInWindow, from: nil), editor.index(at: point)))
+            return true
+        }
+        focusEditor()
+    }
 
     private func write(_ text: String, selecting selection: NSRange) {
         editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))

@@ -59,6 +59,11 @@ class DocumentsCase: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        for (id, window) in Desktop.windows where id != 0 {
+            window.perform { Desktop.endDocuments() }
+            Desktop.windows[id] = nil
+        }
+        Desktop.window = Desktop.main
         Desktop.endDocuments()
         LoomHostMotion.now = { self.time }
         time = HeldClock.start

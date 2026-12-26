@@ -12,6 +12,8 @@ enum Desktop {
     static var stayOnTop: (UInt32, Bool) -> Void = { loom_host_stay_on_top($0, $1) }
     static var limit: (UInt32, LoomWindowLimits) -> Void = { loom_host_limit_window($0, $1.hosted) }
     static var running: (@escaping () -> Bool) -> Bool = { $0() }
+    private static let hostWillTerminate = Notification.Name("LoomDesktop.hostWillTerminate")
+    static var willTerminate = hostWillTerminate
     static var steps: [Options.Step] = []
     static var element: String?
     static var tree: URL?
@@ -91,25 +93,25 @@ enum Desktop {
             #endif
         } else {
             let title = screen.title
-            main.start(at: options.place.flatMap(WindowPlace.init(contentsOf:)), minimumSize: options.minimumSize)
+            let file = options.hasExplicitSize ? nil : options.place
+            main.start(at: file.flatMap(WindowPlace.init(contentsOf:)), minimumSize: options.minimumSize)
+            let finish = file.map { file in main.keepPlace { try $0.write(to: file) } }
             drivesFrames = true
             defer {
                 drivesFrames = false
-                keepPlace(in: options.place)
+                finish?()
             }
             return running {
                 #if os(Windows)
+                if file != nil, willTerminate == hostWillTerminate {
+                    loom_window_observe({ _ in }, { NotificationCenter.default.post(name: Desktop.hostWillTerminate, object: nil) })
+                }
                 defer { loom_host_hold_main_queue(true) }
                 #endif
                 return loom_host_run(title, width, height, { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
                                      { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) })
             }
         }
-    }
-
-    private static func keepPlace(in file: URL?) {
-        guard let file, let place = main.place else { return }
-        do { try place.write(to: file) } catch { Log.warn("cannot keep the place of the window: \(error)") }
     }
 }
 
