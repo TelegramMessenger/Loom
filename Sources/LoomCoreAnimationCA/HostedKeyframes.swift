@@ -162,7 +162,7 @@ extension NSEvent: LoomInputEvent {
 
     public var rawScrollDelta: (x: Double, y: Double, count: Int) {
         guard let source = cgEvent else { return (Double(scrollingDeltaX), Double(scrollingDeltaY), 0) }
-        return LoomInputEventsPolicy.rawScrollDelta(axis2: source.getIntegerValueField(.scrollWheelEventPointDeltaAxis2), axis1: source.getIntegerValueField(.scrollWheelEventPointDeltaAxis1), count: source.getIntegerValueField(.scrollWheelEventScrollCount), fallbackX: Double(scrollingDeltaX), fallbackY: Double(scrollingDeltaY))
+        return (Double(source.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)), Double(source.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)), Int(source.getIntegerValueField(.scrollWheelEventScrollCount)))
     }
 }
 
@@ -278,25 +278,13 @@ public struct LoomAppKitInput: LoomInputHost {
     public func capturePointer(in window: LoomHostWindow, lost: @escaping () -> Void) -> LoomEventMonitor {
         let window = window as? NSWindow, enablesMoves = window?.acceptsMouseMovedEvents == false
         if enablesMoves { window?.acceptsMouseMovedEvents = true }
-        let monitor = NotificationMonitor { [weak window] in if LoomInputEventsPolicy.restoresMouseMovedEvents(wasDisabled: enablesMoves) { window?.acceptsMouseMovedEvents = false } }
+        let monitor = NotificationMonitor { [weak window] in if enablesMoves { window?.acceptsMouseMovedEvents = false } }
         monitor.observe([NSWindow.didResignKeyNotification, NSWindow.willBeginSheetNotification, NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification],
-                        of: window, on: .main) { notification in
-            if LoomInputEventsPolicy.losesCapture(windowResignedKey: notification.name == NSWindow.didResignKeyNotification,
-                                                  sheetWillBegin: notification.name == NSWindow.willBeginSheetNotification,
-                                                  windowWillClose: notification.name == NSWindow.willCloseNotification,
-                                                  windowMiniaturized: notification.name == NSWindow.didMiniaturizeNotification,
-                                                  windowVisible: true, applicationResigned: false, applicationWillTerminate: false) { lost() }
-        }
+                        of: window, on: .main) { _ in lost() }
         monitor.observe([NSWindow.didChangeOcclusionStateNotification], of: window, on: .main) { [weak window] _ in
-            if LoomInputEventsPolicy.losesCapture(windowResignedKey: false, sheetWillBegin: false, windowWillClose: false,
-                                                  windowMiniaturized: false, windowVisible: window?.occlusionState.contains(.visible) == true,
-                                                  applicationResigned: false, applicationWillTerminate: false) { lost() }
+            if window?.occlusionState.contains(.visible) != true { lost() }
         }
-        monitor.observe([NSApplication.willResignActiveNotification, NSApplication.didResignActiveNotification, NSApplication.willTerminateNotification], on: .main) { notification in
-            if LoomInputEventsPolicy.losesCapture(windowResignedKey: false, sheetWillBegin: false, windowWillClose: false, windowMiniaturized: false,
-                                                  windowVisible: true, applicationResigned: notification.name == NSApplication.willResignActiveNotification || notification.name == NSApplication.didResignActiveNotification,
-                                                  applicationWillTerminate: notification.name == NSApplication.willTerminateNotification) { lost() }
-        }
+        monitor.observe([NSApplication.willResignActiveNotification, NSApplication.didResignActiveNotification, NSApplication.willTerminateNotification], on: .main) { _ in lost() }
         return monitor
     }
 

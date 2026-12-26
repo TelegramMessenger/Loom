@@ -692,7 +692,8 @@ public final class DesktopStage: LoomWindowSystem {
         let locationInWindow: CGPoint
         let eventNumber = 0
         var clickCount = 0
-        let deltaX: CGFloat = 0, deltaY: CGFloat = 0
+        var deltaX: CGFloat { scrollingDeltaX / (hasPreciseScrollingDeltas ? 10 : 1) }
+        var deltaY: CGFloat { scrollingDeltaY / (hasPreciseScrollingDeltas ? 10 : 1) }
         var scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0
         var hasPreciseScrollingDeltas = true
         var isDirectionInvertedFromDevice: Bool { hasPreciseScrollingDeltas }

@@ -77,15 +77,18 @@ final class UnconsumedWheelStageTests: XCTestCase {
 
     func testANotchNothingScrollsReachesTheFallbackOnceInLines() throws {
         let view = try show(plain, frame: CGRect(x: 20, y: 30, width: 300, height: 200))
-        var places: [CGPoint] = []
+        var places: [CGPoint] = [], distances: [CGPoint] = []
         view.onUnconsumedScrollWheel = { [weak self] event in
             places.append(event.locationInWindow)
+            distances.append(CGPoint(x: event.deltaX, y: event.deltaY))
             self?.heard.append(Heard(dy: event.scrollingDeltaY, phase: event.eventPhase, momentum: event.eventMomentum, precise: event.hasPreciseScrollingDeltas))
             return true
         }
         wheel(-40, precise: false)
         XCTAssertEqual(heard, [Heard(dy: -1, precise: false)])
         XCTAssertEqual(places, [CGPoint(x: 100, y: 100)])
+        scroll(100, 100, 40, -80, true)
+        XCTAssertEqual(distances, [CGPoint(x: 0, y: -1), CGPoint(x: 4, y: -8)])
     }
 
     func testAGestureAndItsGlideReachTheFallbackWithTheirPhases() throws {

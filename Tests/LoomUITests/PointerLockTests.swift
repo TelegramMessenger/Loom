@@ -285,7 +285,10 @@ final class PointerLockTests: XCTestCase {
         XCTAssertFalse(view.pointerLocked)
         window.key = true
 
+        window.acceptsMouseMovedEvents = true
         try click(view)
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertTrue(view.pointerLocked)
         window.shown = false
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
         XCTAssertFalse(view.pointerLocked)
@@ -306,6 +309,7 @@ final class PointerLockTests: XCTestCase {
         try click(view)
         NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
         XCTAssertFalse(view.pointerLocked)
+        XCTAssertTrue(window.acceptsMouseMovedEvents)
         XCTAssertEqual(locks, 7)
         XCTAssertEqual(unlocks, 7)
     }
