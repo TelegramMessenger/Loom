@@ -179,3 +179,17 @@ fn the_longest_and_most_expensive_way_is_found() {
     let end = [if side / 2 % 2 == 0 { side as i32 - 1 } else { 0 }, side as i32 - 1];
     assert_eq!(map.find([0, 0], end, true, false).unwrap().len() as i64, side * (side / 2 + 1) + side / 2);
 }
+
+#[test]
+fn shortcuts_do_not_cross_expensive_cells() {
+    let dear = |cells: &[u8], width, height| Map { width, height, cells: cells.to_vec() };
+    let around = dear(&[0, 240, 0, 0, 0, 0], 3, 2);
+    assert_eq!(around.find([0, 0], [2, 0], false, true).unwrap(), [[0, 0], [0, 1], [2, 1], [2, 0]]);
+    assert!(around.is_clear([0, 0], [2, 0]));
+    assert_eq!(dear(&[0, 240, 0], 3, 1).find([0, 0], [2, 0], true, true).unwrap(), [[0, 0], [2, 0]]);
+    assert_eq!(Map::open(3, 2).find([0, 0], [2, 1], false, true).unwrap(), [[0, 0], [2, 1]]);
+    for (cost, diagonal) in [(10, false), (10, true), (254, false), (254, true)] {
+        let even = dear(&[cost; 400], 20, 20);
+        assert_eq!(even.find([0, 0], [19, 7], diagonal, true).unwrap(), [[0, 0], [19, 7]]);
+    }
+}
