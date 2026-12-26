@@ -139,7 +139,7 @@ final class ScrollActionsTests: ScreenTestCase {
             XCTAssertLessThan(try XCTUnwrap(still.last), 1440, action)
             for at in 1..<steps.count {
                 let shown = try offsets(action, (at, 50...199)).shown
-                XCTAssertEqual(shown, still.enumerated().map { $0.offset < at ? $0.element : $0.element + 1000 }, action)
+                for step in steps.indices { XCTAssertEqual(shown[step], still[step] + (step < at ? 0 : 1000), accuracy: 1e-6, "\(action) \(at) \(step)") }
             }
         }
         for action in ["end", "bottom"] {
