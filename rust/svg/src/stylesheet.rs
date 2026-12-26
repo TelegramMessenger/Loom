@@ -147,9 +147,11 @@ fn part(css: &str, from: usize, to: usize) -> Cow<'_, str> {
 
 fn without_comments(css: &str) -> Cow<'_, str> {
     let bytes = css.as_bytes();
-    let needs_work = (0..bytes.len()).any(|at| {
-        let rest = &bytes[at..];
-        rest.starts_with(b"/*") || rest.starts_with(b"<!--") || rest.starts_with(b"-->")
+    let needs_work = bytes.iter().enumerate().any(|(at, &byte)| {
+        matches!(byte, b'/' | b'<' | b'-') && {
+            let rest = &bytes[at..];
+            rest.starts_with(b"/*") || rest.starts_with(b"<!--") || rest.starts_with(b"-->")
+        }
     });
     if !needs_work {
         return Cow::Borrowed(css);
@@ -213,7 +215,7 @@ fn apply_cleaned<'s>(
     warnings: &mut Vec<String>,
 ) {
     let bytes = cleaned.as_bytes();
-    let mut important: HashSet<Text<'s>> = HashSet::new();
+    let mut important: Vec<Text<'s>> = Vec::new();
     let mut start = 0;
     while start < bytes.len() {
         let stop = end_of(bytes, start, bytes.len(), |b| b == b';');
@@ -246,7 +248,7 @@ fn apply_cleaned<'s>(
         for name in expanded(&lower) {
             let name = name.map_or_else(|| lower.clone(), Cow::Borrowed);
             if is_important {
-                important.insert(name.clone());
+                important.push(name.clone());
             } else if important.contains(&name) {
                 continue;
             }
@@ -776,7 +778,7 @@ fn write(winners: &[(Rc<[Declaration]>, usize)], element: &mut Element) {
     } else {
         String::new()
     };
-    let fixed: HashSet<String> = inline_declarations(&inline)
+    let fixed: Vec<String> = inline_declarations(&inline)
         .filter_map(|declaration| {
             let colon = text::find_char(&declaration, ':')?;
             strip_important(&declaration[colon + 1..])

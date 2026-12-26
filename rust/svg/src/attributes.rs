@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
 pub(crate) type Text<'a> = Cow<'a, str>;
 
@@ -91,18 +90,79 @@ names!(
 );
 
 #[derive(Clone, Default)]
+pub(crate) struct Others<'a>(Vec<(Text<'a>, Text<'a>)>);
+
+impl<'a> Others<'a> {
+    fn find(&self, key: &str) -> Result<usize, usize> {
+        self.0.binary_search_by(|(k, _)| k.as_ref().cmp(key))
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Text<'a>> {
+        self.find(key).ok().map(|at| &self.0[at].1)
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.find(key).is_ok()
+    }
+
+    pub fn insert(&mut self, key: Text<'a>, value: Text<'a>) {
+        match self.find(&key) {
+            Ok(at) => self.0[at].1 = value,
+            Err(at) => {
+                if self.0.is_empty() {
+                    self.0.reserve_exact(1);
+                }
+                self.0.insert(at, (key, value));
+            }
+        }
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &Text<'a>> {
+        self.0.iter().map(|(k, _)| k)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&Text<'a>, &Text<'a>)> {
+        self.0.iter().map(|(k, v)| (k, v))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Attributes<'a> {
     present: u64,
     values: Vec<(Name, Text<'a>)>,
-    pub others: BTreeMap<Text<'a>, Text<'a>>,
+    pub others: Others<'a>,
+}
+
+impl Clone for Attributes<'_> {
+    fn clone(&self) -> Self {
+        let mut values = Vec::with_capacity(self.values.len() + 4);
+        values.extend(self.values.iter().cloned());
+        Self {
+            present: self.present,
+            values,
+            others: self.others.clone(),
+        }
+    }
 }
 
 impl<'a> Attributes<'a> {
+    pub fn fit(&mut self) {
+        self.values.shrink_to_fit();
+    }
+
     pub fn for_each(&self, mut visit: impl FnMut(&str, &str)) {
         for (name, value) in &self.values {
             visit(name.text(), value);
         }
-        for (name, value) in &self.others {
+        for (name, value) in self.others.iter() {
             visit(name, value);
         }
     }

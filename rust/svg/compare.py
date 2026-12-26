@@ -588,9 +588,12 @@ def bench(out, swift_only):
             path.write_text(source)
             files.append(str(path))
         row = [f"{name}: {len(files)} pictures, {sum(map(len, sources))} bytes"]
-        for label, program in programs:
-            runs = [subprocess.run([program, "time", "21", *files], check=True, capture_output=True, text=True).stdout.split() for _ in range(5)]
-            row.append(f"{label} typical {statistics.median(float(r[0]) for r in runs):.3f} ms, worst {max(float(r[1]) for r in runs):.3f} ms, peak {statistics.median(int(r[2]) for r in runs)} kB, check {runs[0][3]}")
+        runs = {label: [] for label, _ in programs}
+        for _ in range(5):
+            for label, program in programs:
+                runs[label].append(subprocess.run([program, "time", "21", *files], check=True, capture_output=True, text=True).stdout.split())
+        for label, taken in runs.items():
+            row.append(f"{label} typical {statistics.median(float(r[0]) for r in taken):.3f} ms, worst {max(float(r[1]) for r in taken):.3f} ms, peak {statistics.median(int(r[2]) for r in taken)} kB, check {taken[0][3]}")
         print(" | ".join(row), flush=True)
 
 

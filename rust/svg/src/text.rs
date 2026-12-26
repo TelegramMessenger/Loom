@@ -45,7 +45,21 @@ fn is_control(c: char) -> bool {
     c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200b}' | '\u{feff}')
 }
 
+#[inline]
 pub(crate) fn cluster_length(s: &str) -> usize {
+    match s.as_bytes() {
+        [first, second, ..] if first.is_ascii() && second.is_ascii() => {
+            if *first == b'\r' && *second == b'\n' {
+                2
+            } else {
+                1
+            }
+        }
+        _ => long_cluster_length(s),
+    }
+}
+
+fn long_cluster_length(s: &str) -> usize {
     let mut rest = s.char_indices();
     let Some((_, first)) = rest.next() else {
         return 0;
@@ -131,6 +145,9 @@ fn is_boundary(s: &str, at: usize) -> bool {
 }
 
 pub(crate) fn count(s: &str) -> usize {
+    if s.is_ascii() && !s.contains('\r') {
+        return s.len();
+    }
     clusters(s).count()
 }
 
@@ -155,8 +172,14 @@ pub(crate) fn drop_ends(s: &str) -> &str {
 }
 
 pub(crate) fn find_char(s: &str, wanted: char) -> Option<usize> {
-    if !s.contains(wanted) {
-        return None;
+    let first = s.find(wanted)?;
+    if s.as_bytes()[..first].is_ascii()
+        && is_char(&s[first..][..cluster_length(&s[first..])], wanted)
+    {
+        let before_return = first > 0 && s.as_bytes()[first - 1] == b'\r' && wanted == '\n';
+        if !before_return {
+            return Some(first);
+        }
     }
     boundaries(s)
         .find(|(_, cluster)| is_char(cluster, wanted))
@@ -164,8 +187,9 @@ pub(crate) fn find_char(s: &str, wanted: char) -> Option<usize> {
 }
 
 pub(crate) fn rfind_char(s: &str, wanted: char) -> Option<usize> {
-    if !s.contains(wanted) {
-        return None;
+    let last = s.rfind(wanted)?;
+    if s.is_ascii() && !s.contains('\r') {
+        return Some(last);
     }
     boundaries(s)
         .filter(|(_, cluster)| is_char(cluster, wanted))

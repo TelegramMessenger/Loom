@@ -78,7 +78,7 @@ impl Namespaces {
             self.foreign = (value != SVG && Some(value.as_ref()) != self.home.as_deref())
                 .then(|| value.to_string());
         }
-        for (key, value) in &attrs.others {
+        for (key, value) in attrs.others.iter() {
             if !text::starts_with(key, "xmlns:") {
                 continue;
             }
@@ -535,6 +535,7 @@ impl<'a> Reader<'a> {
             Rc::make_mut(&mut namespaces).declare(&attrs, self.stack.len() == 1);
         }
         namespaces.link(&mut attrs);
+        attrs.fit();
         let name = namespaces.local(tag);
         self.has_style |= name == "style";
         let index = self.elements.len();

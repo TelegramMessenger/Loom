@@ -266,7 +266,7 @@ impl<'a> Builder<'a> {
     }
 
     pub fn warn_about_style(&mut self, p: &Attributes, root: bool) {
-        for (name, value) in &p.others {
+        for (name, value) in p.others.iter() {
             match name.as_ref() {
                 "mix-blend-mode" => {
                     let keyword = text::lowercased(text::trimmed(value));
