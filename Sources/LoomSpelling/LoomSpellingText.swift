@@ -105,8 +105,8 @@ public struct LoomSpellingWord: Equatable, Sendable {
     }
 
     static func isSpace(_ letter: UInt16) -> Bool {
-        letter == 0x20 || letter >= 0x09 && letter <= 0x0D || letter == 0x85 || letter == 0xA0 || letter == 0x1680 ||
-            letter >= 0x2000 && letter <= 0x200A || letter == 0x2028 || letter == 0x2029 || letter == 0x202F || letter == 0x205F || letter == 0x3000
+        if letter < 0x80 { return letter == 0x20 || letter >= 0x09 && letter <= 0x0D }
+        return letter == 0x85 || letter == 0xA0 || letter >= 0x1680 && (letter == 0x1680 || letter == 0x3000 || letter >= 0x2000 && (letter <= 0x200A || letter == 0x2028 || letter == 0x2029 || letter == 0x202F || letter == 0x205F))
     }
 
     private static func isAddress(_ part: ArraySlice<UInt16>) -> Bool {
