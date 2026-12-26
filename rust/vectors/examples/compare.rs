@@ -1,5 +1,6 @@
 use loom_vectors::effect_pixels;
 use loom_vectors::geometry::{Point, Rect, Transform};
+use loom_vectors::keyframe_mask::{MAX_VERTICES, Planar, padded};
 use loom_vectors::number::read_number;
 use loom_vectors::path::{self, ArcSegment, Path, PathSink};
 use loom_vectors::table::{self, Entry, Scaling, Table};
@@ -342,6 +343,22 @@ fn answer(kind: u8, bytes: &[u8]) -> Vec<u8> {
             output.0.extend_from_slice(input.0);
             if !effect_pixels::apply(&mut output.0[1..], width, height, &effect, &Transform { a, b, c, d, tx, ty }) {
                 return b"!".into();
+            }
+        }
+        b'k' => {
+            let (rect, bounds) = (input.rect(), input.rect());
+            let (anchor, pivot, scale) = (input.point(), input.point(), input.point());
+            let [m11, m12, m14, m21, m22, m24, m41, m42, m44] = std::array::from_fn(|_| input.double());
+            let matrix = Planar { m11, m12, m14, m21, m22, m24, m41, m42, m44 };
+            let turned = matrix.conjugated(pivot, scale);
+            let Planar { m11, m12, m14, m21, m22, m24, m41, m42, m44 } = turned;
+            [m11, m12, m14, m21, m22, m24, m41, m42, m44].iter().for_each(|value| output.double(*value));
+            for matrix in [matrix, turned] {
+                let polygon = matrix.polygon(&rect, &bounds, anchor);
+                output.line(polygon.len());
+                output.points(&polygon);
+                output.points(&padded::<MAX_VERTICES>(&polygon, [bounds.x, bounds.y]));
+                output.points(&padded::<3>(&polygon, [bounds.x, bounds.y]));
             }
         }
         b'w' => {

@@ -245,6 +245,18 @@ func answer(_ kind: UInt8, _ bytes: [UInt8]) -> [UInt8] {
             output.line("\(layout.glyphIndex) \(layout.copy)")
             for value in [layout.center.x, layout.center.y, layout.anchorPoint.x, layout.anchorPoint.y, layout.distance] { output.double(value) }
         }
+    case UInt8(ascii: "k"):
+        let values = (0..<23).map { _ in input.double() }
+        let rects = [0, 4].map { CGRect(x: values[$0], y: values[$0 + 1], width: values[$0 + 2], height: values[$0 + 3]) }
+        let points = [8, 10, 12].map { CGPoint(x: values[$0], y: values[$0 + 1]) }
+        let matrix = LoomPlanarMatrix(m11: values[14], m12: values[15], m14: values[16], m21: values[17], m22: values[18], m24: values[19], m41: values[20], m42: values[21], m44: values[22])
+        let turned = LoomKeyframeGeometryMath.conjugated(matrix, pivot: points[1], scaleX: points[2].x, scaleY: points[2].y)
+        for value in [turned.m11, turned.m12, turned.m14, turned.m21, turned.m22, turned.m24, turned.m41, turned.m42, turned.m44] { output.double(value) }
+        for matrix in [matrix, turned] {
+            let polygon = LoomKeyframeGeometryMath.polygon(rects[0], bounds: rects[1], anchor: points[0], matrix: matrix)
+            output.line("\(polygon.count)")
+            for point in polygon + [LoomKeyframeGeometryMath.maxVertices, 3].flatMap({ LoomKeyframeGeometryMath.paddedVertices(polygon, origin: rects[1].origin, limit: $0) }) { output.double(point.x); output.double(point.y) }
+        }
     case UInt8(ascii: "l"):
         do {
             let table = try LoomVectorTable(bytes: bytes, limits: .untrusted)

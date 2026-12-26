@@ -215,6 +215,18 @@ def glyphs_case():
     return head + struct.pack("<I", len(pens)) + b"".join(pens) + struct.pack("<I", len(glyphs)) + b"".join(glyphs)
 
 
+def mask_case():
+    tame = rng.random() < 0.7
+    value = (lambda spread: rng.uniform(-spread, spread)) if tame else real
+    side = lambda: abs(value(200.0)) if rng.random() < 0.9 else value(200.0)
+    rects = [value(100.0), value(100.0), side(), side(), rng.choice([0.0, value(100.0)]), rng.choice([0.0, value(100.0)]), side(), side()]
+    points = [value(100.0), value(100.0), value(50.0), value(50.0), rng.choice([0.0, 1.0, 2.0, value(3.0)]), rng.choice([0.0, 1.0, 2.0, value(3.0)])]
+    turn = rng.choice([0.0, 0.0, 0.0005, 0.01])
+    matrix = [1 + value(1.0), value(1.0), value(turn), value(1.0), 1 + value(1.0), value(turn), value(40.0), value(40.0), rng.choice([1.0, 1.0, value(2.0)])]
+    matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, *matrix[6:8], 1.0] if rng.random() < 0.1 else matrix
+    return doubles(*rects, *points, *matrix)
+
+
 def index(limit):
     return rng.choice([-1, 0, limit - 1, limit, -2, 1 << 30]) if rng.random() < 0.04 else rng.randrange(limit) if limit > 0 and rng.random() < 0.8 else -1
 
@@ -401,6 +413,7 @@ def compare_tables():
 def compare_texts():
     compare("text on a path", [(b"t", text_path_case()) for _ in range(20_000)])
     compare("letters of a text", [(b"g", glyphs_case()) for _ in range(20_000)])
+    compare("masks of keyframes", [(b"k", mask_case()) for _ in range(60_000)])
 
 
 build()

@@ -27,6 +27,15 @@ impl Rect {
         end(self.y, self.height)
     }
 
+    pub(crate) fn inset(&self, by: f64) -> Self {
+        if self.x == f64::INFINITY || self.y == f64::INFINITY {
+            return *self;
+        }
+        let (x, y) = (self.min_x() + by, self.min_y() + by);
+        let (width, height) = (self.width.abs() - 2.0 * by, self.height.abs() - 2.0 * by);
+        Self { x, y, width, height }
+    }
+
     pub fn middle(&self) -> Point {
         if cfg!(target_vendor = "apple") {
             [self.min_x() + self.width.abs() * 0.5, self.min_y() + self.height.abs() * 0.5]
