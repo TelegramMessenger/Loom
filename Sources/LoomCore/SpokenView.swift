@@ -1,6 +1,6 @@
 import Foundation
 
-package enum LoomAccessibilityValue: Equatable {
+public enum LoomAccessibilityValue: Equatable {
     case text(String)
     case number(Double)
     case state(Bool)
