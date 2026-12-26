@@ -1,0 +1,5 @@
+module CLoomBridge {
+    header "loom_bridge.h"
+    header "loom_spelling.h"
+    export *
+}

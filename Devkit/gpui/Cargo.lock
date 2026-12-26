@@ -3240,6 +3240,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-bridge"
+version = "0.1.0"
+dependencies = [
+ "loom-spelling",
+]
+
+[[package]]
 name = "loom-gpui"
 version = "0.1.0"
 dependencies = [
@@ -3260,6 +3267,7 @@ dependencies = [
  "jiff",
  "linuxvideo",
  "log",
+ "loom-bridge",
  "loom-render",
  "loom_media",
  "loom_wayland_window",
@@ -3318,6 +3326,10 @@ dependencies = [
  "loom-vectors",
  "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-spelling"
+version = "0.1.0"
 
 [[package]]
 name = "loom-strings"

@@ -1,0 +1,7 @@
+# The border between Swift and Rust
+
+- **Build and test:** `cargo build --release -p loom-bridge` in `rust/`, then `LOOM_RUST=1 swift test --filter LoomBridgeTests` in the root. On Linux and Windows the app has this crate inside `loom_gpui`: don't link the static library there too.
+- **A new module** is one safe file in `src/`, its C function in `src/border.rs`, one header in `include/` and its line in `module.modulemap`. Copy `spelling.rs`: `bytes` keeps an answer, `keep` and `find` an object that lives longer.
+- **An answer with a number or a buffer?** When only Rust knows how long the answer is, return `bytes`. When Swift knows the length before the call, as for the pixels of a picture, let it give the buffer and use `fill`, or `fill_from_two` for two inputs: nothing is kept or copied. The buffer is filled with zeros before the call. After an error it may be half written.
+- **`src/border.rs` is the only file with `unsafe`.** Each exported function starts with `guard`, `fill` or `fill_from_two`, which turn a panic into an error. `lend` and `lend_mut` refuse a null pointer, one between two elements and a length that is too large, `fill` and `fill_from_two` also an input and an output that overlap. They take plain numbers only, `Number` lists them. `tests/border.rs` looks for `unsafe` in every other file of the workspace.
+- **In Swift** `answer.bytes()` copies the answer and frees it. `LoomBridgeObject` frees an object in `deinit`. A refusal and a panic are thrown as `LoomBridgeError`.

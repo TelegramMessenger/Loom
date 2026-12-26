@@ -26,6 +26,13 @@ name = "loom-audio-payload"
 version = "0.1.0"
 
 [[package]]
+name = "loom-bridge"
+version = "0.1.0"
+dependencies = [
+ "loom-spelling",
+]
+
+[[package]]
 name = "loom-charts"
 version = "0.1.0"
 
@@ -124,6 +131,10 @@ version = "0.1.0"
 dependencies = [
  "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-spelling"
+version = "0.1.0"
 
 [[package]]
 name = "loom-strings"
