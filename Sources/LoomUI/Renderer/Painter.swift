@@ -727,7 +727,7 @@ public final class Painter {
     private func drawChildren(_ e: Element, _ look: Look, _ canvas: Canvas, _ bounds: CGRect, _ radii: Radii, _ visible: Area) {
         guard let children = look.children else { return drawChildren(e, canvas, visible) }
         guard let old = children.old else {
-            let start = !isBetweenFrames && canvas.t.isEven && canvas.alpha == 1 ? loom_snapshot_mark() : 0
+            let start = !isBetweenFrames && canvas.t.isUniform && canvas.alpha == 1 ? loom_snapshot_mark() : 0
             drawChildren(e, canvas, visible)
             if start != 0, !showsGuarded { children.range = (start, loom_snapshot_mark(), canvas.t.area(bounds)) }
             return

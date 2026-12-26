@@ -2347,7 +2347,7 @@ impl Snapshot {
                     saved.lines.push(block);
                     shape
                 }
-                Shape::Quad(_, _, Fill::Solid(_), ..) | Shape::Image(_) => {
+                Shape::Quad(_, _, Fill::Solid(_), ..) | Shape::Image(_) | Shape::Path(_, Fill::Solid(_)) => {
                     let Some(shape) = super::replay::moved(&item.shape, Default::default(), |_, _| 0) else { return false };
                     shape
                 }
@@ -2364,7 +2364,7 @@ impl Snapshot {
             let Some(outer) = s.visible_clip(Some(bounds)) else { return };
             let by = bounds.origin - self.bounds.origin;
             for item in &self.items {
-                let clip = (item.clip + by).intersect(&outer);
+                let clip = if outer == boundless() { outer } else { (item.clip + by).intersect(&outer) };
                 if clip.is_empty() || s.frame.items.len() >= super::MAX_ITEMS {
                     continue;
                 }
@@ -2372,6 +2372,22 @@ impl Snapshot {
                     let mut drop = drop.clone();
                     drop.bounds = drop.bounds + by;
                     Shape::Backdrop(drop)
+                } else if let Shape::Path(path, Fill::Solid(color)) = &item.shape {
+                    let (dx, dy) = (f32::from(by.x), f32::from(by.y));
+                    let contours = &path.contours;
+                    let steps = contours.steps.iter().map(|step| match *step {
+                        Step::Move(x, y) => Step::Move(x + dx, y + dy),
+                        Step::Line(x, y) => Step::Line(x + dx, y + dy),
+                        Step::Cubic([a, b, c, d, x, y]) => Step::Cubic([a + dx, b + dy, c + dx, d + dy, x + dx, y + dy]),
+                        Step::Close => Step::Close,
+                    }).collect::<Vec<_>>();
+                    let key = super::path_key(contours.style, &contours.dash, &steps);
+                    let contours = Contours::new(contours.style, &steps, &contours.dash);
+                    let area = path.area + by;
+                    s.layers.record(s.keeps_steps(&area), s.frame.items.len(), &contours);
+                    let mut color = *color;
+                    color.a *= opacity;
+                    Shape::Path(super::Outline { contours, bounds: path.bounds + by, area, key }, Fill::Solid(color))
                 } else if let Some(shape) = super::replay::moved(&item.shape, by, |_, _| 0) {
                     shape
                 } else {
