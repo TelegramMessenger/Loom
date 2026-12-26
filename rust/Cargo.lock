@@ -286,6 +286,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-vectors"
+version = "0.1.0"
+
+[[package]]
 name = "loom-wire-bytes"
 version = "0.1.0"
 

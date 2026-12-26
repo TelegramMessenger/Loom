@@ -1,0 +1,52 @@
+use loom_vectors::path::Path;
+
+fn read(data: &str) -> Option<(String, Vec<[f64; 2]>)> {
+    let path = Path::parse(data.as_bytes())?;
+    Some((path.verbs.iter().map(|verb| ["M", "L", "Q", "C", "Z"][usize::from(*verb)]).collect(), path.points))
+}
+
+#[test]
+fn relative_and_short_commands_become_absolute_points() {
+    let (verbs, points) = read("m1 1 h4 v4 c0 1 1 1 1 0 s2 2 3 3 q1 1 2 0 t2 0 z l1 0").unwrap();
+    assert_eq!(verbs, "MLLCCQQZML");
+    let expected = [1, 1, 5, 1, 5, 5, 5, 6, 6, 6, 6, 5, 6, 4, 8, 7, 9, 8, 10, 9, 11, 8, 12, 7, 13, 8, 1, 1, 2, 1];
+    assert_eq!(points.as_flattened(), expected.map(f64::from));
+}
+
+#[test]
+fn a_closed_path_opens_again_at_its_start_without_the_last_curve() {
+    assert_eq!(read("ZM1 2"), None);
+    let (verbs, points) = read("M1\u{c}2q3 4 5 6zt2 3 4 5").unwrap();
+    assert_eq!(verbs, "MQZMQQ");
+    assert_eq!(points[3..], [[1.0, 2.0], [1.0, 2.0], [3.0, 5.0], [5.0, 8.0], [7.0, 10.0]]);
+}
+
+#[test]
+fn arcs_end_exactly_on_their_point() {
+    let (verbs, points) = read("M0 0 A10 10 0 0 1 20 0").unwrap();
+    assert_eq!(verbs, "MCC");
+    assert_eq!(points[6], [20.0, 0.0]);
+    assert!((points[3][0] - 10.0).abs() < 1e-9 && (points[3][1] + 10.0).abs() < 1e-9);
+    assert_eq!(read("M0 0 A0 5 0 0 1 9 9").unwrap().0, "ML");
+}
+
+#[test]
+fn broken_and_long_data_is_refused() {
+    for data in
+        ["", "L10 10", "M0 0 Z 5", "M0 0 A10 10 0 2 1 20 0", "M0 0 L", "5 5", "M0 0 X3", "M1000000001 1", "M1e400 1"]
+    {
+        assert_eq!(read(data), None, "{data}");
+    }
+    assert!(Path::parse(format!("M0 0{}", "l1 1".repeat(16_383)).as_bytes()).is_some());
+    assert!(Path::parse(format!("M0 0{}", " L1 1".repeat(14_000)).as_bytes()).is_none());
+}
+
+#[test]
+fn numbers_are_the_same_as_their_text() {
+    for text in
+        ["-0", "00012.50", "5.", "-.25", "53.3888407", "999999999.999999", "123456789.1234567", "900719.9254740993"]
+    {
+        let number: f64 = text.parse().unwrap();
+        assert_eq!(read(&format!("M{text} 1")).unwrap().1[0][0].to_bits(), number.to_bits(), "{text}");
+    }
+}
