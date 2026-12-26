@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::attributes::{Attributes, Name};
+use crate::attributes::{Attributes, Name, Text};
 use crate::filters::Filter;
 use crate::geometry::{Rect, Transform};
 use crate::style::{Paint as SvgPaint, Style};
@@ -34,7 +34,7 @@ pub(crate) struct Builder<'a> {
     pub gradient_index: HashMap<PaintKey, i32>,
     pub clip_index: HashMap<PaintKey, i32>,
     pub outer_clips: HashMap<i32, Vec<i32>>,
-    pub inner_clips: Vec<(String, Transform)>,
+    pub inner_clips: Vec<(Text<'a>, Transform)>,
     pub expanding: HashSet<usize>,
     pub use_depth: usize,
     pub marker_context: Option<Node>,

@@ -243,10 +243,10 @@ fn apply_cleaned<'s>(
         }
         let lower: Text<'s> = match lower {
             Cow::Borrowed(name) => keep(name),
-            Cow::Owned(name) => Cow::Owned(name),
+            Cow::Owned(name) => Text::from(name),
         };
         for name in expanded(&lower) {
-            let name = name.map_or_else(|| lower.clone(), Cow::Borrowed);
+            let name = name.map_or_else(|| lower.clone(), Text::Borrowed);
             if is_important {
                 important.push(name.clone());
             } else if important.contains(&name) {
@@ -263,20 +263,18 @@ pub(crate) fn apply_inline_style<'a>(
     warnings: &mut Vec<String>,
 ) {
     match style {
-        Cow::Borrowed(style) => match without_comments(style) {
-            Cow::Borrowed(cleaned) => apply_cleaned(cleaned, Cow::Borrowed, out, warnings),
+        Text::Borrowed(style) => match without_comments(style) {
+            Cow::Borrowed(cleaned) => apply_cleaned(cleaned, Text::Borrowed, out, warnings),
             Cow::Owned(cleaned) => apply_owned(&cleaned, out, warnings),
         },
-        Cow::Owned(style) => apply_owned(&without_comments(style), out, warnings),
+        Text::Shared(style) => apply_owned(&without_comments(style), out, warnings),
     }
 }
 
 fn apply_owned(cleaned: &str, out: &mut Attributes, warnings: &mut Vec<String>) {
     let mut own = Attributes::default();
-    apply_cleaned(cleaned, Cow::Borrowed, &mut own, warnings);
-    own.for_each(|name, value| {
-        out.set_named(Cow::Owned(name.to_string()), Cow::Owned(value.to_string()))
-    });
+    apply_cleaned(cleaned, Text::Borrowed, &mut own, warnings);
+    own.for_each(|name, value| out.set_named(name.to_string().into(), value.to_string().into()));
 }
 
 #[derive(Clone, Copy)]
@@ -343,8 +341,8 @@ impl Compound {
 }
 
 struct Declaration {
-    name: String,
-    value: String,
+    name: Rc<str>,
+    value: Rc<str>,
     important: bool,
 }
 
@@ -491,7 +489,7 @@ impl Sheet {
             return;
         }
         let mut seen = HashSet::new();
-        let duplicates = !declarations.iter().all(|d| seen.insert(d.name.as_str()));
+        let duplicates = !declarations.iter().all(|d| seen.insert(&*d.name));
         let source = prelude.as_bytes();
         let mut start = 0;
         while start <= source.len() {
@@ -564,10 +562,12 @@ impl Sheet {
                     .push(format!("unknown paint {}", text::prefix(value, 32)));
                 continue;
             }
+            let name: Rc<str> = name.into();
+            let value: Rc<str> = value.into();
             for property in expanded(&name) {
                 out.push(Declaration {
-                    name: property.map_or_else(|| name.clone(), str::to_string),
-                    value: value.to_string(),
+                    name: property.map_or_else(|| name.clone(), Rc::from),
+                    value: value.clone(),
                     important,
                 });
             }
@@ -791,16 +791,11 @@ fn write(winners: &[(Rc<[Declaration]>, usize)], element: &mut Element) {
         let declaration = &list[*at];
         if !declaration.important {
             attrs.set_named(
-                Cow::Owned(declaration.name.clone()),
-                Cow::Owned(declaration.value.clone()),
+                Text::Shared(declaration.name.clone()),
+                Text::Shared(declaration.value.clone()),
             );
-        } else if !fixed.contains(&declaration.name) {
-            important.extend([
-                declaration.name.as_str(),
-                ":",
-                &declaration.value,
-                "!important;",
-            ]);
+        } else if !fixed.iter().any(|name| **name == *declaration.name) {
+            important.extend([&declaration.name, ":", &declaration.value, "!important;"]);
         }
     }
     if !important.is_empty() {
@@ -941,4 +936,38 @@ fn attribute(prelude: &str, source: &[u8], i: &mut usize) -> Option<(String, Opt
     }
     (is_name(name) && !text::contains_char(value, '\\'))
         .then(|| (name.to_string(), Some(value.to_string())))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::xml;
+
+    #[test]
+    fn a_value_of_a_style_sheet_is_shared_by_the_elements_it_matches() {
+        let value = "x".repeat(100_000);
+        let source = format!(
+            r#"<svg><style>*{{filter:{value}}}</style>{}</svg>"#,
+            "<rect/>".repeat(2000)
+        );
+        let mut document = xml::parse(&source, 4096, 8, 1 << 20).unwrap();
+        let mut sheet = Sheet::new(1 << 20);
+        for element in &document.elements {
+            if element.name == "style" {
+                sheet.add(element);
+            }
+        }
+        sheet
+            .apply(&mut document.elements, document.root, &source)
+            .unwrap();
+        let values: Vec<&str> = document
+            .elements
+            .iter()
+            .filter_map(|element| element.attrs.get(Name::Filter))
+            .collect();
+        let copies: HashSet<*const u8> = values.iter().map(|value| value.as_ptr()).collect();
+        assert_eq!((values.len(), copies.len()), (2002, 1));
+    }
 }

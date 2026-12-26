@@ -125,9 +125,7 @@ impl Namespaces {
         };
         let Some(colon) = colon else {
             return match &self.foreign {
-                Some(foreign) if !(foreign == PAGE && name == "style") => {
-                    Cow::Owned(format!(":{name}"))
-                }
+                Some(foreign) if !(foreign == PAGE && name == "style") => format!(":{name}").into(),
                 _ => name,
             };
         };
@@ -135,8 +133,8 @@ impl Namespaces {
             return name;
         }
         match name {
-            Cow::Borrowed(name) => Cow::Borrowed(&name[colon + 1..]),
-            Cow::Owned(name) => Cow::Owned(name[colon + 1..].to_string()),
+            Text::Borrowed(name) => Text::Borrowed(&name[colon + 1..]),
+            Text::Shared(name) => name[colon + 1..].to_string().into(),
         }
     }
 }
@@ -161,14 +159,14 @@ impl<'a, 's> Source<'a, 's> {
     fn text(self, from: usize, to: usize) -> Text<'a> {
         match self {
             Self::Document(text) => match text.get(from..to) {
-                Some(part) => Cow::Borrowed(part),
-                None => {
-                    Cow::Owned(String::from_utf8_lossy(&text.as_bytes()[from..to]).into_owned())
-                }
+                Some(part) => Text::Borrowed(part),
+                None => String::from_utf8_lossy(&text.as_bytes()[from..to])
+                    .into_owned()
+                    .into(),
             },
-            Self::Entity(bytes) => {
-                Cow::Owned(String::from_utf8_lossy(&bytes[from..to]).into_owned())
-            }
+            Self::Entity(bytes) => String::from_utf8_lossy(&bytes[from..to])
+                .into_owned()
+                .into(),
         }
     }
 }
@@ -225,7 +223,7 @@ fn skip_space(bytes: &[u8], mut at: usize) -> usize {
 
 fn plain_entities(raw: &str) -> Text<'_> {
     if !raw.contains('&') {
-        return Cow::Borrowed(raw);
+        return Text::Borrowed(raw);
     }
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -246,7 +244,7 @@ fn plain_entities(raw: &str) -> Text<'_> {
         }
     }
     out.push_str(rest);
-    Cow::Owned(out)
+    out.into()
 }
 
 fn character(entity: &str) -> Option<char> {
@@ -434,7 +432,7 @@ impl<'a> Reader<'a> {
                 let matches = self.stack.len() > opened
                     && self.stack.last().is_some_and(|last| {
                         self.elements[last.element].name
-                            == last.namespaces.local(Cow::Borrowed(&name))
+                            == last.namespaces.local(Text::Borrowed(&name))
                     });
                 if !matches {
                     return error(format!("mismatched </{name}>"));
@@ -511,7 +509,7 @@ impl<'a> Reader<'a> {
                     let normal = normalize_space(&bytes[from..i]);
                     let mut out = String::new();
                     self.decoded(&normal, 0, &mut out)?;
-                    Cow::Owned(out)
+                    Text::from(out)
                 };
                 match known {
                     Some(name) => {
@@ -609,7 +607,7 @@ pub(crate) fn parse(
     };
     let mut reader = Reader {
         elements: vec![Element::new(
-            Cow::Borrowed("#document"),
+            Text::Borrowed("#document"),
             Attributes::default(),
         )],
         stack: vec![Open {

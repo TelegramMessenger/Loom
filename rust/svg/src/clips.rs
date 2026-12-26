@@ -204,8 +204,8 @@ impl<'a> Builder<'a> {
                     ..Node::default()
                 };
                 self.c.clip_nodes.push(n);
-                if let Some(reference) = p.get(Name::ClipPath).filter(|r| is_url(r)) {
-                    self.inner_clips.push((reference.to_string(), t));
+                if let Some(reference) = p.text(Name::ClipPath).filter(|r| is_url(r)) {
+                    self.inner_clips.push((reference.clone(), t));
                 }
             }
             "use" => {
@@ -233,8 +233,8 @@ impl<'a> Builder<'a> {
                 self.expanding.insert(target);
                 self.use_depth += 1;
                 let placed = self.use_placement(&p).then(t);
-                if let Some(reference) = p.get(Name::ClipPath).filter(|r| is_url(r)) {
-                    self.inner_clips.push((reference.to_string(), placed));
+                if let Some(reference) = p.text(Name::ClipPath).filter(|r| is_url(r)) {
+                    self.inner_clips.push((reference.clone(), placed));
                 }
                 let result = self.clip_shapes(&[target], &s, placed, depth + 1);
                 self.expanding.remove(&target);
