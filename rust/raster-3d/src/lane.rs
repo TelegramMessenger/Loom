@@ -1,4 +1,4 @@
-use crate::{BAND, Frame, Triangle, ascii_info, math::*};
+use crate::{BAND, Coverage, Frame, Triangle, blend, gloss, material::opacity};
 use std::ops::Range;
 
 const X: [f32; 4] = [0.375, 0.875, 0.125, 0.625];
@@ -9,6 +9,7 @@ pub(crate) struct Lane {
     depth: Vec<[f32; 4]>,
     owner: Vec<[u32; 4]>,
     centers: Vec<u32>,
+    samples: Vec<[u32; 4]>,
 }
 
 impl Triangle {
@@ -24,6 +25,12 @@ impl Triangle {
             edge.clip(y, x, &mut left, &mut right)
         }
         left.ceil() as usize..right.ceil() as usize
+    }
+    #[inline]
+    fn overlay(&self, x: usize, y: usize) -> [f32; 3] {
+        let dx = (x - self.min_x) as f32;
+        let dy = (y - self.min_y) as f32;
+        std::array::from_fn(|i| self.weight[i] + self.weight_y[i] * dy + self.weight_x[i] * dx)
     }
     #[inline]
     fn span(&self, y: usize) -> Span {
@@ -71,15 +78,7 @@ impl Frame {
         if let Some(paint) = t.even {
             return paint;
         }
-        let v = t.corners(self);
-        let w = shares(t.weight_at(x, y));
-        if let Some(info) = info {
-            let surface = &self.surfaces[t.surface as usize];
-            let world = interpolate(v.map(|p| p.world), w);
-            let normal = interpolate(v.map(|p| p.normal), w);
-            *info = ascii_info(surface.ascii_style, surface.ascii_set, self.eye, world, normal);
-        }
-        pack(interpolate(v.map(|p| xyz(p.color)), w))
+        self.shade(t, x, y, info)
     }
 
     #[inline]
@@ -103,7 +102,7 @@ impl Frame {
 
 impl Lane {
     pub fn bytes(&self) -> usize {
-        16 * (self.depth.capacity() + self.owner.capacity()) + 4 * self.centers.capacity()
+        16 * (self.depth.capacity() + self.owner.capacity() + self.samples.capacity()) + 4 * self.centers.capacity()
     }
 
     pub fn draw(&mut self, frame: &Frame, top: usize, pixels: &mut [u8], depth: &mut [f32], info: &mut [[u8; 4]]) {
@@ -156,7 +155,9 @@ impl Lane {
     }
 
     #[inline]
-    fn cover(&mut self, t: &Triangle, id: u32, width: usize, top: usize, bottom: usize) {
+    fn cover<const CUT: bool>(&mut self, frame: &Frame, t: &Triangle, id: u32, top: usize, bottom: usize) {
+        let width = frame.width;
+        let surface = &frame.surfaces[t.surface as usize];
         for y in t.rows(top, bottom) {
             let span = t.span(y);
             if span.first >= span.end {
@@ -168,6 +169,12 @@ impl Lane {
             for (i, (depth, owner)) in line.enumerate() {
                 let x = span.first + i;
                 let across = t.depth[1] * (x - t.min_x) as f32;
+                if CUT
+                    && let Coverage::Mask(cutoff) = surface.coverage
+                    && opacity(t.corners(frame), surface, t.overlay(x, y)) < cutoff - 0.001
+                {
+                    continue;
+                }
                 for s in 0..4 {
                     let z = span.base[s] + across;
                     let closer = (z < depth[s]) & ((x as i32) >= span.left[s]) & ((x as i32) < span.right[s]);
@@ -191,11 +198,20 @@ impl Lane {
         self.owner[..rows.len()].fill([0; 4]);
         let mut left = width;
         let mut end = 0;
-        for &id in ids {
+        let (solid, overlays) = ids.split_at(ids.partition_point(|&id| (id as usize) < frame.first_blend));
+        for &id in solid {
             let t = &frame.triangles[id as usize];
             left = left.min(t.min_x);
             end = end.max(t.max_x + 1);
-            self.cover(t, id + 1, width, top, bottom);
+            if matches!(frame.surfaces[t.surface as usize].coverage, Coverage::Mask(_)) {
+                self.cover::<true>(frame, t, id + 1, top, bottom);
+            } else {
+                self.cover::<false>(frame, t, id + 1, top, bottom);
+            }
+        }
+        if !overlays.is_empty() {
+            self.blend(frame, top, bottom, overlays, rows);
+            return;
         }
         for (i, (line, owners)) in rows.chunks_exact_mut(width).zip(self.owner.chunks_exact(width)).enumerate() {
             let y = top + i;
@@ -220,10 +236,51 @@ impl Lane {
                         }
                     }
                 } else {
-                    line[x] = average(frame.colors(ids, x, y)).to_le_bytes();
+                    let samples = frame.colors(ids, x, y);
+                    line[x] = if frame.linear { gloss::resolve(samples) } else { average(samples) }.to_le_bytes();
                     x += 1;
                 }
             }
+        }
+    }
+
+    fn blend(&mut self, frame: &Frame, top: usize, bottom: usize, ids: &[u32], rows: &mut [[u8; 4]]) {
+        let width = frame.width;
+        self.samples.resize(rows.len(), [0; 4]);
+        for (i, samples) in self.samples.iter_mut().enumerate() {
+            *samples = frame.colors(self.owner[i], i % width, top + i / width);
+        }
+        for &id in ids {
+            let t = &frame.triangles[id as usize];
+            let surface = &frame.surfaces[t.surface as usize];
+            for y in t.rows(top, bottom) {
+                let span = t.span(y);
+                let row = (y - top) * width;
+                for x in span.first..span.end {
+                    let i = row + x;
+                    let dx = t.depth[1] * (x - t.min_x) as f32;
+                    let covered: [bool; 4] = std::array::from_fn(|s| {
+                        (x as i32) >= span.left[s]
+                            && (x as i32) < span.right[s]
+                            && span.base[s] + dx <= self.depth[i][s]
+                    });
+                    if !covered.contains(&true) {
+                        continue;
+                    }
+                    let alpha = opacity(t.corners(frame), surface, t.overlay(x, y));
+                    if alpha > 0. && alpha < 0.999 {
+                        let color = frame.pixel(id + 1, x, y, None);
+                        for (target, visible) in self.samples[i].iter_mut().zip(covered) {
+                            if visible {
+                                *target = blend::over(color, *target, alpha)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (pixel, &samples) in rows.iter_mut().zip(&self.samples) {
+            *pixel = if frame.linear { gloss::resolve(samples) } else { average(samples) }.to_le_bytes();
         }
     }
 }

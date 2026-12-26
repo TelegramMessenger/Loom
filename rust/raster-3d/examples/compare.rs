@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use loom_raster_3d::{Image, Instance, Mesh, Renderer, Scene, Surface, Vertex, View};
+use loom_raster_3d::{
+    Clouds, Image, Instance, Mesh, PointLight, Renderer, Scene, ShadowProjection, Surface, Vertex, View,
+};
 use std::error::Error;
 use std::io::{self, BufRead, Read};
 use std::time::Instant;
@@ -61,14 +63,41 @@ impl<'a> Input<'a> {
         Ok(Mesh::new(vertices, indices)?)
     }
 
+    fn lights(&mut self, view: &mut View) -> Result<()> {
+        let light = &mut view.light;
+        light.sun = self.vector()?;
+        light.ambient = self.vector()?;
+        light.towards_sun = self.vector()?;
+        for _ in 0..self.count()? {
+            light.points.push(PointLight { position: self.vector()?, range: self.float()?, color: self.vector()? });
+        }
+        if self.byte()? != 0 {
+            light.fog = Some(self.vector()?);
+        }
+        light.fog_color = self.vector()?;
+        light.mist = self.float()?;
+        if self.byte()? != 0 {
+            light.clouds = Some(Clouds::new(self.vector()?, self.vector()?));
+        }
+        if self.byte()? != 0 {
+            light.projection =
+                Some(ShadowProjection { matrix: self.matrix()?, texel: self.float()?, bias: self.float()? });
+            light.strength = self.float()?;
+            light.shadow_ambient = self.float()?;
+        }
+        view.vignette = self.float()?;
+        Ok(())
+    }
+
     fn scene(&mut self) -> Result<Scene> {
-        let view = View {
+        let mut view = View {
             background: self.word()?,
             ascii: self.byte()? != 0,
             eye: self.vector()?,
             view_proj: self.matrix()?,
             ..View::default()
         };
+        self.lights(&mut view)?;
         let mut scene = Scene { view, ..Scene::default() };
         for _ in 0..self.count()? {
             let transform = self.matrix()?;
@@ -85,6 +114,8 @@ impl<'a> Input<'a> {
             };
             scene.instances.push(Instance { mesh, transform, color, surface });
         }
+        mapped(self, &mut scene)?;
+        model_maps(self, &mut scene)?;
         Ok(scene)
     }
 }
@@ -93,7 +124,7 @@ fn check(image: &Image<'_>, expected: &[u8], width: usize) -> Result<()> {
     let mut input = Input(expected);
     let pixels = input.take(image.pixels.len())?;
     if pixels != image.pixels {
-        for (i, (a, b)) in pixels.as_chunks::<4>().0.iter().zip(image.pixels.as_chunks::<4>().0).enumerate() {
+        for (i, (a, b)) in pixels.as_chunks::<4>().0.iter().zip(image.pixels.as_chunks::<4>().0.iter()).enumerate() {
             if a != b {
                 return Err(format!("pixel ({}, {}) Swift {a:?}, Rust {b:?}", i % width, i / width).into());
             }
@@ -182,6 +213,133 @@ fn main() -> Result<()> {
     }
     if bench.is_none() {
         println!("{cases} pictures match Swift with 1 and 6 lanes");
+    }
+    Ok(())
+}
+
+fn mapped(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
+    use loom_raster_3d::{Filter, Gloss, GlossMap, PointLight, Texture, WrapMode};
+    if input.count()? == 0 {
+        return Ok(());
+    }
+    scene.view.linear = true;
+    let light = &mut scene.view.light;
+    light.ambient = input.vector()?;
+    light.sun = input.vector()?;
+    light.towards_sun = input.vector()?;
+    light.points.clear();
+    for _ in 0..input.count()? {
+        light.points.push(PointLight { position: input.vector()?, range: input.float()?, color: input.vector()? });
+    }
+    fn map(input: &mut Input<'_>) -> Result<Option<GlossMap>> {
+        if input.count()? == 0 {
+            return Ok(None);
+        }
+        let width = input.count()?;
+        let height = input.count()?;
+        let count = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or("large texture")?;
+        let texture = Texture::sprite(width, height, input.take(count)?.to_vec())?;
+        let wrap = match input.count()? {
+            0 => WrapMode::Repeat,
+            1 => WrapMode::Mirror,
+            2 => WrapMode::Clamp,
+            3 => WrapMode::Zero,
+            _ => return Err("wrap".into()),
+        };
+        let filter = match input.count()? {
+            0 => Filter::Linear,
+            1 => Filter::Nearest,
+            2 => Filter::Trilinear,
+            _ => return Err("filter".into()),
+        };
+        Ok(Some(GlossMap { texture, transform: input.vector()?, wrap, filter }))
+    }
+    let instance = scene.instances.first_mut().ok_or("missing linear mesh")?;
+    let vertices = instance
+        .mesh
+        .vertices()
+        .iter()
+        .copied()
+        .map(|v| Vertex { uv: [v.position[0] + 0.5, 0.5 - v.position[2]], ..v })
+        .collect();
+    instance.mesh = Mesh::new(vertices, instance.mesh.indices().to_vec())?;
+    let gloss = Gloss {
+        texture: map(input)?,
+        glow: map(input)?,
+        emission: input.float()?,
+        metalness: input.float()?,
+        roughness: input.float()?,
+        clearcoat: input.float()?,
+        coat_roughness: input.float()?,
+        fill: input.float()?,
+        lit: input.count()? != 0,
+    };
+    instance.surface.kind = if !gloss.lit && gloss.texture.is_none() && gloss.glow.is_none() { 0 } else { 2 };
+    instance.surface.linear = Some(gloss);
+    Ok(())
+}
+
+fn model_maps(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
+    use loom_raster_3d::{Coverage, IDENTITY, Texture, Wrap, WrapMode};
+    if input.count()? == 0 {
+        return Ok(());
+    }
+    let mut images = Vec::new();
+    for _ in 0..input.count()? {
+        let width = input.count()?;
+        let height = input.count()?;
+        let count = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or("large texture")?;
+        images.push(Texture::new(width, height, input.take(count)?.to_vec())?);
+    }
+    let texture = |index: usize| match index {
+        0 => Ok(None),
+        id => images.get(id - 1).cloned().map(Some).ok_or("map index"),
+    };
+    fn wrap(input: &mut Input<'_>) -> Result<Wrap> {
+        let mut mode = || -> Result<WrapMode> {
+            Ok(match input.count()? {
+                0 => WrapMode::Repeat,
+                1 => WrapMode::Clamp,
+                2 => WrapMode::Mirror,
+                _ => return Err("wrap mode".into()),
+            })
+        };
+        Ok(Wrap { u: mode()?, v: mode()? })
+    }
+    for _ in 0..input.count()? {
+        let color = input.word()?;
+        let mut surface = Surface::new(input.byte()?, input.byte()?, input.byte()?);
+        surface.flips_back = input.byte()? != 0;
+        surface.culls = !surface.flips_back;
+        surface.texture = texture(input.count()?)?;
+        surface.normal_map = texture(input.count()?)?;
+        surface.normal_scale = input.float()?;
+        surface.finish_map = texture(input.count()?)?;
+        surface.wrap = wrap(input)?;
+        surface.emission = input.vector()?;
+        surface.emission_texture = texture(input.count()?)?;
+        surface.emission_wrap = wrap(input)?;
+        surface.coverage = match input.count()? {
+            0 => Coverage::Opaque,
+            1 => Coverage::Mask(input.float()?),
+            2 => Coverage::Blend,
+            _ => return Err("coverage".into()),
+        };
+        let mut vertices = Vec::new();
+        for _ in 0..input.count()? {
+            vertices.push(Vertex {
+                position: input.vector()?,
+                normal: input.vector()?,
+                color: input.word()?,
+                uv: input.vector()?,
+            });
+        }
+        let mut indices = Vec::new();
+        for _ in 0..input.count()? {
+            indices.push(input.word()?);
+        }
+        let mesh = Mesh::new(vertices, indices)?;
+        scene.instances.push(Instance { mesh, color, surface, transform: IDENTITY });
     }
     Ok(())
 }

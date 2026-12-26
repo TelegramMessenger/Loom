@@ -1,10 +1,21 @@
 #![forbid(unsafe_code)]
 
+mod blend;
 mod geometry;
+mod gloss;
 mod lane;
+mod lighting;
+mod material;
+mod shadow;
+mod texture;
+mod vignette;
+pub use gloss::{Gloss, GlossMap};
+pub use lighting::{Clouds, Contact, Light, PointLight, Relief};
+pub use shadow::{ShadowMap, ShadowProjection};
+pub use texture::{Filter, Texture, Wrap, WrapMode};
 pub mod math;
 
-use geometry::{Frame, Triangle};
+use geometry::{Frame, Projected, Triangle};
 use lane::Lane;
 
 pub use math::{IDENTITY, Matrix};
@@ -20,6 +31,7 @@ const DEFAULT_SET: [f32; 4] = [1., 0., 0., 1.];
 pub enum Error {
     InvalidSize,
     InvalidMesh,
+    InvalidTexture,
     Limit,
     Worker,
 }
@@ -66,6 +78,14 @@ impl Mesh {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Coverage {
+    #[default]
+    Opaque,
+    Mask(f32),
+    Blend,
+}
+
 #[derive(Clone, Debug)]
 pub struct Surface {
     pub kind: u8,
@@ -79,6 +99,16 @@ pub struct Surface {
     pub receives: bool,
     pub ascii_style: u8,
     pub ascii_set: u8,
+    pub texture: Option<Texture>,
+    pub normal_map: Option<Texture>,
+    pub normal_scale: f32,
+    pub finish_map: Option<Texture>,
+    pub coverage: Coverage,
+    pub wrap: Wrap,
+    pub emission: [f32; 3],
+    pub emission_texture: Option<Texture>,
+    pub emission_wrap: Wrap,
+    pub linear: Option<Gloss>,
 }
 
 impl Surface {
@@ -97,6 +127,16 @@ impl Surface {
             receives: true,
             ascii_style: 0,
             ascii_set: 0,
+            texture: None,
+            normal_map: None,
+            normal_scale: 1.,
+            finish_map: None,
+            coverage: Coverage::Opaque,
+            wrap: Wrap::default(),
+            emission: [0.; 3],
+            emission_texture: None,
+            emission_wrap: Wrap::default(),
+            linear: None,
         }
     }
 }
@@ -123,6 +163,9 @@ pub struct View {
     pub background: u32,
     pub ascii: bool,
     pub triangles: usize,
+    pub light: Light,
+    pub vignette: f32,
+    pub linear: bool,
 }
 impl Default for View {
     fn default() -> Self {
@@ -134,6 +177,9 @@ impl Default for View {
             background: 0,
             ascii: false,
             triangles: MAX_TRIANGLES,
+            light: Light::default(),
+            vignette: 0.,
+            linear: false,
         }
     }
 }
@@ -186,6 +232,7 @@ pub struct Image<'a> {
 #[derive(Default)]
 pub struct Renderer {
     frame: Frame,
+    vignette: vignette::Vignette,
     lanes: Vec<Lane>,
     requested: usize,
     pixels: Vec<u8>,
@@ -209,6 +256,7 @@ impl Renderer {
     pub fn bytes(&self) -> usize {
         self.pixels.capacity()
             + 4 * (self.depth.capacity() + self.info.capacity())
+            + self.vignette.bytes()
             + self.frame.bytes()
             + self.lanes.iter().map(Lane::bytes).sum::<usize>()
     }
@@ -270,6 +318,13 @@ impl Renderer {
             }
             Ok(())
         })?;
+        if !ascii && scene.view.vignette > 0. {
+            if !self.vignette.apply(scene.view.vignette, width, height, &mut self.pixels) {
+                return Err(Error::Limit);
+            }
+        } else {
+            self.vignette = Default::default();
+        }
         Ok(Image {
             width,
             height,

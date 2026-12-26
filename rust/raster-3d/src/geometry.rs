@@ -1,10 +1,11 @@
 use crate::{BAND, Error, Instance, MAX_TRIANGLES, Scene, Surface, math::*};
+use crate::{Coverage, Light, ShadowMap, blend::Blends, gloss};
 use std::mem::size_of;
 
-const NEAR: u8 = 16;
-const OUTSIDE: u8 = 63;
-const WIDE: u8 = 64;
-const INVALID: u8 = 128;
+pub(crate) const NEAR: u8 = 16;
+pub(crate) const OUTSIDE: u8 = 63;
+pub(crate) const WIDE: u8 = 64;
+pub(crate) const INVALID: u8 = 128;
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Projected {
@@ -109,6 +110,8 @@ pub(crate) struct Triangle {
     pub vertices: [u32; 3],
     pub surface: u32,
     pub even: Option<u32>,
+    pub turned: bool,
+    pub fog_base: Option<[f32; 3]>,
     pub min_x: usize,
     pub max_x: usize,
     pub min_y: usize,
@@ -139,6 +142,12 @@ pub(crate) struct Frame {
     pub height: usize,
     pub clear: u32,
     pub eye: [f32; 3],
+    pub light: Light,
+    pub linear: bool,
+    pub shadow: ShadowMap,
+    pub first_blend: usize,
+    pub front: Option<bool>,
+    pub blends: Blends,
     pub ascii: bool,
     pub vertices: Vec<Projected>,
     pub triangles: Vec<Triangle>,
@@ -153,6 +162,9 @@ pub(crate) struct Frame {
 impl Frame {
     pub fn bytes(&self) -> usize {
         (self.vertices.capacity() + self.polygon.capacity() + self.clipped.capacity()) * size_of::<Projected>()
+            + self.blends.bytes()
+            + self.shadow.bytes()
+            + self.light.bytes()
             + self.triangles.capacity() * size_of::<Triangle>()
             + self.surfaces.capacity() * size_of::<Surface>()
             + self.bands.capacity() * size_of::<Vec<u32>>()
@@ -165,6 +177,16 @@ impl Frame {
         self.height = height;
         self.half = [width as f32 * 0.5, height as f32 * 0.5];
         self.eye = view.eye;
+        self.linear = view.linear;
+        self.light.prepare(&view.light);
+        if let Some(projection) = self.light.projection {
+            self.shadow.begin(projection)?
+        } else {
+            self.shadow = ShadowMap::default()
+        }
+        self.blends.clear();
+        self.first_blend = usize::MAX;
+        self.front = None;
         self.ascii = view.ascii;
         let [r, g, b, a] = view.background.to_le_bytes();
         let premultiply = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
@@ -190,10 +212,14 @@ impl Frame {
             }
             budget -= count;
             let base = self.place(object, view.view_proj)?;
-            let index = self.surfaces.len() as u32;
-            self.surfaces.push(object.surface.clone());
-            for group in indices.as_chunks::<3>().0 {
-                self.submit([base + group[0], base + group[1], base + group[2]], index, &object.surface)?;
+            self.add_surface(object, base)?;
+        }
+        self.add_blended()?;
+        if self.linear {
+            for surface in &mut self.surfaces {
+                if surface.linear.is_none() {
+                    surface.linear = Some(gloss::Gloss::plain(surface));
+                }
             }
         }
         Ok(())
@@ -202,7 +228,11 @@ impl Frame {
     fn place(&mut self, object: &Instance, projection: Matrix) -> Result<u32, Error> {
         let m = object.transform;
         let whole = m.map(|col| transform(projection, col));
-        let tint = object.color.to_le_bytes().map(|c| c as f32 / 255.);
+        let tint = if self.linear {
+            gloss::decode(object.color.to_le_bytes())
+        } else {
+            object.color.to_le_bytes().map(|c| c as f32 / 255.)
+        };
         let turn = std::array::from_fn(|i| {
             let v = xyz(m[i]);
             let length = dot(v, v).max(1e-8);
@@ -217,9 +247,15 @@ impl Frame {
         for v in vertices {
             let [x, y, z] = v.position;
             let at = [x, y, z, 1.];
-            let mut color = v.color.to_le_bytes().map(|c| c as f32 / 255.);
-            for i in 0..3 {
-                color[i] *= tint[i]
+            let mut color = if self.linear {
+                gloss::decode(v.color.to_le_bytes())
+            } else {
+                v.color.to_le_bytes().map(|c| c as f32 / 255.)
+            };
+            let alpha = color[3];
+            color = mul(color, tint);
+            if !self.linear && object.surface.coverage == Coverage::Opaque {
+                color[3] = alpha
             }
             self.push_vertex(Projected {
                 clip: transform(whole, at),
@@ -313,7 +349,7 @@ impl Frame {
         let [p, mut q, mut r] = ids.map(corner);
         let mut area = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
         let front = area < 0.;
-        if !area.is_finite() || area == 0. || (!front && surface.culls) {
+        if !area.is_finite() || area == 0. || (!front && surface.culls) || self.front.is_some_and(|f| f != front) {
             return Ok(());
         }
         if front {
@@ -341,8 +377,14 @@ impl Frame {
         let z = corners.map(|v| v.screen[2] as f64);
         let inv = corners.map(|v| v.screen[3] as f64);
         let depth = [start, across, down].map(|v| (v[0] * z[0] + v[1] * z[1] + v[2] * z[2]) as f32);
-        let [a, b, c] = corners;
-        let even = (!self.ascii && a.color == b.color && a.color == c.color).then(|| pack(xyz(a.color)));
+        let turned = !front && surface.flips_back;
+        let flat = self.uniform(surface, corners, turned);
+        let (even, fog_base) = match flat {
+            Some(c) if self.linear => (Some(gloss::bytes(c)), None),
+            Some(c) if self.light.fogs() => (None, Some(c)),
+            Some(c) => (Some(pack(c)), None),
+            None => (None, None),
+        };
         let id = self.triangles.len();
         self.references += max_y / BAND - min_y / BAND + 1;
         if id >= MAX_TRIANGLES * 2 || self.references > 64 * 1024 * 1024 {
@@ -352,6 +394,8 @@ impl Frame {
             vertices: ids,
             surface: index,
             even,
+            turned,
+            fog_base,
             min_x,
             max_x,
             min_y,
