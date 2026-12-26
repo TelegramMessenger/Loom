@@ -1,6 +1,7 @@
 use std::mem::take;
 
 use crate::admission::MAX_CONTACTS;
+use crate::blocks::Blocks;
 use crate::collision::{LINEAR_SLOP, Manifold, ManifoldPoint, collide};
 use crate::distance::distance;
 use crate::math::{Transform, V2, cross_sv, dot, max, min};
@@ -9,9 +10,7 @@ use crate::physics_world::body_flags::AWAKE;
 use crate::physics_world::contact_flags::{EVENTS, LEFT_OUT, SENSOR, TOUCHING};
 use crate::support::{ContactView, collide_result};
 use crate::types::{Contact, ContactEvent, shape_flags};
-use crate::world::{Bodies, StaticContact, World, should_collide};
-
-const MANY_MOVES: usize = 8;
+use crate::world::{Bodies, StaticContact, World};
 
 fn match_impulse(p: &mut ManifoldPoint, old: &Manifold) {
     let source = if old.count > 0 && old.p0.id == p.id {
@@ -48,7 +47,7 @@ impl Bodies<'_> {
         self.shape_aabb(other, self.sim_of(other).earlier_transform()).upper.y > top + 2.0 * LINEAR_SLOP
     }
 
-    fn update_contact(&self, c: &mut Contact) -> u8 {
+    pub fn update_contact(&self, c: &mut Contact) -> u8 {
         let (a, b) = (c.body_a as usize, c.body_b as usize);
         if (self.states[a].flags | self.states[b].flags) & AWAKE == 0 {
             return 0;
@@ -93,45 +92,16 @@ impl Bodies<'_> {
 
 impl World {
     pub(crate) fn update_pairs(&mut self) {
-        let moves = take(&mut self.moves);
-        let mut found = take(&mut self.found_pairs);
-        found.clear();
-        let mut stack = take(&mut self.quad_stack);
-        let many =
-            moves.len() * MANY_MOVES > self.dynamic_tree.leaf_count() && self.quad_tree.build(&self.dynamic_tree);
-        for &s in &moves {
-            let shape = &self.shapes[s as usize];
-            if !shape.has(shape_flags::ALIVE) {
-                continue;
-            }
-            let mut candidate = |t: i32| {
-                if t != s
-                    && self.pairs.find(pair_key(s, t)) == -1
-                    && should_collide(shape, &self.shapes[t as usize], &self.sims, &self.joints)
-                    && found.len() < MAX_CONTACTS
-                {
-                    found.push((s, t));
-                }
-            };
-            if many {
-                self.quad_tree.visit(shape.fat, &mut stack, &mut candidate);
-            } else {
-                self.dynamic_tree.visit(shape.fat, &mut candidate);
-            }
-            if !shape.in_static_tree && !self.sims[shape.body as usize].is_static() {
-                self.static_tree.visit(shape.fat, &mut candidate);
-            }
-        }
-        self.quad_stack = stack;
-        for &s in &moves {
+        self.find_pairs();
+        for &s in &self.moves {
             self.shapes[s as usize].flags &= !shape_flags::MOVED;
         }
+        self.moves.clear();
+        let found = take(&mut self.found_pairs);
         for &(s, t) in &found {
             self.create_contact(s, t);
         }
         self.found_pairs = found;
-        self.moves = moves;
-        self.moves.clear();
     }
 
     fn create_contact(&mut self, s: i32, t: i32) {
@@ -193,11 +163,8 @@ impl World {
 
     pub(crate) fn collide(&mut self, dt: f32) {
         self.dynamic_tree.rebuild();
+        self.update_contacts();
         let mut results = take(&mut self.results);
-        let mut contacts = take(&mut self.contacts);
-        results.clear();
-        results.extend(contacts.iter_mut().map(|c| self.bodies().update_contact(c)));
-        self.contacts = contacts;
         self.drop_contacts_behind_others(&mut results, dt);
         self.finish_collide(&results);
         self.results = results;
@@ -299,7 +266,7 @@ impl World {
         -dot(relative, c.manifold.normal)
     }
 
-    pub fn contacts(&self) -> &[Contact] {
+    pub fn contacts(&self) -> &Blocks<Contact> {
         &self.contacts
     }
 
@@ -328,7 +295,7 @@ impl World {
     }
 
     pub fn visit_contact_impulses(&self, mut visit: impl FnMut(i32, i32, f32)) {
-        for c in &self.contacts {
+        for c in self.contacts.iter() {
             if c.flags & (TOUCHING | SENSOR) != TOUCHING || !(self.is_awake(c.body_a) || self.is_awake(c.body_b)) {
                 continue;
             }
@@ -340,14 +307,14 @@ impl World {
     }
 
     pub fn solver_stats(&self) -> SolverStats {
-        let mut stats = SolverStats { bundles: self.bundles.len(), ..SolverStats::default() };
-        for c in &self.contacts {
+        let mut stats = SolverStats { bundles: self.solving.work.coloring.len(), ..SolverStats::default() };
+        for c in self.contacts.iter() {
             if c.flags & (TOUCHING | SENSOR) == TOUCHING {
                 stats.touching += 1;
                 stats.one_point += usize::from(c.manifold.count == 1);
             }
         }
-        stats.bundle_lanes = self.coloring.slots().iter().filter(|&&slot| slot >= 0).count();
+        stats.bundle_lanes = self.solving.work.coloring.slots().iter().filter(|&&slot| slot >= 0).count();
         stats
     }
 }

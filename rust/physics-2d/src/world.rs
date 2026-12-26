@@ -1,10 +1,13 @@
 use std::mem::take;
+use std::sync::Arc;
 
 use crate::admission::{MAX_GEOMETRY_ROWS, MAX_SHAPES, WorldDef, valid, valid_vector};
+use crate::blocks::Blocks;
 use crate::body_islands::BodyIslands;
 use crate::box_tree::BoxTree;
 use crate::collision::{AABB_MARGIN, Poly, SPECULATIVE_DISTANCE};
-use crate::contact_coloring::ContactColoring;
+use crate::contacting::Contacting;
+use crate::crew::Shift;
 use crate::geometry::{Geometry, Hull, MAX_POLYGON_VERTICES};
 use crate::joint_plan::JointPlan;
 use crate::joints::Joint;
@@ -16,18 +19,9 @@ use crate::physics_buffer::PhysicsBuffer;
 use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, FIXED_ROTATION, KINEMATIC, SLEEP_ENABLED};
 use crate::physics_world::{IslandState, contact_flags};
 use crate::shape_bounds::shape_aabb;
-use crate::quad_tree::QuadTree;
-use crate::solver::{Bundle, Kernels, PointW};
+use crate::solving::Solving;
 use crate::step::Profile;
 use crate::types::{BodyDef, BodySim, BodyState, BodyType, Contact, ContactEvent, Shape, ShapeDef, shape_flags};
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct VelocityStep {
-    pub linear: V2,
-    pub angular: f32,
-    pub linear_damping: f32,
-    pub angular_damping: f32,
-}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StaticContact {
@@ -45,21 +39,17 @@ pub struct World {
     pub(crate) polygons: Vec<Poly>,
     pub(crate) free_shapes: Vec<i32>,
     pub(crate) geometry_rows: usize,
-    pub(crate) contacts: Vec<Contact>,
+    pub(crate) contacts: Blocks<Contact>,
     pub(crate) pairs: PairMap,
     pub(crate) static_tree: BoxTree,
     pub(crate) dynamic_tree: BoxTree,
     pub(crate) moves: Vec<i32>,
-    pub(crate) quad_tree: QuadTree,
-    pub(crate) quad_stack: Vec<i32>,
+    pub(crate) contacting: Arc<Shift<Contacting>>,
     pub(crate) found_pairs: Vec<(i32, i32)>,
     pub(crate) query_results: PhysicsBuffer<i32>,
     pub(crate) awake: PhysicsBuffer<i32>,
     pub(crate) fast: Vec<i32>,
-    pub(crate) velocity_steps: Vec<VelocityStep>,
-    pub(crate) coloring: ContactColoring,
-    pub(crate) bundles: Vec<Bundle>,
-    pub(crate) bundle_points: Vec<PointW>,
+    pub(crate) solving: Arc<Shift<Solving>>,
     pub(crate) solved_contacts: PhysicsBuffer<i32>,
     pub(crate) results: Vec<u8>,
     pub(crate) sweeps: Vec<f32>,
@@ -78,7 +68,6 @@ pub struct World {
     pub(crate) body_count: usize,
     pub(crate) awake_body_count: usize,
     pub(crate) step_count: usize,
-    pub(crate) kernels: Kernels,
     pub(crate) profiling: bool,
     pub(crate) profile: Profile,
     last_admission_error: Option<&'static str>,

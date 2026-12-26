@@ -6,6 +6,7 @@ use crate::joints::{Joint, JointType};
 use crate::lanes::{F4, I4, LANES, transpose};
 use crate::math::{V2, relative_angle};
 use crate::physics_world::body_flags::DYNAMIC;
+use crate::shared_state::SharedState;
 use crate::types::BodyState;
 
 const MOTOR: usize = 1;
@@ -86,18 +87,15 @@ struct Place {
 
 impl Motion {
     #[inline(always)]
-    fn gather(states: &[BodyState], ids: I4) -> Self {
-        let row = |i: i32| {
-            let s = &states[i as usize];
-            F4([s.v.x, s.v.y, s.w, f32::from_bits(s.flags)])
-        };
+    fn gather(states: &[SharedState], ids: I4) -> Self {
+        let row = |i: i32| states[i as usize].motion();
         let [a, b, c, d] = ids.0;
         let [x, y, w, flags] = transpose([row(a), row(b), row(c), row(d)]);
         Self { v: V2W { x, y }, w, flags }
     }
 
     #[inline(always)]
-    fn scatter(self, states: &mut [BodyState], ids: I4, moves: u32, fixed: u32) {
+    fn scatter(self, states: &[SharedState], ids: I4, moves: u32, fixed: u32) {
         let mut writes = moves;
         if fixed != 0 {
             for lane in 0..LANES {
@@ -106,12 +104,9 @@ impl Motion {
             }
         }
         let rows = transpose([self.v.x, self.v.y, self.w, self.flags]);
-        for (lane, F4([x, y, w, flags])) in rows.into_iter().enumerate() {
+        for (lane, motion) in rows.into_iter().enumerate() {
             if writes & (1 << lane) != 0 {
-                let s = &mut states[ids.0[lane] as usize];
-                s.v = V2::new(x, y);
-                s.w = w;
-                s.flags = flags.to_bits();
+                states[ids.0[lane] as usize].set_motion(motion);
             }
         }
     }
@@ -119,11 +114,8 @@ impl Motion {
 
 impl Place {
     #[inline(always)]
-    fn gather(states: &[BodyState], ids: I4) -> Self {
-        let row = |i: i32| {
-            let s = &states[i as usize];
-            F4([s.dp.x, s.dp.y, s.dq.x, s.dq.y])
-        };
+    fn gather(states: &[SharedState], ids: I4) -> Self {
+        let row = |i: i32| states[i as usize].place();
         let [a, b, c, d] = ids.0;
         let [px, py, qx, qy] = transpose([row(a), row(b), row(c), row(d)]);
         Self { dp: V2W { x: px, y: py }, dq: V2W { x: qx, y: qy } }
@@ -223,17 +215,17 @@ impl RevoluteRow {
         b.w += self.i_b * (rb.cross(p) + axial);
     }
 
-    fn warm_start(&self, states: &mut [BodyState]) {
+    fn warm_start(&self, states: &[SharedState]) {
         let (mut a, mut b) = (Motion::gather(states, self.a), Motion::gather(states, self.b));
-        let ra = Place::gather(states, self.a).dq.rotate(self.anchor_a);
-        let rb = Place::gather(states, self.b).dq.rotate(self.anchor_b);
+        let (pa, pb) = (Place::gather(states, self.a), Place::gather(states, self.b));
+        let (ra, rb) = (pa.dq.rotate(self.anchor_a), pb.dq.rotate(self.anchor_b));
         let axial = self.motor_impulse + self.lower_impulse - self.upper_impulse;
         self.push(&mut a, &mut b, (ra, rb), self.linear_impulse, axial);
         a.scatter(states, self.a, self.moves_a, self.fixed_a);
         b.scatter(states, self.b, self.moves_b, self.fixed_b);
     }
 
-    fn solve(&mut self, states: &mut [BodyState], use_bias: bool) {
+    fn solve(&mut self, states: &[SharedState], use_bias: bool) {
         let (mut a, mut b) = (Motion::gather(states, self.a), Motion::gather(states, self.b));
         let (pa, pb) = (Place::gather(states, self.a), Place::gather(states, self.b));
         if self.kind & MOTOR != 0 {
@@ -339,7 +331,6 @@ pub struct JointPlan {
     steps: Vec<i32>,
     rows: Vec<RevoluteRow>,
     fixed: Vec<i32>,
-    speeds: Vec<(V2, f32)>,
     impulses: Vec<Impulses>,
 }
 
@@ -359,7 +350,6 @@ impl JointPlan {
         (words + self.sorted.capacity() + self.steps.capacity()) * 4
             + self.rows.capacity() * size_of::<RevoluteRow>()
             + self.fixed.capacity() * 4
-            + self.speeds.capacity() * size_of::<(V2, f32)>()
             + self.impulses.capacity() * size_of::<Impulses>()
     }
 
@@ -439,7 +429,7 @@ impl JointPlan {
         }
     }
 
-    pub fn warm_start(&self, joints: &[Joint], states: &mut [BodyState]) {
+    pub fn warm_start(&self, joints: &[Joint], states: &[SharedState]) {
         for &step in &self.steps {
             if step < 0 {
                 joint_solver::warm_start(&joints[!step as usize], states);
@@ -449,7 +439,7 @@ impl JointPlan {
         }
     }
 
-    pub fn solve(&mut self, joints: &mut [Joint], states: &mut [BodyState], use_bias: bool) {
+    pub fn solve(&mut self, joints: &mut [Joint], states: &[SharedState], use_bias: bool) {
         for &step in &self.steps {
             if step < 0 {
                 joint_solver::solve(&mut joints[!step as usize], states, use_bias);
@@ -459,13 +449,11 @@ impl JointPlan {
         }
     }
 
-    pub fn save(&mut self, joints: &[Joint], states: &[BodyState]) {
-        self.speeds.clear();
+    pub fn save(&mut self, joints: &[Joint]) {
         self.impulses.clear();
         if self.fixed.is_empty() {
             return;
         }
-        self.speeds.extend(states.iter().map(|state| (state.v, state.w)));
         self.impulses.extend(self.steps.iter().filter(|step| **step < 0).map(|step| {
             let j = &joints[!step as usize];
             Impulses {
@@ -479,17 +467,14 @@ impl JointPlan {
         }));
     }
 
-    pub fn needs_the_first_order(&self, states: &[BodyState]) -> bool {
+    pub fn needs_the_first_order(&self, states: &[SharedState]) -> bool {
         self.fixed.iter().any(|&i| {
-            let state = &states[i as usize];
+            let state = states[i as usize].load();
             !(state.v.x.is_finite() && state.v.y.is_finite() && state.w.is_finite())
         })
     }
 
-    pub fn go_back(&mut self, active: &[i32], joints: &mut [Joint], states: &mut [BodyState]) {
-        for (state, &(v, w)) in states.iter_mut().zip(&self.speeds) {
-            (state.v, state.w) = (v, w);
-        }
+    pub fn go_back(&mut self, active: &[i32], joints: &mut [Joint]) {
         for (step, saved) in self.steps.iter().filter(|step| **step < 0).zip(&self.impulses) {
             let j = &mut joints[!step as usize];
             j.linear_impulse = saved.linear;

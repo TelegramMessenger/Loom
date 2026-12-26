@@ -1,4 +1,5 @@
 use crate::admission::{MAX_CONTACTS, MAX_GEOMETRY_ROWS, MAX_JOINTS};
+use crate::blocks::Blocks;
 use crate::math::min;
 use crate::physics_buffer::PhysicsBuffer;
 use crate::physics_world::body_flags::{ALIVE, AWAKE, DYNAMIC, KINEMATIC};
@@ -15,7 +16,7 @@ pub struct IslandWorld<'a, State, Sim, Contact, Joint> {
     pub awake: &'a mut PhysicsBuffer<i32>,
     pub states: &'a mut [State],
     pub sims: &'a mut [Sim],
-    pub contacts: &'a [Contact],
+    pub contacts: &'a Blocks<Contact>,
     pub solved_contacts: &'a mut PhysicsBuffer<i32>,
     pub contact_mask: u8,
     pub joints: &'a [Joint],

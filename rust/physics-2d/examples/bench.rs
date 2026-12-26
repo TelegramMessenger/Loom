@@ -22,7 +22,11 @@ impl Bench {
     fn run(&mut self, op: u32, input: &mut Input<'_>) -> bool {
         match op {
             0 => {
-                self.world = World::new(input.settings());
+                let mut settings = input.settings();
+                if let Some(workers) = std::env::var("WORKERS").ok().and_then(|text| text.parse().ok()) {
+                    settings.workers = workers;
+                }
+                self.world = World::new(settings);
                 self.world.set_kernels(script::kernels());
                 self.world.set_profiling(std::env::var_os("PHASES").is_some());
             }
@@ -75,6 +79,7 @@ fn main() -> io::Result<()> {
         held.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
         held.iter().for_each(|(name, bytes)| print!("{name} {}K, ", bytes / 1024));
         println!();
+        println!("{:?}", bench.world.solver_stats());
     }
     Ok(())
 }

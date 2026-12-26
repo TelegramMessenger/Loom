@@ -1,4 +1,5 @@
 use super::{Input, Output};
+use loom_physics_2d::blocks::Blocks;
 use loom_physics_2d::body_islands::{BodyIslands, IslandWorld};
 use loom_physics_2d::box_tree::BoxTree;
 use loom_physics_2d::contact_coloring::{ContactColoring, OVERFLOW};
@@ -255,7 +256,7 @@ fn islands(input: &mut Input, out: &mut Output) {
     }
     let mut states = Vec::new();
     let mut sims = Vec::new();
-    let mut contacts = Vec::new();
+    let mut contacts = Blocks::default();
     let mut joints = Vec::new();
     let mut awake = PhysicsBuffer::default();
     let mut solved = PhysicsBuffer::default();

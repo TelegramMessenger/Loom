@@ -5,7 +5,8 @@ fn held<T>(list: &Vec<T>) -> usize {
 }
 
 impl World {
-    pub fn memory_report(&self) -> [(&'static str, usize); 31] {
+    pub fn memory_report(&self) -> [(&'static str, usize); 30] {
+        let solving = &self.solving.work;
         [
             ("states", held(&self.states)),
             ("sims", held(&self.sims)),
@@ -13,20 +14,19 @@ impl World {
             ("shapes", held(&self.shapes)),
             ("polygons", held(&self.polygons)),
             ("free_shapes", held(&self.free_shapes)),
-            ("contacts", held(&self.contacts)),
+            ("contacts", self.contacts.bytes()),
             ("pairs", self.pairs.bytes()),
             ("static_tree", self.static_tree.bytes()),
             ("dynamic_tree", self.dynamic_tree.bytes()),
             ("moves", held(&self.moves)),
-            ("quad_tree", self.quad_tree.bytes() + held(&self.quad_stack)),
+            ("contacting", self.contacting.work.bytes() + self.contacting.bytes()),
             ("found_pairs", held(&self.found_pairs)),
             ("query_results", self.query_results.bytes()),
             ("awake", self.awake.bytes()),
             ("fast", held(&self.fast)),
-            ("velocity_steps", held(&self.velocity_steps)),
-            ("coloring", self.coloring.bytes()),
-            ("bundles", held(&self.bundles)),
-            ("bundle_points", held(&self.bundle_points)),
+            ("shared_states", held(&solving.states) + held(&solving.velocity_steps)),
+            ("coloring", solving.coloring.bytes()),
+            ("contact_rows", solving.row_bytes() + self.solving.bytes()),
             ("solved_contacts", self.solved_contacts.bytes()),
             ("results", held(&self.results)),
             ("sweeps", held(&self.sweeps)),

@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use crate::admission::{MAX_CONTACTS, MAX_GEOMETRY_ROWS};
+use crate::blocks::Blocks;
 use crate::lanes::LANES;
 use crate::physics_buffer::PhysicsBuffer;
 use crate::physics_world::{IslandState, PhysicsContact, body_flags, contact_flags};
@@ -36,6 +37,14 @@ impl ContactColoring {
     pub fn bytes(&self) -> usize {
         (self.slots.capacity() + self.taken.capacity() + self.counts.len() + self.starts.len() + self.spans.capacity())
             * 4
+    }
+
+    pub fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
     }
 
     pub fn slots(&self) -> &[i32] {
@@ -128,7 +137,7 @@ impl ContactColoring {
 
     pub fn color<C: PhysicsContact>(
         &mut self,
-        contacts: &mut [C],
+        contacts: &mut Blocks<C>,
         states: &[impl IslandState],
         solved: &mut PhysicsBuffer<i32>,
         active_mask: u8,

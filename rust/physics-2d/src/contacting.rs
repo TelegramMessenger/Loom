@@ -1,0 +1,211 @@
+use std::mem::swap;
+use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
+
+use crate::admission::MAX_CONTACTS;
+use crate::blocks::{BLOCK, Blocks};
+use crate::box_tree::BoxTree;
+use crate::collision::Poly;
+use crate::crew::{Shift, Work};
+use crate::joints::Joint;
+use crate::pair_map::{PairMap, pair_key};
+use crate::quad_tree::QuadTree;
+use crate::types::{BodySim, BodyState, Contact, Shape, shape_flags};
+use crate::world::{Bodies, World, should_collide};
+
+const SHAPES: usize = 32;
+const MANY_SHAPES: usize = 256;
+const MANY_CONTACTS: usize = 1024;
+const MANY_MOVES: usize = 8;
+
+const SEARCH: u32 = 0;
+const UPDATE: u32 = 1;
+
+#[derive(Debug, Default)]
+struct Search {
+    found: Vec<(i32, i32)>,
+    stack: Vec<i32>,
+}
+
+#[derive(Debug, Default)]
+struct Update {
+    contacts: Vec<Contact>,
+    results: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Contacting {
+    states: Vec<BodyState>,
+    sims: Vec<BodySim>,
+    shapes: Vec<Shape>,
+    polygons: Vec<Poly>,
+    joints: Vec<Joint>,
+    pairs: PairMap,
+    static_tree: BoxTree,
+    dynamic_tree: BoxTree,
+    moves: Vec<i32>,
+    quad_tree: QuadTree,
+    uses_quads: bool,
+    searches: Vec<Mutex<Search>>,
+    updates: Vec<Mutex<Update>>,
+    blocks: usize,
+}
+
+impl Default for Contacting {
+    fn default() -> Self {
+        Self {
+            states: Vec::new(),
+            sims: Vec::new(),
+            shapes: Vec::new(),
+            polygons: Vec::new(),
+            joints: Vec::new(),
+            pairs: PairMap::with_capacity(0),
+            static_tree: BoxTree::default(),
+            dynamic_tree: BoxTree::default(),
+            moves: Vec::new(),
+            quad_tree: QuadTree::default(),
+            uses_quads: false,
+            searches: Vec::new(),
+            updates: Vec::new(),
+            blocks: 0,
+        }
+    }
+}
+
+fn open<T>(cell: &mut Mutex<T>) -> &mut T {
+    cell.get_mut().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Contacting {
+    pub fn bytes(&self) -> usize {
+        let searches = self.searches.iter().map(|cell| {
+            let cell = cell.lock().unwrap_or_else(PoisonError::into_inner);
+            cell.found.capacity() * size_of::<(i32, i32)>() + cell.stack.capacity() * 4
+        });
+        let updates = self.updates.iter().map(|cell| {
+            let cell = cell.lock().unwrap_or_else(PoisonError::into_inner);
+            cell.results.capacity() + cell.contacts.capacity() * size_of::<Contact>()
+        });
+        searches.sum::<usize>()
+            + updates.sum::<usize>()
+            + self.searches.capacity() * size_of::<Mutex<Search>>()
+            + self.updates.capacity() * size_of::<Mutex<Update>>()
+            + self.quad_tree.bytes()
+    }
+
+    fn swap_blocks(&mut self, contacts: &mut Blocks<Contact>) {
+        for (cell, block) in self.updates.iter_mut().zip(contacts.blocks_mut()) {
+            swap(&mut open(cell).contacts, block);
+        }
+    }
+
+    fn search(&self, part: usize, Search { found, stack }: &mut Search) {
+        found.clear();
+        for &s in self.moves.iter().skip(part * SHAPES).take(SHAPES) {
+            let shape = &self.shapes[s as usize];
+            if !shape.has(shape_flags::ALIVE) {
+                continue;
+            }
+            let mut candidate = |t: i32| {
+                if t != s
+                    && self.pairs.find(pair_key(s, t)) == -1
+                    && should_collide(shape, &self.shapes[t as usize], &self.sims, &self.joints)
+                    && found.len() < MAX_CONTACTS
+                {
+                    found.push((s, t));
+                }
+            };
+            if self.uses_quads {
+                self.quad_tree.visit(shape.fat, stack, &mut candidate);
+            } else {
+                self.dynamic_tree.visit(shape.fat, &mut candidate);
+            }
+            if !shape.in_static_tree && !self.sims[shape.body as usize].is_static() {
+                self.static_tree.visit(shape.fat, &mut candidate);
+            }
+        }
+    }
+
+    fn update(&self, Update { contacts, results }: &mut Update) {
+        let bodies = Bodies {
+            states: &self.states,
+            sims: &self.sims,
+            shapes: &self.shapes,
+            polygons: &self.polygons,
+        };
+        results.clear();
+        results.reserve_exact(contacts.len());
+        results.extend(contacts.iter_mut().map(|c| bodies.update_contact(c)));
+    }
+}
+
+impl Work for Contacting {
+    fn parts(&self, task: u32) -> (Range<usize>, bool) {
+        (0..if task == SEARCH { self.moves.len().div_ceil(SHAPES) } else { self.blocks }, true)
+    }
+
+    fn run(&self, task: u32, part: usize) {
+        if task == SEARCH {
+            self.search(part, &mut self.searches[part].lock().unwrap_or_else(PoisonError::into_inner));
+        } else {
+            self.update(&mut self.updates[part].lock().unwrap_or_else(PoisonError::into_inner));
+        }
+    }
+}
+
+impl World {
+    fn lend(&mut self) -> &mut Contacting {
+        let work = Shift::work_mut(&mut self.contacting);
+        swap(&mut work.states, &mut self.states);
+        swap(&mut work.sims, &mut self.sims);
+        swap(&mut work.shapes, &mut self.shapes);
+        swap(&mut work.polygons, &mut self.polygons);
+        swap(&mut work.joints, &mut self.joints);
+        swap(&mut work.pairs, &mut self.pairs);
+        swap(&mut work.static_tree, &mut self.static_tree);
+        swap(&mut work.dynamic_tree, &mut self.dynamic_tree);
+        swap(&mut work.moves, &mut self.moves);
+        work
+    }
+
+    pub(crate) fn find_pairs(&mut self) {
+        let count = self.moves.len();
+        let workers = if count < MANY_SHAPES { 1 } else { self.def.workers as usize };
+        let many = count * MANY_MOVES > self.dynamic_tree.leaf_count();
+        let work = self.lend();
+        work.uses_quads = many && work.quad_tree.build(&work.dynamic_tree);
+        let parts = count.div_ceil(SHAPES);
+        if work.searches.len() < parts {
+            work.searches.resize_with(parts, Mutex::default);
+        }
+        Shift::run(&mut self.contacting, workers, parts, |shift| shift.stage(SEARCH));
+        self.lend();
+        let work = Shift::work_mut(&mut self.contacting);
+        self.found_pairs.clear();
+        for cell in &mut work.searches[..parts] {
+            let found = &open(cell).found;
+            let left = MAX_CONTACTS - self.found_pairs.len();
+            self.found_pairs.extend(&found[..found.len().min(left)]);
+        }
+    }
+
+    pub(crate) fn update_contacts(&mut self) {
+        let workers = if self.contacts.len() < MANY_CONTACTS { 1 } else { self.def.workers as usize };
+        let blocks = self.contacts.len().div_ceil(BLOCK);
+        self.lend();
+        let work = Shift::work_mut(&mut self.contacting);
+        work.blocks = blocks;
+        if work.updates.len() < blocks {
+            work.updates.resize_with(blocks, Mutex::default);
+        }
+        work.swap_blocks(&mut self.contacts);
+        Shift::run(&mut self.contacting, workers, blocks, |shift| shift.stage(UPDATE));
+        self.lend();
+        let work = Shift::work_mut(&mut self.contacting);
+        work.swap_blocks(&mut self.contacts);
+        self.results.clear();
+        for cell in &mut work.updates[..blocks] {
+            self.results.extend_from_slice(&open(cell).results);
+        }
+    }
+}

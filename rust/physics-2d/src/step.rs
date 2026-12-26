@@ -1,18 +1,21 @@
-use std::mem::take;
+use std::mem::{swap, take};
 use std::time::Instant;
 
 use crate::body_islands::IslandWorld;
 use crate::collision::{AABB_MARGIN, SPECULATIVE_DISTANCE};
-use crate::contact_coloring::OVERFLOW;
 use crate::contact_softness::ContactSoftness;
-use crate::joints::JointType;
-use crate::math::{PI, V2, integrate_rotation, length, length_squared, min, mul_rot, normalize, vmax, vmin};
+use crate::crew::Shift;
+use crate::joint_plan::JointPlan;
+use crate::joints::{Joint, JointType};
+use crate::math::{PI, V2, length, length_squared, min, mul_rot, normalize, vmax, vmin};
 use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, KINEMATIC, SLEEP_ENABLED};
 use crate::physics_world::contact_flags::{LEFT_OUT, SENSOR, TOUCHING};
 use crate::physics_world::{IslandSim, IslandState};
-use crate::solver::{self, Bundle, Kernels, PointW, PrepareParams, Restitution, Rows, Solve, Stage};
+use crate::shared_state::SharedState;
+use crate::solver::{Kernels, Restitution, Solve};
+use crate::solving::{MANY_CONTACTS, Settings, Solving, VelocityStep};
 use crate::types::{BodyState, shape_flags};
-use crate::world::{Bodies, VelocityStep, World};
+use crate::world::{Bodies, World};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Profile {
@@ -87,7 +90,7 @@ impl World {
     }
 
     pub fn set_kernels(&mut self, kernels: Kernels) {
-        self.kernels = kernels;
+        Shift::work_mut(&mut self.solving).settings.kernels = kernels;
     }
 
     pub fn profile(&self) -> Profile {
@@ -105,69 +108,52 @@ impl World {
         let soft = ContactSoftness::new(contact_hertz, def.contact_damping_ratio, h);
         let static_soft = ContactSoftness::new(2.0 * contact_hertz, def.contact_damping_ratio, h);
         let joint_soft = ContactSoftness::new(2.0 * def.contact_hertz, def.joint_damping_ratio, h);
+        let many = self.contacts.len() > MANY_CONTACTS && def.workers > 1;
         self.plan_velocities(h);
         self.prepare_joints(h, joint_soft);
         self.color_contacts();
-        let params = PrepareParams { soft, static_soft };
-        self.joint_plan.save(&self.joints, &self.states);
-        self.prepare_contacts(params);
-        self.run_substeps(h, substeps);
-        if self.joint_plan.needs_the_first_order(&self.states) {
-            self.joint_plan.go_back(self.active_joints.as_slice(), &mut self.joints, &mut self.states);
-            self.plan_velocities(h);
-            self.prepare_contacts(params);
-            self.run_substeps(h, substeps);
-        }
-        self.joint_plan.store(&mut self.joints);
-        solver::store_bundles(&mut self.contacts, &self.bundles, &self.bundle_points);
-    }
-
-    fn prepare_contacts(&mut self, params: PrepareParams) {
-        solver::prepare_bundles(
-            &self.states,
-            &self.sims,
-            &self.contacts,
-            &self.coloring,
-            &mut self.bundles,
-            &mut self.bundle_points,
-            params,
-        );
-    }
-
-    fn run_substeps(&mut self, h: f32, substeps: i32) {
-        let (def, kernels, inv_h) = (self.def, self.kernels, 1.0 / h);
-        let (coloring, awake) = (&self.coloring, self.awake.as_slice());
-        let (bundles, points) = (&mut self.bundles[..], &mut self.bundle_points[..]);
-        let mut contacts = |stage, states: &mut [BodyState]| {
-            kernels.run(stage, coloring, Rows { bundles: &mut *bundles, points: &mut *points }, states)
+        self.joint_plan.save(&self.joints);
+        let solving = Shift::work_mut(&mut self.solving);
+        let inv_h = 1.0 / h;
+        solving.settings = Settings {
+            h,
+            max_linear: def.max_linear_speed,
+            max_angular: 0.25 * PI * inv_h,
+            push: Solve::push(inv_h, def.contact_push_max_velocity, soft, static_soft),
+            relax: Solve::relax(inv_h),
+            restitution: Restitution { threshold: def.restitution_threshold },
+            kernels: solving.settings.kernels,
         };
-        let states = &mut self.states[..];
-        let (joints, plan) = (&mut self.joints[..], &mut self.joint_plan);
-        let push = Stage::Solve(Solve { inv_h, max_bias: def.contact_push_max_velocity, use_bias: true });
-        let relax = Stage::Solve(Solve { inv_h, max_bias: 0.0, use_bias: false });
-        for _ in 0..substeps {
-            integrate_velocities(states, awake, &self.velocity_steps, 0.25 * PI * inv_h, def.max_linear_speed);
-            plan.warm_start(joints, states);
-            contacts(Stage::WarmStart, states);
-            plan.solve(joints, states, true);
-            contacts(push, states);
-            for &i in awake {
-                let state = &mut states[i as usize];
-                state.dq = integrate_rotation(state.dq, h * state.w);
-                state.dp += h * state.v;
+        solving.states.resize_with(self.states.len(), SharedState::default);
+        swap(&mut solving.sims, &mut self.sims);
+        swap(&mut solving.contacts, &mut self.contacts);
+        swap(&mut solving.awake, &mut self.awake);
+        let workers = if many { def.workers as usize } else { 1 };
+        let parts = solving.most_parts();
+        Shift::run(&mut self.solving, workers, parts, |shift| {
+            let (states, joints, plan) = (&self.states[..], &mut self.joints[..], &mut self.joint_plan);
+            shift.solve(states, joints, plan, substeps);
+            if plan.needs_the_first_order(&shift.work.states) {
+                plan.go_back(self.active_joints.as_slice(), joints);
+                shift.solve(states, joints, plan, substeps);
             }
-            plan.solve(joints, states, false);
-            contacts(relax, states);
-        }
-        contacts(Stage::Restitution(Restitution { threshold: def.restitution_threshold }), states);
+        });
+        let solving = Shift::work_mut(&mut self.solving);
+        swap(&mut solving.sims, &mut self.sims);
+        swap(&mut solving.contacts, &mut self.contacts);
+        swap(&mut solving.awake, &mut self.awake);
+        self.states.iter_mut().zip(&solving.states).for_each(|(state, shared)| *state = shared.load());
+        self.joint_plan.store(&mut self.joints);
+        solving.store(&mut self.contacts);
     }
 
     fn plan_velocities(&mut self, h: f32) {
         let gravity = self.def.gravity;
-        self.velocity_steps.clear();
+        let steps = &mut Shift::work_mut(&mut self.solving).velocity_steps;
+        steps.clear();
         for &i in self.awake.as_slice() {
             let s = &mut self.sims[i as usize];
-            self.velocity_steps.push(VelocityStep {
+            steps.push(VelocityStep {
                 linear: h * s.inv_mass * (s.mass * s.gravity_scale * gravity + s.force),
                 angular: h * s.inv_i * s.torque,
                 linear_damping: 1.0 / (1.0 + h * s.linear_damping),
@@ -183,12 +169,7 @@ impl World {
 
     fn color_contacts(&mut self) {
         let mask = TOUCHING | SENSOR | LEFT_OUT;
-        let (bundles, points) =
-            self.coloring.color(&mut self.contacts, &self.states, &mut self.solved_contacts, mask, |c, color| {
-                if color == OVERFLOW || c.manifold.count > 1 { 2 } else { 1 }
-            });
-        self.bundles.resize(bundles, Bundle::default());
-        self.bundle_points.resize(points, PointW::default());
+        Shift::work_mut(&mut self.solving).color(&mut self.contacts, &self.states, &mut self.solved_contacts, mask);
     }
 
     fn finalize(&mut self, dt: f32) {
@@ -305,28 +286,21 @@ impl World {
     }
 }
 
-fn integrate_velocities(
-    states: &mut [BodyState],
-    awake: &[i32],
-    steps: &[VelocityStep],
-    max_angular: f32,
-    max_linear: f32,
-) {
-    for (&i, step) in awake.iter().zip(steps) {
-        let state = &mut states[i as usize];
-        if state.flags & DYNAMIC == 0 {
-            continue;
+impl Shift<Solving> {
+    fn solve(&self, states: &[BodyState], joints: &mut [Joint], plan: &mut JointPlan, substeps: i32) {
+        let shared = &self.work.states[..];
+        shared.iter().zip(states).for_each(|(shared, state)| shared.store(state));
+        self.prepare();
+        for _ in 0..substeps {
+            self.integrate_velocities();
+            plan.warm_start(joints, shared);
+            self.warm_start();
+            plan.solve(joints, shared, true);
+            self.push();
+            self.integrate_places();
+            plan.solve(joints, shared, false);
+            self.relax();
         }
-        let mut v = state.v * step.linear_damping + step.linear;
-        let mut w = state.w * step.angular_damping + step.angular;
-        if w * w > max_angular * max_angular {
-            w = if w > 0.0 { max_angular } else { -max_angular };
-        }
-        let speed_squared = length_squared(v);
-        if speed_squared > max_linear * max_linear {
-            v *= max_linear / speed_squared.sqrt();
-        }
-        state.v = v;
-        state.w = w;
+        self.restitution();
     }
 }

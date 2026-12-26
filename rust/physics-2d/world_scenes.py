@@ -223,6 +223,30 @@ def turns(workers):
     return s
 
 
+def crowd(workers, rolling):
+    s = Scene("rolling-crowd" if rolling else "crowd", workers=workers, max_bodies=1400)
+    box_of_all = floor(s, 40)
+    for side in (-1, 1):
+        s.shape(box_of_all, box(1, 60, center=(side * 20.5, 30)))
+    s.shape(box_of_all, box(12, 3, center=(0, 6)), sensor=True)
+    wedge = polygon([(-0.5, -0.4), (0.5, -0.3), (0, 0.5)])
+    forms = box(0.8, 0.8), circle(0.45), capsule((-0.25, 0), (0.25, 0), 0.3), wedge
+    for i in range(1200):
+        x, y = (i % 40 - 19.5) * 0.98, 0.6 + i // 40 * 0.97
+        body = s.body(f"one-{i}", position=(x + i % 7 * 0.01, y), angle=i % 11 * 0.2, velocity=(i % 5 - 2, -2),
+                      bullet=i % 97 == 0)
+        s.shape(body, forms[i % 4], friction=0.3 + i % 3 * 0.2, restitution=(i % 13 == 0) * 0.4,
+                rolling_resistance=(rolling and i % 3 == 0) * 0.02, events=i % 5 == 0)
+    links = [s.joint("revolute", body - k, body - k - 1, local_anchor_a=(0.49, 0), local_anchor_b=(-0.49, 0))
+             for k in range(0, 60, 2)]
+    s.steps(25)
+    for k in range(90):
+        s.velocity(body - k * 13, ((-1) ** k * 60, 25))
+    s.steps(25)
+    s.destroy_joint(links[0])
+    return s
+
+
 def platforms(workers):
     s = Scene("one-way-and-sensors", workers=workers, gravity=(0, 10))
     fixed = s.body("bridge", kind="static")
@@ -424,6 +448,8 @@ def scenes(workers=1):
     yield queries(workers)
     yield admission(workers)
     yield reconfigure(workers)
+    yield crowd(workers, False)
+    yield crowd(workers, True)
     for seed in (2, 17, 53, 101, 360, 65537):
         yield random_scene(workers, seed)
     for seed in range(12):

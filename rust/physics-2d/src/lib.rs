@@ -1,14 +1,19 @@
 #![forbid(unsafe_code)]
 
 pub mod admission;
+pub mod blocks;
 pub mod body_islands;
 pub mod box_tree;
 pub mod collision;
 pub mod contact_coloring;
 pub mod contact_softness;
+mod contacting;
 mod contacts;
 mod continuous;
+mod crew;
 pub mod distance;
+#[cfg(target_arch = "x86_64")]
+mod fused;
 pub mod geometry;
 mod joint_plan;
 mod joint_solver;
@@ -23,7 +28,9 @@ mod quad_tree;
 mod queries;
 mod shape_bounds;
 pub mod shape_cast;
-pub mod solver;
+mod shared_state;
+mod solver;
+mod solving;
 mod step;
 mod support;
 pub mod types;

@@ -1,3 +1,4 @@
+use crate::blocks::Blocks;
 use crate::box_tree::BoxTree;
 use crate::collision::{FLUSH_TOLERANCE, SINKING_IN_ONE_STEP};
 use crate::math::{Transform, V2, dot, inv_rotate, max, min, rotate};
@@ -18,7 +19,7 @@ pub(crate) mod collide_result {
 #[derive(Clone, Copy)]
 pub(crate) struct ContactView<'a> {
     pub bodies: Bodies<'a>,
-    pub contacts: &'a [Contact],
+    pub contacts: &'a Blocks<Contact>,
 }
 
 impl Bodies<'_> {
