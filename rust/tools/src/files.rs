@@ -63,3 +63,38 @@ pub fn module(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleS
         text,
     })
 }
+
+pub fn is_module(source: &str) -> bool {
+    use loom_compiler::{Lexer, Parser, syntax::Stmt};
+    let Ok(tokens) = Lexer::new(source, 0, 1).tokens() else {
+        return false;
+    };
+    let Ok(file) = Parser::new(tokens, false).file(false) else {
+        return false;
+    };
+    file.roots.is_empty()
+        && file.handlers.is_empty()
+        && file.sources.is_empty()
+        && file.meta.is_empty()
+        && file.requirements.is_empty()
+        && file.shaders.is_empty()
+        && file.voxels.is_empty()
+        && file.game_assets.is_empty()
+        && file.title.is_empty()
+        && file
+            .state
+            .iter()
+            .all(|(name, _, _)| file.constant_names.contains(name))
+        && (!file.components.is_empty()
+            || !file.functions.is_empty()
+            || file.action_functions.values().any(|f| {
+                !f.is_async
+                    && matches!(
+                        f.body.as_slice(),
+                        [Stmt::Host(..) | Stmt::CallAction { .. }]
+                    )
+            })
+            || !file.state.is_empty()
+            || !file.types.is_empty()
+            || !file.module_imports.is_empty())
+}

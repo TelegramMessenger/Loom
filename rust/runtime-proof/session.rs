@@ -249,6 +249,12 @@ fn step<'a>(session: &mut Option<Session<'a>>, bytes: &'a [u8], frame: &[u8]) ->
             } else {
                 let s = session.as_mut().ok_or("missing session")?;
                 match op {
+                    "advance" => {
+                        let Input::Double(seconds) = items[arg] else {
+                            return Err("expected clock time".into());
+                        };
+                        s.step(&[Event::Clock(seconds)]).map_err(err)?;
+                    }
                     "set" => {
                         let input = slots(s.document(), r.record(arg)?, items)?;
                         let events = input

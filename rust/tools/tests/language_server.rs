@@ -1,0 +1,268 @@
+#![forbid(unsafe_code)]
+
+use loom_tools::{
+    Value,
+    docs::quote,
+    json,
+    lsp::{navigation, server::Server},
+    protocol::Fields,
+};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+fn value(s: &str) -> Value {
+    json::read(s.as_bytes(), 200000, 48, false).unwrap()
+}
+struct Client(Server);
+impl Client {
+    fn new() -> Self {
+        let mut c = Self(Server::default());
+        c.ask("initialize", "{}");
+        c
+    }
+    fn ask(&mut self, m: &str, p: &str) -> Value {
+        self.0
+            .handle(
+                Ok(value(&format!(
+                    r#"{{"id":1,"method":{},"params":{p}}}"#,
+                    quote(m)
+                ))),
+                false,
+            )
+            .unwrap()
+    }
+    fn tell(&mut self, m: &str, p: &str) {
+        assert!(
+            self.0
+                .handle(
+                    Ok(value(&format!(r#"{{"method":{},"params":{p}}}"#, quote(m)))),
+                    false
+                )
+                .is_none()
+        )
+    }
+    fn open(&mut self, u: &str, s: &str) {
+        self.tell(
+            "textDocument/didOpen",
+            &format!(
+                r#"{{"textDocument":{{"uri":{},"text":{},"version":1}}}}"#,
+                quote(u),
+                quote(s)
+            ),
+        )
+    }
+    fn change(&mut self, u: &str, edit: &str) {
+        self.tell(
+            "textDocument/didChange",
+            &format!(
+                r#"{{"textDocument":{{"uri":{},"version":2}},"contentChanges":[{edit}]}}"#,
+                quote(u)
+            ),
+        )
+    }
+    fn issues(&mut self) -> BTreeMap<String, Vec<Value>> {
+        let mut out = BTreeMap::new();
+        while self.0.has_work() {
+            if let Some(v) = self.0.work() {
+                let p = v.field("params");
+                out.insert(
+                    p.string("uri").unwrap().into(),
+                    p.field("diagnostics").as_list().unwrap().to_vec(),
+                );
+            }
+        }
+        out
+    }
+}
+struct Folder(PathBuf);
+impl Folder {
+    fn new(files: &[(&str, &str)]) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir()
+            .join(format!(
+                "loom-tools-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ))
+            .join("Loom");
+        fs::create_dir_all(&dir).unwrap();
+        for &(name, source) in files {
+            fs::write(dir.join(name), source).unwrap()
+        }
+        Self(dir.canonicalize().unwrap())
+    }
+    fn uri(&self, name: &str) -> String {
+        navigation::uri(&self.0.join(name))
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+fn span(v: &Value) -> [i64; 4] {
+    let a = v.field("start");
+    let b = v.field("end");
+    [
+        a.integer("line").unwrap(),
+        a.integer("character").unwrap(),
+        b.integer("line").unwrap(),
+        b.integer("character").unwrap(),
+    ]
+}
+fn at(u: &str, row: i64, col: i64) -> String {
+    format!(
+        r#"{{"textDocument":{{"uri":{}}},"position":{{"line":{row},"character":{col}}},"context":{{"includeDeclaration":true}}}}"#,
+        quote(u)
+    )
+}
+
+#[test]
+fn mistakes_are_reported_while_typing_and_go_away() {
+    let mut c = Client::new();
+    let u = "untitled:a";
+    c.open(u, "Text(\"🙂\"); Txt(\"a\")");
+    let first = &c.issues()[u][0];
+    assert_eq!(span(first.field("range")), [0, 12, 0, 15]);
+    assert_eq!(first.integer("severity"), Some(1));
+    c.change(u,r#"{"range":{"start":{"line":0,"character":12},"end":{"line":0,"character":15}},"text":"Text"}"#);
+    assert!(c.issues()[u].is_empty());
+    c.change(u, r#"{"text":"Text("}"#);
+    assert_eq!(c.issues()[u].len(), 1);
+    c.tell(
+        "textDocument/didClose",
+        r#"{"textDocument":{"uri":"untitled:a"}}"#,
+    );
+    assert!(c.issues()[u].is_empty());
+}
+#[test]
+fn cross_file_definitions_references_and_open_module_changes() {
+    let root = Folder::new(&[
+        (
+            "parts.loom",
+            "component Tile(text) { Text(text) }\nlet caption = \"Inbox\"",
+        ),
+        (
+            "one.loom",
+            "import parts from \"./parts.loom\"\nparts.Tile(text: parts.caption)",
+        ),
+        ("two.loom", "import \"./parts.loom\"\nTile(text: \"b\")"),
+        ("other.loom", "component Tile(a) { Text(a) }\nTile(a: 1)"),
+    ]);
+    let mut c = Client::new();
+    let one = root.uri("one.loom");
+    let parts = root.uri("parts.loom");
+    c.0.environment.prelude =
+        Some(loom_compiler::Prelude::parse("component Badge(text) { Text(text) }").unwrap());
+    c.open(&one, &fs::read_to_string(root.0.join("one.loom")).unwrap());
+    assert!(c.issues()[&one].is_empty());
+    let req = at(&one, 1, 8);
+    let result = c.ask("textDocument/definition", &req);
+    assert_eq!(result.field("result").string("uri"), Some(parts.as_str()));
+    assert_eq!(span(result.field("result").field("range")), [0, 10, 0, 14]);
+    let result = c.ask("textDocument/references", &req);
+    let refs = result.field("result").as_list().unwrap();
+    assert_eq!(refs.len(), 3);
+    let uris: std::collections::BTreeSet<_> = refs.iter().filter_map(|v| v.string("uri")).collect();
+    assert_eq!(
+        uris,
+        [parts.as_str(), one.as_str(), root.uri("two.loom").as_str()]
+            .into_iter()
+            .collect()
+    );
+    c.open(
+        &parts,
+        "component Tile(text, more) { Text(text + more) }\nlet caption = \"Inbox\"",
+    );
+    assert!(c.issues()[&one][0].string("message").is_some());
+    c.tell(
+        "textDocument/didClose",
+        &format!(r#"{{"textDocument":{{"uri":{}}}}}"#, quote(&parts)),
+    );
+    assert!(c.issues()[&one].is_empty());
+    c.open("untitled:c", "Badge(text: \"a\")");
+    assert_eq!(
+        c.ask("textDocument/definition", &at("untitled:c", 0, 2))
+            .field("result"),
+        &Value::Null
+    );
+}
+#[test]
+fn outlines_and_formatting() {
+    let mut c = Client::new();
+    let u = "untitled:a";
+    c.open(
+        u,
+        "state a = 1\ncomponent Row(x) {\nlet y = x\nText(y)\n}\non open { a = 2 }\nRow(x: a)",
+    );
+    let reply = c.ask("textDocument/documentSymbol", &at(u, 0, 0));
+    let symbols = reply.field("result").as_list().unwrap();
+    assert_eq!(
+        symbols
+            .iter()
+            .filter_map(|i| i.string("name"))
+            .collect::<Vec<_>>(),
+        ["a", "Row", "on open"]
+    );
+    assert_eq!(span(symbols[1].field("range")), [1, 0, 4, 1]);
+    assert_eq!(span(symbols[1].field("selectionRange")), [1, 10, 1, 13]);
+    let reply = c.ask(
+        "textDocument/formatting",
+        r#"{"textDocument":{"uri":"untitled:a"},"options":{"tabSize":2,"insertSpaces":true}}"#,
+    );
+    assert!(
+        reply.field("result").as_list().unwrap()[0]
+            .string("newText")
+            .unwrap()
+            .contains("\n  let y = x\n  Text(y)\n}")
+    );
+}
+#[test]
+fn a_module_changed_on_disk_is_read_when_a_document_is_saved() {
+    let root = Folder::new(&[("parts.loom", "component Tile(a) { Text(a) }")]);
+    let main = root.uri("main.loom");
+    let mut c = Client::new();
+    c.open(&main, "import \"./parts.loom\"\nTile(a: 1)");
+    assert!(c.issues()[&main].is_empty());
+    fs::write(root.0.join("parts.loom"), "component Row(a) { Text(a) }").unwrap();
+    c.tell("textDocument/didSave", &at(&main, 0, 0));
+    assert_eq!(c.issues()[&main].len(), 1);
+}
+#[test]
+fn lost_edits_suspend_a_document_until_full_text_arrives() {
+    let mut c = Client::new();
+    let u = "untitled:a";
+    for invalid in [
+        r#"{"range":{"start":{"line":0,"character":5},"end":{"line":0,"character":0}},"text":""}"#,
+        r#"{"text":false}"#,
+    ] {
+        c.open(u, "Text(\"a\")");
+        assert!(c.issues()[u].is_empty());
+        c.change(u, invalid);
+        assert!(
+            c.issues()[u][0]
+                .string("message")
+                .unwrap()
+                .contains("lost an edit")
+        );
+        assert!(
+            c.ask("textDocument/documentSymbol", &at(u, 0, 0))
+                .contains("error")
+        );
+        c.change(u,r#"{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":" "}"#);
+        assert!(
+            c.ask("textDocument/documentSymbol", &at(u, 0, 0))
+                .contains("error")
+        );
+        c.change(u, r#"{"text":"Text(\"b\")"}"#);
+        assert!(
+            !c.ask("textDocument/documentSymbol", &at(u, 0, 0))
+                .contains("error")
+        );
+        assert!(c.issues()[u].is_empty());
+    }
+}

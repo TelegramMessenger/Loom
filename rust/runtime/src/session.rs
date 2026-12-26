@@ -1,4 +1,5 @@
 mod pending;
+mod timers;
 use crate::document::{ActionOp, Document};
 use crate::host::{Binding, Effect, Hosts, Kind, Subscription};
 use crate::model::*;
@@ -124,6 +125,7 @@ pub struct EvaluatedProperty {
 #[derive(Default)]
 struct FrameState {
     pending: pending::Pending,
+    timers: timers::Timers,
     effects: Vec<Effect>,
     subscriptions: Vec<Subscription>,
     dependencies: crate::dependencies::Dependencies,
@@ -436,6 +438,13 @@ impl Turn<'_, '_> {
                         .get_mut(id.0 as usize)
                         .ok_or(Error::InvalidReference)? = value;
                 }
+                ActionOp::Timer(kind, delay, key, target, body) => {
+                    self.schedule(kind, delay, key, target, body, locals, depth)?
+                }
+                ActionOp::CancelTimer(expr) => {
+                    let handle = self.eval(expr, locals)?;
+                    self.cancel_timer(handle)?;
+                }
                 ActionOp::AwaitHost(ref call, ref site) => {
                     return self.suspend(
                         std::slice::from_ref(call),
@@ -701,6 +710,7 @@ impl<'a> Session<'a> {
             return self.set_scalar_tree(*slot, *input);
         }
         let mut next = FrameState::default();
+        next.timers = self.frame.timers.transfer(self.values(), &mut next.arena)?;
         next.pending = self
             .frame
             .pending

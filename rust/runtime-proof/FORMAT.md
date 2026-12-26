@@ -40,9 +40,11 @@ Results go to ../out/proof. The corpus includes Telegram modules, English locali
 
 The proof host assigns consecutive timer-handle suffixes starting at 1 within each script. Unmocked theme.key yields 1 for light and 2 for dark. Unmocked time.media returns the script clock in seconds. Generated layout benchmark dimensions are capped at the test host's 2,048-point limit. paint.scenePixels contains the current portable 3D raster bytes. Host windows, native resources and device compositor output are outside this projection.
 
-The benchmark uses five fresh processes per page. bench BUNDLE returns four tab-separated fields per step (index, operation, elapsed nanoseconds, current whole-process resident bytes). Timings exclude transcript formatting. The list workload uses the seeded 3,000-chat benchmark and changes the connection string once. The game workload synchronizes the portable scene, advances its clock and draws its next frame when dirty. Replay the same bundles with bench.py --prepared --recorder PATH.
+The benchmark uses five fresh processes per page. bench BUNDLE returns four tab-separated fields per step (index, operation, elapsed nanoseconds, current whole-process resident bytes). Timings exclude transcript formatting. The list workload uses the seeded 3,000-chat benchmark and changes the connection string once. The game bundle uses the g3d-lighting gallery scene with orbiting point lights and shadows. The frame step synchronizes the portable scene, advances its clock and draws the next frame. Replay the same bundles with bench.py --prepared --recorder PATH.
 
 ## Comparing Rust session state
+
+The advance operation carries the absolute script time in seconds as binary64. This includes frame steps and explicit fixture advances. Rust passes that time to Event::Clock.
 
 `loom-runtime-record core BUNDLE | proof-session BUNDLE` replays resolved fixture inputs in the Rust crate. Swift sends one frame after each script step. Rust decodes the original page.loomb, opens a fresh Session per script and compares every named slot with the expected state. Open uses scenario overrides. Set and handler inputs go through Session::step. Idle and observation steps use an empty event batch. Unsupported events and state differences invalidate that script until its next open. results.jsonl records the first affected step and property or operation. The corpus reports state matches separately from full transcript matches and exits nonzero for gaps in either comparison.
 

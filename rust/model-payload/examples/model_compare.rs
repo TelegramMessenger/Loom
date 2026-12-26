@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use loom_model_payload::{Error, Limits, decode_v1};
+use loom_model_payload::{Error, Limits, decode};
 use std::io::{self, BufRead, BufWriter, Write};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             input.push(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?);
         }
         for limits in [Limits::UNTRUSTED, Limits::PLUGIN, Limits::STANDARD] {
-            match decode_v1(&input, limits) {
+            match decode(&input, limits) {
                 Ok(model) => {
                     for byte in model.encoded() {
                         write!(output, "{byte:02x}")?;

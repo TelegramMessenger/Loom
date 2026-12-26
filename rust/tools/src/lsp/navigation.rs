@@ -1,0 +1,323 @@
+use super::{
+    names::{Declaration, Kind, Reference},
+    server::{Open, range},
+    text::Text,
+};
+use crate::{Value, files, protocol::object};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+pub fn file(uri: &str) -> Option<PathBuf> {
+    let path = uri
+        .strip_prefix("file://")?
+        .strip_prefix("localhost")
+        .unwrap_or(uri.strip_prefix("file://")?);
+    if !path.starts_with('/') || path.contains(['?', '#']) {
+        return None;
+    }
+    let mut bytes = path.bytes();
+    let mut out = Vec::new();
+    while let Some(c) = bytes.next() {
+        out.push(if c == b'%' {
+            let a = (bytes.next()? as char).to_digit(16)?;
+            let b = (bytes.next()? as char).to_digit(16)?;
+            (16 * a + b) as u8
+        } else {
+            c
+        });
+    }
+    let path = String::from_utf8(out).ok()?;
+    let path = if cfg!(windows) && path.as_bytes().get(2) == Some(&b':') {
+        &path[1..]
+    } else {
+        &path
+    };
+    let path = PathBuf::from(path);
+    Some(path.canonicalize().unwrap_or(path))
+}
+
+pub fn uri(path: &Path) -> String {
+    let mut out = String::from("file://");
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let path = raw.strip_prefix("//?/").unwrap_or(&raw);
+    if !path.starts_with('/') {
+        out.push('/')
+    }
+    for c in path.bytes() {
+        if c.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@".contains(&c) {
+            out.push(char::from(c))
+        } else {
+            out.push_str(&format!("%{c:02X}"))
+        }
+    }
+    out
+}
+
+pub fn paths(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut pending = vec![root.to_owned()];
+    let mut visited = 0;
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if visited >= 50000 || out.len() >= 4000 {
+                out.sort();
+                return out;
+            }
+            visited += 1;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.')
+                || matches!(&*name, "submodules" | "third-party" | "node_modules")
+            {
+                continue;
+            }
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                pending.push(entry.path())
+            } else if name.ends_with(".loom") {
+                out.push(entry.path())
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+pub(super) fn outline(doc: &Open) -> Value {
+    fn symbol(text: &Text, d: &Declaration, children: Vec<Value>) -> Value {
+        let name = if d.kind == Kind::Handler {
+            format!("on {}", d.name)
+        } else {
+            d.name.clone()
+        };
+        let mut v = object([
+            ("name", Value::string(&name)),
+            ("kind", Value::Int(d.kind.symbol())),
+            ("range", range(text, d.extent.start, d.extent.end)),
+            ("selectionRange", range(text, d.range.start, d.range.end)),
+        ]);
+        if !children.is_empty()
+            && let Value::Record(r) = &mut v
+        {
+            r.set("children", Value::list(children))
+        }
+        v
+    }
+    let mut groups: Vec<(&Declaration, Vec<Value>)> = Vec::new();
+    for d in &doc.names().declarations {
+        if d.depth == 0 {
+            groups.push((d, vec![]))
+        } else if matches!(
+            d.kind,
+            Kind::Component | Kind::Function | Kind::State | Kind::Constant
+        ) && let Some((parent, children)) = groups.last_mut()
+            && parent.extent.contains(&d.range.start)
+        {
+            children.push(symbol(&doc.text, d, vec![]))
+        }
+    }
+    Value::list(
+        groups
+            .into_iter()
+            .map(|(d, c)| symbol(&doc.text, d, c))
+            .collect(),
+    )
+}
+
+#[derive(Clone)]
+struct Document {
+    uri: String,
+    path: Option<PathBuf>,
+    open: Rc<Open>,
+}
+
+pub(super) struct Navigation<'a> {
+    docs: &'a BTreeMap<String, Rc<Open>>,
+    cached: RefCell<HashMap<PathBuf, Document>>,
+    pub prelude: Option<(String, Rc<Open>)>,
+}
+
+impl<'a> Navigation<'a> {
+    pub fn new(docs: &'a BTreeMap<String, Rc<Open>>, prelude: Option<(String, Rc<Open>)>) -> Self {
+        Self {
+            docs,
+            cached: RefCell::new(HashMap::new()),
+            prelude,
+        }
+    }
+    fn opened(&self, uri: &str) -> Option<Document> {
+        Some(Document {
+            uri: uri.into(),
+            path: file(uri),
+            open: self.docs.get(uri)?.clone(),
+        })
+    }
+    fn module(&self, path: &str, importer: Option<&Path>) -> Option<Document> {
+        let from = importer?;
+        let root = files::module_root(from);
+        let target = from.parent()?.join(path).canonicalize().ok()?;
+        if !target.starts_with(root) || target == root {
+            return None;
+        }
+        if let Some(doc) = self.cached.borrow().get(&target) {
+            return Some(doc.clone());
+        }
+        let source = files::module(root, path, from.to_str()).ok()?;
+        let doc = self
+            .docs
+            .keys()
+            .find(|u| file(u).as_deref() == Some(&target))
+            .and_then(|u| self.opened(u))
+            .unwrap_or_else(|| Document {
+                uri: uri(&target),
+                path: Some(target.clone()),
+                open: Rc::new(Open::new(source.text, None)),
+            });
+        self.cached.borrow_mut().insert(target, doc.clone());
+        Some(doc)
+    }
+    fn place(&self, doc: &Document, r: &Reference) -> Option<(Document, Declaration)> {
+        let names = doc.open.names();
+        if let Some(owner) = r.owner.as_deref() {
+            let path = &names
+                .imports
+                .iter()
+                .find(|i| i.alias.as_deref() == Some(owner))?
+                .path;
+            return self
+                .module(path, doc.path.as_deref())
+                .and_then(|m| Self::exported(m, &r.name));
+        }
+        if let Some(d) = names.resolve(r)
+            && (d.kind != Kind::Import || d.range == r.range)
+        {
+            return Some((doc.clone(), d.clone()));
+        }
+        for i in names.imports.iter().filter(|i| i.alias.is_none()) {
+            if let Some(p) = self
+                .module(&i.path, doc.path.as_deref())
+                .and_then(|m| Self::exported(m, &r.name))
+            {
+                return Some(p);
+            }
+        }
+        let (u, open) = self.prelude.as_ref()?;
+        Self::exported(
+            Document {
+                uri: u.clone(),
+                path: None,
+                open: open.clone(),
+            },
+            &r.name,
+        )
+    }
+    fn exported(doc: Document, name: &str) -> Option<(Document, Declaration)> {
+        let d = doc.open.names().exported(name)?.clone();
+        Some((doc, d))
+    }
+    fn location(doc: &Document, r: &std::ops::Range<usize>) -> Value {
+        object([
+            ("uri", Value::string(&doc.uri)),
+            ("range", range(&doc.open.text, r.start, r.end)),
+        ])
+    }
+    pub fn definition(&self, u: &str, offset: usize) -> Option<Value> {
+        let doc = self.opened(u)?;
+        let names = doc.open.names();
+        if let Some(i) = names
+            .imports
+            .iter()
+            .find(|i| i.range.start <= offset && offset <= i.range.end)
+        {
+            return self
+                .module(&i.path, doc.path.as_deref())
+                .map(|m| Self::location(&m, &(0..0)));
+        }
+        let (target, d) = self.place(&doc, names.at(offset)?)?;
+        if d.kind == Kind::Import
+            && let Some(i) = target
+                .open
+                .names()
+                .imports
+                .iter()
+                .find(|i| i.alias.as_ref() == Some(&d.name))
+            && let Some(m) = self.module(&i.path, target.path.as_deref())
+        {
+            return Some(Self::location(&m, &(0..0)));
+        }
+        Some(Self::location(&target, &d.range))
+    }
+    pub fn references(&self, u: &str, offset: usize, include: bool) -> Option<Value> {
+        let doc = self.opened(u)?;
+        let (target, d) = self.place(&doc, doc.open.names().at(offset)?)?;
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut add = |other: &Document| {
+            if !seen.insert(other.uri.clone()) {
+                return;
+            }
+            for r in other
+                .open
+                .names()
+                .references
+                .iter()
+                .filter(|r| r.name == d.name)
+                .take(5000)
+            {
+                if out.len() == 5000 {
+                    break;
+                }
+                if !include && other.uri == target.uri && r.range == d.range {
+                    continue;
+                }
+                if self
+                    .place(other, r)
+                    .is_some_and(|(p, found)| p.uri == target.uri && found == d)
+                {
+                    out.push(Self::location(other, &r.range))
+                }
+            }
+        };
+        add(&target);
+        if d.depth == 0 {
+            for (u, open) in self.docs {
+                if open.text.as_str().contains(&d.name) {
+                    add(&self.opened(u).unwrap())
+                }
+            }
+            if let Some(file) = doc.path.as_deref() {
+                let root = files::module_root(file);
+                for path in paths(root) {
+                    let Ok(relative) = path.strip_prefix(root) else {
+                        continue;
+                    };
+                    let Ok(s) = files::module(root, &relative.to_string_lossy(), None) else {
+                        continue;
+                    };
+                    if !s.text.contains(&d.name)
+                        || self
+                            .docs
+                            .keys()
+                            .any(|u| self::file(u).as_deref() == Some(Path::new(&s.id)))
+                    {
+                        continue;
+                    }
+                    let other = Document {
+                        uri: uri(Path::new(&s.id)),
+                        path: Some(s.id.into()),
+                        open: Rc::new(Open::new(s.text, None)),
+                    };
+                    add(&other)
+                }
+            }
+        }
+        Some(Value::list(out))
+    }
+}

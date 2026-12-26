@@ -1,89 +1,24 @@
-use loom_compiler::{Prelude, Trust};
+use loom_tools::arguments::{Arguments, OPTIONS};
 use loom_tools::{check::Environment, docs::quote};
 use std::{fs, path::Path, process::ExitCode};
 
 fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
-    let mut env = Environment::default();
-    let mut repo = None;
-    let mut profile = None;
-    let mut prelude = None;
-    let mut libraries = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut words = Vec::new();
-    let mut args = args.iter().filter(|a| *a != "--json");
-    let mut fix = false;
-    let mut dry = false;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--fix" => fix = true,
-            "--dry-run" => dry = true,
-            "--trust" | "--prelude" | "--library" | "--repo" | "--profile" => {
-                if arg != "--library" && !seen.insert(arg) {
-                    return Err(format!("{arg} requires one value"));
-                }
-                let value = args
-                    .next()
-                    .filter(|s| !s.starts_with("--"))
-                    .ok_or_else(|| format!("{arg} requires one value"))?;
-                match arg.as_str() {
-                    "--trust" => {
-                        env.trust = match value.as_str() {
-                            "app" => Trust::App,
-                            "user" => Trust::User,
-                            "untrusted" => Trust::Untrusted,
-                            _ => return Err("--trust takes untrusted, user or app".into()),
-                        }
-                    }
-                    "--prelude" => prelude = Some(value),
-                    "--profile" => profile = Some(value),
-                    "--repo" => repo = Some(Path::new(value)),
-                    "--library" => libraries.push(value),
-                    _ => unreachable!(),
-                }
-            }
-            a if a.starts_with('-') => return Err(format!("unknown option {arg} for loomc check")),
-            _ => words.push(arg),
-        }
-    }
-    if words.len() > 1 {
-        return Err("wrong number of arguments for loomc check. Run loomc help.".into());
-    }
+    let parsed = Arguments::parse("check", args, OPTIONS, &["--fix", "--dry-run"])?;
+    parsed.require("check", 0..=1)?;
+    let fix = parsed.flags.contains("--fix");
+    let dry = parsed.flags.contains("--dry-run");
     if dry && !fix {
         return Err("--dry-run needs --fix".into());
     }
-    if let Some(dir) = profile {
-        loom_tools::profile::Profile::load(Path::new(dir))
-            .and_then(|p| p.configure(&mut env))
-            .map_err(|e| format!("{dir}: {e}"))?
-    }
-    if let Some(path) = prelude {
-        env.prelude = Some(
-            Prelude::parse(
-                &fs::read_to_string(path)
-                    .map_err(|_| format!("{path}: cannot read the prelude"))?,
-            )
-            .map_err(|e| e.to_string())?,
-        )
-    }
-    for path in libraries {
-        let lib =
-            loom_tools::profile::library(Path::new(path)).map_err(|e| format!("{path}: {e}"))?;
-        if !env.libraries.has_library(&lib.name) {
-            env.libraries.declare(lib)
-        }
-    }
-    let raw = words.first().map_or(".", |s| s.as_str());
+    let config = parsed.environment()?;
+    let env = config.env;
+    let repo = config.root.as_deref();
+    let words = parsed.words;
+    let raw = words.first().copied().unwrap_or(".");
     if let Some(root) = repo
         && (words.is_empty() || !Path::new(raw).exists())
     {
-        return repository(
-            &env,
-            root,
-            words.first().map(|s| s.as_str()),
-            fix,
-            dry,
-            json,
-        );
+        return repository(&env, root, words.first().copied(), fix, dry, json);
     }
     let path = Path::new(raw)
         .canonicalize()
@@ -143,6 +78,12 @@ fn repository(
                                 && !stem.ends_with(".test")
                                 && !stem.ends_with(".mock")
                             {
+                                if !path.with_extension("loomb").exists()
+                                    && fs::read_to_string(&path)
+                                        .is_ok_and(|s| loom_tools::files::is_module(&s))
+                                {
+                                    continue;
+                                }
                                 screens.insert(stem.to_owned(), path);
                             }
                         }

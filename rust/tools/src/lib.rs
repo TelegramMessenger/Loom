@@ -14,6 +14,7 @@ pub mod date;
 #[rustfmt::skip]
 #[path = "../../compiler/src/json.rs"]
 pub mod json;
+pub mod arguments;
 pub mod budget;
 pub mod files;
 pub mod profile;

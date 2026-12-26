@@ -12,21 +12,31 @@ fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         [cmd, args @ ..] if cmd == "lsp" => {
-            if let Some(arg) = args.iter().find(|a| a.as_str() != "--stdio") {
-                if arg.starts_with('-') {
-                    eprintln!("unknown option {arg} for loomc lsp")
-                } else {
-                    eprintln!("wrong number of arguments for loomc lsp. Run loomc help.")
+            use loom_tools::{
+                arguments::{Arguments, OPTIONS},
+                lsp::server::Server,
+            };
+            let configured = (|| {
+                let parsed = Arguments::parse("lsp", args, OPTIONS, &["--stdio"])?;
+                parsed.require("lsp", 0..=0)?;
+                parsed.environment()
+            })();
+            let mut server = Server::default();
+            match configured {
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::from(2);
                 }
-                return ExitCode::from(2);
+                Ok(config) => {
+                    server.environment = config.env;
+                    if let Some((Some(path), source)) = config.prelude {
+                        server.bind_prelude(source, &path)
+                    }
+                }
             }
             ExitCode::from(
-                loom_tools::lsp::stream::serve(
-                    io::stdin(),
-                    io::stdout().lock(),
-                    Default::default(),
-                )
-                .unwrap_or(1),
+                loom_tools::lsp::stream::serve(io::stdin(), io::stdout().lock(), server)
+                    .unwrap_or(1),
             )
         }
 

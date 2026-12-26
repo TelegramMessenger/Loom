@@ -638,7 +638,11 @@ impl Index {
     }
 
     pub fn read(&self, id: &str, part: usize) -> Option<String> {
-        let s = self.sections.iter().find(|s| s.id == id)?;
+        let s = self
+            .sections
+            .iter()
+            .find(|s| s.id == id)
+            .or_else(|| self.sections.iter().find(|s| s.id.eq_ignore_ascii_case(id)))?;
         let pages = super::pages(&s.text, 7700);
         let part = part.clamp(1, pages.len());
         let mut header = format!("{} · {}", s.id, s.title);

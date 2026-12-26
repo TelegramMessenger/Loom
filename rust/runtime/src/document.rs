@@ -39,7 +39,7 @@ pub struct Continuation {
     pub on_error: Option<ActionId>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum TimerTarget {
     Discard,
     Bind,

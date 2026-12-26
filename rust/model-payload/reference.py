@@ -7,6 +7,7 @@ import sys
 parser = argparse.ArgumentParser(description="Build the original model reader with its six Swift fuzz seeds.")
 parser.add_argument("out", type=Path)
 parser.add_argument("--swift-tree", type=Path, default=Path(__file__).resolve().parents[2])
+parser.add_argument("--target", help="Swift compiler target triple")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(exist_ok=True, parents=True)
@@ -43,6 +44,8 @@ if arguments.count == 4 {
 """
 (out / "main.swift").write_text(driver)
 compiler = [os.environ.get("SWIFTC", "swiftc"), "-O", "-j", "6", "-package-name", "Loom", "-module-cache-path", out / "modules", "-I", out]
+if args.target:
+    compiler.extend(["-target", args.target])
 objects = []
 modules = ["LoomWireBytes", "LoomSIMD"]
 if sys.platform != "darwin":

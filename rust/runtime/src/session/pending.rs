@@ -225,16 +225,31 @@ impl Turn<'_, '_> {
         if !time.is_finite() || time < self.state.pending.now {
             return Err(Error::InvalidReference);
         }
-        while let Some((&id, call)) = self
-            .state
-            .pending
-            .calls
-            .iter()
-            .filter(|(_, c)| c.deadline <= time)
-            .min_by(|a, b| a.1.deadline.total_cmp(&b.1.deadline).then(a.0.cmp(b.0)))
-        {
+        loop {
+            let due = self
+                .state
+                .pending
+                .calls
+                .iter()
+                .filter(|(_, c)| c.deadline <= time)
+                .min_by(|a, b| a.1.deadline.total_cmp(&b.1.deadline).then(a.0.cmp(b.0)))
+                .map(|(&id, c)| (id, c.deadline));
+            if let Some((id, when)) = self
+                .state
+                .timers
+                .next()
+                .filter(|(_, t)| *t <= time && due.is_none_or(|(_, d)| *t < d))
+            {
+                self.budget.charge(1)?;
+                self.state.pending.now = when;
+                self.fire_timer(id)?;
+                continue;
+            }
+            let Some((id, deadline)) = due else {
+                break;
+            };
             self.budget.charge(1)?;
-            self.state.pending.now = call.deadline;
+            self.state.pending.now = deadline;
             let call = self
                 .state
                 .pending

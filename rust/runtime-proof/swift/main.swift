@@ -175,7 +175,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
             if core {
                 var data = Data()
                 coreValue(.string(event), into: &data)
-                coreValue(arguments, into: &data)
+                coreValue(event == "advance" ? .double(screen.test.seconds) : arguments, into: &data)
                 coreValue(.record(Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), screen.runtime.slots))), into: &data)
                 var count = UInt32(data.count).littleEndian
                 withUnsafeBytes(of: &count) { FileHandle.standardOutput.write(Data($0)) }

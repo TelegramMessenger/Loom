@@ -23,7 +23,7 @@ def main():
         scene = ROOT / "Benchmarks/LoomLayoutBench/Scenes/Scenarios"
         for name in ("chatlist-live.loom", "kit.loom"):
             (sources / name).write_bytes((scene / name).read_bytes())
-        pages = {"list": sources / "chatlist-live.loom", "game": ROOT / "Tests/Fixtures/demos/games/pebblemill.loom"}
+        pages = {"list": sources / "chatlist-live.loom", "game": sources / "gallery/g3d-lighting/page.loom"}
         for key, page in pages.items():
             subprocess.run([args.recorder, "prepare", page, folder / key], check=True)
 

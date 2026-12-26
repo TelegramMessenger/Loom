@@ -19,7 +19,7 @@ pub struct Section<'a> {
 }
 
 impl Section<'_> {
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         format!(
             "{} {}\n\n{}",
             "#".repeat(self.level),

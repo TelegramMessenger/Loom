@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use loom_model_payload::{Error, Limits, decode_v1};
+use loom_model_payload::{Error, Limits, decode};
 
 fn fixture() -> Vec<u8> {
     let header = [0x334d4754, 1, 1, 1, 1];
@@ -26,8 +26,9 @@ fn exact_bounds_and_float_bits() {
         texture_dimension: 1,
         texture_bytes: 4,
         payload_bytes: bytes.len(),
+        ..Limits::UNTRUSTED
     };
-    let model = decode_v1(&bytes, limits).unwrap();
+    let model = decode(&bytes, limits).unwrap();
     assert_eq!(model.encoded(), bytes);
     assert_eq!(model.textures()[0].rgba, &[0xdd, 0xcc, 0xbb, 0xaa]);
     assert_eq!(
@@ -68,7 +69,7 @@ fn exact_bounds_and_float_bits() {
             ..limits
         },
     ] {
-        assert_eq!(decode_v1(&bytes, below).unwrap_err(), Error::LimitExceeded);
+        assert_eq!(decode(&bytes, below).unwrap_err(), Error::LimitExceeded);
     }
 }
 
@@ -77,20 +78,17 @@ fn malformed_values_and_precedence() {
     let limits = Limits::STANDARD;
     let mut bytes = fixture();
     for end in 0..bytes.len() {
-        assert_eq!(
-            decode_v1(&bytes[..end], limits).unwrap_err(),
-            Error::Malformed
-        );
+        assert_eq!(decode(&bytes[..end], limits).unwrap_err(), Error::Malformed);
     }
     bytes[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
-    assert_eq!(decode_v1(&bytes, limits).unwrap_err(), Error::Malformed);
+    assert_eq!(decode(&bytes, limits).unwrap_err(), Error::Malformed);
     bytes[56..60].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert_eq!(decode_v1(&bytes, limits).unwrap_err(), Error::LimitExceeded);
+    assert_eq!(decode(&bytes, limits).unwrap_err(), Error::LimitExceeded);
     let mut bytes = fixture();
     bytes[84..88].copy_from_slice(&f32::INFINITY.to_le_bytes());
-    assert_eq!(decode_v1(&bytes, limits).unwrap_err(), Error::Malformed);
+    assert_eq!(decode(&bytes, limits).unwrap_err(), Error::Malformed);
     let mut bytes = fixture();
     let end = bytes.len();
     bytes[end - 4..].copy_from_slice(&1u32.to_le_bytes());
-    assert_eq!(decode_v1(&bytes, limits).unwrap_err(), Error::Malformed);
+    assert_eq!(decode(&bytes, limits).unwrap_err(), Error::Malformed);
 }

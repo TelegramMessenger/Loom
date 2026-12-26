@@ -1,14 +1,14 @@
 use crate::{
     Value,
     check::Environment,
-    fixture, formatter, json,
+    formatter, json,
     lsp::{
         frames::Item,
         text::{Position, Text},
     },
     protocol::{Fields, object},
 };
-use loom_compiler::{CompileError, Lexer, Options, TokenKind, compile};
+
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 const LOST: &str = "The language server lost an edit, so its text may differ from yours. Close the document and open it again.";
@@ -61,7 +61,7 @@ fn position(v: &Value) -> Option<Position> {
         character: usize::try_from(v.integer("character")?).ok()?,
     })
 }
-fn range(text: &Text, a: usize, b: usize) -> Value {
+pub(super) fn range(text: &Text, a: usize, b: usize) -> Value {
     object([
         ("start", pos(text.position(a))),
         ("end", pos(text.position(b))),
@@ -103,9 +103,26 @@ fn capabilities() -> Value {
     ])
 }
 
-struct Open {
-    text: Text,
+use super::names::Names;
+use std::{cell::OnceCell, rc::Rc};
+#[derive(Clone)]
+pub(super) struct Open {
+    pub(super) text: Text,
     version: Option<i64>,
+    names: OnceCell<Rc<Names>>,
+}
+impl Open {
+    pub(super) fn new(source: String, version: Option<i64>) -> Self {
+        Self {
+            text: Text::new(source),
+            version,
+            names: OnceCell::new(),
+        }
+    }
+    pub(super) fn names(&self) -> &Names {
+        self.names
+            .get_or_init(|| Rc::new(Names::new(self.text.as_str())))
+    }
 }
 
 #[derive(Default)]
@@ -114,7 +131,12 @@ pub struct Server {
     initialized: bool,
     shutdown: bool,
     pub exit: Option<u8>,
-    docs: BTreeMap<String, Open>,
+    docs: BTreeMap<String, Rc<Open>>,
+    prelude: Option<(String, Rc<Open>)>,
+    reports: BTreeMap<String, BTreeMap<String, (Option<u64>, Vec<Value>)>>,
+    revisions: BTreeMap<String, u64>,
+    revision: u64,
+    outgoing: VecDeque<Value>,
     dirty: VecDeque<String>,
     closed: Vec<String>,
     suspended: HashSet<String>,
@@ -123,7 +145,10 @@ pub struct Server {
 
 impl Server {
     pub fn has_work(&self) -> bool {
-        !self.dirty.is_empty() || !self.closed.is_empty() || !self.refused.is_empty()
+        !self.outgoing.is_empty()
+            || !self.dirty.is_empty()
+            || !self.closed.is_empty()
+            || !self.refused.is_empty()
     }
 
     fn fits(&self, units: usize) -> bool {
@@ -132,6 +157,7 @@ impl Server {
     }
     fn discard(&mut self, uri: &str) {
         self.docs.remove(uri);
+        self.revisions.remove(uri);
         self.dirty.retain(|s| s != uri);
         self.refused.retain(|(s, _)| s != uri);
     }
@@ -151,15 +177,31 @@ impl Server {
             return;
         }
         self.suspended.remove(uri);
-        self.docs.insert(
-            uri.into(),
-            Open {
-                text: Text::new(text.into()),
-                version,
-            },
-        );
-        self.dirty.push_front(uri.into());
+        self.docs
+            .insert(uri.into(), Rc::new(Open::new(text.into(), version)));
+        self.changed(uri);
     }
+    fn changed(&mut self, uri: &str) {
+        self.revision += 1;
+        self.revisions.insert(uri.into(), self.revision);
+        self.dirty.retain(|s| s != uri);
+        self.dirty.push_front(uri.into());
+        if super::navigation::file(uri).is_some() {
+            for (other, doc) in &self.docs {
+                if other != uri && !self.dirty.contains(other) && !doc.names().imports.is_empty() {
+                    self.dirty.push_back(other.clone())
+                }
+            }
+        }
+    }
+
+    pub fn bind_prelude(&mut self, source: String, path: &std::path::Path) {
+        self.prelude = Some((
+            super::navigation::uri(path),
+            Rc::new(Open::new(source, None)),
+        ))
+    }
+
     fn notify(&mut self, method: &str, params: &Value) {
         if method == "exit" {
             self.exit = Some(u8::from(!self.shutdown));
@@ -211,6 +253,8 @@ impl Server {
                 let Some(mut doc) = self.docs.remove(uri) else {
                     return;
                 };
+                let editing = Rc::make_mut(&mut doc);
+                editing.names.take();
                 for change in changes {
                     let Some(text) = change.string("text") else {
                         self.suspend(uri, LOST);
@@ -219,22 +263,22 @@ impl Server {
                     let r = change.field("range");
                     if r.as_record().is_some() {
                         let positions = position(r.field("start")).zip(position(r.field("end")));
-                        if !positions.is_some_and(|(a, b)| doc.text.replace(a, b, text)) {
+                        if !positions.is_some_and(|(a, b)| editing.text.replace(a, b, text)) {
                             self.suspend(uri, LOST);
                             return;
                         }
                     } else {
-                        doc.text = Text::new(text.into())
+                        editing.text = Text::new(text.into())
                     }
-                    if !self.fits(doc.text.units()) {
+                    if !self.fits(editing.text.units()) {
                         self.suspend(uri, SIZE);
                         return;
                     }
                 }
-                doc.version = version;
+                editing.version = version;
                 self.docs.insert(uri.into(), doc);
                 self.dirty.retain(|s| s != uri);
-                self.dirty.push_front(uri.into());
+                self.changed(uri);
             }
             _ => {}
         }
@@ -292,6 +336,40 @@ impl Server {
                 Value::Null
             }
             "completionItem/resolve" => params.clone(),
+            "textDocument/documentSymbol"
+            | "textDocument/definition"
+            | "textDocument/references" => {
+                let Some(uri) = params.field("textDocument").string("uri") else {
+                    return Some(error(id, -32602, "Expected textDocument.uri"));
+                };
+                let Some(doc) = self.docs.get(uri) else {
+                    return Some(error(
+                        id,
+                        -32602,
+                        &format!("The document is not open: {uri}"),
+                    ));
+                };
+                if method == "textDocument/documentSymbol" {
+                    super::navigation::outline(doc)
+                } else {
+                    let Some(pos) = position(params.field("position")) else {
+                        return Some(error(id, -32602, "Expected a position"));
+                    };
+                    let offset = doc.text.offset(pos);
+                    let nav = super::navigation::Navigation::new(&self.docs, self.prelude.clone());
+                    if method == "textDocument/definition" {
+                        nav.definition(uri, offset)
+                    } else {
+                        nav.references(
+                            uri,
+                            offset,
+                            *params.field("context").field("includeDeclaration")
+                                == Value::Bool(true),
+                        )
+                    }
+                    .unwrap_or(Value::Null)
+                }
+            }
             "textDocument/formatting" => {
                 let Some(uri) = params.field("textDocument").string("uri") else {
                     return Some(error(id, -32602, "Expected textDocument.uri"));
@@ -324,88 +402,88 @@ impl Server {
         Some(outgoing(id, "result", result))
     }
 
-    pub fn work(&mut self) -> Option<Value> {
-        if let Some(uri) = self.closed.pop() {
-            return Some(publish(&uri, None, vec![]));
+    fn publish_report(&mut self, source: String, found: super::diagnostics::Found, stops: bool) {
+        let mut next: BTreeMap<_, _> = found
+            .into_iter()
+            .map(|(u, list)| {
+                let revision = self.revisions.get(&u).copied();
+                (u, (revision, list))
+            })
+            .collect();
+        let old = self.reports.remove(&source).unwrap_or_default();
+        let touched: std::collections::BTreeSet<_> =
+            next.keys().chain(old.keys()).cloned().collect();
+        if stops {
+            for (u, (rev, list)) in old {
+                if rev == self.revisions.get(&u).copied() {
+                    next.entry(u).or_insert((rev, list));
+                }
+            }
         }
-        if let Some((uri, reason)) = self.refused.pop() {
+        if !next.is_empty() {
+            self.reports.insert(source, next);
+        }
+        for uri in touched {
+            let mut seen = HashSet::new();
+            let mut list = Vec::new();
+            for report in self.reports.get(&uri).into_iter().chain(
+                self.reports
+                    .iter()
+                    .filter(|(key, _)| *key != &uri)
+                    .map(|(_, r)| r),
+            ) {
+                if let Some((_, issues)) = report.get(&uri) {
+                    for issue in issues {
+                        let start = issue.field("range").field("start");
+                        let key = (
+                            start.integer("line"),
+                            start.integer("character"),
+                            issue.string("message").unwrap_or("").to_owned(),
+                        );
+                        if seen.insert(key) {
+                            list.push(issue.clone())
+                        }
+                    }
+                }
+            }
+            self.outgoing.push_back(publish(
+                &uri,
+                self.docs.get(&uri).and_then(|d| d.version),
+                list,
+            ))
+        }
+    }
+    pub fn work(&mut self) -> Option<Value> {
+        if let Some(reply) = self.outgoing.pop_front() {
+            return Some(reply);
+        }
+        if let Some(uri) = self.closed.pop() {
+            if !self.docs.contains_key(&uri) && !self.suspended.contains(&uri) {
+                self.publish_report(uri, BTreeMap::new(), false)
+            }
+        } else if let Some((uri, reason)) = self.refused.pop() {
             let zero = pos(Position {
                 line: 0,
                 character: 0,
             });
-            return Some(publish(
-                &uri,
-                None,
-                vec![diagnostic(
-                    object([("start", zero.clone()), ("end", zero)]),
-                    true,
-                    reason,
-                )],
-            ));
-        }
-        let uri = self.dirty.pop_front()?;
-        let doc = self.docs.get(&uri)?;
-        let text = doc.text.as_str();
-        let mut errors = Vec::new();
-        if uri.ends_with(".test.loom") || uri.ends_with(".mock.loom") {
-            let test = uri.ends_with(".test.loom");
-            match fixture::parse(text, if test { "test" } else { "scenario" }) {
-                Err(e) => errors.push((true, e)),
-                Ok(blocks) if test => errors.extend(
-                    blocks
-                        .iter()
-                        .flat_map(fixture::check)
-                        .map(|(line, message)| (true, CompileError::new(message, line, 1))),
-                ),
-                _ => {}
-            }
+            let issue = diagnostic(
+                object([("start", zero.clone()), ("end", zero)]),
+                true,
+                reason,
+            );
+            self.publish_report(uri.clone(), BTreeMap::from([(uri, vec![issue])]), false)
         } else {
-            let env = &self.environment;
-            match compile(
-                text,
-                &Options {
-                    trust: env.trust,
-                    prelude: env.prelude.as_ref(),
-                    libraries: &env.libraries,
-                    resolver: None,
-                    source_id: None,
-                    lints: true,
-                    pixels: false,
-                },
-            ) {
-                Err(e) => errors.push((true, e)),
-                Ok(c) => errors.extend(c.warnings.into_iter().map(|e| (e.strict, e))),
-            }
+            let uri = self.dirty.pop_front()?;
+            let doc = self.docs.get(&uri)?;
+            let (found, stops) =
+                super::diagnostics::check(&uri, doc, &self.docs, &self.environment);
+            self.publish_report(uri, found, stops)
         }
-        let mut known = HashSet::new();
-        let tokens = if errors.is_empty() {
-            vec![]
-        } else {
-            Lexer::new(text, 0, 1).tokens_and_errors().0
-        };
-        let issues = errors
-            .into_iter()
-            .take(500)
-            .filter(|(_, e)| known.insert((e.line, e.column, e.message.clone())))
-            .map(|(severity, e)| {
-                let line = e.line.saturating_sub(1) as usize;
-                let chars = text.split('\n').nth(line).unwrap_or("");
-                let start = doc.text.offset(Position {
-                    line,
-                    character: loom_compiler::utf16_column(chars, e.column.max(1)),
-                });
-                let end = tokens
-                    .iter()
-                    .find(|t| t.loc.offset == start as u64 && matches!(t.kind, TokenKind::Ident(_)))
-                    .map_or(start + 1, |t| t.end as usize);
-                diagnostic(range(&doc.text, start, end), severity, &e.message)
-            })
-            .collect();
-        Some(publish(&uri, doc.version, issues))
+        self.outgoing.pop_front()
     }
 }
 
-fn diagnostic(range: Value, is_error: bool, text: &str) -> Value {
+pub(super) fn diagnostic(range: Value, is_error: bool, text: &str) -> Value {
     object([
         ("range", range),
         ("severity", Value::Int(if is_error { 1 } else { 2 })),

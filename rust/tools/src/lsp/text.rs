@@ -11,6 +11,7 @@ struct Line {
     end: usize,
 }
 
+#[derive(Clone)]
 pub struct Text {
     text: String,
     lines: Vec<Line>,

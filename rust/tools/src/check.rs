@@ -389,7 +389,16 @@ impl Environment {
             lints: true,
             pixels: false,
         };
-        let compiled = compile(text, &options).map_err(|e| Issue::compiler(file, "error", e))?;
+        let compiled = match compile(text, &options) {
+            Ok(c) => c,
+            Err(e)
+                if e.message == "no views" && e.file.is_none() && crate::files::is_module(text) =>
+            {
+                report.checked += 1;
+                return Ok(());
+            }
+            Err(e) => return Err(Issue::compiler(file, "error", e)),
+        };
         report.issues.extend(
             compiled
                 .warnings

@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 pub struct Profile {
     pub name: String,
     pub prelude: Option<String>,
+    pub prelude_path: Option<std::path::PathBuf>,
     pub prelude_docs: Option<String>,
     pub docs: BTreeMap<String, String>,
     pub libraries: Vec<Library>,
@@ -21,6 +22,10 @@ impl Profile {
         let read =
             |p: &str| fs::read_to_string(files::profile_path(dir, p)?).map_err(|e| e.to_string());
         let prelude = value.string("prelude").map(read).transpose()?;
+        let prelude_path = value
+            .string("prelude")
+            .map(|p| files::profile_path(dir, p))
+            .transpose()?;
         let prelude_docs = value.string("preludeDocs").map(read).transpose()?;
         let mut docs = BTreeMap::new();
         if let Some(entries) = value.field("docs").as_record() {
@@ -60,6 +65,7 @@ impl Profile {
             name,
             prelude,
             prelude_docs,
+            prelude_path,
             docs,
             libraries,
         })
