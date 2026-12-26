@@ -400,6 +400,13 @@ final class DocumentMenuTests: DocumentMenuCase {
         XCTAssertEqual(try box().minY, p.y, accuracy: 0.5)
         click(try middle(0, 1))
         XCTAssertEqual(delivered(), ["opened", "pick 1", "closed"])
+        click(CGPoint(x: 60, y: 399), button: 1)
+        XCTAssertEqual(try box().maxY, 380, accuracy: 0.5)
+        try keys("escape")
+        draw(after: 1)
+        try open(page("[" + (0..<40).map { "\"Row \($0)\"" }.joined(separator: ", ") + "]"))
+        click(p, button: 1)
+        XCTAssertGreaterThanOrEqual(try box().minY, 37)
     }
 }
 
