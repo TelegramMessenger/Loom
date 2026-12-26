@@ -118,9 +118,6 @@ impl Texture {
     }
 
     pub fn at_extent(&self, uv: [f32; 2], extent: [f32; 2]) -> [f32; 4] {
-        if !uv.into_iter().all(f32::is_finite) {
-            return [0.; 4];
-        }
         self.pages[0].clamped(uv, extent)
     }
 
@@ -265,6 +262,9 @@ impl Page {
     }
 
     fn clamped(&self, uv: [f32; 2], extent: [f32; 2]) -> [f32; 4] {
+        if !uv.into_iter().all(f32::is_finite) || !extent.into_iter().all(f32::is_finite) {
+            return [0.; 4];
+        }
         let x = Axis::clamped(uv[0], extent[0], self.width);
         let y = Axis::clamped(uv[1], extent[1], self.height);
         self.bilinear(x, y, |p| p.map(f32::from)).map(|v| v / 255.)

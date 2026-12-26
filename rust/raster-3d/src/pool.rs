@@ -1,0 +1,159 @@
+use crate::{BAND, Error, Frame, Lane, Pass, Scene, resize};
+use std::sync::{
+    Arc,
+    mpsc::{Receiver, SyncSender, sync_channel},
+};
+use std::thread::{self, JoinHandle};
+
+struct Job {
+    frame: Arc<Frame>,
+    scene: Arc<Scene>,
+    step: usize,
+    result: Output,
+}
+
+#[derive(Default)]
+struct Output {
+    pixels: Vec<u8>,
+    depth: Vec<f32>,
+    info: Vec<[u8; 4]>,
+    scratch: usize,
+}
+
+impl Output {
+    fn bytes(&self) -> usize {
+        self.pixels.capacity() + 4 * (self.depth.capacity() + self.info.capacity()) + self.scratch
+    }
+
+    fn draw(&mut self, pass: &Pass<'_>, lane: &mut Lane, index: usize, step: usize) -> Result<(), Error> {
+        let block = pass.width * BAND;
+        let size = (pass.bands.len() - index).div_ceil(step) * block;
+        resize(&mut self.pixels, size * 4, 0)?;
+        if pass.ascii {
+            resize(&mut self.depth, size, 1.)?;
+            resize(&mut self.info, size, [0; 4])?;
+        } else if !self.depth.is_empty() {
+            self.depth = Vec::new();
+            self.info = Vec::new();
+        }
+        for (slot, band) in (index..pass.bands.len()).step_by(step).enumerate() {
+            let n = block.min(pass.width * pass.height - band * block);
+            let begin = slot * block;
+            let end = begin + n;
+            let range = if pass.ascii { begin..end } else { 0..0 };
+            lane.draw(
+                pass,
+                band * BAND,
+                &mut self.pixels[begin * 4..end * 4],
+                &mut self.depth[range.clone()],
+                &mut self.info[range],
+            );
+        }
+        self.scratch = lane.bytes();
+        Ok(())
+    }
+}
+
+struct Worker {
+    jobs: Option<SyncSender<Job>>,
+    returns: Receiver<Result<Output, Error>>,
+    thread: Option<JoinHandle<()>>,
+    output: Output,
+}
+
+impl Worker {
+    fn new(index: usize) -> Result<Self, Error> {
+        let (jobs, inbox) = sync_channel::<Job>(1);
+        let (done, returns) = sync_channel(1);
+        let thread = thread::Builder::new()
+            .name(format!("raster-{index}"))
+            .spawn(move || {
+                let mut lane = Lane::default();
+                while let Ok(Job { frame, scene, step, mut result }) = inbox.recv() {
+                    let pass = Pass { frame: &frame, scene: &scene };
+                    let status = result.draw(&pass, &mut lane, index, step);
+                    drop(frame);
+                    drop(scene);
+                    if done.send(status.map(|_| result)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| Error::Worker)?;
+        Ok(Self { jobs: Some(jobs), returns, thread: Some(thread), output: Output::default() })
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.jobs.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Pool {
+    workers: Vec<Worker>,
+}
+
+impl Pool {
+    pub fn bytes(&self) -> usize {
+        self.workers.iter().map(|w| w.output.bytes()).sum()
+    }
+    pub fn resize(&mut self, count: usize) -> Result<(), Error> {
+        self.workers.truncate(count);
+        while self.workers.len() < count {
+            self.workers.push(Worker::new(self.workers.len() + 1)?);
+        }
+        Ok(())
+    }
+}
+
+impl crate::Renderer {
+    pub(crate) fn parallel(&mut self, scene: &Arc<Scene>, count: usize) -> Result<(), Error> {
+        self.pool.resize(count - 1)?;
+        self.lanes.resize_with(1, Lane::default);
+        let frame = &self.frame;
+        for worker in &mut self.pool.workers {
+            let job = Job {
+                frame: Arc::clone(frame),
+                scene: Arc::clone(scene),
+                step: count,
+                result: std::mem::take(&mut worker.output),
+            };
+            worker.jobs.as_ref().ok_or(Error::Worker)?.send(job).map_err(|_| Error::Worker)?;
+        }
+        let block = frame.width * BAND;
+        let size = frame.width * frame.height;
+        let pass = Pass { frame, scene };
+        for band in (0..frame.bands.len()).step_by(count) {
+            let start = band * block;
+            let end = (start + block).min(size);
+            let range = if frame.ascii { start..end } else { 0..0 };
+            self.lanes[0].draw(
+                &pass,
+                band * BAND,
+                &mut self.pixels[start * 4..end * 4],
+                &mut self.depth[range.clone()],
+                &mut self.info[range],
+            );
+        }
+        for (i, worker) in self.pool.workers.iter_mut().enumerate() {
+            let out = worker.returns.recv().map_err(|_| Error::Worker)??;
+            for (slot, band) in (i + 1..frame.bands.len()).step_by(count).enumerate() {
+                let to = band * block;
+                let from = slot * block;
+                let n = block.min(size - to);
+                self.pixels[to * 4..(to + n) * 4].copy_from_slice(&out.pixels[from * 4..(from + n) * 4]);
+                if frame.ascii {
+                    self.depth[to..to + n].copy_from_slice(&out.depth[from..from + n]);
+                    self.info[to..to + n].copy_from_slice(&out.info[from..from + n]);
+                }
+            }
+            worker.output = out;
+        }
+        Ok(())
+    }
+}

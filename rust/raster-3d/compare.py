@@ -64,10 +64,15 @@ def build_reference():
     write_changed(interface, "import Foundation\n" + declaration + "\n")
     objects.append(compile_module("LoomUI", [ui / "AudioHooks.swift", ui / "PortablePNG.swift",
                                              ui / "ShaderTextureSpec.swift", interface]))
+    def link(target, renderer, flags):
+        driver = crate / "reference.swift"
+        if not target.exists() or any(p.stat().st_mtime > target.stat().st_mtime for p in (driver, renderer, *objects)):
+            subprocess.run(["swiftc", *flags, *swiftc[1:], driver, renderer, *objects, "-o", target], check=True)
+
     inputs = sources / "Loom3D" / "Portable"
     files = sorted(inputs.glob("*.swift"))
     plain = compile_module("Loom3D", files)
-    subprocess.run(swiftc + [crate / "reference.swift", plain, *objects, "-o", reference], check=True)
+    link(reference, plain, [])
     if not args.bench:
         return
 
@@ -81,13 +86,13 @@ def build_reference():
     write_changed(copy, modified)
     files[files.index(source)] = copy
     obj = compile_module("Loom3D", files, out)
-    subprocess.run(["swiftc", "-I", out, *swiftc[1:], "-D", "FORCE_LANES", crate / "reference.swift",
-                    obj, *objects, "-o", probe], check=True)
+    link(probe, obj, ["-I", out, "-D", "FORCE_LANES"])
 
 
 def benchmark(runs):
-    print("scene size lanes swift_ms rust_ms speedup swift_bytes rust_bytes")
-    for scene in ("simple", "heavy"):
+    print("scene size lanes swift_ms scoped_ms pooled_ms pooled_speedup swift_bytes scoped_bytes pooled_bytes")
+    for scene in ("simple", "heavy", "simple-turn", "heavy-turn"):
+        mode = ["turn"] if scene.endswith("-turn") else []
         for width, height in ((320, 240), (800, 600), (1920, 1080)):
             case = [str(width), str(height), scene]
             data = subprocess.check_output([reference, "scene", *case])
@@ -95,9 +100,10 @@ def benchmark(runs):
                 if data != subprocess.check_output([probe, "scene", *case, lanes]):
                     raise RuntimeError(f"Swift pixels changed with {lanes} lanes in {case}")
                 swift_ns, swift_bytes = map(int, subprocess.check_output([probe, "bench", *case, lanes, str(runs)]).split())
-                rust_ns, rust_bytes = map(int, subprocess.check_output([rust, "bench", lanes, str(runs)], input=data).split())
+                rust_ns, rust_bytes = map(int, subprocess.check_output([rust, "bench", lanes, str(runs), *mode], input=data).split())
+                pool_ns, pool_bytes = map(int, subprocess.check_output([rust, "pool", lanes, str(runs), *mode], input=data).split())
                 print(f"{scene} {width}x{height} {lanes} {swift_ns/1e6:.3f} {rust_ns/1e6:.3f} "
-                      f"{swift_ns/rust_ns:.2f} {swift_bytes} {rust_bytes}", flush=True)
+                      f"{pool_ns/1e6:.3f} {swift_ns/pool_ns:.2f} {swift_bytes} {rust_bytes} {pool_bytes}", flush=True)
 
 
 if not args.replay:

@@ -86,6 +86,8 @@ final class Prepared: Buffers {
             maps.paint(self, view, picture.draws[0])
         } else if let model = picture.model {
             model.paint(self, view)
+        } else if let detail = picture.detail {
+            detail.paint(self, view)
         }
         let lane = RasterLane3D(), size = width * height
         lane.resize(width: width, bands: frame.bands.count, ascii: view.ascii)
@@ -193,6 +195,7 @@ struct Picture {
     var draws: [Draw] = []
     var maps: LinearMaps?
     var model: ModelMaps?
+    var detail: DetailCase?
 
     func paint(_ raster: SceneRaster3D) {
         precondition(raster.begin(view, width: width, height: height))
@@ -218,11 +221,13 @@ struct Picture {
         maps?.write(to: &data)
         data.count(model == nil ? 0 : 1)
         model?.write(to: &data)
+        data.count(detail == nil ? 0 : 1)
+        detail?.write(to: &data)
     }
 
     func send(_ raster: SceneRaster3D) {
         let image: Buffers
-        if maps != nil || model != nil {
+        if maps != nil || model != nil || detail != nil {
             image = Prepared(self)
         } else {
             paint(raster)
@@ -381,34 +386,6 @@ func workload(width: Int, height: Int, heavy: Bool) -> Picture {
     return scene
 }
 
-let raster = SceneRaster3D()
-let args = Array(CommandLine.arguments.dropFirst())
-if args.first == "compare" {
-    geometry { $0.send(raster) }
-    lighting { $0.send(raster) }
-    for picture in mapped() { picture.send(raster) }
-    var random = Random()
-    for i in 0..<(Int(args[1]) ?? 0) { randomScene(i, &random).send(raster) }
-} else {
-    let picture = workload(width: Int(args[1])!, height: Int(args[2])!, heavy: args[3] == "heavy")
-    #if FORCE_LANES
-    raster.forcedLanes = Int(args[4])
-    #endif
-    if args.first == "scene" {
-        picture.send(raster)
-    } else {
-        let runs = Int(args[5])!
-        for _ in 0..<3 { picture.paint(raster) }
-        var times: [UInt64] = []
-        for _ in 0..<runs {
-            let start = DispatchTime.now().uptimeNanoseconds
-            picture.paint(raster)
-            times.append(DispatchTime.now().uptimeNanoseconds - start)
-        }
-        print(times.sorted()[runs / 2], raster.bytes)
-    }
-}
-
 struct LinearMaps {
     struct Image {
         var sprite: SceneSprite3D
@@ -534,6 +511,7 @@ func mapped() -> [Picture] {
 struct ModelMaps {
     let asset: Model3DAsset
     let textures: [ModelPreviewPayload.Texture]
+    var linear = false
 
     func paint(_ raster: Prepared, _ view: SceneView3D) {
         let scene = Scene3DModel(), node = Node3D(Element(node: 0, kind: .rect, scope: .empty))
@@ -543,11 +521,17 @@ struct ModelMaps {
         node.lo = asset.lo
         node.hi = asset.hi
         scene.nodes = [node]
-        raster.frame.add(scene, view, RasterMaterials3D(), nil, nil)
-        precondition(!raster.frame.surfaces.isEmpty)
+        if linear {
+            raster.frame.addLinear(scene, view, [:])
+            precondition(raster.frame.gloss?.surfaces.isEmpty == false)
+        } else {
+            raster.frame.add(scene, view, RasterMaterials3D(), nil, nil)
+            precondition(!raster.frame.surfaces.isEmpty)
+        }
     }
 
     func write(to data: inout Data) {
+        data.count(linear ? 1 : 0)
         data.count(textures.count)
         for image in textures {
             data.count(image.width)
@@ -578,9 +562,9 @@ struct ModelMaps {
             for v in mesh.vertices {
                 data.vector(F3(v.px, v.py, v.pz))
                 data.vector(F3(v.nx, v.ny, v.nz))
-                data.word(~v.pad1)
+                data.word(linear ? 0xffff_ffff : ~v.pad1)
                 data.float(v.u)
-                data.float(1 - v.v)
+                data.float(v.v)
             }
             data.count(mesh.indices.count)
             for index in mesh.indices { data.word(index) }
@@ -636,6 +620,329 @@ func models(_ random: inout Random) -> [Picture] {
         var picture = Picture(width: 64, height: 64, view: view)
         picture.model = ModelMaps(asset: asset, textures: images)
         result.append(picture)
+        if i % 3 == 2 {
+            picture.model?.linear = true
+            picture.view.linear = true
+            result.append(picture)
+        }
     }
     return result
+}
+
+struct DetailCase {
+    var scene = Scene3DModel()
+    var panels: [PanelQuad3D] = []
+    var grass: [(Node3D, GlyphGrass3D)] = []
+    var particles: [(ParticleCard3D, Bool)] = []
+    var sprite: SceneSprite3D?
+    var terrain: MeshEntry?
+    var mesh: MeshData?
+    var transform = M3D.identity
+    var color: UInt32 = 0xff8a4c31
+    var motion: Float = 0
+    var frost: Float = 0
+    var wetness: Float = 0
+    var masks: [UInt8: [UInt8]] = [:]
+    var linear = false
+
+    func paint(_ raster: Prepared, _ view: SceneView3D) {
+        var view = view
+        (view.frost, view.wetness) = (frost, wetness)
+        if let entry = terrain, let tile = entry.rasterData {
+            var surface = RasterSurface3D(material: 1, roughness: 128, metalness: 0)
+            surface.asciiStyle = 2
+            raster.frame.add(tile, M3D.identity, color: 0xffff_ffff, surface, view)
+        }
+        if let mesh {
+            let atlas = RasterGlyphs3D()
+            atlas.begin(scene, view) { text, _, _, _ in masks[text.utf8.first ?? 0] }
+            raster.frame.glyphs = atlas
+            var surface = RasterSurface3D(material: 3, roughness: 128, metalness: 0)
+            (surface.glyph, surface.cutout, surface.motion) = (0, atlas.cutout(0), motion)
+            raster.frame.add(mesh, transform, color: color, surface, view)
+        }
+        if !grass.isEmpty || !particles.isEmpty {
+            let cards = RasterCards3D()
+            cards.begin(raster.frame)
+            let mask: SceneGlyph3D = { text, _, _, _ in masks[text.utf8.first ?? 0] }
+            cards.addGrass(grass, scene, view, &raster.frame, mask: mask)
+            var area = max(1 << 20, raster.frame.width * raster.frame.height) * 32
+            for (p, lit) in particles {
+                let key = Int(p.code)
+                var surface = RasterSurface3D(material: lit ? 1 : 0, roughness: 0, metalness: 0)
+                surface.receives = false
+                guard let glyph = cards.glyph(key, codes: scene.glyphCodes, mask: mask),
+                      let card = RasterCard3D(origin: p.centre + (p.along - p.across) * 0.5, across: p.across,
+                                              down: -p.along, tint: F4(p.color, 1), surface: cards.add(surface),
+                                              glyph: glyph, glyphShare: p.isNarrow ? ParticleFlight3D.narrowShare : 1,
+                                              projection: view.viewProj, half: raster.frame.half) else { continue }
+                cards.add(card, key: key, within: &area, size: raster.frame.half * 2)
+            }
+            raster.frame.cards = cards
+        }
+        if !panels.isEmpty { raster.frame.addPanels(panels, view) }
+        if let sprite { raster.frame.addEmitters(scene, view, ["spark": sprite]) }
+    }
+
+    func write(to data: inout Data) {
+        data.float(Float(scene.time))
+        data.float(frost)
+        data.float(wetness)
+        data.count(linear ? 1 : 0)
+        data.count(masks.count)
+        for code in masks.keys.sorted() {
+            data.append(code)
+            data.append(contentsOf: masks[code]!)
+        }
+        if let terrain, let words = terrain.terrainPage?.terrainWords ?? terrain.terrainWords {
+            data.count(terrain.packedQuads ? 1 : 2)
+            data.word(terrain.vertexOffset)
+            data.count(words.count)
+            for word in words { data.word(word) }
+        } else {
+            data.count(0)
+        }
+        data.count(mesh == nil ? 0 : 1)
+        if let mesh {
+            data.count(mesh.vertices.count)
+            for v in mesh.vertices {
+                data.vector(v.position)
+                data.vector(MeshEntry.unpackedNormal(v.normal))
+                data.word(v.color)
+            }
+            data.count(mesh.indices.count)
+            for i in mesh.indices { data.word(i) }
+            data.matrix(transform)
+            data.word(color)
+            data.float(motion)
+            let g = scene.glyphTable[0]
+            data.vector(g.cellFillGrain)
+            data.vector(g.countSparseInk)
+            for i in 0..<Int(g.countSparseInk.x) { data.append(UInt8(RasterGlyphs3D.slot(g, i))) }
+            data.vector(g.extra)
+            data.vector(g.live)
+        }
+        data.count(grass.count)
+        for (node, field) in grass {
+            data.matrix(node.instance)
+            data.word(node.color)
+            data.append(node.asciiStyle)
+            data.float(field.sway)
+            data.vector(field.live.gpu)
+            data.count(field.cards.count)
+            for blade in field.cards {
+                data.vector(F3(blade.x, blade.y, blade.z))
+                data.float(blade.height)
+                data.word(blade.color)
+                data.word(blade.glyph)
+            }
+        }
+        data.count(particles.count)
+        for (p, lit) in particles {
+            data.vector(p.centre)
+            data.vector(p.across)
+            data.vector(p.along)
+            data.vector(p.color)
+            data.append(contentsOf: [p.code, lit ? 1 : 0, p.isNarrow ? 1 : 0])
+        }
+        data.count(panels.count)
+        for panel in panels {
+            data.matrix(panel.world)
+            data.word(panel.node.color)
+            data.float(panel.bevel)
+            data.float(panel.node.panelShade)
+            data.append(contentsOf: [panel.isLit ? 1 : 0, panel.node.asciiStyle])
+            data.count(panel.picture.width)
+            data.count(panel.picture.height)
+            for p in panel.picture.texels { data.append(contentsOf: [p.x, p.y, p.z, p.w]) }
+        }
+        data.count(sprite == nil ? 0 : 1)
+        if let sprite, let emitter = scene.emitterNodes.first?.emitter {
+            let image = sprite.levels[0]
+            data.count(image.width)
+            data.count(image.height)
+            for p in image.texels { data.append(contentsOf: [p.x, p.y, p.z, p.w]) }
+            data.count(emitter.spec.blend == .additive ? 1 : 0)
+            data.count(emitter.spec.facing == nil ? 0 : 1)
+            if let n = emitter.spec.facing { data.vector(n) }
+            data.count(emitter.particles.count)
+            for instance in emitter.instances(emitter.particles.indices) {
+                data.vector(instance.place)
+                data.vector(instance.motion)
+                data.vector(instance.color)
+                data.vector(instance.extra)
+            }
+        }
+    }
+}
+
+func details() -> [Picture] {
+    var random = Random(state: 221)
+    var pictures: [Picture] = []
+    func node() -> Node3D { Node3D(Element(node: 0, kind: .rect, scope: .empty)) }
+    func mask(_ code: UInt8) -> [UInt8] {
+        var image: [UInt8] = []
+        for y in 0..<64 {
+            for x in 0..<40 {
+                let ink = code == 45 ? abs(y - 32) < 6 : code == 61 ? abs(abs(y - 32) - 10) < 4 :
+                    abs(x - (code == 65 ? y / 2 : 32 - y / 2) - 4) < 5
+                image.append(ink ? 255 : 0)
+            }
+        }
+        return image
+    }
+    let masks: [UInt8: [UInt8]] = [45: mask(45), 61: mask(61), 65: mask(65), 66: mask(66)]
+    for i in 0..<144 {
+        let mode = i % 6
+        let variable = i / 6
+        var detail = DetailCase()
+        let eye = mode == 5 ? F3(0.5, 3, 1.1) : F3(random.signed(0.6), random.signed(0.8), 4)
+        var view = camera(eye, aspect: 1.25, size: variable % 2 == 0 ? 4 : nil)
+        view.background = random.word()
+        view.ascii = mode < 3 && variable % 4 >= 2
+        detail.scene.time = Double(Float(i) * 0.125)
+        if mode == 0 || mode == 2 || (mode == 3 && variable % 3 == 1) {
+            for j in 0...variable % 2 {
+                let panel = node()
+                panel.color = random.word() | 0xff00_0000
+                panel.asciiStyle = 5
+                panel.material = UInt8(variable % 2)
+                panel.panelShade = random.next()
+                let rot = F3(random.signed(20), random.signed(75), random.signed(15))
+                let pose = M3D.trs(F3(Float(j) * 0.65, 0, Float(j) * 0.5), rot, F3(2.4, 1.8, 1))
+                let colors: [SIMD4<UInt8>] = [SIMD4(255, 0, 0, 255), SIMD4(0, 90, 0, 90), SIMD4(0, 0, 1, 1), SIMD4(0, 0, 0, 0)]
+                let image = PanelPicture3D(width: 2, height: 2, extent: CGSize(width: 2, height: 2), texels: colors)!
+                let bevel: Float = variable % 3 == 0 ? 0 : random.next() * 0.48
+                detail.panels.append(PanelQuad3D(node: panel, world: pose, bevel: bevel, picture: image))
+            }
+        }
+        if mode == 1 || mode == 2 {
+            detail.masks = masks
+            let field = node()
+            field.instance = M3D.trs(F3(0, -0.9, 0), .zero, F3(1, 1.3, 1))
+            field.asciiStyle = 2
+            let spec = LoomRecord(["area": .list([.int(4), .int(3)]), "height": .double(0.75), "seed": .int(i),
+                                   "patches": .int(0), "glyphs": .string("AB"), "live": .bool(variable % 3 != 0)])
+            detail.grass.append((field, GlyphGrass3D(spec: .record(spec), budget: 80, codes: detail.scene.glyphCodes)))
+            for k in 0..<8 {
+                let p = ParticleCard3D(centre: F3(random.signed(1.5), random.signed(1.2), random.signed(1.5)),
+                                       across: F3(0.7, random.signed(0.3), 0), along: F3(random.signed(0.3), 0.85, 0.2),
+                                       color: F3(random.next(), random.next(), 1), code: k % 2 == 0 ? 65 : 66, isNarrow: k % 3 == 0)
+                detail.particles.append((p, k % 2 == 0))
+            }
+        }
+        if mode == 3 {
+            var spec = EmitterSpec3D(nil)
+            spec.image = "spark"
+            spec.seed = UInt32(i + 1)
+            (spec.columns, spec.rows, spec.fps) = (2, 1, 3)
+            (spec.rate, spec.life, spec.velocity) = (21, SIMD2(1, 3), SIMD2(0.5, 2))
+            spec.area = F3(3, 1, 2)
+            spec.angle = SIMD2(-1, 1)
+            spec.size = SIMD2(0.12, 0.55)
+            spec.stretch = variable % 2 == 0 ? 0 : 0.47
+            spec.facing = variable % 3 == 0 ? simd_normalize(F3(0.7, 0.2, 1)) : nil
+            spec.blend = variable % 4 >= 2 ? .additive : .alpha
+            spec.color = random.word() | 0x8000_0000
+            let emitter = Emitter3D(spec)
+            emitter.advance(0.5, world: M3D.identity, budget: 16)
+            let source = node()
+            source.emitter = emitter
+            detail.scene.emitterNodes = [source]
+            var bgra: [UInt8] = []
+            for _ in 0..<(32 * 16) {
+                let alpha = UInt8(truncatingIfNeeded: random.word())
+                for _ in 0..<3 { bgra.append(UInt8(random.next() * Float(alpha))) }
+                bgra.append(alpha)
+            }
+            detail.sprite = SceneSprite3D(width: 32, height: 16, bgra: bgra)!
+            detail.linear = variable % 3 == 2
+            view.linear = detail.linear
+        }
+        if mode >= 4 {
+            detail.masks = masks
+            detail.frost = random.next()
+            detail.wetness = random.next()
+            detail.motion = random.next()
+            var g = GlyphGPU()
+            let water = mode == 5
+            g.cellFillGrain = F4(0.18, 0.22, 0.2, 0.6)
+            g.countSparseInk = F4(2, 0.15, 1.5, water ? 4 : 0)
+            g.codes = SIMD4(0x4241, 0, 0, 0)
+            g.live = F4(2.7, 0.6, 1.3, 1)
+            g.extra = F4(variable % 2 == 1 ? 0.42 : 0, 0.5, 0.8, 0)
+            detail.scene.hasWater = water
+            detail.scene.glyphTable = [g]
+            detail.mesh = water ? Primitives.plane() : Primitives.box()
+            detail.transform = M3D.trs(.zero, F3(0, Float(i), 0), F3(2.4, 2.2, 2.4))
+        }
+        var picture = Picture(width: 80, height: 64, view: view)
+        picture.detail = detail
+        pictures.append(picture)
+    }
+    for i in 0..<16 {
+        let blocks = i % 2 == 0
+        let height = LoomRecord(["case": .string("noise"), "amplitude": .double(0.8), "scale": .double(0.53), "seed": .int(i + 7)])
+        let grid = TerrainGrid(LoomRecord(["size": .list([.int(32), .int(32)]), "style": .string(blocks ? "blocks" : "smooth"),
+                                           "cell": .double(0.1), "step": .double(0.08), "height": .record(height),
+                                           "colors": .list([.list([.int(0), .string("#381962")]), .list([.int(1), .string("#eaf882")])])]), trust: .app)
+        let tile = TerrainTile(grid, chunk: 0)
+        var detail = DetailCase()
+        if blocks {
+            detail.terrain = tile.blockEntry()
+        } else {
+            var words = [UInt32](repeating: 17, count: i)
+            let entry = tile.appendSmooth(to: &words)
+            let page = MeshEntry(lo: .zero, hi: .zero, triangles: entry.triangles)
+            page.terrainWords = words
+            page.geometry = .smoothPage
+            entry.terrainPage = page
+            entry.vertexOffset = UInt32(i)
+            detail.terrain = entry
+        }
+        var view = camera(F3(random.signed(2.5), 3, 2.5), aspect: 1.25, size: i % 3 == 0 ? 4 : nil)
+        view.ascii = i % 4 >= 2
+        view.background = random.word()
+        var picture = Picture(width: 120, height: 96, view: view)
+        picture.detail = detail
+        pictures.append(picture)
+    }
+    return pictures
+}
+
+let raster = SceneRaster3D()
+let args = Array(CommandLine.arguments.dropFirst())
+if args.first == "compare" {
+    geometry { $0.send(raster) }
+    lighting { $0.send(raster) }
+    for picture in mapped() { picture.send(raster) }
+    for picture in details() { picture.send(raster) }
+    var random = Random()
+    for i in 0..<(Int(args[1]) ?? 0) { randomScene(i, &random).send(raster) }
+} else {
+    let moving = args[3].hasSuffix("-turn")
+    let picture = workload(width: Int(args[1])!, height: Int(args[2])!, heavy: args[3].hasPrefix("heavy"))
+    var turned = picture
+    if moving {
+        let aspect = Float(turned.width) / Float(turned.height)
+        turned.view = camera(F3(-1, 2, 5), aspect: aspect)
+        turned.view.background = picture.view.background
+    }
+    #if FORCE_LANES
+    raster.forcedLanes = Int(args[4])
+    #endif
+    if args.first == "scene" {
+        picture.send(raster)
+        if moving { turned.send(raster) }
+    } else {
+        let runs = Int(args[5])!
+        for frame in 0..<3 { (frame % 2 == 0 ? picture : turned).paint(raster) }
+        var times: [UInt64] = []
+        for frame in 0..<runs {
+            let start = DispatchTime.now().uptimeNanoseconds
+            (frame % 2 == 0 ? turned : picture).paint(raster)
+            times.append(DispatchTime.now().uptimeNanoseconds - start)
+        }
+        print(times.sorted()[runs / 2], raster.bytes)
+    }
 }

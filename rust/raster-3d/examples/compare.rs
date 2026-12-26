@@ -5,6 +5,7 @@ use loom_raster_3d::{
 };
 use std::error::Error;
 use std::io::{self, BufRead, Read};
+use std::sync::Arc;
 use std::time::Instant;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -116,6 +117,7 @@ impl<'a> Input<'a> {
         }
         mapped(self, &mut scene)?;
         model_maps(self, &mut scene)?;
+        details(self, &mut scene)?;
         Ok(scene)
     }
 }
@@ -124,7 +126,7 @@ fn check(image: &Image<'_>, expected: &[u8], width: usize) -> Result<()> {
     let mut input = Input(expected);
     let pixels = input.take(image.pixels.len())?;
     if pixels != image.pixels {
-        for (i, (a, b)) in pixels.as_chunks::<4>().0.iter().zip(image.pixels.as_chunks::<4>().0.iter()).enumerate() {
+        for (i, (a, b)) in pixels.as_chunks::<4>().0.iter().zip(image.pixels.as_chunks::<4>().0).enumerate() {
             if a != b {
                 return Err(format!("pixel ({}, {}) Swift {a:?}, Rust {b:?}", i % width, i / width).into());
             }
@@ -154,52 +156,95 @@ fn check(image: &Image<'_>, expected: &[u8], width: usize) -> Result<()> {
     Ok(())
 }
 
+fn read_frame(stdin: &mut impl Read, data: &mut Vec<u8>) -> Result<()> {
+    let mut length = [0; 4];
+    stdin.read_exact(&mut length)?;
+    let size = u32::from_le_bytes(length) as usize;
+    if size > 64 << 20 {
+        return Err("oversized picture".into());
+    }
+    data.resize(size, 0);
+    stdin.read_exact(data)?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let bench = match args.next().as_deref() {
-        Some("bench") => {
+        Some(mode @ ("bench" | "pool")) => {
             let lanes = args.next().ok_or("lanes")?.parse::<usize>()?;
             let runs = args.next().ok_or("runs")?.parse::<usize>()?;
             if !(1..=1000).contains(&runs) || !(1..=6).contains(&lanes) {
                 return Err("invalid benchmark".into());
             }
-            Some((lanes, runs))
+            Some((lanes, runs, mode == "pool", args.next().as_deref() == Some("turn")))
         }
         None => None,
-        _ => return Err("expected bench LANES RUNS".into()),
+        _ => return Err("expected bench or pool, LANES, RUNS".into()),
     };
     let mut stdin = io::stdin().lock();
     let mut renderer = Renderer::default();
+    let mut pool = Renderer::default();
+    pool.set_lanes(6);
     let mut cases = 0;
     let mut data = Vec::new();
     while !stdin.fill_buf()?.is_empty() {
-        let mut length = [0; 4];
-        stdin.read_exact(&mut length)?;
-        let size = u32::from_le_bytes(length) as usize;
-        if size > 64 << 20 {
-            return Err("oversized picture".into());
-        }
-        data.resize(size, 0);
-        stdin.read_exact(&mut data)?;
+        read_frame(&mut stdin, &mut data)?;
         let mut input = Input(&data);
         let (width, height) = (input.count()?, input.count()?);
-        let scene = input.scene()?;
+        let scene = Arc::new(input.scene()?);
         cases += 1;
-        if let Some((lanes, runs)) = bench {
+        if let Some((lanes, runs, pooled, moving)) = bench {
             renderer.set_lanes(lanes);
+            let mut other = Vec::new();
+            let turned = if moving {
+                read_frame(&mut stdin, &mut other)?;
+                let mut reader = Input(&other);
+                if (reader.count()?, reader.count()?) != (width, height) {
+                    return Err("changed viewport".into());
+                }
+                let next = reader.scene()?;
+                let turned = Arc::new(Scene { view: next.view, ..(*scene).clone() });
+                let image = if pooled {
+                    renderer.draw_shared(&turned, width, height)?
+                } else {
+                    renderer.draw(&turned, width, height)?
+                };
+                check(&image, reader.0, width)?;
+                turned
+            } else {
+                Arc::clone(&scene)
+            };
+            let mut alternate = false;
+            let mut draw = || {
+                let scene = if alternate { &turned } else { &scene };
+                alternate = !alternate;
+                if pooled {
+                    renderer.draw_shared(scene, width, height).map(drop)
+                } else {
+                    renderer.draw(scene, width, height).map(drop)
+                }
+            };
             for _ in 0..3 {
-                renderer.draw(&scene, width, height)?;
+                draw()?;
             }
             let mut times = Vec::with_capacity(runs);
             for _ in 0..runs {
                 let start = Instant::now();
-                std::hint::black_box(renderer.draw(&scene, width, height)?);
+                draw()?;
                 times.push(start.elapsed().as_nanos());
             }
             times.sort_unstable();
             println!("{} {}", times[runs / 2], renderer.bytes());
-            check(&renderer.draw(&scene, width, height)?, input.0, width)?;
+            let image = if pooled {
+                renderer.draw_shared(&scene, width, height)?
+            } else {
+                renderer.draw(&scene, width, height)?
+            };
+            check(&image, input.0, width)?;
         } else {
+            let image = pool.draw_shared(&scene, width, height)?;
+            check(&image, input.0, width).map_err(|e| format!("picture {cases} ({width}x{height}, pool), {e}"))?;
             for lanes in [1, 6] {
                 renderer.set_lanes(lanes);
                 let image = renderer.draw(&scene, width, height)?;
@@ -212,7 +257,7 @@ fn main() -> Result<()> {
         return Err("no pictures".into());
     }
     if bench.is_none() {
-        println!("{cases} pictures match Swift with 1 and 6 lanes");
+        println!("{cases} pictures match Swift with 1 and 6 lanes, including the worker pool");
     }
     Ok(())
 }
@@ -280,9 +325,14 @@ fn mapped(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
 }
 
 fn model_maps(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
-    use loom_raster_3d::{Coverage, IDENTITY, Texture, Wrap, WrapMode};
+    use loom_raster_3d::{Binding, Coverage, Gloss, IDENTITY, Light, Texture, Wrap, WrapMode};
     if input.count()? == 0 {
         return Ok(());
+    }
+    let linear = input.count()? != 0;
+    if linear {
+        scene.view.linear = true;
+        scene.view.light = Light::linear_default();
     }
     let mut images = Vec::new();
     for _ in 0..input.count()? {
@@ -308,7 +358,8 @@ fn model_maps(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
     }
     for _ in 0..input.count()? {
         let color = input.word()?;
-        let mut surface = Surface::new(input.byte()?, input.byte()?, input.byte()?);
+        let (kind, rough, metal) = (input.byte()?, input.byte()?, input.byte()?);
+        let mut surface = Surface::new(kind, rough, metal);
         surface.flips_back = input.byte()? != 0;
         surface.culls = !surface.flips_back;
         surface.texture = texture(input.count()?)?;
@@ -325,6 +376,16 @@ fn model_maps(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
             2 => Coverage::Blend,
             _ => return Err("coverage".into()),
         };
+        if linear {
+            surface.coverage = Coverage::Opaque;
+            surface.emission = [0.; 3];
+            surface.linear = Some(Gloss {
+                lit: kind != 0,
+                roughness: rough as f32 / 255.,
+                metalness: metal as f32 / 255.,
+                ..Gloss::default()
+            });
+        }
         let mut vertices = Vec::new();
         for _ in 0..input.count()? {
             vertices.push(Vertex {
@@ -338,8 +399,151 @@ fn model_maps(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
         for _ in 0..input.count()? {
             indices.push(input.word()?);
         }
-        let mesh = Mesh::new(vertices, indices)?;
+        let mesh = if linear {
+            Mesh::new(vertices, indices)?
+        } else {
+            let bindings = vec![Binding::default(); vertices.len()];
+            Mesh::model(vertices, indices, bindings)?
+        };
         scene.instances.push(Instance { mesh, color, surface, transform: IDENTITY });
+    }
+    Ok(())
+}
+
+fn details(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
+    use loom_raster_3d::{
+        Emitter, Glyph, GlyphMaterial, GrassBlade, GrassField, LiveGlyphs, Panel, ParticleCard, Texture,
+    };
+    if input.count()? == 0 {
+        return Ok(());
+    }
+    let d = &mut scene.detail;
+    d.time = f64::from(input.float()?);
+    d.frost = input.float()?;
+    d.wetness = input.float()?;
+    scene.view.linear = input.count()? != 0;
+    for _ in 0..input.count()? {
+        let key = usize::from(input.byte()?);
+        let mask = Glyph::new(input.take(Glyph::WIDTH * Glyph::HEIGHT)?)?;
+        if d.letters.len() <= key {
+            d.letters.resize(key + 1, None)
+        }
+        d.letters[key] = Some(mask);
+    }
+    d.masks.clone_from(&d.letters);
+    let terrain = input.count()?;
+    if terrain != 0 {
+        let offset = input.count()?;
+        let count = input.count()?;
+        let mut words = Vec::new();
+        for _ in 0..count {
+            words.push(input.word()?);
+        }
+        let mesh = match terrain {
+            1 => Mesh::block_tile(&words)?,
+            2 => Mesh::smooth_tile(&words, offset)?,
+            _ => return Err("terrain encoding".into()),
+        };
+        let surface = Surface { ascii_style: 2, ..Surface::new(1, 128, 0) };
+        scene.instances.push(Instance { mesh, transform: loom_raster_3d::IDENTITY, color: u32::MAX, surface });
+    }
+    if input.count()? != 0 {
+        let mesh = input.mesh()?;
+        let transform = input.matrix()?;
+        let color = input.word()?;
+        let motion = input.float()?;
+        let [u, v, fill, grain] = input.vector()?;
+        let [count, sparse, ink, mode] = input.vector()?;
+        let codes = input.take(count as usize)?.to_vec();
+        let [cutout, ink_floor, light, _] = input.vector()?;
+        let [rate, speed, wind, _] = input.vector()?;
+        let live = LiveGlyphs { rate, motion: speed, wind, light };
+        d.glyphs.push(GlyphMaterial {
+            codes,
+            cell: [u, v],
+            fill,
+            grain,
+            sparse,
+            ink,
+            water: mode >= 4.,
+            weight: mode as u8 & 3,
+            ink_floor,
+            cutout,
+            live,
+        });
+        let surface = Surface { glyph: Some(0), motion, ..Surface::new(3, 128, 0) };
+        scene.instances.push(Instance { mesh, transform, color, surface });
+    }
+    for _ in 0..input.count()? {
+        let transform = input.matrix()?;
+        let color = input.word()?;
+        let ascii_style = input.byte()?;
+        let sway = input.float()?;
+        let [rate, motion, wind, _] = input.vector()?;
+        let live = LiveGlyphs { rate, motion, wind, light: 0. };
+        let mut field = GrassField { transform, color, ascii_style, sway, live, ..GrassField::default() };
+        for _ in 0..input.count()? {
+            field.blades.push(GrassBlade {
+                root: input.vector()?,
+                height: input.float()?,
+                color: input.word()?,
+                glyph: input.word()?,
+            });
+        }
+        d.grass.push(field);
+    }
+    for _ in 0..input.count()? {
+        d.particles.push(ParticleCard {
+            centre: input.vector()?,
+            across: input.vector()?,
+            along: input.vector()?,
+            color: input.vector()?,
+            code: input.byte()?,
+            lit: input.byte()? != 0,
+            narrow: input.byte()? != 0,
+        });
+    }
+    fn image(input: &mut Input<'_>, sprite: bool) -> Result<Texture> {
+        let width = input.count()?;
+        let height = input.count()?;
+        let size = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or("detail texture length")?;
+        let pixels = input.take(size)?.to_vec();
+        let make = if sprite { Texture::sprite } else { Texture::new };
+        Ok(make(width, height, pixels)?)
+    }
+    for _ in 0..input.count()? {
+        let world = input.matrix()?;
+        let color = input.word()?;
+        let bevel = input.float()?;
+        let shade = input.float()?;
+        let lit = input.byte()? != 0;
+        let ascii_style = input.byte()?;
+        d.panels.push(Panel {
+            world,
+            color,
+            bevel,
+            shade,
+            lit,
+            ascii_style,
+            casts: true,
+            ..Panel::new(image(input, false)?)
+        });
+    }
+    if input.count()? != 0 {
+        let sprite = image(input, true)?;
+        let additive = input.count()? != 0;
+        let facing = if input.count()? != 0 { Some(input.vector()?) } else { None };
+        for _ in 0..input.count()? {
+            d.emitters.push(Emitter {
+                sprite: sprite.clone(),
+                place: input.vector()?,
+                motion: input.vector()?,
+                color: input.vector()?,
+                extra: input.vector()?,
+                additive,
+                facing,
+            });
+        }
     }
     Ok(())
 }

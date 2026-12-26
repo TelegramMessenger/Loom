@@ -1,6 +1,7 @@
 use crate::{
-    Coverage, Error, Frame, Instance, Mesh, Projected, Surface,
+    Coverage, Details, Error, Frame, Instance, Mesh, Projected, Surface,
     geometry::{INVALID, NEAR, OUTSIDE, WIDE},
+    glyph::GlyphTriangle,
     material::opacity,
     math::*,
 };
@@ -128,21 +129,33 @@ impl Draw {
 }
 
 impl Frame {
-    pub fn add_surface(&mut self, object: &Instance, base: u32) -> Result<(), Error> {
-        let surface = &object.surface;
+    pub fn add_surface(&mut self, object: &Instance, base: u32, detail: &Details) -> Result<(), Error> {
+        let mut resolved;
+        let surface = if (self.ascii || self.linear) && object.surface.glyph.is_some() {
+            resolved = object.surface.clone();
+            resolved.glyph = None;
+            &resolved
+        } else {
+            &object.surface
+        };
         let indices = object.mesh.indices();
         if surface.coverage != Coverage::Blend {
-            return self.opaque(indices, base, surface);
+            return self.opaque(detail, indices, base, surface);
         }
         let alpha = (object.color >> 24) as f32 / 255.;
         let blends = alpha < SOLID
             || surface.texture.as_ref().is_some_and(|t| !t.is_opaque())
             || object.mesh.vertices().iter().any(|v| v.color >> 24 != 255);
         if !blends {
-            return self.opaque(indices, base, &Surface { coverage: Coverage::Opaque, ..surface.clone() });
+            return self.opaque(detail, indices, base, &Surface { coverage: Coverage::Opaque, ..surface.clone() });
         }
         if alpha >= SOLID && surface.texture.as_ref().is_none_or(|t| t.has_opaque()) {
-            self.opaque(indices, base, &Surface { coverage: Coverage::Mask(SOLID + 0.001), ..surface.clone() })?;
+            self.opaque(
+                detail,
+                indices,
+                base,
+                &Surface { coverage: Coverage::Mask(SOLID + 0.001), ..surface.clone() },
+            )?;
         }
         let mut low = [f32::MAX; 3];
         let mut high = [-f32::MAX; 3];
@@ -170,15 +183,18 @@ impl Frame {
         Ok(())
     }
 
-    fn opaque(&mut self, indices: &[u32], base: u32, surface: &Surface) -> Result<(), Error> {
+    fn opaque(&mut self, detail: &Details, indices: &[u32], base: u32, surface: &Surface) -> Result<(), Error> {
         let index = self.surfaces.len() as u32;
         self.surfaces.push(surface.clone());
         for &group in indices.as_chunks::<3>().0 {
             let ids = group.map(|id| base + id);
             if surface.casts && self.light.projection.is_some() {
                 let v = ids.map(|i| &self.vertices[i as usize]);
-                let world = v.map(|p| p.world);
-                if let Coverage::Mask(cutoff) = surface.coverage {
+                let world =
+                    if self.casters.is_empty() { v.map(|p| p.world) } else { group.map(|i| self.casters[i as usize]) };
+                if let Some(glyph) = GlyphTriangle::new(detail, v, surface).filter(|g| g.cutout()) {
+                    self.shadow.cast(world, surface.culls, Some(&|w, dx, dy| glyph.casts(w, dx, dy)));
+                } else if let Coverage::Mask(cutoff) = surface.coverage {
                     self.shadow.cast(world, surface.culls, Some(&|w, _, _| opacity(v, surface, w) >= cutoff - 0.001));
                 } else {
                     self.shadow.cast(world, surface.culls, None);
@@ -189,7 +205,7 @@ impl Frame {
         Ok(())
     }
 
-    pub fn add_blended(&mut self) -> Result<(), Error> {
+    pub fn add_blended(&mut self, detail: &Details) -> Result<(), Error> {
         if self.blends.draws.is_empty() {
             return Ok(());
         }
@@ -208,7 +224,7 @@ impl Frame {
         for draw in rest {
             draw.surface.coverage =
                 Coverage::Mask(if draw.surface.texture.is_some() { 0.5 * draw.opacity } else { 0. });
-            self.opaque(draw.mesh.indices(), draw.base, &draw.surface)?;
+            self.opaque(detail, draw.mesh.indices(), draw.base, &draw.surface)?;
         }
         self.first_blend = self.triangles.len();
         for draw in kept.iter().rev() {

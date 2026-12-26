@@ -91,3 +91,85 @@ fn malformed_meshes_and_limits() {
     scene.view.triangles = 1;
     assert_eq!(renderer.draw(&scene, 1, 1).expect("budget").pixels, [0; 4]);
 }
+
+#[test]
+fn shared_workers_and_cached_geometry_follow_each_edit() {
+    use std::sync::Arc;
+    let mut scene = Arc::new(Scene { instances: vec![square(0.25, 0xff00_ff00)], ..Scene::default() });
+    let mut renderer = Renderer::default();
+    renderer.set_lanes(6);
+    for i in 0..20 {
+        let s = Arc::make_mut(&mut scene);
+        match i {
+            1 => s.view.background = 0xff00_00ff,
+            2 => s.view.light.fog = Some([0., 1.]),
+            3 => s.view.light.fog_color = [0., 0., 1.],
+            4 => s.view.light.fog = None,
+            5 => s.instances[0].surface = Surface::new(1, 90, 0),
+            6 => s.view.light.ambient = [0.; 3],
+            7 => s.instances[0].surface = Surface::default(),
+            8 => s.instances[0].transform[3][0] = 0.3,
+            9 => s.instances[0].color = 0xff00_00ff,
+            10 => s.view.view_proj[0][0] = 0.75,
+            11 => {
+                s.instances[0].surface.texture =
+                    Some(loom_raster_3d::Texture::new(1, 1, vec![123, 144, 17, 255]).expect("map"))
+            }
+            12 => s.view.ascii = true,
+            13 => s.instances[0].surface.ascii_style = 5,
+            14 => s.view.triangles = 0,
+            15 => s.view.triangles = 10,
+            16 => s.view.ascii = false,
+            17 => s.instances[0] = square(0.7, 0xffff_0000),
+            18 => s.instances.clear(),
+            _ => {}
+        }
+        let mut fresh = Renderer::default();
+        fresh.set_lanes(1);
+        let expected = fresh.draw(&scene, 137, 125).expect("single lane");
+        let actual = renderer.draw_shared(&scene, 137, 125).expect("workers");
+        assert!(
+            actual.pixels == expected.pixels && actual.depth == expected.depth && actual.info == expected.info,
+            "change {i}"
+        );
+        assert_eq!(Arc::strong_count(&scene), 1);
+    }
+    renderer.release();
+    assert_eq!(renderer.bytes(), 0);
+}
+
+#[test]
+fn pose_and_billboard_apply_after_mesh_upload() {
+    use loom_raster_3d::Binding;
+    let mut object = square(0.5, 0xff00_00ff);
+    let v = object.mesh.vertices().to_vec();
+    let indices = object.mesh.indices().to_vec();
+    assert!(Mesh::model(v.clone(), indices.clone(), vec![]).is_err());
+    let binding = Binding { weights: [0.5, 0.5, 0., 0.], joints: [0, 400, 0, 0], card: [512, 0] };
+    let mesh = Mesh::model(v, indices, vec![binding; 4]).expect("model");
+    let mut right = IDENTITY;
+    right[3][0] = 1.;
+    object.mesh = mesh.posed(vec![IDENTITY, right].into()).expect("bones");
+    assert!(mesh.posed(vec![IDENTITY; 257].into()).is_err());
+    let mut scene = Scene { instances: vec![object], ..Scene::default() };
+    let mut renderer = Renderer::default();
+    assert_eq!(renderer.draw(&scene, 2, 1).expect("posed").pixels, [0, 0, 0, 0, 255, 0, 0, 255]);
+    scene.view.right = [-1., 0., 0.];
+    assert_eq!(renderer.draw(&scene, 2, 1).expect("turned").pixels, [255, 0, 0, 255, 255, 0, 0, 255]);
+}
+
+#[test]
+fn clouds_animate_only_when_the_sun_reaches_a_lit_surface() {
+    let mut scene = Scene { instances: vec![square(0.25, u32::MAX)], ..Scene::default() };
+    scene.view.clouds_moving = true;
+    scene.view.light.clouds = Some(loom_raster_3d::Clouds::new([0.5; 4], [0.; 2]));
+    let mut renderer = Renderer::default();
+    renderer.draw(&scene, 2, 2).expect("unlit");
+    assert!(!renderer.animates_clouds());
+    scene.instances[0].surface.kind = 1;
+    renderer.draw(&scene, 2, 2).expect("lit");
+    assert!(renderer.animates_clouds());
+    scene.view.light.sun = [0.; 3];
+    renderer.draw(&scene, 2, 2).expect("night");
+    assert!(!renderer.animates_clouds());
+}

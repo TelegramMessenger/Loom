@@ -22,6 +22,7 @@ impl Frame {
     pub fn uniform(&self, surface: &Surface, corners: [&Projected; 3], turned: bool) -> Option<[f32; 3]> {
         let [a, b, c] = corners;
         if self.ascii
+            || surface.glyph.is_some()
             || surface.texture.is_some()
             || surface.normal_map.is_some()
             || surface.finish_map.is_some()
@@ -49,7 +50,8 @@ impl Frame {
         let normal = if turned { scale(a.normal, -1.) } else { a.normal };
         Some(self.light.color(self.eye, surface, base, a.color[3], a.world, normal, self.shadow_map()))
     }
-
+}
+impl crate::Pass<'_> {
     pub fn shade(&self, t: &Triangle, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
         let v = t.corners(self);
         let weight = t.weight_at(x, y);
@@ -102,28 +104,35 @@ impl Frame {
             let texel = if alpha { map.color(uv, surface.wrap) } else { map.sample(uv, surface.wrap) };
             base = mul(base, xyz(texel));
         }
+        if !self.ascii
+            && let Some(glyph) = crate::glyph::GlyphTriangle::new(&self.scene.detail, v, surface)
+        {
+            let point = crate::glyph::GlyphPoint {
+                shares: w,
+                sum: weight[0] + weight[1] + weight[2],
+                wx: t.weight_x,
+                wy: t.weight_y,
+                base,
+                occlusion,
+                world,
+                normal,
+                turned: t.turned,
+            };
+            return pack(glyph.color(&self.scene.view, self.shadow_map(), point));
+        }
         if let (Some(relief), Some(map)) = (relief, &surface.normal_map) {
             normal = relief.normal(normal, xyz(map.sample(uv, surface.wrap)), surface.normal_scale);
         }
         if t.turned {
             normal = scale(normal, -1.)
         }
-        let mut mapped;
-        let paint = if let Some(map) = &surface.finish_map {
+        let finish = surface.finish_map.as_ref().map(|map| {
             let [ao, rough, metal, _] = map.sample(uv, surface.wrap);
             occlusion *= ao;
-            mapped = Surface::default();
-            mapped.kind = surface.kind;
-            mapped.receives = surface.receives;
-            mapped.metalness = metal * surface.metalness;
-            mapped.gloss = 1. - rough * (1. - surface.gloss);
-            mapped.shininess = (10. * mapped.gloss + 1.).exp2();
-            mapped.highlight_edge = (-20. / mapped.shininess).exp2();
-            &mapped
-        } else {
-            surface
-        };
-        let mut lit = self.light.color(self.eye, paint, base, occlusion, world, normal, self.shadow_map());
+            [rough, metal]
+        });
+        let mut lit =
+            self.light.mapped_color(self.eye, surface, base, occlusion, world, normal, self.shadow_map(), finish);
         if surface.emission != [0.; 3] {
             let mut glow = surface.emission;
             if let Some(map) = &surface.emission_texture {

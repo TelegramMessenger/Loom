@@ -14,6 +14,8 @@ fn texture_sizes_and_alpha_are_checked() {
     assert!(image.has_opaque());
     assert_eq!(image.color([0.25, 0.5], Wrap::default()), [1., 0.25, 0., 128. / 255.]);
     assert_eq!(image.sample([f32::NAN, 1.], Wrap::default()), [1.; 4]);
+    assert_eq!(image.clamped([f32::NAN, 1.], 0), [0.; 4]);
+    assert_eq!(image.at_extent([0.5, 1.], [f32::INFINITY; 2]), [0.; 4]);
 }
 
 #[test]

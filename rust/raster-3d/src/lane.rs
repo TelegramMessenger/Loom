@@ -1,4 +1,4 @@
-use crate::{BAND, Coverage, Frame, Triangle, blend, gloss, material::opacity};
+use crate::{BAND, Coverage, Pass, Triangle, blend, gloss, material::opacity};
 use std::ops::Range;
 
 const X: [f32; 4] = [0.375, 0.875, 0.125, 0.625];
@@ -32,20 +32,32 @@ impl Triangle {
         let dy = (y - self.min_y) as f32;
         std::array::from_fn(|i| self.weight[i] + self.weight_y[i] * dy + self.weight_x[i] * dx)
     }
-    #[inline]
     fn span(&self, y: usize) -> Span {
-        let mut span = Span { first: self.max_x + 1, end: 0, left: [0; 4], right: [0; 4], base: [0.; 4] };
-        let origin = self.depth[0] + self.depth[2] * (y - self.min_y) as f32;
-        for s in 0..4 {
-            let range = self.range(X[s] as f64, y as f64 + Y[s] as f64);
-            let left = range.start.min(self.max_x + 1);
-            span.first = span.first.min(left);
-            span.end = span.end.max(range.end);
-            span.left[s] = left as i32;
-            span.right[s] = range.end as i32;
-            span.base[s] = (X[s] * self.depth[1] + Y[s] * self.depth[2]) + origin;
+        let low = self.min_x as f64;
+        let high = (self.max_x + 1) as f64;
+        let mut from = [low; 4];
+        let mut to = [high; 4];
+        let lines = Y.map(|sy| y as f64 + sy as f64);
+        for edge in self.edges {
+            edge.narrow(lines, X.map(f64::from), &mut from, &mut to)
         }
-        span
+        let next = |x: f64| {
+            const ONE: f64 = 4_503_599_627_370_496.;
+            let rounded = x + ONE;
+            let above = if rounded - ONE < x { rounded + 1. } else { rounded };
+            above.to_bits() as i32
+        };
+        let left = from.map(|v| next(if v < high { v } else { high }));
+        let right = to.map(|v| next(if v > low { v } else { low }));
+        let origin = self.depth[0] + self.depth[2] * (y - self.min_y) as f32;
+        let base = std::array::from_fn(|s| (X[s] * self.depth[1] + Y[s] * self.depth[2]) + origin);
+        Span {
+            first: left[0].min(left[1]).min(left[2].min(left[3])) as usize,
+            end: right[0].max(right[1]).max(right[2].max(right[3])) as usize,
+            left,
+            right,
+            base,
+        }
     }
 }
 
@@ -68,7 +80,7 @@ fn average(colors: [u32; 4]) -> u32 {
     (rb >> 2) & 0x00ff_00ff | (ga << 6) & 0xff00_ff00
 }
 
-impl Frame {
+impl Pass<'_> {
     #[inline]
     fn pixel(&self, id: u32, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
         if id == 0 {
@@ -105,7 +117,7 @@ impl Lane {
         16 * (self.depth.capacity() + self.owner.capacity() + self.samples.capacity()) + 4 * self.centers.capacity()
     }
 
-    pub fn draw(&mut self, frame: &Frame, top: usize, pixels: &mut [u8], depth: &mut [f32], info: &mut [[u8; 4]]) {
+    pub fn draw(&mut self, frame: &Pass<'_>, top: usize, pixels: &mut [u8], depth: &mut [f32], info: &mut [[u8; 4]]) {
         let width = frame.width;
         let area = width * BAND;
         if frame.ascii {
@@ -127,14 +139,16 @@ impl Lane {
         }
     }
 
-    fn ascii(&mut self, frame: &Frame, top: usize, pixels: &mut [u8], depth: &mut [f32], info: &mut [[u8; 4]]) {
+    fn ascii(&mut self, frame: &Pass<'_>, top: usize, pixels: &mut [u8], depth: &mut [f32], info: &mut [[u8; 4]]) {
         let bottom = (top + BAND).min(frame.height);
         let width = frame.width;
         depth.fill(1.);
         info.fill([255, 0, 0, 128]);
         let owner = &mut self.centers[..depth.len()];
         owner.fill(0);
-        for &id in &frame.bands[top / BAND] {
+        let ids = &frame.bands[top / BAND];
+        let (base, panels) = ids.split_at(ids.partition_point(|&i| (i as usize) < frame.first_panel));
+        for &id in base {
             let t = &frame.triangles[id as usize];
             for y in t.rows(top, bottom) {
                 let row = (y - top) * width;
@@ -148,16 +162,46 @@ impl Lane {
                 }
             }
         }
-        for (i, ((pixel, &id), out)) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(owner.iter()).zip(info).enumerate()
+        for (i, ((pixel, &id), out)) in
+            pixels.as_chunks_mut::<4>().0.iter_mut().zip(owner.iter()).zip(info.iter_mut()).enumerate()
         {
             *pixel = frame.pixel(id, i % width, top + i / width, Some(out)).to_le_bytes();
+        }
+        frame.cards.draw_ascii(frame.scene, frame, top, depth, info, pixels);
+        for &id in panels {
+            let t = &frame.triangles[id as usize];
+            let panel = &frame.panels[t.surface as usize];
+            for y in t.rows(top, bottom) {
+                let row = (y - top) * width;
+                let base = t.depth[0] + t.depth[2] * ((y - t.min_y) as f32 + 0.5);
+                for x in t.range(0.5, y as f64 + 0.5) {
+                    let z = base + t.depth[1] * ((x - t.min_x) as f32 + 0.5);
+                    let i = row + x;
+                    if z < depth[i]
+                        && let Some(sample) = panel.shade(
+                            &frame.scene.view,
+                            frame.shadow_map(),
+                            t.corners(frame),
+                            t.overlay(x, y),
+                            t.turned,
+                        )
+                    {
+                        depth[i] = z.max(0.);
+                        info[i] = sample.info;
+                        let out = &mut pixels.as_chunks_mut::<4>().0[i];
+                        *out = sample.blend(u32::from_le_bytes(*out)).to_le_bytes();
+                    }
+                }
+            }
         }
     }
 
     #[inline]
-    fn cover<const CUT: bool>(&mut self, frame: &Frame, t: &Triangle, id: u32, top: usize, bottom: usize) {
+    fn cover<const CUT: bool>(&mut self, frame: &Pass<'_>, t: &Triangle, id: u32, top: usize, bottom: usize) {
         let width = frame.width;
         let surface = &frame.surfaces[t.surface as usize];
+        let glyph =
+            if CUT { crate::glyph::GlyphTriangle::new(&frame.scene.detail, t.corners(frame), surface) } else { None };
         for y in t.rows(top, bottom) {
             let span = t.span(y);
             if span.first >= span.end {
@@ -165,10 +209,19 @@ impl Lane {
             }
             let row = (y - top) * width;
             let range = row + span.first..row + span.end;
+            if !CUT {
+                cover_span(&span, t.depth[1], t.min_x, id, &mut self.depth[range.clone()], &mut self.owner[range]);
+                continue;
+            }
             let line = self.depth[range.clone()].iter_mut().zip(&mut self.owner[range]);
             for (i, (depth, owner)) in line.enumerate() {
                 let x = span.first + i;
                 let across = t.depth[1] * (x - t.min_x) as f32;
+                if let Some(g) = &glyph
+                    && !g.covers(&frame.scene.view, frame.shadow_map(), t.overlay(x, y), t.weight_x, t.weight_y)
+                {
+                    continue;
+                }
                 if CUT
                     && let Coverage::Mask(cutoff) = surface.coverage
                     && opacity(t.corners(frame), surface, t.overlay(x, y)) < cutoff - 0.001
@@ -185,31 +238,48 @@ impl Lane {
         }
     }
 
-    fn band(&mut self, frame: &Frame, top: usize, pixels: &mut [u8]) {
+    fn band(&mut self, frame: &Pass<'_>, top: usize, pixels: &mut [u8]) {
         let width = frame.width;
         let bottom = (top + BAND).min(frame.height);
         let rows = pixels.as_chunks_mut::<4>().0;
         let ids = &frame.bands[top / BAND];
         rows.fill(frame.clear.to_le_bytes());
-        if ids.is_empty() {
+        let cards = frame.cards.draws(top / BAND);
+        if ids.is_empty() && !cards {
             return;
         }
         self.depth[..rows.len()].fill([1.; 4]);
-        self.owner[..rows.len()].fill([0; 4]);
+        let direct = frame.flat
+            && !cards
+            && !frame.linear
+            && frame.first_panel == frame.first_emission
+            && frame.first_emission == frame.triangles.len()
+            && frame.first_blend == usize::MAX;
+        self.owner[..rows.len()].fill([if direct { frame.clear } else { 0 }; 4]);
         let mut left = width;
         let mut end = 0;
-        let (solid, overlays) = ids.split_at(ids.partition_point(|&id| (id as usize) < frame.first_blend));
+        let (solid, overlays) =
+            ids.split_at(ids.partition_point(|&id| (id as usize) < frame.first_blend.min(frame.first_panel)));
         for &id in solid {
             let t = &frame.triangles[id as usize];
             left = left.min(t.min_x);
             end = end.max(t.max_x + 1);
-            if matches!(frame.surfaces[t.surface as usize].coverage, Coverage::Mask(_)) {
+            let surface = &frame.surfaces[t.surface as usize];
+            if matches!(surface.coverage, Coverage::Mask(_)) || surface.glyph.is_some() {
                 self.cover::<true>(frame, t, id + 1, top, bottom);
             } else {
-                self.cover::<false>(frame, t, id + 1, top, bottom);
+                self.cover::<false>(frame, t, if direct { t.even.unwrap_or(frame.clear) } else { id + 1 }, top, bottom);
             }
         }
-        if !overlays.is_empty() {
+        if direct {
+            for (line, colors) in rows.chunks_exact_mut(width).zip(self.owner.chunks_exact(width)) {
+                for (pixel, &four) in line[left..end].iter_mut().zip(&colors[left..end]) {
+                    *pixel = if four == [four[0]; 4] { four[0] } else { average(four) }.to_le_bytes();
+                }
+            }
+            return;
+        }
+        if !overlays.is_empty() || cards {
             self.blend(frame, top, bottom, overlays, rows);
             return;
         }
@@ -244,35 +314,73 @@ impl Lane {
         }
     }
 
-    fn blend(&mut self, frame: &Frame, top: usize, bottom: usize, ids: &[u32], rows: &mut [[u8; 4]]) {
+    fn blend(&mut self, frame: &Pass<'_>, top: usize, bottom: usize, ids: &[u32], rows: &mut [[u8; 4]]) {
         let width = frame.width;
         self.samples.resize(rows.len(), [0; 4]);
         for (i, samples) in self.samples.iter_mut().enumerate() {
             *samples = frame.colors(self.owner[i], i % width, top + i / width);
         }
+        frame.cards.draw(frame.scene, frame, top, &mut self.depth[..rows.len()], &mut self.samples);
         for &id in ids {
             let t = &frame.triangles[id as usize];
-            let surface = &frame.surfaces[t.surface as usize];
+            let slot = t.surface as usize;
+            let panel = (frame.first_panel..frame.first_emission).contains(&(id as usize));
+            let brush = if id as usize >= frame.first_emission {
+                crate::emitter::Brush::new(&frame.emissions[slot], t, frame)
+            } else {
+                None
+            };
             for y in t.rows(top, bottom) {
                 let span = t.span(y);
                 let row = (y - top) * width;
                 for x in span.first..span.end {
                     let i = row + x;
                     let dx = t.depth[1] * (x - t.min_x) as f32;
+                    let z = span.base.map(|v| v + dx);
                     let covered: [bool; 4] = std::array::from_fn(|s| {
                         (x as i32) >= span.left[s]
                             && (x as i32) < span.right[s]
-                            && span.base[s] + dx <= self.depth[i][s]
+                            && if panel { z[s] < self.depth[i][s] } else { z[s] <= self.depth[i][s] }
                     });
                     if !covered.contains(&true) {
                         continue;
                     }
-                    let alpha = opacity(t.corners(frame), surface, t.overlay(x, y));
-                    if alpha > 0. && alpha < 0.999 {
-                        let color = frame.pixel(id + 1, x, y, None);
-                        for (target, visible) in self.samples[i].iter_mut().zip(covered) {
-                            if visible {
-                                *target = blend::over(color, *target, alpha)
+                    let w = t.overlay(x, y);
+                    let samples = &mut self.samples[i];
+                    if panel {
+                        let Some(sample) = frame.panels[slot].shade(
+                            &frame.scene.view,
+                            frame.shadow_map(),
+                            t.corners(frame),
+                            w,
+                            t.turned,
+                        ) else {
+                            continue;
+                        };
+                        for s in 0..4 {
+                            if covered[s] {
+                                self.depth[i][s] = z[s];
+                                samples[s] = sample.blend(samples[s]);
+                            }
+                        }
+                    } else if let Some(brush) = &brush {
+                        let source = brush.color(w);
+                        if source[3] > 0. {
+                            for (target, visible) in samples.iter_mut().zip(covered) {
+                                if visible {
+                                    *target = brush.blend(source, *target)
+                                }
+                            }
+                        }
+                    } else if (id as usize) < frame.first_panel {
+                        let surface = &frame.surfaces[slot];
+                        let alpha = opacity(t.corners(frame), surface, w);
+                        if alpha > 0. && alpha < 0.999 {
+                            let color = frame.pixel(id + 1, x, y, None);
+                            for (target, visible) in samples.iter_mut().zip(covered) {
+                                if visible {
+                                    *target = blend::over(color, *target, alpha)
+                                }
                             }
                         }
                     }
@@ -282,5 +390,20 @@ impl Lane {
         for (pixel, &samples) in rows.iter_mut().zip(&self.samples) {
             *pixel = if frame.linear { gloss::resolve(samples) } else { average(samples) }.to_le_bytes();
         }
+    }
+}
+
+#[inline(never)]
+fn cover_span(span: &Span, slope: f32, min_x: usize, id: u32, depth: &mut [[f32; 4]], owner: &mut [[u32; 4]]) {
+    let mut across = (span.first - min_x) as f32;
+    for (x, (before, ids)) in (span.first as i32..).zip(depth.iter_mut().zip(owner)) {
+        let z = span.base.map(|d| d + slope * across);
+        let closer: [bool; 4] = std::array::from_fn(|s| (z[s] < before[s]) & (x >= span.left[s]) & (x < span.right[s]));
+        *before = std::array::from_fn(|s| if closer[s] { z[s] } else { before[s] });
+        *ids = std::array::from_fn(|s| {
+            let mask = 0u32.wrapping_sub(u32::from(closer[s]));
+            (ids[s] & !mask) | (id & mask)
+        });
+        across += 1.;
     }
 }

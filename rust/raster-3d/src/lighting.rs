@@ -90,7 +90,9 @@ impl Light {
         self.points.clear();
         self.points.extend_from_slice(&source.points[..source.points.len().min(4)]);
         self.contacts.clear();
-        self.contacts.extend_from_slice(&source.contacts[..source.contacts.len().min(CONTACT_LIMIT)]);
+        if source.ambient != [0.; 3] || !self.points.is_empty() {
+            self.contacts.extend_from_slice(&source.contacts[..source.contacts.len().min(CONTACT_LIMIT)]);
+        }
         self.projection = source.projection;
         self.strength = source.strength;
         self.shadow_ambient = source.shadow_ambient;

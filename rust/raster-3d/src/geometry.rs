@@ -16,6 +16,9 @@ pub(crate) struct Projected {
     pub uv: [f32; 2],
     pub screen: [f32; 4],
     pub code: u8,
+    pub local: [f32; 3],
+    pub local_normal: [f32; 3],
+    pub card: u32,
 }
 
 impl Projected {
@@ -62,6 +65,9 @@ impl Projected {
             normal: mix(self.normal, other.normal, t),
             color: mix(self.color, other.color, t),
             uv: mix(self.uv, other.uv, t),
+            local: mix(self.local, other.local, t),
+            local_normal: mix(self.local_normal, other.local_normal, t),
+            card: self.card,
             ..Self::default()
         }
     }
@@ -91,6 +97,42 @@ impl Edge {
             Self { start: offset, slope: dy, side: if dy > 0. { Side::Closed } else { Side::Open } }
         } else {
             Self { start: -offset / dx, slope: -dy / dx, side: if dx > 0. { Side::Left } else { Side::Right } }
+        }
+    }
+    #[inline]
+    pub fn narrow(self, y: [f64; 4], offset: [f64; 4], left: &mut [f64; 4], right: &mut [f64; 4]) {
+        let line = y.map(|sy| self.start + self.slope * sy);
+        match self.side {
+            Side::Left => {
+                for s in 0..4 {
+                    let x = line[s] - offset[s];
+                    if x > left[s] {
+                        left[s] = x
+                    }
+                }
+            }
+            Side::Right => {
+                for s in 0..4 {
+                    let x = line[s] - offset[s];
+                    if x < right[s] {
+                        right[s] = x
+                    }
+                }
+            }
+            Side::Open => {
+                for s in 0..4 {
+                    if line[s] <= 0. {
+                        right[s] = 0.;
+                    }
+                }
+            }
+            Side::Closed => {
+                for s in 0..4 {
+                    if line[s] < 0. {
+                        right[s] = 0.;
+                    }
+                }
+            }
         }
     }
     #[inline]
@@ -137,6 +179,30 @@ impl Triangle {
 }
 
 #[derive(Default)]
+struct GeometryCache {
+    view: Matrix,
+    limit: usize,
+    shapes: Vec<Shape>,
+}
+
+struct Shape {
+    mesh: std::sync::Weak<crate::MeshData>,
+    transform: Matrix,
+    color: u32,
+}
+
+impl Shape {
+    fn matches(&self, object: &Instance, previous: &Surface) -> bool {
+        let surface = &object.surface;
+        self.mesh.as_ptr() == std::sync::Arc::as_ptr(&object.mesh.0)
+            && self.transform == object.transform
+            && self.color == object.color
+            && surface.culls == previous.culls
+            && surface.flips_back == previous.flips_back
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Frame {
     pub width: usize,
     pub height: usize,
@@ -148,12 +214,21 @@ pub(crate) struct Frame {
     pub first_blend: usize,
     pub front: Option<bool>,
     pub blends: Blends,
+    pub cards: crate::cards::Cards,
+    pub panels: Vec<crate::panel::Paint>,
+    pub emissions: Vec<crate::emitter::Emission>,
+    pub first_panel: usize,
+    pub first_emission: usize,
     pub ascii: bool,
     pub vertices: Vec<Projected>,
+    pub casters: Vec<[f32; 3]>,
     pub triangles: Vec<Triangle>,
     pub surfaces: Vec<Surface>,
     pub bands: Vec<Vec<u32>>,
     references: usize,
+    cache: GeometryCache,
+    pub flat: bool,
+    pub animates_clouds: bool,
     half: [f32; 2],
     polygon: Vec<Projected>,
     clipped: Vec<Projected>,
@@ -162,6 +237,11 @@ pub(crate) struct Frame {
 impl Frame {
     pub fn bytes(&self) -> usize {
         (self.vertices.capacity() + self.polygon.capacity() + self.clipped.capacity()) * size_of::<Projected>()
+            + self.cache.shapes.capacity() * size_of::<Shape>()
+            + self.casters.capacity() * 12
+            + self.cards.bytes()
+            + self.panels.capacity() * size_of::<crate::panel::Paint>()
+            + self.emissions.capacity() * size_of::<crate::emitter::Emission>()
             + self.blends.bytes()
             + self.shadow.bytes()
             + self.light.bytes()
@@ -171,8 +251,72 @@ impl Frame {
             + self.bands.iter().map(|b| b.capacity() * 4).sum::<usize>()
     }
 
+    pub fn receives_sun(&self, scene: &Scene) -> bool {
+        let sun = self.light.towards_sun;
+        if self.light.sun == [0.; 3] {
+            return false;
+        }
+        if sun[1] > 0. && !self.cards.cards.is_empty() {
+            return true;
+        }
+        self.triangles[..self.first_emission].iter().enumerate().any(|(i, t)| {
+            let s = if i < self.first_panel {
+                &self.surfaces[t.surface as usize]
+            } else {
+                &self.panels[t.surface as usize].surface
+            };
+            if s.kind == 0 || (s.kind == 2 && s.metalness >= 1.) {
+                return false;
+            }
+            let driven = s.glyph.and_then(|i| scene.detail.glyphs.get(i)).is_some_and(|g| g.live.light > 0.);
+            t.corners(self).iter().any(|v| {
+                let facing = dot(v.normal, sun);
+                if t.turned { facing < 0. || facing > 0. && driven } else { facing > 0. }
+            })
+        })
+    }
+
     pub fn prepare(&mut self, scene: &Scene, width: usize, height: usize) -> Result<(), Error> {
+        if let Err(error) = self.setup(scene, width, height) {
+            self.cache.shapes.clear();
+            self.animates_clouds = false;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn setup(&mut self, scene: &Scene, width: usize, height: usize) -> Result<(), Error> {
         let view = &scene.view;
+        let eligible = !scene.instances.is_empty()
+            && view.light.projection.is_none()
+            && !view.linear
+            && scene.detail.panels.is_empty()
+            && scene.detail.emitters.is_empty()
+            && scene.instances.len() <= 20_000
+            && scene.instances.iter().all(|i| {
+                i.mesh.0.model.is_none()
+                    && i.surface.glyph.is_none()
+                    && i.surface.coverage == Coverage::Opaque
+                    && !i.mesh.indices().is_empty()
+            });
+        let reuse = eligible
+            && self.width == width
+            && self.height == height
+            && self.ascii == view.ascii
+            && self.cache.view == view.view_proj
+            && self.cache.limit == view.triangles
+            && self.cache.shapes.len() == scene.instances.len()
+            && self
+                .cache
+                .shapes
+                .iter()
+                .zip(&scene.instances)
+                .zip(&self.surfaces)
+                .all(|((shape, object), surface)| shape.matches(object, surface));
+        let fog_change = self.light.fogs() != view.light.fogs();
+        if !reuse {
+            self.cache.shapes.clear();
+        }
         self.width = width;
         self.height = height;
         self.half = [width as f32 * 0.5, height as f32 * 0.5];
@@ -192,6 +336,38 @@ impl Frame {
         let premultiply = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
         self.clear =
             u32::from_le_bytes([premultiply(r), premultiply(g), premultiply(b), if self.ascii { 255 } else { a }]);
+        self.cards.prepare(&scene.detail, view, width, height)?;
+        if reuse {
+            let mut repaint = fog_change;
+            for (object, old) in scene.instances.iter().zip(&mut self.surfaces) {
+                let plain = |s: &Surface| {
+                    s.kind == 0
+                        && s.texture.is_none()
+                        && s.normal_map.is_none()
+                        && s.finish_map.is_none()
+                        && s.emission == [0.; 3]
+                };
+                repaint |= !plain(old) || !plain(&object.surface);
+                old.clone_from(&object.surface);
+            }
+            if repaint {
+                self.flat = true;
+                for i in 0..self.triangles.len() {
+                    let t = &self.triangles[i];
+                    let surface = &self.surfaces[t.surface as usize];
+                    let flat = self.uniform(surface, t.corners(self), t.turned);
+                    let t = &mut self.triangles[i];
+                    (t.even, t.fog_base) = match flat {
+                        Some(c) if self.light.fogs() => (None, Some(c)),
+                        Some(c) => (Some(pack(c)), None),
+                        None => (None, None),
+                    };
+                    self.flat &= t.even.is_some();
+                }
+            }
+            return Ok(());
+        }
+        self.flat = true;
         self.vertices.clear();
         self.triangles.clear();
         self.surfaces.clear();
@@ -200,6 +376,7 @@ impl Frame {
             band.clear();
         }
         self.references = 0;
+
         let mut budget = view.triangles.min(MAX_TRIANGLES);
         if scene.instances.len() > 20_000 {
             return Err(Error::Limit);
@@ -211,16 +388,36 @@ impl Frame {
                 continue;
             }
             budget -= count;
-            let base = self.place(object, view.view_proj)?;
-            self.add_surface(object, base)?;
+            self.casters.clear();
+            let base = if !self.linear
+                && let Some(bindings) = &object.mesh.0.model
+            {
+                self.place_model(object, bindings, view)?
+            } else {
+                self.place(object, view.view_proj)?
+            };
+            self.add_surface(object, base, &scene.detail)?;
         }
-        self.add_blended()?;
+        self.add_blended(&scene.detail)?;
         if self.linear {
             for surface in &mut self.surfaces {
                 if surface.linear.is_none() {
                     surface.linear = Some(gloss::Gloss::plain(surface));
                 }
             }
+        }
+        self.first_panel = self.triangles.len();
+        self.add_panels(scene)?;
+        self.first_emission = self.triangles.len();
+        self.add_emitters(scene)?;
+        if eligible && self.surfaces.len() == scene.instances.len() {
+            self.cache.view = view.view_proj;
+            self.cache.limit = view.triangles;
+            self.cache.shapes.extend(scene.instances.iter().map(|i| Shape {
+                mesh: std::sync::Arc::downgrade(&i.mesh.0),
+                transform: i.transform,
+                color: i.color,
+            }));
         }
         Ok(())
     }
@@ -240,6 +437,11 @@ impl Frame {
         });
         let base = self.vertices.len();
         let vertices = object.mesh.vertices();
+        let size = if object.surface.glyph.is_some() {
+            std::array::from_fn(|i| dot(xyz(m[i]), xyz(m[i])).sqrt())
+        } else {
+            [0.; 3]
+        };
         if base + vertices.len() > MAX_TRIANGLES * 3 {
             return Err(Error::Limit);
         }
@@ -263,6 +465,8 @@ impl Frame {
                 normal: interpolate(turn, v.normal),
                 color,
                 uv: v.uv,
+                local: mul(v.position, size),
+                local_normal: v.normal,
                 ..Default::default()
             })?;
         }
@@ -385,6 +589,7 @@ impl Frame {
             Some(c) => (Some(pack(c)), None),
             None => (None, None),
         };
+        self.flat &= even.is_some();
         let id = self.triangles.len();
         self.references += max_y / BAND - min_y / BAND + 1;
         if id >= MAX_TRIANGLES * 2 || self.references > 64 * 1024 * 1024 {

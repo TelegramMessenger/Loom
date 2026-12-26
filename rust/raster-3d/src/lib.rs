@@ -1,25 +1,41 @@
 #![forbid(unsafe_code)]
 
 mod blend;
+mod cards;
+mod emitter;
 mod geometry;
 mod gloss;
+mod glyph;
+mod grass;
 mod lane;
 mod lighting;
 mod material;
+pub mod math;
+mod model;
+mod panel;
+mod pool;
 mod shadow;
+mod terrain;
 mod texture;
 mod vignette;
-pub use gloss::{Gloss, GlossMap};
-pub use lighting::{Clouds, Contact, Light, PointLight, Relief};
-pub use shadow::{ShadowMap, ShadowProjection};
-pub use texture::{Filter, Texture, Wrap, WrapMode};
-pub mod math;
+mod water;
 
 use geometry::{Frame, Projected, Triangle};
 use lane::Lane;
-
-pub use math::{IDENTITY, Matrix};
 use std::{fmt, sync::Arc, thread};
+
+pub use cards::{DetailLimits, Details, ParticleCard};
+pub use emitter::Emitter;
+pub use gloss::{Gloss, GlossMap};
+pub use glyph::{Glyph, GlyphMaterial, LiveGlyphs};
+pub use grass::{GrassBlade, GrassField, Phases};
+pub use lighting::{Clouds, Contact, Light, PointLight, Relief};
+pub use math::{IDENTITY, Matrix};
+pub use model::Binding;
+pub use panel::Panel;
+pub use shadow::{ShadowMap, ShadowProjection};
+pub use texture::{Filter, Texture, Wrap, WrapMode};
+pub use water::Water;
 
 pub const MAX_SIDE: usize = 16_384;
 pub const MAX_LANES: usize = 6;
@@ -55,20 +71,26 @@ pub struct Vertex {
 struct MeshData {
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
+    model: Option<Vec<Binding>>,
+    cards: bool,
 }
 
 #[derive(Debug, Clone)]
-pub struct Mesh(Arc<MeshData>);
+pub struct Mesh(Arc<MeshData>, Option<Arc<[Matrix]>>);
 
 impl Mesh {
     pub fn new(vertices: Vec<Vertex>, indices: Vec<u32>) -> Result<Self, Error> {
+        Self::validate(&vertices, &indices)?;
+        Ok(Self(Arc::new(MeshData { vertices, indices, model: None, cards: false }), None))
+    }
+    fn validate(vertices: &[Vertex], indices: &[u32]) -> Result<(), Error> {
         if vertices.len() > MAX_TRIANGLES * 3 || indices.len() > MAX_TRIANGLES * 3 {
             return Err(Error::Limit);
         }
         if !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i as usize >= vertices.len()) {
             return Err(Error::InvalidMesh);
         }
-        Ok(Self(Arc::new(MeshData { vertices, indices })))
+        Ok(())
     }
     pub fn vertices(&self) -> &[Vertex] {
         &self.0.vertices
@@ -109,6 +131,8 @@ pub struct Surface {
     pub emission_texture: Option<Texture>,
     pub emission_wrap: Wrap,
     pub linear: Option<Gloss>,
+    pub glyph: Option<usize>,
+    pub motion: f32,
 }
 
 impl Surface {
@@ -137,6 +161,8 @@ impl Surface {
             emission_texture: None,
             emission_wrap: Wrap::default(),
             linear: None,
+            glyph: None,
+            motion: 0.,
         }
     }
 }
@@ -165,6 +191,7 @@ pub struct View {
     pub triangles: usize,
     pub light: Light,
     pub vignette: f32,
+    pub clouds_moving: bool,
     pub linear: bool,
 }
 impl Default for View {
@@ -179,6 +206,7 @@ impl Default for View {
             triangles: MAX_TRIANGLES,
             light: Light::default(),
             vignette: 0.,
+            clouds_moving: false,
             linear: false,
         }
     }
@@ -216,6 +244,7 @@ pub struct Scene {
     pub view: View,
     pub instances: Vec<Instance>,
     pub ascii_sets: AsciiSets,
+    pub detail: Details,
 }
 
 #[derive(Debug)]
@@ -229,9 +258,22 @@ pub struct Image<'a> {
     pub tints: &'a [[f32; 4]],
 }
 
+struct Pass<'a> {
+    frame: &'a Frame,
+    scene: &'a Scene,
+}
+
+impl std::ops::Deref for Pass<'_> {
+    type Target = Frame;
+    fn deref(&self) -> &Self::Target {
+        self.frame
+    }
+}
+
 #[derive(Default)]
 pub struct Renderer {
-    frame: Frame,
+    frame: Arc<Frame>,
+    pool: pool::Pool,
     vignette: vignette::Vignette,
     lanes: Vec<Lane>,
     requested: usize,
@@ -253,10 +295,17 @@ impl Renderer {
     pub fn set_lanes(&mut self, lanes: usize) {
         self.requested = lanes.min(MAX_LANES);
     }
+    pub fn animates_clouds(&self) -> bool {
+        self.frame.animates_clouds
+    }
+    pub fn animates_grass(&self) -> bool {
+        self.frame.cards.animating
+    }
     pub fn bytes(&self) -> usize {
         self.pixels.capacity()
             + 4 * (self.depth.capacity() + self.info.capacity())
             + self.vignette.bytes()
+            + self.pool.bytes()
             + self.frame.bytes()
             + self.lanes.iter().map(Lane::bytes).sum::<usize>()
     }
@@ -265,6 +314,18 @@ impl Renderer {
     }
 
     pub fn draw(&mut self, scene: &Scene, width: usize, height: usize) -> Result<Image<'_>, Error> {
+        self.draw_inner(scene, None, width, height)
+    }
+    pub fn draw_shared(&mut self, scene: &Arc<Scene>, width: usize, height: usize) -> Result<Image<'_>, Error> {
+        self.draw_inner(scene, Some(scene), width, height)
+    }
+    fn draw_inner(
+        &mut self,
+        scene: &Scene,
+        shared: Option<&Arc<Scene>>,
+        width: usize,
+        height: usize,
+    ) -> Result<Image<'_>, Error> {
         if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
             return Err(Error::InvalidSize);
         }
@@ -273,8 +334,9 @@ impl Renderer {
         if area > (256 << 20) / if ascii { 12 } else { 4 } {
             return Err(Error::Limit);
         }
-        let frame = &mut self.frame;
+        let frame = Arc::get_mut(&mut self.frame).ok_or(Error::Worker)?;
         frame.prepare(scene, width, height)?;
+        frame.animates_clouds = scene.view.clouds_moving && frame.light.clouds.is_some() && frame.receives_sun(scene);
         resize(&mut self.pixels, area * 4, 0)?;
         if ascii {
             resize(&mut self.depth, area, 1.)?;
@@ -291,33 +353,48 @@ impl Renderer {
             (area / 32768).clamp(1, MAX_LANES).min(cores)
         }
         .min(frame.bands.len());
-        self.lanes.resize_with(count, Lane::default);
-        let frame = &*frame;
-        let mut pixels = &mut self.pixels[..];
-        let mut depth = &mut self.depth[..];
-        let mut info = &mut self.info[..];
-        thread::scope(|scope| -> Result<(), Error> {
-            let mut top = 0;
-            for (i, lane) in self.lanes.iter_mut().enumerate() {
-                let bottom = ((i + 1) * frame.bands.len() / count * BAND).min(height);
-                let length = (bottom - top) * width;
-                let (rgba, rest) = pixels.split_at_mut(length * 4);
-                pixels = rest;
-                let n = if ascii { length } else { 0 };
-                let (z, rest) = depth.split_at_mut(n);
-                depth = rest;
-                let (meta, rest) = info.split_at_mut(n);
-                info = rest;
-                let mut draw = move || lane.draw(frame, top, rgba, z, meta);
-                if i + 1 == count {
-                    draw()
-                } else {
-                    thread::Builder::new().spawn_scoped(scope, draw).map_err(|_| Error::Worker)?;
-                }
-                top = bottom;
+        if let Some(shared) = shared
+            && count > 1
+        {
+            if let Err(error) = self.parallel(shared, count) {
+                self.pool = pool::Pool::default();
+                return Err(error);
             }
-            Ok(())
-        })?;
+        } else {
+            self.pool.resize(0)?;
+            self.lanes.resize_with(count, Lane::default);
+            let pass = Pass { frame, scene };
+            let frame = &pass;
+            let mut pixels = &mut self.pixels[..];
+            let mut depth = &mut self.depth[..];
+            let mut info = &mut self.info[..];
+            if count == 1 {
+                self.lanes[0].draw(frame, 0, pixels, depth, info);
+            } else {
+                thread::scope(|scope| -> Result<(), Error> {
+                    let mut top = 0;
+                    for (i, lane) in self.lanes.iter_mut().enumerate() {
+                        let bottom = ((i + 1) * frame.bands.len() / count * BAND).min(height);
+                        let length = (bottom - top) * width;
+                        let (rgba, rest) = pixels.split_at_mut(length * 4);
+                        pixels = rest;
+                        let n = if ascii { length } else { 0 };
+                        let (z, rest) = depth.split_at_mut(n);
+                        depth = rest;
+                        let (meta, rest) = info.split_at_mut(n);
+                        info = rest;
+                        let mut draw = move || lane.draw(frame, top, rgba, z, meta);
+                        if i + 1 == count {
+                            draw()
+                        } else {
+                            thread::Builder::new().spawn_scoped(scope, draw).map_err(|_| Error::Worker)?;
+                        }
+                        top = bottom;
+                    }
+                    Ok(())
+                })?;
+            }
+        }
         if !ascii && scene.view.vignette > 0. {
             if !self.vignette.apply(scene.view.vignette, width, height, &mut self.pixels) {
                 return Err(Error::Limit);

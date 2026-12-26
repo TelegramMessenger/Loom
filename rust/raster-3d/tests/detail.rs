@@ -1,0 +1,182 @@
+#![forbid(unsafe_code)]
+
+use loom_raster_3d::{
+    Emitter, Error, Glyph, GrassBlade, GrassField, Panel, ParticleCard, Renderer, Scene, Texture, Water,
+};
+
+fn mask() -> Glyph {
+    let alpha: Vec<u8> = (0..40 * 64).map(|i| if i % 40 < 20 { 255 } else { 0 }).collect();
+    Glyph::card(&alpha, false).expect("half mask")
+}
+
+#[test]
+fn glyph_levels_reject_nonfinite_samples_and_keep_small_strokes() {
+    assert!(matches!(Glyph::new(&[255; 10]), Err(Error::InvalidTexture)));
+    assert!(Glyph::card(&[0; 40 * 64], true).is_none());
+    let mask = mask();
+    assert_eq!(mask.ink([0.12, 0.75], [0.; 2], [0.; 2]), 1.);
+    assert_eq!(mask.ink([0.75, 0.5], [0.; 2], [0.; 2]), 0.);
+    let distant = mask.ink([0.75, 0.5], [10., 0.], [0., 10.]);
+    assert!((0.5..1.).contains(&distant));
+    for value in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 1e30] {
+        assert_eq!(mask.ink([0.12, 0.4], [value, 0.], [0.; 2]), 0.);
+    }
+}
+
+fn spark(z: f32) -> Emitter {
+    Emitter {
+        sprite: Texture::sprite(1, 1, vec![0, 128, 0, 128]).expect("sprite"),
+        place: [0., 0., z, 0.45],
+        motion: [0.; 4],
+        color: [1.; 4],
+        extra: [0., 1., 1., 0.],
+        additive: false,
+        facing: None,
+    }
+}
+
+#[test]
+fn panel_depth_only_covers_visible_texels() {
+    let mut scene = Scene::default();
+    scene.view.background = 0xffff_0000;
+    let mut panel = Panel::new(Texture::new(2, 1, vec![0, 0, 0, 0, 128, 0, 0, 128]).expect("panel"));
+    panel.world[3][2] = 0.4;
+    panel.ascii_style = 5;
+    scene.detail.panels.push(panel);
+    scene.detail.emitters.push(spark(0.6));
+    let mut renderer = Renderer::default();
+    let left = 48 * 96 + 32;
+    let right = 48 * 96 + 64;
+    for lanes in [1, 6] {
+        renderer.set_lanes(lanes);
+        let image = renderer.draw(&scene, 96, 96).expect("panel and spark");
+        let pixels = image.pixels.as_chunks::<4>().0;
+        assert_eq!(pixels[left], [0, 128, 127, 255]);
+        assert_eq!(pixels[right], [128, 0, 127, 255]);
+    }
+    scene.detail.emitters[0].place[2] = 0.2;
+    let image = renderer.draw(&scene, 96, 96).expect("near spark");
+    assert_eq!(image.pixels.as_chunks::<4>().0[right], [64, 128, 63, 255]);
+    scene.view.ascii = true;
+    let image = renderer.draw(&scene, 96, 96).expect("panel style");
+    assert_eq!(image.depth[left], 1.);
+    assert_eq!(image.depth[right], 0.4);
+    assert_eq!(image.info[right][1], 5);
+}
+
+#[test]
+fn particles_and_blades_share_the_depth_of_their_ink() {
+    let mut scene = Scene::default();
+    scene.view.eye = [0., 0., 5.];
+    scene.detail.masks.resize(67, None);
+    scene.detail.masks[65] = Some(mask());
+    scene.detail.masks[66] = Glyph::card(&[255; 2560], false);
+    scene.detail.particles.push(ParticleCard {
+        centre: [0., 0., 0.75],
+        across: [1.2, 0., 0.],
+        along: [0., 1.3, 0.],
+        color: [1., 0., 0.],
+        code: 66,
+        lit: false,
+        narrow: false,
+    });
+    let blade = GrassBlade { root: [0., -0.6, 0.25], height: 1.2, color: 0xff00_ff00, glyph: 65 };
+    scene.detail.grass.push(GrassField { blades: vec![blade], ascii_style: 2, ..GrassField::default() });
+    let mut renderer = Renderer::default();
+    let left = 56 * 96 + 40;
+    let right = 56 * 96 + 56;
+    for ascii in [false, true] {
+        scene.view.ascii = ascii;
+        renderer.set_lanes(1);
+        let first = renderer.draw(&scene, 96, 112).expect("cards").pixels.to_vec();
+        renderer.set_lanes(6);
+        let image = renderer.draw(&scene, 96, 112).expect("parallel cards");
+        assert_eq!(image.pixels, first);
+        let pixels = image.pixels.as_chunks::<4>().0;
+        assert!(pixels[left][1] > 0 && pixels[left][0] == 0);
+        assert!(pixels[right][0] > 0 && pixels[right][1] == 0);
+        if ascii {
+            assert!(image.depth[left] < image.depth[right]);
+            assert_eq!(image.info[left][1], 2);
+            assert_eq!(image.info[right][1], 0);
+        }
+        assert!(renderer.animates_grass());
+    }
+    scene.detail.limits.grass = 0;
+    let image = renderer.draw(&scene, 96, 112).expect("field over budget");
+    assert_eq!(image.depth[left], 0.75);
+    assert!(!renderer.animates_grass());
+    renderer.release();
+    assert_eq!(renderer.bytes(), 0);
+}
+
+#[test]
+fn ripples_follow_the_source_and_rain_uses_the_wrapped_clock() {
+    let mut water = Water { ripples: vec![[0.; 2]], rain: 0. };
+    let p = [std::f32::consts::PI / 40., 0.];
+    let crest = water.waves(p, 0., 0., 0.);
+    assert!(crest > 0.8);
+    water.ripples[0][0] = 1.;
+    assert!(water.waves(p, 0., 0., 0.) < 0.1);
+    assert!((water.waves([p[0] + 1., 0.], 0., 0., 0.) - crest).abs() < 0.001);
+    water.ripples.clear();
+    water.rain = 1.;
+    let wet = |time| {
+        (0..512)
+            .map(|i| water.waves([(i % 32) as f32 * 0.07, (i / 32) as f32 * 0.07], time, 0., 0.))
+            .collect::<Vec<_>>()
+    };
+    assert!(wet(0.).iter().any(|&value| value > 0.1));
+    assert_ne!(wet(0.), wet(0.25));
+    assert_eq!(wet(0.25), wet(4096.25));
+}
+
+#[test]
+fn malformed_details_cannot_occlude_or_poison_the_next_frame() {
+    let mut scene = Scene::default();
+    scene.view.background = 0xff12_3456;
+    scene.detail.masks.resize(66, None);
+    scene.detail.masks[65] = Glyph::card(&[255; 2560], false);
+    scene.detail.particles.push(ParticleCard {
+        centre: [0., 0., 0.1],
+        across: [1., 0., 0.],
+        along: [0., 1., 0.],
+        color: [1., f32::NAN, 0.],
+        code: 65,
+        lit: false,
+        narrow: false,
+    });
+    let mut panel = Panel::new(Texture::new(1, 1, vec![255; 4]).expect("picture"));
+    panel.world[3][2] = 0.2;
+    panel.shade = f32::NAN;
+    scene.detail.panels.push(panel);
+    let mut invalid = spark(0.3);
+    invalid.extra[1] = 0.;
+    scene.detail.emitters.push(invalid);
+    scene.detail.emitters.push(Emitter { facing: Some([f32::INFINITY; 3]), ..spark(0.3) });
+    let mut renderer = Renderer::default();
+    let expected = scene.view.background.to_le_bytes();
+    for ascii in [false, true] {
+        scene.view.ascii = ascii;
+        let image = renderer.draw(&scene, 64, 48).expect("invalid inputs");
+        assert!(image.pixels.as_chunks::<4>().0.iter().all(|p| p == &expected));
+        assert!(image.depth.iter().all(|&z| z == 1.));
+    }
+    scene.detail.masks.resize(769, None);
+    assert!(matches!(renderer.draw(&scene, 64, 48), Err(Error::Limit)));
+    scene.detail.masks.truncate(66);
+    scene.detail.panels[0].shade = 0.;
+    let image = renderer.draw(&scene, 64, 48).expect("recovered");
+    assert_eq!(image.depth[24 * 64 + 32], 0.2);
+}
+
+#[test]
+fn water_rejects_nonfinite_parameters() {
+    let water = Water { rain: 1., ripples: vec![[1., 2.]] };
+    for value in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        assert_eq!(water.waves([value, 0.], 1., 1., 1.), 0.);
+        assert_eq!(water.waves([0.; 2], f64::from(value), 1., 1.), 0.);
+        assert_eq!(water.waves([0.; 2], 1., value, 1.), 0.);
+        assert_eq!(water.waves([0.; 2], 1., 1., value), 0.);
+    }
+}
