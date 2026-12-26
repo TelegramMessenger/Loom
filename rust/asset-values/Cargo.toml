@@ -1,0 +1,10 @@
+[package]
+name = "loom-asset-values"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+loom-strings = { path = "../strings" }
+loom-wire-bytes = { path = "../wire-bytes" }

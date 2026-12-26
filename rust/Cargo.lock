@@ -18,6 +18,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-asset-values"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+ "loom-wire-bytes",
+]
+
+[[package]]
 name = "loom-audio-mixer"
 version = "0.1.0"
 

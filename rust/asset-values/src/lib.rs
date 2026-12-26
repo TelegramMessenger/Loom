@@ -1,0 +1,47 @@
+#![forbid(unsafe_code)]
+
+mod json;
+mod record;
+mod store;
+mod values;
+mod writer;
+
+pub use json::json;
+pub use store::store;
+pub use values::{Items, Value, Values, decode};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    input_bytes: usize,
+    nodes: usize,
+    depth: usize,
+}
+
+impl Limits {
+    pub const JSON: Self = Self::new(64 << 10, 8192, 24);
+    pub const PLUGIN_METADATA: Self = Self::new(2 << 20, 65_536, 24);
+    pub const STORE_REGISTRY: Self = Self::new(4 << 20, 100_000, 16);
+    pub const STORE_BLOB: Self = Self::new((4 << 20) + (64 << 10), 500_001, 17);
+    pub const WIDGET_STATE: Self = Self::new(16 << 10, 4097, 17);
+    pub const WIDGET_CALLBACK: Self = Self::new(1 << 20, 16_384, 24);
+    pub const WIDGET_RENDER_MESSAGE: Self = Self::new(4 << 20, 65_536, 24);
+
+    const fn new(input_bytes: usize, nodes: usize, depth: usize) -> Self {
+        Self { input_bytes, nodes, depth }
+    }
+
+    pub const fn reply_bytes(self) -> usize {
+        16 + self.nodes * 32 + self.input_bytes
+    }
+}
+
+mod tag {
+    pub const NULL: u32 = 0;
+    pub const NO: u32 = 1;
+    pub const YES: u32 = 2;
+    pub const INT: u32 = 3;
+    pub const DOUBLE: u32 = 4;
+    pub const STRING: u32 = 5;
+    pub const LIST: u32 = 6;
+    pub const RECORD: u32 = 7;
+}
