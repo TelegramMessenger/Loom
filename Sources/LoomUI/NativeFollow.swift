@@ -289,7 +289,7 @@ extension LoomView {
                 let moving = LoomNativeFollow.moveKeys.contains(key)
                 if moving && !moves { continue }
                 guard let animation = source.animation(forKey: key), moving || key == LoomNativeFollow.matchedPositionKey || LoomNativeFollow.isFollowable(animation, paths: LoomNativeFollow.layerPaths, repeating: element === own) else { continue }
-                if LoomNativeFollow.animatesOpacity(animation), animatedLayer != ObjectIdentifier(source) { continue }
+                if LoomNativeFollow.animates(animation, "opacity"), animatedLayer != ObjectIdentifier(source) { continue }
                 let mirrors: LoomFollowedAnimations
                 var share = false
                 if moving {
@@ -338,7 +338,7 @@ extension LoomView {
 
     private func animatesOpacity(_ source: LoomLayer, _ element: Element, _ own: Element?, _ appearing: Element?) -> Bool {
         for (key, _) in source.followStamps where !skipsAppear(key, element, own, appearing) {
-            if let animation = source.animation(forKey: key), LoomNativeFollow.isFollowable(animation, paths: LoomNativeFollow.layerPaths, repeating: element === own), LoomNativeFollow.animatesOpacity(animation) { return true }
+            if let animation = source.animation(forKey: key), LoomNativeFollow.isFollowable(animation, paths: LoomNativeFollow.layerPaths, repeating: element === own), LoomNativeFollow.animates(animation, "opacity") { return true }
         }
         return false
     }

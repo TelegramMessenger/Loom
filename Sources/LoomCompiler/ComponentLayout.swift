@@ -3,21 +3,9 @@ import LoomCore
 
 public enum LoomComponentLayout {
     public static func replacement(_ source: String, for definition: String) throws -> String {
-        var original = Lexer(definition)
-        var replacement = Lexer(source)
-        let base = try original.tokens()
-        let proposed = try replacement.tokens()
-        guard let end = base.firstIndex(where: { $0.kind == .symbol("{") }),
-              end < proposed.count, zip(base[...end], proposed[...end]).allSatisfy({ $0.kind == $1.kind }) else {
-            throw failure("Keep the original component signature")
-        }
-        var parser = Parser(proposed)
-        let file = try parser.file()
-        guard file.components.count == 1, let component = file.components.values.first,
-              file.roots.isEmpty, file.imports.isEmpty, file.moduleImports.isEmpty, file.title.isEmpty,
-              file.types.isEmpty, file.state.isEmpty, file.meta.isEmpty, file.shaders.isEmpty,
-              file.handlers.isEmpty, file.functions.isEmpty, file.actionFunctions.isEmpty,
-              file.gameAssets.isEmpty, file.voxels.isEmpty else { throw failure("Expected one layout component") }
+        let (_, _, component) = try LoomComponentContracts.parseReplacement(
+            source, matching: definition, openBrace: { $0.firstIndex(where: { $0.kind == .symbol("{") }) },
+            signatureError: "Keep the original component signature", componentError: "Expected one layout component")
         guard let start = definition.firstIndex(of: "{"), let finish = definition.lastIndex(of: "}"), start < finish else {
             throw failure("Invalid component definition")
         }

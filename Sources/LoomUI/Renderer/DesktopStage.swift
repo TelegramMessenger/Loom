@@ -774,9 +774,12 @@ public final class DesktopStage: LoomWindowSystem {
 
     private final class Picture {
         let id = loom_image_create()
+        let scale: Double
         private(set) weak var shown: LoomPixelImage?
         private(set) var leaving: Picture?
         private var start: Double?
+
+        init(scale: Double = 1) { self.scale = scale }
 
         func show(_ image: LoomPixelImage) {
             guard shown !== image else { return }
@@ -826,7 +829,9 @@ public final class DesktopStage: LoomWindowSystem {
         let number: Int
         private(set) var picture: Picture?
         private(set) var lent: Picture?
-        private var arrivals = LoomSourceImageState<LoomPixelImage>()
+        var shown: Picture? { picture ?? lent }
+        private let scale: Double
+        private var arrivals: LoomSourceImageState<LoomPixelImage>
         private var fade: LoomContentSwap<Picture>?
         var request: LoomImageRequest?
         private(set) var answered: Int?
@@ -834,13 +839,19 @@ public final class DesktopStage: LoomWindowSystem {
         var isOwed: Bool { answered == nil && request != nil && Loaded.clock - asked < DesktopStage.picturePatience }
         var isLate: Bool { isOwed || answered == turn }
 
-        init(_ source: LoomImageSource, identity: String, number: Int, lent: Loaded?) { (self.source, self.identity, self.number, self.lent, fade) = (source, identity, number, lent?.picture, lent?.fade) }
+        init(_ source: LoomImageSource, name: String, size: CGSize, scale: CGFloat, identity: String, number: Int, lent: Loaded?) {
+            (self.source, self.identity, self.number, self.lent, fade) = (source, identity, number, lent?.shown, lent?.fade)
+            self.scale = Double(max(1, scale))
+            arrivals = (lent?.arrivals ?? LoomSourceImageState()).loading(name, size: size, scale: scale, showsSameContent: lent != nil)
+        }
 
         deinit { request?.cancel() }
 
         func show(_ image: LoomPixelImage?, animated: Bool) {
-            let older = picture ?? lent
-            (answered, lent) = (turn, nil)
+            answered = turn
+            guard let animated = arrivals.accept(hasImage: image != nil, animated: animated) else { return }
+            let older = shown
+            lent = nil
             guard case let .shown(seconds) = arrivals.arrive(image, animated: animated && older != nil && Shot.start == nil, holdsFirst: false), let image else {
                 (picture, fade) = (nil, nil)
                 return
@@ -848,14 +859,14 @@ public final class DesktopStage: LoomWindowSystem {
             if let older, let transition = seconds.flatMap({ LoomContentTransition.image($0, from: .hosted, to: .hosted, hosted: true) }) {
                 (picture, fade) = (nil, LoomContentSwap(from: older, transition, at: LoomHostMotion.now()))
             }
-            let shown = picture ?? Picture()
-            shown.show(image)
-            picture = shown
+            let next = picture ?? Picture(scale: scale)
+            next.show(image)
+            picture = next
         }
 
-        func leaving(at time: Double) -> (id: UInt32, arrival: Double)? {
+        func leaving(at time: Double) -> (id: UInt32, scale: Double, arrival: Double)? {
             if fade?.isRunning(at: time) == false { fade = nil }
-            return fade.map { ($0.old.id, $0.progress(at: time)) }
+            return fade.map { ($0.old.id, $0.old.scale, $0.progress(at: time)) }
         }
     }
 
@@ -1707,8 +1718,8 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     func picture(_ name: String, _ size: CGSize, mode: String, of view: LoomView) -> HostPicture? {
-        guard let entry = load(name, size, mode: mode, of: view), let shown = entry.picture ?? entry.lent else { return nil }
-        var picture = HostPicture(id: shown.id, scale: Double(max(1, window.backingScaleFactor)))
+        guard let entry = load(name, size, mode: mode, of: view), let shown = entry.shown else { return nil }
+        var picture = HostPicture(id: shown.id, scale: shown.scale)
         picture.isLent = entry.picture == nil
         picture.leaving = entry.leaving(at: LoomHostMotion.now())
         return picture
@@ -1726,12 +1737,12 @@ public final class DesktopStage: LoomWindowSystem {
             return known
         }
         let identity = source.contentIdentity(name)
-        func rank(_ other: (key: Asked, value: Loaded)) -> (Int, Int, Int) {
-            (other.key.name == name ? 1 : 0, -abs(other.key.width - asked.width) - abs(other.key.height - asked.height), other.value.number)
+        func rank(_ other: (key: Asked, value: Loaded)) -> (Int, Int, Int, Int) {
+            (other.key.name == name ? 1 : 0, -abs(other.key.width - asked.width) - abs(other.key.height - asked.height), other.key.mode == asked.mode ? 1 : 0, other.value.number)
         }
-        let lent = loaded.filter { $0.value.source === source && $0.key.scale == asked.scale && $0.value.identity == identity && $0.value.picture != nil }.max { rank($0) < rank($1) }
+        let lent = loaded.filter { $0.value.source === source && $0.value.identity == identity && $0.value.shown != nil }.max { rank($0) < rank($1) }
         requests += 1
-        let entry = Loaded(source, identity: identity, number: requests, lent: lent?.value)
+        let entry = Loaded(source, name: name, size: size, scale: scale, identity: identity, number: requests, lent: lent?.value)
         entry.turn = turn
         loaded[asked] = entry
         entry.request = source.loadImage(name, size: size, scale: scale, options: options) { [weak entry] image, animated in

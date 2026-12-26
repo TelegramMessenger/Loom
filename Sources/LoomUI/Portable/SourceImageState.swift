@@ -117,6 +117,12 @@ package struct LoomSourceImageState<Image: AnyObject> {
         resamples = change.resamples
     }
 
+    package func loading(_ name: String, size: CGSize, scale: CGFloat, showsSameContent: Bool) -> Self {
+        var next = self
+        next.start(change(to: LoomSourceImageKey(name: name, width: size.width, height: size.height, scale: scale, options: nil), hasPicture: showsSameContent, sameContent: showsSameContent, crossfade: nil))
+        return next
+    }
+
     mutating func takeOver() -> Double? {
         firstName = key?.name
         guard swapFade > 0 else { return nil }
@@ -124,7 +130,7 @@ package struct LoomSourceImageState<Image: AnyObject> {
         return swapFade
     }
 
-    mutating func accept(hasImage: Bool, animated: Bool) -> Bool? {
+    package mutating func accept(hasImage: Bool, animated: Bool) -> Bool? {
         guard hasImage || !resamples else { return nil }
         defer { resamples = false }
         return animated && !resamples

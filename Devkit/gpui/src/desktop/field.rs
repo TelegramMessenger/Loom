@@ -176,7 +176,7 @@ pub fn reset() {
 
 pub fn track(div: Div) -> Stateful<Div> {
     let div = div.id("field");
-    match NATIVE.with_borrow(|n| n.focus.clone()) {
+    match NATIVE.with_borrow(|n| n.focus.clone().or_else(|| n.root.clone())) {
         Some(focus) => div.track_focus(&focus),
         None => div,
     }

@@ -172,6 +172,20 @@ final class ChartInteractionStateTests: XCTestCase {
     private let plot = CGRect(x: 0, y: 0, width: 300, height: 200)
     private let centre = CGPoint(x: 150, y: 100)
 
+    func testReconfiguringTheRangeMovesTheTooltipWithThePreview() throws {
+        var state = ChartInteractionState(), preview = ChartPreviewState()
+        let next: Value = [0.5, 0.9]
+        show(&state, data())
+        _ = state.hover(at: centre, plotRect: plot, presentedRange: nil)
+        let before = try XCTUnwrap(state.pointer.index)
+        show(&state, data(), range: next, still: true)
+        _ = preview.configure(data: data(), type: .line, options: state.options, range: next, visible: .null)
+        XCTAssertEqual(state.range, preview.range)
+        XCTAssertNotNil(state.lookAgain(plotRect: plot, presentedRange: nil))
+        XCTAssertGreaterThan(try XCTUnwrap(state.pointer.index), before)
+        XCTAssertNil(state.lookAgain(plotRect: plot, presentedRange: nil))
+    }
+
     func testNewDataUnderARestingPointerGetsItsPlaceAgain() throws {
         var state = ChartInteractionState()
         show(&state, data(), .line)
@@ -291,6 +305,9 @@ final class ChartInteractionStateTests: XCTestCase {
         XCTAssertEqual(state.updateRange([0.5, 1], reduceMotion: false), true)
         _ = state.hover(at: left, plotRect: plot, presentedRange: nil)
         XCTAssertEqual(state.pointer.index, 0)
+        state.advance(by: 0.05)
+        XCTAssertNotNil(state.lookAgain(plotRect: plot, presentedRange: nil))
+        XCTAssertGreaterThan(state.pointer.index ?? 0, 0)
         _ = state.hover(at: left, plotRect: plot, presentedRange: 1...1.0001)
         XCTAssertEqual(state.pointer.index, 9)
         XCTAssertTrue(state.clearHover())

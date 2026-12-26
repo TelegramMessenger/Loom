@@ -14,7 +14,11 @@ public struct ChartInteractiveModel {
         changedData = nextData != data || nextType != type
         reveal = options.loading && nextOptions.stage == .plot
         animate = Self.animates(nextOptions, rendered: rendered, reduceMotion: reduceMotion())
-        if changedData && nextData.series.map(\.id) != data.series.map(\.id) {
+        if changedData { Self.resetPick(&overrideIDs, from: data.series, to: nextData.series) }
+    }
+
+    static func resetPick(_ overrideIDs: inout [String]?, from old: [ChartSeries], to new: [ChartSeries]) {
+        if overrideIDs != nil && !old.elementsEqual(new, by: { $0.id == $1.id }) {
             overrideIDs = nil
         }
     }

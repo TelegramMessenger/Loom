@@ -18,7 +18,7 @@ final class AsciiReferenceTests: XCTestCase {
         XCTAssertEqual(found, Set(0...8))
     }
 
-    private func picture(_ image: AsciiImage3D, _ width: Int, _ height: Int) -> [UInt8] {
+    static func picture(_ image: AsciiImage3D, _ width: Int, _ height: Int) -> [UInt8] {
         let frame = image.frame, cw = frame.cellWidth, ch = frame.cellHeight, block = frame.fineLevel * frame.fineLevel
         func quantize(_ color: F3) -> F3 {
             guard frame.config.levels >= 2 else { return color }
@@ -85,7 +85,7 @@ final class AsciiReferenceTests: XCTestCase {
             let width = max(1, cols * cell.x - random.below(cell.x)), height = max(1, rows * cell.y - random.below(cell.y))
             var pixels: [UInt8] = []
             image.compose(width: width, height: height, pixels: &pixels)
-            XCTAssertEqual(pixels, picture(image, width, height), "look \(look)")
+            XCTAssertEqual(pixels, Self.picture(image, width, height), "look \(look)")
             modes.formUnion(coarse.map(\.mode))
         }
         XCTAssertEqual(modes, [0, 0.5, 1])

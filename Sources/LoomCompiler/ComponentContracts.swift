@@ -5,24 +5,31 @@ public enum LoomComponentContracts {
     public static let maximumBuiltInUses = 2
     public static let probeSteps = 1_000
 
-    public static func implementation(_ source: String, contract definition: String, base: String) throws -> String {
-        var original = Lexer(definition)
-        var proposed = Lexer(source)
-        let baseTokens = try original.tokens()
-        let proposedTokens = try proposed.tokens()
-        guard let end = Self.bodyBraceIndices(in: baseTokens)?.open, end < proposedTokens.count,
+    static func parseReplacement(_ source: String, matching definition: String, openBrace: ([Token]) -> Int?,
+                                 signatureError: String, componentError: String) throws -> (baseTokens: [Token], proposedTokens: [Token], component: ComponentAST) {
+        var original = Lexer(definition), proposed = Lexer(source)
+        let baseTokens = try original.tokens(), proposedTokens = try proposed.tokens()
+        guard let end = openBrace(baseTokens), end < proposedTokens.count,
               zip(baseTokens[...end], proposedTokens[...end]).allSatisfy({ $0.kind == $1.kind }) else {
-            throw failure("Keep the contract's parameters and defaults exactly")
+            throw failure(signatureError)
         }
         var parser = Parser(proposedTokens)
         let file = try parser.file()
-        guard file.components.count == 1, file.roots.isEmpty, file.imports.isEmpty, file.moduleImports.isEmpty, file.title.isEmpty,
+        guard file.components.count == 1, let component = file.components.values.first,
+              file.roots.isEmpty, file.imports.isEmpty, file.moduleImports.isEmpty, file.title.isEmpty,
               file.types.isEmpty, file.state.isEmpty, file.meta.isEmpty, file.shaders.isEmpty, file.handlers.isEmpty,
               file.functions.isEmpty, file.actionFunctions.isEmpty, file.gameAssets.isEmpty, file.voxels.isEmpty, file.sources.isEmpty else {
-            throw failure("Write exactly one component: no state, on, func, import, meta or root views")
+            throw failure(componentError)
         }
+        return (baseTokens, proposedTokens, component)
+    }
+
+    public static func implementation(_ source: String, contract definition: String, base: String) throws -> String {
+        let (baseTokens, proposedTokens, component) = try parseReplacement(
+            source, matching: definition, openBrace: { Self.bodyBraceIndices(in: $0)?.open },
+            signatureError: "Keep the contract's parameters and defaults exactly",
+            componentError: "Write exactly one component: no state, on, func, import, meta or root views")
         var contractParser = Parser(baseTokens)
-        guard let component = file.components.values.first else { throw failure("Missing component") }
         let single = try contractParser.file().components.values.first.map { Self.isSingleView($0.body) } ?? false
         if single && !Self.isSingleView(component.body) {
             throw failure("Keep one root view, as the built-in \(component.name) has: callers put modifiers on it")

@@ -19,9 +19,11 @@ final class ChartHoverMotionPolicyTests: XCTestCase {
         var motion = ChartMotion()
         motion.snapPie(to: .init(sliceCount: 1, slice: nil))
         let pie = ChartMotion.PieHover(sliceCount: 1, slice: 0)
-        XCTAssertFalse(Tick.step(&motion, elapsed: 0.02, toward: 0...1, pie: pie))
+        motion.advance(by: 0.02, toward: 0...1, pie: pie)
+        XCTAssertTrue(motion.isMoving(toward: 0...1, pie: pie))
         XCTAssertGreaterThan(motion.piePop[0], 0)
         motion.settle(pie: pie)
-        XCTAssertTrue(Tick.step(&motion, elapsed: 0.02, toward: 0...1, pie: pie))
+        motion.advance(by: 0.02, toward: 0...1, pie: pie)
+        XCTAssertFalse(motion.isMoving(toward: 0...1, pie: pie))
     }
 }

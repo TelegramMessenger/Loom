@@ -4,14 +4,15 @@ public struct ChartPreviewState {
     public private(set) var data: ChartData = .empty
     public private(set) var chartType: ChartType = .line
     public private(set) var options = ChartOptions()
-    public private(set) var range: ClosedRange<Double> = 0.0...1.0
+    public var range: ClosedRange<Double> { pieZoom?.range ?? selection.range }
     public private(set) var visibleMask: [Bool] = []
     private var interactiveVisibleOverride: [String]?
     private var selection = ChartRangeSelection()
     private var configuredRange: Value = .null
-    public private(set) var pieData: ChartData?
+    private var pieZoom: ChartPieZoom?
+    public var pieData: ChartData? { pieZoom?.data }
     private var drag: ChartPreviewInteraction.Drag?
-    public var isPieZoomed: Bool { pieData != nil }
+    public var isPieZoomed: Bool { pieZoom != nil }
     public var isPaged: Bool { isPieZoomed || options.paged }
 
     public init() {}
@@ -20,50 +21,34 @@ public struct ChartPreviewState {
                             range value: Value, visible: Value) -> Bool {
         let changedData = nextData != data || nextType != chartType
         if changedData {
-            pieData = nil
+            pieZoom = nil
             drag = nil
-        }
-        if nextData.series.map(\.id) != data.series.map(\.id) {
-            interactiveVisibleOverride = nil
+            ChartInteractiveModel.resetPick(&interactiveVisibleOverride, from: data.series, to: nextData.series)
         }
         self.data = nextData
         self.chartType = nextType
         self.options = nextOptions
         configuredRange = value
         selection.configure(ChartRange.parse(configuredRange, minRange: options.minRange), zoomed: options.zoomed, changedData: changedData)
-        if !isPieZoomed {
-            range = selection.range
-        }
-        if let overrideIds = interactiveVisibleOverride, visible == .null {
-            applyInteractiveVisible(overrideIds)
-        } else {
-            self.visibleMask = ChartVisibility.parse(visible, series: nextData.series)
-        }
+        visibleMask = ChartInteractiveModel.visibility(visible, overrideIDs: interactiveVisibleOverride, series: nextData.series)
         return changedData
     }
 
     public mutating func updateRange(_ value: Value) -> Bool {
-        guard value != configuredRange else { return false }
-        configuredRange = value
-        selection.configure(ChartRange.parse(value, minRange: options.minRange), zoomed: options.zoomed, changedData: false)
-        guard !isPieZoomed, range != selection.range else { return false }
-        range = selection.range
-        return true
+        ChartInteractiveModel.updateRange(value, configured: &configuredRange, previous: range, selection: &selection,
+                                          options: options, pie: isPieZoomed)
     }
 
     public mutating func applyInteractiveVisible(_ ids: [String]) {
-        interactiveVisibleOverride = ids
-        visibleMask = ChartVisibility.parse(.list(ids.map { .string($0) }), series: data.series)
+        visibleMask = ChartInteractiveModel.applyInteractiveVisible(ids, overrideIDs: &interactiveVisibleOverride, series: data.series)
     }
 
     public mutating func showPie(_ zoom: ChartPieZoom?) {
-        pieData = zoom?.data
-        range = zoom?.range ?? selection.range
+        pieZoom = zoom
     }
 
     public mutating func setInteractiveRange(_ range: ClosedRange<Double>) {
-        self.range = range
-        if !isPieZoomed { selection.select(range) }
+        if isPieZoomed { pieZoom?.range = range } else { selection.select(range) }
     }
 
     public mutating func selectAdjacentPage(_ offset: Int) -> ClosedRange<Double>? {

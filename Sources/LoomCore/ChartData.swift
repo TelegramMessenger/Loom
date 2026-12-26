@@ -201,6 +201,10 @@ public final class ChartDataCache {
         resolve(x: x, series: series, sharing: nil)
     }
 
+    package func resolve(_ style: ElementStyle, sharing source: ChartDataCache? = nil) -> (data: ChartData, type: ChartType, options: ChartOptions) {
+        (resolve(x: style.axisX, series: style.series, sharing: source), ChartType.parse(style.chartType), ChartOptions.parse(style.chartOptions))
+    }
+
     package func resolve(x: Value, series: Value, sharing source: ChartDataCache?) -> ChartData {
         if let cached, matches(x: x, series: series) {
             return cached

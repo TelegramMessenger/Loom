@@ -2,7 +2,7 @@ use super::{access, carry, drag_out, drops, field, frame, glass, glide::Momentum
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
-    App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
+    App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
     WindowHandle, WindowKind, WindowOptions, Pixels, Point, canvas, div, px, size,
@@ -608,7 +608,6 @@ pub fn settle(window: &mut Window, cx: &mut App) {
 
 pub struct Screen {
     pane: u32,
-    focus: FocusHandle,
     _visibility: Subscription,
     _activation: Subscription,
     _bounds: Subscription,
@@ -689,7 +688,6 @@ impl Render for Screen {
         panes::enter(window);
         drops::accept(div())
             .size_full()
-            .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
                 if drag_out::ends_with(&event.keystroke.key) {
@@ -1083,7 +1081,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         super::monitors::follow(pane, window, cx);
         cx.observe_window_display(window, move |_, window, cx| super::monitors::follow(pane, window, cx)).detach();
     }
-    Screen { pane, focus, _visibility: visibility, _activation: activation, _bounds: bounds }
+    Screen { pane, _visibility: visibility, _activation: activation, _bounds: bounds }
 }
 
 fn signals() -> futures::channel::mpsc::UnboundedReceiver<()> {

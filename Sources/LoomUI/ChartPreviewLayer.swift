@@ -52,10 +52,8 @@ final class ChartPreviewLayer: LoomLayer, ChartPreviewDisplaying {
         let s = e.style
         self.theme = theme
         self.palette = ChartPalette(theme: theme)
-        let nextData = chartRenderer?.resolveChartData(dataCache, x: s.axisX, series: s.series)
-            ?? dataCache.resolve(x: s.axisX, series: s.series)
-        if preview.configure(data: nextData, type: ChartType.parse(s.chartType), options: ChartOptions.parse(s.chartOptions),
-                             range: s.chartRange, visible: s.chartVisible) {
+        let next = chartRenderer?.resolveChart(s, cache: dataCache) ?? dataCache.resolve(s)
+        if preview.configure(data: next.data, type: next.type, options: next.options, range: s.chartRange, visible: s.chartVisible) {
             images.invalidatePlot()
         }
         autoreleasepool { renderNow() }

@@ -7,9 +7,7 @@ final class ScrollActions {
         weak var scroll: Element?
         weak var target: Element?
         let request: LoomScrollRequest
-        let displacement: CGFloat
-        var to: CGFloat
-        let start: Double
+        var flight: LoomScrollFlight
         let isKeyed: Bool
         let sticksToBottom: Bool
     }
@@ -62,7 +60,7 @@ final class ScrollActions {
 
     func destination(of scroll: Element) -> CGFloat? {
         if let pending = requests.last(where: { $0.scroll === scroll }) { return pending.request.destination(from: scroll)?.offset }
-        return motions[ObjectIdentifier(scroll)]?.to
+        return motions[ObjectIdentifier(scroll)]?.flight.to
     }
 
     func update(_ screen: Screen, session: LoomLayoutSession, time: Double) -> Bool {
@@ -88,19 +86,24 @@ final class ScrollActions {
             cancel(scroll)
             let current = scroll.scrollPosition, end = scroll.clampedScrollOffset(destination.offset)
             let animates = request.animated && !screen.reducesMotion && !scroll.isPager && current != end && screen.fieldIsVisible(target)
-            var from = current, to = end
+            var from = current, to = end, endsAtBottom = false
             if !animates || scroll.kind == .scroll {
                 move(screen, scroll, end)
                 settle(request, target, scroll, screen, session)
                 if destination.sticksToBottom { scroll.sticksToBottom = true }
                 guard animates else { continue }
                 to = scroll.scrollPosition
-                from = start(scroll, from: current, to: to, at: time)
+                let plan = LoomScrollNavigationPlan.plan(oldOffset: current, presentedOffset: current, target: to, viewportHeight: scroll.frame.height,
+                                                         maxOffset: scroll.maxScrollOffset, replacing: false, contentPositionY: -current,
+                                                         duration: LoomRevealMotion.duration, now: time)
+                (from, endsAtBottom) = (-plan.startPosition(far: plan.far), plan.isBottomTarget)
                 move(screen, scroll, from)
                 if destination.sticksToBottom { scroll.sticksToBottom = true }
                 screen.relayout()
             }
-            motions[ObjectIdentifier(scroll)] = Motion(scroll: scroll, target: target, request: request, displacement: from - to, to: to, start: time, isKeyed: keyed != nil, sticksToBottom: destination.sticksToBottom)
+            motions[ObjectIdentifier(scroll)] = Motion(scroll: scroll, target: target, request: request,
+                                                       flight: .init(to: to, shown: scroll.scrollPosition, endsAtBottom: endsAtBottom, parts: [(way: from - to, curve: Self.curve(scroll), start: time)]),
+                                                       isKeyed: keyed != nil, sticksToBottom: destination.sticksToBottom)
         }
         var needsLayout = false
         for (id, var motion) in motions {
@@ -109,11 +112,16 @@ final class ScrollActions {
                 motions[id] = nil
                 continue
             }
-            let progress = screen.reducesMotion ? 1 : Self.curve(scroll).progress(at: time - motion.start)
-            motion.to = revisedOffset(motion.request, target, scroll) ?? motion.to
-            move(screen, scroll, scroll.clampedScrollOffset(motion.to + motion.displacement * CGFloat(1 - progress)))
+            if let row = target === scroll && motion.flight.endsAtBottom ? nil : revisedOffset(motion.request, target, scroll) {
+                motion.flight.to = row
+            } else {
+                motion.flight.follow(scroll, at: time)
+            }
+            let ends = screen.reducesMotion || time >= motion.flight.end
+            move(screen, scroll, scroll.clampedScrollOffset(ends ? motion.flight.to : motion.flight.place(at: time)))
             if motion.sticksToBottom { scroll.sticksToBottom = true }
-            if progress == 1 {
+            motion.flight.shown = scroll.scrollPosition
+            if ends {
                 motions[id] = nil
                 settle(motion.request, target, scroll, screen, session)
             } else {
@@ -131,8 +139,7 @@ final class ScrollActions {
 
     func way(of scroll: Element, from time: Double) -> [CGFloat] {
         guard let motion = motions[ObjectIdentifier(scroll)], motion.scroll === scroll else { return [] }
-        let curve = Self.curve(scroll), end = motion.start + LoomRevealMotion.duration
-        return stride(from: time, to: end, by: 1.0 / 60).map { motion.to + motion.displacement * CGFloat(1 - curve.progress(at: $0 - motion.start)) } + [motion.to]
+        return stride(from: time, to: motion.flight.end, by: 1.0 / 60).map(motion.flight.place) + [motion.flight.to]
     }
 
     private func revisedOffset(_ request: LoomScrollRequest, _ target: Element, _ scroll: Element) -> CGFloat? {
@@ -164,17 +171,10 @@ final class ScrollActions {
         session.runtime.root.flatMap { LoomInputLookup.element(id: id, in: $0) }
     }
 
-    private func start(_ scroll: Element, from current: CGFloat, to end: CGFloat, at time: Double) -> CGFloat {
-        let plan = LoomScrollNavigationPlan.plan(oldOffset: current, presentedOffset: current, target: end, viewportHeight: scroll.frame.height,
-                                                 maxOffset: scroll.maxScrollOffset, replacing: false, contentPositionY: -current,
-                                                 duration: LoomRevealMotion.duration, now: time)
-        return -plan.startPosition(far: plan.far)
-    }
-
     private func goal(_ scroll: Element) -> CGFloat? {
         guard let motion = motions[ObjectIdentifier(scroll)], motion.scroll === scroll,
               let target = motion.target, target.style.id == motion.request.id else { return nil }
-        return revisedOffset(motion.request, target, scroll) ?? motion.to
+        return revisedOffset(motion.request, target, scroll) ?? motion.flight.to
     }
 
     private func move(_ screen: Screen, _ scroll: Element, _ value: CGFloat) {

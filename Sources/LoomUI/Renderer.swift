@@ -462,10 +462,9 @@ final class Renderer {
     lazy var chartPreviews = NSHashTable<ChartPreviewLayer>.weakObjects()
     private weak var recentChartData: ChartDataCache?
 
-    func resolveChartData(_ cache: ChartDataCache, x: Value, series: Value) -> ChartData {
-        let data = cache.resolve(x: x, series: series, sharing: recentChartData)
-        recentChartData = cache
-        return data
+    func resolveChart(_ style: ElementStyle, cache: ChartDataCache) -> (data: ChartData, type: ChartType, options: ChartOptions) {
+        defer { recentChartData = cache }
+        return cache.resolve(style, sharing: recentChartData)
     }
     let glassWaves = NSHashTable<GlassWaveLayer>.weakObjects()
     let fireTimers = NSHashTable<FireTimerLayer>.weakObjects()

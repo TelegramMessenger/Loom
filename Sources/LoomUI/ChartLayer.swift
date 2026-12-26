@@ -31,10 +31,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     private var cachedPieSlices: [ChartPieSlice] { state.pieSlices }
     private var zoomOutButtonFrame: CGRect = .zero
 
-    private var motion: ChartMotion {
-        get { state.motion }
-        _modify { yield &state.motion }
-    }
+    private var motion: ChartMotion { state.motion }
     private let clock = ChartMotionClock()
 
     private let headerLayer = HeaderLayer()
@@ -92,8 +89,6 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
     var effectiveRange: ClosedRange<Double> { state.range }
 
-    private var targetRange: ClosedRange<Double> { state.targetRange }
-    private var pieHover: ChartMotion.PieHover? { state.pieHover }
     private var leadingInterval: Double { data.leadingInterval(for: effectiveType) }
     private var plotXMin: Double { data.xMin - leadingInterval }
 
@@ -154,19 +149,16 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         let s = e.style
         self.theme = theme
         self.palette = ChartPalette(theme: theme)
-        let nextData = chartRenderer?.resolveChartData(dataCache, x: s.axisX, series: s.series)
-            ?? dataCache.resolve(x: s.axisX, series: s.series)
-        let nextType = ChartType.parse(s.chartType)
-        let nextOpts = ChartOptions.parse(s.chartOptions)
-        let change = state.prepare(data: nextData, type: nextType, options: nextOpts, reduceMotion: ChartLayer.reduceMotion())
+        let next = chartRenderer?.resolveChart(s, cache: dataCache) ?? dataCache.resolve(s)
+        let change = state.prepare(data: next.data, type: next.type, options: next.options, reduceMotion: ChartLayer.reduceMotion())
         if change.changedData {
             clearHover()
             lastTooltipKey = nil
             axes.invalidate()
             plot.reset()
         }
-        state.configure(change, data: nextData, type: nextType, options: nextOpts, range: s.chartRange, visible: s.chartVisible)
-        seriesColors = nextData.series.enumerated().map { palette.seriesColor($0.element, index: $0.offset, theme: theme) }
+        state.configure(change, data: next.data, type: next.type, options: next.options, range: s.chartRange, visible: s.chartVisible)
+        seriesColors = next.data.series.enumerated().map { palette.seriesColor($0.element, index: $0.offset, theme: theme) }
         if change.reveal { animateTransition() }
         syncTargets(animate: change.animate)
         autoreleasepool { renderNow() }
@@ -306,14 +298,15 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     }
 
     private func snapAnimations() {
-        motion.settle(pie: pieHover)
+        state.settle()
         stopTicking()
     }
 
     func stepAnimation(now: CFTimeInterval) {
-        let shouldStop = ChartMotionTickPolicy.step(&motion, elapsed: clock.elapsed(at: now), toward: targetRange, pie: pieHover)
-        if shouldStop { stopTicking() }
+        state.advance(by: clock.elapsed(at: now))
+        if !state.isMoving { stopTicking() }
         renderNow()
+        if state.restsAt != nil { settleHover() }
     }
 
     private func renderNow() {

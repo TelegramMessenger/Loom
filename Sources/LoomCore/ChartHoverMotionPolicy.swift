@@ -19,10 +19,4 @@ package enum ChartMotionTickPolicy {
         if !animate || !hasRenderedOnce { return .settle }
         return isMoving() ? .startTicking : .snap
     }
-
-    package static func step(_ motion: inout ChartMotion, elapsed: Double, toward targetRange: ClosedRange<Double>,
-                     pie: ChartMotion.PieHover?) -> Bool {
-        motion.advance(by: elapsed, toward: targetRange, pie: pie)
-        return !motion.isMoving(toward: targetRange, pie: pie)
-    }
 }

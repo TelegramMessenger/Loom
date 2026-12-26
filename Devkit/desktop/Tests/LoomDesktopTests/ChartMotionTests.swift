@@ -216,19 +216,23 @@ final class ChartMotionTests: XCTestCase {
         XCTAssertNotNil(state.tooltip)
     }
 
-    func testTheTooltipKeepsItsDayWhileTheRangeMoves() throws {
-        let screen = try open(), state = try chart(screen), area = try plot(screen).area
-        func expectTheTooltip(at place: CGFloat, line: UInt = #line) throws {
-            let box = try XCTUnwrap(state.tooltip), x = area.minX + place * area.width
-            XCTAssertTrue(abs(box.minX - 8 - x) < 1 || abs(box.maxX + 8 - x) < 1, "\(box) \(x)", line: line)
+    func testTheTooltipNamesTheDayUnderARestingPointerWhileTheRangeMoves() throws {
+        let screen = try open(), state = try chart(screen), area = try plot(screen).area, pointer = CGPoint(x: 126.4, y: 120)
+        func expectTheTooltip(within distance: CGFloat, of x: CGFloat, line: UInt = #line) throws {
+            let box = try XCTUnwrap(state.tooltip)
+            XCTAssertLessThan(min(abs(box.minX - 8 - x), abs(box.maxX + 8 - x)), distance, "\(box) \(x)", line: line)
         }
-        screen.move(CGPoint(x: 126.4, y: 120), held: false)
+        screen.move(pointer, held: false)
         run(screen, frames: 1)
-        try expectTheTooltip(at: 0.3)
+        try expectTheTooltip(within: 1, of: area.minX + 0.3 * area.width)
         _ = screen.runtime.handle("narrow", [])
-        run(screen, frames: 90)
+        for _ in 0..<90 {
+            run(screen, frames: 1)
+            let range = try plot(screen).plane.range, day = 0.1 * area.width / (range.upperBound - range.lowerBound)
+            try expectTheTooltip(within: day / 2 + 1, of: pointer.x)
+        }
         XCTAssertEqual(try plot(screen).plane.range, 0...0.5)
-        try expectTheTooltip(at: 0.6)
+        try expectTheTooltip(within: 1, of: area.minX + 0.2 * area.width)
     }
 
     func testTheLastVisibleSeriesShakesItsChip() throws {

@@ -60,6 +60,7 @@ public struct ChartInteractionState {
         options = nextOptions
         visibleMask = ChartInteractiveModel.visibility(visible, overrideIDs: pickedSeries, series: nextData.series)
         change.configureMotion(&motion, previous: previous, target: targetRange, pie: pieZoom != nil)
+        if restsAt != nil && previous != targetRange { looksAgain = true }
     }
 
     package mutating func updateRange(_ value: Value, reduceMotion: @autoclosure () -> Bool) -> Bool? {
@@ -135,6 +136,7 @@ public struct ChartInteractionState {
     public var isMoving: Bool { motion.isMoving(toward: targetRange, pie: pieHover) }
 
     public mutating func advance(by elapsed: Double) {
+        if motion.range != nil && restsAt != nil { looksAgain = true }
         motion.advance(by: elapsed, toward: targetRange, pie: pieHover)
     }
 

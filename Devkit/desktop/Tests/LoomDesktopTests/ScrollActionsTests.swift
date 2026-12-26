@@ -109,6 +109,47 @@ final class ScrollActionsTests: ScreenTestCase {
         }
     }
 
+    func testRowsThatArriveDuringAGlideDontMoveIt() throws {
+        let steps = [0.02, 0.05, 0.1, 0.2, 0.36]
+        func offsets(_ action: String, _ arrival: (at: Int, rows: ClosedRange<Int>)? = nil) throws -> (shown: [CGFloat], furthest: CGFloat) {
+            let screen = try open("""
+            state rows = range(100, 200)
+            on arrive(first, last) { rows = range(first, last + 1) }
+            on by() { scroll.by("list", -90) }
+            on to() { scroll.toOffset("list", 1410) }
+            on end() { scroll.toOffset("list", 9999) }
+            on bottom() { scroll.to("list", "bottom") }
+            ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(height: 20) } } }.id("list")
+            """)
+            let list = try XCTUnwrap(find(screen, "list"))
+            screen.scroll(CGPoint(x: 90, y: 50), dx: 0, dy: -1500, precise: true)
+            screen.frame(size, scale: 1, time: 1)
+            XCTAssertEqual(list.scrollOffset.y, 1500)
+            if action == "pageup" { screen.key(action, modifiers: 0) } else { XCTAssertTrue(screen.runtime.handle(action, [])) }
+            screen.frame(size, scale: 1, time: 2)
+            let shown = steps.enumerated().map { step, elapsed in
+                if step == arrival?.at, let rows = arrival?.rows { XCTAssertTrue(screen.runtime.handle("arrive", [.int(rows.lowerBound), .int(rows.upperBound)])) }
+                screen.frame(size, scale: 1, time: 2 + elapsed)
+                return list.scrollOffset.y
+            }
+            return (shown, list.maxScrollOffset)
+        }
+        for action in ["by", "to", "pageup"] {
+            let still = try offsets(action).shown
+            XCTAssertLessThan(try XCTUnwrap(still.last), 1440, action)
+            for at in 1..<steps.count {
+                let shown = try offsets(action, (at, 50...199)).shown
+                for step in steps.indices { XCTAssertEqual(shown[step], still[step] + (step < at ? 0 : 1000), accuracy: 1e-6, "\(action) \(at) \(step)") }
+            }
+        }
+        for action in ["end", "bottom"] {
+            let (shown, furthest) = try offsets(action, (2, 100...204))
+            XCTAssertEqual(furthest, 2000)
+            XCTAssertEqual(shown.last, furthest, action)
+            XCTAssertLessThan(shown[2] - shown[1], 60, action)
+        }
+    }
+
     func testAFarScrollKeepsTheRowItAimsAt() throws {
         let screen = try open("""
         ScrollView { List(spacing: 0) { for i in range(100) key i { Rect().frame(height: 30).id("row-\\(i)") } } }.id("list")

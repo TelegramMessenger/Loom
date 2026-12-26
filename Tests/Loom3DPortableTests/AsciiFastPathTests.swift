@@ -4,30 +4,6 @@ import LoomSIMD
 import XCTest
 
 final class AsciiFastPathTests: XCTestCase {
-    private func referencePicture(_ image: AsciiImage3D, _ width: Int, _ height: Int) -> [UInt8] {
-        let frame = image.frame, cw = frame.cellWidth, ch = frame.cellHeight
-        func mix(_ a: F3, _ b: F3, _ share: Float) -> F3 { a * (1 - share) + b * share }
-        return (0..<height).flatMap { y in
-            (0..<width).flatMap { x -> [UInt8] in
-                let col = x / cw, row = y / ch, index = row * frame.cols + col, cell = image.coarse[index]
-                let u = Float(x) + 0.5, v = Float(y) + 0.5
-                let px = max(0, u / Float(cw) - 0.5), py = max(0, v / Float(ch) - 0.5), left = Int(px), top = Int(py)
-                func paper(_ x: Int, _ y: Int) -> F3 { image.coarse[min(y, frame.rows - 1) * frame.cols + min(x, frame.cols - 1)].paper }
-                let upper = mix(paper(left, top), paper(left + 1, top), px - Float(left))
-                let lower = mix(paper(left, top + 1), paper(left + 1, top + 1), px - Float(left))
-                let base = frame.config.crisp ? cell.paper : mix(upper, lower, py - Float(top))
-                var color = mix(base, cell.ink, image.atlas.coverage(cell.glyph, x - col * cw, y - row * ch))
-                if frame.config.vignette > 0 {
-                    let place = frame.config.crisp ? SIMD2(Float(col * cw) + Float(cw) * 0.5, Float(row * ch) + Float(ch) * 0.5) : SIMD2(u, v)
-                    let q = place / SIMD2(Float(width), Float(height)) * 2 - 1
-                    color *= 1 - frame.config.vignette * 0.225 * (q.x * q.x + q.y * q.y)
-                }
-                func byte(_ value: Float) -> UInt8 { UInt8(value > 0 ? (min(value, 1) * 255).rounded(.toNearestOrEven) : 0) }
-                return [byte(color.x), byte(color.y), byte(color.z), 255]
-            }
-        }
-    }
-
     func testDisplayByteMatchesPowForThresholdsAndSamples() {
         func reference(_ value: Float) -> UInt8 {
             AsciiColor.byte(value > 0 ? pow(value, 1 / 2.2) : 0)
@@ -91,7 +67,7 @@ final class AsciiFastPathTests: XCTestCase {
                     var pixels: [UInt8] = []
                     let width = cols * cw, height = rows * ch
                     image.compose(width: width, height: height, pixels: &pixels)
-                    XCTAssertEqual(pixels, referencePicture(image, width, height), "cw=\(cw) crisp=\(crisp) vig=\(vignette)")
+                    XCTAssertEqual(pixels, AsciiReferenceTests.picture(image, width, height), "cw=\(cw) crisp=\(crisp) vig=\(vignette)")
                 }
             }
         }

@@ -177,7 +177,6 @@ final class ChartState: ChartDisplaying {
     var motion: ChartMotion { interaction.motion }
     private(set) var isMoving = false
     var tooltip: CGRect?
-    private var pointed: CGPoint?
     var reducesMotion = false {
         didSet { if oldValue != reducesMotion { needsAim = true } }
     }
@@ -208,7 +207,7 @@ final class ChartState: ChartDisplaying {
 
     private func sync(_ e: Element) {
         let s = e.style
-        let data = cache.resolve(x: s.axisX, series: s.series), type = ChartType.parse(s.chartType), options = ChartOptions.parse(s.chartOptions)
+        let (data, type, options) = cache.resolve(s)
         guard data != self.data || type != self.type || options != self.options || s.chartRange != givenRange || s.chartVisible != givenSeries else { return }
         let change = interaction.prepare(data: data, type: type, options: options, reduceMotion: reducesMotion)
         if change.reveal { leave() }
@@ -291,14 +290,13 @@ final class ChartState: ChartDisplaying {
     }
 
     func follow(_ point: CGPoint?, in area: CGRect) -> ChartHoverOverlay? {
-        if point != pointed { hover(at: point, in: area) } else { _ = interaction.lookAgain(plotRect: area, presentedRange: nil) }
+        if point != interaction.restsAt { hover(at: point, in: area) } else { _ = interaction.lookAgain(plotRect: area, presentedRange: nil) }
         if !animates { interaction.settle() }
         isMoving = interaction.isMoving
         return interaction.pointer.isOnChart ? interaction.overlay(plotRect: area) : nil
     }
 
     func hover(at point: CGPoint?, in area: CGRect) {
-        pointed = point
         _ = interaction.hover(at: point, plotRect: area, presentedRange: nil)
     }
 
@@ -329,7 +327,7 @@ final class ChartPreview: ChartPreviewDisplaying {
 
     private func sync(_ e: Element) {
         let s = e.style
-        let data = cache.resolve(x: s.axisX, series: s.series), type = ChartType.parse(s.chartType), options = ChartOptions.parse(s.chartOptions)
+        let (data, type, options) = cache.resolve(s)
         guard data != state.data || type != state.chartType || options != state.options || s.chartRange != given.range || s.chartVisible != given.visible else { return }
         given = (s.chartRange, s.chartVisible)
         guard state.configure(data: data, type: type, options: options, range: given.range, visible: given.visible) else { return }

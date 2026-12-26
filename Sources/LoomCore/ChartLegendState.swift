@@ -24,14 +24,10 @@ public final class ChartLegendState {
 
     public func configure(series value: Value, visible: Value, options: Value) {
         let parsed = dataCache.resolve(x: .null, series: value)
-        if parsed.series.map(\.id) != series.map(\.id) { interactiveVisibleOverride = nil }
+        ChartInteractiveModel.resetPick(&interactiveVisibleOverride, from: series, to: parsed.series)
         series = parsed.series
         self.options = ChartOptions.parse(options)
-        if let ids = interactiveVisibleOverride, visible == .null {
-            visibleMask = ChartVisibility.parse(.list(ids.map { .string($0) }), series: series)
-        } else {
-            visibleMask = ChartVisibility.parse(visible, series: series)
-        }
+        visibleMask = ChartInteractiveModel.visibility(visible, overrideIDs: interactiveVisibleOverride, series: series)
     }
 
     public func change(_ index: Int, solo: Bool, display: ChartLegendDisplaying) -> [String]? {
