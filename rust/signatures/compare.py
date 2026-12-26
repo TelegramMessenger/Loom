@@ -9,9 +9,12 @@ import re
 import subprocess
 from pathlib import Path
 
+from odd_cases import odd_cases
+
 parser = argparse.ArgumentParser(description="Compare the Rust and the Swift check of signatures: the yes or no and the bytes of the record.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
 parser.add_argument("--random", type=int, default=40000, help="how many randomly damaged messages to compare")
+parser.add_argument("--odd", action="store_true", help="compare the odd cases only and print every answer")
 parser.add_argument("--time", type=int, metavar="REPEATS", help="measure the recorded signatures instead")
 args = parser.parse_args()
 out = args.out.resolve()
@@ -138,7 +141,11 @@ def damage(value, dice):
 
 for name, (message, certificate) in recorded.items():
     add("recorded", "message", message, content, certificate)
-if args.time:
+for title, message, certificate in odd_cases(recorded, content, random.Random(2)):
+    add(title if args.odd else "odd cases", "message", message, content, certificate)
+if args.odd:
+    del cases[:len(recorded)]
+elif args.time:
     for case in raw():
         add("recorded " + case[0], *case)
 else:
@@ -192,6 +199,8 @@ for (group, line), reference, answer in zip(cases, *answers):
 for group, total in totals.items():
     if args.time:
         print(f"{group}: {total[0]} signatures, Swift {total[1] / total[0]:.1f} µs, Rust {total[2] / total[0]:.1f} µs")
+    elif args.odd:
+        print(f"{'yes' if total[1] else 'no ':3} {group}")
     else:
         print(f"{group}: {total[0]} compared, {total[1]} accepted by Swift, only Rust accepts {total[2]}, only Swift accepts {total[3]}, other record {total[4]}")
 raise SystemExit(any(any(total[2:]) for total in totals.values()) and not args.time)
