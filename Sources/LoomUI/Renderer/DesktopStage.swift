@@ -2048,6 +2048,12 @@ public final class DesktopStage: LoomWindowSystem {
         return pane.convert(text.caret, to: nil)
     }
 
+    public func fieldFrame(_ asked: UInt32) -> CGRect? {
+        if let view = edited(asked)?.view { return view.convert(view.bounds, to: nil) }
+        guard asked != 0, asked == session, let pane = typing?.pane else { return nil }
+        return pane.convert(pane.bounds, to: nil)
+    }
+
     public func takesText(_ kind: UInt32, session asked: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) -> Bool {
         if isOffered(asked) {
             guard !text.isEmpty, [0, 1, Screen.repeatedText].contains(kind) else { return true }

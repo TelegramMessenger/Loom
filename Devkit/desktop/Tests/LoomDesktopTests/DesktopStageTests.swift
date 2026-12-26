@@ -635,6 +635,7 @@ final class DesktopStageTests: XCTestCase {
         let session = Screen.nextSession() - 1
         XCTAssertEqual(stage.caret(session), CGRect(x: 15, y: 30, width: 1, height: 16))
         XCTAssertNil(stage.caret(session + 1))
+        XCTAssertEqual(stage.fieldFrame(session), sheet.convert(sheet.bounds, to: nil))
         XCTAssertFalse(stage.takesText(0, session: session + 1, text: "a"))
         XCTAssertTrue(stage.takesText(1, session: session, text: "に"))
         show("に")
@@ -4320,6 +4321,8 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
         XCTAssertFalse(window.isPressingText)
         XCTAssertEqual(stage.index(session, point(3)), 3)
+        XCTAssertEqual(stage.fieldFrame(session), plain.convert(plain.bounds, to: nil))
+        XCTAssertNil(stage.fieldFrame(session + 1))
         XCTAssertTrue(stage.publishText(on: stage.screen))
         window.makeFirstResponder(nil)
         settle()

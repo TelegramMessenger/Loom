@@ -3357,7 +3357,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             top.painter.menu?.type(text, at: clock.now)
             return loom_host_redraw()
         }
-        top.painter.menu = nil
+        if kind != 2, kind != 1 || range.map({ field.edit[$0] }) != text { top.painter.menu = nil }
         if kind == 4, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField(field) else { return } }
         if KeyEntry.holds(e) {
             if kind == 4 || kind == 0 && !text.isEmpty { enter(e, KeyEntry.text(kind == 4 ? "paste" : "insert", text)) }
@@ -3389,7 +3389,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public func caret(_ session: UInt32, _ range: Range<Int>) -> CGRect? {
         if let owner = owner(session), owner !== self { return owner.caret(session, range) }
         guard let field = painter.field, field.session == session, let e = field.element else { return nil }
-        if KeyEntry.holds(e) { return window(e).then(placement).bounds(CGRect(origin: .zero, size: e.frame.size)) }
+        if KeyEntry.holds(e) { return fieldFrame(session) }
         if e.kind == .codeField {
             let entry = painter.digits(e).entry
             return window(e).then(placement).bounds(LoomCodeCells(count: entry.digits.count, in: e.frame.size).frame(entry.cell(at: range.lowerBound)))
@@ -3399,6 +3399,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !range.isEmpty, let first = layout.rects(range).first { rect = first }
         let left = min(max(rect.minX, area.minX), area.maxX), top = min(max(rect.minY, area.minY), area.maxY)
         return window(e).then(placement).bounds(CGRect(x: left, y: top, width: max(0, min(rect.maxX, area.maxX) - left), height: max(0, min(rect.maxY, area.maxY) - top)))
+    }
+
+    public func fieldFrame(_ session: UInt32) -> CGRect? {
+        if let owner = owner(session), owner !== self { return owner.fieldFrame(session) }
+        guard let field = painter.field, field.session == session, let e = field.element else { return nil }
+        return window(e).then(placement).bounds(CGRect(origin: .zero, size: e.frame.size))
     }
 
     public func index(_ session: UInt32, _ p: CGPoint) -> Int? {

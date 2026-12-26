@@ -276,7 +276,7 @@ func listen() {
         Desktop.window.stopGlide()
         typeText(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
     }, { session, start, end in
-        let range = span(start, end), rect = Desktop.stage?.caret(session, range) ?? range.flatMap { Desktop.screen?.caret(session, $0) }
+        let rect = span(start, end).map { Desktop.stage?.caret(session, $0) ?? Desktop.screen?.caret(session, $0) } ?? Desktop.stage?.fieldFrame(session) ?? Desktop.screen?.fieldFrame(session)
         return LoomHostRect(x: Float(rect?.minX ?? 0), y: Float(rect?.minY ?? 0), w: Float(rect?.width ?? 0), h: Float(rect?.height ?? 0), found: rect != nil)
     }, { session, x, y in
         let point = CGPoint(x: Double(x), y: Double(y))

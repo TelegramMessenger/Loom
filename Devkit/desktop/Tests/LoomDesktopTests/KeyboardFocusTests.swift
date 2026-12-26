@@ -384,6 +384,15 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         XCTAssertEqual(screen.openMenu?.enabled, [.cut, .copy, .paste, .delete, .selectAll])
     }
 
+    func testAnInputMethodThatMarksAWordAgainLeavesTheEditMenuOpen() throws {
+        let screen = try run(nameField, "tab", "home", "menu"), session = try XCTUnwrap(screen.painter.field?.session)
+        for (kind, range, text, isOpen) in [(2, nil, "", true), (1, 0..<3, "one", true), (1, 0..<3, "ones", false)] as [(UInt32, Range<Int>?, String, Bool)] {
+            screen.edit(kind, session: session, range: range, text: text, selected: nil)
+            XCTAssertEqual(screen.openMenu != nil, isOpen, text)
+        }
+        XCTAssertEqual(screen.painter.field?.edit.text, "ones two")
+    }
+
     private func menuKey(_ screen: Screen, held: Bool = false) throws {
         Desktop.screen = screen
         key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "menu"))), held ? 32 : 0)

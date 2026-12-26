@@ -153,9 +153,13 @@ impl AndroidPlatform {
         for received in input::read(activity::app()) {
             match received {
                 Received::Input(input) => {
-                    let is_touch = matches!(&input, gpui::PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended);
+                    let tap = match &input {
+                        gpui::PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended => Some(touch.position),
+                        _ => None,
+                    };
                     window.dispatch(input);
-                    if is_touch {
+                    let field = tap.and_then(|_| window.callbacks.input_handler.with(|handler| handler.element_bounds()).flatten());
+                    if tap.zip(field).is_some_and(|(at, field)| field.contains(&at)) {
                         self.text_input.borrow().show_again();
                     }
                 }
