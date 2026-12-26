@@ -8,6 +8,7 @@ mod grid;
 mod image;
 
 pub use cells::{Analyzer, Table};
+pub use color::display_byte;
 use color::{Rgb, UNIT};
 pub use config::{Config, Glyphs};
 pub use grid::Grid;
@@ -99,6 +100,17 @@ impl Frame<'_> {
     fn color(&self, i: usize) -> Rgb {
         let p = i * 4;
         Rgb(UNIT[self.pixels[p] as usize], UNIT[self.pixels[p + 1] as usize], UNIT[self.pixels[p + 2] as usize])
+    }
+
+    pub fn sample_rgb(&self, u: f32, v: f32) -> Result<[f32; 3], Error> {
+        if !(1..=MAX_SIZE).contains(&self.width)
+            || !(1..=MAX_SIZE).contains(&self.height)
+            || self.pixels.len() != self.width * self.height * 4
+        {
+            return Err(Error::Dimensions);
+        }
+        let Rgb(r, g, b) = self.sample(u, v);
+        Ok([r, g, b])
     }
 
     fn sample(&self, u: f32, v: f32) -> Rgb {

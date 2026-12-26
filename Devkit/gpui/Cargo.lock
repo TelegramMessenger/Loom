@@ -3240,9 +3240,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-ascii-3d"
+version = "0.1.0"
+
+[[package]]
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-ascii-3d",
  "loom-physics-ffi",
  "loom-render",
  "loom-runtime",

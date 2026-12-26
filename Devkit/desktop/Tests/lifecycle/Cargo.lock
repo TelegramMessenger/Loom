@@ -3142,11 +3142,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-ascii-3d"
+version = "0.1.0"
+
+[[package]]
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-ascii-3d",
+ "loom-physics-ffi",
+ "loom-render",
+ "loom-runtime",
  "loom-spelling",
 ]
+
+[[package]]
+name = "loom-charts"
+version = "0.1.0"
 
 [[package]]
 name = "loom-desktop-lifecycle"
@@ -3207,7 +3219,70 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-motion"
+version = "0.1.0"
+
+[[package]]
+name = "loom-physics"
+version = "0.1.0"
+
+[[package]]
+name = "loom-physics-ffi"
+version = "0.1.0"
+dependencies = [
+ "loom-physics",
+]
+
+[[package]]
+name = "loom-pixels"
+version = "0.1.0"
+
+[[package]]
+name = "loom-regex"
+version = "0.1.0"
+
+[[package]]
+name = "loom-render"
+version = "0.1.0"
+dependencies = [
+ "loom-pixels",
+ "loom-runtime",
+]
+
+[[package]]
+name = "loom-runtime"
+version = "0.1.0"
+dependencies = [
+ "loom-charts",
+ "loom-motion",
+ "loom-regex",
+ "loom-strings",
+ "loom-text-tools",
+ "loom-vectors",
+ "loom-wire-bytes",
+]
+
+[[package]]
 name = "loom-spelling"
+version = "0.1.0"
+
+[[package]]
+name = "loom-strings"
+version = "0.1.0"
+
+[[package]]
+name = "loom-text-tools"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
+
+[[package]]
+name = "loom-vectors"
+version = "0.1.0"
+
+[[package]]
+name = "loom-wire-bytes"
 version = "0.1.0"
 
 [[package]]

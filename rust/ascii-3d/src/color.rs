@@ -173,6 +173,10 @@ pub(crate) static DISPLAY: LazyLock<Display> = LazyLock::new(|| {
     Display { buckets }
 });
 
+pub fn display_byte(x: f32) -> u8 {
+    DISPLAY.lookup(x)
+}
+
 impl Display {
     fn lookup(&self, x: f32) -> u8 {
         let bits = x.max(f32::from_bits(FIRST)).min(1.).to_bits();

@@ -1,5 +1,6 @@
 #![deny(unsafe_code)]
 
+mod ascii_3d;
 mod border;
 mod mac_display;
 mod page;
