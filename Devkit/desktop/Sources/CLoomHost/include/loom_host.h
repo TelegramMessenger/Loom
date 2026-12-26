@@ -377,6 +377,7 @@ void loom_turn_depth(float p, float q, float r);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
 typedef struct { uint32_t state, width, height; } LoomPanel;
 void loom_panel_begin(float width, float height);
+void loom_panel_crop(int32_t left, int32_t top, uint32_t width, uint32_t height);
 LoomPanel loom_panel_end(uint32_t id, float resolution);
 bool loom_panel_read(uint32_t id, LoomMaskBuffer rgba);
 static inline bool loom_panel_copy(uint32_t id, void *_Nonnull data, size_t length) {

@@ -6469,6 +6469,73 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(screen.painter.turn, turn)
     }
 
+    func testARegionHasExactlyThePixelsOfTheWholeSnapshot() throws {
+        prepareDesktopText()
+        let frame = CGRect(x: 0, y: 0, width: 181, height: 113)
+        let regions = [CGRect(x: 0, y: 0, width: 86, height: 29), CGRect(x: 13.25, y: 9.7, width: 151.6, height: 92.4),
+                       CGRect(x: 46.8, y: 27.3, width: 45.9, height: 41.6), CGRect(x: -5, y: 18, width: 88, height: 120),
+                       CGRect(x: 136, y: 43, width: 60, height: 80), CGRect(x: 180, y: 112, width: 1, height: 1)]
+        for effect in ["", ".blur(4)", #".backdrop(material: "window")"#, ".glass(radius: 12)", ".shadow(4)",
+                       ".rotation(17).scale(1.14)", #".mask("circle")"#, ".preventsCapture()"] {
+            let source = """
+            ZStack(alignment: .topLeading) {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        for row in range(8) key row {
+                            Text("Message \\(row)").frame(width: 120, height: 28)
+                        }
+                    }
+                }.frame(width: 120, height: 87).cornerRadius(9).clip().id("list")
+                Rect().fill("#ff4400").frame(width: 90, height: 50).cornerRadius(16).opacity(0.5)\(effect).offset(x: 25, y: 21)
+                Media("layer").frame(width: 39, height: 44).offset(x: 125, y: 38)
+            }.frame(width: 181, height: 113).background("#eeeeee")
+            """
+            let layer = SimpleLayer()
+            layer.backgroundColor = .loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: frame,
+                                layers: { $0.kind == .media ? Video(layer) : nil }, trust: .app, usesContextInk: true)
+            view.setContextualPaint(.fill(.rect(CGRect(x: 80, y: 59, width: 55, height: 24)), .coreGraphics(.black)))
+            try show(view)
+            XCTAssertTrue(view.scroll(id: "list", toOffset: 17, animated: false))
+            settle()
+            XCTAssertEqual(try XCTUnwrap(view.element(id: "list")).scrollOffset.y, 17)
+            for scale: CGFloat in [1, 1.25, 1.5, 2] {
+                window.backingScaleFactor = scale
+                if effect == ".preventsCapture()" {
+                    XCTAssertNil(view.snapshotImage(scale: scale))
+                    for region in regions { XCTAssertNil(view.snapshotPicture(in: region)) }
+                    continue
+                }
+                let whole = try XCTUnwrap(view.snapshotImage(scale: scale))
+                let png = try XCTUnwrap(view.snapshotPNG(scale: scale).flatMap(TestPNG.decode))
+                XCTAssertEqual(png.rgb(Int(140 * scale), Int(50 * scale)).g, 255)
+                XCTAssertEqual(png.rgb(Int(90 * scale), Int(75 * scale)).r, 0)
+                XCTAssertEqual(pixel(whole, Int(140 * scale), Int(50 * scale)), [0, 255, 0, 255])
+                XCTAssertEqual(pixel(whole, Int(90 * scale), Int(75 * scale)), [0, 0, 0, 255])
+                for rect in regions {
+                    let cut = CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale).integral
+                    let expected = try XCTUnwrap(whole.cropping(to: cut)), actual = try XCTUnwrap(view.snapshotPicture(in: rect))
+                    XCTAssertEqual(actual.pixelSize, expected.pixelSize)
+                    XCTAssertTrue(actual.pixels == expected.pixels, "\(effect) at \(scale) in \(rect)")
+                }
+            }
+        }
+    }
+
+    func testTwentyRegionsDoNotDrawTheRestOfThePage() throws {
+        let source = #"VStack(spacing: 0) { Rect().fill(.accent).frame(width: 200, height: 300) Image("marker").frame(width: 40, height: 40) }"#
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 340))
+        try show(view)
+        var draws = 0
+        try XCTUnwrap(view.surface as? Screen).draw { _, _, _ in draws += 1; return true }
+        XCTAssertNotNil(view.snapshotImage(scale: 1))
+        XCTAssertEqual(draws, 1)
+        for row in 0 ..< 20 {
+            XCTAssertNotNil(view.snapshotPicture(in: CGRect(x: 0, y: row * 10, width: 80, height: 10)))
+        }
+        XCTAssertEqual(draws, 1)
+    }
+
     func testSnapshotRespectsCaptureProtectionAndBitmapLimits() throws {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let frame = CGRect(x: 0, y: 0, width: 256, height: 1)

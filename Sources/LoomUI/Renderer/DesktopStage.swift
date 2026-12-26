@@ -83,6 +83,22 @@ extension LoomView: ScreenTextHost {
     func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local), anywhere: anywhere) } }
 }
 
+@_spi(LoomDesktop) extension Screen: LoomRegionSnapshot {
+    public func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage? {
+        guard Int32(exactly: pixels.minX) != nil, Int32(exactly: pixels.minY) != nil,
+              UInt32(exactly: pixels.width) != nil, UInt32(exactly: pixels.height) != nil, !pixels.isEmpty else { return nil }
+        return snapshot(scale: scale, cut: pixels)
+    }
+
+    private func needsSurroundings(_ element: Element) -> Bool {
+        let style = element.style
+        return style.blur > 0 || style.shadow > 0 || !style.shadowStyle.isNull || !style.backdrop.isNull
+            || !style.shader.isNull || !style.alphaMorphology.isNull || !style.mask.isNull || style.keyframes != nil
+            || painter.animations.blurs(element) || (painter.transitions.pose(element)?.blur.radius ?? 0) > 0
+            || element.children.contains(where: needsSurroundings)
+    }
+}
+
 extension Screen: LoomViewSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
@@ -234,11 +250,13 @@ extension Screen: LoomViewSurface {
         loom_host_redraw()
     }
 
-    public func snapshot(scale: CGFloat) -> LoomPixelImage? {
+    public func snapshot(scale: CGFloat) -> LoomPixelImage? { snapshot(scale: scale, cut: nil) }
+
+    private func snapshot(scale: CGFloat, cut: CGRect?) -> LoomPixelImage? {
         guard measuresText, let root = runtime.root else { return nil }
         if paintingWindow == nil { images.beginFrame() }
         defer { images.endFrame() }
-        return picture(of: root, in: CGRect(origin: .zero, size: hostingView?.frame.size ?? size), over: nil, scale: scale)
+        return picture(of: root, in: CGRect(origin: .zero, size: hostingView?.frame.size ?? size), over: nil, scale: scale, cut: cut)
     }
 
     public func nextPicture(scale: CGFloat) -> LoomPixelImage? {
@@ -260,11 +278,16 @@ extension Screen: LoomViewSurface {
 
     public func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? { leavingOutProtected { picture(of: element, in: frame, over: nil, scale: scale) } }
 
-    private func picture(of element: Element, in frame: CGRect, over background: Ink?, scale: CGFloat) -> LoomPixelImage? {
+    private func picture(of element: Element, in frame: CGRect, over background: Ink?, scale: CGFloat, cut: CGRect? = nil) -> LoomPixelImage? {
         guard canCapture(element) else { return nil }
-        let bounds = CGRect(origin: .zero, size: frame.size), area = Area(bounds), painter = painter
+        let bounds = CGRect(origin: .zero, size: frame.size), painter = painter
+        var area = Area(bounds)
+        if let cut, shownDocuments.isEmpty, !needsSurroundings(element) {
+            area = Area(CGRect(x: cut.minX / scale, y: cut.minY / scale, width: cut.width / scale, height: cut.height / scale))
+        }
         let look = painter.look(element)
         return PictureSheet.image(frame.size, scale: scale, with: painter) { canvas in
+            if let cut { loom_panel_crop(Int32(cut.minX), Int32(cut.minY), UInt32(cut.width), UInt32(cut.height)) }
             var canvas = canvas
             background.map { canvas.fill(bounds, $0) }
             canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))

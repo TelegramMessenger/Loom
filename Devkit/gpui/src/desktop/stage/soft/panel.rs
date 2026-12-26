@@ -5,11 +5,13 @@ use safer_ffi::prelude::*;
 use std::collections::HashMap;
 
 const MAX_SIDE: f32 = 16_384.;
+const MAX_PAGE_BYTES: usize = 32 << 20;
 const FAILED: u32 = 0;
 const UNCHANGED: u32 = 1;
 const DRAWN: u32 = 2;
 
 struct Panel {
+    crop: Option<tiny_skia::IntRect>,
     key: Vec<u32>,
     size: [u32; 2],
     pixels: Vec<u8>,
@@ -35,11 +37,20 @@ pub fn loom_panel_begin(width: f32, height: f32) {
         }
         let outer = std::mem::replace(&mut s.clips, vec![rect(0., 0., width, height)]);
         s.layers.open.push(Capture { start: s.frame.items.len(), outer: Some(outer) });
-        s.layers.open_panels += 1;
+        s.layers.panel_crops.push(None);
     });
 }
 
-fn draw(s: &mut Stage, start: usize, id: u32, region: Bounds<Pixels>, resolution: f32) -> Option<LoomPanel> {
+#[ffi_export]
+pub fn loom_panel_crop(left: i32, top: i32, width: u32, height: u32) {
+    stage(|s| {
+        if let Some(crop) = s.layers.panel_crops.last_mut() {
+            *crop = tiny_skia::IntRect::from_xywh(left, top, width, height);
+        }
+    });
+}
+
+fn draw(s: &mut Stage, start: usize, id: u32, region: Bounds<Pixels>, resolution: f32, crop: Option<tiny_skia::IntRect>) -> Option<LoomPanel> {
     let longest = f32::from(region.size.width.max(region.size.height)) * resolution;
     if region.is_empty() || !(longest > 0. && longest <= MAX_SIDE) {
         return None;
@@ -48,12 +59,27 @@ fn draw(s: &mut Stage, start: usize, id: u32, region: Bounds<Pixels>, resolution
     group.bounds = region;
     let mut key = Vec::new();
     group.write_key(&mut key, resolution, 0., &s.layers.drawn);
-    if let Some(known) = s.layers.panels.0.get(&id).filter(|known| known.key == key) {
+    if let Some(known) = s.layers.panels.0.get(&id).filter(|known| known.crop == crop && known.key == key) {
         return Some(LoomPanel { state: UNCHANGED, width: known.size[0], height: known.size[1] });
     }
-    let map = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true)?;
+    // Rows may hide between captures. Compare the drawing again for each crop.
+    let map = if let Some(rect) = crop && let Some((_, page)) = s.layers.region_page.as_ref().filter(|(drawing, _)| *drawing == key) {
+        page.clone_rect(rect)?
+    } else {
+        s.layers.region_page = None;
+        let page = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true)?;
+        if let Some(rect) = crop {
+            let part = page.clone_rect(rect)?;
+            if page.data().len() <= MAX_PAGE_BYTES {
+                s.layers.region_page = Some((key.clone(), page));
+            }
+            part
+        } else {
+            page
+        }
+    };
     let size = [map.width(), map.height()];
-    s.layers.panels.0.insert(id, Panel { key, size, pixels: map.take() });
+    s.layers.panels.0.insert(id, Panel { crop, key, size, pixels: map.take() });
     Some(LoomPanel { state: DRAWN, width: size[0], height: size[1] })
 }
 
@@ -65,9 +91,9 @@ pub fn loom_panel_end(id: u32, resolution: f32) -> LoomPanel {
             return failed;
         }
         let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return failed };
-        s.layers.open_panels = s.layers.open_panels.saturating_sub(1);
+        let crop = s.layers.panel_crops.pop().flatten();
         let region = std::mem::replace(&mut s.clips, outer).first().copied().unwrap_or_default();
-        let drawn = draw(s, start, id, region, finite(resolution)).unwrap_or_else(|| {
+        let drawn = draw(s, start, id, region, finite(resolution), crop).unwrap_or_else(|| {
             s.layers.panels.0.remove(&id);
             failed
         });
@@ -134,6 +160,54 @@ mod tests {
         STAGE.with_borrow(|s| assert_eq!((s.frame.items.len(), s.clips.len(), s.layers.open.len(), s.layers.drawn.len()), (1, 1, 0, 0)));
         loom_panel_close(1);
         assert_eq!(panel(1, 1., || square(1., 0., 0x0000ffff)).state, DRAWN);
+        reset();
+    }
+
+    #[test]
+    fn a_crop_keeps_the_pixel_coverage_of_a_curve_crossing_its_edge() {
+        let _guard = exclusive();
+        reset();
+        let draw = || loom_quad(25., 21., 90., 50., 16., 16., 16., 16., 0xff440080, 0., 0);
+        for scale in [1., 1.25, 1.5, 2.] {
+            loom_panel_begin(181., 113.);
+            draw();
+            let full = loom_panel_end(1, scale);
+            let page = pixels(1, full).unwrap();
+            for left in [0, 4] {
+                loom_panel_begin(181., 113.);
+                loom_panel_crop(left, 0, 86, 29);
+                draw();
+                let cut = loom_panel_end(1, scale);
+                let part = pixels(1, cut).unwrap();
+                assert_eq!([cut.width, cut.height], [86, 29]);
+                for (whole, row) in page.chunks(full.width as usize).zip(part.chunks(86)) {
+                    assert_eq!(row, &whole[left as usize..][..86]);
+                }
+            }
+        }
+        reset();
+    }
+
+    #[test]
+    fn regions_between_frames_follow_a_row_that_hides() {
+        let _guard = exclusive();
+        reset();
+        let capture = |id, left, visible| {
+            let made = panel(id, 1., || {
+                loom_panel_crop(left, 0, 5, 5);
+                if visible {
+                    square(0., 0., 0xff0000ff);
+                }
+            });
+            pixels(id, made).unwrap()[0]
+        };
+        assert_eq!(capture(1, 0, true), [255, 0, 0, 255]);
+        loom_panel_close(1);
+        assert_eq!(capture(2, 5, true), [255, 0, 0, 255]);
+        assert_eq!(capture(3, 5, false), [0; 4]);
+        STAGE.with_borrow(|s| assert!(s.layers.region_page.is_some()));
+        begin(rect(0., 0., 400., 400.), 1.);
+        STAGE.with_borrow(|s| assert!(s.layers.region_page.is_none()));
         reset();
     }
 

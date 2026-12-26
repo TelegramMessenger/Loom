@@ -966,6 +966,7 @@ final class Animations {
         let time = clock(e, at: time), center = motion.center.value(at: time), size = motion.size.value(at: time)
         return CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2) - motion.origin
     }
+    func blurs(_ e: Element) -> Bool { found(e)?.blur.running == true }
     func slides(_ e: Element) -> Bool { found(e)?.center.running == true }
 
     func land(_ e: Element) {
