@@ -89,9 +89,7 @@ extension LayoutEngine {
     public func releaseHeldLayouts(in container: Element) {
         let root = container.topmostParent
         root.heldLayouts.removeAll { e in
-            var ancestor: Element? = e
-            while let x = ancestor, x !== container { ancestor = x.parent }
-            guard ancestor != nil else { return false }
+            guard e === container || e.isDescendant(of: container) else { return false }
             e.releaseHeldLayout()
             return true
         }
@@ -116,11 +114,7 @@ extension LayoutEngine {
     }
 
     public func holdsLayout(in container: Element) -> Bool {
-        container.topmostParent.heldLayouts.contains { e in
-            var ancestor: Element? = e
-            while let x = ancestor, x !== container { ancestor = x.parent }
-            return ancestor != nil
-        }
+        container.topmostParent.heldLayouts.contains { $0 === container || $0.isDescendant(of: container) }
     }
 
     public func pagesToShape(in pager: Element) -> [Element] {

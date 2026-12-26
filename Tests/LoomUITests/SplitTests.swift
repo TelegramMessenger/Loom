@@ -809,7 +809,7 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(pane.events, ["willAppear", "didAppear", "willDisappear", "didDisappear"])
     }
 
-    func testSharedTickerRunsTheShowAndStops() {
+    func testClockRunsTheShowAndStops() {
         hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }
         let (split, main, window, _) = trailingSplit(width: 1100)
         defer { window.close() }
@@ -818,7 +818,7 @@ final class SplitTests: XCTestCase {
         let pane = SplitTestPane()
         split.setTrailing(pane: pane, width: 358, minimumLeadingWidth: 380, animated: true)
         split.layoutSubtreeIfNeeded()
-        XCTAssertTrue(LoomSplitTicker.shared.isRunning)
+        XCTAssertNotNil(split.clock)
         let end = Date().addingTimeInterval(5)
         while Date() < end, main.slot.1 < 358 {
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
@@ -826,11 +826,11 @@ final class SplitTests: XCTestCase {
         }
         XCTAssertEqual(main.slot.1, 358)
         XCTAssertFalse(split.isAnimating)
-        let tickerEnd = Date().addingTimeInterval(5)
-        while Date() < tickerEnd, LoomSplitTicker.shared.isRunning {
+        let clockEnd = Date().addingTimeInterval(5)
+        while Date() < clockEnd, split.clock != nil {
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
         }
-        XCTAssertFalse(LoomSplitTicker.shared.isRunning)
+        XCTAssertNil(split.clock)
     }
 
     func testReplacementSlidesAndRunsQueuedRequests() {

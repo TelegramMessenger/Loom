@@ -4655,7 +4655,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             layersPending = false
             metrics.idleRenders += 1
             let scroll = firstScroll()
-            if let scroll { var p: Element? = scroll; while let x = p { x.touched = true; p = x.parent } }
+            scroll?.touchToRoot()
             let r0 = CACurrentMediaTime()
             renderer.render(runtime.root, removed: removed, animation: 0, asyncText: true)
             if !interactionHidden.isEmpty { applyInteractionHidden() }
@@ -4886,8 +4886,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
         traceGlideShift(s, y - s.scrollOffset.y, source: heldRows.first != nil ? "held" : "anchor")
         s.settleScroll(at: y)
-        var p: Element? = s
-        while let x = p { x.touched = true; p = x.parent }
+        s.touchToRoot()
         onScroll?(s)
         if documentLiveScroll === s { reportLiveScrollStep(s, now: false) }
     }
@@ -4936,8 +4935,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             l.apply(offset: s.scrollOffset, contentSize: s.contentSize)
             LoomLayerTransaction.commit()
             if let overshoot = caught.overshoot { l.addResidual(y: overshoot, curve: Renderer.compensationCurve, offset: caught.offset) }
-            var p: Element? = s
-            while let x = p { x.touched = true; p = x.parent }
+            s.touchToRoot()
             out.append((s, l, .init(to: n.target, shown: s.scrollOffset.y, endsAtBottom: n.bottom, parts: []), n.end))
         }
         return out
@@ -4988,8 +4986,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard let x = a.target else { continue }
             a.scroll.scrollOffset.x = x
             shifted = true
-            var p: Element? = a.scroll
-            while let e = p { e.touched = true; p = e.parent }
+            a.scroll.touchToRoot()
         }
         return shifted
     }

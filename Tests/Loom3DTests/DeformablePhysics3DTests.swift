@@ -9,14 +9,7 @@ import XCTest
 @testable import Loom3D
 import LoomGalleryDemos
 
-final class DeformablePhysics3DTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() { Loom3D.headless = false }
-
+final class DeformablePhysics3DTests: Headless3DTestCase {
     private func makeView(_ source: String) throws -> LoomView {
         let view = try loomView(source, width: 440, height: 460)
         view.updateNow()

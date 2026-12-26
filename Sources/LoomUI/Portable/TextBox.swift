@@ -66,6 +66,7 @@ final class TextBox {
     var pickerRun: PickerEmojiRaster.Run?
     #endif
     var hostDecoration: LoomHostTextDecoration?
+    var hostSplitsLetters = false
     var hostSelectionGeometry: LoomHostTextDecoration.SelectionGeometry?
     var selectionGeometry: LoomHostTextDecoration.SelectionGeometry? { hostDecoration?.selectionGeometry ?? hostSelectionGeometry }
     var usesRectangularSelection = false

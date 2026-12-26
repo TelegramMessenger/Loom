@@ -26,36 +26,12 @@ extension LoomDocumentModal {
         public init() {}
     }
 
-    private static let planLock = NSLock()
-    private static var planner = LoomLayoutPlan(document: LoomPlans.modal)
-    private static var style = planner.evaluate("metrics", [])
+    private static let planner = LoomTokenPlan(LoomPlans.modal)
 
-    public static func installLayoutTokens(_ tokens: [String: Int]) {
-        let plan = LoomLayoutPlan(document: LoomPlans.modal, tokens: .record(tokens.mapValues(Value.int)))
-        let metrics = plan.evaluate("metrics", [])
-        planLock.lock()
-        planner = plan
-        style = metrics
-        planLock.unlock()
-    }
-
-    public static var metrics: LoomRecord {
-        planLock.lock()
-        defer { planLock.unlock() }
-        return style
-    }
-
-    static func evaluate(_ name: String, _ arguments: [Value]) -> LoomRecord {
-        planLock.lock()
-        defer { planLock.unlock() }
-        return planner.evaluate(name, arguments)
-    }
-
-    static func styled(_ name: String, _ arguments: [Value]) -> LoomRecord {
-        planLock.lock()
-        defer { planLock.unlock() }
-        return planner.evaluate(name, arguments + [.record(style)])
-    }
+    public static func installLayoutTokens(_ tokens: [String: Int]) { planner.install(tokens) }
+    public static var metrics: LoomRecord { planner.metrics }
+    static func evaluate(_ name: String, _ arguments: [Value]) -> LoomRecord { planner.evaluate(name, arguments) }
+    static func styled(_ name: String, _ arguments: [Value]) -> LoomRecord { planner.evaluate(name, arguments, styled: true) }
 
     public static func requested(_ size: CGSize) -> Value {
         .list([.double(size.width), .double(size.height)])

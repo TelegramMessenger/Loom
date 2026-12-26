@@ -18,8 +18,8 @@ final class DrawerMotionPlanTests: XCTestCase {
 
         let desktop = LoomDrawerMotionPlan.named("desktop", milliseconds: -50)
         XCTAssertEqual(desktop.duration, 0)
-        XCTAssertEqual(desktop.enter, .cubic(0.16, 0.72, 0.24, 1))
-        XCTAssertEqual(desktop.exit, .cubic(0.4, 0, 0.8, 0.4))
+        XCTAssertEqual(desktop.enter, .bezier(0.16, 0.72, 0.24, 1))
+        XCTAssertEqual(desktop.exit, .bezier(0.4, 0, 0.8, 0.4))
 
         let easeInOut = LoomDrawerMotionPlan.named("easeInOut", milliseconds: .infinity)
         XCTAssertEqual(easeInOut.duration, 0)
@@ -28,8 +28,8 @@ final class DrawerMotionPlanTests: XCTestCase {
     }
 
     func testEveryCurveHasTheTimingOfItsName() {
-        func points(_ curve: LoomDrawerCurvePlan) -> [Double] {
-            let made = LoomTimingCurve(curve.timing)
+        func points(_ curve: LoomTiming) -> [Double] {
+            let made = LoomTimingCurve(curve)
             return [made.x1, made.y1, made.x2, made.y2].map { ($0 * 100).rounded() / 100 }
         }
         XCTAssertEqual(points(.linear), [0, 0, 1, 1])

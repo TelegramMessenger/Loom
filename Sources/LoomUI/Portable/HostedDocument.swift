@@ -25,22 +25,7 @@ struct LoomHostedDocument<Host: LoomHitWalkHost> {
 
     func element(id: String) -> Element? {
         if runtime.root.style.id == id { return runtime.root }
-        var found: Element?
-        runtime.root.forEachDescendant { e in
-            if found == nil, e.style.id == id { found = e }
-        }
-        return found
-    }
-
-    func frame(of element: Element) -> CGRect {
-        var r = element.frame
-        var p = element.layoutParent
-        while let x = p {
-            r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
-            if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
-            p = x.layoutParent
-        }
-        return r
+        return runtime.root.descendant(id: id)
     }
 
     func posedFrame(of element: Element) -> CGRect { posed(element.frame, of: element) }

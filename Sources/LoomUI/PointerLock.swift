@@ -59,7 +59,7 @@ extension LoomView {
         let plan = LoomCaptureHintPlan(text: caption.size, width: bounds.width, top: max(0, visibleRect.minY))
         pill.show(text, ink: ink, frame: plan.frame, label: plan.label, in: root, placedIn: content,
                   scale: window?.backingScaleFactor ?? 2, fill: fill.copy(alpha: 0.86) ?? fill) { context in
-            _ = LoomContextInk.drawing(in: context, flipped: false) { caption.draw(at: .zero) }
+            _ = LoomHostInk.drawing(in: context, flipped: false) { caption.draw(at: .zero) }
         }
     }
 
@@ -117,7 +117,7 @@ extension LoomView {
         pointerLockState = nil
         if LoomView.pointerLockOwner === self { LoomView.pointerLockOwner = nil }
         lock.end()
-        if let e = lock.element, e.style.onLook != nil, attached(e) {
+        if let e = lock.element, e.style.onLook != nil, isAttached(e) {
             deliverLook(e, lock.travel, locked: false)
         }
     }
@@ -135,10 +135,8 @@ extension LoomView {
         }
     }
 
-    private func attached(_ e: Element) -> Bool { LoomShakeMotion.isDescendant(e, of: runtime.root) }
-
     func validLookElement() -> Element? {
-        guard let lock = pointerLockState, let e = lock.element, e.style.onLook != nil, !e.style.disabled, !e.style.hidden, attached(e),
+        guard let lock = pointerLockState, let e = lock.element, e.style.onLook != nil, !e.style.disabled, !e.style.hidden, isAttached(e),
               let window, window === lock.window, window.isKeyWindow, window.firstResponder === self,
               playbackActive, !isHiddenOrHasHiddenAncestor, visibleRect.contains(lock.point) else { return nil }
         return e

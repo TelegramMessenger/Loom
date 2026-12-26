@@ -4,13 +4,7 @@ import LoomCore
 extension Screen {
     private static let tapAdvice = LoomElementReach.Advice(outside: "scroll to it with --scroll or choose a larger --size", clipped: "scroll to it with --scroll")
 
-    private func find(_ id: String) -> Element? {
-        var found: Element? = runtime.root.style.id == id ? runtime.root : nil
-        runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found
-    }
-
-    public func hasElement(_ id: String) -> Bool { find(id) != nil }
+    public func hasElement(_ id: String) -> Bool { element(withId: id) != nil }
 
     public func reach(_ element: Element) -> LoomElementReach {
         LoomElementReach(element, in: CGRect(origin: .zero, size: size)) {
@@ -19,7 +13,7 @@ extension Screen {
     }
 
     private func reach(_ id: String, to act: String) throws -> LoomElementReach {
-        guard let found = find(id) else { throw Failure("cannot \(act) #\(id): no element has this id") }
+        guard let found = element(withId: id) else { throw Failure("cannot \(act) #\(id): no element has this id") }
         return reach(found)
     }
 
@@ -43,9 +37,7 @@ extension Screen {
     }
 
     public func fill(_ id: String, _ text: String) -> Bool {
-        var found: Element?
-        runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        guard let found, Field.takes(found), !found.style.disabled else { return false }
+        guard let found = runtime.root.descendant(id: id), Field.takes(found), !found.style.disabled else { return false }
         return runtime.write(.string(found.style.text + text), to: found)
     }
 

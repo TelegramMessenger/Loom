@@ -4,14 +4,11 @@ import LoomCore
 import LoomCoreAnimation
 import LoomNavigation
 
-extension LoomDrawerCurvePlan {
+extension LoomTiming {
     var stageTiming: LoomStageTiming {
         switch self {
-        case .linear: return LoomStageTiming(name: .linear)
-        case .easeIn: return LoomStageTiming(name: .easeIn)
-        case .easeOut: return LoomStageTiming(name: .easeOut)
-        case .easeInOut: return LoomStageTiming(name: .easeInEaseOut)
-        case let .cubic(x1, y1, x2, y2): return LoomStageTiming(controlPoints: x1, y1, x2, y2)
+        case let .named(name): return LoomStageTiming(name: LoomStageCurve(rawValue: name))
+        case let .bezier(x1, y1, x2, y2): return LoomStageTiming(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
         }
     }
 }

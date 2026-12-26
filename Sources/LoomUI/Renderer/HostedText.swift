@@ -7,6 +7,25 @@ public struct HostedText {
         let ink: Ink?
         let x: Double
         let baseline: Double
+        let line: Int
+        let units: Range<Int>
+        let isMark: Bool
+
+        func placed(at origin: CGPoint, _ type: Typesetter, current: Ink) -> Typesetter.Placed {
+            var span = self.span
+            span.ink = ink ?? current
+            let spans = [span], block = type.block(Typesetter.Key(spans: spans, width: .infinity, limit: 1))
+            return Typesetter.Placed(content: Typesetter.Content(spans: spans, marks: []), block: block, align: .start, width: Double(block.size.width),
+                                     origin: CGPoint(x: Double(origin.x) + x, y: Double(origin.y) + baseline - (block.baselines.first ?? 0)))
+        }
+    }
+
+    struct Line {
+        let units: Range<Int>
+        let origin: CGPoint
+        let metrics: LoomLineMetrics
+        let isMirrored: Bool
+        let isMixed: Bool
     }
 
     enum Step {
@@ -56,6 +75,8 @@ public struct HostedText {
     let bounds: CGRect
     let baseline: CGFloat?
     let lines: Int
+    let shapedLines: () -> [Line]
+    let splitsLetters: Bool
     let steps: [Step]
     let tiles: (() -> Tiles)?
     let links: [(text: String, target: String, range: Range<Int>, frames: [CGRect])]
@@ -86,15 +107,14 @@ public struct HostedText {
 }
 
 extension HostedText {
-    func draw(on c: Canvas, at origin: CGPoint, type: Typesetter, current: Ink) {
+    func draw(on c: Canvas, at origin: CGPoint, type: Typesetter, current: Ink, lines: Range<Int>? = nil) {
         for step in steps {
             switch step {
             case let .fill(rect, ink): c.fill(rect.offsetBy(dx: origin.x, dy: origin.y), ink)
             case let .letters(piece):
-                var span = piece.span
-                span.ink = piece.ink ?? current
-                let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1))
-                c.struckText(block, x: Double(origin.x) + piece.x, y: Double(origin.y) + piece.baseline - (block.baselines.first ?? 0), width: Double(block.size.width), align: .start, tint: nil)
+                guard lines?.contains(piece.line) != false else { continue }
+                let placed = piece.placed(at: origin, type, current: current)
+                c.struckText(placed.block, x: Double(placed.origin.x), y: Double(placed.origin.y), width: placed.width, align: placed.align, tint: nil)
             }
         }
     }
@@ -103,10 +123,10 @@ extension HostedText {
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         let ink = palette.ink(e.effectiveForeground, "text")
-        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, e, look, at: origin, ink: ink, c, visible))
+        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible))
     }
 
-    private func tiles(of text: HostedText, _ e: Element, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
+    private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
         if look.tiles?.generation != text.generation { look.tiles = text.tiles.map { (text.generation, $0()) } }
         guard let draw = look.tiles?.draw, let back = c.t.inverse else { return nil }
         var place = origin
@@ -172,6 +192,13 @@ extension HostedText {
         size = layout.size
         baseline = layout.origins.first?.y
         lines = layout.lines.count
+        shapedLines = {
+            zip(layout.lines, layout.origins).map { line, origin in
+                let range = line.characterRange
+                return Line(units: range.location..<NSMaxRange(range), origin: origin, metrics: line.metrics, isMirrored: !line.runsLeftToRight, isMixed: line.mixesDirections)
+            }
+        }
+        splitsLetters = layout.splitsLetters
         bounds = layout.drawnBounds
         steps = layout.steps.flatMap { step -> [Step] in
             switch step {
@@ -182,7 +209,8 @@ extension HostedText {
                     if piece.style.font.isItalic { span.flags |= 1 }
                     if piece.style.underline { span.flags |= 2 }
                     if piece.style.strikethrough { span.flags |= 4 }
-                    return .letters(Piece(span: span, ink: piece.style.color.flatMap(Ink.init), x: Double(piece.frame.minX), baseline: Double(piece.baseline)))
+                    return .letters(Piece(span: span, ink: piece.style.color.flatMap(Ink.init), x: Double(piece.frame.minX), baseline: Double(piece.baseline), line: piece.line,
+                                          units: piece.range.location..<NSMaxRange(piece.range), isMark: piece.isMark))
                 }
             }
         }

@@ -28,7 +28,7 @@ final class CoreTextBackendTests: XCTestCase {
         XCTAssertEqual(fields[.strikethroughStyle] as? Int, last.strikeStyle)
         XCTAssertEqual((fields[.paragraphStyle] as? NSParagraphStyle)?.alignment, .right)
         XCTAssertEqual(fields[.init(kCTForegroundColorFromContextAttributeName as String)] as? Bool, true)
-        XCTAssertEqual(CTTypesetterSuggestLineBreak(CTFramesetterGetTypesetter(label.framesetter), 0, 200), 4)
+        XCTAssertEqual(CTTypesetterSuggestLineBreak(label.typesetter, 0, 200), 4)
     }
 
     func testSpacersReserveTheirOwnExtent() throws {
@@ -751,14 +751,12 @@ final class PreparedTextSharingTests: XCTestCase {
 
     func testANewForegroundReplacesEitherKindOfColour() throws {
         let font = NSFont.systemFont(ofSize: 20), all = NSRange(location: 0, length: 2)
-        let marked = NSAttributedString.Key("mark")
         for key in [NSAttributedString.Key.foregroundColor, LoomCoreTextBackend.colorKey] {
             let label = LoomCoreTextBackend.Label(input: NSAttributedString(string: "Ab", attributes: [
-                .font: font, key: key == .foregroundColor ? NSColor.red as Any : CGColor.red, marked: NSColor.blue,
+                .font: font, key: key == .foregroundColor ? NSColor.red as Any : CGColor.red,
             ]))
             let blue = NSAttributedString(string: "Ab", attributes: [.font: font, .foregroundColor: NSColor.blue])
             XCTAssertEqual(try pixels(label.replacingForeground(.blue).line), try pixels(CTLineCreateWithAttributedString(blue)))
-            XCTAssertEqual(try pixels(label.replacingForeground(withAttribute: "mark").line), try pixels(CTLineCreateWithAttributedString(blue)))
             XCTAssertFalse(try pixels(label.hidingGlyphs(in: [all]).line).contains { $0 != 0 })
         }
     }

@@ -104,26 +104,9 @@ public enum LoomFocusTraversal {
         return items[(index + (forward ? 1 : -1) + items.count) % items.count]
     }
 
-    public static func absoluteFrame(_ e: Element) -> CGRect {
-        var r = e.frame
-        var p = e.layoutParent
-        while let x = p {
-            r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
-            if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
-            p = x.layoutParent
-        }
-        return r
-    }
+    public static func absoluteFrame(_ e: Element) -> CGRect { e.layoutFrameInRoot }
 
-    private static func focusFrame(_ e: Element) -> CGRect {
-        var frame = absoluteFrame(e)
-        var child = e
-        while let parent = child.parent {
-            if let shift = parent.pinnedShift(of: child) { frame.origin.y += shift }
-            child = parent
-        }
-        return frame
-    }
+    private static func focusFrame(_ e: Element) -> CGRect { e.frameInRoot(from: e.frame) }
 
     package static func reveal(_ e: Element, scroll: (Element, CGFloat) -> Void) {
         var parent = e.layoutParent

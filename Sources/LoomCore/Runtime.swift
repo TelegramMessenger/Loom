@@ -1209,6 +1209,22 @@ public final class Element {
         }
     }
 
+    package func descendant(id: String) -> Element? {
+        for child in children {
+            if child.style.id == id { return child }
+            if let found = child.descendant(id: id) { return found }
+        }
+        return nil
+    }
+
+    package func touchToRoot() {
+        var next: Element? = self
+        while let e = next {
+            e.touched = true
+            next = e.parent
+        }
+    }
+
     public var subtreeCount: Int {
         var n = 1
         for c in children { n += c.subtreeCount }
@@ -2279,9 +2295,8 @@ public final class LoomRuntime {
     private func runsExclusiveAction(_ row: Element) -> Bool {
         guard let running = asyncState?.activeExclusive, !running.isEmpty else { return false }
         return running.contains { key in
-            var element = key.element?.element
-            while let current = element, current !== row { element = current.parent }
-            return element != nil
+            guard let element = key.element?.element else { return false }
+            return element === row || element.isDescendant(of: row)
         }
     }
 

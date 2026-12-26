@@ -62,11 +62,7 @@ struct LoomSizeChange {
         for wallpaper in wallpapers {
             wallpaper.dirty.insert(.paint)
             wallpaper.uniformPaint = false
-            var ancestor: Element? = wallpaper
-            while let element = ancestor {
-                element.touched = true
-                ancestor = element.parent
-            }
+            wallpaper.touchToRoot()
         }
     }
 }

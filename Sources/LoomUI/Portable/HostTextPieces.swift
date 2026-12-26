@@ -50,6 +50,7 @@ public extension FontSpec {
 public struct LoomHostTextPiece {
     public let text: String
     public let range: NSRange
+    public let line: Int
     public let style: LoomHostTextStyle
     public let isMark: Bool
     public let frame: CGRect
@@ -74,8 +75,9 @@ public extension LoomHostTextLayout {
 #if canImport(CoreText)
 public extension LoomHostTextLayout {
     private func pieces(in shown: Range<Int>) -> [LoomHostTextPiece] {
-        zip(lines[shown], origins[shown]).flatMap { line, origin in
-            line.glyphRuns.flatMap { run -> [LoomHostTextPiece] in
+        shown.flatMap { index -> [LoomHostTextPiece] in
+            let origin = origins[index]
+            return lines[index].glyphRuns.flatMap { run -> [LoomHostTextPiece] in
                 guard let style = Self.style(run.attributes, font: run.font) else { return [] }
                 let font = style.font, glyphs = run.glyphs, isMark = run.isToken, end = NSMaxRange(run.characterRange)
                 let parts = isMark ? [glyphs[...]] : glyphs.split { glyph in spoilers.contains { NSLocationInRange(glyph.index, $0.range) } }
@@ -83,7 +85,7 @@ public extension LoomHostTextLayout {
                     guard let minX = part.map(\.x).min(), let maxX = part.map({ $0.x + $0.advance }).max(), let first = part.map(\.index).min(), let last = part.map(\.index).max() else { return nil }
                     let next = glyphs.lazy.map(\.index).filter { $0 > last }.min() ?? end, range = NSRange(location: first, length: next - first)
                     guard isMark || next <= string.length else { return nil }
-                    return LoomHostTextPiece(text: isMark ? "\u{2026}" : string.substring(with: range), range: range, style: style, isMark: isMark,
+                    return LoomHostTextPiece(text: isMark ? "\u{2026}" : string.substring(with: range), range: range, line: index, style: style, isMark: isMark,
                                              frame: CGRect(x: origin.x + minX, y: origin.y - font.ascender, width: maxX - minX, height: font.ascender - font.descender), baseline: origin.y)
                 }
             }
@@ -121,7 +123,8 @@ public extension LoomHostTextLayout {
     }
 
     private func pieces(in shown: Range<Int>) -> [LoomHostTextPiece] {
-        zip(lines[shown], origins[shown]).flatMap { line, origin -> [LoomHostTextPiece] in
+        shown.flatMap { index -> [LoomHostTextPiece] in
+            let line = lines[index], origin = origins[index]
             var runs: [(first: LoomClusterLine.Glyphs, range: NSRange, minX: CGFloat, maxX: CGFloat)] = []
             for glyph in line.glyphs where glyph.style.attachment == nil && (glyph.isToken || !spoilers.contains { NSLocationInRange(glyph.range.location, $0.range) }) {
                 if let last = runs.last, last.first.isToken == glyph.isToken, last.first.isRightToLeft == glyph.isRightToLeft, last.first.style.draws(like: glyph.style),
@@ -134,7 +137,7 @@ public extension LoomHostTextLayout {
             return runs.compactMap { run in
                 let ascent = run.first.style.font.ascender, descent = -run.first.style.font.descender
                 guard run.first.isToken || NSMaxRange(run.range) <= string.length else { return nil }
-                return LoomHostTextPiece(text: run.first.isToken ? "\u{2026}" : string.substring(with: run.range), range: run.range, style: run.first.style, isMark: run.first.isToken,
+                return LoomHostTextPiece(text: run.first.isToken ? "\u{2026}" : string.substring(with: run.range), range: run.range, line: index, style: run.first.style, isMark: run.first.isToken,
                                          frame: CGRect(x: origin.x + run.minX, y: origin.y - ascent, width: run.maxX - run.minX, height: ascent + descent), baseline: origin.y)
             }
         }

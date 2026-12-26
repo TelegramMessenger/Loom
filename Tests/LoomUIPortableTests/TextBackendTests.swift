@@ -32,7 +32,7 @@ final class TextBackendTests: XCTestCase {
                 let box = try box(sample, width: layout.width), note = "\(sample.name) at \(layout.width)"
                 XCTAssertEqual(box.lines.count, layout.lines, note)
                 XCTAssertEqual(box.lines.map(LoomTypesetter.lineWidth).max() ?? 0, layout.widest, accuracy: 1.5, note)
-                XCTAssertEqual(box.lineRanges.reduce(0) { $0 + $1.length }, sample.text.utf16.count, note)
+                XCTAssertEqual(box.lines.reduce(0) { $0 + $1.characterRange.length }, sample.text.utf16.count, note)
             }
         }
     }
@@ -107,7 +107,7 @@ final class TextBackendTests: XCTestCase {
         XCTAssertGreaterThan(last.lines.count, 12)
         func change(_ spans: [Value]) throws -> Int {
             let next = try box(kept, spans), fresh = try box(TextSystem(theme: .light), spans)
-            XCTAssertEqual(next.lineRanges, fresh.lineRanges)
+            XCTAssertEqual(next.lines.map(\.characterRange), fresh.lines.map(\.characterRange))
             XCTAssertEqual(next.origins, fresh.origins)
             XCTAssertEqual(next.size, fresh.size)
             let same = zip(next.lines, last.lines).prefix { $0 === $1 }.count
@@ -135,7 +135,7 @@ final class TextBackendTests: XCTestCase {
         let link = try XCTUnwrap(box.links.first)
         XCTAssertEqual(link.target, "https://telegram.org")
         XCTAssertEqual((sample.text as NSString).substring(with: link.range), "Telegram for macOS")
-        let rects = box.glyphRects(for: link.range)
+        let rects = box.rects(for: [link.range])
         XCTAssertEqual(rects.count, 2)
         for rect in rects { XCTAssertEqual(box.link(at: CGPoint(x: rect.midX, y: rect.midY)), link.target) }
         XCTAssertNil(box.link(at: CGPoint(x: 1, y: rects[0].midY)))
@@ -144,10 +144,10 @@ final class TextBackendTests: XCTestCase {
     func testQuotesFrameTheirLines() throws {
         let sample = try XCTUnwrap(TextBackendSample.all.first { $0.name == "quote" })
         let box = try box(sample, width: 140)
-        let frame = try XCTUnwrap(box.quoteFrames.first)
-        XCTAssertEqual(box.quoteFrames.count, 1)
+        let frame = try XCTUnwrap(box.quotes.first).frame
+        XCTAssertEqual(box.quotes.count, 1)
         let range = (sample.text as NSString).range(of: sample.runs[1].text)
-        let rects = box.glyphRects(for: range)
+        let rects = box.rects(for: [range])
         XCTAssertGreaterThan(rects.count, 1)
         for rect in rects { XCTAssertTrue(frame.contains(CGPoint(x: rect.midX, y: rect.midY))) }
         XCTAssertFalse(frame.contains(CGPoint(x: 1, y: box.origins[0].y)))
@@ -186,7 +186,7 @@ final class TextBackendTests: XCTestCase {
         let crossed = try box(system, spans)
         let fresh = try box(TextSystem(theme: .light), spans)
         XCTAssertGreaterThan(crossed.string.length, 1_024)
-        XCTAssertEqual(crossed.lineRanges, fresh.lineRanges)
+        XCTAssertEqual(crossed.lines.map(\.characterRange), fresh.lines.map(\.characterRange))
         XCTAssertEqual(crossed.origins, fresh.origins)
         XCTAssertEqual(crossed.size, fresh.size)
         let kept = zip(crossed.lines, last.lines).prefix { $0 === $1 }.count

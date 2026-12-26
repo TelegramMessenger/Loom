@@ -85,6 +85,7 @@
     "Homography.swift": "perspective",
     "HostedAccess.swift": "what the host says about its rows and views to screen readers",
     "HostedText.swift": "text laid out by an app",
+    "HostedTextMorph.swift": "the change of a text laid out by an app",
     "HostingView.swift": "what a document asks the view that holds it",
     "HostKeystroke.swift": "names of keys for --key",
     "Images.swift": "pictures on the GPU",

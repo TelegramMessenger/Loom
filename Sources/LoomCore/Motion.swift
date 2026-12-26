@@ -1,7 +1,7 @@
 import Foundation
 import LoomCoreAnimation
 
-public enum LoomTiming: Hashable {
+public enum LoomTiming: Hashable, Sendable {
     case named(String)
     case bezier(Double, Double, Double, Double)
 

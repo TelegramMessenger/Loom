@@ -4,8 +4,8 @@ import LoomCoreAnimation
 import LoomCoreAnimationCA
 import LoomNavigation
 
-extension LoomDrawerCurvePlan {
-    var stageTiming: LoomStageTiming { timing.function }
+extension LoomTiming {
+    var stageTiming: LoomStageTiming { function }
 }
 
 extension LoomHost {

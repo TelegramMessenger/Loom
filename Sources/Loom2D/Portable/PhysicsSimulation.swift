@@ -657,12 +657,6 @@ public class LoomPhysicsSimulation {
         walk.next += 1
     }
 
-    func isAttached(_ e: Element, _ root: Element) -> Bool {
-        var p: Element? = e
-        while let x = p, x !== root { p = x.parent }
-        return p != nil
-    }
-
     func applyConfig(_ v: Value, _ host: LoomPhysicsHost) {
         configValue = v
         if appliedBudget != host.effectBudget {
@@ -1100,9 +1094,7 @@ public class LoomPhysicsSimulation {
         let key = ObjectIdentifier(scroll)
         let now = scroll.scrollOffset
         guard let old = scrollOffsets[key] else {
-            var p: Element? = c.parent
-            while let x = p, x !== scroll { p = x.parent }
-            if p != nil { scrollOffsets[key] = now }
+            if c.isDescendant(of: scroll) { scrollOffsets[key] = now }
             return
         }
         scrollOffsets[key] = now

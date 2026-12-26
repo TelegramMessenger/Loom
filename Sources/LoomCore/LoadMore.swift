@@ -148,7 +148,7 @@ public final class LoomLoadMoreTracker {
                 var id: String?
                 if case let .record(r) = e.style.loadMore { id = r["id"]?.asString }
                 var tokenChanged = false
-                let isHidden = hidden(e)
+                let isHidden = e.isConcealed || e.hiddenPage != nil
                 if isHidden { pager.hasMore = false }
                 let token: Value
                 if isHidden, let previous = target.token {
@@ -216,14 +216,5 @@ public final class LoomLoadMoreTracker {
             }
             return Target(element: target.element, scroll: scroll)
         }
-    }
-
-    private func hidden(_ e: Element) -> Bool {
-        var current: Element? = e
-        while let element = current {
-            if element.style.hidden { return true }
-            current = element.parent
-        }
-        return e.isInactiveAlternative || e.hiddenPage != nil
     }
 }

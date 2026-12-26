@@ -65,9 +65,8 @@ extension LoomView {
     func hostedLayers(in element: Element) -> [CALayer] {
         guard !natives.isEmpty else { return [] }
         return natives.compactMap { id, control in
-            var owner = renderer.controls[id]
-            while let next = owner, next !== element { owner = next.parent }
-            return owner == nil ? nil : control.view.layer
+            guard let owner = renderer.controls[id], owner === element || owner.isDescendant(of: element) else { return nil }
+            return control.view.layer
         }
     }
 }

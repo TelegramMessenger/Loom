@@ -52,10 +52,6 @@ final class LayerTransitionsTests: XCTestCase {
         XCTAssertEqual(TextRollModel.digitSteps(digits: [1, 2, 3], turns: 2), [1, 12, 23])
         XCTAssertEqual(TextRollModel.sampleCount(duration: 0.001), 2)
         XCTAssertEqual(TextRollModel.sampleCount(duration: 0.5), 60)
-
-        XCTAssertEqual(TextRollModel.cubicBezierProgress(0, x1: 0.25, y1: 0, x2: 0.2, y2: 1), 0, accuracy: 1e-6)
-        XCTAssertEqual(TextRollModel.cubicBezierProgress(1, x1: 0.25, y1: 0, x2: 0.2, y2: 1), 1, accuracy: 1e-6)
-        XCTAssertEqual(TextRollModel.cubicBezierProgress(0.5, x1: 0, y1: 0, x2: 1, y2: 1), 0.5, accuracy: 1e-5)
     }
 
     func testCardFlipCurveAndRestoredFrame() {

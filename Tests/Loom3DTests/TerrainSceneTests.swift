@@ -6,14 +6,7 @@ import LoomCore
 @testable import LoomUI
 @testable import Loom3D
 
-final class TerrainSceneTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() { Loom3D.headless = false }
-
+final class TerrainSceneTests: Headless3DTestCase {
     func finishMeshing(_ plugin: LoomScenePlugin, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(5)
         while plugin.scene.hasTerrainWork && Date() < deadline {

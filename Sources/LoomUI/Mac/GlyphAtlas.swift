@@ -9,9 +9,9 @@ struct LoomGlyphAtlas {
     static let side = 4096
 
     static func supports(_ box: TextBox) -> Bool {
-        let hosted = box.key.host != nil
-        return box.spoilers.isEmpty && box.images.isEmpty && box.backgrounds.isEmpty && box.quotes.isEmpty && box.emojis.isEmpty && box.hostDecoration == nil
-            && box.hostLineFills.isEmpty && (hosted || (!box.underlined && !box.key.strike)) && box.legacyStrikes.isEmpty && !box.lines.isEmpty
+        guard box.key.host == nil else { return box.hostSplitsLetters }
+        return box.spoilers.isEmpty && box.images.isEmpty && box.backgrounds.isEmpty && box.quotes.isEmpty && box.emojis.isEmpty
+            && !box.underlined && !box.key.strike && box.legacyStrikes.isEmpty && !box.lines.isEmpty
     }
 
     enum BuildResult {

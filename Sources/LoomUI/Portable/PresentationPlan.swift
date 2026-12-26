@@ -28,11 +28,7 @@ enum LoomPresentationPlan {
 
     static func markForRender(_ element: Element) {
         element.forEachDescendant { $0.touched = true }
-        var current: Element? = element
-        while let element = current {
-            element.touched = true
-            current = element.parent
-        }
+        element.touchToRoot()
     }
 
     static func move(from frame: CGRect, to target: CGRect, animation: Double, curve: LoomCurve?) -> Move {
