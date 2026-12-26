@@ -1,12 +1,26 @@
 import Foundation
 
+package enum LoomAccessibilityValue: Equatable {
+    case text(String)
+    case number(Double)
+    case state(Bool)
+
+    package static func whileBusy(_ value: Self?, loading: String) -> Self? {
+        switch value {
+        case .number, .state: return value
+        case let .text(text) where !text.isEmpty: return .text(text + ", " + loading)
+        case .text, nil: return .text(loading)
+        }
+    }
+}
+
 public struct LoomSpokenView: Equatable {
     public var label: String
     public var value: String?
     public var number: Double?
     public var isOn: Bool?
     public var help: String
-    public var state: LoomSpokenContent.State?
+    public var state: LoomAccessibilityRole?
     public var isContent = false
 
     public var labelWithValue: String { [label, value ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
@@ -65,7 +79,8 @@ public extension LoomAccessibilityReader {
             view.value = given ?? text(of: e)
         case .text:
             name(text(of: e, parsed: parsed))
-            if explicit != .null, role.holdsState { view.isOn = explicit.isTruthy } else { view.value = given }
+            let state = explicit.spokenState(selected: style.accessibilitySelected)
+            if role.holdsState, state.isOn != nil { (view.isOn, view.value) = state } else { view.value = given }
         case .toggle:
             name(e.children.first.map { $0.style.accessibilityRole == "sensitive" && !readsSensitive ? "" : text(of: $0) } ?? "")
             (view.isOn, view.value) = (shownChoice(e), explicit.asString)
@@ -103,8 +118,9 @@ public extension LoomAccessibilityReader {
         while let last = details.last, last.allSatisfy(LoomSpokenContent.isChevron) { details.removeLast() }
         if !isNamed { view.state = content.state?.kind }
         if role.holdsState || view.state != nil {
-            view.isOn = content.isOn(explicit)
-            view.value = explicit.asString ?? details.joined(separator: ", ")
+            let state = explicit.spokenState(selected: role.holdsState ? e.style.accessibilitySelected : nil)
+            view.isOn = state.isOn ?? content.state?.on ?? false
+            view.value = state.words ?? details.joined(separator: ", ")
         } else {
             view.value = explicit == .null ? details.joined(separator: ", ") : explicit.text
         }

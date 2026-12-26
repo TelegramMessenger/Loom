@@ -73,6 +73,20 @@ package struct LoomHostViewPose {
     }
 }
 
+package extension CGRect {
+    func resized<Mask: OptionSet>(by change: CGSize, mask: Mask, horizontal: (Mask, Mask, Mask), vertical: (Mask, Mask, Mask)) -> CGRect where Mask.Element == Mask {
+        func share(_ change: CGFloat, _ parts: (Mask, Mask, Mask)) -> (origin: CGFloat, size: CGFloat) {
+            let before = mask.contains(parts.0), size = mask.contains(parts.1)
+            let count = (before ? 1 : 0) + (size ? 1 : 0) + (mask.contains(parts.2) ? 1 : 0)
+            guard count > 0 else { return (0, 0) }
+            let part = change / CGFloat(count)
+            return (before ? part : 0, size ? part : 0)
+        }
+        let across = share(change.width, horizontal), down = share(change.height, vertical)
+        return CGRect(x: minX + across.origin, y: minY + down.origin, width: width + across.size, height: height + down.size)
+    }
+}
+
 public protocol LoomTrackedEvent: LoomInputEvent {
     func reached(_ view: LoomHostView)
 }
@@ -258,20 +272,13 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     open func frameSizeDidChange(from previous: CGSize) {
         sizeChanged?(previous)
         if autoresizesSubviews {
-            for view in subviews { view.resize(by: CGSize(width: frame.width - previous.width, height: frame.height - previous.height)) }
+            for view in subviews {
+                let change = CGSize(width: frame.width - previous.width, height: frame.height - previous.height)
+                view.frame = view.frame.resized(by: change, mask: view.autoresizingMask,
+                                                horizontal: (.minXMargin, .width, .maxXMargin), vertical: (.minYMargin, .height, .maxYMargin))
+            }
         }
         NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self)
-    }
-
-    private func resize(by change: CGSize) {
-        func share(_ change: CGFloat, _ before: AutoresizingMask, _ size: AutoresizingMask, _ after: AutoresizingMask) -> (origin: CGFloat, size: CGFloat) {
-            let flexible = [before, size, after].filter(autoresizingMask.contains).count
-            guard flexible > 0 else { return (0, 0) }
-            let part = change / CGFloat(flexible)
-            return (autoresizingMask.contains(before) ? part : 0, autoresizingMask.contains(size) ? part : 0)
-        }
-        let across = share(change.width, .minXMargin, .width, .maxXMargin), down = share(change.height, .minYMargin, .height, .maxYMargin)
-        frame = CGRect(x: frame.minX + across.origin, y: frame.minY + down.origin, width: frame.width + across.size, height: frame.height + down.size)
     }
 
     open func layout() {}
@@ -653,11 +660,13 @@ public protocol LoomWindowSystem: AnyObject {
     func hasSheetOrMenu(_ window: LoomViewWindow) -> Bool
     func perform(in window: LoomViewWindow, _ work: () -> Void)
     func isOpen(_ window: LoomViewWindow) -> Bool
+    var isComposingText: Bool { get }
 }
 
 public extension LoomWindowSystem {
     func perform(in window: LoomViewWindow, _ work: () -> Void) { work() }
     func isOpen(_ window: LoomViewWindow) -> Bool { true }
+    var isComposingText: Bool { false }
 }
 
 open class LoomViewWindow: NSObject, LoomHostWindow {

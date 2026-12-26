@@ -4,7 +4,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ScenePhysicsTests: XCTestCase {
+final class ScenePhysicsTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 96, height: 96) }
+    override var holdsClock: Bool { true }
+
     override func setUp() {
         super.setUp()
         let (measured, capturing) = (Scenes.drawTime, GlassHost.capturing)
@@ -13,8 +16,7 @@ final class ScenePhysicsTests: XCTestCase {
     }
 
     private func open(_ source: String, size: CGSize = CGSize(width: 96, height: 96), scale: Double = 1) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
+        let screen = try make(source, size: size)
         screen.frame(size, scale: scale, time: 0)
         return screen
     }
@@ -185,5 +187,30 @@ final class ScenePhysicsTests: XCTestCase {
         screen.frame(screen.size, scale: 0.25, time: screen.clock.advanced)
         XCTAssertEqual(screen.runtime.value(of: "bumps"), .int(0))
         XCTAssertEqual(screen.runtime.value(of: "shots"), .list([]))
+    }
+
+    func testDraggingAPhysicsBodyMovesItAndReleaseEndsTheGrab() throws {
+        let screen = try open("""
+        import g3d
+        state x = 0.0
+        on check() { x = g3d.position("cube")[0] }
+        on stop() { g3d.setVelocity("cube", 0, 0, 0) }
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), gravity: [0, 0, 0], shadows: false) {
+            Mesh(.box).size(1).position([0, 0, 0]).body3d(.dynamic, drag: true).id("cube")
+        }.frame(width: 96, height: 96)
+        """)
+        screen.down(CGPoint(x: 48, y: 48), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 80, y: 48), held: true)
+        screen.frame(screen.size, scale: 1, time: 0.02)
+        advance(screen, seconds: 1)
+        _ = screen.runtime.handle("check", [])
+        XCTAssertGreaterThan(screen.runtime.value(of: "x")?.asDouble ?? 0, 0.5)
+        screen.up(CGPoint(x: 80, y: 48), button: 0, clicks: 1, modifiers: 0)
+        _ = screen.runtime.handle("stop", [])
+        let releasedX = screen.runtime.value(of: "x")?.asDouble ?? 0
+        screen.move(CGPoint(x: 10, y: 48), held: true)
+        advance(screen, seconds: 1)
+        _ = screen.runtime.handle("check", [])
+        XCTAssertEqual(screen.runtime.value(of: "x")?.asDouble ?? 0, releasedX, accuracy: 0.05)
     }
 }

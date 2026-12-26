@@ -437,7 +437,7 @@ public enum LoomText {
     }
 
     static func firstMatch(of part: String, in text: String) -> Range<String.Index>? {
-        #if os(Linux) || os(Windows)
+        #if os(Linux) || os(Android) || os(Windows)
         return text.firstRange(of: part)
         #else
         return text.range(of: part)

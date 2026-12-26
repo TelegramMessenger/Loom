@@ -1,4 +1,3 @@
-import CoreText
 import Foundation
 import LoomCore
 
@@ -57,17 +56,8 @@ open class LoomSearchFieldBase: LoomSearchEditor {
         }
         presentation.hostAccessibilityChildren = { [weak self, weak presentation] defaults in
             guard let self, let field, let presentation else { return defaults() }
-            if !field.model.showsText { return accessibilityFieldChildren(parent: presentation) }
-            let children = defaults() ?? []
-            guard clearAccessibilityLabel != nil, loomClearFrame(in: presentation) != nil else { return children }
-            return children + [clearElement]
+            return field.model.showsText ? field.spokenChildren(defaults) : accessibilityFieldChildren(parent: presentation)
         }
-    }
-
-    private func loomClearFrame(in view: LoomView) -> CGRect? {
-        guard let element = view.element(id: "search-clear"), !element.style.hidden else { return nil }
-        let frame = view.rect(of: element)
-        return frame.isEmpty ? nil : frame
     }
 
     func searchWindowDidChange(_ change: LoomWindowChange) {}
@@ -93,7 +83,7 @@ open class LoomSearchFieldBase: LoomSearchEditor {
         layoutParts(animated: false)
     }
 
-    static func drawPlaceholder(_ line: CTLine, string: String, font: LoomFont, color: CGColor, raster: LoomSearchPlaceholderRasterPlan, scale: CGFloat) -> CGImage? {
+    static func drawPlaceholder(_ line: LoomShapedLine, string: String, font: LoomFont, color: CGColor, raster: LoomSearchPlaceholderRasterPlan, scale: CGFloat) -> CGImage? {
         guard let pixels = raster.pixelSize(scale: scale),
               let ctx = LoomRasterSpace.context(width: pixels.width, height: pixels.height) else { return nil }
         ctx.drawPlaceholder(line, at: raster.textOrigin, height: pixels.height, scale: scale)
@@ -300,7 +290,7 @@ open class LoomSearchFieldBase: LoomSearchEditor {
     public override var clearScreenFrame: CGRect {
         guard let field, window != nil else { return .zero }
         if editorOnly {
-            guard let presentation = field.loomPresentation, let frame = loomClearFrame(in: presentation) else { return .zero }
+            guard let presentation = field.loomPresentation, let frame = field.loomClearFrame else { return .zero }
             return presentation.screenRect(frame)
         }
         return host?.screenRect(hostRect(field.model.showsSpinner ? spinner.frame : clear.frame)) ?? .zero

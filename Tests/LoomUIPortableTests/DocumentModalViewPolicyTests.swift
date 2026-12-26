@@ -11,8 +11,6 @@ final class DocumentModalViewPolicyTests: XCTestCase {
         XCTAssertEqual(store.image(named: "icon"), "custom")
         XCTAssertEqual(store.image(named: "other"), "other")
         typealias Policy = LoomDocumentModalViewPolicy
-        XCTAssertTrue(Policy.passesThrough(redirectsMouse: true, hitsChrome: true))
-        XCTAssertFalse(Policy.passesThrough(redirectsMouse: true, hitsChrome: false))
         XCTAssertFalse(Policy.blocksScroll(redirectsMouse: true))
         XCTAssertTrue(Policy.blocksScroll(redirectsMouse: false))
         let values = Policy.resizeStateValues(size: CGSize(width: 41.5, height: 23))

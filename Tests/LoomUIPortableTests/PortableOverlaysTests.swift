@@ -6,7 +6,7 @@ import LoomCompiler
 @testable import LoomUI
 import XCTest
 
-final class PortableOverlaysTests: XCTestCase {
+final class PortableOverlaysTests: HeldMotionTestCase {
     private final class Effect: LoomOverlayEffect {
         let layer = SimpleLayer()
         var finish: (() -> Void)?
@@ -20,15 +20,6 @@ final class PortableOverlaysTests: XCTestCase {
 
     private final class Probe: LoomHostedControl {}
 
-    private final class Player: LoomHostProvider, LoomNativePlaybackControl {
-        var playsInBackgroundWindow = false
-        var clipsToScrollViewport = true
-        var changes: [Bool] = []
-        let nativeHost: LoomHost = LoomHostView(frame: .zero)
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-        func setPlayable(_ playable: Bool) { changes.append(playable) }
-    }
-
     private static let effects = """
     import effects
     state done = 0
@@ -39,22 +30,15 @@ final class PortableOverlaysTests: XCTestCase {
     """
 
     private let window = LoomViewWindow(size: CGSize(width: 400, height: 400))
-    private var time = 0.0
 
     override func setUp() {
+        super.setUp()
         LoomStandardLibrary.reduceMotionOverride = false
-        time = LoomHostClock.now
-        LoomHostMotion.now = { [unowned self] in time }
     }
 
     override func tearDown() {
         LoomStandardLibrary.reduceMotionOverride = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-    }
-
-    private func pass(_ seconds: Double) {
-        time += seconds
-        LoomHostMotion.advance(to: time)
+        super.tearDown()
     }
 
     private func wait(until done: () -> Bool) {
@@ -153,9 +137,9 @@ final class PortableOverlaysTests: XCTestCase {
     }
 
     func testAnAdoptedPlayerFollowsThePlaybackOfItsNewView() throws {
-        let player = Player(), source = "Media(\"clip\").frame(width: 40, height: 40).id(\"clip\")"
+        let player = TestPlaybackControl(clipsToScrollViewport: true), source = "Media(\"clip\").frame(width: 40, height: 40).id(\"clip\")"
         let first = try view(source, CGRect(x: 0, y: 0, width: 100, height: 100)) { _, _ in player }
-        let next = try view(source, CGRect(x: 100, y: 0, width: 100, height: 100)) { _, _ in Player() }
+        let next = try view(source, CGRect(x: 100, y: 0, width: 100, height: 100)) { _, _ in TestPlaybackControl(clipsToScrollViewport: true) }
         next.setPlaybackActive(false)
         XCTAssertEqual(player.changes, [true])
         let control = try XCTUnwrap(first.releaseNativeControl(id: "clip"))

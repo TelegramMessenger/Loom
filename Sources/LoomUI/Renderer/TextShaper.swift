@@ -126,7 +126,7 @@ final class HostTextShaper: LoomTextShaper {
             } else {
                 for cluster in shaped {
                     result.append(LoomGlyphCluster(range: NSRange(location: location + cluster.range.location, length: cluster.range.length),
-                                                   advance: cluster.advance, rightToLeft: cluster.rightToLeft, hasColor: cluster.hasColor))
+                                                   advance: cluster.advance, hasColor: cluster.hasColor))
                 }
             }
             location += string.utf16.count
@@ -164,7 +164,14 @@ final class HostTextShaper: LoomTextShaper {
 
     static func breaks(in text: String) -> [Int] { (0..<loom_text_breaks(plain(text))).map { Int(loom_text_break($0)) } }
 
-    static func plain(_ text: String) -> String { text.utf8.contains(0) ? text.replacingOccurrences(of: "\0", with: " ") : text }
+    func readingParts(of text: String) -> [LoomReadingPart] {
+        (0..<loom_text_levels(Self.plain(text))).map { index in
+            let part = loom_text_level(index)
+            return LoomReadingPart(end: Int(part.end), level: Int(part.level), paragraph: Int(part.paragraph))
+        }
+    }
+
+    static func plain(_ text: String) -> String { text.utf8.contains(0) ? String(decoding: text.utf8.map { $0 == 0 ? 0x20 : $0 }, as: UTF8.self) : text }
 
     private static func flags(_ cut: Cut) -> UInt32 { (cut.italic ? 1 : 0) | cut.face.flags }
 
@@ -179,7 +186,7 @@ final class HostTextShaper: LoomTextShaper {
             let count = loom_text_shape(Self.plain(key.text), cut.face.family, Float(cut.face.size), Float(cut.face.weight), Self.flags(cut), Float(key.kern))
             return (0..<count).map { index in
                 let cluster = loom_text_cluster(index)
-                return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), rightToLeft: cluster.rtl, hasColor: cluster.color)
+                return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), hasColor: cluster.color)
             }
         }
     }

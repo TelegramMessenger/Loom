@@ -15,7 +15,7 @@ public final class DocumentPart {
 
     fileprivate static func parts(of nodes: [Access.Node]) -> [DocumentPart] {
         nodes.reduce(into: []) { parts, node in
-            if node.link != nil, node.part > 0, let text = parts.last, text.node.element === node.element { text.links.append(DocumentPart(node)) } else { parts.append(DocumentPart(node)) }
+            if node.role == .link, node.part > 0, let text = parts.last, text.node.element === node.element { text.links.append(DocumentPart(node)) } else { parts.append(DocumentPart(node)) }
         }
     }
 
@@ -117,7 +117,7 @@ extension Screen {
             if let hosted = item as? LoomHostView { return (held[ObjectIdentifier(hosted)] ?? []).flatMap { $0.read() } }
             let owner = item as AnyObject
             guard depth < Self.deepestHost, !isSecret, seen.updateValue(owner, forKey: ObjectIdentifier(owner)) == nil,
-                  let read = LoomView.readHostAccessibility(item), !read.isWithheld(readsSensitive: readsSensitive) else { return [] }
+                  let read = (item as? LoomSpokenPart)?.read() ?? LoomView.readHostAccessibility(item), !read.isWithheld(readsSensitive: readsSensitive) else { return [] }
             let frame = (read.screenFrame.flatMap(windowFrame) ?? area).intersection(area)
             let row = read.isElement ? [node(read, owner: owner, frame: frame.isNull || frame.isEmpty ? .zero : frame)] : []
             return read.isSecure ? row : row + read.children.flatMap { nodes(of: $0, depth: depth + 1) }
@@ -133,7 +133,7 @@ extension Screen {
 
     private func node(_ read: LoomHostAccessibility, owner: AnyObject, frame: CGRect) -> Access.Node {
         let isSecret = read.isSecure || isReadSecretly
-        let role = isSecret ? .secret : read.role.flatMap(Access.Role.init(hosted:)) ?? (viewSpeech?().role).map(Access.Role.init) ?? .group
+        let role = isSecret ? .secret : (read.role.flatMap(LoomAccessibilityRole.init(hosted:)) ?? viewSpeech?().role).map(Access.Role.init) ?? .group
         var node = Access.Node(element: runtime.root, screen: self, role: role, frame: frame, label: read.label ?? "", help: read.help ?? "", enabled: read.isEnabled, focused: read.isFocused,
                                selected: read.isSelected ? true : nil, actions: .init(hostedNames: read.isEnabled ? read.actions.map(\.name) : []), owner: owner)
         if role.holdsState { node.on = (read.value as? Bool) ?? (read.value as? Int).map { $0 != 0 } ?? false } else if !isSecret, let value = read.value { node.value = value as? String ?? (value as? NSAttributedString)?.string ?? "\(value)" }
@@ -161,10 +161,10 @@ extension Screen {
     }
 }
 
-private extension Access.Role {
+private extension LoomAccessibilityRole {
     init?(hosted name: String) {
         switch name {
-        case "busyIndicator": self = .progress
+        case "busyIndicator": self = .progressIndicator
         case "incrementor": self = .slider
         default: self.init(named: name)
         }

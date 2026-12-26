@@ -13,7 +13,7 @@ extension LoomView: @MainActor LoomMenuPointHost {
     }
 
     @_spi(LoomTools) public func automationMenu(_ element: Element, at local: CGPoint? = nil) -> Bool {
-        guard automationVisible(element), let target = menuTarget(element) else { return false }
+        guard automationVisible(element), let target = element.menuOwner else { return false }
         return openMenu(target, at: menuPoint(element, at: local))
     }
 }

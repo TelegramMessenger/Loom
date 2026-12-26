@@ -7,7 +7,7 @@ import LoomGeometry
 @testable import LoomUI
 import XCTest
 
-final class PortableRowMembersTests: XCTestCase {
+final class PortableRowMembersTests: HeldMotionTestCase {
     private final class Surface: LoomViewSurface {
         let session: LoomLayoutSession
         var inputCaptureHint: String?
@@ -40,7 +40,7 @@ final class PortableRowMembersTests: XCTestCase {
         }
     }
 
-    override func tearDown() { LoomView.makeSurface = nil }
+    override func tearDown() { LoomView.makeSurface = nil; super.tearDown() }
 
     private func view(_ source: String, state: [String: Value] = [:]) throws -> LoomView {
         LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: state, frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
@@ -403,19 +403,14 @@ final class PortableRowMembersTests: XCTestCase {
 
     func testAPictureFliesOverTheWindowAndLeavesIt() throws {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 200)), layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
-        let now = LoomHostMotion.now
-        defer { LoomHostMotion.now = now }
-        var time = 10.0, ended: [Bool] = []
-        LoomHostMotion.now = { time }
+        var ended: [Bool] = []
         LoomParabola.animate(layer, fromPoint: CGPoint(x: 20, y: 100), toPoint: CGPoint(x: 120, y: 100), in: window, completion: { ended.append($0) }, duration: 1)
         XCTAssertEqual(layer.shownFrame.midX, 20, accuracy: 0.01)
-        time = 10.5
-        LoomHostMotion.advance(to: time)
+        pass(0.5)
         XCTAssertEqual(layer.shownFrame.midX, 70, accuracy: 0.5)
         XCTAssertLessThan(layer.shownFrame.midY, 60)
         XCTAssertGreaterThan(layer.shownFrame.width, 35)
-        time = 11.1
-        LoomHostMotion.advance(to: time)
+        pass(0.6)
         XCTAssertEqual(ended, [true])
         XCTAssertTrue(window.root.subviews.isEmpty)
     }
@@ -447,20 +442,17 @@ final class PortableRowMembersTests: XCTestCase {
     func testAShakenViewComesBack() {
         let view = LoomHostView(frame: CGRect(x: 10, y: 10, width: 20, height: 20)), window = LoomViewWindow(size: CGSize(width: 100, height: 100))
         window.root.addSubview(view)
-        let now = LoomHostMotion.now, beep = LoomModalMorph.beep
-        defer { (LoomHostMotion.now, LoomModalMorph.beep) = (now, beep) }
-        var time = 5.0, beeps = 0
-        LoomHostMotion.now = { time }
+        let beep = LoomModalMorph.beep
+        defer { LoomModalMorph.beep = beep }
+        var beeps = 0
         LoomModalMorph.beep = { beeps += 1 }
         view.shake()
         view.shake(beep: false)
         XCTAssertEqual(beeps, 1)
         XCTAssertEqual(view.pose?()?.offset.x ?? 0, -3, accuracy: 0.01)
-        time = 5.04
-        LoomHostMotion.advance(to: time)
+        pass(0.04)
         XCTAssertEqual(view.pose?()?.offset.x ?? 0, 3, accuracy: 0.2)
-        time = 6
-        LoomHostMotion.advance(to: time)
+        pass(0.96)
         XCTAssertEqual(view.pose?()?.offset.x ?? 0, 0)
     }
 

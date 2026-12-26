@@ -480,19 +480,11 @@ open class SimpleLayer: LoomHostLayer {
 
     func resizeSublayers(from previous: CGSize) {
         let change = CGSize(width: bounds.width - previous.width, height: bounds.height - previous.height)
-        for layer in sublayers ?? [] where !layer.autoresizingMask.isEmpty { layer.resize(by: change) }
-    }
-
-    private func resize(by change: CGSize) {
-        func share(_ change: CGFloat, _ before: LoomLayerAutoresizingMask, _ size: LoomLayerAutoresizingMask, _ after: LoomLayerAutoresizingMask) -> (origin: CGFloat, size: CGFloat) {
-            let flexible = [before, size, after].filter(autoresizingMask.contains).count
-            guard flexible > 0 else { return (0, 0) }
-            let part = change / CGFloat(flexible)
-            return (autoresizingMask.contains(before) ? part : 0, autoresizingMask.contains(size) ? part : 0)
+        for layer in sublayers ?? [] where !layer.autoresizingMask.isEmpty {
+            layer.frame = layer.frame.resized(by: change, mask: layer.autoresizingMask,
+                                              horizontal: (.layerMinXMargin, .layerWidthSizable, .layerMaxXMargin),
+                                              vertical: (.layerMinYMargin, .layerHeightSizable, .layerMaxYMargin))
         }
-        let across = share(change.width, .layerMinXMargin, .layerWidthSizable, .layerMaxXMargin)
-        let down = share(change.height, .layerMinYMargin, .layerHeightSizable, .layerMaxYMargin)
-        frame = CGRect(x: frame.minX + across.origin, y: frame.minY + down.origin, width: frame.width + across.size, height: frame.height + down.size)
     }
 
     private static let longestChain = 64

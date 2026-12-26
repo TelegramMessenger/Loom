@@ -5,7 +5,7 @@ import LoomCore
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class PortableViewScaleTests: XCTestCase {
+final class PortableViewScaleTests: HeldMotionTestCase {
     func testAViewPlaysMirroredScaleTracksAroundItsMiddle() {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 200)), view = LoomHostView(frame: CGRect(x: 20, y: 10, width: 100, height: 80))
         window.root.addSubview(view)
@@ -20,9 +20,6 @@ final class PortableViewScaleTests: XCTestCase {
     }
 
     func testALayerPlaysKeyframesOverItsOwnPlaceAsOnTheMac() {
-        var time = LoomHostMotion.latest + 1
-        LoomHostMotion.now = { time }
-        defer { LoomHostMotion.now = { LoomHostClock.now } }
         let layer = SimpleLayer()
         layer.anchorPoint = .zero
         layer.frame = CGRect(x: 20, y: 10, width: 100, height: 80)
@@ -36,13 +33,11 @@ final class PortableViewScaleTests: XCTestCase {
         XCTAssertEqual(layer.shownFrame, CGRect(x: 61.5, y: 30, width: 25, height: 40), "around its middle, wherever its anchor is")
         XCTAssertEqual(layer.shownOpacity, 0.25, accuracy: 1e-9, "times its own opacity")
         play(["x": [0, 100], "y": [0, 40]], curves: ["x": .named("easeIn")])
-        time += 0.5
-        LoomHostMotion.advance(to: time)
+        pass(0.5)
         XCTAssertEqual(layer.shownFrame.minX, 70, accuracy: 1e-6, "one curve for the whole pose")
         XCTAssertEqual(layer.shownFrame.minY, 30, accuracy: 1e-6)
         play(["opacity": [0.5, 2], "cornerRadius": [-8, 8]])
-        time += 0.5
-        LoomHostMotion.advance(to: time)
+        pass(0.5)
         XCTAssertEqual(layer.shownOpacity, 0.375, accuracy: 1e-9, "each keyframe is limited before the blend")
         XCTAssertEqual(layer.shownCornerRadius, 4, accuracy: 1e-9)
         play(["scale": [.nan, .nan], "x": [.infinity, .infinity], "opacity": [.nan, .nan]])
@@ -51,13 +46,6 @@ final class PortableViewScaleTests: XCTestCase {
     }
 
     func testAPressedHostScalesWithTheSpringOfTheMacAndComesBack() throws {
-        var time = LoomHostMotion.latest + 1
-        LoomHostMotion.now = { time }
-        defer { LoomHostMotion.now = { LoomHostClock.now } }
-        func pass(_ seconds: Double) {
-            time += seconds
-            LoomHostMotion.advance(to: time)
-        }
         let window = LoomViewWindow(size: CGSize(width: 200, height: 200)), rest = CGRect(x: 20, y: 10, width: 31, height: 28)
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: rest, trust: .app)
         window.root.addSubview(view)

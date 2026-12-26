@@ -11,7 +11,7 @@ import PlatformServices
 #endif
 
 extension Desktop {
-    #if os(Linux)
+    #if os(Linux) || os(Android)
     static func runMainQueue() {
         for _ in 0..<16 where loom_host_main_queue_waits() || RunLoopAlarm.isDue { _ = RunLoop.main.run(mode: .default, before: .distantPast) }
     }
@@ -27,7 +27,7 @@ extension Desktop {
     static func followMainQueue() {
         #if os(macOS)
         CFRunLoopAddObserver(CFRunLoopGetMain(), requests, .commonModes)
-        #elseif os(Linux)
+        #elseif os(Linux) || os(Android)
         guard loom_host_watch_main_queue() else { return }
         loom_host_attend { RunLoopAlarm.attend(Desktop.runMainQueue) }
         #else
@@ -79,7 +79,7 @@ public final class LoomHostProgram {
     public init(_ arguments: [String], size: CGSize, identity: HostIdentity? = nil) throws {
         if let unknown = arguments.first(where: { $0.hasPrefix("--") && !Self.arguments.contains($0) }) { throw Failure("unknown option \(unknown)") }
         options = try Options(arguments, opensScreen: false)
-        #if os(Linux) || os(Windows)
+        #if os(Linux) || os(Android) || os(Windows)
         ZoneData.install()
         #endif
         self.size = options.size ?? size

@@ -17,6 +17,11 @@ typedef struct {
     bool found;
 } LoomHostRect;
 
+#ifdef __ANDROID__
+bool loom_android_dark(void);
+LoomHostRect loom_android_insets(void);
+#endif
+
 typedef struct {
     float x, y, w, h;
     uint32_t role, flags;
@@ -30,7 +35,7 @@ typedef struct {
 typedef struct {
     uint32_t start, length;
     float advance;
-    bool rtl, color;
+    bool color;
 } LoomTextCluster;
 typedef struct {
     float ascent, descent, cap_height, x_height;
@@ -46,6 +51,12 @@ uint32_t loom_text_shape(const char *_Nonnull text, const char *_Nonnull family,
 LoomTextCluster loom_text_cluster(uint32_t index);
 uint32_t loom_text_breaks(const char *_Nonnull text);
 uint32_t loom_text_break(uint32_t index);
+typedef struct {
+    uint32_t end;
+    uint8_t level, paragraph;
+} LoomTextLevel;
+uint32_t loom_text_levels(const char *_Nonnull text);
+LoomTextLevel loom_text_level(uint32_t index);
 void loom_text_features(uint32_t set, const char *_Nonnull tags);
 LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weight, uint32_t flags);
 typedef struct {
@@ -100,7 +111,6 @@ void loom_group_next(void);
 bool loom_group_end(uint32_t kind, float opacity);
 void loom_gradient(float angle);
 void loom_gradient_stop(float at, uint32_t color);
-#ifndef __ANDROID__
 typedef struct {
     float cx, cy, rx, ry;
     float a, b, c, d, tx, ty;
@@ -111,7 +121,6 @@ typedef struct {
     float opacity;
 } LoomConic;
 bool loom_conic(float x, float y, float w, float h, LoomConic fill);
-#endif
 void loom_blend(uint32_t mode, bool linear);
 typedef struct { float x, y, w, h; uint32_t color; } LoomSpeck;
 typedef struct { const LoomSpeck *_Nonnull data; size_t length; } LoomSpecks;
@@ -447,6 +456,7 @@ bool loom_access_screen_reader(void);
 void loom_screen_reader_changed(bool running);
 #endif
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
+void loom_access_selected_word(const char *_Nonnull word);
 void loom_access_action(const char *_Nonnull name);
 void loom_access_run(LoomAccessRun run);
 void loom_access_character(uint8_t bytes, bool starts_word, float x, float width);
@@ -469,7 +479,6 @@ void loom_host_wake(double seconds);
 void loom_host_pace(double seconds);
 void loom_host_link(double seconds);
 void loom_host_shield(bool wanted);
-#ifndef __ANDROID__
 typedef struct { const float *_Nonnull data; size_t length; } LoomAudioSamples;
 bool loom_audio_start(void (*_Nonnull fill)(uint32_t frames), void (*_Nonnull lost)(void));
 void loom_audio_pause(void);
@@ -478,7 +487,6 @@ void loom_audio_push(LoomAudioSamples samples);
 static inline void loom_audio_queue(const float *_Nonnull data, size_t length) {
     if (length > 0) { loom_audio_push((LoomAudioSamples){data, length}); }
 }
-#endif
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 bool loom_assistive_screen_reader(void);
 bool loom_assistive_observe(void (*_Nonnull changed)(void));
@@ -552,7 +560,7 @@ static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, s
 void loom_host_attend(void (*_Nonnull work)(void));
 void loom_host_signal(void);
 bool loom_host_asks(void);
-#if defined(__linux__) && !defined(__ANDROID__)
+#ifdef __linux__
 bool loom_host_watch_main_queue(void);
 bool loom_host_main_queue_waits(void);
 #endif
@@ -820,10 +828,10 @@ bool loom_toasts_list(const char *_Nonnull group, void (*_Nonnull shown)(const c
 void loom_toasts_remove(const char *_Nonnull tag, const char *_Nonnull group);
 void loom_toasts_clear(void);
 size_t loom_clipboard_size(uint32_t format);
-bool loom_clipboard_read(uint32_t format, LoomClipboardBuffer bytes);
+bool loom_clipboard_read(uint32_t format, size_t size, LoomClipboardBuffer bytes);
 bool loom_clipboard_write(uint32_t format, LoomClipboardBytes bytes);
-static inline bool loom_read_bytes(uint32_t format, uint8_t *_Nonnull data, size_t length) {
-    return loom_clipboard_read(format, (LoomClipboardBuffer){data, length});
+static inline bool loom_read_bytes(uint32_t format, size_t size, uint8_t *_Nonnull data, size_t length) {
+    return loom_clipboard_read(format, size, (LoomClipboardBuffer){data, length});
 }
 static inline int64_t loom_protect_bytes(bool opens, const uint8_t *_Nonnull data, size_t length, const uint8_t *_Nonnull entropy, size_t entropy_length) {
     return loom_protection_run(opens, (LoomClipboardBytes){data, length}, (LoomClipboardBytes){entropy, entropy_length});

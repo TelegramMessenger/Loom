@@ -851,25 +851,25 @@ struct LoomShaderMachineBuilder {
         case .fract: return map(Fract.self)
         case .sqrt: return map(Root.self)
         case .rsqrt: return map(InverseRoot.self)
-        case .exp: return call1 { Foundation.exp($0) }
-        case .exp2: return call1 { Foundation.exp2($0) }
-        case .log: return call1 { Foundation.log($0) }
-        case .log2: return call1 { Foundation.log2($0) }
-        case .sin: return call1 { Foundation.sin($0) }
-        case .cos: return call1 { Foundation.cos($0) }
-        case .tan: return call1 { Foundation.tan($0) }
-        case .asin: return call1 { Foundation.asin($0) }
-        case .acos: return call1 { Foundation.acos($0) }
-        case .atan: return call1 { Foundation.atan($0) }
-        case .sinh: return call1 { Foundation.sinh($0) }
-        case .cosh: return call1 { Foundation.cosh($0) }
-        case .tanh: return call1 { Foundation.tanh($0) }
+        case .exp: return call1 { exp($0) }
+        case .exp2: return call1 { exp2($0) }
+        case .log: return call1 { log($0) }
+        case .log2: return call1 { log2($0) }
+        case .sin: return call1 { sin($0) }
+        case .cos: return call1 { cos($0) }
+        case .tan: return call1 { tan($0) }
+        case .asin: return call1 { asin($0) }
+        case .acos: return call1 { acos($0) }
+        case .atan: return call1 { atan($0) }
+        case .sinh: return call1 { sinh($0) }
+        case .cosh: return call1 { cosh($0) }
+        case .tanh: return call1 { tanh($0) }
         case .saturate: return map(Saturate.self)
         case .radians: return map(Radians.self)
         case .degrees: return map(Degrees.self)
         case .fwidth, .dfdx, .dfdy: return map(Zero.self)
-        case .pow: return call2 { Foundation.pow($0, $1) }
-        case .atan2: return call2 { Foundation.atan2($0, $1) }
+        case .pow: return call2 { pow($0, $1) }
+        case .atan2: return call2 { atan2($0, $1) }
         case .fmod: return map(Remainder.self)
         case .mod: return map(Modulo.self)
         case .step: return map(Step.self)

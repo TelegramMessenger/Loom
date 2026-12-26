@@ -1,7 +1,7 @@
 #if !os(macOS)
 import Foundation
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 @testable import LoomDesktop
 @testable import LoomRenderer
 @testable import LoomUI
@@ -59,7 +59,7 @@ final class SpokenRuleTests: XCTestCase {
         let steps = "StepSlider(value: pick, steps: [[\"title\": \"1h\", \"label\": \"1 hour\"], [\"title\": \"1d\", \"label\": \"1 day\"]])"
         let marked = "Image(\"box\").checkmark(\"check\").selected(true)"
         let named = [".accessibilityLabel(\"Name\")", ".accessibility(\"Name\", value: \"given\")", ".accessibilityHelp(\"Help\")", ".disabled(true)"]
-        let given = [".accessibilityValue(\"given\")", ".accessibilityValue(\"\")", ".accessibilityValue(3)", ".accessibilityValue(\"given ›\")", ".accessibilityValue(\" \")", ".accessibilityValue(false)", ".busy(on)"]
+        let given = [".accessibilityValue(\"given\")", ".accessibilityValue(\"\")", ".accessibilityValue(\"0\")", ".accessibilityValue(3)", ".accessibilityValue(\"given ›\")", ".accessibilityValue(\" \")", ".accessibilityValue(false)", ".busy(on)"]
         let roles = ["button", "checkBox", "switch", "radioButton", "link", "image", "slider", "levelIndicator", "group", "row", "menuItem", "tabGroup", "staticText", "staticTextValue"]
         let groups: [(String, [String])] = [
             ("Text(\"Hello\")", named + given + roles.flatMap { [".accessibility(role: \"\($0)\")", ".accessibility(role: \"\($0)\", value: true)", ".accessibility(role: \"\($0)\", value: \"given\")"] }),
@@ -71,7 +71,7 @@ final class SpokenRuleTests: XCTestCase {
             ("TextField(\"Name\", text: $name)", named), ("TextField(\"Name\", text: $name).secure()", named), ("SearchField(\"Name\", text: $name)", named),
             ("Rect()", [".accessibilityLabel(\"Dot\")", ".onTap { }", ".accessibilityAdjustable(increment: { v += 1 }, decrement: { v -= 1 }).accessibility(\"Zoom\", value: \"50%\")"]),
             (row, named + given + roles.map { ".accessibility(role: \"\($0)\")" }), (switchRow, named + given + roles.map { ".accessibility(role: \"\($0)\")" }),
-            (stack, roles.flatMap { [".accessibility(role: \"\($0)\")", ".accessibility(\"Box\", role: \"\($0)\", value: \"given\")"] } + [".accessibility(\"Box\", role: \"groupWithChildren\")", ".accessibility(\"Box\", role: \"buttonWithChildren\", value: \"given\")"]),
+            (stack, roles.flatMap { [".accessibility(role: \"\($0)\")", ".accessibility(\"Box\", role: \"\($0)\", value: \"given\")"] } + roles.filter { $0 != "tabGroup" }.map { ".accessibility(role: \"\($0)\", value: \"given\", selected: false)" } + [".accessibility(\"Box\", role: \"groupWithChildren\")", ".accessibility(\"Box\", role: \"buttonWithChildren\", value: \"given\")"]),
             ("HStack { Text(\"Wi-Fi\"); Text(\"On\"); Text(\"›\") }.onTap { }", given), ("HStack { Toggle(value: false) }.onTap { }", named + given), ("HStack { Text(\"Red\"); \(marked) }.onTap { }", named + given),
             ("HStack { Text(\"Open\"); Text(\"now\").accessibilityHelp(\"Opens it\") }.onTap { }", [".accessibilityHelp(\"Help\")"]),
             ("HStack { Text(\"Code\"); Text(\"1234\").accessibility(role: \"sensitive\") }.onTap { }", []),
@@ -129,7 +129,10 @@ final class SpokenRuleTests: XCTestCase {
             (details + ".accessibilityValue(\"German ›\")", "Language, German", nil, nil), (details + ".accessibilityLabel(\"App language\")", "App language", nil, nil),
             ("HStack { Text(\"Language\"); Text(\"English\"); Text(\"›\") }.onTap { }", "Language, English", nil, nil),
             (switchRow, "Wi-Fi, Home network", nil, true), (switchRow + empty, "Wi-Fi, Home network", nil, true), (switchRow + ".accessibilityValue(false)", "Wi-Fi, Home network", nil, false),
-            (switchRow + ".accessibilityValue(\"Quiet\")", "Wi-Fi, Quiet", nil, true),
+            (switchRow + ".accessibilityValue(\"Quiet\")", "Wi-Fi, Quiet", nil, true), (switchRow + ".accessibilityValue(\"0\")", "Wi-Fi, Home network", nil, false), (switchRow + ".accessibilitySelected(false)", "Wi-Fi, Home network", nil, true),
+            (details + ".accessibility(role: \"radioButton\", value: \"0\")", "Language, English", nil, false), (details + ".accessibility(role: \"radioButton\", value: \"1\")", "Language, English", nil, true),
+            (details + ".accessibility(role: \"checkBox\", value: \"rare\", selected: false)", "Language, rare", nil, false), (details + ".accessibilityValue(\"0\")", "Language, 0", nil, nil),
+            ("Text(\"Emoji\").accessibility(role: \"radioButton\", value: \"0\")", "Emoji", nil, false), ("Text(\"Alerts\").accessibility(role: \"switch\", value: \"0\")", "Alerts", nil, false), ("Text(\"Cap\").accessibility(role: \"checkBox\", value: \"rare\", selected: false)", "Cap, rare", nil, false),
             ("Toggle(\"Wi-Fi\", isOn: $on)" + empty, "Wi-Fi", nil, true), ("Toggle(\"Wi-Fi\", isOn: $on).accessibilityValue(false)", "Wi-Fi", nil, true), ("Toggle(\"Wi-Fi\", isOn: $on).accessibilityValue(\"Quiet\")", "Wi-Fi, Quiet", nil, true),
             ("Slider(value: $v).accessibilityLabel(\"Volume\")" + empty, "Volume", 0.5, nil), ("Progress(0.25).accessibility(\"Upload\", value: \"a quarter\")", "Upload, a quarter", nil, nil),
             (chart, "Members, bars, 2 series", nil, nil), (chart + empty, "Members, bars, 2 series", nil, nil), (chart + ".accessibilityValue(\"rising\")", "Members, rising", nil, nil),
@@ -154,8 +157,8 @@ final class SpokenRuleTests: XCTestCase {
             XCTAssertEqual([try self.shared(document).role, try self.desktop(document).role], [shared, desktop], view)
         }
         for role in ["tabGroup", "groupWithChildren", "buttonWithChildren"] {
-            let document = try document(stack + ".accessibility(role: \"\(role)\")")
-            XCTAssertEqual([try self.shared(document).words, try self.desktop(document).words], ["One, Two", ""], role)
+            let documents = try ["", ", value: \"given\""].map { try document(stack + ".accessibility(role: \"\(role)\"\($0))") }
+            XCTAssertEqual(try documents.flatMap { [try shared($0).words, try desktop($0).words] }, ["One, Two", "", "One, given", "given"], role)
         }
         let size = CGSize(width: 400, height: 400), screen = try Screen(document: document(switchRow), title: "", size: size, state: [:], rightToLeft: false)
         screen.frame(size, scale: 1, time: 0)

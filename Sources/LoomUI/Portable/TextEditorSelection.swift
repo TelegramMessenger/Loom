@@ -22,18 +22,12 @@ extension LoomTextEditor {
     func movement(for name: String) -> Movement? {
         let base = name.replacingOccurrences(of: "AndModifySelection:", with: ":")
         switch base {
-        case "moveLeft:":
-            return Movement(vertical: false) { editor in editor.visualTarget(right: false, extending: name != base) }
-        case "moveRight:":
-            return Movement(vertical: false) { editor in editor.visualTarget(right: true, extending: name != base) }
-        case "moveBackward:":
-            return Movement(vertical: false) { editor in editor.horizontalTarget(forward: false, extending: name != base) }
-        case "moveForward:":
-            return Movement(vertical: false) { editor in editor.horizontalTarget(forward: true, extending: name != base) }
-        case "moveUp:", "pageUp:":
-            return Movement(vertical: true) { editor in editor.verticalTarget(down: false, page: base == "pageUp:", extending: name != base) }
-        case "moveDown:", "pageDown:":
-            return Movement(vertical: true) { editor in editor.verticalTarget(down: true, page: base == "pageDown:", extending: name != base) }
+        case "moveLeft:", "moveRight:":
+            return Movement(vertical: false) { $0.visualTarget(right: base == "moveRight:", extending: name != base) }
+        case "moveBackward:", "moveForward:":
+            return Movement(vertical: false) { $0.horizontalTarget(forward: base == "moveForward:", extending: name != base) }
+        case "moveUp:", "pageUp:", "moveDown:", "pageDown:":
+            return Movement(vertical: true) { $0.verticalTarget(down: base.hasSuffix("Down:"), page: base.hasPrefix("page"), extending: name != base) }
         case "moveWordLeft:", "moveWordRight:":
             let right = base == "moveWordRight:"
             return Movement(vertical: false) { editor in editor.wordTarget(forward: right != editor.isRightToLeftParagraph(at: editor.head)) }
@@ -54,19 +48,15 @@ extension LoomTextEditor {
             return Movement(vertical: false) { editor in editor.paragraphRange(at: editor.head).location }
         case "moveToEndOfParagraph:":
             return Movement(vertical: false) { editor in editor.paragraphEnd(at: editor.head) }
-        case "moveParagraphBackward:":
-            return Movement(vertical: false) { editor in
-                editor.paragraphRange(at: editor.horizontalTarget(forward: false, extending: true)).location
-            }
+        case "moveParagraphBackward:", "moveToNextParagraph:":
+            return Movement(vertical: false) { LoomFieldCaret.paragraphStep(in: $0.characters, from: $0.head, forward: base == "moveToNextParagraph:") }
         case "moveParagraphForward:":
             return Movement(vertical: false) { editor in
                 let end = editor.paragraphEnd(at: editor.head)
                 return end > editor.head ? end : editor.paragraphEnd(at: NSMaxRange(editor.paragraphRange(at: end)))
             }
-        case "moveToBeginningOfDocument:":
-            return Movement(vertical: false) { _ in 0 }
-        case "moveToEndOfDocument:":
-            return Movement(vertical: false) { editor in editor.length }
+        case "moveToBeginningOfDocument:", "moveToEndOfDocument:":
+            return Movement(vertical: false) { base == "moveToEndOfDocument:" ? $0.length : 0 }
         default:
             return nil
         }
@@ -130,17 +120,9 @@ extension LoomTextEditor {
         upstreamIndex = pendingUpstream ? clamped : nil
         pendingUpstream = false
         let current = selection
-        if extending {
-            head = clamped
-        } else {
-            anchor = clamped
-            head = clamped
-        }
-        applySelectionFilter(from: current)
-        verticalGoal = nil
-        closeUndoGroup()
-        updateTypingAttributes()
-        selectionDidChange()
+        if !extending { anchor = clamped }
+        head = clamped
+        finishSelection(from: current, user: true)
     }
 
     func setSelection(_ range: NSRange, user: Bool) {
@@ -149,6 +131,10 @@ extension LoomTextEditor {
         let current = selection
         anchor = range.location
         head = NSMaxRange(range)
+        finishSelection(from: current, user: user)
+    }
+
+    private func finishSelection(from current: NSRange, user: Bool) {
         if user { applySelectionFilter(from: current) }
         verticalGoal = nil
         if user {
@@ -163,13 +149,9 @@ extension LoomTextEditor {
         let proposed = selection
         let filtered = clamp(selectionFilter(proposed, current))
         guard filtered != proposed else { return }
-        if head >= anchor {
-            anchor = filtered.location
-            head = NSMaxRange(filtered)
-        } else {
-            anchor = NSMaxRange(filtered)
-            head = filtered.location
-        }
+        let reversed = head < anchor
+        anchor = reversed ? NSMaxRange(filtered) : filtered.location
+        head = reversed ? filtered.location : NSMaxRange(filtered)
     }
 
     func endsWithNewline() -> Bool {

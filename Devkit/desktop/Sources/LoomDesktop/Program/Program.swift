@@ -29,7 +29,7 @@ extension Desktop {
 
 public enum LoomDesktopProgram {
     public static func run() -> Never {
-        #if os(Linux) || os(Windows)
+        #if os(Linux) || os(Windows) || os(Android)
         ZoneData.install()
         #endif
         #if os(Windows)

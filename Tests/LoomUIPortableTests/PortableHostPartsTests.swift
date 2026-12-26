@@ -6,7 +6,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableHostPartsTests: XCTestCase {
+final class PortableHostPartsTests: HeldMotionTestCase {
     private static let editorPage = "state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")"
 
     private class Control: LoomNativeControl {
@@ -113,21 +113,17 @@ final class PortableHostPartsTests: XCTestCase {
     }
 
     func testKeyframesOfAHostedViewDriveItsParametersUntilItLeaves() throws {
-        let now = LoomHostMotion.now
-        defer { LoomHostMotion.now = now }
-        var time = 100.0
-        LoomHostMotion.now = { time }
         let view = try view("state shown = true\nVStack { if shown { Media(\"dial\").frame(width: 20, height: 20).keyframes(duration: 1, params: [\"level\": [0, 10]]) } }"), dial = Dial()
         view.media = { _, _ in dial }
         show(view)
         XCTAssertEqual(dial.levels, [0])
-        time += 0.5
+        now += 0.5
         view.tickControlTimelines()
         XCTAssertEqual(try XCTUnwrap(dial.levels.last), 5, accuracy: 0.01)
         view.runtime.set("shown", .bool(false))
         view.updateNow()
         XCTAssertTrue(view.controlTimelines.isEmpty)
-        time += 0.5
+        now += 0.5
         view.tickControlTimelines()
         XCTAssertEqual(try XCTUnwrap(dial.levels.last), 5, accuracy: 0.01)
     }

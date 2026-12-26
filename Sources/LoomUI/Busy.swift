@@ -4,7 +4,7 @@ import LoomCore
 extension LoomView {
     public static var busyAnnouncementDelay: Double = 0.25
 
-    func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
+    package func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
 
     public var hasBusyElement: Bool { runtime.hasBeenBusy && LoomBusyAnnouncement.containsBusy(runtime.root) }
 

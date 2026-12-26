@@ -21,3 +21,8 @@ wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulk
 ndk = "0.9"
 safer-ffi = { version = "0.1", default-features = false, features = ["std"] }
 tar = { version = "0.4", default-features = false }
+
+[workspace]
+members = ["host", "platform"]
+default-members = ["."]
+resolver = "3"

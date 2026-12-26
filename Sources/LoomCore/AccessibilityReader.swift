@@ -3,20 +3,15 @@ import Foundation
 public typealias LoomAccessibilityText = (string: NSString, links: [(range: NSRange, target: String)])
 
 public enum LoomAccessibilityRole {
-    case button, checkBox, radioButton, staticText, link, image, slider, levelIndicator, progressIndicator, group, row, menuItem, tabGroup, textField, radioGroup
-
-    public init(_ state: LoomSpokenContent.State) {
-        self = state == .radioButton ? .radioButton : .checkBox
-    }
+    case button, checkBox, radioButton, toggle, staticText, link, image, slider, levelIndicator, progressIndicator, group, row, menuItem, tabGroup, textField, radioGroup
 
     public init?(named name: String) {
         guard !name.isEmpty else { return nil }
-        if let state = LoomSpokenContent.State(role: name) {
-            self.init(state)
-            return
-        }
         switch name {
         case "button", "buttonWithChildren": self = .button
+        case "checkBox", "checkbox": self = .checkBox
+        case "radioButton", "radio": self = .radioButton
+        case "switch": self = .toggle
         case "staticText", "staticTextValue", "text", "sensitive": self = .staticText
         case "link": self = .link
         case "image": self = .image
@@ -43,7 +38,7 @@ public enum LoomAccessibilityRole {
         return !clipped && trusted ? frame : visible
     }
 
-    public var holdsState: Bool { self == .checkBox || self == .radioButton }
+    public var holdsState: Bool { self == .checkBox || self == .radioButton || self == .toggle }
 }
 
 public protocol LoomAccessibilityReader {

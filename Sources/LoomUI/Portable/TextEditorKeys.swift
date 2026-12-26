@@ -21,12 +21,11 @@ enum TextEditorKeys {
         let word = modifiers.contains(.option) || main && !mac
         if main, mac || !modifiers.contains(.option), let letter = event.charactersIgnoringModifiers?.lowercased(), let command = shortcut(letter, shift: modifiers.contains(.shift)) { return command }
         func move(_ name: String) -> String { name + (modifiers.contains(.shift) ? "AndModifySelection:" : ":") }
-        func paragraph(_ direction: String) -> String { platform == .windows ? "moveParagraph" + direction : "moveTo" + (direction == "Forward" ? "End" : "Beginning") + "OfDocument" }
         switch LoomKeyNames.navigation(event.keyCode) {
         case "left": return move(word ? "moveWordLeft" : main ? "moveToLeftEndOfLine" : "moveLeft")
         case "right": return move(word ? "moveWordRight" : main ? "moveToRightEndOfLine" : "moveRight")
-        case "up": return move(main ? paragraph("Backward") : "moveUp")
-        case "down": return move(main ? paragraph("Forward") : "moveDown")
+        case "up": return move(!main ? "moveUp" : platform == .windows ? "moveParagraphBackward" : "moveToBeginningOfDocument")
+        case "down": return move(!main ? "moveDown" : platform == .windows ? "moveToNextParagraph" : "moveToEndOfDocument")
         case "home": return move(main ? "moveToBeginningOfDocument" : "moveToBeginningOfLine")
         case "end": return move(main ? "moveToEndOfDocument" : "moveToEndOfLine")
         case "pageUp": return move("pageUp")

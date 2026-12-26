@@ -182,9 +182,8 @@ extension Screen {
         glideOwner = nil
         if owner.kind == .screen { owner.screen?.endGlide() }
         if owner.kind == .host, let last = owner.last { _ = hostWheel?(last, HostWheel(momentum: .ended)) }
-        guard owner.kind == .action, let last = owner.last, let e = owner.element, fieldIsVisible(e), !e.style.disabled,
-              let action = e.style.onScroll, let local = inside(last, of: e) else { return }
-        performScroll(action, on: e, at: local, dx: 0, dy: 0, precise: true, momentum: "ended")
+        guard owner.kind == .action, let last = owner.last, let e = owner.element else { return }
+        _ = deliverScroll(to: e, at: last, dx: 0, dy: 0, timestamp: clock.now, precise: true, momentum: "ended", modifiers: Self.pointerModifiers(scrollModifiers))
     }
 
     static var endsScrollAtRest: Bool = {
@@ -200,14 +199,14 @@ extension Screen {
 
     func scrollView(_ found: Element?, at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Element? {
         if precise {
-            scrollPoint = p
+            gestures.scrollPoint = p
             cancelScrollEnd()
             if Self.endsScrollAtRest {
                 cancelScrollEnd = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endOwnScrollRoute(.ended) }
             }
         }
         let unit = precise ? 1 : Self.wheelLineHeight
-        return deliverScroll(precise ? scrollRoute.isResolved ? .changed : .began : [], to: found, at: p, dx: dx / unit, dy: dy / unit, precise: precise)
+        return routeScroll(at: p, phase: precise ? gestures.scroll.isResolved ? .changed : .began : [], dx: CGFloat(dx / unit), dy: CGFloat(dy / unit), timestamp: clock.now, precise: precise, modifiers: Self.pointerModifiers(scrollModifiers)) { found }
     }
 
     func endScrollGesture(_ phase: LoomEventPhase) {
@@ -222,22 +221,9 @@ extension Screen {
     }
 
     private func endOwnScrollRoute(_ phase: LoomEventPhase) {
-        guard scrollRoute.isResolved else { return }
+        guard gestures.scroll.isResolved else { return }
         cancelScrollEnd()
-        _ = deliverScroll(phase, to: nil, at: scrollPoint, dx: 0, dy: 0, precise: true)
-    }
-
-    private func deliverScroll(_ phase: LoomEventPhase, to found: Element?, at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Element? {
-        guard case let .delivers(delivery) = scrollRoute.route(phase: phase, momentum: [], find: { found }) else { return nil }
-        let e = delivery.element
-        guard fieldIsVisible(e), !e.style.disabled, let action = e.style.onScroll, let local = inside(p, of: e) else { return nil }
-        performScroll(action, on: e, at: local, dx: dx, dy: dy, precise: precise, phase: delivery.phase)
-        return e
-    }
-
-    func performScroll(_ action: Int32, on e: Element, at local: CGPoint, dx: Double, dy: Double, precise: Bool, phase: String = "", momentum: String = "") {
-        painter.followsPointer = true
-        runtime.perform(action: action, on: e, arguments: LoomScrollRoute.arguments(for: e, dx: dx, dy: dy, at: CGPoint(x: logicalX(local.x, in: e), y: Double(local.y)), phase: phase, momentum: momentum, time: clock.now, precise: precise, modifiers: Self.modifiers(scrollModifiers)))
+        _ = routeScroll(at: gestures.scrollPoint, phase: phase, dx: 0, dy: 0, timestamp: clock.now, precise: true, modifiers: Self.pointerModifiers(scrollModifiers)) { nil }
     }
 
     private func moveGlide(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
@@ -257,8 +243,7 @@ extension Screen {
         }
         guard let e = owner.element, fieldIsVisible(e) else { return false }
         if owner.kind == .action {
-            guard let action = e.style.onScroll, !e.style.disabled, let local = inside(p, of: e) else { return false }
-            performScroll(action, on: e, at: local, dx: dx, dy: dy, precise: true, momentum: owner.last == nil ? "began" : "changed")
+            guard deliverScroll(to: e, at: p, dx: CGFloat(dx), dy: CGFloat(dy), timestamp: clock.now, precise: true, momentum: owner.last == nil ? "began" : "changed", modifiers: Self.pointerModifiers(scrollModifiers)) else { return false }
             hoverAfterScroll(p)
             return true
         }

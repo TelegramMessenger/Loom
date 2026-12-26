@@ -9,15 +9,7 @@ import LoomCore
 
 final class Physics3DFlowTests: Headless3DTestCase {
     func view(_ source: String, trust: LoomTrust = .app) throws -> (LoomView, LoomScenePlugin) {
-        let v = try loomView(source, width: 400, height: 300, trust: trust)
-        v.startSources()
-        v.updateNow()
-        let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
-        return (v, p)
-    }
-
-    func run(_ p: LoomScenePlugin, seconds: Double) {
-        for _ in 0..<Int(seconds * 120) { p.tick(1 / 120) }
+        try loadScene(source, trust: trust)
     }
 
     static let drop = """

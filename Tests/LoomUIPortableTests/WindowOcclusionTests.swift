@@ -7,16 +7,6 @@ import LoomNavigation
 import XCTest
 
 final class WindowOcclusionTests: XCTestCase {
-    private final class System: LoomWindowSystem {
-        var occluded: Bool?
-        func isOccluded(_: LoomViewWindow) -> Bool? { occluded }
-        func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { nil }
-        func setCaptureExclusion(_ rect: CGRect?, of _: LoomViewWindow) -> Bool { true }
-        func isFullScreen(_: LoomViewWindow) -> Bool? { nil }
-        func titleChanged(of _: LoomViewWindow) {}
-        func hasSheetOrMenu(_: LoomViewWindow) -> Bool { false }
-    }
-
     private final class Artwork: LoomHostedArtwork {
         override func playbackChanged() {}
     }
@@ -42,7 +32,7 @@ final class WindowOcclusionTests: XCTestCase {
     func testAWindowShowsFramesOnlyWhenVisibleUncoveredAndNotMinimized() throws {
         let view = try view()
         XCTAssertTrue(view.showsFrames(ignoringOcclusion: false))
-        let system = System()
+        let system = TestWindowSystem()
         window.system = system
         XCTAssertTrue(view.showsFrames(ignoringOcclusion: false))
         system.occluded = false
@@ -73,7 +63,7 @@ final class WindowOcclusionTests: XCTestCase {
     }
 
     func testFramesStopWhenCoveredAndStartAgainWhenWindowReturns() throws {
-        let view = try view(), system = System()
+        let view = try view(), system = TestWindowSystem()
         window.system = system
         let clock = LoomFrameClock(view: view)
         let stop = clock.add(maxFps: 0) { _ in }
@@ -99,7 +89,7 @@ final class WindowOcclusionTests: XCTestCase {
     }
 
     func testViewFramesSkipTicksWhileCoveredOrMinimizedAndResumeWhenBack() throws {
-        let view = try view(), system = System()
+        let view = try view(), system = TestWindowSystem()
         window.system = system
         var ticks: [Double] = []
         let stop = view.loomFrames(maxFps: 10) { ticks.append($0) }
@@ -124,7 +114,7 @@ final class WindowOcclusionTests: XCTestCase {
     }
 
     func testMediaStopsInCoveredMinimizedAndHiddenWindows() throws {
-        let artwork = Artwork(), system = System()
+        let artwork = Artwork(), system = TestWindowSystem()
         let view = try view("Media(\"clip\").frame(width: 40, height: 30)") { _ in artwork }
         view.updateNow()
         XCTAssertTrue(artwork.isPlayable)

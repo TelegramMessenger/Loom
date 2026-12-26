@@ -8,16 +8,9 @@ import LoomCore
 
 final class SceneVisibilityAndPanelTests: Loom3DTestCase {
     private func shown(_ source: String) throws -> (view: LoomView, window: NSWindow, plugin: LoomScenePlugin) {
-        let view = try loomView(source, width: 400, height: 300)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        addTeardownBlock { window.close() }
-        view.startSources()
-        view.updateNow()
-        let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
-        plugin.render(dt: 0)
-        return (view, window, plugin)
+        let result = try hosted(source)
+        result.plugin.render(dt: 0)
+        return result
     }
 
     func panelNode(_ p: LoomScenePlugin, _ text: String) -> Node3D? {
@@ -43,22 +36,15 @@ final class SceneVisibilityAndPanelTests: Loom3DTestCase {
             Text("label").frame(width: 80, height: 30).offset(x: 200, y: 20)
         }.frame(width: 400, height: 300)
         """)
-        func click(_ point: CGPoint) {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-            }
-            view.updateNow()
-        }
-        click(CGPoint(x: 60, y: 40))
+        click(CGPoint(x: 60, y: 40), in: view, window: window)
         XCTAssertEqual(view.runtime.value(of: "presses")?.asInt, 1, "the button over the scene gets the click")
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
-        click(CGPoint(x: 340, y: 265))
+        click(CGPoint(x: 340, y: 265), in: view, window: window)
         XCTAssertEqual(view.runtime.value(of: "hudTaps")?.asInt, 1, "an onTap overlay gets the click")
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
-        click(CGPoint(x: 240, y: 35))
+        click(CGPoint(x: 240, y: 35), in: view, window: window)
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 1, "a plain label lets the click through to the scene")
-        click(CGPoint(x: 200, y: 160))
+        click(CGPoint(x: 200, y: 160), in: view, window: window)
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 2, "an open spot taps the scene")
         XCTAssertEqual(view.runtime.value(of: "presses")?.asInt, 1)
     }
@@ -75,15 +61,7 @@ final class SceneVisibilityAndPanelTests: Loom3DTestCase {
             if ended { ends += 1 } }.frame(width: 400, height: 300)
         """)
         func send(_ type: NSEvent.EventType, _ point: CGPoint, flags: NSEvent.ModifierFlags = []) {
-            let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            switch type {
-            case .leftMouseDown: view.mouseDown(with: event)
-            case .leftMouseDragged: view.mouseDragged(with: event)
-            case .leftMouseUp: view.mouseUp(with: event)
-            case .rightMouseDown: view.rightMouseDown(with: event)
-            case .rightMouseUp: view.rightMouseUp(with: event)
-            default: break
-            }
+            sendMouse(type, at: point, in: view, window: window, flags: flags)
             view.updateNow()
         }
         func value(_ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
@@ -137,14 +115,7 @@ final class SceneVisibilityAndPanelTests: Loom3DTestCase {
             }
         }
         func send(_ type: NSEvent.EventType, _ point: CGPoint) {
-            let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: 1)!
-            switch type {
-            case .mouseMoved: view.mouseMoved(with: event)
-            case .leftMouseDown: view.mouseDown(with: event)
-            case .leftMouseDragged: view.mouseDragged(with: event)
-            case .leftMouseUp: view.mouseUp(with: event)
-            default: break
-            }
+            sendMouse(type, at: point, in: view, window: window)
             settle()
         }
         func seen() -> String { view.runtime.value(of: "seen")?.asString ?? "" }
@@ -218,13 +189,7 @@ final class SceneVisibilityAndPanelTests: Loom3DTestCase {
         """)
         view.updateNow()
         func send(_ type: NSEvent.EventType, _ point: CGPoint) {
-            let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: 1)!
-            switch type {
-            case .mouseMoved: view.mouseMoved(with: event)
-            case .leftMouseDown: view.mouseDown(with: event)
-            case .leftMouseUp: view.mouseUp(with: event)
-            default: break
-            }
+            sendMouse(type, at: point, in: view, window: window)
             view.updateNow()
         }
         func screen(_ x: Float) -> CGPoint {
@@ -270,8 +235,7 @@ final class SceneVisibilityAndPanelTests: Loom3DTestCase {
         }
         func move(_ point: CGPoint?) {
             if let point {
-                let event = NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
-                view.mouseMoved(with: event)
+                sendMouse(.mouseMoved, at: point, in: view, window: window)
             } else {
                 let event = NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
                 view.mouseExited(with: event)

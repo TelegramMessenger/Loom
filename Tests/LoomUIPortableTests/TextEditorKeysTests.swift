@@ -38,7 +38,22 @@ final class TextEditorKeysTests: XCTestCase {
         XCTAssertEqual(command("backspace", .command, on: .mac), "deleteToBeginningOfLine:")
         XCTAssertEqual(command("up", .command, on: .mac), "moveToBeginningOfDocument:")
         XCTAssertEqual(command("down", .command, on: .linux), "moveToEndOfDocument:")
-        XCTAssertEqual(command("down", .command, on: .windows), "moveParagraphForward:")
+        XCTAssertEqual(command("down", .command, on: .windows), "moveToNextParagraph:")
         XCTAssertNil(command("a", [.command, .option], on: .windows))
+    }
+
+    func testWindowsParagraphKeysCrossTheBreakAndKeepTheAnchor() throws {
+        let editor = GridEditor("😀a\ntwo\n\nlast", columns: 2)
+        let down = try XCTUnwrap(command("down", .command, on: .windows))
+        let extend = try XCTUnwrap(command("down", [.command, .shift], on: .windows))
+        editor.select(NSRange(0))
+        editor.send(down)
+        XCTAssertEqual(editor.selection, NSRange(4))
+        editor.send(extend, extend)
+        XCTAssertEqual(editor.selection, NSRange(4, 5))
+        editor.send(try XCTUnwrap(command("up", [.command, .shift], on: .windows)))
+        XCTAssertEqual(editor.selection, NSRange(4, 4))
+        editor.send(down, down, down)
+        XCTAssertEqual(editor.selection, NSRange(13))
     }
 }

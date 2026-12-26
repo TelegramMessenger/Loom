@@ -429,19 +429,9 @@ final class LoomLayerScrollMotion {
     }
 
     func keyDown(_ event: LoomInputEvent) -> Bool {
-        guard let view, let e = view.layerScrollTarget(at: nil), e.maxScrollOffset > 0 else { return false }
-        let page = e.pageDistance
-        let y = e.scrollOffset.y
-        let target: CGFloat
-        switch event.keyCode {
-        case 116: target = y - page
-        case 121: target = y + page
-        case 115: target = 0
-        case 119: target = e.maxScrollOffset
-        case 49: target = event.eventModifiers.contains(.shift) ? y - page : y + page
-        default: return false
-        }
-        view.scroll(e, toOffset: target, animated: !event.isARepeat)
+        guard let view, let name = LoomKeyNames.navigation(event.keyCode), let e = view.layerScrollTarget(at: nil),
+              let step = LoomFocusedControlKey.scrollStep(for: name, back: event.eventModifiers.contains(.shift), page: e.pageDistance) else { return false }
+        view.scroll(e, toOffset: min(max(0, e.scrollOffset.y + step), e.maxScrollOffset), animated: !event.isARepeat)
         (e.renderObject as? ScrollLayer)?.flashIndicator()
         return true
     }
@@ -461,20 +451,7 @@ extension LoomView {
             guard bouncing else { return nil }
             return hit(runtime.root, p, { $0.kind == .scroll && $0.style.elastic != .none })?.0
         }
-        var shown = firstScroll()
-        if runtime.hasPagers {
-            func visit(_ element: Element) -> Element? {
-                if element.kind == .scroll { return element }
-                let children = element.isPager ? element.layoutChildren.enumerated().filter { $0.offset == element.selectedPage }.map(\.element) : element.children
-                for child in children {
-                    if let scroll = visit(child) { return scroll }
-                }
-                return nil
-            }
-            shown = visit(runtime.root)
-        }
-        guard let e = shown, e.rendered, !e.style.hidden else { return nil }
-        return e
+        return LoomFocusTraversal.firstScroll(in: runtime.root) { !$0.style.hidden } matches: { $0.kind == .scroll && $0.rendered && $0.maxScrollOffset > 0 }
     }
 
     @discardableResult

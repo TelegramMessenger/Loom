@@ -5,7 +5,8 @@ import XCTest
 final class FakeOwner: ClipboardOwner {
     var sequence: UInt32 = 0
     var offers: [Format: [UInt8]] = [:]
-    var formats: [Format] { Array(offers.keys) }
+    var order: [Format]?
+    var formats: [Format] { order ?? Array(offers.keys) }
     private(set) var published: [Format] = []
     var contention = 0
     var busyUntil = 0.0
@@ -37,10 +38,11 @@ final class FakeOwner: ClipboardOwner {
 
     func size(_ format: Format) -> Int { reportedSize ?? offers[format]?.count ?? 0 }
 
-    func read(_ format: Format, count: Int) -> [UInt8]? {
+    func read(_ format: Format, size: Int, count: Int) -> [UInt8]? {
         reads += 1
         onRead?()
-        return offers[format]
+        guard let bytes = offers[format], bytes.count == size else { return nil }
+        return Array(bytes.prefix(count))
     }
 
     func publish(_ format: Format, bytes: [UInt8]) -> Bool {
@@ -52,62 +54,60 @@ final class FakeOwner: ClipboardOwner {
 }
 
 final class ClipboardTests: XCTestCase {
-    func testUnicodeAndContention() {
+    func testUnicodeAndContention() throws {
         let owner = FakeOwner(), value = "Grüße 👩🏾‍💻\nمرحبا 你好"
+        let wire = try XCTUnwrap(value.replacingOccurrences(of: "\n", with: "\r\n").data(using: .utf16LittleEndian))
         owner.contention = 2
         let board = Clipboard(owner)
         XCTAssertTrue(board.copy(value))
         XCTAssertEqual(owner.opens, 3)
         XCTAssertEqual(owner.closes, 1)
         XCTAssertEqual(board.changeCount, 1)
-        XCTAssertEqual(board.text, value)
-        XCTAssertEqual(owner.offers[.text]?.suffix(2), [0, 0])
+        XCTAssertEqual(board.read(.text), Array(wire) + [0, 0])
         XCTAssertFalse(board.copy("truncate\0here"))
         owner.contention = .max
         XCTAssertFalse(board.copy("busy"))
         XCTAssertEqual(owner.closes, 2)
         owner.contention = 0
-        XCTAssertEqual(board.text, value)
+        XCTAssertEqual(board.read(.text), Array(wire) + [0, 0])
     }
 
-    func testACopyWaitsForAProgramThatReadsTheClipboard() {
+    func testACopyWaitsForAProgramThatReadsTheClipboard() throws {
         let owner = FakeOwner(), board = Clipboard(owner)
         XCTAssertTrue(board.copy("old"))
         XCTAssertTrue(board.publish([]))
         owner.busyUntil = ProcessInfo.processInfo.systemUptime + 0.05
         XCTAssertTrue(board.copy("new"))
+        let bytes = try XCTUnwrap(owner.offers[.text])
         owner.busyUntil = ProcessInfo.processInfo.systemUptime + 0.05
-        XCTAssertEqual(board.text, "new")
+        XCTAssertEqual(board.read(.text), bytes)
         let start = ProcessInfo.processInfo.systemUptime
         owner.busyUntil = .infinity
         XCTAssertFalse(board.copy("stuck"))
         XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1)
         owner.busyUntil = 0
-        XCTAssertEqual(board.text, "new")
+        XCTAssertEqual(board.read(.text), bytes)
     }
 
     func testUnicodeTextNormalizesCRAndLF() throws {
         let owner = FakeOwner()
         let board = Clipboard(owner)
         XCTAssertTrue(board.copy("A\rB\r\nC\nD\r\r\n🌍\r"))
-        let bytes = try XCTUnwrap(owner.offers[.text])
-        XCTAssertEqual(WindowsFormat.string(bytes), "A\r\nB\r\nC\r\nD\r\n\r\n🌍\r\n")
-        XCTAssertEqual(board.text, "A\nB\nC\nD\n\n🌍\n")
+        let expected = "A\r\nB\r\nC\r\nD\r\n\r\n🌍\r\n"
+        let wire = try XCTUnwrap(expected.data(using: .utf16LittleEndian))
+        XCTAssertEqual(board.read(.text), Array(wire) + [0, 0])
     }
 
-    func testMalformedTextAndOversizedOwner() {
+    func testOversizedAndShortReadsAreRejected() {
         let owner = FakeOwner()
         let board = Clipboard(owner)
-        for bytes: [UInt8] in [[], [0], [1, 2], [0, 0xd8, 0, 0], [0, 0xdc, 0, 0]] {
-            owner.offers[.text] = bytes
-            XCTAssertNil(board.text)
-        }
+        owner.offers[.text] = [0x41, 0, 0, 0]
         let reads = owner.reads
         owner.reportedSize = Int.max
-        XCTAssertNil(board.text)
+        XCTAssertNil(board.read(.text))
         XCTAssertEqual(owner.reads, reads)
         owner.reportedSize = 2
-        XCTAssertNil(board.text)
+        XCTAssertNil(board.read(.text))
     }
 
     func testCancellationAndLostOwnership() {
@@ -119,10 +119,10 @@ final class ClipboardTests: XCTestCase {
         cancel = false
         XCTAssertTrue(board.copy("live"))
         owner.onRead = { cancel = true }
-        XCTAssertNil(board.text)
+        XCTAssertNil(board.read(.text))
         cancel = false
         owner.onRead = { [weak owner] in owner?.sequence &+= 1 }
-        XCTAssertNil(board.text)
+        XCTAssertNil(board.read(.text))
         XCTAssertEqual(owner.opens, owner.closes)
     }
 }

@@ -61,8 +61,6 @@ class GestureSurface: LoomGestureHost {
         return frame
     }
 
-    func deferOffscreenRows() {}
-
     func dragDidEnd() {
         finishedDrags += 1
     }
@@ -75,7 +73,7 @@ class GestureSurface: LoomGestureHost {
         _ = session.layout(in: size)
     }
 
-    func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor {
+    func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor? {
         let monitor = PinchMonitor(handle)
         monitors.append(monitor)
         return monitor

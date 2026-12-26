@@ -47,6 +47,7 @@ Loom reads `LoomAccessibilityDisplay.reduceMotion` and `.reduceTransparency`. Te
 Sets what VoiceOver reads. `role` is `"button"`, `"checkBox"`, `"radioButton"`, `"staticText"`, `"link"`, `"image"`, `"slider"`, `"levelIndicator"`, `"progressIndicator"`, `"group"`, `"groupWithChildren"` (a named group with its children), `"sensitive"` (text shown to accessibility only while VoiceOver runs, for secrets) or `"none"` (hides the view and its subtree).
 Child queries for named groups reuse the current accessibility tree within the same render. Loom refreshes it after edits, scrolling, or changes to its native accessibility context.
 `selected` exposes the selected state separately from the value.
+A check box or radio button is on when `selected` is true. Without `selected` its `value` decides: `true`, `1` and `"1"` are on, `false`, `0`, `"0"` and no value are off. Any other text is read after the label and counts as on, so give `selected` with it.
 An app-trusted element can set `unclippedFrame: true` (`accessibilityUnclippedFrame`) to report its whole frame while partly visible.
 
 ### accessibilityAction
@@ -72,6 +73,6 @@ A disabled view refuses increment and decrement. The modifier adds no Tab stop a
 
 ## VoiceOver for rows
 
-A tappable view is one element: its label is the first text inside (or its own label), the other texts are its value, a descendant's `help:` is its help. It is a check box or radio button with a 0/1 value when it holds a `Toggle` or a view with that role, and `disabled(true)` reports it disabled. Press runs `onTap`, show menu runs `onMenu`.
+A tappable view is one element: its label is the first text inside (or its own label), the other texts are its value, a descendant's `help:` is its help. It is a check box or radio button with a 0/1 value when it holds a `Toggle` or a view with that role, and `disabled(true)` reports it disabled. Press runs `onTap`, show menu runs `onMenu`, its own or the nearest around it.
 While a control inside it has the keyboard focus, that control is an element of its own with its own name, role and Press.
 Two rows with the same label get the preceding header as a prefix; trailing chevrons are dropped. A markdown text that is one link is a link; other links are its children. Movable rows get Move Up and Move Down actions.

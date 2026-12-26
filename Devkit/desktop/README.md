@@ -481,7 +481,7 @@ swift test --filter LoomDesktopTests
 
 `swift test` needs `libloom_gpui` on the library search path, built with the capture feature.
 
-`Tests/parity/check.py` draws every screen fixture of a Telegram checkout with Core Animation and with GPUI, day and night, and compares the pictures. A picture matches when at most 2% of its pixels differ by more than 40 in a channel. Core Animation's pictures are kept and drawn again when their screens or the command line tool change. `--glass metal` compares the glass that GPUI draws with LoomUI's Metal glass, and `--sheets` saves both pictures with their difference:
+`Tests/parity/check.py` draws every screen fixture of a Telegram checkout with Core Animation and with GPUI, day and night, and compares the pictures. A picture matches when at most 2% of its pixels differ by more than 40 in a channel. Core Animation's pictures are kept and drawn again when a screen, the prelude, the theme, the strings or the command line tool changes. `--glass metal` compares the glass that GPUI draws with LoomUI's Metal glass, and `--sheets` saves both pictures with their difference:
 
 ```sh
 python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --desktop dist/LoomDesktop --work out/parity --glass metal --sheets
@@ -554,6 +554,8 @@ python3 Tests/ime/hosted.py
 While assistive technology is connected, every frame describes the screen to it: roles, labels, values and actions, by the rules in [accessibility](../../Sources/LoomCompiler/Docs/accessibility.md). Without it the tree is not built. The text of a secure field is never described, except for the digits of a `CodeField`, which are read cell by cell like in LoomUI.
 
 The text of a `TextField`, `SearchField` and `TokenField` can be read by characters, words and lines. The field that has the focus also gives its caret, its selection and the places of its visible lines, and a screen reader can set the caret and the selection. A secure or secret field gives none of this. A view that is `busy` is announced with `Loading` after 0.25 s and with `Done` at the end, as in LoomUI.
+
+Of the roles here AccessKit on Windows has a selected state only for a tab, and any other view that has one can't be pressed. There a `menuItem` with `selected` is checked or not, and every other view with `selected: true` has the word `Selected` after its name, or what the app's strings give for `VoiceOver.Common.Selected`.
 
 A `LoomView` in a host is read by what its host says, as on the Mac: `hostedAccessibilityList` gives rows in place of the document, `hostAccessibilityChildren` chooses what is read inside, and a view whose `hostAccessibilityIsElement` is true speaks the label, value and help it was given. Rows are objects of the program. With PlatformServices they are `PlatformAccessibilityNode`, another program sets `LoomView.readHostAccessibility`. Give the same object for the same row each time: the reader keeps its place by the object, and an action runs only while that object is still in the tree. A view is told apart the same way, a new one never takes the place of one that is gone. A row or view whose role is `sensitive` follows the rule below with everything inside it, one whose role is `none` is never read, and of a secure row or view only the label and the help are read, never its value or what is inside.
 

@@ -1,5 +1,6 @@
 #if LOOM_PLATFORM_SERVICES
 import PlatformServices
+import PlatformWindows
 #endif
 import XCTest
 @testable import WindowsClipboard
@@ -26,7 +27,7 @@ final class DropTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         let local = file.path.replacingOccurrences(of: "/", with: "\\"), path = #"\\localhost\"# + local.prefix(1) + "$" + local.dropFirst(2)
         let owner = FakeOwner(), board = WindowsPlatform(owner).pasteboard
-        XCTAssertTrue(Clipboard(owner).publish([(.files, [20] + [UInt8](repeating: 0, count: 15) + [1, 0, 0, 0] + (try XCTUnwrap(WindowsFormat.wide(path, limit: Format.files.limit))) + [0, 0])]))
+        XCTAssertTrue(Clipboard(owner).publish([(.files, [20] + [UInt8](repeating: 0, count: 15) + [1, 0, 0, 0] + Array(WindowsClipboardCodec.encodeUnicodeText(path)) + [0, 0])]))
         let url = try XCTUnwrap(board.pasteboardItems.first?.fileURL)
         XCTAssertEqual(WindowsFormat.path(url), path)
         try XCTSkipUnless(FileManager.default.fileExists(atPath: "//localhost/C$"), "the drives of this computer are not shared")

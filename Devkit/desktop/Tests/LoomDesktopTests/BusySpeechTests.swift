@@ -121,6 +121,18 @@ final class BusySpeechTests: ScreenTestCase {
         XCTAssertEqual(words(screen, at: 2), ["Fertig"])
     }
 
+    func testADocumentInAnAppSpeaksTheWordsOfTheApp() throws {
+        let window = try open("VStack { Media(\"screen:child\").frame(width: 200, height: 100); Text(\"Photos\").accessibility(role: \"button\", selected: true) }")
+        let child = try open("state waiting = true\nVStack { Text(\"Send\").accessibility(role: \"button\", selected: true).onTap { }.busy(waiting); Text(\"Files\").accessibility(role: \"button\", selected: false) }")
+        child.environment.fallback = DefaultEnvironment(strings: ["VoiceOver.Common.Loading": "Lädt", "VoiceOver.Common.Done": "Fertig", "VoiceOver.Common.Selected": "Gewählt"])
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        XCTAssertEqual(window.accessNodes().map { [$0.value, $0.selectedWord] }, [["Lädt", "Gewählt"], ["", nil], ["", "Selected"]])
+        XCTAssertEqual(words(window, at: 0) + words(window, at: 1), ["Lädt"])
+        wait(child, false)
+        XCTAssertEqual(words(window, at: 2), ["Fertig"])
+    }
+
     func testNothingIsTimedWithoutAScreenReader() throws {
         let screen = try open("state waiting = true\nVStack { Text(\"Send\").busy(waiting) }")
         for time in stride(from: 0.0, to: 2, by: 0.1) { screen.frame(size, scale: 1, time: time) }

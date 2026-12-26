@@ -1,0 +1,405 @@
+use crate::{activity, display::AndroidDisplay, platform::stroke};
+use gpui::{
+    BackdropEffect, Bounds, Capslock, DevicePixels, DrawOutcome, EffectBuild, EffectState, FrameRequestSource, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformWindow, Point, RequestFrameOptions, Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowCallbacks,
+    WindowVisibility, px, size,
+};
+use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
+use ndk::native_window::NativeWindow;
+use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
+
+#[derive(Clone, Debug)]
+pub struct Surface(NativeWindow);
+
+impl Surface {
+    pub fn new(window: NativeWindow) -> Self {
+        Self(window)
+    }
+
+    fn size(&self) -> Size<DevicePixels> {
+        size(DevicePixels(self.0.width().max(1)), DevicePixels(self.0.height().max(1)))
+    }
+
+    fn config(&self) -> WgpuSurfaceConfig {
+        WgpuSurfaceConfig { size: self.size(), transparent: false, preferred_present_mode: None }
+    }
+}
+
+impl HasWindowHandle for Surface {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let handle = AndroidNdkWindowHandle::new(self.0.ptr().cast());
+        Ok(unsafe { WindowHandle::borrow_raw(handle.into()) })
+    }
+}
+
+impl HasDisplayHandle for Surface {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(unsafe { DisplayHandle::borrow_raw(AndroidDisplayHandle::new().into()) })
+    }
+}
+
+pub fn appearance() -> WindowAppearance {
+    if activity::surroundings().dark { WindowAppearance::Dark } else { WindowAppearance::Light }
+}
+
+struct State {
+    renderer: WgpuRenderer,
+    surface: Option<Surface>,
+    size: Size<DevicePixels>,
+    scale: f32,
+    appearance: WindowAppearance,
+}
+
+pub struct WindowInner {
+    pub callbacks: Rc<WindowCallbacks>,
+    gpu: GpuContext,
+    state: RefCell<State>,
+    pointer: Cell<Point<Pixels>>,
+    modifiers: Cell<Modifiers>,
+    background: Cell<WindowBackgroundAppearance>,
+    needs_frame: Cell<bool>,
+    needs_redraw: Cell<bool>,
+    last_frame: Cell<Option<Instant>>,
+    frames: Cell<u64>,
+    is_active: Cell<bool>,
+    is_visible: Cell<bool>,
+    is_closed: Cell<bool>,
+}
+
+impl WindowInner {
+    pub fn is_closed(&self) -> bool {
+        self.is_closed.get()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.is_active.get()
+    }
+
+    pub fn frames(&self) -> u64 {
+        self.frames.get()
+    }
+
+    pub fn attach(&self, surface: &Surface) {
+        let gpu = self.gpu.borrow();
+        let Some(context) = gpu.as_ref() else { return };
+        let mut state = self.state.borrow_mut();
+        match state.renderer.replace_surface(surface, surface.config(), &context.instance) {
+            Ok(()) => state.surface = Some(surface.clone()),
+            Err(error) => log::error!("surface: {error:#}"),
+        }
+        self.require_redraw();
+    }
+
+    pub fn detach(&self) {
+        let mut state = self.state.borrow_mut();
+        state.renderer.unconfigure_surface();
+        state.surface = None;
+    }
+
+    fn require_redraw(&self) {
+        self.needs_redraw.set(true);
+        self.needs_frame.set(true);
+    }
+
+    pub fn update(&self, is_active: bool) {
+        let (is_resized, is_recolored, is_visible, content, scale) = {
+            let mut state = self.state.borrow_mut();
+            let size = state.surface.as_ref().map_or(state.size, Surface::size);
+            let scale = activity::scale();
+            let is_resized = size != state.size || scale != state.scale;
+            if is_resized {
+                state.renderer.update_drawable_size(size);
+                (state.size, state.scale) = (size, scale);
+            }
+            let appearance = appearance();
+            let is_recolored = std::mem::replace(&mut state.appearance, appearance) != appearance;
+            (is_resized, is_recolored, state.surface.is_some(), content_size(&state), scale)
+        };
+        if is_resized {
+            self.callbacks.resize.with(|callback| callback(content, scale));
+            self.require_redraw();
+        }
+        if is_recolored {
+            self.callbacks.appearance_changed.with(|callback| callback());
+            self.require_redraw();
+        }
+        if self.is_visible.replace(is_visible) != is_visible {
+            self.callbacks.visibility_change.with(|callback| callback(self.visibility()));
+        }
+        if self.is_active.replace(is_active) != is_active {
+            self.callbacks.active_status_change.with(|callback| callback(is_active));
+        }
+    }
+
+    fn visibility(&self) -> WindowVisibility {
+        if self.is_visible.get() { WindowVisibility::Visible } else { WindowVisibility::Hidden }
+    }
+
+    pub fn dispatch(&self, input: PlatformInput) -> bool {
+        match &input {
+            PlatformInput::Touch(touch) => self.pointer.set(touch.position),
+            PlatformInput::Scroll(scroll) => self.pointer.set(scroll.position),
+            _ => {}
+        }
+        self.callbacks.dispatch_input(input)
+    }
+
+    pub fn change_modifiers(&self, modifiers: Modifiers) {
+        if self.modifiers.replace(modifiers) != modifiers {
+            self.dispatch(PlatformInput::ModifiersChanged(ModifiersChangedEvent { modifiers, capslock: Capslock::default() }));
+        }
+    }
+
+    pub fn key(&self, keystroke: Keystroke, pressed: bool, is_held: bool) {
+        self.change_modifiers(keystroke.modifiers);
+        if !pressed {
+            self.dispatch(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+            return;
+        }
+        let is_command = keystroke.modifiers.control || keystroke.modifiers.platform;
+        let text = keystroke.key_char.clone().filter(|_| !is_command);
+        let is_handled = self.dispatch(PlatformInput::KeyDown(KeyDownEvent { keystroke, is_held, prefer_character_input: false }));
+        if let Some(text) = text.filter(|_| !is_handled) {
+            self.callbacks.input_handler.with(|handler| handler.replace_text_in_range(None, &text));
+        }
+    }
+
+    pub fn press(&self, name: &str, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.key(stroke(name, modifiers), pressed, false);
+        }
+        self.change_modifiers(Modifiers::default());
+    }
+
+    pub fn next_frame(&self) -> Option<Instant> {
+        if !self.needs_frame.get() || !self.is_visible.get() {
+            return None;
+        }
+        let interval = activity::surroundings().refresh_interval();
+        Some(self.last_frame.get().map_or_else(Instant::now, |last| last + interval))
+    }
+
+    pub fn show_frame(&self) {
+        let now = Instant::now();
+        if self.next_frame().is_none_or(|due| due > now) {
+            return;
+        }
+        self.recover();
+        self.last_frame.set(Some(now));
+        self.needs_frame.set(false);
+        let force_render = self.needs_redraw.take();
+        let options = RequestFrameOptions { require_presentation: force_render, force_render, signal_source: FrameRequestSource::LocalSchedule, ..RequestFrameOptions::default() };
+        self.callbacks.request_frame.with(|callback| callback(options));
+    }
+
+    fn recover(&self) {
+        let mut state = self.state.borrow_mut();
+        let State { renderer, surface: Some(surface), .. } = &mut *state else { return };
+        if !renderer.device_lost() {
+            return;
+        }
+        if let Err(error) = renderer.recover(surface) {
+            log::error!("graphics: {error:#}");
+        }
+        self.needs_redraw.set(true);
+    }
+
+    fn draw(&self, scene: &Scene) -> DrawOutcome {
+        let mut state = self.state.borrow_mut();
+        if state.surface.is_none() {
+            return DrawOutcome::Deferred;
+        }
+        let is_presented = state.renderer.draw(scene);
+        if state.renderer.needs_redraw() {
+            self.require_redraw();
+        }
+        if is_presented {
+            self.frames.set(self.frames.get() + 1);
+            return DrawOutcome::Presented;
+        }
+        self.needs_frame.set(true);
+        DrawOutcome::Deferred
+    }
+}
+
+fn content_size(state: &State) -> Size<Pixels> {
+    state.size.map(|side| px(side.0 as f32 / state.scale))
+}
+
+pub struct AndroidWindow {
+    inner: Rc<WindowInner>,
+    display: Rc<AndroidDisplay>,
+}
+
+impl AndroidWindow {
+    pub fn new(gpu: GpuContext, surface: Surface, display: Rc<AndroidDisplay>) -> anyhow::Result<Self> {
+        let renderer = WgpuRenderer::new(gpu.clone(), &surface, surface.config(), None)?;
+        if let Some(specs) = renderer.gpu_specs() {
+            log::info!("{specs:?}");
+        }
+        let state = State { renderer, size: surface.size(), surface: Some(surface), scale: activity::scale(), appearance: appearance() };
+        let inner = WindowInner {
+            callbacks: Rc::default(),
+            gpu,
+            state: RefCell::new(state),
+            pointer: Cell::default(),
+            modifiers: Cell::default(),
+            background: Cell::new(WindowBackgroundAppearance::Opaque),
+            needs_frame: Cell::new(true),
+            needs_redraw: Cell::new(true),
+            last_frame: Cell::default(),
+            frames: Cell::default(),
+            is_active: Cell::new(true),
+            is_visible: Cell::new(true),
+            is_closed: Cell::new(false),
+        };
+        Ok(Self { inner: Rc::new(inner), display })
+    }
+
+    pub fn inner(&self) -> Rc<WindowInner> {
+        self.inner.clone()
+    }
+}
+
+impl Drop for AndroidWindow {
+    fn drop(&mut self) {
+        self.inner.is_closed.set(true);
+        self.inner.detach();
+    }
+}
+
+impl HasWindowHandle for AndroidWindow {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        Err(HandleError::Unavailable)
+    }
+}
+
+impl HasDisplayHandle for AndroidWindow {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(DisplayHandle::android())
+    }
+}
+
+impl PlatformWindow for AndroidWindow {
+    fn bounds(&self) -> Bounds<Pixels> {
+        Bounds::new(Point::default(), self.content_size())
+    }
+
+    fn is_maximized(&self) -> bool {
+        false
+    }
+
+    fn window_bounds(&self) -> WindowBounds {
+        WindowBounds::Windowed(self.bounds())
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        content_size(&self.inner.state.borrow())
+    }
+
+    fn resize(&mut self, _size: Size<Pixels>) {}
+
+    fn scale_factor(&self) -> f32 {
+        self.inner.state.borrow().scale
+    }
+
+    fn appearance(&self) -> WindowAppearance {
+        appearance()
+    }
+
+    fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
+        Some(self.display.clone())
+    }
+
+    fn mouse_position(&self) -> Point<Pixels> {
+        self.inner.pointer.get()
+    }
+
+    fn modifiers(&self) -> Modifiers {
+        self.inner.modifiers.get()
+    }
+
+    fn capslock(&self) -> Capslock {
+        Capslock::default()
+    }
+
+    fn activate(&self) {}
+
+    fn is_active(&self) -> bool {
+        self.inner.is_active()
+    }
+
+    fn visibility(&self) -> WindowVisibility {
+        self.inner.visibility()
+    }
+
+    fn is_hovered(&self) -> bool {
+        self.inner.is_active()
+    }
+
+    fn background_appearance(&self) -> WindowBackgroundAppearance {
+        self.inner.background.get()
+    }
+
+    fn set_background_appearance(&self, background: WindowBackgroundAppearance) {
+        self.inner.background.set(background);
+    }
+
+    fn set_title(&mut self, _title: &str) {}
+
+    fn minimize(&self) {
+        activity::leave();
+    }
+
+    fn zoom(&self) {}
+
+    fn toggle_fullscreen(&self) {}
+
+    fn is_fullscreen(&self) -> bool {
+        false
+    }
+
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let inner = Rc::downgrade(&self.inner);
+        Some(Rc::new(move || {
+            if let Some(inner) = inner.upgrade() {
+                inner.needs_frame.set(true);
+            }
+        }))
+    }
+
+    fn callbacks(&self) -> Rc<WindowCallbacks> {
+        self.inner.callbacks.clone()
+    }
+
+    fn draw(&self, scene: &Scene) -> DrawOutcome {
+        self.inner.draw(scene)
+    }
+
+    fn schedule_frame(&self) {
+        self.inner.needs_frame.set(true);
+    }
+
+    fn sprite_atlas(&self) -> Rc<dyn PlatformAtlas> {
+        self.inner.state.borrow().renderer.sprite_atlas().clone()
+    }
+
+    fn gpu_specs(&self) -> Option<GpuSpecs> {
+        self.inner.state.borrow().renderer.gpu_specs()
+    }
+
+    fn supports_backdrop_effects(&self) -> bool {
+        self.inner.state.borrow().renderer.supports_backdrop_effects()
+    }
+
+    fn prepare_backdrop_effect(&self, effect: &BackdropEffect) -> (EffectState, Option<EffectBuild>) {
+        self.inner.state.borrow().renderer.prepare_backdrop_effect(effect)
+    }
+
+    fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
+}

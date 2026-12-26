@@ -7,19 +7,9 @@ import LoomCoreAnimation
 import XCTest
 
 final class DocumentModalMorphTests: HeldMotionTestCase {
-    private final class Source: LoomHostView, LoomMorphHoldObserving {
-        var holds: [Bool] = []
-        func morphHoldDidChange(_ isHeld: Bool) { holds.append(isHeld) }
-    }
-
-    private final class Page: LoomHostView {
-        var moves = 0
-        override func viewDidMoveToWindow() { moves += 1 }
-    }
-
-    private final class LandingSource: LoomHostView, LoomMorphLiveLandingSource {
-        let morphLandingLayer: LoomPlatformLayer? = SimpleLayer()
-    }
+    private typealias Source = TestMorphSourceView
+    private typealias Page = TestTrackedPage
+    private typealias LandingSource = TestLiveLandingSource
 
     private final class Morph: LoomDocumentModalMorphing {
         let request: LoomDocumentModal.MorphRequest
@@ -33,70 +23,38 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         func cancel() { cancelled += 1 }
     }
 
-    private final class Content: LoomDocumentModalContent {
-        static let chrome = """
-        state requested = nil
-        state line = 0
-        state bw = 0
-        state bh = 0
-        state footer = nil
-        state moves = nil
-        state morphing = false
-        state asks = false
-        state full = false
-        state blur = false
-        state dimAlpha = 0.3
-        state blurShown = true
-        on present(steps, layer) { moves = ["n": 1, "done": "chrome", "chrome": ["duration": 0.2, "opacity": [0, 1]]] }
-        on dismiss(kind, layer) { moves = kind == "morph" ? nil : ["n": 2, "done": "chrome", "chrome": ["duration": 0.2, "opacity": [1, 0]]] }
-        ZStack {
-            Spacer().fillWidth().fillHeight().id("modal.dim")
-            ZStack(alignment: .topLeading) {
-                Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
-                Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
-            }.border("#00000080", width: line).id("modal.container")
-            if asks { Spacer().frame(width: 0, height: 0).onAppear { emit("shown") } }
-        }.frame(width: bw, height: bh)
-        """
-        let page = Page(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
-        var view: LoomHostView { page }
-        let document: Document
-        var modalFrame = CGRect.zero
-        var modalSize = CGSize(width: 300, height: 200)
-        var modalTraits = LoomDocumentModal.Traits()
-        var modalCornerRadius: CGFloat = 10
-        var modalBackgroundColor: LoomColor? = .white
-        var isDetached = false
-        var border = 0.0
-
-        init() throws { document = try LoomCompiler.compile(Self.chrome) }
-
-        func modalChrome(bounds: CGSize) -> LoomDocumentModal.Chrome {
-            .init(document: document, state: ["requested": LoomDocumentModal.requested(modalSize), "line": .double(border), "bw": .double(bounds.width), "bh": .double(bounds.height)],
-                  context: LoomUIContext(theme: .light, localize: { $0 }))
-        }
-
-        func modalAttach(_ modal: LoomDocumentModal?, window: LoomHostWindow) { isDetached = modal == nil }
-        func modalLoad() {}
-        func modalWhenReady(_ ready: @escaping () -> Void) -> () -> Void { ready(); return {} }
-        func modalWillAppear() {}
-        func modalDidAppear(_ animated: Bool) {}
-        func modalWillDisappear() {}
-        func modalDidDisappear() {}
-        func modalMeasure(_ size: CGSize) {}
-        func modalLayout(_ frame: CGRect, duration: Double?, curve: String) { view.frame = frame }
-        func modalDidResize(_ size: CGSize, animated: Bool) { modalSize = size }
-        func modalPerform(_ action: String, _ arguments: [Value], in modal: LoomDocumentModal) -> LoomDocumentModal.KeyResult? { nil }
-        func modalFirstResponder() -> LoomFocusTarget? { view }
-    }
+    private static let chrome = """
+    state requested = nil
+    state line = 0
+    state bw = 0
+    state bh = 0
+    state footer = nil
+    state moves = nil
+    state morphing = false
+    state asks = false
+    state full = false
+    state blur = false
+    state dimAlpha = 0.3
+    state blurShown = true
+    on present(steps, layer) { moves = ["n": 1, "done": "chrome", "chrome": ["duration": 0.2, "opacity": [0, 1]]] }
+    on dismiss(kind, layer) { moves = kind == "morph" ? nil : ["n": 2, "done": "chrome", "chrome": ["duration": 0.2, "opacity": [1, 0]]] }
+    ZStack {
+        Spacer().fillWidth().fillHeight().id("modal.dim")
+        ZStack(alignment: .topLeading) {
+            Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
+            Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
+        }.border("#00000080", width: line).id("modal.container")
+        if asks { Spacer().frame(width: 0, height: 0).onAppear { emit("shown") } }
+    }.frame(width: bw, height: bh)
+    """
 
     private let window = LoomViewWindow(size: CGSize(width: 800, height: 600))
     private let source = Source(frame: CGRect(x: 40, y: 500, width: 80, height: 30))
-    private var content: Content!
+    private var content: TestModalContent!
     private var morphs: [Morph] = []
 
     override func setUpWithError() throws {
-        content = try Content()
+        content = TestModalContent(try LoomCompiler.compile(Self.chrome), modalFrame: .zero, background: .white, border: 0)
         window.root.addSubview(source)
     }
 
@@ -352,7 +310,7 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         XCTAssertEqual(modal.rootView.containerHost.frame, place)
         XCTAssertEqual(shownContent(), place)
         XCTAssertTrue(window.focusTarget === content.view)
-        XCTAssertEqual(content.page.moves, 1, "the content never leaves the window")
+        XCTAssertEqual(content.page.windowMoves, 1, "the content never leaves the window")
         XCTAssertFalse(modal.rootView.isMorphing)
         XCTAssertEqual(modal.rootView.value("morphing"), .bool(false))
         XCTAssertEqual(source.alphaValue, 0)
@@ -550,7 +508,7 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         first.dismiss()
         pass(0)
         pass(0.05)
-        content = try Content()
+        content = TestModalContent(try LoomCompiler.compile(Self.chrome), modalFrame: .zero, background: .white, border: 0)
         let second = present(source: { [source] in source })
         pass(0)
         pass(2)
@@ -565,7 +523,7 @@ final class DocumentModalMorphTests: HeldMotionTestCase {
         for part in [0, 0.05, 2] {
             weak var root: LoomDocumentModalView?, moving: LoomHostView?
             try autoreleasepool {
-                content = try Content()
+                content = TestModalContent(try LoomCompiler.compile(Self.chrome), modalFrame: .zero, background: .white, border: 0)
                 let modal = present(source: { [source] in source })
                 root = modal.rootView
                 moving = bubble(of: modal)

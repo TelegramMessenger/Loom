@@ -26,6 +26,14 @@ open class LoomSearchFieldBase {
 
     private weak var presentation: LoomView?
     private lazy var editor = makeEditor()
+    private(set) lazy var clearElement = LoomSpokenPart { [weak self] in
+        var read = LoomHostAccessibility()
+        guard let field = self?.field, let view = field.loomPresentation else { return read }
+        (read.role, read.label, read.isEnabled) = ("button", field.clearAccessibilityLabel, field.isEnabled)
+        read.screenFrame = field.loomClearFrame.flatMap { frame in view.window.map { CGRect(origin: $0.convertPoint(toScreen: view.convert(frame.origin, to: nil)), size: frame.size) } }
+        read.press = { [weak field] in field?.requestCancel(); return field != nil }
+        return read
+    }
     private var focusObservation: NSObjectProtocol?
     private var field: LoomSearchField? { self as? LoomSearchField }
     var baseBareInsets: LoomSearchFieldLayout.BareInsets? { nil }
@@ -38,7 +46,10 @@ open class LoomSearchFieldBase {
     deinit { focusObservation.map(NotificationCenter.default.removeObserver) }
 
     func configureField() {}
-    func configureSearchPresentation(_ presentation: LoomView) { self.presentation = presentation }
+    func configureSearchPresentation(_ presentation: LoomView) {
+        self.presentation = presentation
+        presentation.hostAccessibilityChildren = { [weak field] in field?.spokenChildren($0) ?? $0() }
+    }
     func didUpdateLoomChrome() {}
     func didTransitionState(focused: Bool, animated: Bool) {}
     func resizeHost(to size: CGSize, animated: Bool) {}

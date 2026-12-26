@@ -3179,7 +3179,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         var found = hoverTargets(at: p)
         if runtime.hoverHandlers,
            hoverHandler.update(found.action, cause: scroll == nil ? .move : .content, leavingAt: { old in p.map { hoverLocal(old, $0) } },
-                               perform: performHover, searchAgain: { if let scroll { refreshHover(scrolled: scroll) } }) { found = hoverTargets(at: p) }
+                               perform: { runtime.perform(action: $0, on: $1, arguments: $2) }, searchAgain: { if let scroll { refreshHover(scrolled: scroll) } }) { found = hoverTargets(at: p) }
         if runtime.scrubHandlers { updateScrubHover(found.scrub, at: p) }
         setHoverContent(found.content?.element)
         let segments = found.segments?.element.renderObject as? SegmentsLayer
@@ -3187,10 +3187,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         hoveredSegments = segments
         if let segments, let p { segments.hover(at: segments.convert(p, from: content)) }
         setHovered(found.color?.element)
-    }
-
-    private func performHover(_ action: Int32, on e: Element, arguments: [Value]) {
-        runtime.perform(action: action, on: e, arguments: arguments)
     }
 
     func refreshHover(scrolled scroll: Element) {
@@ -3358,10 +3354,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     func frameInRoot(_ e: Element) -> CGRect { e.layoutFrameInRoot }
 
     func openMenuForAccessibility(_ e: Element) -> Bool {
-        guard let initialTarget = menuTarget(e), window != nil else { return false }
+        guard let initialTarget = e.menuOwner, window != nil else { return false }
         let target: Element
         if wantsAccessibilityRowProxy(e) {
-            guard prepareAccessibilityRowAction(e), let liveTarget = menuTarget(e) else { return false }
+            guard prepareAccessibilityRowAction(e), let liveTarget = e.menuOwner else { return false }
             target = liveTarget
         } else {
             target = initialTarget
@@ -3411,15 +3407,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func openLink(_ e: Element, _ target: String) {
-        var p: Element? = e
-        while let x = p {
-            if let a = x.style.onLink {
-                runtime.perform(action: a, on: x, arguments: [.string(target)])
-                return
-            }
-            p = x.parent
-        }
-        runtime.handle("link", [.string(target)])
+        _ = runtime.openLink(target, from: e)
     }
 
     static func cursor(named name: String) -> NSCursor? { LoomHostCursor.named(name) }
@@ -3430,7 +3418,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: NSCursor)? {
         guard let hit = textActionHit(at: point), let e = hit.element else { return nil }
         let origin = rect(of: e).origin
-        return (hit.action.id, hit.action.payload, hit.rect.offsetBy(dx: origin.x, dy: origin.y), LoomHostCursor.named(hit.action.cursor) ?? .pointingHand)
+        return (hit.id, hit.payload, hit.frame.offsetBy(dx: origin.x, dy: origin.y), LoomHostCursor.named(hit.cursor) ?? .pointingHand)
     }
 
     private func resolvedCursor(at p: CGPoint) -> NSCursor? {
@@ -3831,8 +3819,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let selecting = pressed.map { preservesSelection(on: $0) } != true && selectionMouseUp(event)
         if let pressedAction = pressedTextAction {
             pressedTextAction = nil
-            if event.clickCount == 1, !textSelection.hasSelection, let now = textActionHit(at: convert(event.locationInWindow, from: nil)), now.same(as: pressedAction) {
-                performTextAction("tap", now)
+            if event.clickCount == 1, !textSelection.hasSelection, let now = textActionHit(at: convert(event.locationInWindow, from: nil)), now.isSame(as: pressedAction) {
+                now.perform("tap", in: runtime)
             }
             return
         }
@@ -3866,7 +3854,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         defer { if releasesAfterActivation { setPressed(e, false) } }
         guard !dragged, windowPress?.press.isHeld != true else { return }
         guard usesTableRowPointerActivation ? !e.style.tapOnPress : windowPress?.press.activatesOnPress != true else { return }
-        let disabledButton = e.kind == .button && e.style.disabled
         if let toggleSession, let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
             if case let .turn(side) = toggleSession.release(in: e, shown: l.isOn, value: t.style.value != 0,
                                                             isBusy: isBusy(e) || isBusy(t),
@@ -3877,7 +3864,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if !LoomToggleChoice.isKept(by: t, in: e), l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
             return
         }
-        guard !disabledButton, windowPress?.hasDragged != true else { return }
+        guard LoomPointerPress.canActivate(e, isBusy: isBusy(e)), windowPress?.hasDragged != true else { return }
         let point: CGPoint?
         if let windowPress, windowPress.press.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
@@ -4071,29 +4058,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             moveFocus(forward: !event.modifierFlags.contains(.shift))
             return
         }
-        if let e = focused, let name {
-            switch LoomFocusedControlKey.action(for: name, on: e) {
-            case .activate where e.kind == .toggle:
-                activate(e, flipping: e, directInput: !event.isARepeat)
-                return
-            case .activate:
-                activate(e, directInput: !event.isARepeat)
-                return
-            case let .adjust(direction):
-                if isBusy(e) { return }
-                if e.kind == .stepSlider {
-                    stepSlider(e, by: direction)
-                } else if let next = LoomSliderStep.value(from: e.style.value, by: direction, style: e.style) {
-                    setSlider(e, next)
-                }
-                return
-            case .clear:
-                focus(nil)
-                return
-            case nil:
-                if LoomFocusedControlKey.consumesWhenBusy(name), isBusy(e) { return }
-            }
-        }
+        if let e = focused, let name, LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: { focus(nil) }, activate: {
+            if e.kind == .toggle { activate(e, flipping: e, directInput: !event.isARepeat) } else { activate(e, directInput: !event.isARepeat) }
+        }, adjust: { direction in
+            if e.kind == .stepSlider { stepSlider(e, by: direction) }
+            else if let next = LoomSliderStep.value(from: e.style.value, by: direction, style: e.style) { setSlider(e, next) }
+        }) { return }
         if name == "escape" { focus(nil) } else { super.keyDown(with: event) }
     }
 
@@ -5846,12 +5816,12 @@ extension LoomView {
                openTextMenu(element, event: event, at: p) { return true }
             menuEvent = event
             defer { menuEvent = nil }
-            return performTextAction("menu", hit)
+            return hit.perform("menu", in: runtime)
         }
         guard let e = contextMenuElement(at: p) else { return false }
-        if opensMenu(e) { return openMenu(e, event: event) }
+        if e.opensMenu { return openMenu(e, event: event) }
         if openTextMenu(e, event: event, at: p) { return true }
-        guard let target = menuTarget(e) else { return false }
+        guard let target = e.menuOwner else { return false }
         return openMenu(target, event: event)
     }
 }

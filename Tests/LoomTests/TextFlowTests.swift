@@ -20,9 +20,8 @@ final class TextFlowTests: XCTestCase {
             return text.map { character in
                 let length = character.utf16.count
                 defer { location += length }
-                let isRightToLeft = character.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
                 let advance = location < advances.count ? advances[location] : location + length == end ? finalAdvance : 10
-                return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: advance, rightToLeft: isRightToLeft)
+                return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: advance)
             }
         }
 
@@ -263,11 +262,20 @@ final class TextFlowTests: XCTestCase {
     private final class CoreTextShaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: style.font]))
-            let source = text as NSString, runs = line.directionRuns
+            let source = text as NSString
             return line.clusters(in: source).map { cluster in
-                LoomGlyphCluster(range: source.rangeOfComposedCharacterSequence(at: cluster.location), advance: cluster.extent.maxX - cluster.extent.minX,
-                                 rightToLeft: runs.contains { $0.isRightToLeft && NSLocationInRange(cluster.location, $0.range) })
+                LoomGlyphCluster(range: source.rangeOfComposedCharacterSequence(at: cluster.location), advance: cluster.extent.maxX - cluster.extent.minX)
             }.sorted { $0.range.location < $1.range.location }
+        }
+
+        func readingParts(of text: String) -> [LoomReadingPart] {
+            let runs = CTLineCreateWithAttributedString(NSAttributedString(string: text)).directionRuns.sorted { $0.range.location < $1.range.location }
+            var edge: CGFloat = 0
+            return runs.map { run in
+                let x = run.extent?.minX ?? 0, paragraph = LoomTextDirection.startsRightToLeft(text) ? 1 : 0
+                if run.isRightToLeft { edge = x }
+                return LoomReadingPart(end: NSMaxRange(run.range), level: run.isRightToLeft ? 1 : x < edge ? 2 : paragraph * 2, paragraph: paragraph)
+            }
         }
     }
 

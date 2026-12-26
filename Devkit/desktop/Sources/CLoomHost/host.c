@@ -87,7 +87,7 @@ void loom_host_hold_main_queue(bool held) {
 }
 #endif
 
-#ifdef __ANDROID__
+#ifdef LOOM_ANDROID_DEMO
 void loom_specks(LoomSpecks specks) {
     for (size_t i = 0; i < specks.length; i++) {
         LoomSpeck speck = specks.data[i];
@@ -181,6 +181,7 @@ bool loom_access_active(void) { return 0; }
 uint32_t loom_access_frame(void) { return 0; }
 bool loom_access_screen_reader(void) { return 0; }
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help) { }
+void loom_access_selected_word(const char *_Nonnull word) { }
 void loom_access_action(const char *_Nonnull name) { }
 void loom_access_run(LoomAccessRun run) { }
 void loom_access_character(uint8_t bytes, bool starts_word, float x, float width) { }

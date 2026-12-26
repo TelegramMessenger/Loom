@@ -2928,14 +2928,8 @@ final class SceneRenderer {
                 }
             }
             if let g = card, let pipeline = pipes.map({ $0.panel }) ?? metal.panel {
-                enc.setRenderPipelineState(pipeline)
-                enc.setDepthStencilState(metal.depthLess)
-                enc.setCullMode(.none)
+                startCards(pipeline)
                 enc.setFrontFacing(.counterClockwise)
-                enc.setVertexBuffer(buffer, offset: 0, index: 2)
-                enc.setFragmentBuffer(buffer, offset: 0, index: 0)
-                enc.setFragmentTexture(shadowMap, index: 0)
-                enc.setFragmentSamplerState(metal.compareSampler, index: 0)
                 enc.setFragmentSamplerState(metal.linearSampler, index: 1)
                 enc.setVertexBuffer(g.vertices, offset: 0, index: 0)
                 for (i, p) in panels.enumerated() {
@@ -3333,18 +3327,22 @@ final class AsciiRenderer {
             }
             enc.endEncoding()
         }
-        cellPass.colorAttachments[0].texture = cellA
-        cellPass.colorAttachments[1].texture = cellB
-        if let enc = commands.makeRenderCommandEncoder(descriptor: cellPass) {
-            enc.setRenderPipelineState(pipelines.cell)
+        func drawCells(_ enc: MTLRenderCommandEncoder, _ pipeline: MTLRenderPipelineState, extra: MTLTexture? = nil) {
+            enc.setRenderPipelineState(pipeline)
             enc.setFragmentBytes(u, length: length, index: 0)
             enc.setFragmentTexture(sceneColor, index: 0)
             enc.setFragmentTexture(sceneG, index: 1)
             enc.setFragmentTexture(edgeTexture, index: 2)
+            if let extra { enc.setFragmentTexture(extra, index: 3) }
             enc.setFragmentSamplerState(pipelines.sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            enc.endEncoding()
             calls += 1
+        }
+        cellPass.colorAttachments[0].texture = cellA
+        cellPass.colorAttachments[1].texture = cellB
+        if let enc = commands.makeRenderCommandEncoder(descriptor: cellPass) {
+            drawCells(enc, pipelines.cell)
+            enc.endEncoding()
         }
         if !fine.isEmpty, let fineA, let fineB {
             finePass.colorAttachments[0].texture = fineA
@@ -3356,15 +3354,7 @@ final class AsciiRenderer {
                 let w = min(Int(hi.x) * level, fineA.width) - x, h = min(Int(hi.y) * level, fineA.height) - y
                 if w > 0, h > 0 {
                     enc.setScissorRect(MTLScissorRect(x: x, y: y, width: w, height: h))
-                    enc.setRenderPipelineState(pipelines.fine)
-                    enc.setFragmentBytes(u, length: length, index: 0)
-                    enc.setFragmentTexture(sceneColor, index: 0)
-                    enc.setFragmentTexture(sceneG, index: 1)
-                    enc.setFragmentTexture(edgeTexture, index: 2)
-                    enc.setFragmentTexture(cellB, index: 3)
-                    enc.setFragmentSamplerState(pipelines.sampler, index: 0)
-                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                    calls += 1
+                    drawCells(enc, pipelines.fine, extra: cellB)
                 }
                 enc.endEncoding()
             }

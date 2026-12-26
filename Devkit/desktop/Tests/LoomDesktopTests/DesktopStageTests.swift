@@ -3248,8 +3248,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testTheRoleOfAViewReachesTheTreeOfTheScreenReader() throws {
-        let view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 60), trust: .app)
-        try show(view)
+        let view = try shownView("Rect().fillWidth().fillHeight()", CGRect(x: 0, y: 0, width: 80, height: 60))
         func groups() -> [Access.Node] { stage.screen.accessNodes().filter { $0.role == .group } }
         XCTAssertTrue(groups().isEmpty)
         view.setAccessibilityRole(.group)
@@ -3751,8 +3750,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testAHostGivesItsViewTooltipsWhileItKeepsThem() throws {
-        let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
-        try show(view)
+        let view = try shownView("Rect()", CGRect(x: 0, y: 0, width: 80, height: 80))
         let surface = try XCTUnwrap(view.surface as? Screen)
         var tooltip: AnyObject? = view.hostTooltips([CGRect(x: 10, y: 10, width: 20, height: 20)]) { "Yesterday" }
         XCTAssertTrue(surface.hostTooltip(CGPoint(x: 15, y: 15)) === tooltip)
@@ -4226,8 +4224,7 @@ final class DesktopStageTests: XCTestCase {
     func testTabsThatDoNotFitKeepAHorizontalSwipe() throws {
         let source = "Segments(titles: [\"Posts\", \"Media\", \"Files\", \"Links\", \"Voice\", \"Music\", \"Groups\"], selected: 0, fit: true).id(\"tabs\")"
         for (width, owns) in [(CGFloat(200), true), (900, false)] {
-            let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 10, y: 20, width: width, height: 40), trust: .app)
-            try show(view)
+            let view = try shownView(source, CGRect(x: 10, y: 20, width: width, height: 40), context: LoomUIContext(theme: .light, localize: { $0 }))
             let tabs = view.rect(of: try XCTUnwrap(view.element(id: "tabs")))
             func holds(_ y: CGFloat) -> Bool { view.ownsHorizontalSwipe(atWindowPoint: view.convert(CGPoint(x: tabs.midX, y: y), to: nil), edgeZone: { _ in 0 }) }
             XCTAssertEqual(holds(tabs.midY), owns)
@@ -4241,8 +4238,7 @@ final class DesktopStageTests: XCTestCase {
         on go() { effects.play("burst", "row", ["size": 20]) }
         ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).offset(x: 10, y: 30).onTap { effects.play("burst", "row", ["size": 20]) }.id("row") }.frame(width: 100, height: 100, alignment: .topLeading)
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 100, y: 200, width: 100, height: 100), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 100, y: 200, width: 100, height: 100), context: LoomUIContext(theme: .light, localize: { $0 }))
         view.overlayEffects = { _, _ in Sticker() }
         try click("row", in: view)
         let drawn = shown("picture")
@@ -4281,8 +4277,7 @@ final class DesktopStageTests: XCTestCase {
         ScrollView { VStack(spacing: 0) { Rect().frame(width: 40, height: 40).id("row"); Rect().frame(width: 40, height: 400) } }.frame(width: 100, height: 100).id("list")
         """
         let context = LoomUIContext(theme: .light, localize: { $0 })
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context, frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 100, height: 100), context: context)
         let screen = try XCTUnwrap(view.surface as? Screen), list = try XCTUnwrap(view.element(id: "list"))
         screen.painter.art = { _, _, _ in true }
         func run(_ name: String) {
@@ -4598,8 +4593,7 @@ final class DesktopStageTests: XCTestCase {
 
     private func withNewDocument(_ set: (LoomView) -> Void) throws -> (view: LoomView, label: Element) {
         let source = "Text(\"words\").selectable().id(\"label\")"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
+        let view = try shownView(source)
         set(view)
         view.update(context: context(.standard), document: try LoomCompiler.compile("state next = 1\n" + source))
         settle()
@@ -4648,8 +4642,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testRowsTheHostChangesMoveToTheirPlaces() throws {
         let source = "state rows = [1, 2, 3]\nVStack(spacing: 0) { for row in rows key row { Rect().fill(\"#ff0000\").frame(width: 40, height: 20).id(\"row-\\(row)\") } }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 40, height: 60), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 40, height: 60))
         let screen = try XCTUnwrap(view.surface as? Screen), policy = LoomRowMotionPolicy(document: try LoomCompiler.compile("""
         meta duration = 0.4
         meta curve = "linear"
@@ -4689,8 +4682,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAPictureOfTheHostFliesToItsPlace() throws {
         let source = "state shown = false\nVStack(spacing: 0) { if shown { Rect().frame(width: 40, height: 40).flightTarget(\"photo\", hold: 0.2).id(\"photo\") } }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 100, height: 100))
         let window = try XCTUnwrap(view.window), layer = SimpleLayer()
         let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         XCTAssertFalse(LoomFlights.launch(LoomFlightLaunch(id: "photo", frame: .zero), in: window))
@@ -4703,8 +4695,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testOverlappingConcealedFlightsKeepTheirLayerHiddenUntilTheLastEnds() throws {
-        let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
-        try show(view)
+        let view = try shownView("Rect().frame(width: 40, height: 40)", CGRect(x: 0, y: 0, width: 100, height: 100))
         let window = try XCTUnwrap(view.window), layer = SimpleLayer()
         XCTAssertTrue(LoomFlights.launch(LoomFlightLaunch(id: "first", frame: CGRect(x: 10, y: 10, width: 20, height: 20), conceals: layer), in: window))
         XCTAssertTrue(LoomFlights.launch(LoomFlightLaunch(id: "second", frame: CGRect(x: 20, y: 20, width: 20, height: 20), conceals: layer), in: window))
@@ -4858,6 +4849,15 @@ final class DesktopStageTests: XCTestCase {
         screen.click(time, button: 1)
         screen.move(far, held: false)
         XCTAssertEqual(heard, ["enter time 90", "tap time 90", "menu time 90", "exit time 90"])
+        heard = []
+        let spoken = stage.screen.accessNodes().filter { $0.element.kind == .text }
+        XCTAssertEqual(spoken.map(\.label), ["at 1:30 stop", "1:30"])
+        XCTAssertEqual(spoken.map(\.role), [.text, .link])
+        XCTAssertEqual(spoken.map { [$0.frame.contains(time), $0.frame.contains(far)] }, [[true, true], [true, false]])
+        try perform(.press, on: "1:30")
+        try perform(.menu, on: "1:30")
+        try perform(.press, on: "at 1:30 stop")
+        XCTAssertEqual(heard, ["tap time 90", "menu time 90"])
         XCTAssertEqual(view.snapshotPicture(in: CGRect(x: 0, y: 0, width: 20, height: 10))?.width, 20)
         XCTAssertEqual(view.renderedImage(ofElement: "text", scale: 2)?.frame, place)
     }
@@ -4975,8 +4975,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAHostScrollsItsDocumentAndHearsAboutIt() throws {
         let source = "VStack(spacing: 0) { Scroll { Rect().frame(width: 40, height: 400) }.frame(width: 40, height: 40).id(\"list\") }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 40, height: 40), context: LoomUIContext(theme: .light, localize: { $0 }))
         var offsets: [CGFloat] = [], ended: [Bool] = []
         let id = view.addScrollObserver { offsets.append($0.scrollOffset.y) }, scroll = try XCTUnwrap(view.firstScroll())
         func arrange() { stage.arrange(in: size, scale: 1, time: 0) }
@@ -5014,8 +5013,7 @@ final class DesktopStageTests: XCTestCase {
         LoomHostMotion.now = { time }
         LoomHostMotion.later = { alarms.append($1) }
         defer { (LoomHostMotion.now, LoomHostMotion.later) = (now, later) }
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
+        let view = try shownView(source)
         let scroll = try XCTUnwrap(view.firstScroll()), middle = CGPoint(x: size.width / 2, y: size.height / 2), edge = CGPoint(x: size.width - 4, y: size.height - 4)
         func arrange(after interval: Double = 0) {
             time += interval
@@ -5136,8 +5134,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAFocusedFieldIsKnownToTheWindow() throws {
         let source = "state name = \"\"\nVStack { TextField(text: $name).frame(width: 40, height: 20).id(\"name\") }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 20), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 40, height: 20), context: LoomUIContext(theme: .light, localize: { $0 }))
         XCTAssertTrue(view.hasTextInput)
         XCTAssertFalse(view.hasEnteredText)
         XCTAssertNil(view.focusedFieldId)
@@ -5161,8 +5158,7 @@ final class DesktopStageTests: XCTestCase {
             TextField(text: $code).frame(width: 10, height: 30).disabled(true).id("off")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 200, height: 40), context: LoomUIContext(theme: .light, localize: { $0 }))
         let screen = try XCTUnwrap(view.surface as? Screen)
         func type(_ text: String) -> [Value?] {
             screen.edit(0, session: screen.painter.field?.session ?? 0, range: nil, text: text, selected: nil)
@@ -5221,8 +5217,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAHostRevealsARowOnceItIsThereAndShakesAField() throws {
         let source = "state shown = false\nScrollView { VStack(spacing: 0) { Rect().frame(width: 40, height: 400) if shown { Rect().frame(width: 40, height: 40).id(\"late\") } Rect().frame(width: 40, height: 10).id(\"field\") } }.frame(width: 40, height: 100)"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 100), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 40, height: 100), context: LoomUIContext(theme: .light, localize: { $0 }))
         let scroll = try XCTUnwrap(view.firstScroll())
         func settle() {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
@@ -5430,8 +5425,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAMinimalRevealMeetsItsEdgeInAWindowAndTheWheelEndsTheWait() throws {
         let source = "state count = 400\nScrollView { List(spacing: 0) { for i in range(count) key i { Rect().fill(\"#3366cc\").frame(height: 50).fillWidth().id(\"r\" + str(i)) } } }.fillWidth().fillHeight()"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
+        let view = try shownView(source)
         let list = try XCTUnwrap(view.firstScroll())
         var ended = 0
         func reveal(_ id: String, _ edge: String, _ previous: String? = nil) {
@@ -5643,8 +5637,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAViewTellsWhenItsFieldHoldsUnfinishedText() throws {
         let source = "state name = \"\"\nVStack(alignment: .leading, spacing: 0) { TextField(\"Name\", text: $name).frame(width: 200, height: 30).id(\"name\") VStack { Rect().frame(width: 200, height: 200).id(\"spot\") } }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
+        let view = try shownView(source)
         try click("name", in: view)
         XCTAssertEqual(view.focusedFieldId, "name")
         XCTAssertFalse(window.focusTarget === view)
@@ -5748,8 +5741,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAnObservedCardAtRestAsksForNoFrames() throws {
         let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 200, height: 100).pointerTransform(reference: \"card\", pitch: 6, yaw: 6, perspective: 800).id(\"face\") }.frame(width: 200, height: 100).id(\"card\")"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 100, y: 100, width: 200, height: 100), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 100, y: 100, width: 200, height: 100))
         let card = try XCTUnwrap(view.surface as? Screen), screens = [stage.screen, card]
         var heard = 0
         let stop = view.observePointer { heard += 1 }
@@ -5790,8 +5782,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testFreezesAndSuspendsPointerTransformsMatchTheHostRules() throws {
         let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 200, height: 100).pointerTransform(reference: \"card\", pitch: 6.5, yaw: 6.5, perspective: 800, returnSpring: 0).id(\"face\") }.frame(width: 200, height: 100).id(\"card\")"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 100, y: 100, width: 200, height: 100), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 100, y: 100, width: 200, height: 100))
         let card = try XCTUnwrap(view.surface as? Screen)
         mouse(0, 290, 110, 0, 0, 0)
         for _ in 0..<12 { draw(after: 1.0 / 60) }
@@ -5851,10 +5842,23 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(wheels, 1)
     }
 
+    private func hosted(_ source: String, _ frame: CGRect? = nil, context custom: LoomUIContext? = nil) throws -> LoomView {
+        LoomView(document: try LoomCompiler.compile(source), context: custom ?? context(.standard), frame: frame ?? CGRect(origin: .zero, size: size), trust: .app)
+    }
+
+    private func shownView(_ source: String, _ frame: CGRect? = nil, context: LoomUIContext? = nil) throws -> LoomView {
+        let view = try hosted(source, frame, context: context)
+        try show(view)
+        return view
+    }
+
+    private func scrollAndPress(_ p: CGPoint) {
+        stage.screen.scroll(p, dx: 0, dy: -30, precise: true)
+        stage.screen.down(p, button: 0, clicks: 1, modifiers: 0)
+        stage.screen.up(p, button: 0, clicks: 1, modifiers: 0)
+    }
+
     func testAViewThatDeclinesThePointerLeavesWheelAndPressToTheViewBelow() throws {
-        func hosted(_ source: String) throws -> LoomView {
-            LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        }
         let list = try hosted(#"Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50).onTap { emit("tap", i) } } } }.id("feed").fillWidth().fillHeight()"#)
         let cover = try hosted("Rect().frame(width: 40, height: 40)"), holder = LoomHostView(frame: CGRect(origin: .zero, size: size))
         var taps = 0, declines = true
@@ -5863,22 +5867,14 @@ final class DesktopStageTests: XCTestCase {
         [list, cover].forEach(holder.addSubview)
         try show(holder)
         let feed = try XCTUnwrap(list.scrollElement(id: "feed")), p = CGPoint(x: 200, y: 300)
-        func use() {
-            stage.screen.scroll(p, dx: 0, dy: -30, precise: true)
-            stage.screen.down(p, button: 0, clicks: 1, modifiers: 0)
-            stage.screen.up(p, button: 0, clicks: 1, modifiers: 0)
-        }
-        use()
+        scrollAndPress(p)
         XCTAssertEqual([feed.scrollOffset.y, CGFloat(taps)], [30, 1])
         declines = false
-        use()
+        scrollAndPress(p)
         XCTAssertEqual([feed.scrollOffset.y, CGFloat(taps)], [30, 1])
     }
 
     func testAViewThatLetsUnpaintedPointsThroughKeepsPressAndWheelOverWhatItShows() throws {
-        func hosted(_ source: String) throws -> LoomView {
-            LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        }
         let list = try hosted(#"Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50).onTap { emit("tap", i) } } } }.id("feed").fillWidth().fillHeight()"#)
         let cover = try hosted("""
         state name = ""
@@ -5899,9 +5895,7 @@ final class DesktopStageTests: XCTestCase {
         let feed = try XCTUnwrap(list.scrollElement(id: "feed")), pane = try XCTUnwrap(cover.scrollElement(id: "pane"))
         func use(_ y: CGFloat) -> [CGFloat] {
             let p = CGPoint(x: 50, y: y)
-            stage.screen.scroll(p, dx: 0, dy: -30, precise: true)
-            stage.screen.down(p, button: 0, clicks: 1, modifiers: 0)
-            stage.screen.up(p, button: 0, clicks: 1, modifiers: 0)
+            scrollAndPress(p)
             return [feed.scrollOffset.y, pane.scrollOffset.y, CGFloat(taps), CGFloat(presses)]
         }
         XCTAssertEqual(use(20), [0, 0, 0, 0])
@@ -5933,7 +5927,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testOnlyTheBackgroundOfAWindowMovesIt() throws {
         let source = #"VStack(spacing: 0) { Rect().frame(width: 400, height: 50); Text("Tap").frame(width: 400, height: 50).onTap { emit("tap") }; Scroll { Rect().frame(width: 100, height: 900) }.frame(width: 400, height: 100) }.frame(width: 400, height: 600)"#
-        try show(LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app))
+        try show(hosted(source))
         XCTAssertEqual([225, 275, 350].map { stage.screen.isBackground(at: CGPoint(x: 200, y: $0)) }, [true, false, false])
     }
 
@@ -6034,8 +6028,7 @@ final class DesktopStageTests: XCTestCase {
             VStack(spacing: 0, alignment: .leading) { Rect().fill("#ff0000").frame(width: 10, height: low) Spacer() }.frame(width: 10, height: 20).id("part")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 10, y: 10, width: 30, height: 28), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 10, y: 10, width: 30, height: 28))
         func pixel(_ image: LoomPixelImage, _ y: Int) -> [UInt8] { Array(image.pixels[y * image.bytesPerRow + 12 ..< y * image.bytesPerRow + 16]) }
         view.backgroundToken = "accent"
         let ground = view.shownColor, part = try XCTUnwrap(view.renderedImage(ofElement: "part", scale: 2))
@@ -6058,8 +6051,7 @@ final class DesktopStageTests: XCTestCase {
         state protects = false
         Rect().fill("#0000ff").fillWidth().fillHeight().hidden(hides).preventsCapture(protects)
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 8, height: 6), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 8, height: 6))
         view.backgroundToken = "accent"
         let ground = view.shownColor
         func first() -> [UInt8]? { view.renderedImage(of: view.bounds, scale: 1).map { Array($0.pixels.prefix(4)) } }
@@ -6075,21 +6067,45 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(first())
     }
 
-    private func shownSearchField() throws -> LoomSearchField {
+    func testTheClearButtonOfASearchFieldIsSpoken() throws {
+        let chrome = "state shown = true\non searchChrome(value, animated) { }\nHStack(spacing: 0) { Media(\"search.editor\").fillWidth().height(30); if shown { Rect().frame(width: 20, height: 20).accessibility(role: \"none\").id(\"search-clear\") } }"
+        let (field, presentation) = try shownSearchField(chrome, origin: CGPoint(x: 40, y: 20))
+        func clear() -> Access.Node? { stage.screen.accessNodes().first { $0.label == "Clear" } }
+        field.focus()
+        field.setString("ab")
+        settle()
+        XCTAssertNil(clear())
+        field.clearAccessibilityLabel = "Clear"
+        XCTAssertEqual(clear()?.role, .button)
+        XCTAssertEqual(clear()?.frame, CGRect(x: 220, y: 25, width: 20, height: 20))
+        XCTAssertEqual(stage.screen.accessNodes().filter { $0.text != nil }.map(\.value), ["ab"])
+        presentation.runtime.set("shown", .bool(false))
+        settle()
+        XCTAssertNil(clear())
+        presentation.runtime.set("shown", .bool(true))
+        settle()
+        for state in [LoomSearchField.State.focus, .none] {
+            try perform(.press, on: "Clear")
+            settle()
+            XCTAssertTrue(field.query.isEmpty && field.state == state)
+        }
+        XCTAssertNil(clear())
+    }
+
+    private func shownSearchField(_ chrome: String = "state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")", origin: CGPoint = .zero) throws -> (LoomSearchField, LoomView) {
         let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
                                     style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .black, placeholderColor: .black))
-        let chrome = "state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")"
         let presentation = field.makeLoomPresentation(document: try LoomCompiler.compile(chrome))
-        presentation.frame = CGRect(x: 0, y: 0, width: 200, height: 30)
+        presentation.frame = CGRect(origin: origin, size: CGSize(width: 200, height: 30))
         try show(presentation)
-        return field
+        return (field, presentation)
     }
 
     func testTheCommandKeysOfASearchFieldReachItsApp() throws {
-        let field = try shownSearchField()
+        let (field, _) = try shownSearchField()
         func press(_ name: String, _ modifiers: UInt32 = 0) throws {
-            key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), modifiers)
+            try self.press(name, modifiers)
             settle()
         }
         var asked: [LoomFieldCommand] = [], takesThem = true
@@ -6133,7 +6149,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testTheTextOfASearchFieldStartsAtTheEdgeItsFirstLetterAsksFor() throws {
         defer { LoomView.setInterfaceRightToLeft(false) }
-        let field = try shownSearchField()
+        let (field, _) = try shownSearchField()
         field.focus()
         settle()
         let editor = try XCTUnwrap((field.textInput as? LoomViewInput)?.view?.surface as? Screen)
@@ -6158,8 +6174,7 @@ final class DesktopStageTests: XCTestCase {
     func testAHostFindsATokenWhereAClickTakesIt() throws {
         let people = (1...30).map { "[\"id\": \($0), \"title\": \"P\($0)\"]" }.joined(separator: ", ")
         let source = "state query = \"\"\nVStack(spacing: 0, alignment: .leading) { Rect().frame(width: 40, height: 30) TokenField(\"To\", text: $query, tokens: [\(people)]).padding(6).frame(width: 180).id(\"people\") }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 160), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 200, height: 160))
         let field = try XCTUnwrap(view.element(id: "people")), screen = try XCTUnwrap(view.surface as? Screen)
         func selected() -> [String] { screen.accessNodes().filter { $0.role == .button && $0.selected == true }.map(\.label) }
         for (id, wheel) in [(2, 0.0), (30, -400)] {
@@ -6331,8 +6346,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAHostDecidesWhetherItsDocumentTakesKeys() throws {
         let source = "state keys = 0\non key(name) { keys = keys + 1 }\nRect().frame(width: 40, height: 40)"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 40, height: 40), context: LoomUIContext(theme: .light, localize: { $0 }))
         let surface = try XCTUnwrap(view.surface as? Screen)
         XCTAssertTrue(surface.takes("enter", modifiers: 0))
         view.routesKeys = false
@@ -6602,8 +6616,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testAHostKeepsTheFocusOfAFieldAfterItsDocumentChanges() throws {
         let source = "state name = \"\"\nVStack(alignment: .leading, spacing: 0) { TextField(\"Name\", text: $name).frame(width: 200, height: 30).id(\"name\") Rect().fill(.accent).frame(width: 200, height: 40).onTap {}.id(\"spot\") }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
+        let view = try shownView(source)
         func keeps() throws -> Bool {
             try click("name", in: view)
             XCTAssertEqual(view.focusedFieldId, "name")
@@ -6648,8 +6661,7 @@ final class DesktopStageTests: XCTestCase {
     func testAFieldTakesNoLettersAfterItsWindowOrItsPageTookTheFocus() throws {
         let field = "TextField(text: $%@).frame(width: 200, height: 30).id(\"%@\")"
         let source = "state first = \"\"\nstate last = \"\"\nVStack(alignment: .leading, spacing: 0) { \(field.replacingOccurrences(of: "%@", with: "first")) \(field.replacingOccurrences(of: "%@", with: "last")) }"
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
+        let view = try shownView(source)
         func texts(typing letter: String) -> [String?] {
             Desktop.screen?.type(letter)
             settle()
@@ -6680,8 +6692,7 @@ final class DesktopStageTests: XCTestCase {
             Rect().fill(.accent).frame(width: 80, height: 30).onTap { plainTaps = plainTaps + 1 }.onLongPress { plainHolds = plainHolds + 1 }.id("plain")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 15, y: 20, width: 200, height: 100), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 15, y: 20, width: 200, height: 100))
         func press(_ id: String, covered: Bool, holds: Bool) throws {
             let rect = view.rect(of: try XCTUnwrap(view.element(id: id))), point = view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
             self.press(1, point)
@@ -6708,8 +6719,7 @@ final class DesktopStageTests: XCTestCase {
             }.frame(width: 120, height: 40).onTap { rows = rows + 1 }.id("row")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
+        let view = try shownView(source)
         let row = try XCTUnwrap(view.element(id: "row")), corner = view.rect(of: row).origin, painter = try XCTUnwrap(view.surface as? Screen).painter
         func taps(from start: CGFloat, to end: CGFloat) -> [Value?] {
             press(1, CGPoint(x: corner.x + start, y: corner.y + 20))
@@ -6728,8 +6738,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     private func pulsing(_ source: String) throws -> (view: LoomView, painter: Painter) {
-        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 40, height: 40))
         let screen = try XCTUnwrap(view.surface as? Screen), since = LoomHostClock.now - 0.25
         view.pulseFocus(id: "row", since: since)
         let pulse = try XCTUnwrap(screen.painter.pulses[try XCTUnwrap(view.element(id: "row"))])
@@ -6794,8 +6803,7 @@ final class DesktopStageTests: XCTestCase {
         """
         var virtual = context(.standard)
         virtual.virtualizesLists = true
-        let view = LoomView(document: try LoomCompiler.compile(source), context: virtual, frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
-        try show(view)
+        let view = try shownView(source, CGRect(x: 0, y: 0, width: 100, height: 100), context: virtual)
         let scroll = try XCTUnwrap(view.element(id: "scroll")), model = NSObject()
         var events: [String] = [], policy: (id: String, includes: Bool, model: AnyObject?) = ("review", true, model)
         view.onEmit = { name, _ in events.append("\(name) \(Int(scroll.scrollOffset.y))") }
@@ -6981,21 +6989,18 @@ final class DesktopStageTests: XCTestCase {
         ])
     }
 
+    private func tabStops(_ walk: Walk, _ count: Int, shift: Bool = false) throws -> [String] {
+        try (0..<count).map { _ in
+            try press("tab", shift ? 1 : 0)
+            return holder(walk) ?? "none"
+        }
+    }
+
     func testTabWalksEveryDocumentOfTheWindowInReadingOrderAndShiftTabWalksBack() throws {
         let walk = try appLike()
         try begin(walk, at: "compose")
-        var seen: [String] = ["compose"]
-        for _ in 0 ..< 8 {
-            try press("tab")
-            seen.append(holder(walk) ?? "none")
-        }
-        XCTAssertEqual(seen, ["compose", "query", "row1", "row2", "tabbar", "title", "message", "send", "compose"])
-        var back: [String] = []
-        for _ in 0 ..< 4 {
-            try press("tab", 1)
-            back.append(holder(walk) ?? "none")
-        }
-        XCTAssertEqual(back, ["send", "message", "title", "tabbar"])
+        XCTAssertEqual(["compose"] + (try tabStops(walk, 8)), ["compose", "query", "row1", "row2", "tabbar", "title", "message", "send", "compose"])
+        XCTAssertEqual((try tabStops(walk, 4, shift: true)), ["send", "message", "title", "tabbar"])
     }
 
     func testDocumentsThatDeclineClicksOrLetThemThroughAreStillWalked() throws {
@@ -7019,12 +7024,7 @@ final class DesktopStageTests: XCTestCase {
             walk.stage.draw(in: CGSize(width: 600, height: 400))
         }
         try begin(walk, at: "a")
-        var seen: [String] = []
-        for _ in 0 ..< 3 {
-            try press("tab")
-            seen.append(holder(walk) ?? "none")
-        }
-        XCTAssertEqual(seen, ["b", "a", "b"])
+        XCTAssertEqual((try tabStops(walk, 3)), ["b", "a", "b"])
     }
 
     func testTabLeavesATextFieldForTheNextDocumentAfterTheLayoutHasSettled() throws {
@@ -7048,11 +7048,49 @@ final class DesktopStageTests: XCTestCase {
     func testOneDocumentAloneStillCycles() throws {
         let walk = try walk([(["first", "last"], CGRect(x: 0, y: 0, width: 100, height: 100), true, false)])
         try begin(walk, at: "first")
-        var seen: [String] = []
-        for _ in 0 ..< 3 {
-            try press("tab")
-            seen.append(holder(walk) ?? "none")
-        }
-        XCTAssertEqual(seen, ["last", "first", "last"])
+        XCTAssertEqual((try tabStops(walk, 3)), ["last", "first", "last"])
+    }
+
+    func testDesktopStageReportsComposingForFieldAndEditorAndResetsCursorForModal() throws {
+        prepareDesktopText()
+        DesktopStage.install()
+        let size = CGSize(width: 400, height: 300)
+        let fieldView = LoomView(document: try LoomCompiler.compile("state text = \"\"\nTextField(text: $text).fillWidth().frame(height: 40).id(\"field\")"),
+                                 frame: CGRect(x: 20, y: 20, width: 200, height: 40), trust: .app)
+        let editorView = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"),
+                                  frame: CGRect(x: 20, y: 100, width: 200, height: 80), trust: .app)
+        let window = LoomViewWindow(size: size)
+        window.root.addSubview(fieldView)
+        window.root.addSubview(editorView)
+        let stage = try DesktopStage(window, title: "IME")
+        stage.show()
+        defer { Desktop.leaveStage() }
+        let editor = LoomTypesetEditor()
+        editor.caretBlinkInterval = 0
+        editor.attach(to: editorView)
+        defer { editor.detach() }
+        stageFrames(size, 4, step: 0.5)
+
+        let fieldScreen = try XCTUnwrap(fieldView.surface as? Screen)
+        fieldScreen.click(CGPoint(x: 40, y: 20))
+        stageFrames(size, 2, step: 0.5)
+        XCTAssertFalse(window.isComposing)
+        let fieldSession = try XCTUnwrap(fieldScreen.painter.field?.session)
+        fieldScreen.edit(1, session: fieldSession, range: nil, text: "に", selected: 1..<1)
+        XCTAssertTrue(stage.isComposingText)
+        XCTAssertTrue(window.isComposing)
+        fieldScreen.edit(0, session: fieldSession, range: nil, text: "に", selected: nil)
+        XCTAssertFalse(stage.isComposingText)
+        XCTAssertFalse(window.isComposing)
+
+        window.makeFirstResponder(editorView)
+        editor.mark("漢", selecting: NSRange(location: 1, length: 0), replacing: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(window.isComposing)
+        editor.unmark()
+        XCTAssertFalse(window.isComposing)
+
+        let renderWindow = TestRenderWindow()
+        renderWindow.perform { LoomModalMorph.arrowCursor() }
+        XCTAssertEqual(renderWindow.cursors, [UInt32(LOOM_CURSOR_ARROW)])
     }
 }

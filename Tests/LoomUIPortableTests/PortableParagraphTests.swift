@@ -5,12 +5,6 @@ import Foundation
 import XCTest
 
 final class PortableParagraphTests: XCTestCase {
-    private final class FixedShaper: LoomTextShaper {
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            (0 ..< text.utf16.count).map { LoomGlyphCluster(range: NSRange(location: $0, length: 1), advance: 10, rightToLeft: false) }
-        }
-    }
-
     private let font = LoomFont(name: "Fixed", size: 13, ascender: 12, descender: -3, capHeight: 9)
 
     override func setUp() {

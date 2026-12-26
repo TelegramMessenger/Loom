@@ -4,20 +4,29 @@ import LoomGeometry
 public struct LoomGlyphCluster: Equatable {
     public let range: NSRange
     public let advance: CGFloat
-    public let rightToLeft: Bool
     public let hasColor: Bool
 
-    public init(range: NSRange, advance: CGFloat, rightToLeft: Bool = false, hasColor: Bool = false) {
+    public init(range: NSRange, advance: CGFloat, hasColor: Bool = false) {
         self.range = range
         self.advance = advance
-        self.rightToLeft = rightToLeft
         self.hasColor = hasColor
+    }
+}
+
+public struct LoomReadingPart: Equatable {
+    public let end: Int
+    public let level: Int
+    public let paragraph: Int
+
+    public init(end: Int, level: Int, paragraph: Int) {
+        (self.end, self.level, self.paragraph) = (end, level, paragraph)
     }
 }
 
 public protocol LoomTextShaper: AnyObject {
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster]
     func lineBreaks(in text: String) -> [Int]?
+    func readingParts(of text: String) -> [LoomReadingPart]
     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask?
 }
 
@@ -35,6 +44,7 @@ public struct LoomTextMask {
 
 extension LoomTextShaper {
     public func lineBreaks(in text: String) -> [Int]? { nil }
+    public func readingParts(of text: String) -> [LoomReadingPart] { LoomEstimatedTextShaper.readingParts(of: text) }
     public func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? { nil }
 }
 
@@ -66,22 +76,9 @@ public struct LoomClusterStyle {
 }
 
 public final class LoomClusterLine: LoomLineGeometry {
-    enum Direction {
-        case leftToRight
-        case rightToLeft
-        case number
-        case numberSeparator
-        case numberSign
-        case neutral
-        case tab
-
-        var isStrong: Bool { self == .leftToRight || self == .rightToLeft }
-    }
-
     struct Cluster {
         let range: NSRange
         let advance: CGFloat
-        let direction: Direction
         let isWhitespace: Bool
         var isTab = false
         var style: Int
@@ -89,11 +86,11 @@ public final class LoomClusterLine: LoomLineGeometry {
         var hasColor = false
 
         func moved(by delta: Int) -> Self {
-            Self(range: NSRange(location: range.location + delta, length: range.length), advance: advance, direction: direction, isWhitespace: isWhitespace, isTab: isTab, style: style, isToken: isToken, hasColor: hasColor)
+            Self(range: NSRange(location: range.location + delta, length: range.length), advance: advance, isWhitespace: isWhitespace, isTab: isTab, style: style, isToken: isToken, hasColor: hasColor)
         }
 
         func resolved(_ space: CGFloat) -> Self {
-            Self(range: range, advance: space + advance, direction: direction, isWhitespace: isWhitespace, style: style, isToken: isToken, hasColor: hasColor)
+            Self(range: range, advance: space + advance, isWhitespace: isWhitespace, isTab: isTab, style: style, isToken: isToken, hasColor: hasColor)
         }
     }
 
@@ -123,7 +120,8 @@ public final class LoomClusterLine: LoomLineGeometry {
     let clusters: [Cluster]
     private let styles: [LoomClusterStyle]
     private let logical: [Int]
-    private let readsRightToLeft: Bool
+    let levels: [Int]
+    let readsRightToLeft: Bool
 
     struct Measure {
         let metrics: LoomLineMetrics
@@ -133,16 +131,11 @@ public final class LoomClusterLine: LoomLineGeometry {
         let levels: [Int]
         let order: [Int]
 
-        init(_ clusters: ArraySlice<Cluster>, styles: [LoomClusterStyle], isRightToLeft: Bool, levels known: [Int]? = nil) {
+        init(_ clusters: ArraySlice<Cluster>, styles: [LoomClusterStyle], isRightToLeft: Bool, levels known: [Int]) {
             var width: CGFloat = 0, ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-            var style = -1, hasLeftToRight = false, hasRightToLeft = false
+            var style = -1
             for cluster in clusters {
                 width += cluster.advance
-                switch cluster.direction {
-                case .leftToRight, .number: hasLeftToRight = true
-                case .rightToLeft: hasRightToLeft = true
-                default: break
-                }
                 guard cluster.style != style else { continue }
                 let font = styles[cluster.style].font, isFirst = style < 0
                 ascent = isFirst ? font.ascender : max(ascent, font.ascender)
@@ -155,13 +148,12 @@ public final class LoomClusterLine: LoomLineGeometry {
                 if !cluster.isWhitespace, cluster.advance == 0 { continue }
                 guard cluster.isWhitespace else { break }
                 trailing += cluster.advance
-                hasTab = hasTab || cluster.direction == .tab
+                hasTab = hasTab || cluster.isTab
                 if !hasTab { hanging += cluster.advance }
             }
             start = isRightToLeft ? -hanging : 0
-            let base = isRightToLeft ? 1 : 0
-            let isMixed = known?.contains { $0 != base } ?? (isRightToLeft ? hasLeftToRight : hasRightToLeft)
-            levels = isMixed ? known ?? LoomClusterLine.levels(Array(clusters), isRightToLeft: isRightToLeft) : []
+            levels = LoomClusterLine.settled(known, clusters, paragraph: isRightToLeft ? 1 : 0)
+            let isMixed = !levels.isEmpty
             order = LoomClusterLine.visualOrder(levels)
             if isMixed {
                 width = order.reduce(start) { $0 + clusters[clusters.startIndex + $1].advance } - start
@@ -174,7 +166,7 @@ public final class LoomClusterLine: LoomLineGeometry {
         }
     }
 
-    fileprivate init(_ clusters: [Cluster], styles: [LoomClusterStyle], range: NSRange, isRightToLeft: Bool, cut: Range<Int>?, measuring: Bool, levels known: [Int]? = nil) {
+    fileprivate init(_ clusters: [Cluster], styles: [LoomClusterStyle], range: NSRange, isRightToLeft: Bool, cut: Range<Int>?, measuring: Bool, levels known: [Int]) {
         self.clusters = clusters
         self.styles = styles
         readsRightToLeft = isRightToLeft
@@ -184,12 +176,13 @@ public final class LoomClusterLine: LoomLineGeometry {
         metrics = measure.metrics
         containsRightToLeft = measure.containsRightToLeft
         startsRightToLeft = measure.startsRightToLeft
+        levels = measure.levels
         guard !measuring else {
             glyphs = []
             logical = []
             return
         }
-        let levels = measure.levels, order = measure.order
+        let order = measure.order
         var x = measure.start
         var placed: [Glyphs] = []
         var positions = [Int](repeating: -1, count: clusters.count)
@@ -214,7 +207,7 @@ public final class LoomClusterLine: LoomLineGeometry {
 
     private init(_ line: LoomClusterLine, movedBy delta: Int) {
         characterRange = NSRange(location: line.characterRange.location + delta, length: line.characterRange.length)
-        (metrics, cut, styles, logical, readsRightToLeft) = (line.metrics, line.cut, line.styles, line.logical, line.readsRightToLeft)
+        (metrics, cut, styles, logical, levels, readsRightToLeft) = (line.metrics, line.cut, line.styles, line.logical, line.levels, line.readsRightToLeft)
         (containsRightToLeft, startsRightToLeft) = (line.containsRightToLeft, line.startsRightToLeft)
         glyphs = line.glyphs.map { $0.moved(by: delta) }
         clusters = line.clusters.map { $0.moved(by: delta) }
@@ -317,9 +310,9 @@ public final class LoomClusterLine: LoomLineGeometry {
         let tail = clusters.dropFirst(head.count).suffix(truncation == .end ? 0 : Self.count(clusters.reversed(), fitting: share)).drop { $0.isWhitespace }
         let start = head.last.map { NSMaxRange($0.range) } ?? characterRange.location
         let end = max(start, tail.first?.range.location ?? NSMaxRange(characterRange))
-        var levels: [Int]?
-        if !clusters.isEmpty, readsRightToLeft || clusters.contains(where: { $0.direction == .rightToLeft }) {
-            let whole = Self.levels(clusters, isRightToLeft: readsRightToLeft)
+        var placed: [Int] = []
+        if !clusters.isEmpty, readsRightToLeft || !levels.isEmpty {
+            let whole = levels.isEmpty ? [Int](repeating: 1, count: clusters.count) : levels
             let hidden = clusters[head.count..<tail.startIndex]
             var beside = (tail.isEmpty ? hidden.firstIndex { !$0.isWhitespace } : hidden.lastIndex { !$0.isWhitespace }) ?? max(0, head.count - 1)
             if !tail.isEmpty, !head.isEmpty {
@@ -329,17 +322,12 @@ public final class LoomClusterLine: LoomLineGeometry {
                     beside = head.count - 1
                 }
             }
-            var placed = Array(whole[..<head.count])
+            placed = Array(whole[..<head.count])
             placed.append(contentsOf: repeatElement(whole[beside], count: token.count))
             placed.append(contentsOf: whole[tail.indices])
-            levels = placed
         }
         return LoomClusterLine(head + token + tail, styles: styles + mark.styles, range: characterRange, isRightToLeft: readsRightToLeft, cut: start..<end,
-                               measuring: measuring, levels: levels)
-    }
-
-    static func isRightToLeft(_ clusters: [Cluster]) -> Bool {
-        clusters.first { $0.direction.isStrong }?.direction == .rightToLeft
+                               measuring: measuring, levels: placed)
     }
 
     private static func count(_ clusters: [Cluster], fitting width: CGFloat) -> Int {
@@ -363,56 +351,14 @@ public final class LoomClusterLine: LoomLineGeometry {
         }
     }
 
-    private static func levels(_ clusters: [Cluster], isRightToLeft: Bool) -> [Int] {
-        let base = isRightToLeft ? 1 : 0
-        let end = clusters.count - clusters.reversed().prefix { $0.isWhitespace }.count
-        let directions = resolvedDirections(clusters, isRightToLeft: isRightToLeft)
-        func side(_ direction: Direction) -> Int { direction == .leftToRight ? base * 2 : 1 }
-        var levels = [Int](repeating: base, count: clusters.count)
-        var index = 0
-        var previous = base
-        while index < end {
-            if directions[index] != .neutral {
-                previous = side(directions[index])
-                levels[index] = directions[index] == .number ? 2 : previous
-                index += 1
-                continue
-            }
-            let next = directions[index..<end].firstIndex { $0 != .neutral } ?? end
-            let following = next < end ? side(directions[next]) : base
-            for neutral in index..<next { levels[neutral] = previous == following ? previous : base }
-            index = next
+    private static func settled(_ levels: [Int], _ clusters: ArraySlice<Cluster>, paragraph: Int) -> [Int] {
+        var levels = levels, isAtTheEnd = true
+        for index in levels.indices.reversed() {
+            let cluster = clusters[clusters.startIndex + index]
+            isAtTheEnd = cluster.isTab || isAtTheEnd && cluster.isWhitespace
+            if isAtTheEnd { levels[index] = paragraph }
         }
-        for tab in clusters.indices where clusters[tab].direction == .tab {
-            var index = tab
-            while index >= 0, clusters[index].isWhitespace, levels[index] != base {
-                levels[index] = base
-                index -= 1
-            }
-        }
-        return levels
-    }
-
-    private static func resolvedDirections(_ clusters: [Cluster], isRightToLeft: Bool) -> [Direction] {
-        var directions = clusters.map { $0.direction == .tab ? .neutral : $0.direction }
-        for index in directions.indices where directions[index] == .numberSeparator {
-            let joinsNumbers = index > 0 && directions[index - 1] == .number && index + 1 < directions.count && directions[index + 1] == .number
-            directions[index] = joinsNumbers ? .number : .neutral
-        }
-        var index = 0
-        while index < directions.count {
-            let end = directions[index...].firstIndex { $0 != .numberSign } ?? directions.count
-            guard end > index else { index += 1; continue }
-            let touchesNumber = index > 0 && directions[index - 1] == .number || end < directions.count && directions[end] == .number
-            for sign in index..<end { directions[sign] = touchesNumber ? .number : .neutral }
-            index = end
-        }
-        var strong = isRightToLeft ? Direction.rightToLeft : .leftToRight
-        for index in directions.indices {
-            if directions[index].isStrong { strong = directions[index] }
-            if directions[index] == .number, strong == .leftToRight { directions[index] = .leftToRight }
-        }
-        return directions
+        return levels.contains { $0 != paragraph } ? levels : []
     }
 
     private static func visualOrder(_ levels: [Int]) -> [Int] {
@@ -437,7 +383,7 @@ public struct LoomClusterBreaker {
     private let source: NSString
     private let breaks: [Bool]
     private let isHardBreak: [Bool]
-    private let paragraphs: [(end: Int, isRightToLeft: Bool)]
+    private let parts: [LoomReadingPart]
     private let containsTabs: Bool
     private let holdsSpaces: Bool
     private var measuring = false
@@ -462,7 +408,7 @@ public struct LoomClusterBreaker {
             }
 
             fileprivate init(_ part: Part, styles: [LoomClusterStyle]) {
-                let measure = LoomClusterLine.Measure(part.clusters, styles: styles, isRightToLeft: part.isRightToLeft)
+                let measure = LoomClusterLine.Measure(part.clusters, styles: styles, isRightToLeft: part.isRightToLeft, levels: part.levels)
                 characterRange = part.range
                 metrics = measure.metrics
                 cut = nil
@@ -509,9 +455,10 @@ public struct LoomClusterBreaker {
         let clusters: ArraySlice<LoomClusterLine.Cluster>
         let range: NSRange
         let isRightToLeft: Bool
+        let levels: [Int]
     }
 
-    fileprivate init(_ text: LoomClusterText, lineBreaks: [Int]?, earlier: LoomClusterBreaker?) {
+    fileprivate init(_ text: LoomClusterText, lineBreaks: [Int]?, parts: [LoomReadingPart], earlier: LoomClusterBreaker?) {
         self.text = text
         let source = text.string as NSString
         self.source = source
@@ -530,19 +477,9 @@ public struct LoomClusterBreaker {
             isHardBreak = earlier.isHardBreak[..<kept] + isHardBreak
         }
         self.clusters = clusters
-        var paragraphs: [(end: Int, isRightToLeft: Bool)] = []
-        var direction = LoomClusterLine.Direction.neutral, containsTabs = false
-        for index in clusters.indices {
-            if clusters[index].isTab { containsTabs = true }
-            if !direction.isStrong { direction = clusters[index].direction }
-            if isHardBreak[index] || index == clusters.count - 1 {
-                paragraphs.append((index + 1, direction == .rightToLeft))
-                direction = .neutral
-            }
-        }
         self.isHardBreak = isHardBreak
-        self.paragraphs = paragraphs
-        self.containsTabs = containsTabs
+        self.parts = parts
+        containsTabs = clusters.contains(where: \.isTab)
         holdsSpaces = earlier?.holdsSpaces == true || units.contains { Self.keepsLineTogether(UInt32($0)) }
         if let lineBreaks {
             var next = 0
@@ -555,20 +492,7 @@ public struct LoomClusterBreaker {
             if kept > 0, let earlier {
                 var same = 0
                 while same < kept, computed[same] == earlier.breaks[same] { same += 1 }
-                var p = 0
-                while same > 0, p < paragraphs.count, p < earlier.paragraphs.count {
-                    if paragraphs[p].isRightToLeft != earlier.paragraphs[p].isRightToLeft {
-                        same = p == 0 ? 0 : min(same, paragraphs[p - 1].end)
-                        break
-                    }
-                    if paragraphs[p].end >= same { break }
-                    if paragraphs[p].end != earlier.paragraphs[p].end {
-                        same = min(same, min(paragraphs[p].end, earlier.paragraphs[p].end))
-                        break
-                    }
-                    p += 1
-                }
-                unchangedBreakLength = same == 0 ? 0 : NSMaxRange(clusters[same - 1].range)
+                unchangedBreakLength = same == 0 ? 0 : min(NSMaxRange(clusters[same - 1].range), Self.unchangedLength(parts, earlier.parts))
             } else {
                 unchangedBreakLength = 0
             }
@@ -585,6 +509,17 @@ public struct LoomClusterBreaker {
         }
     }
 
+    private static func unchangedLength(_ parts: [LoomReadingPart], _ earlier: [LoomReadingPart]) -> Int {
+        let whole = [LoomReadingPart(end: .max, level: 0, paragraph: 0)]
+        var length = 0
+        for (part, old) in zip(parts.isEmpty ? whole : parts, earlier.isEmpty ? whole : earlier) {
+            guard (part.level, part.paragraph) == (old.level, old.paragraph) else { break }
+            length = min(part.end, old.end)
+            if part.end != old.end { break }
+        }
+        return length
+    }
+
     public var drawnWidth: CGFloat {
         var widest: CGFloat = 0, start = 0
         for index in clusters.indices where isHardBreak[index] || index == clusters.count - 1 {
@@ -598,7 +533,7 @@ public struct LoomClusterBreaker {
     public func suggestedCount(at start: Int, width: CGFloat) -> Int {
         guard width > 0, start < length else { return 0 }
         let first = index(at: start)
-        let isRightToLeft = isRightToLeft(atCluster: first)
+        let isRightToLeft = isRightToLeft(at: start)
         var stops = LoomTabStops(isRightToLeft: isRightToLeft)
         var lastBreak = first
         var end = clusters.count
@@ -646,7 +581,7 @@ public struct LoomClusterBreaker {
     public func clusterEnd(at start: Int, width: CGFloat) -> Int {
         guard start < length, let last = clusters.last, start < NSMaxRange(last.range) else { return start }
         let first = index(at: start)
-        var stops = LoomTabStops(isRightToLeft: isRightToLeft(atCluster: first))
+        var stops = LoomTabStops(isRightToLeft: isRightToLeft(at: start))
         var end = first
         while end < clusters.count, !isHardBreak[end] {
             stops.add(clusters[end].advance, isTab: clusters[end].isTab)
@@ -711,7 +646,7 @@ public struct LoomClusterBreaker {
 
     public func line(at start: Int, count: Int, offset: Double? = nil) -> LoomClusterLine {
         let part = part(at: start, count: count)
-        return LoomClusterLine(Array(part.clusters), styles: text.styles, range: part.range, isRightToLeft: part.isRightToLeft, cut: nil, measuring: measuring)
+        return LoomClusterLine(Array(part.clusters), styles: text.styles, range: part.range, isRightToLeft: part.isRightToLeft, cut: nil, measuring: measuring, levels: part.levels)
     }
 
     fileprivate func measure(at start: Int, count: Int) -> Measurer.Line {
@@ -720,9 +655,9 @@ public struct LoomClusterBreaker {
 
     private func part(at start: Int, count: Int) -> Part {
         let range = NSRange(location: start, length: max(0, min(count, length - start)))
-        let first = index(at: start), end = index(at: NSMaxRange(range)), isRightToLeft = isRightToLeft(atCluster: first)
+        let first = index(at: start), end = index(at: NSMaxRange(range)), isRightToLeft = isRightToLeft(at: start)
         let part = splitsRun(at: first) || splitsRun(at: end) ? text.clusters(in: range, source: source)[...] : clusters[first..<end]
-        return Part(clusters: containsTabs ? LoomClusterLine.resolvingTabs(Array(part), isRightToLeft: isRightToLeft)[...] : part, range: range, isRightToLeft: isRightToLeft)
+        return Part(clusters: containsTabs ? LoomClusterLine.resolvingTabs(Array(part), isRightToLeft: isRightToLeft)[...] : part, range: range, isRightToLeft: isRightToLeft, levels: levels(of: part))
     }
 
     public func rest(at start: Int, offset: Double? = nil) -> LoomClusterLine {
@@ -733,9 +668,20 @@ public struct LoomClusterBreaker {
         clusters.prefixEnd { NSMaxRange($0.range) <= location }
     }
 
-    private func isRightToLeft(atCluster cluster: Int) -> Bool {
-        let paragraph = paragraphs.prefixEnd { $0.end <= cluster }
-        return paragraph < paragraphs.count && paragraphs[paragraph].isRightToLeft
+    private func part(at location: Int) -> Int { parts.prefixEnd { $0.end <= location } }
+
+    private func isRightToLeft(at location: Int) -> Bool {
+        let part = part(at: location)
+        return part < parts.count && parts[part].paragraph == 1
+    }
+
+    private func levels(of clusters: ArraySlice<LoomClusterLine.Cluster>) -> [Int] {
+        guard let first = clusters.first, !parts.isEmpty else { return [] }
+        var part = part(at: first.range.location)
+        return clusters.map { cluster in
+            while parts[part].end <= cluster.range.location { part += 1 }
+            return parts[part].level
+        }
     }
 
     public func lastLine(at start: Int, count: Int, width: CGFloat, truncation: LoomTextTruncation, token: () -> LoomClusterLine) -> (line: LoomClusterLine, source: LoomClusterLine) {
@@ -820,7 +766,7 @@ public struct LoomClusterText {
     public var firstFont: LoomFont? { styles.first?.font }
 
     public func breaker(growing earlier: LoomClusterBreaker? = nil) -> LoomClusterBreaker {
-        LoomClusterBreaker(self, lineBreaks: shaper.lineBreaks(in: string), earlier: earlier)
+        LoomClusterBreaker(self, lineBreaks: shaper.lineBreaks(in: string), parts: shaper.readingParts(of: string), earlier: earlier)
     }
 
     fileprivate func unchangedLength(since earlier: LoomClusterText) -> Int {
@@ -852,18 +798,17 @@ public struct LoomClusterText {
         let units = supplied ?? Array(selected.utf16)
         var clusters: [LoomClusterLine.Cluster] = []
         clusters.reserveCapacity(selection.length)
-        func append(_ range: NSRange, advance: CGFloat, isRightToLeft: Bool, hasColor: Bool = false, style: Int) {
+        func append(_ range: NSRange, advance: CGFloat, hasColor: Bool = false, style: Int) {
             let start = range.location - selection.location
-            let kind = Self.kind(units, start..<(start + range.length), isRightToLeft: isRightToLeft)
-            clusters.append(.init(range: range, advance: advance, direction: kind.direction, isWhitespace: kind.isWhitespace,
-                                  isTab: kind.direction == .tab, style: style, hasColor: hasColor))
+            clusters.append(.init(range: range, advance: advance, isWhitespace: units[start..<(start + range.length)].allSatisfy(Self.isWhitespace),
+                                  isTab: range.length == 1 && units[start] == 0x09, style: style, hasColor: hasColor))
         }
         var first = selection.location == 0 ? 0 : runs.prefixEnd { NSMaxRange($0.range) <= selection.location }
         while first < runs.count, runs[first].range.location < NSMaxRange(selection) {
             let style = styles[first]
             var last = first
             if let width = style.attachment {
-                append(NSIntersectionRange(selection, runs[first].range), advance: width + style.gap, isRightToLeft: false, style: first)
+                append(NSIntersectionRange(selection, runs[first].range), advance: width + style.gap, style: first)
                 first += 1
                 continue
             }
@@ -878,53 +823,15 @@ public struct LoomClusterText {
                 }
                 let advance = units[location - selection.location] == 0x09 ? 0 : cluster.advance
                 append(NSRange(location: location, length: cluster.range.length), advance: advance + (location + cluster.range.length >= end ? gap : 0),
-                       isRightToLeft: cluster.rightToLeft, hasColor: cluster.hasColor, style: first)
+                       hasColor: cluster.hasColor, style: first)
             }
             first = last + 1
         }
         return clusters
     }
 
-    static func kind(_ units: [UInt16], _ range: Range<Int>, isRightToLeft: Bool) -> (isWhitespace: Bool, direction: LoomClusterLine.Direction) {
-        let strong = isRightToLeft ? LoomClusterLine.Direction.rightToLeft : .leftToRight
-        if range.count == 1 {
-            let unit = units[range.lowerBound]
-            if isLetter(unit) { return (false, strong) }
-            if unit < 0x80 {
-                switch unit {
-                case 0x09: return (true, .tab)
-                case 0x20, 0x0A...0x0D: return (true, .neutral)
-                case 0x30...0x39: return (false, .number)
-                case 0x2B...0x2F, 0x3A: return (false, .numberSeparator)
-                case 0x23...0x25: return (false, .numberSign)
-                default: return (false, .neutral)
-                }
-            }
-            if let scalar = Unicode.Scalar(UInt32(unit)) {
-                let properties = scalar.properties
-                let isWhitespace = properties.isWhitespace
-                if properties.isAlphabetic { return (isWhitespace, strong) }
-                if properties.numericType != nil { return (isWhitespace, .number) }
-                if unit == 0xA0 { return (isWhitespace, .numberSeparator) }
-                let isSign = unit == 0xB0 || properties.generalCategory == .currencySymbol
-                return (isWhitespace, isSign ? .numberSign : .neutral)
-            }
-        }
-        let units = units[range], scalars = String(decoding: units, as: UTF16.self).unicodeScalars
-        let isWhitespace = scalars.allSatisfy(\.properties.isWhitespace)
-        if scalars.contains(where: \.properties.isAlphabetic) { return (isWhitespace, strong) }
-        if scalars.contains(where: { $0.properties.numericType != nil }) { return (isWhitespace, .number) }
-        if units.count == 1, units.first == 0xA0 { return (isWhitespace, .numberSeparator) }
-        let isSign = units.count == 1 && units.first == 0xB0 || scalars.first?.properties.generalCategory == .currencySymbol
-        return (isWhitespace, isSign ? .numberSign : .neutral)
-    }
-
-    private static func isLetter(_ unit: UInt16) -> Bool {
-        switch unit {
-        case 0x41...0x5A, 0x61...0x7A, 0xC0...0xD6, 0xD8...0xF6, 0xF8...0x2C1, 0x400...0x481, 0x48A...0x52F, 0x5D0...0x5EA, 0x620...0x657,
-             0x3041...0x3096, 0x30A1...0x30FA, 0x4E00...0x9FEF, 0xAC00...0xD7A3: return true
-        default: return false
-        }
+    static func isWhitespace(_ unit: UInt16) -> Bool {
+        unit < 0x1680 ? unit == 0x20 || (0x09...0x0D).contains(unit) || unit == 0x85 || unit == 0xA0 : Unicode.Scalar(unit)?.properties.isWhitespace == true
     }
 
     public func mark(_ text: String, font: LoomFont, color: LoomColor) -> LoomClusterLine {

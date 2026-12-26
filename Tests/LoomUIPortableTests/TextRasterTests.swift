@@ -106,7 +106,7 @@ final class TextRasterTests: XCTestCase {
             var location = 0
             return text.map { character in
                 defer { location += character.utf16.count }
-                return LoomGlyphCluster(range: NSRange(location: location, length: character.utf16.count), advance: 10, rightToLeft: character == "\u{05D0}", hasColor: character == "\u{1F600}")
+                return LoomGlyphCluster(range: NSRange(location: location, length: character.utf16.count), advance: 10, hasColor: character == "\u{1F600}")
             }
         }
     }

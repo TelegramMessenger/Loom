@@ -639,7 +639,7 @@ private final class DesktopKeyframes {
         }
         if gradientColors != nil || gradientStops != nil || gradientAngle != nil,
            let gradient = e.style.gradient.fields, let count = gradient["colors"]?.asList?.count, count > 0 {
-            #if !os(Android)
+            #if !LOOM_ANDROID_DEMO
             if let angle = gradientAngle?.value(at: u), angle.isFinite, gradient["type"]?.asString == "conic" {
                 look.gradientAngle = angle
             }

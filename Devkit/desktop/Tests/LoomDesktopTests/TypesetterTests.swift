@@ -33,8 +33,7 @@ private final class MeasuredShaper: LoomTextShaper {
         return text.map { character in
             let start = end
             end += character.utf16.count
-            let isRightToLeft = character.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
-            return LoomGlyphCluster(range: NSRange(location: start, length: end - start), advance: width(end) - width(start), rightToLeft: isRightToLeft)
+            return LoomGlyphCluster(range: NSRange(location: start, length: end - start), advance: width(end) - width(start))
         }
     }
 
@@ -185,6 +184,7 @@ final class TypesetterTests: XCTestCase {
         let shaper = LabelShaper(try Palette(file: nil, name: "light")), done = expectation(description: "breaks"), text = "see https://t.me/a :) and 1/2"
         let breaks = shaper.lineBreaks(in: text)
         XCTAssertEqual(breaks, [4, 12, 17, 22, 26, 29])
+        XCTAssertEqual(shaper.readingParts(of: "שלום 12").map(\.level), [1, 2])
         DispatchQueue.global().async {
             XCTAssertEqual(shaper.lineBreaks(in: text), breaks)
             done.fulfill()
