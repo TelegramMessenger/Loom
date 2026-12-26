@@ -386,5 +386,16 @@ final class FlightRegistryTests: XCTestCase {
         LoomFlights.notifyChanged()
         XCTAssertEqual(notified.value, 1)
     }
+
+    func testParabolaOverlayAcceptsHostWindowAndReportsCancellation() {
+        let window: LoomHostWindow = LoomViewWindow(size: CGSize(width: 200, height: 200))
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        var ended: [Bool] = []
+        let overlay = LoomParabola.animate(layer, fromPoint: CGPoint(x: 20, y: 100), toPoint: CGPoint(x: 120, y: 100), in: window, completion: { ended.append($0) }, duration: 1)
+        XCTAssertNotNil(overlay.superview)
+        layer.removeAllAnimations()
+        XCTAssertEqual(ended, [false])
+        XCTAssertNil(overlay.superview)
+    }
     #endif
 }

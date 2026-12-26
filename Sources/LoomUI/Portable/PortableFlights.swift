@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import Foundation
 import LoomCore
 import LoomNavigation
@@ -20,8 +19,12 @@ public extension LoomFlightHost {
 public enum LoomFlights {
     public static let ghostPrefix = LoomFlightRecord.ghostPrefix
     public static let didChangeNotification = Notification.Name("LoomFlightsDidChange")
-    public static var reduceMotion: () -> Bool = { LoomStandardLibrary.reduceMotionOverride ?? LoomView.input.reducesMotion }
-    public static var host: (LoomHostWindow) -> LoomFlightHost? = { _ in nil }
+    public static var reduceMotion: () -> Bool = defaultReduceMotion
+    public static var host: (LoomHostWindow) -> LoomFlightHost? = defaultHost
+
+    static func defaultReduceMotion() -> Bool {
+        LoomStandardLibrary.reduceMotionOverride ?? LoomView.input.reducesMotion
+    }
 
     public static func isPending(_ id: String, in window: LoomHostWindow?) -> Bool { window.flatMap(host)?.isPending(id) == true }
     public static func isLanding(_ id: String, in window: LoomHostWindow?) -> Bool { window.flatMap(host)?.isLanding(id) == true }
@@ -43,8 +46,8 @@ public enum LoomFlights {
         return host(window)?.launch(launch, known: knownTargets(of: launch.id, in: window), concealsElement: concealsElement) == true
     }
 
-    private static func knownTargets(of id: String, in window: LoomHostWindow) -> [LoomFlightWeakElement] {
-        guard let root = (window as? LoomViewWindow)?.root else { return [] }
+    static func knownTargets(of id: String, in window: LoomHostWindow) -> [LoomFlightWeakElement] {
+        guard let root = (window as? LoomPlatformWindow)?.contentView else { return [] }
         var known: [LoomFlightWeakElement] = []
         var stack: [LoomHost] = [root]
         while let host = stack.popLast() {
@@ -64,12 +67,11 @@ public extension LoomView {
         guard let window, let root = runtime.root,
               let (source, local) = LoomFlightLaunch.prepare(id: id, in: root, isRendered: isRendered, localFrame: layoutFrame) else { return false }
         let frame = convert(local, to: nil)
-        let image = snapshot ?? (LoomFlights.reduceMotion() ? nil : surface.picture(of: source, scale: max(1, window.backingScaleFactor)))
+        let image = snapshot ?? (LoomFlights.reduceMotion() ? nil : flightSnapshot(of: source, local: local))
         let launch = LoomFlightLaunch(id: id, frame: frame, cornerRadius: source.style.cornerRadius, snapshot: image,
                                       snapshotFrame: snapshotFrame.map { convert($0, to: nil) },
                                       anchors: anchors.mapValues { convert($0, to: nil) }, parks: parks, timeout: timeout,
-                                      drop: drop)
+                                      drop: drop, conceals: conceals ? source.renderObject as? LoomHostLayer : nil)
         return LoomFlights.launch(launch, in: window, concealsElement: conceals ? source : nil)
     }
 }
-#endif

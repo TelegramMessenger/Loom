@@ -4,9 +4,6 @@ import LoomCoreAnimationCA
 import LoomGeometry
 
 final class LoomCardFlip {
-    static let duration: Double = LoomCardFlipCurve.duration
-    static let minimumScale: CGFloat = CGFloat(LoomCardFlipCurve.minimumScale)
-    static let maximumShade: CGFloat = CGFloat(LoomCardFlipCurve.maximumShade)
     private static var key = 0
     private static var hasFlips = false
 
@@ -26,19 +23,8 @@ final class LoomCardFlip {
     private weak var savedSuperlayer: CALayer?
 
     static func snapshot(_ layer: CALayer) -> CGImage? {
-        let bounds = layer.bounds
-        let scale = max(1, layer.contentsScale)
-        let width = Int((bounds.width * scale).rounded(.up)), height = Int((bounds.height * scale).rounded(.up))
-        guard width > 0, height > 0,
-              let ctx = LoomRasterSpace.context(width: width, height: height) else { return nil }
-        ctx.scaleBy(x: scale, y: scale)
-        if layer.contentsAreFlipped() || layer.isGeometryFlipped || layer.superlayer?.contentsAreFlipped() == true {
-            ctx.translateBy(x: 0, y: bounds.height)
-            ctx.scaleBy(x: 1, y: -1)
-        }
-        ctx.translateBy(x: -bounds.minX, y: -bounds.minY)
-        layer.render(in: ctx)
-        return ctx.makeImage()
+        let flipped = layer.contentsAreFlipped() || layer.isGeometryFlipped || layer.superlayer?.contentsAreFlipped() == true
+        return LoomRaster.image(in: layer.bounds, scale: max(1, layer.contentsScale), flipped: flipped, space: LoomRasterSpace.sRGB) { layer.render(in: $0) }
     }
 
     static func running(on layer: CALayer) -> LoomCardFlip? {
@@ -116,14 +102,14 @@ final class LoomCardFlip {
         let timing = CAMediaTimingFunction(name: .easeOut)
         LoomLayerTransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in self?.finish() }
-        let scale = CAKeyframeAnimation("transform.scale", values: scales, seconds: LoomCardFlip.duration, curve: timing)
+        let scale = CAKeyframeAnimation("transform.scale", values: scales, seconds: LoomCardFlipCurve.duration, curve: timing)
         container.add(scale, forKey: "flipScale")
         for (index, entry) in [(outgoing, outgoingShade), (incoming, incomingShade)].enumerated() {
-            let shade = CAKeyframeAnimation("opacity", values: shades, seconds: LoomCardFlip.duration, curve: timing)
+            let shade = CAKeyframeAnimation("opacity", values: shades, seconds: LoomCardFlipCurve.duration, curve: timing)
             entry.1.add(shade, forKey: "flipShade")
             let angles = LoomCardFlipCurve.faceRotationAngles(isOutgoing: index == 0)
             entry.0.transform = CATransform3DMakeRotation(CGFloat(angles.to), 0, 1, 0)
-            let rotation = CABasicAnimation("transform.rotation.y", from: NSNumber(value: angles.from), to: NSNumber(value: angles.to), seconds: LoomCardFlip.duration, curve: timing)
+            let rotation = CABasicAnimation("transform.rotation.y", from: NSNumber(value: angles.from), to: NSNumber(value: angles.to), seconds: LoomCardFlipCurve.duration, curve: timing)
             entry.0.add(rotation, forKey: "flipRotation")
         }
         LoomLayerTransaction.commit()
