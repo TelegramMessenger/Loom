@@ -29,12 +29,22 @@ final class HostedHitPolicyTests: HostedStageTestCase {
         let page = LoomView(document: try LoomCompiler.compile("ScrollView { VStack(spacing: 0) { ZStack { Media(\"photo\").fillWidth().fillHeight() }.fillWidth().frame(height: 300).onTap { emit(\"tap\") }.onMenu { emit(\"menu\") }.onHover { emit(\"hover\") }; Rect().frame(height: 900) } }.fillWidth().fillHeight().id(\"page\")"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
         page.onEmit = { [weak self] event, _ in self?.heard.append("page \(event)") }
         page.media = { _, _ in slot }
+        hosted["page"]?.removeFromSuperview()
         hosted["page"] = page
         window.root.addSubview(page)
         page.updateNow()
         draw(3)
         heard = []
         return page
+    }
+
+    private func place(_ name: String, _ source: String = photo, media: LoomViewSlot? = nil, width: CGFloat = 400, height: CGFloat = 300, on host: LoomHostView? = nil) throws -> LoomView {
+        let view = try XCTUnwrap(slot(name, source, .view).view as? LoomView)
+        view.media = { _, _ in media }
+        view.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        (host ?? window.root).addSubview(view)
+        view.updateNow()
+        return view
     }
 
     private func draw(_ frames: Int = 1) { stageFrames(CGSize(width: 400, height: 300), frames, step: 0.5) }
@@ -90,13 +100,10 @@ final class HostedHitPolicyTests: HostedStageTestCase {
         XCTAssertEqual(use(), inner)
         hosted["photo"]?.allowsHitTest = { $0.x < 200 }
         XCTAssertEqual(use(x: 300), page)
-        hosted["page"]?.removeFromSuperview()
         try show(.none, photo: around)
         XCTAssertEqual(use(), page)
-        hosted["page"]?.removeFromSuperview()
         try show(.subviews, photo: around)
         XCTAssertEqual(use(), inner)
-        hosted["page"]?.removeFromSuperview()
         try show(.subviews, photo: around, inner: .none)
         XCTAssertEqual(use(), page)
     }
@@ -124,7 +131,6 @@ final class HostedHitPolicyTests: HostedStageTestCase {
             try show(policy)
             hosted["photo"]?.hostHitTest = { _, _ in other }
             XCTAssertEqual(use(), policy == .view ? photo : page)
-            hosted["page"]?.removeFromSuperview()
         }
     }
 
@@ -153,20 +159,14 @@ final class HostedHitPolicyTests: HostedStageTestCase {
                 XCTAssertEqual(use(x: 300), policy == .none ? page : inner)
                 hosted["photo"]?.hitTestRegions = [CGRect(x: 200, y: 0, width: 200, height: 300)]
                 XCTAssertEqual(use(x: 50, y: 50), page)
-                hosted["page"]?.removeFromSuperview()
             }
         }
     }
 
     func testAPresentedElementStaysWithItsOwnerUnderAnyPolicyOfItsHost() throws {
         for policy in [LoomNativeHitPolicy.view, .subviews, .none] {
-            let owner = LoomView(document: try LoomCompiler.compile("ZStack(alignment: .topLeading) { ZStack { \(Self.photo) }.frame(width: 200, height: 200).background(\"#ff0000\").aboveNatives() }.frame(width: 200, height: 200).id(\"part\")"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
-            owner.onEmit = { [weak self] event, _ in self?.heard.append("photo \(event)") }
-            window.root.addSubview(owner)
-            owner.updateNow()
-            let cover = try XCTUnwrap(slot("cover", Self.photo, .view).view as? LoomView)
-            cover.frame = window.root.bounds
-            window.root.addSubview(cover)
+            let owner = try place("photo", "ZStack(alignment: .topLeading) { ZStack { \(Self.photo) }.frame(width: 200, height: 200).background(\"#ff0000\").aboveNatives() }.frame(width: 200, height: 200).id(\"part\")", width: 200, height: 200)
+            let cover = try place("cover")
             let host = LoomPresentationHost(frame: .zero), slot = LoomViewSlot(host)
             slot.hitPolicy = policy
             let view = try showPage(slot)
@@ -176,27 +176,37 @@ final class HostedHitPolicyTests: HostedStageTestCase {
             view.hitTestRegions = [CGRect(x: 0, y: 0, width: 50, height: 300)]
             XCTAssertEqual(use(), ["cover hover", "cover menu", "cover tap"])
             for each in [view, cover, owner] { each.removeFromSuperview() }
-            draw()
         }
     }
 
     func testAViewInsideAPresentedElementFollowsItsPolicy() throws {
         for policy in [LoomNativeHitPolicy.view, .none] {
-            let slot = try slot("inner", Self.photo, policy), owner = try XCTUnwrap(self.slot("owner", "ZStack { Media(\"inner\").frame(width: 200, height: 200) }.frame(width: 200, height: 200).id(\"part\")", .view).view as? LoomView)
-            owner.media = { _, _ in slot }
-            owner.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
-            window.root.addSubview(owner)
-            owner.updateNow()
-            let cover = try XCTUnwrap(self.slot("cover", Self.photo, .view).view as? LoomView), host = LoomPresentationHost(frame: owner.frame)
-            cover.frame = window.root.bounds
-            window.root.addSubview(cover)
+            let slot = try slot("inner", Self.photo, policy), owner = try place("owner", "ZStack { Media(\"inner\").frame(width: 200, height: 200) }.frame(width: 200, height: 200).id(\"part\")", media: slot, width: 200, height: 200)
+            let cover = try place("cover"), host = LoomPresentationHost(frame: owner.frame)
             window.root.addSubview(host)
             owner.setPresentationHosts([(try XCTUnwrap(owner.element(id: "part")), host)])
             draw(3)
             XCTAssertEqual(use(), policy == .view ? inner.filter { $0 != "page hover" } : ["cover hover", "cover menu", "cover tap"])
             for each in [host, cover, owner] { each.removeFromSuperview() }
-            draw()
         }
+    }
+
+    func testAModalThatLetsThePointerThroughKeepsOnlyItsCard() throws {
+        try show(.none)
+        let chrome = "ZStack(alignment: .topLeading) { Rect().fillWidth().fillHeight().onTap { emit(\"background\") }; ZStack { Media(\"modal:content\").fillWidth().fillHeight() }.frame(width: 200, height: 300).id(\"modal.container\") }.fillWidth().fillHeight()"
+        let modal = LoomDocumentModalView(frame: window.root.bounds, chrome: .init(document: try LoomCompiler.compile(chrome), state: [:], context: LoomUIContext(theme: .light, localize: { $0 })))
+        modal.onEvent = { [weak self] event, _ in self?.heard.append("modal \(event)") }
+        window.root.addSubview(modal)
+        _ = try place("cover", width: 200, on: modal.contentView)
+        draw(3)
+        XCTAssertEqual(use(x: 300), ["modal background"])
+        modal.redirectsMouse = true
+        XCTAssertEqual(use(x: 300), page)
+        XCTAssertEqual(use(), ["cover hover", "cover menu", "cover tap"])
+        scroll(300, 100, 0, -20, false)
+        XCTAssertEqual(try XCTUnwrap(hosted["page"]?.element(id: "page")).scrollOffset.y, 20)
+        modal.isPassivePreview = true
+        XCTAssertEqual(use(), page)
     }
 
     func testAPressStaysWithTheViewThatTookIt() throws {

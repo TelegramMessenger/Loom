@@ -82,11 +82,9 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
         self.init(frame: frame, chrome: .init(document: ContainerLayout.document, state: [:], context: LoomUIContext(theme: .light, localize: { $0 })))
     }
 
-    public override func hitTest(_ point: CGPoint) -> LoomHostView? {
-        guard !isPassivePreview else { return nil }
-        let hit = super.hitTest(point)
-        return passesThrough(hit: hit) ? nil : hit
-    }
+    public override func hitTest(_ point: CGPoint) -> LoomHostView? { super.hitTest(point).flatMap { takes($0) ? $0 : nil } }
+
+    func takes(_ hit: LoomHostView) -> Bool { !isPassivePreview && !passesThrough(hit: hit) }
 
     public override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)
@@ -102,9 +100,7 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
     }
     #endif
 
-    func passesThrough(hit: LoomPlatformView?) -> Bool {
-        LoomDocumentModalViewPolicy.passesThrough(redirectsMouse: redirectsMouse, hitsChrome: hit === view || hit === loomView)
-    }
+    func passesThrough(hit: LoomPlatformView?) -> Bool { redirectsMouse && (hit === view || hit === loomView) }
 
     private func parentDidResize() {
         let newSize = bounds.size

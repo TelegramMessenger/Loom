@@ -1745,7 +1745,7 @@ extension LoomHostView {
         let isOwner = (self as? LoomPresentationHost)?.presented?.view === hit
         var child = self
         while let holder = child.superview {
-            guard holder.userInteractionEnabled else { return nil }
+            guard holder.userInteractionEnabled, (holder as? LoomDocumentModalView)?.takes(hit) != false else { return nil }
             if let view = holder as? LoomView, !view.leaves(hit, to: child, at: point, isOwner: isOwner) { return nil }
             if let view = (holder as? LoomPresentationHost)?.presented?.view, !view.acceptsNativeHit(child, hit, in: holder) { return nil }
             child = holder
