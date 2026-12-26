@@ -455,22 +455,28 @@ struct Run {
 }
 
 impl Run {
+    #[inline]
+    fn depths(&self, x: usize) -> [f32; 4] {
+        let delta = self.slope * (x - self.min_x) as i32 as f32;
+        self.span.base.map(|v| v + delta)
+    }
+
     fn solid(&self, first: usize, end: usize) -> Range<usize> {
-        let left = self.span.left.into_iter().max().unwrap_or_default() as usize;
-        let right = self.span.right.into_iter().min().unwrap_or_default() as usize;
+        let [a, b, c, d] = self.span.left;
+        let left = a.max(b).max(c.max(d)) as usize;
+        let [a, b, c, d] = self.span.right;
+        let right = a.min(b).min(c.min(d)) as usize;
         let a = left.clamp(first, end);
         let b = right.clamp(a, end);
         if a < b {
             let far = if self.slope > 0. { b - 1 } else { a };
-            let delta = self.slope * (far - self.min_x) as f32;
-            if self.span.base.iter().all(|z| z + delta < 1.) {
+            if self.depths(far).into_iter().all(|z| z < 1.) {
                 return a..b;
             }
         }
         first..first
     }
 }
-
 fn draw_runs(frame: &Pass<'_>, ids: &[u32], y: usize, line: &mut [[u8; 4]]) {
     let mut runs = [Run::default(); MAX_RUNS];
     let mut count = 0;
@@ -486,54 +492,49 @@ fn draw_runs(frame: &Pass<'_>, ids: &[u32], y: usize, line: &mut [[u8; 4]]) {
         }
     }
     let runs = &runs[..count];
+    let empty = Run::default();
+    let mut active = [&empty; MAX_RUNS];
     let mut first = 0;
     while first < line.len() {
         let mut end = line.len();
-        let mut active = 0;
-        let mut single = None;
+        let mut n = 0;
         for run in runs {
             if run.span.first > first {
                 end = end.min(run.span.first);
             } else if run.span.end > first {
                 end = end.min(run.span.end);
-                active += 1;
-                single = Some(run);
+                active[n] = run;
+                n += 1;
             }
         }
-        if let Some(run) = single {
-            if active == 1 {
+        match &active[..n] {
+            [] => line[first..end].fill(frame.clear.to_le_bytes()),
+            [run] => {
                 let solid = run.solid(first, end);
                 line[solid.clone()].fill(run.color.to_le_bytes());
-                let only = std::slice::from_ref(run);
-                resolve_runs(only, frame.clear, first, &mut line[first..solid.start]);
-                resolve_runs(only, frame.clear, solid.end, &mut line[solid.end..end]);
-            } else {
-                resolve_runs(runs, frame.clear, first, &mut line[first..end]);
+                resolve_runs(&[*run], frame.clear, first, &mut line[first..solid.start]);
+                resolve_runs(&[*run], frame.clear, solid.end, &mut line[solid.end..end]);
             }
-        } else {
-            line[first..end].fill(frame.clear.to_le_bytes());
+            many => resolve_runs(many, frame.clear, first, &mut line[first..end]),
         }
         first = end;
     }
 }
 
-fn resolve_runs(runs: &[Run], clear: u32, first: usize, line: &mut [[u8; 4]]) {
+#[inline]
+fn resolve_runs(runs: &[&Run], clear: u32, first: usize, line: &mut [[u8; 4]]) {
     for (i, pixel) in line.iter_mut().enumerate() {
         let x = first + i;
         let mut depth = [1.; 4];
         let mut colors = [clear; 4];
         for run in runs {
             let span = &run.span;
-            if x < span.first || x >= span.end {
-                continue;
-            }
-            let across = run.slope * (x - run.min_x) as f32;
+            let z = run.depths(x);
             for s in 0..4 {
-                let z = span.base[s] + across;
-                if (x as i32) >= span.left[s] && (x as i32) < span.right[s] && z < depth[s] {
-                    depth[s] = z;
-                    colors[s] = run.color;
-                }
+                let closer = ((x as i32) >= span.left[s]) & ((x as i32) < span.right[s]) & (z[s] < depth[s]);
+                depth[s] = if closer { z[s] } else { depth[s] };
+                let mask = 0u32.wrapping_sub(u32::from(closer));
+                colors[s] = (colors[s] & !mask) | (run.color & mask);
             }
         }
         *pixel = average(colors).to_le_bytes();
