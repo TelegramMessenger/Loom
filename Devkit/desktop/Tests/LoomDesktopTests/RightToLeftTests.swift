@@ -1,6 +1,8 @@
+@testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
+@_spi(LoomTools) import LoomUI
 import XCTest
 
 final class RightToLeftTests: XCTestCase {
@@ -49,6 +51,54 @@ final class RightToLeftTests: XCTestCase {
         for (limit, expected) in [(.null, false), (1, true), (2, false)] as [(Value, Bool)] {
             XCTAssertEqual(TextQueries(type).frames(["abc שלום", 13, 400, limit]).asList?.first?.fields?["rtl"], .bool(expected))
         }
+    }
+
+    func testNumbersSignsAndBracketsOfAMessageStandInReadingOrder() {
+        let shaper = HostTextShaper(), styles = [400.0, 700].map { shaper.style(Face(family: Palette.system, size: 14, weight: $0)) }
+        let expected = [("النتيجة 3-2", "2-3 ةجيتنلا"), ("خصم 50%", "%50 مصخ"), ("السعر 20$ فقط", "طقف $20 رعسلا"), ("12:30-14:00 مساء", "ءاسم 12:30-14:00"),
+                        ("שלום, John (Smith)!", "!John (Smith) ,םולש"), ("abc (שלום) 12", "abc (םולש) 12"), ("\u{200F}iPhone 15!", "!iPhone 15\u{200F}"), ("price 20$", "price 20$")]
+        for (text, shown) in expected {
+            let source = text as NSString
+            for cut in 0..<source.length {
+                let runs = [LoomClusterText.Run(source.substring(to: cut), style: styles[0]), .init(source.substring(from: cut), style: styles[1])]
+                let line = LoomClusterText(runs, shaper: shaper).breaker().rest(at: 0)
+                let letters = line.glyphs.map { $0.isRightToLeft ? String(source.substring(with: $0.range).reversed()) : source.substring(with: $0.range) }
+                XCTAssertEqual(letters.joined(), shown, "\(cut)")
+            }
+        }
+    }
+
+    func testAMessageIsDrawnLikeTheSameWordsOnAnyScreen() throws {
+        DesktopStage.install()
+        addTeardownBlock { LoomView.makeSurface = nil }
+        func picture(_ spans: String, _ text: String? = nil) throws -> Data {
+            let source = "VStack(alignment: .leading) { Text(\(spans)).font(size: 20) }.padding(10)"
+            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 240, height: 50), state: [:])
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            if let text {
+                let layout = try XCTUnwrap(LoomCoreTextBackend.Label(text, font: .systemFont(ofSize: 20)).layout(width: 220)).withFixedColors()
+                let hosted = HostedText(layout, generation: 1, palette: screen.painter.palette)
+                screen.type.hostedText = { _ in hosted }
+            }
+            XCTAssertTrue(try Desktop.run(screen, Options(["message.loom", "--scale", "2", "--shot", file.path])))
+            return try Data(contentsOf: file)
+        }
+        for text in ["النتيجة 3-2", "خصم (50%)", "שלום (John)!", "שלום (12) [3]?!", "abc (שלום) 12", "Hello, John (Smith)!"] {
+            XCTAssertEqual(try picture("spans: [[\"text\": \"\(text)\"]]", text), try picture("\"\(text)\""), text)
+        }
+    }
+
+    func testALetterAddedToAMessageTurnsTheSignBeforeIt() {
+        let shaper = HostTextShaper(), styles = [400.0, 700].map { shaper.style(Face(family: Palette.system, size: 14, weight: $0)) }
+        func breaker(_ runs: [String], after earlier: LoomClusterBreaker? = nil) -> LoomClusterBreaker {
+            LoomClusterText(zip(runs, styles).map { .init($0, style: $1) }, shaper: shaper).breaker(growing: earlier)
+        }
+        let first = breaker(["ab אב!", " "]), grown = breaker(["ab אב!", " ג"], after: first)
+        XCTAssertEqual(first.rest(at: 0).glyphs.map(\.range.location), [0, 1, 2, 4, 3, 5, 6])
+        XCTAssertEqual(grown.rest(at: 0).glyphs.map(\.range.location), [0, 1, 2, 7, 6, 5, 4, 3])
+        XCTAssertEqual(grown.unchangedBreakLength, 5)
+        XCTAssertEqual(breaker(["ab אב!", " c"], after: first).unchangedBreakLength, 6)
     }
 
     func testASelectionAcrossBothDirectionsHasSeparateBoxes() throws {

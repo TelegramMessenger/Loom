@@ -2682,6 +2682,16 @@ pub mod tests {
     }
 
     #[test]
+    fn a_line_after_a_line_separator_takes_its_own_direction() {
+        for separator in ['\u{c}', '\u{2028}'] {
+            let text = format!("\u{5d0}{separator}b!");
+            let order = ReadingOrder::new(&text);
+            assert_eq!(order.paragraphs.iter().map(|p| p.level.number()).collect::<Vec<_>>(), [1, 0], "{text:?}");
+            assert!(order.levels[text.len() - 2..].iter().all(|level| level.is_ltr()), "{text:?}");
+        }
+    }
+
+    #[test]
     fn the_reading_order_of_random_texts_matches_the_whole_algorithm() {
         let system = system();
         let plain = "aZ\u{439}\u{65e5}  \u{5d0}\u{5e9}\u{645}\u{663}12+$%,:!\t\n\r\u{1c}\u{85}\u{2029}\u{301}\u{64b}\u{200d}\u{200e}\u{200f}\u{61c}";
