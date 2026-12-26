@@ -80,7 +80,7 @@ final class LoomActionTimers {
         case .every, .throttle: minimumSeconds = trust == .app ? 0.01 : 0.1
         }
         let interval = max(seconds, minimumSeconds)
-        let handle = "loom-timer:" + UUID().uuidString
+        let handle = "loom-timer:" + (LoomStandardLibrary.hostTime?.timerIdentifier?() ?? UUID().uuidString)
         let eventHandler: () -> Void
         switch kind {
         case .every:

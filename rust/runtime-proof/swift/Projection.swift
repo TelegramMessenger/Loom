@@ -153,7 +153,7 @@ private struct Reader: LoomAccessibilityReader {
 
 struct Snapshot {
     var calls = 0, events = 0
-    mutating func write(_ screen: LoomTestScreen, step: Int, name: String, theme: LoomTheme) {
+    mutating func write(_ screen: LoomTestScreen, step: Int, name: String, theme: LoomTheme, scenePixels: (Element) -> [UInt8]?) {
         var output = ""
         func row(_ path: String, _ property: String, _ data: String) {
             output += "\(step)\t\(path)\t\(property)\t\(data)\n"
@@ -183,6 +183,7 @@ struct Snapshot {
             if !e.kind.isTransparent, !r.isEmpty, r.intersects(clip) {
                 row(path,"display.\(ordinal)",list([string(String(describing: e.kind)),rect(r),rect(clip),bits(e.style.opacity)]))
                 ordinal += 1
+                if let pixels = scenePixels(e) { row(path, "paint.scenePixels", "b" + Data(pixels).base64EncodedString()) }
                 var drawing = FlatDrawing<Palette>()
                 drawing.paint(e, e.style, in: r, alpha: 1, roundsImage: true, theme: palette, grid: grid, shaper: measure, skipBackground: false)
                 for item in drawing.ops {

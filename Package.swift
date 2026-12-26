@@ -180,6 +180,7 @@ if Context.environment["LOOM_OPTIMIZED_DEBUG"] == "1" {
     }
 }
 if portableOnly && Context.environment["LOOM_RUNTIME_PROOF"] == "1" {
-    package.targets.append(.executableTarget(name: "loom-runtime-record", dependencies: ["LoomTools", "LoomUI", "LoomCore", "LoomNavigation", "LoomCompiler", "LoomGeometry", "Loom3D", "LoomBenchScenes", "LoomFuzz"], path: "rust/runtime-proof/swift"))
+    package.targets.append(.target(name: "LoomGalleryDemos", dependencies: ["LoomCore", "LoomTools", "LoomUI"], resources: [.copy("Resources/message-finder.loom"), .copy("Resources/message-finder-mask.png")]))
+    package.targets.append(.executableTarget(name: "loom-runtime-record", dependencies: ["LoomTools", "LoomUI", "LoomCore", "LoomNavigation", "LoomCompiler", "LoomGeometry", "Loom3D", "LoomBenchScenes", "LoomFuzz", "LoomGalleryDemos"], path: "rust/runtime-proof/swift"))
     package.products.append(.executable(name: "loom-runtime-record", targets: ["loom-runtime-record"]))
 }

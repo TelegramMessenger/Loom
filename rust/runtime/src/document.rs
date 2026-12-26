@@ -30,7 +30,7 @@ pub struct HostCall {
     pub arguments: TableRange,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Continuation {
     pub timeout: Option<ExprId>,
     pub result_local: Option<u8>,

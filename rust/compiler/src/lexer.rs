@@ -45,6 +45,7 @@ pub struct Lexer<'a> {
     pub(crate) col: u32,
     u16: u64,
     one_line_strings: bool,
+    comments: Option<Vec<(u64, u64)>>,
 }
 
 enum Region {
@@ -57,7 +58,16 @@ enum Region {
 
 impl<'a> Lexer<'a> {
     pub fn new(source: &'a str, offset_base: u64, line: u32) -> Self {
-        Lexer { source, chars: source_columns(source), i: 0, line, col: 1, u16: offset_base, one_line_strings: false }
+        Lexer {
+            source,
+            chars: source_columns(source),
+            i: 0,
+            line,
+            col: 1,
+            u16: offset_base,
+            one_line_strings: false,
+            comments: None,
+        }
     }
 
     fn at(&self, k: usize) -> &'a str {
@@ -220,11 +230,15 @@ impl<'a> Lexer<'a> {
     }
 
     pub fn tokens_and_errors(&mut self) -> (Vec<Token>, Vec<CompileError>) {
+        let start_comments = self.comments.as_ref().map_or(0, Vec::len);
         let start = (self.i, self.line, self.col, self.u16);
         if let Ok(tokens) = self.tokens() {
             return (tokens, Vec::new());
         }
         (self.i, self.line, self.col, self.u16) = start;
+        if let Some(comments) = &mut self.comments {
+            comments.truncate(start_comments);
+        }
         self.one_line_strings = true;
         let mut produced = Vec::with_capacity(self.chars.len() / 3 + 1);
         let mut errors = Vec::new();
@@ -396,6 +410,12 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    pub(crate) fn formatting_tokens(mut self) -> (Vec<Token>, Vec<(u64, u64)>) {
+        self.comments = Some(Vec::new());
+        let (tokens, _) = self.tokens_and_errors();
+        (tokens, self.comments.unwrap_or_default())
+    }
+
     fn skip_trivia(&mut self) {
         while self.i < self.chars.len() {
             let c = self.current();
@@ -404,12 +424,17 @@ impl<'a> Lexer<'a> {
                 continue;
             }
             if c == "/" && self.is(self.i + 1, "/") {
+                let start = self.u16;
                 while self.i < self.chars.len() && !Self::is_newline(self.current()) {
                     self.advance();
+                }
+                if let Some(comments) = &mut self.comments {
+                    comments.push((start, self.u16));
                 }
                 continue;
             }
             if c == "/" && self.is(self.i + 1, "*") {
+                let start = self.u16;
                 self.advance();
                 self.advance();
                 while self.i + 1 < self.chars.len() && !(self.is(self.i, "*") && self.is(self.i + 1, "/")) {
@@ -417,6 +442,9 @@ impl<'a> Lexer<'a> {
                 }
                 for _ in self.i..self.chars.len().min(self.i + 2) {
                     self.advance();
+                }
+                if let Some(comments) = &mut self.comments {
+                    comments.push((start, self.u16));
                 }
                 continue;
             }
