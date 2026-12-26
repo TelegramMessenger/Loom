@@ -227,7 +227,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         get { storedUpdatesNativeContentOnScroll }
         set { storedUpdatesNativeContentOnScroll = newValue }
     }
-    var scrollObservers: [(id: Int, strips: Bool, observer: (Element) -> Void)] = []
+    var scrollObservers = LoomScrollObserverRegistry()
     var scrollIndex = LoomScrollIndex()
     private var rowMotion: Double?
 
@@ -268,9 +268,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         get { hostedPace.isOn }
         set { hostedPace.isOn = newValue }
     }
-    var nextScrollObserver = 0
     var layerScroll: LoomLayerScrollMotion?
-    var liveScrollObservers: [(id: Int, observer: (Element, Bool) -> Void)] = []
     public var nativesFollowAncestorScale = false
     public var hostedViewsFollowScroll = true {
         didSet {
@@ -5232,7 +5230,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 scrollAppliedWithinListWindow = true
                 if !plugins.isEmpty { for p in plugins { p.didScroll(self, e) } }
                 if hasTooltips { scrollMotionStep ? deferTooltipSync() : syncTooltips() }
-                if !scrollObservers.isEmpty, !resumingNavigation { notifyScrollObservers(e, runtime: scrollRuntime) }
+                if !scrollObservers.entries.isEmpty, !resumingNavigation { notifyScrollObservers(e, runtime: scrollRuntime) }
                 refreshInlinePlayback()
                 return
             }
@@ -5343,7 +5341,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if coalescesListScrollUpdates, e.kind == .scroll, listWindowEligible, let window = listScrollOffsets(e) {
             listScrollWindow = (ObjectIdentifier(e), window)
         }
-        if !scrollObservers.isEmpty, !resumingNavigation, e.kind == .scroll || (e.kind == .hscroll && !e.style.pager) { notifyScrollObservers(e, runtime: scrollRuntime) }
+        if !scrollObservers.entries.isEmpty, !resumingNavigation { notifyScrollObservers(e, runtime: scrollRuntime) }
     }
 
     static let glideRowsPerFrame = 4
@@ -5419,18 +5417,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if hasTooltips { syncTooltips() }
     }
 
-    private func notifyScrollObservers(_ e: Element, runtime: LoomRuntime?) {
-        let observers = scrollObservers
-        for (_, strips, observer) in observers {
-            if let runtime, self.runtime !== runtime { break }
-            if e.kind == .hscroll, !strips { continue }
-            observer(e)
-        }
-    }
-
     func prepareScrollLookup() {}
-
-    public func firstScroll() -> Element? { scrollIndex.first(in: runtime) }
+    func prepareScrollObservation() {}
 
     public internal(set) var playbackActive = true
 

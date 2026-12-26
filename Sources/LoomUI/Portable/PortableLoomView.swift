@@ -536,6 +536,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var interactionHidden: Set<String> = []
     var backingHides = LoomBackingHides()
     let scrolling = LoomViewScrolling()
+    var scrollObservers = LoomScrollObserverRegistry()
     var heldRows = LoomHeldRows()
     var scrollIndex = LoomScrollIndex()
     let paging = LoomViewPaging()
@@ -850,7 +851,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         metrics.elements = runtime.liveElements
         metrics.measures = layoutEngine.measureCount - measured
         committed = true
-        if !scrolling.observers.isEmpty { watchScrolls() }
+        if !scrollObservers.entries.isEmpty { watchScrolls() }
         syncPresentationHostFrames(animation: motion.duration, curve: motion.curve)
         mountMedia()
         applyInteractionHidden()
