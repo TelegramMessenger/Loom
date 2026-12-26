@@ -8,17 +8,15 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class NamedImageTests: XCTestCase {
+final class NamedImageTests: StageCase {
     private let size = CGSize(width: 120, height: 48)
-    private var wasDrawing = false
     private let named = LoomImageNames.named
     private var asked: [String] = []
     private var album: [String: LoomImage] = [:]
 
     override func setUp() {
         super.setUp()
-        wasDrawing = Desktop.drawsFrames
-        DesktopStage.install()
+        drawFrames(Desktop.drawsFrames)
         LoomImageNames.named = { [unowned self] name in
             asked.append(name)
             return album[name]
@@ -27,11 +25,6 @@ final class NamedImageTests: XCTestCase {
 
     override func tearDown() {
         LoomImageNames.named = named
-        Desktop.endDocuments()
-        Desktop.drawsFrames = wasDrawing
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        LoomView.makeSurface = nil
         super.tearDown()
     }
 

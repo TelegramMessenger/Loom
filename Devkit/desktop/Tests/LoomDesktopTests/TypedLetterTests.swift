@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -8,7 +7,7 @@ import LoomNavigation
 @_spi(LoomTools) import LoomUI
 import XCTest
 
-final class TypedLetterTests: XCTestCase {
+final class TypedLetterTests: TextStageCase {
     private final class Sheet: LoomHostView, PaintedPane {
         let picture: UInt32? = nil
         let cursor: UInt32 = 0
@@ -24,47 +23,29 @@ final class TypedLetterTests: XCTestCase {
     }
 
     private let size = CGSize(width: 200, height: 200)
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var view: LoomView!
     private var heard: [String] = []
     private var asks = 0
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        prepareDesktopText()
-        DesktopStage.install()
         Screen.isWindowActive = { true }
-        window = LoomViewWindow(size: size)
-        stage = try DesktopStage(window, title: "Chats")
-        stage.show()
+        try open(size)
         view = try page("state query = \"\"\nSearchField(text: $query).fillWidth().frame(height: 40).id(\"search\")", at: 0)
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        super.tearDown()
         Screen.isWindowActive = loom_host_active
         (window, stage, view, heard) = (nil, nil, nil, [])
-        super.tearDown()
     }
 
     private func page(_ source: String, at y: CGFloat) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: y, width: 200, height: 100), trust: .app)
         window.root.addSubview(view)
         view.updateNow()
-        draw()
+        settle(2)
         return view
-    }
-
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
     }
 
     private func onLetter(_ result: KeyHandlerResult = .invokeNext, _ action: @escaping () -> Void) {
@@ -88,7 +69,7 @@ final class TypedLetterTests: XCTestCase {
     private func leaveTheField() {
         window.makeFirstResponder(nil)
         (view.surface as? Screen)?.unfocus()
-        draw()
+        settle(2)
     }
 
     private func type(_ text: String) { text.forEach { typeText(0, session: 0, text: String($0)) } }
@@ -98,7 +79,7 @@ final class TypedLetterTests: XCTestCase {
         onLetterSearch()
         type("l")
         XCTAssertEqual(query, "l")
-        draw()
+        settle(2)
         XCTAssertTrue(stage.screen.editing)
         XCTAssertEqual(query, "l")
         XCTAssertEqual(heard, ["l"])
@@ -146,7 +127,7 @@ final class TypedLetterTests: XCTestCase {
     func testALetterWithoutAFieldIsTypedNowhere() {
         onLetter {}
         type("l@🙂")
-        draw()
+        settle(2)
         XCTAssertEqual(query, "")
         XCTAssertFalse(stage.screen.editing)
         XCTAssertEqual(heard, ["l", "@", "🙂"])
@@ -163,7 +144,7 @@ final class TypedLetterTests: XCTestCase {
     func testALetterThatOpensAnEditorStandsInIt() throws {
         let editor = LoomTypesetEditor(), message = try page("Rect().fillWidth().fillHeight()", at: 100)
         editor.attach(to: message)
-        draw()
+        settle(2)
         onLetter { [unowned self] in XCTAssertTrue(window.makeFirstResponder(message)) }
         type("Hey")
         XCTAssertEqual(editor.string, "Hey")
@@ -174,7 +155,7 @@ final class TypedLetterTests: XCTestCase {
     func testALetterThatOpensAPaneOfTheHostGoesThere() {
         let sheet = Sheet(frame: CGRect(x: 0, y: 100, width: 200, height: 100))
         window.root.addSubview(sheet)
-        draw()
+        settle(2)
         onLetter { [unowned self] in XCTAssertTrue(window.makeFirstResponder(sheet)) }
         type("la")
         XCTAssertEqual(sheet.edits, [.insert("l"), .insert("a")])
@@ -189,7 +170,7 @@ final class TypedLetterTests: XCTestCase {
             leaveTheField()
             type(text)
             XCTAssertEqual(query, text)
-            draw()
+            settle(2)
             XCTAssertTrue(stage.screen.editing)
         }
     }
@@ -203,7 +184,7 @@ final class TypedLetterTests: XCTestCase {
             return field
         }
         window.makeFirstResponder(field)
-        draw()
+        settle(2)
         change()
         leaveTheField()
     }
@@ -217,7 +198,7 @@ final class TypedLetterTests: XCTestCase {
             XCTAssertEqual(asks, 0, "a page may open its field when it's asked for it")
             for part in ["に", "にほん"] {
                 typeText(1, session: session, text: part, selected: part.count..<part.count)
-                draw()
+                settle(2)
                 XCTAssertEqual(text(), part)
             }
             typeText(0, session: session, text: "日本")
@@ -255,7 +236,7 @@ final class TypedLetterTests: XCTestCase {
             XCTAssertFalse(stage.isTyping || stage.screen.editing, kind)
             XCTAssertEqual(offered != nil, isOffered, kind)
             other.removeFromSuperview()
-            draw()
+            settle(2)
             XCTAssertNil(offered, "\(kind) is gone")
         }
         let editor = LoomTypesetEditor(), message = try page("Rect().fillWidth().fillHeight()", at: 100)
@@ -285,17 +266,17 @@ final class TypedLetterTests: XCTestCase {
         for asks in [true, false] {
             page.asksForItsField = asks
             window.makeFirstResponder(field)
-            draw()
+            settle(2)
             page.viewDidAppear(false)
             lock.viewDidAppear(false)
-            draw()
+            settle(2)
             leaveTheField()
             XCTAssertNil(offered, "the page in front has no field")
             lock.viewWillDisappear(false)
-            draw()
+            settle(2)
             XCTAssertNotNil(offered)
             page.viewWillDisappear(false)
-            draw()
+            settle(2)
             XCTAssertNil(offered)
         }
     }
@@ -307,10 +288,10 @@ final class TypedLetterTests: XCTestCase {
         for part in [view, search] as [LoomView] { whole.addSubview(part) }
         page.viewDidAppear(false)
         window.makeFirstResponder(field)
-        draw()
+        settle(2)
         window.router.setResponder(with: search, priority: .modal) { nil }
         XCTAssertTrue(search.focusField(id: "word"))
-        draw()
+        settle(2)
         window.router.removeResponder(of: search)
         search.removeFromSuperview()
         leaveTheField()
@@ -325,25 +306,25 @@ final class TypedLetterTests: XCTestCase {
         leave(field)
         XCTAssertNotNil(offered)
         window.router.setResponder(with: front, priority: .modal) { nil }
-        draw()
+        settle(2)
         XCTAssertNil(offered, "another page is in front")
         window.router.removeResponder(of: front)
-        draw()
+        settle(2)
         XCTAssertNotNil(offered)
         for hint in [nil, "Press Esc to exit"] {
             view.inputCaptureHint = hint
             window.makeFirstResponder(view)
-            draw()
+            settle(2)
             XCTAssertEqual(offered != nil, hint == nil, "a view that captures the input keeps its letters")
         }
         let other = try page("Text(\"Readable text\").selectable().id(\"words\")", at: 100), words = try XCTUnwrap(other.element(id: "words"))
         let place = other.convert(other.rect(of: words), to: nil)
         leave(field)
         other.setTextSelection(words, NSRange(location: 0, length: 13))
-        draw()
+        settle(2)
         XCTAssertNotNil(offered)
         for kind: UInt32 in 1...2 { mouse(kind, Float(place.midX), Float(place.midY), 1, 1, 0) }
-        draw()
+        settle(2)
         XCTAssertTrue(stage.screen.showsMenu)
         XCTAssertFalse(stage.isTyping || stage.screen.editing)
         XCTAssertNil(offered)
@@ -358,7 +339,7 @@ final class TypedLetterTests: XCTestCase {
         }
         type(" \u{a0}")
         XCTAssertNil(window.focusTarget)
-        draw()
+        settle(2)
         XCTAssertFalse(stage.screen.editing)
         XCTAssertEqual(query, "")
     }
@@ -386,10 +367,9 @@ final class TypedLetterTests: XCTestCase {
     func testAShortcutThatOpensAFieldTypesNothing() throws {
         onLetterSearch()
         key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "f"))), 2)
-        draw()
+        settle(2)
         XCTAssertTrue(stage.screen.editing)
         XCTAssertEqual(query, "")
         XCTAssertEqual(heard, ["f"])
     }
 }
-#endif

@@ -6,22 +6,13 @@ import LoomCore
 @_spi(LoomTools) import LoomUI
 import XCTest
 
-final class HostedDecorationTests: XCTestCase {
+final class HostedDecorationTests: TextStageCase {
     private let red = LoomColor(red: 1, green: 0, blue: 0), green = LoomColor(red: 0, green: 1, blue: 0), pale = LoomColor(red: 1, green: 0.8, blue: 0.8)
     private let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), edge: CGFloat = 8
-    private var drew = false
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
-        prepareDesktopText()
-        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
-    }
-
-    override func tearDown() {
-        Desktop.drawsFrames = drew
-        LoomView.makeSurface = nil
-        super.tearDown()
+        drawFrames()
     }
 
     private func layout(fills: [(rect: CGRect, color: LoomColor)] = [], backgroundFills: [(rect: CGRect, color: LoomColor)] = [], _ decoration: LoomHostTextDecoration? = nil) throws -> LoomHostTextLayout {

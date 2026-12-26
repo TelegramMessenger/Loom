@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -13,7 +12,7 @@ import PlatformServices
 #endif
 import XCTest
 
-final class DesktopStageTests: XCTestCase {
+final class DesktopStageTests: StageCase {
     func testPictureCacheReleasesDetachedSource() throws {
         final class Source: LoomImageSource {
             var requests = 0
@@ -720,25 +719,13 @@ final class DesktopStageTests: XCTestCase {
     """
     private static let detail = "VStack { Rect().fill(\"#ff0000\").fillWidth().fillHeight().id(\"body\") }"
 
-    private var window: LoomViewWindow!
     private var navigation: LoomNavigationHost!
-    private var stage: DesktopStage!
     private var size = CGSize(width: 400, height: 600)
 
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-        HeldClock.catchUp()
-    }
-
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        HeldClock.letGo()
-        LoomHostMotion.onNeedsFrame = nil
+        super.tearDown()
         NavigationBarStyle.skinned = nil
         (window, navigation, stage) = (nil, nil, nil)
-        super.tearDown()
     }
 
     private func start(_ root: Page) throws {
@@ -765,7 +752,7 @@ final class DesktopStageTests: XCTestCase {
         LoomHostMotion.now = { start + Desktop.ahead }
     }
 
-    private func settle() {
+    override func settle() {
         for _ in 0..<4 {
             _ = RunLoop.main.run(mode: .default, before: .distantPast)
             draw(after: 0.5)
@@ -1556,10 +1543,7 @@ final class DesktopStageTests: XCTestCase {
     }
 
     private func show(_ view: LoomHostView) throws {
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
+        try open(size, view)
         settle()
     }
 
@@ -7095,4 +7079,3 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(seen, ["last", "first", "last"])
     }
 }
-#endif

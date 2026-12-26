@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class NativeControlStageTests: XCTestCase {
+final class NativeControlStageTests: TextStageCase {
     private final class Input: LoomNativeTextInput, LoomHostProvider, LoomFocusProvider {
         let field = LoomHostView(frame: .zero)
         var nativeHost: LoomHost { field }
@@ -27,24 +26,10 @@ final class NativeControlStageTests: XCTestCase {
         SearchField("City", text: $city).frame(width: 200, height: 40).accessibilityLabel("City").id("city")
     }
     """
-    private var stage: DesktopStage!
-    private var drew = false
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
-        prepareDesktopText()
-        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
-    }
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        Desktop.drawsFrames = drew
-        stage = nil
-        super.tearDown()
+        drawFrames()
     }
 
     private func context(_ theme: LoomTheme = .light, hosted input: Input?) -> LoomUIContext {
@@ -181,4 +166,3 @@ final class NativeControlStageTests: XCTestCase {
         XCTAssertFalse(view.window?.focusTarget === inside.field)
     }
 }
-#endif

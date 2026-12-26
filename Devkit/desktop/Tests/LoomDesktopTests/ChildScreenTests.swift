@@ -4,10 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChildScreenTests: XCTestCase {
+final class ChildScreenTests: TextCase {
     private let size = CGSize(width: 200, height: 300)
-
-    override func setUp() { prepareDesktopText() }
 
     private func open(_ source: String) throws -> Screen {
         try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])

@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,11 +6,9 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class HostedPrimarySelectionTests: XCTestCase {
+final class HostedPrimarySelectionTests: TextStageCase {
     private let size = CGSize(width: 400, height: 300)
     private let offer = Screen.offerSelection, paste = Screen.pasteSelection
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var page: LoomView!
     private var view: LoomView!
     private var editor: LoomTypesetEditor!
@@ -19,8 +16,7 @@ final class HostedPrimarySelectionTests: XCTestCase {
     private var pastes = 0
 
     override func setUpWithError() throws {
-        prepareDesktopText()
-        DesktopStage.install()
+        try super.setUpWithError()
         Screen.offerSelection = { [unowned self] in offered.append($0) }
         Screen.pasteSelection = { [unowned self] in pastes += 1 }
         let source = "state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"
@@ -41,19 +37,8 @@ final class HostedPrimarySelectionTests: XCTestCase {
     override func tearDown() {
         editor.detach()
         (Screen.offerSelection, Screen.pasteSelection) = (offer, paste)
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        super.tearDown()
         (window, stage, page, view, editor) = (nil, nil, nil, nil, nil)
-    }
-
-    private func settle() {
-        for _ in 0..<4 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
     }
 
     private func point(_ index: Int) -> CGPoint {
@@ -170,4 +155,3 @@ final class HostedPrimarySelectionTests: XCTestCase {
         XCTAssertEqual(kinds, [.primaryDown, .primaryDragged, .primaryUp])
     }
 }
-#endif

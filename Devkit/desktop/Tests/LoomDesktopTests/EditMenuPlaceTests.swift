@@ -8,17 +8,9 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class EditMenuPlaceTests: XCTestCase {
+final class EditMenuPlaceTests: StageCase {
     private let size = CGSize(width: 420, height: 260)
     private static var draws: () -> Void = {}
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        super.tearDown()
-    }
 
     private func screen(_ source: String) throws -> Screen { try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:]) }
 

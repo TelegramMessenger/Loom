@@ -4,11 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FieldAffixTests: XCTestCase {
+final class FieldAffixTests: TextCase {
     private let size = CGSize(width: 300, height: 120)
     private let botName = #".prefix("@").suffix(name == "" ? "" : "bot")"#
-
-    override func setUp() { prepareDesktopText() }
 
     private struct Opened {
         let screen: Screen

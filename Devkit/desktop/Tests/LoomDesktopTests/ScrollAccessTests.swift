@@ -4,12 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ScrollAccessTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
+final class ScrollAccessTests: TextCase {
     private let size = CGSize(width: 200, height: 100)
 
     private func open(_ source: String) throws -> Screen {

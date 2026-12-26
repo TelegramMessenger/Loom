@@ -6,16 +6,11 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ConfettiAndLettersTests: XCTestCase {
+final class ConfettiAndLettersTests: TextCase {
     private static var activeCapture: (() -> Void)?
 
     private let size = CGSize(width: 320, height: 240)
     private var time = 0.0
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
 
     private func open(_ source: String, trust: LoomTrust = .app) throws -> Screen {
         time = 0

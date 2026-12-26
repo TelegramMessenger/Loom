@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -9,39 +8,12 @@ import LoomCoreAnimation
 @testable import LoomUI
 import XCTest
 
-final class LayerStageTests: XCTestCase {
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
+final class LayerStageTests: StageCase {
     private let size = CGSize(width: 400, height: 300)
 
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-        HeldClock.catchUp()
-    }
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
-        (window, stage) = (nil, nil)
-        super.tearDown()
-    }
-
     private func show(_ view: LoomHostView) throws {
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Layers")
-        stage.show()
-        draw()
-    }
-
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
+        try open(size, view)
+        settle(2)
     }
 
     private func shown(_ key: String) -> [LoomRecord] {
@@ -88,7 +60,7 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(shown("picture").map { $0["pictureWidth"] }, [.double(50), .double(40)])
         XCTAssertEqual(shown("picture").map { $0["x"] }, [.double(100), .double(110)])
         shape.path = nil
-        draw()
+        settle(2)
         XCTAssertEqual(shown("picture").count, 1)
     }
 
@@ -116,7 +88,7 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(shown("fill").count, 1)
         XCTAssertEqual(shown("picture").map { $0["pictureWidth"] }, [.double(60)])
         layer.borderWidth = 0
-        draw()
+        settle(2)
         XCTAssertTrue(shown("picture").isEmpty)
     }
 
@@ -155,7 +127,7 @@ final class LayerStageTests: XCTestCase {
         panel.animateShow(anchor: .zero)
         for next in [0.03, 0.1, 0.2, 0.4] {
             time = next
-            draw()
+            settle(2)
             let shape = LoomMenuBubble.frame(at: start + time - start, restingRadius: 9, size: panel.bounds.size), scale = Double(shape?.scale ?? 1), radius = Double(shape?.radius ?? 9)
             let top = 160 - 100 * scale, pictures = shown("picture")
             let expected: [[String: Double]] = [["x": 60, "y": top, "clipWidth": 200 * scale, "clipHeight": 100 * scale, "scaleX": scale, "scaleY": scale, "radius": radius * scale, "opacity": panel.shownOpacity],
@@ -174,7 +146,7 @@ final class LayerStageTests: XCTestCase {
         try hosted(layer)
         XCTAssertEqual(shown("fill").last?["y"], .double(50))
         layer.isGeometryFlipped = true
-        draw()
+        settle(2)
         XCTAssertEqual(shown("fill").last?["y"], .double(100))
     }
 
@@ -369,7 +341,7 @@ final class LayerStageTests: XCTestCase {
         }
         XCTAssertEqual(mixes, ["overlayBlendMode", "softLightBlendMode", "plusL", "overlayBlendMode", "softLightBlendMode", "plusL"])
         layers.first?.compositingFilter = nil
-        draw()
+        settle(2)
         picture = try captured()
         check(picture, (110, 60), is: over, "the filter is gone")
         XCTAssertEqual(mixes.count, 5)
@@ -527,7 +499,7 @@ final class LayerStageTests: XCTestCase {
         try show(back)
         try check(back) { seconds in
             now += seconds
-            self.draw()
+            self.settle(2)
         }
     }
 
@@ -613,14 +585,14 @@ final class LayerStageTests: XCTestCase {
         try show(page)
         XCTAssertEqual(try colors([(125, 65), (150, 90), (102, 52), (198, 128)]), ["blue", "green", "clear", "clear"])
         film.layer.backgroundColor = red
-        draw()
+        settle(2)
         XCTAssertEqual(try colors([(125, 65), (150, 90)]), ["red", "green"])
         page.runtime.set("shift", .int(150))
         page.updateNow()
-        draw()
+        settle(2)
         XCTAssertEqual(try colors([(125, 65), (275, 65), (300, 90)]), ["clear", "red", "green"])
         page.hostedLayers = nil
-        draw()
+        settle(2)
         XCTAssertEqual(try colors([(300, 90)]), ["green"])
     }
 
@@ -646,14 +618,14 @@ final class LayerStageTests: XCTestCase {
         mask.frame = bounds
         mask.path = LoomImageOptions(topLeft: 30, topRight: 0, bottomLeft: 12, bottomRight: 30).cornerPath(in: bounds)
         player.mask = mask
-        draw()
+        settle(2)
         XCTAssertEqual(try colors(corners + inside), ["clear", "blue", "clear", "clear", "green", "blue"])
         XCTAssertEqual(try colors([(106, 56), (108, 121)]), ["clear", "blue"])
         (player.mask, player.cornerRadius, player.masksToBounds) = (nil, 30, true)
-        draw()
+        settle(2)
         XCTAssertEqual(try colors(corners + inside), ["clear", "clear", "clear", "clear", "green", "blue"])
         player.masksToBounds = false
-        draw()
+        settle(2)
         XCTAssertEqual(try colors(corners), ["blue", "blue", "blue", "blue"])
     }
 
@@ -675,7 +647,7 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(try wrong((200, 150)), [], name)
         for (x, y) in edges {
             move(CGPoint(x: x - 50, y: y - 50))
-            if isPicture { try show(view) } else { draw() }
+            if isPicture { try show(view) } else { settle(2) }
             XCTAssertEqual(try wrong((x, y)), [], "\(name) at \(x),\(y)")
         }
     }
@@ -1192,9 +1164,9 @@ final class LayerStageTests: XCTestCase {
         func press(_ x: Float, _ change: () -> Void) -> Double? {
             mouse(1, x, 100, 0, 1, 0)
             change()
-            draw()
+            settle(2)
             mouse(2, x, 100, 0, 1, 0)
-            draw()
+            settle(2)
             return (view.surface as? Screen)?.runtime.value(of: "taps")?.asDouble
         }
         XCTAssertEqual(press(100) { view.applyKeyframes(still(["maskWidth": 100]), LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil) }, 1)
@@ -1202,4 +1174,3 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(press(100) { view.removeKeyframes() }, 3)
     }
 }
-#endif

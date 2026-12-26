@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -8,15 +7,13 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class HostedFileDragTests: XCTestCase {
+final class HostedFileDragTests: TextStageCase {
     private let system = (add: FileDrag.add, show: FileDrag.show, draws: Desktop.drawsFrames), files = [FileManager.default.temporaryDirectory.path]
     private let part = CGRect(x: 50, y: 10, width: 30, height: 20), red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255]
     private var asked: [UInt32] = [], shown: [(frame: CGRect, width: Int)] = [], isHeld = true
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
-        prepareDesktopText()
         Desktop.drawsFrames = true
         FileDrag.add = { [unowned self] _ in
             asked.append(Desktop.window.id)
@@ -27,8 +24,6 @@ final class HostedFileDragTests: XCTestCase {
 
     override func tearDown() {
         (FileDrag.add, FileDrag.show, Desktop.drawsFrames) = system
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
         super.tearDown()
     }
 
@@ -140,4 +135,3 @@ final class HostedFileDragTests: XCTestCase {
         XCTAssertEqual(shown.count, 2)
     }
 }
-#endif

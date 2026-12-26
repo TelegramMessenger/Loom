@@ -5,13 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChildSwapTests: XCTestCase {
+final class ChildSwapTests: TextCase {
     private let size = CGSize(width: 200, height: 120)
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
 
     private func open(_ transition: String, modifiers: String = "", old: String = "Rect().fill(.accent)", new: String = "Rect().fill(.card)", beside: String = "") throws -> Screen {
         let source = """

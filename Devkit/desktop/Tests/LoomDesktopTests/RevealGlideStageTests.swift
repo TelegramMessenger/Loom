@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -198,4 +197,3 @@ final class RevealGlideStageTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(screen).painter.wake)
     }
 }
-#endif

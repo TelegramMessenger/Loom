@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -8,22 +7,16 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class HostedEditorMenuTests: XCTestCase {
+final class HostedEditorMenuTests: TextStageCase {
     private let size = CGSize(width: 400, height: 300)
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var view: LoomView!
     private var editor: LoomTypesetEditor!
     private var opened: [(place: CGPoint, index: Int)] = []
 
     override func setUpWithError() throws {
-        prepareDesktopText()
-        DesktopStage.install()
+        try super.setUpWithError()
         view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 60, width: 300, height: 120), trust: .app)
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Editor")
-        stage.show()
+        try open(size, view)
         editor = LoomTypesetEditor()
         editor.caretBlinkInterval = 0
         editor.attach(to: view)
@@ -39,19 +32,8 @@ final class HostedEditorMenuTests: XCTestCase {
 
     override func tearDown() {
         editor.detach()
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        super.tearDown()
         (window, stage, view, editor) = (nil, nil, nil, nil)
-    }
-
-    private func settle() {
-        for _ in 0..<4 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
     }
 
     private func write(_ text: String, selecting selection: NSRange) {
@@ -107,4 +89,3 @@ final class HostedEditorMenuTests: XCTestCase {
         XCTAssertFalse(stage.openFocusedMenu())
     }
 }
-#endif

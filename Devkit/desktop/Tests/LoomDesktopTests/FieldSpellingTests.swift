@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -7,13 +6,8 @@ import LoomCore
 import LoomSpelling
 import XCTest
 
-final class FieldSpellingTests: XCTestCase {
+final class FieldSpellingTests: TextCase {
     private var size = CGSize(width: 400, height: 560)
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
 
     override func tearDown() {
         Screen.speller = nil
@@ -487,4 +481,3 @@ final class FieldSpellingTests: XCTestCase {
         XCTAssertGreaterThan(menu.rows.count, EditMenu.Command.editing.count + 2)
     }
 }
-#endif

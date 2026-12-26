@@ -4,14 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FirstLineIndentTests: XCTestCase {
+final class FirstLineIndentTests: TextCase {
     private static let size = CGSize(width: 220, height: 120)
     private static let rich = """
     [["image": "photo", "text": "*"], ["text": " "], ["text": "link", "link": "open"], ["text": " "], ["text": "secret", "spoiler": true], ["text": " "],
      ["text": "mark", "background": "#ffee00"], ["text": "\\nsecond "], ["text": "line", "link": "below"]]
     """
-
-    override func setUp() { prepareDesktopText() }
 
     private func screen(_ text: String, rightToLeft: Bool = true) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile("VStack(alignment: .leading) { \(text).font(size: 13).id(\"text\") }.onLink { emit(\"open\", url) }"),

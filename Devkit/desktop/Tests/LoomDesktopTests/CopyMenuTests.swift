@@ -4,13 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class CopyMenuTests: XCTestCase {
+final class CopyMenuTests: TextCase {
     private let size = CGSize(width: 400, height: 100)
     private var events: [String] = [], copies: [String] = []
     private var copy: (String) -> Bool = { _ in false }
 
     override func setUp() {
-        prepareDesktopText()
         copy = Screen.copy
         Screen.copy = { text in
             self.copies.append(text)

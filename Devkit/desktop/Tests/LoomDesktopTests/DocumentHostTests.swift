@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -476,4 +475,3 @@ final class DocumentHostTests: XCTestCase {
         XCTAssertFalse(field.isAttached)
     }
 }
-#endif

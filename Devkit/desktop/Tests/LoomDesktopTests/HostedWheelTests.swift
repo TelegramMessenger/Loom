@@ -7,27 +7,18 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-class HostedStageTestCase: XCTestCase {
-    var window: LoomViewWindow!
-    var stage: DesktopStage!
+class HostedStageTestCase: StageCase {
     var hosted: [String: LoomView] = [:]
     var heard: [String] = []
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        DesktopStage.install()
-        window = LoomViewWindow(size: CGSize(width: 400, height: 300))
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
+        try open(CGSize(width: 400, height: 300))
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        (window, stage, hosted, heard) = (nil, nil, [:], [])
         super.tearDown()
+        (window, stage, hosted, heard) = (nil, nil, [:], [])
     }
 }
 

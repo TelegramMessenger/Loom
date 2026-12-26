@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class NativeContainerStageTests: XCTestCase {
+final class NativeContainerStageTests: StageCase {
     private final class Library: LoomHostProvider {
         let nativeHost: LoomHost
         let hitPolicy = LoomNativeHitPolicy.none
@@ -22,22 +21,6 @@ final class NativeContainerStageTests: XCTestCase {
     }
 
     private let size = CGSize(width: 400, height: 300)
-    private var stage: DesktopStage!
-
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-        HeldClock.catchUp()
-    }
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        HeldClock.letGo()
-        LoomHostMotion.onNeedsFrame = nil
-        stage = nil
-        super.tearDown()
-    }
 
     private func show(_ layer: SimpleLayer, _ media: String) throws -> LoomView {
         let container = LoomNativeContainer.wrapping(Library(layer))
@@ -48,22 +31,14 @@ final class NativeContainerStageTests: XCTestCase {
         view.updateNow()
         stage = try DesktopStage(window, title: "Loom")
         stage.show()
-        draw()
+        settle(2)
         return view
-    }
-
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
     }
 
     private func mirror(_ view: LoomView) {
         view.runtime.set("side", .int(-1))
         view.updateNow()
-        draw()
+        settle(2)
     }
 
     private func pictures() -> [[String: Value]] {
@@ -86,7 +61,7 @@ final class NativeContainerStageTests: XCTestCase {
         mirror(view)
         XCTAssertEqual(numbers(pictures().first, "x", "y", "clipWidth", "mirrorX", "mirrorY"), [260, 55, 30, -1, 1])
         mark.frame.origin.x = -10
-        draw()
+        settle(2)
         XCTAssertEqual(numbers(pictures().first, "x", "clipWidth", "left", "width"), [280, 20, -10, 30])
     }
 
@@ -119,10 +94,9 @@ final class NativeContainerStageTests: XCTestCase {
         func clip() -> [Double] { numbers(pictures().first?["clips"]?.asList?.first?.fields, "x", "y", "width", "height", "radiusTL", "radiusTR", "radiusBL", "radiusBR") }
         XCTAssertEqual(clip(), [110, 55, 60, 60, 12, 0, 0, 0])
         (card.borderWidth, card.borderColor) = (2, LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
-        draw()
+        settle(2)
         XCTAssertEqual(pictures().map { $0["clips"]?.asList?.count }, [1, 0])
         mirror(view)
         XCTAssertEqual(clip(), [230, 55, 60, 60, 0, 12, 0, 0])
     }
 }
-#endif

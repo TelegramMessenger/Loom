@@ -5,10 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FieldSpeechTests: XCTestCase {
+final class FieldSpeechTests: TextCase {
     private let size = CGSize(width: 300, height: 300)
-
-    override func setUp() { prepareDesktopText() }
 
     private func open(_ source: String) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])

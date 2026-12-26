@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class PagerWheelTests: XCTestCase {
+final class PagerWheelTests: TextStageCase {
     private final class Wheel: LoomInputEvent {
         let eventKind = LoomEventKind.scroll, eventWindow: LoomHostWindow? = nil
         let eventPhase: LoomEventPhase, eventMomentum: LoomEventPhase = [], eventModifiers: LoomModifierFlags = []
@@ -25,28 +24,11 @@ final class PagerWheelTests: XCTestCase {
     }
 
     private let size = CGSize(width: 300, height: 100)
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        let drew = Desktop.drawsFrames
-        addTeardownBlock { Desktop.drawsFrames = drew }
-        prepareDesktopText()
-        Desktop.drawsFrames = true
-        DesktopStage.install()
-        window = LoomViewWindow(size: size)
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
-    }
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        (window, stage) = (nil, nil)
-        super.tearDown()
+        drawFrames()
+        try open(size)
     }
 
     private func show(_ source: String, id: String = "pager") throws -> (view: LoomView, element: Element) {
@@ -121,4 +103,3 @@ final class PagerWheelTests: XCTestCase {
         }
     }
 }
-#endif

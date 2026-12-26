@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ViewPluginStageTests: XCTestCase {
+final class ViewPluginStageTests: StageCase {
     private final class Plugin: LoomViewPlugin {
         var log: [String] = [], takes = true
         private func note(_ entry: String) -> Bool { log.append(entry); return takes }
@@ -23,15 +22,12 @@ final class ViewPluginStageTests: XCTestCase {
 
     private static let factory: Void = LoomPlugins.register { _, document in document.meta["stagePlugin"]?.isTruthy == true ? Plugin() : nil }
 
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var view: LoomView!
     private var plugin: Plugin!
 
     override func setUpWithError() throws {
         try super.setUpWithError()
         Self.factory
-        DesktopStage.install()
         window = LoomViewWindow(size: CGSize(width: 200, height: 200))
         view = LoomView(document: try LoomCompiler.compile("meta stagePlugin = true\nScrollView { Rect().frame(width: 100, height: 400) }.id(\"feed\").frame(width: 100, height: 100)"),
                         context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 10, y: 20, width: 100, height: 100), trust: .app)
@@ -40,24 +36,12 @@ final class ViewPluginStageTests: XCTestCase {
         plugin = try XCTUnwrap(view.plugin(Plugin.self))
         stage = try DesktopStage(window, title: "Loom")
         stage.show()
-        draw()
+        settle(2)
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        (window, stage, view, plugin) = (nil, nil, nil, nil)
         super.tearDown()
-    }
-
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(200, 200, 1, LoomHostClock.now)
-        }
+        (window, stage, view, plugin) = (nil, nil, nil, nil)
     }
 
     func testAPluginHoldsBackTheTouchpadAndTheWheel() throws {
@@ -67,14 +51,14 @@ final class ViewPluginStageTests: XCTestCase {
         for precise in [true, false] {
             (plugin.log, plugin.takes) = ([], true)
             scroll(Float(point.x), Float(point.y), 0, precise ? -30 : -30 * Float(Screen.wheelLineHeight), precise)
-            draw()
+            settle(2)
             XCTAssertEqual(stage.endScroll(.ended), false)
             XCTAssertEqual(plugin.log, precise ? ["30,40 by -30", "30,40 by 0"] : ["30,40 by -30"])
             XCTAssertEqual(feed.scrollOffset.y, 0)
         }
         plugin.takes = false
         scroll(Float(point.x), Float(point.y), 0, -30, true)
-        draw()
+        settle(2)
         XCTAssertEqual(feed.scrollOffset.y, 30)
     }
 
@@ -83,7 +67,7 @@ final class ViewPluginStageTests: XCTestCase {
         mouse(1, 40, 60, 0, 1, 0)
         plugin.takes = false
         scroll(40, 60, 0, -30 * Float(Screen.wheelLineHeight), false)
-        draw()
+        settle(2)
         XCTAssertGreaterThan(feed.scrollOffset.y, 0)
         plugin.takes = true
         mouse(0, 52, 60, 1, 0, 0)
@@ -110,4 +94,3 @@ final class ViewPluginStageTests: XCTestCase {
         XCTAssertEqual(plugin.log, ["down left", "up left"])
     }
 }
-#endif

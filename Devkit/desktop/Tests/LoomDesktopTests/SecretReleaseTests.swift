@@ -5,10 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SecretReleaseTests: XCTestCase {
+final class SecretReleaseTests: TextCase {
     private let size = CGSize(width: 400, height: 200)
-
-    override func setUp() { prepareDesktopText() }
 
     private func isKept(_ id: UInt32) -> Bool { loom_text_ascent(id) > 0 }
 

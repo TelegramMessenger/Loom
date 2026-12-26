@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class UnconsumedWheelStageTests: XCTestCase {
+final class UnconsumedWheelStageTests: StageCase {
     private struct Heard: Equatable {
         var dy: CGFloat = 0
         var phase: LoomEventPhase = []
@@ -18,42 +17,24 @@ final class UnconsumedWheelStageTests: XCTestCase {
     private let size = CGSize(width: 400, height: 300)
     private let plain = "Rect().fillWidth().fillHeight()"
     private let list = "ScrollView { VStack(spacing: 0) { for i in range(40) { Rect().frame(height: 40) } } }.fillWidth().fillHeight().id(\"list\")"
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var heard: [Heard] = []
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        DesktopStage.install()
-        HeldClock.catchUp()
-        window = LoomViewWindow(size: size)
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
+        try open(size)
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        HeldClock.letGo()
-        LoomHostMotion.onNeedsFrame = nil
-        (window, stage, heard) = (nil, nil, [])
         super.tearDown()
+        (window, stage, heard) = (nil, nil, [])
     }
 
     private func show(_ source: String, frame area: CGRect? = nil) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: area ?? window.root.bounds, trust: .app)
         window.root.addSubview(view)
         view.updateNow()
-        draw()
+        settle(2)
         return view
-    }
-
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
     }
 
     private func listen(_ view: LoomView, _ answer: Bool = true) {
@@ -115,7 +96,7 @@ final class UnconsumedWheelStageTests: XCTestCase {
                                                      context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
         above.passesThroughNonInteractive = true
         window.root.addSubview(above)
-        draw()
+        settle(2)
         let area = try XCTUnwrap(below.element(id: "list"))
         listen(above, false)
         wheel(-40, precise: false)
@@ -135,7 +116,7 @@ final class UnconsumedWheelStageTests: XCTestCase {
         let area = try XCTUnwrap(try show(list).element(id: "list")), editor = LoomTypesetEditor()
         defer { withExtendedLifetime(editor) {} }
         editor.attach(to: try show(plain, frame: CGRect(x: 0, y: 260, width: 400, height: 40)))
-        draw()
+        settle(2)
         var held: [LoomModifierFlags] = [], places: [CGPoint] = []
         hear { [unowned self] event in
             heard.append(Heard(dy: event.scrollingDeltaY, phase: event.eventPhase, momentum: event.eventMomentum, precise: event.hasPreciseScrollingDeltas))
@@ -146,7 +127,7 @@ final class UnconsumedWheelStageTests: XCTestCase {
         for types in [false, true] {
             if types {
                 for kind: UInt32 in 1...2 { mouse(kind, 100, 280, 0, 1, 0) }
-                draw()
+                settle(2)
             }
             XCTAssertEqual(stage.isTyping, types)
             (heard, held, places) = ([], [], [])
@@ -296,4 +277,3 @@ final class UnconsumedWheelStageTests: XCTestCase {
         XCTAssertEqual(forwarded, 3)
     }
 }
-#endif

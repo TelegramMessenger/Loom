@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class CodeFieldTests: XCTestCase {
+final class CodeFieldTests: TextCase {
     private let size = CGSize(width: 300, height: 120)
     private var events: [String] = []
     private var beeps = 0
@@ -12,7 +12,6 @@ final class CodeFieldTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        prepareDesktopText()
         (events, beeps, time) = ([], 0, 0)
         let beep = Screen.beep
         Screen.beep = { [weak self] in self?.beeps += 1 }

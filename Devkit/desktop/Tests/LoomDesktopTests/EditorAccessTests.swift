@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,25 +6,14 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class EditorAccessTests: XCTestCase {
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
+final class EditorAccessTests: TextStageCase {
     private var view: LoomView!
     private var editor: LoomTypesetEditor!
     private let none = NSRange(location: NSNotFound, length: 0)
 
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-        DesktopStage.install()
-    }
-
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
-        (editor, view, stage, window) = (nil, nil, nil, nil)
         super.tearDown()
+        (editor, view, stage, window) = (nil, nil, nil, nil)
     }
 
     private func open(_ text: String, width: CGFloat = 300, height: CGFloat = 60, focused: Bool = true, prepare: (LoomView) -> LoomHostView = { $0 }) throws {
@@ -191,4 +179,3 @@ final class EditorAccessTests: XCTestCase {
         XCTAssertEqual(try field().value, "amber leaf")
     }
 }
-#endif

@@ -8,7 +8,7 @@ import LoomNavigation
 #endif
 import XCTest
 
-final class InterfaceScaleTests: XCTestCase {
+final class InterfaceScaleTests: TextCase {
     private typealias Point = (x: Double, y: Double)
 
     private static let scenes: [(name: String, source: String)] = [
@@ -52,11 +52,6 @@ final class InterfaceScaleTests: XCTestCase {
         ScrollView(offset: $y) { VStack(spacing: 0) { for i in range(30) { Text("Row " + str(i)).font(size: 13).padding(h: 12, v: 7).fillWidth(); Divider() } } }.fillWidth().fillHeight()
         """)
     ]
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
 
     override func tearDown() {
         Desktop.window.percent = 100

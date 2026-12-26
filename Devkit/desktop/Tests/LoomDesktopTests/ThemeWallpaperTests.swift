@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,22 +6,10 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ThemeWallpaperTests: XCTestCase {
+final class ThemeWallpaperTests: StageCase {
     private let size = CGSize(width: 120, height: 100)
     private let names = ["#7FA381", "#FFF5C5", "#336F55", "#FBE37D"]
     private let colors = [0x7FA381, 0xFFF5C5, 0x336F55, 0xFBE37D].map { LoomTheme.rgb($0) }
-
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
-        super.tearDown()
-    }
 
     private func theme(_ wallpaper: LoomWallpaperMode?, phase: Int = 0, over base: LoomTheme = .light) -> LoomTheme {
         var theme = base
@@ -142,4 +129,3 @@ final class ThemeWallpaperTests: XCTestCase {
         XCTAssertEqual(try shot(split.view), try shot(view(.light, ", colors: \(list(4)), phase: 3")))
     }
 }
-#endif

@@ -5,9 +5,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class LineHeightTests: XCTestCase {
-    override func setUp() { prepareDesktopText() }
-
+final class LineHeightTests: TextCase {
     private func typesetter() throws -> Typesetter {
         try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
     }

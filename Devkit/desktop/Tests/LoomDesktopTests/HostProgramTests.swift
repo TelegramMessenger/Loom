@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -225,4 +224,3 @@ final class HostProgramTests: XCTestCase {
     }
     #endif
 }
-#endif

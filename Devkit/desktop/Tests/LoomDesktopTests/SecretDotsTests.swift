@@ -4,12 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SecretDotsTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
+final class SecretDotsTests: TextCase {
     private func open(_ text: String, _ modifiers: String = "", rightToLeft: Bool = false) throws -> (screen: Screen, field: Field, layout: FieldLayout) {
         let source = "state text = \"\(text)\"\nVStack { TextField(\"Password\", text: $text).secure()\(modifiers).id(\"password\").frame(width: 200) }"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 240, height: 100), state: [:], rightToLeft: rightToLeft)

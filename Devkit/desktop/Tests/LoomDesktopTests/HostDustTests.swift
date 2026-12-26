@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -8,31 +7,21 @@ import LoomCore
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class HostDustTests: XCTestCase {
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
+final class HostDustTests: StageCase {
     private var page: LoomView!
     private let size = CGSize(width: 200, height: 100)
     private let dust = SpoilerDust.make()
     private let word = CGRect(x: 60, y: 40, width: 80, height: 20)
-    private var drew = false
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
-        drew = Desktop.drawsFrames
-        Desktop.drawsFrames = true
+        drawFrames()
     }
 
     override func tearDown() {
-        Desktop.drawsFrames = drew
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
-        LoomDustLayer.drawsSpecks = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        (page, window, stage) = (nil, nil, nil)
         super.tearDown()
+        LoomDustLayer.drawsSpecks = nil
+        (page, window, stage) = (nil, nil, nil)
     }
 
     private func cover(_ words: [CGRect]) {
@@ -49,10 +38,7 @@ final class HostDustTests: XCTestCase {
     }
 
     private func show(_ view: LoomHostView) throws {
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Dust")
-        stage.show()
+        try open(size, view)
         draw()
     }
 
@@ -164,4 +150,3 @@ final class HostDustTests: XCTestCase {
         XCTAssertTrue(dust.picture === picture)
     }
 }
-#endif

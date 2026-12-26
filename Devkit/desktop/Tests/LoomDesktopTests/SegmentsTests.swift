@@ -4,9 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SegmentsTests: XCTestCase {
-    override func setUpWithError() throws { prepareDesktopText() }
-
+final class SegmentsTests: TextCase {
     private func picks(_ modifier: String = "", rightToLeft: Bool, at positions: [CGFloat]) throws -> [String] {
         let document = try LoomCompiler.compile("""
         Segments(titles: ["One", "Two", "Three"], selected: -1).fillWidth()\(modifier).onChange { emit("pick", newValue) }

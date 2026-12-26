@@ -4,10 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class RightToLeftOverlayTests: XCTestCase {
+final class RightToLeftOverlayTests: TextCase {
     private let size = CGSize(width: 420, height: 300)
-
-    override func setUp() { prepareDesktopText() }
 
     private func open(_ source: String, rightToLeft: Bool) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)

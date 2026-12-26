@@ -4,10 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PlaceholderLinesTests: XCTestCase {
+final class PlaceholderLinesTests: TextCase {
     private let size = CGSize(width: 160, height: 300)
-
-    override func setUp() { prepareDesktopText() }
 
     private func open(_ modifiers: String, text: String = "") throws -> (screen: Screen, field: Element) {
         let source = """

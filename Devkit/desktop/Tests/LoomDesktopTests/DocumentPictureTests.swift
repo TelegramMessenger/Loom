@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -6,9 +5,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class DocumentPictureTests: XCTestCase {
-    override func setUp() { DesktopStage.install() }
-
+final class DocumentPictureTests: StageCase {
     private func ink(_ body: String, _ size: CGSize = CGSize(width: 40, height: 20), images: [String: LoomPixelImage] = [:]) throws -> LoomContextInk {
         let ink = LoomContextInk(document: try LoomCompiler.compile(body))
         ink.prepare(state: [:], size: size, theme: .light, images: images)
@@ -176,4 +173,3 @@ final class DocumentPictureTests: XCTestCase {
         XCTAssertNil(try ink(words).renderedImage(scale: 1, over: paper))
     }
 }
-#endif

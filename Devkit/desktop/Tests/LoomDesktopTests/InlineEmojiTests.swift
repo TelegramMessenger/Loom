@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -8,7 +7,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class InlineEmojiTests: XCTestCase {
+final class InlineEmojiTests: TextStageCase {
     private final class Media: LoomHostedArtwork {
         let tint: LoomColor
         var playback: [Bool] = []
@@ -48,21 +47,6 @@ final class InlineEmojiTests: XCTestCase {
     }
 
     private let size = CGSize(width: 200, height: 120), source = Source(), registry = LoomHostText(limit: 4, keepsTextForRegistration: true)
-    private var window: LoomViewWindow!, stage: DesktopStage!
-
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-        prepareDesktopText()
-    }
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
-        (window, stage) = (nil, nil)
-        super.tearDown()
-    }
 
     private func hostText(_ id: String, spoiler: Bool = false, tint: LoomColor? = nil) throws -> Value {
         let range = NSRange(location: 0, length: 1)
@@ -75,10 +59,7 @@ final class InlineEmojiTests: XCTestCase {
     private func show(_ page: String, text: Value = .null, theme: LoomTheme = .light) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile("state text = nil\n" + page), context: LoomUIContext(theme: theme, localize: { $0 }), initialState: ["text": text],
                             frame: CGRect(origin: .zero, size: size), images: source, trust: .app, hostTextRegistry: registry)
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Emoji")
-        stage.show()
+        try open(size, view)
         draw()
         return view
     }
@@ -281,4 +262,3 @@ final class InlineEmojiTests: XCTestCase {
         XCTAssertEqual(source.media.map(\.playback), [[true, false], [true], [true]])
     }
 }
-#endif

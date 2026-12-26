@@ -4,7 +4,7 @@ import LoomCore
 import LoomGeometry
 import XCTest
 
-final class RestingPaintTests: XCTestCase {
+final class RestingPaintTests: TextCase {
     private typealias Change = (PaintStage) throws -> Void
 
     private let source = """
@@ -18,7 +18,6 @@ final class RestingPaintTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        prepareDesktopText()
         glass = GlassSetting.requested
         GlassSetting.requested = .gpui
         GlassClock.override = { 1 }

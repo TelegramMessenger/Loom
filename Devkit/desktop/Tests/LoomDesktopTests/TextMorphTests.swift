@@ -4,13 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class TextMorphTests: XCTestCase {
+final class TextMorphTests: TextCase {
     private let size = CGSize(width: 300, height: 120)
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
 
     private func open(_ source: String) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])

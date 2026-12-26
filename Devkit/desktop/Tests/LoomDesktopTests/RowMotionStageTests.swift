@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -266,4 +265,3 @@ final class RowMotionStageTests: XCTestCase {
         XCTAssertNil(pose.height)
     }
 }
-#endif

@@ -5,10 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SecretTextTests: XCTestCase {
+final class SecretTextTests: TextCase {
     private let size = CGSize(width: 400, height: 200)
-
-    override func setUp() { prepareDesktopText() }
 
     private func open(_ source: String = """
     VStack(alignment: .leading) {

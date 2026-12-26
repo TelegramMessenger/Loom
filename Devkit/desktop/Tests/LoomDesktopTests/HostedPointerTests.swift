@@ -8,7 +8,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class HostedPointerTests: XCTestCase {
+final class HostedPointerTests: TextStageCase {
     private static let plain = "Rect().fill(\"#00ff00\").fillWidth().fillHeight()"
     private static let busy = """
     VStack(spacing: 0) {
@@ -23,25 +23,17 @@ final class HostedPointerTests: XCTestCase {
         Rect().frame(width: 400, height: 200)
     }.fillWidth().fillHeight()
     """
-    private var stage: DesktopStage!
-    private var window: LoomViewWindow!
     private var views: [String: LoomView] = [:]
     private var heard: [String] = []
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        prepareDesktopText()
-        DesktopStage.install()
-        window = LoomViewWindow(size: CGSize(width: 400, height: 300))
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
+        try open(CGSize(width: 400, height: 300))
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        (stage, window, views, heard) = (nil, nil, [:], [])
         super.tearDown()
+        (stage, window, views, heard) = (nil, nil, [:], [])
     }
 
     @discardableResult

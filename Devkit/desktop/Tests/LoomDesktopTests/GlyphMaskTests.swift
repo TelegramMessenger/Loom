@@ -1,17 +1,10 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCore
 import LoomUI
 import XCTest
 
-final class GlyphMaskTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-        DesktopStage.install()
-    }
-
+final class GlyphMaskTests: TextStageCase {
     private func font(_ size: Int, features: [String] = []) -> LoomFont {
         LoomTextMeasure.font(.record(["size": .int(size), "weight": .string("bold"), "design": .string("rounded"), "features": .list(features.map(Value.string))]))
     }
@@ -89,4 +82,3 @@ final class GlyphMaskTests: XCTestCase {
         XCTAssertNil(LoomGlyphMask.make("8", font: font(34), scale: 9))
     }
 }
-#endif

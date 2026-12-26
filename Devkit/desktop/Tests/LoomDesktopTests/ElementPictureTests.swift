@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,7 +6,7 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class ElementPictureTests: XCTestCase {
+final class ElementPictureTests: StageCase {
     private static let button = """
     ZStack(alignment: .topLeading) {
         Rect().fill("#ffff00").frame(width: 60, height: 60)
@@ -16,17 +15,6 @@ final class ElementPictureTests: XCTestCase {
         Rect().fill("#00ff00").frame(width: 10, height: 10).margin(leading: 45, top: 45).id("lock")
     }.frame(width: 60, height: 60, alignment: .topLeading)
     """
-    private var stage: DesktopStage?
-
-    override func setUp() { DesktopStage.install() }
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        stage = nil
-    }
 
     private func show(_ source: String, images: Set<String> = []) throws -> LoomView {
         let window = LoomViewWindow(size: CGSize(width: 60, height: 60))
@@ -107,4 +95,3 @@ final class ElementPictureTests: XCTestCase {
         XCTAssertEqual(try colors(view.snapshotImage(scale: 1), [(12, 12), (30, 30)]), ["blue", "red"])
     }
 }
-#endif

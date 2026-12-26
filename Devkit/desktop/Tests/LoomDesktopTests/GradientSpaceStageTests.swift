@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,19 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class GradientSpaceStageTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
-        super.tearDown()
-    }
-
+final class GradientSpaceStageTests: StageCase {
     private func view(_ lower: String) throws -> LoomView {
         let source = "VStack(spacing: 0) { Rect().fill(\"#00ff00\").frame(width: 40, height: 30); Rect()\(lower).frame(width: 40, height: 70) }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 100), trust: .app)
@@ -61,4 +48,3 @@ final class GradientSpaceStageTests: XCTestCase {
         XCTAssertEqual(try shot(spaced), clear)
     }
 }
-#endif

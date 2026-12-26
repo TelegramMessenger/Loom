@@ -8,24 +8,13 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class HostImageTests: XCTestCase {
+final class HostImageTests: StageCase {
     private let size = CGSize(width: 224, height: 48)
-    private var wasDrawing = false
 
     override func setUp() {
         super.setUp()
-        wasDrawing = Desktop.drawsFrames
-        DesktopStage.install()
+        drawFrames(Desktop.drawsFrames)
         LoomHostMotion.onNeedsWindowFrame = nil
-    }
-
-    override func tearDown() {
-        Desktop.endDocuments()
-        Desktop.drawsFrames = wasDrawing
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        LoomView.makeSurface = nil
-        super.tearDown()
     }
 
     private static var nextFrame: ((Int) -> Bool)?

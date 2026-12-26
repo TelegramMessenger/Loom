@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -8,7 +7,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ListMembersTests: XCTestCase {
+final class ListMembersTests: StageCase {
     private static var paint: () -> Void = {}
     private static let size = CGSize(width: 100, height: 100)
     private static let plain = """
@@ -24,20 +23,9 @@ final class ListMembersTests: XCTestCase {
     } } }.frame(height: 100).background("#ffffff")
     """
 
-    private var drew = false
-
-    override func setUp() {
-        super.setUp()
-        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
-        DesktopStage.install()
-    }
-
-    override func tearDown() {
-        Desktop.drawsFrames = drew
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        super.tearDown()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        drawFrames()
     }
 
     private func view(_ source: String) throws -> LoomView {
@@ -235,4 +223,3 @@ final class ListMembersTests: XCTestCase {
         }
     }
 }
-#endif

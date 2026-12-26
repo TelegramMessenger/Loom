@@ -8,7 +8,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class GameInputStageTests: XCTestCase {
+final class GameInputStageTests: StageCase {
     private let size = CGSize(width: 200, height: 200)
     private let game = """
     state keys = []
@@ -22,45 +22,28 @@ final class GameInputStageTests: XCTestCase {
         Rect().frame(width: 200, height: 40).onSwipe { swipes = swipes + [direction] }
     }
     """
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var view: LoomView!
     private var monitor: LoomEventMonitor?
     private var gestures: [LoomEventKind: Bool] = [:]
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        DesktopStage.install()
         Screen.isWindowActive = { true }
-        window = LoomViewWindow(size: size)
-        stage = try DesktopStage(window, title: "Chat")
-        stage.show()
+        try open(size)
     }
 
     override func tearDown() {
         monitor?.cancel()
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        super.tearDown()
         Screen.isWindowActive = loom_host_active
         (window, stage, view, monitor, gestures) = (nil, nil, nil, nil, [:])
-        super.tearDown()
-    }
-
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
     }
 
     private func show(_ source: String, focused: Bool = true) throws {
         view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 100, width: 200, height: 100), trust: .app)
         window.root.addSubview(view)
         view.updateNow()
-        draw()
+        settle(2)
         monitor = LoomPortableInput.shared.monitor([.keyDown, .keyUp, .scroll, .magnify, .rotate]) { [unowned self] event in
             guard window.focusTarget === view else { return false }
             if event.eventKind == .keyDown || event.eventKind == .keyUp {
@@ -134,7 +117,7 @@ final class GameInputStageTests: XCTestCase {
     func testAFieldInsideTheDocumentKeepsItsLetters() throws {
         try show("state name = \"\"\nTextField(\"Name\", text: $name).frame(width: 200, height: 40)")
         for kind: UInt32 in 0...2 { mouse(kind, 100, 120, 0, 1, 0) }
-        draw()
+        settle(2)
         XCTAssertEqual(Desktop.screen?.editing, true)
         XCTAssertFalse(letterOffered(0, "w"))
         XCTAssertFalse(stage.offersKey("left", modifiers: 0))

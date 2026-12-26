@@ -5,13 +5,12 @@ import XCTest
 @testable import LoomDesktop
 @testable import LoomRenderer
 
-final class ShakeTests: XCTestCase {
+final class ShakeTests: TextCase {
     private let size = CGSize(width: 400, height: 200)
     private var beeps = 0
 
     override func setUp() {
         super.setUp()
-        prepareDesktopText()
         beeps = 0
         let beep = Screen.beep
         Screen.beep = { [weak self] in self?.beeps += 1 }

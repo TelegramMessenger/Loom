@@ -8,12 +8,9 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class ReloadPlaceTests: XCTestCase {
+final class ReloadPlaceTests: TextStageCase {
     private let size = CGSize(width: 300, height: 300)
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var view: LoomView!
-    private var drew = false
 
     private static func source(title: String = "Name", field: Bool = true, rows: String = "range(200) key i") -> String {
         let key = rows.components(separatedBy: " key ").last ?? "i"
@@ -30,21 +27,14 @@ final class ReloadPlaceTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        prepareDesktopText()
-        DesktopStage.install()
-        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
+        drawFrames()
         Screen.isWindowActive = { true }
     }
 
     override func tearDown() {
         (window, stage, view) = (nil, nil, nil)
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        Desktop.drawsFrames = drew
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        Screen.isWindowActive = loom_host_active
         super.tearDown()
+        Screen.isWindowActive = loom_host_active
     }
 
     private func open(_ source: String) throws {

@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -8,7 +7,7 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class OpeningPressStageTests: XCTestCase {
+final class OpeningPressStageTests: StageCase {
     private final class Host: LoomRenderWindow {
         let id: UInt32 = 0
         var screen: Screen? { nil }
@@ -49,8 +48,6 @@ final class OpeningPressStageTests: XCTestCase {
     VStack(spacing: 0) { for item, i in items { Rect().frame(width: 160, height: 28).onTap { emit("menuPick", i) }.id("menu.\\(i)") } }.frame(width: 160)
     """
     private let size = CGSize(width: 400, height: 400), beside = CGPoint(x: 380, y: 380), over = CGPoint(x: 320, y: 200)
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var view: LoomView!
     private var menu: LoomMenuPresenter!
     private var opensMenu = true, isActive = true
@@ -58,31 +55,20 @@ final class OpeningPressStageTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
         Screen.isWindowActive = { [unowned self] in isActive }
     }
 
     override func tearDown() {
         for active in [true, false, true] { LoomPortableInput.shared.isActive = active }
         LoomMenuPresenter.closeAll()
-        Desktop.endDocuments()
-        Screen.isWindowActive = loom_host_active
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
-        (window, stage, view, menu) = (nil, nil, nil, nil)
         super.tearDown()
+        Screen.isWindowActive = loom_host_active
+        (window, stage, view, menu) = (nil, nil, nil, nil)
     }
 
     private func draw(after seconds: Double = 0) {
         Desktop.ahead += seconds
         frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-    }
-
-    private func settle() {
-        for _ in 0..<4 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            draw(after: 0.5)
-        }
     }
 
     private func open(_ source: String = OpeningPressStageTests.page) throws {
@@ -505,4 +491,3 @@ final class OpeningPressStageTests: XCTestCase {
         XCTAssertNil(try painter().presses.target)
     }
 }
-#endif

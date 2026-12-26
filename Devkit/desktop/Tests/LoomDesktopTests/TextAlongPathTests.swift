@@ -5,12 +5,7 @@ import LoomCore
 import LoomGeometry
 import XCTest
 
-final class TextAlongPathTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
+final class TextAlongPathTests: TextCase {
     private func source(_ arguments: String, _ text: String = "Along the edge", _ modifiers: String = "") -> String {
         "ZStack { Text(\"\(text)\").font(size: 14)\(modifiers).frame(width: 140, height: 100).alongPath(\(arguments)) }.frame(width: 200, height: 160)"
     }

@@ -4,10 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SensitiveSpeechTests: XCTestCase {
+final class SensitiveSpeechTests: TextCase {
     private let size = CGSize(width: 300, height: 200)
-
-    override func setUp() { prepareDesktopText() }
 
     private func open(_ source: String) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
