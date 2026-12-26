@@ -484,6 +484,7 @@ void loom_host_activate(void);
 void loom_host_activate_main(void);
 void loom_host_hide(void);
 void loom_host_stay_in_tray(bool wanted);
+void loom_host_start_hidden(bool wanted);
 bool loom_host_hide_in_tray(void);
 void loom_host_attention(void);
 void loom_host_wake(double seconds);

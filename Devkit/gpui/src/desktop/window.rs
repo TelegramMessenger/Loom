@@ -1288,7 +1288,7 @@ fn floating_options(id: u32, frame: Bounds<Pixels>, kind: WindowKind) -> WindowO
     }
 }
 
-fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui::DisplayId>, cx: &App) -> WindowOptions {
+pub(super) fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui::DisplayId>, cx: &App) -> WindowOptions {
     let titlebar = Some(place::title_bar(id, title));
     let (bounds, least, display_id) = place::opening(id, extent, near, cx);
     WindowOptions {
@@ -1296,6 +1296,7 @@ fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: Option<gpui
         display_id,
         window_min_size: least,
         titlebar,
+        show: id != stay::MAIN || stay::shows_main_at_start(),
         #[cfg(feature = "capture")]
         is_resizable: TICK.get().is_none(),
         ..Default::default()
@@ -1389,6 +1390,7 @@ pub fn loom_host_run(
                 return Ok(());
             };
             window.update(cx, |_, window, _| glass::prepare(window))?;
+            window.update(cx, |_, window, _| stay::began(window))?;
             #[cfg(target_os = "linux")]
             window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
             #[cfg(target_os = "linux")]
