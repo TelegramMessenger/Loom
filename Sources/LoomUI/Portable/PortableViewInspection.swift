@@ -127,6 +127,7 @@ public enum LoomShaders {
 private final class LoomViewFrames: LoomHostMotionPlayer {
     private weak var view: LoomView?
     var movesIn: LoomHostWindow? { view?.window }
+    var isWaiting: Bool { view?.showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible) != true }
     private let interval: Double
     private let tick: (Double) -> Void
     private var due = -Double.infinity

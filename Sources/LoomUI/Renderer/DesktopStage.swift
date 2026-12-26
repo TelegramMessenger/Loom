@@ -405,11 +405,15 @@ extension Screen: LoomViewSurface {
     }
 
     public func pointerState(of element: Element) -> LoomPointerState? { painter.tilts.pose(of: element).map { LoomPointerState($0.state, spec: $0.spec) } }
+    private func requestTiltFrame() {
+        awaitsFrame = true
+        loom_host_redraw()
+    }
+
     public func setPointerRoll(_ roll: Double, reference: String) {
         guard painter.tilts.setRoll(roll, reference: reference) else { return }
         tiltsMoved()
-        awaitsFrame = true
-        loom_host_redraw()
+        requestTiltFrame()
     }
 
     public var freezesPointerTransforms: Bool {
@@ -419,10 +423,7 @@ extension Screen: LoomViewSurface {
             painter.tilts.setFrozen(newValue)
             let changed = painter.tilts.takeMoved()
             if changed { hostingView?.pointerPosesChanged() }
-            if changed || (!newValue && painter.tilts.isRunning) {
-                awaitsFrame = true
-                loom_host_redraw()
-            }
+            if changed || (!newValue && painter.tilts.isRunning) { requestTiltFrame() }
         }
     }
 
@@ -431,18 +432,14 @@ extension Screen: LoomViewSurface {
         set {
             guard painter.tilts.isSuspended != newValue else { return }
             painter.tilts.setSuspended(newValue)
-            if newValue, painter.tilts.isRunning {
-                awaitsFrame = true
-                loom_host_redraw()
-            }
+            if newValue, painter.tilts.isRunning { requestTiltFrame() }
         }
     }
 
     public func resetPointerTransforms() {
         guard painter.tilts.reset() else { return }
         tiltsMoved()
-        awaitsFrame = true
-        loom_host_redraw()
+        requestTiltFrame()
     }
 
     func tiltsMoved() { if painter.tilts.takeMoved() { hostingView?.pointerPosesChanged() } }
@@ -550,6 +547,11 @@ extension Screen: LoomViewSurface {
         return true
     }
 
+    private func wheelStage(_ point: CGPoint, _ wheel: HostWheel, _ run: (LoomView, DesktopStage, UInt32) -> Bool) -> Bool {
+        guard let view = hostingView, let stage = DesktopStage.holding(view) else { return false }
+        return run(view, stage, scrollModifiers)
+    }
+
     public func report(to view: LoomRuntimeDelegate) {
         host = view
         textHost = view as? LoomView
@@ -576,26 +578,14 @@ extension Screen: LoomViewSurface {
         }
         userScrolled = { [weak self] in self?.hostingView?.userScrolled() }
         glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
-        hostWheel = { [weak self] point, wheel in
-            guard let self, let view = self.hostingView, view.onUnconsumedScrollWheel != nil else { return false }
-            return DesktopStage.holding(view)?.offers(wheel, to: view, at: point, modifiers: self.scrollModifiers) == true
-        }
+        hostWheel = { [weak self] point, wheel in self?.wheelStage(point, wheel) { view, stage, mods in view.onUnconsumedScrollWheel != nil && stage.offers(wheel, to: view, at: point, modifiers: mods) } == true }
         claimedWheel = { [weak self] point, wheel in
-            guard let self, let claimed = self.claimedSwipe, let view = self.hostingView else { return }
-            DesktopStage.holding(view).map { claimed($0.event(wheel, in: view, at: point, modifiers: self.scrollModifiers)) }
+            guard let self, let claimed = self.claimedSwipe else { return }
+            _ = self.wheelStage(point, wheel) { view, stage, mods in claimed(stage.event(wheel, in: view, at: point, modifiers: mods)); return true }
         }
-        hostTakesWheel = { [weak self] point, wheel in
-            guard let self, let view = self.hostingView, let stage = DesktopStage.holding(view) else { return false }
-            return view.hostTakesWheel(stage.asked(wheel, of: view, at: point, modifiers: self.scrollModifiers))
-        }
-        refusesWheel = { [weak self] point, wheel in
-            guard let self, let view = self.hostingView, let stage = DesktopStage.holding(view) else { return false }
-            return view.refusesWheel(stage.asked(wheel, of: view, at: point, modifiers: self.scrollModifiers))
-        }
-        declinesWheel = { [weak self] point, wheel in
-            guard let self, let view = self.hostingView, let stage = DesktopStage.holding(view) else { return false }
-            return !view.holdsWheel(stage.event(wheel, in: view, at: point, modifiers: self.scrollModifiers))
-        }
+        hostTakesWheel = { [weak self] point, wheel in self?.wheelStage(point, wheel) { $0.hostTakesWheel($1.asked(wheel, of: $0, at: point, modifiers: $2)) } == true }
+        refusesWheel = { [weak self] point, wheel in self?.wheelStage(point, wheel) { $0.refusesWheel($1.asked(wheel, of: $0, at: point, modifiers: $2)) } == true }
+        declinesWheel = { [weak self] point, wheel in self?.wheelStage(point, wheel) { !$0.holdsWheel($1.event(wheel, in: $0, at: point, modifiers: $2)) } == true }
         holdingScreen = { [weak self] in
             guard let self, let view = self.hostingView else { return nil }
             return sequence(first: view as LoomHostView, next: \.superview).dropFirst().lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.parent === self.parent }
@@ -1126,17 +1116,25 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private static var stages = LoomWeakSet<DesktopStage>()
-    private static let followsPresence: Void = loom_host_presence { _, _ in DesktopStage.followPresence() }
+    private static let followsPresence: Void = loom_host_presence { DesktopStage.followPresence(active: $0, visible: $1) }
     static func followPresence() {
-        stages.live.forEach { $0.followOcclusion() }
+        followPresence(active: RenderWindows.isActive, visible: stages.live.isEmpty || stages.live.contains { $0.window.isOccluded != true })
+    }
+    static func followPresence(active: Bool, visible: Bool) {
+        LoomPortableInput.shared.isActive = active
+        LoomScreenFrames.shared.isForeground = visible
+        let changed = stages.live.reduce(false) { $1.followOcclusion() || $0 }
+        if visible, changed { LoomWindowFrames.currentChanged() }
         RenderWindows.current.stage?.follow(active: Screen.isWindowActive())
     }
 
-    private func followOcclusion() {
+    @discardableResult
+    private func followOcclusion() -> Bool {
         let isOccluded = window.isOccluded == true
-        guard isOccluded != wasOccluded else { return }
+        guard isOccluded != wasOccluded else { return false }
         wasOccluded = isOccluded
         NotificationCenter.default.post(name: LoomViewWindow.didChangeOcclusionStateNotification, object: window)
+        return true
     }
 
     private static var embedded = LoomWeakSet<DesktopStage>()
@@ -1281,6 +1279,7 @@ public final class DesktopStage: LoomWindowSystem {
         if !arranged { opened() }
         followPresses()
         followOcclusion()
+        if window.isOccluded != true { LoomScreenFrames.shared.isForeground = true }
         SimpleLayer.screenScale = CGFloat(scale)
         follow(size)
         let input = LoomPortableInput.shared
@@ -1414,7 +1413,7 @@ public final class DesktopStage: LoomWindowSystem {
             screen.updates["views"] = next
         }
         resumeHandOver()
-        if LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
+        if window.isOccluded != true, LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
     }
 
     private func place(_ next: [(pane: PlacedPane, frame: CGRect, clip: CGRect)], scale: CGFloat) {

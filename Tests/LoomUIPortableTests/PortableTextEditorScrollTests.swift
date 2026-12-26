@@ -71,18 +71,22 @@ final class PortableTextEditorScrollTests: XCTestCase {
 
     func testTheCaretRestsWhileItsWindowOrTheAppIsInactive() {
         defer { LoomPortableInput.shared.isActive = true }
+        let state = { [self] in [editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1] }
         window.isKeyWindow = true
         editor.caretBlinkInterval = 0.5
         _ = RunLoop.main.run(mode: .default, before: .distantPast)
-        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
-        window.isKeyWindow = false
-        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [0, 0])
-        window.isKeyWindow = true
-        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
-        LoomPortableInput.shared.isActive = false
-        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [0, 0])
-        LoomPortableInput.shared.isActive = true
-        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
+        XCTAssertEqual(state(), [1, 1])
+        for toggle in [{ self.window.isKeyWindow = $0 }, { LoomPortableInput.shared.isActive = $0 }, { self.window.isMiniaturized = !$0 }, { self.window.isVisible = $0 }, { self.scroll.isHidden = !$0 }, { self.editor.isEditable = $0 }] as [(Bool) -> Void] {
+            toggle(false)
+            XCTAssertEqual(state(), [0, 0])
+            toggle(true)
+            XCTAssertEqual(state(), [1, 1])
+        }
+        type("hello")
+        editor.select(NSRange(location: 1, length: 3))
+        XCTAssertEqual(state(), [0, 0])
+        editor.select(NSRange(location: 2, length: 0))
+        XCTAssertEqual(state(), [1, 1])
     }
 
     func testTheViewFollowsTheCaret() {
@@ -159,6 +163,12 @@ final class PortableTextEditorScrollTests: XCTestCase {
         let released = scroll.offset
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertEqual(scroll.offset, released)
+        editor.select(NSRange(location: 0, length: 0))
+        pointer(.primaryDown, atHeight: 8)
+        pointer(.primaryDragged, atHeight: 90)
+        XCTAssertNotNil(editor.autoscrollTimer)
+        editor.detach()
+        XCTAssertNil(editor.autoscrollTimer)
     }
 
     func testAViewScrolledByHandStaysWhileTheCaretStands() {

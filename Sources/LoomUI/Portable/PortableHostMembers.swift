@@ -109,8 +109,7 @@ extension LoomView: LoomFrameHost {
 
     public func observeFrameWindow(_ window: LoomHostWindow, _ changed: @escaping () -> Void) -> () -> Void {
         let observations = LoomHostObservations()
-        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification, LoomViewWindow.didChangeFrameScreenNotification,
-                     LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification] { observations.watch(name, of: window, changed) }
+        for name in LoomViewWindow.keyAndVisibilityNotifications + [LoomViewWindow.didChangeFrameScreenNotification] { observations.watch(name, of: window, changed) }
         let stop = LoomPlatformScreens.observe(changed)
         return {
             observations.stopAll()
@@ -165,13 +164,11 @@ extension LoomView {
 
     func followsKeyWindow() {
         guard let window else { return windowObservations.stopAll() }
-        let key = [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification]
-        let visibility = [LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification]
-        for name in key + visibility {
+        for name in LoomViewWindow.keyAndVisibilityNotifications {
             windowObservations.watch(name, of: window) { [weak self] in
                 guard let self else { return }
                 refreshInlinePlayback()
-                if pausesWhenInactive, key.contains(name) { inactivePauseChanged() }
+                if pausesWhenInactive, LoomViewWindow.keyNotifications.contains(name) { inactivePauseChanged() }
             }
         }
         windowObservations.watch(LoomPresentedWindow.willCloseNotification, of: window) { [weak self] in self?.runtime.endTimers() }
@@ -241,6 +238,11 @@ public extension LoomHostedArtwork {
     }
 
     func hosted(in host: LoomHostView?) { mount(in: host) }
+}
+
+extension LoomViewWindow {
+    static let keyNotifications = [didBecomeKeyNotification, didResignKeyNotification]
+    static let keyAndVisibilityNotifications = keyNotifications + [didChangeOcclusionStateNotification, didMiniaturizeNotification, didDeminiaturizeNotification]
 }
 
 public extension LoomViewWindow {
