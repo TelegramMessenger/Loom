@@ -45,10 +45,8 @@ final class ObservedWindowReleaseTests: XCTestCase {
     }
 
     func testASearchFieldDoesNotKeepItsWindow() throws {
-        let image = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 0, 255]))
         try releasesItsWindow { window in
-            let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
-                                        style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .clear, placeholderColor: .clear))
+            let field = try PortableHostPartsTests.searchField()
             window.root.addSubview(field.makeLoomPresentation(document: try LoomCompiler.compile("Media(\"search.editor\").fillWidth().fillHeight()")))
             window.root.subviews.forEach { ($0 as? LoomView)?.updateNow() }
             XCTAssertTrue(field.window === window)

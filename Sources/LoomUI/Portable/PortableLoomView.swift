@@ -745,6 +745,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
 
+    var documentTheme: LoomTheme {
+        let meta = runtime.document.meta
+        return theme.applyingDocumentTokens(meta, state: meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) })
+    }
+
     private func applyTheme(previous: LoomTheme) {
         if previous.identity != theme.identity { mountedEmoji = [:] }
         surface.wear(theme)
@@ -1345,6 +1350,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             for element in mounted where !kept.contains(ObjectIdentifier(element)) { unmount(element) }
         }
         mounted = live
+        let theme = documentTheme
         for element in live {
             let control = slots.mount(element, frame: slotPlace(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
