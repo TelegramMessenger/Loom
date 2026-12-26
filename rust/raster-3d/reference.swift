@@ -1041,7 +1041,7 @@ func details() -> [Picture] {
 let raster = SceneRaster3D()
 let args = Array(CommandLine.arguments.dropFirst())
 if args.first == "compare" {
-    for value in args.dropFirst(2) {
+    for value in args.dropFirst(2) where value != "--padded-terrain" {
         guard let strength = Float(value) else { throw CocoaError(.fileReadCorruptFile) }
         var view = SceneView3D()
         view.background = 0xffab_35ee
@@ -1053,6 +1053,16 @@ if args.first == "compare" {
     lighting { $0.send(raster) }
     for picture in mapped() { picture.send(raster) }
     for picture in details() { picture.send(raster) }
+    if args.contains("--padded-terrain") {
+        for picture in details() {
+            guard let entry = picture.detail?.terrain, entry.packedQuads, var words = entry.terrainWords else { continue }
+            let offset = 2 * (TerrainGrid.chunkSide + 1) + 1
+            words.insert(.max, at: Int(words[offset]))
+            words[offset] += 1
+            entry.terrainWords = words
+            picture.send(raster)
+        }
+    }
     rigged { $0.send(raster) }
     var random = Random()
     for i in 0..<(Int(args[1]) ?? 0) { randomScene(i, &random).send(raster) }

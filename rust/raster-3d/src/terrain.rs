@@ -36,16 +36,14 @@ impl Mesh {
         const NORMALS: [[f32; 3]; 5] = [[0., 1., 0.], [1., 0., 0.], [-1., 0., 0.], [0., 0., 1.], [0., 0., -1.]];
         let palette = *words.get(QUADS - 1).ok_or(Error::InvalidMesh)? as usize;
         let data = words.get(QUADS..palette).ok_or(Error::InvalidMesh)?;
-        if !data.len().is_multiple_of(2) {
-            return Err(Error::InvalidMesh);
-        }
-        if data.len() > 2 * (SIDE - 1) * (SIDE - 1) * 5 {
+        let quads = data.as_chunks::<2>().0;
+        if quads.len() > (SIDE - 1) * (SIDE - 1) * 5 {
             return Err(Error::Limit);
         }
         let shades = words[QUADS - 2];
-        let mut vertices = Vec::with_capacity(2 * data.len());
-        let mut indices = Vec::with_capacity(3 * data.len());
-        for &[coords, levels] in data.as_chunks::<2>().0 {
+        let mut vertices = Vec::with_capacity(4 * quads.len());
+        let mut indices = Vec::with_capacity(6 * quads.len());
+        for &[coords, levels] in quads {
             let face = (coords >> 24) as usize;
             let normal = *NORMALS.get(face).ok_or(Error::InvalidMesh)?;
             let top = palette + 3 * (levels & 2047) as usize;
@@ -99,6 +97,17 @@ mod tests {
         assert_eq!(mesh.indices().len(), 6144);
         assert!(Mesh::smooth_tile(&words, 2).is_err());
         assert!(Mesh::smooth_tile(&words, usize::MAX).is_err());
+    }
+
+    #[test]
+    fn a_word_of_padding_before_the_palette_is_not_a_quad() {
+        let mut words = [0; 74];
+        words[67] = 71;
+        words[70] = u32::MAX;
+        words[72] = 0x0055_aa33;
+        let mesh = Mesh::block_tile(&words).expect("padded block");
+        assert_eq!(mesh.vertices().len(), 4);
+        assert_eq!(mesh.vertices()[0].color, 0x0055_aa33);
     }
 
     #[test]
