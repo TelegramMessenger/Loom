@@ -126,3 +126,101 @@ fn reuse_across_sizes_worker_counts_empty_frame_and_release() {
     check_frame(&mut reused, [33, 17], 2, 0, red);
     check_frame(&mut reused, [33, 17], 1, 0xff20_1000, green);
 }
+
+#[test]
+fn borrowed_partial_pass_between_pooled_frames_preserves_neighboring_bands() {
+    use loom_raster_3d::Fragment;
+    use loom_raster_3d::scene::BAND_HEIGHT;
+
+    let (width, height) = (79, 7 * BAND_HEIGHT + 1);
+    let bands = height.div_ceil(BAND_HEIGHT);
+    let drawn = 1..bands - 1;
+    let rows = drawn.start * BAND_HEIGHT..drawn.end * BAND_HEIGHT;
+    let bytes = rows.start * width * 4..rows.end * width * 4;
+    let pixels = rows.start * width..rows.end * width;
+    let submit = |raster: &mut SceneRaster, background, depth: [f32; 3], color: [u32; 3]| {
+        let view = View {
+            background,
+            ..View::default()
+        };
+        raster.begin(view, width, height).unwrap();
+        let vertices = [
+            [-0.92, -1.4, depth[0]],
+            [0.82, -1.2, depth[1]],
+            [-0.28, 1.3, depth[2]],
+        ];
+        let vertices = std::array::from_fn::<_, 3, _>(|i| MeshVertex {
+            position: vertices[i],
+            normal: 0x007f_0000,
+            color: color[i],
+        });
+        assert!(
+            raster
+                .add(Instance {
+                    mesh: Mesh {
+                        vertices: &vertices,
+                        indices: &[0, 1, 2],
+                    },
+                    transform: IDENTITY,
+                    color: 0xffff_ffff,
+                    surface: Surface::default(),
+                })
+                .unwrap()
+        );
+    };
+    let bits = |depth: &[f32]| {
+        depth
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>()
+    };
+    let mut reused = SceneRaster::default();
+    let mut fresh = SceneRaster::default();
+    let pooled = NonZeroUsize::new(6);
+    let single = NonZeroUsize::new(1);
+
+    for raster in [&mut reused, &mut fresh] {
+        submit(raster, 0xff40_2010, [0.7; 3], [0xff00_00ff; 3]);
+    }
+    let initial = reused.finish(pooled).unwrap();
+    let reference = fresh.finish(single).unwrap();
+    assert_eq!(initial.rgba(), reference.rgba());
+    assert_eq!(bits(initial.depth()), bits(reference.depth()));
+    let mut expected_rgba = reference.rgba().to_vec();
+    let mut expected_depth = bits(reference.depth());
+
+    let colors = [[10, 90, 200, 255], [130, 25, 81, 255]];
+    let palette = &colors;
+    let shade = |fragment: Fragment| palette[fragment.pixel[0] % palette.len()];
+    fresh = SceneRaster::default();
+    for raster in [&mut reused, &mut fresh] {
+        submit(raster, 0xff10_4030, [0.2; 3], [0xffff_ffff; 3]);
+    }
+    let full = fresh.finish_bands(0..bands, single, shade).unwrap();
+    assert_ne!(&expected_rgba[bytes.clone()], &full.rgba()[bytes.clone()]);
+    assert_ne!(
+        &expected_depth[pixels.clone()],
+        &bits(&full.depth()[pixels.clone()])
+    );
+    expected_rgba[bytes.clone()].copy_from_slice(&full.rgba()[bytes]);
+    expected_depth[pixels.clone()].copy_from_slice(&bits(&full.depth()[pixels]));
+
+    let partial = reused.finish_bands(drawn, pooled, shade).unwrap();
+    assert_eq!(partial.rgba(), expected_rgba);
+    assert_eq!(bits(partial.depth()), expected_depth);
+
+    let gradient = [0xff00_00ff, 0xff00_ff00, 0xffff_0000];
+    fresh = SceneRaster::default();
+    for raster in [&mut reused, &mut fresh] {
+        submit(raster, 0x8000_00ff, [0.55, 0.35, -0.25], gradient);
+    }
+    let final_frame = reused.finish(pooled).unwrap();
+    let reference = fresh.finish(single).unwrap();
+    assert!(
+        reference.depth()[(height - 1) * width..]
+            .iter()
+            .any(|&depth| depth < 1.0)
+    );
+    assert_eq!(final_frame.rgba(), reference.rgba());
+    assert_eq!(bits(final_frame.depth()), bits(reference.depth()));
+}
