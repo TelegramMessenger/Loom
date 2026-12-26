@@ -119,7 +119,6 @@ final class UnconsumedWheelStageTests: LayerWindowTestCase {
     }
 
     func testTheWindowHearsEachStepOnceAlsoWhileTextIsTypedAndTheListStillScrolls() throws {
-        size = CGSize(width: 300, height: 100)
         prepareDesktopText()
         let area = try XCTUnwrap(try show(list).element(id: "list")), editor = LoomTypesetEditor()
         defer { withExtendedLifetime(editor) {} }
