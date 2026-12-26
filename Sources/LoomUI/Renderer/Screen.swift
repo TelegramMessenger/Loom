@@ -1020,15 +1020,16 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if firstText == nil, takesText(e) { firstText = (e, local) }
             if firstTextOrInteractive == nil, takesText(e) || Self.interactive(e) { firstTextOrInteractive = (e, local) }
             if name.isEmpty, shaped == nil, LoomPointerShape.belongs(to: e, pointsAtButtons: LoomView.buttonPointer, isInteractive: Self.interactive) { shaped = (e, local) }
-            if name.isEmpty, shaped == nil, e.kind == .chartPreview, !e.style.disabled { name = ChartPreview.of(e).state.cursor(at: local, in: ChartPreview.area(e.frame.size)) ?? "" }
+            if name.isEmpty, shaped == nil, e.kind == .chartPreview, !e.style.disabled {
+                if isBusy(e) { shaped = (e, local) } else { name = ChartPreview.of(e).state.cursor(at: local, in: ChartPreview.area(e.frame.size)) ?? "" }
+            }
             return false
         }
-        if let (e, local) = field, clears(e, at: local) || token(e, at: local) != nil { return 0 }
-        if field != nil { return 2 }
+        if let (e, local) = field { return isBusy(e) || clears(e, at: local) || token(e, at: local) != nil ? 0 : 2 }
         let isConcealed = firstTextOrInteractive.map { e, local in
             !isBusy(e) && e.kind == .text && type.marks(e, at: local).contains { $0.spoiler && $0.shown == 0 }
         } == true
-        if let pointerCursor, !isConcealed { return (textActionHit(at: p)?.cursor ?? pointerCursor(p)).map(CursorName.kind) }
+        if let pointerCursor, !isConcealed { return (LoomPointerShape.textAction(textActionHit(at: p)?.cursor) ?? pointerCursor(p)).map(CursorName.kind) }
         let text = firstText.flatMap { isBusy($0.0) ? nil : $0 }
         if let shape = LoomPointerShape.overText(isConcealed: isConcealed, action: textActionHit(at: p)?.cursor, isLink: text.map { link($0, at: $1) != nil } == true,
                                                  isSelectable: text.map { $0.style.selectable && type.selectable($0).covers($1) } == true) { return CursorName.kind(shape) }
@@ -2228,7 +2229,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func hold(_ p: CGPoint) {
         if let child = child(p) { return child.hold(child.local(p)) }
         menuPoint = p
-        guard !onLink(p), let e = hit(p, Self.interactive)?.element, let action = e.style.onLongPress, !e.style.disabled else { return _ = menu(p) }
+        guard !onLink(p), let e = hit(p, Self.interactive)?.element, let action = LoomPointerPress.holdAction(of: e) else { return _ = menu(p) }
         runtime.perform(action: action, on: e, directInput: true)
         loom_host_redraw()
     }
@@ -3901,10 +3902,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.kind == .codeField { return action == .focus && node.part > 0 ? focus(e, cell: Int(node.part) - 1) : () }
         switch action {
         case .press:
-            if let press = runtime.trust == .app ? s.onAccessibilityPress : nil { return runtime.perform(action: press, on: e, directInput: true) }
+            if let press = e.accessibilityPressAction(trust: runtime.trust) {
+                if !s.disabled { runtime.perform(action: press, on: e, directInput: true) }
+                return
+            }
             guard Self.interactive(e) else { return }
-            if e.kind == .searchField { return focus(e) }
-            if e.kind == .tokenField, node.part > 0 { return token(node).map { choose($0, of: e) } ?? () }
+            if e.kind == .searchField { return s.disabled ? () : focus(e) }
+            if e.kind == .tokenField, node.part > 0 { return s.disabled ? () : (token(node).map { choose($0, of: e) } ?? ()) }
             let middle = window(e).apply(CGPoint(x: e.frame.width / 2, y: e.frame.height / 2))
             if e.kind == .segments {
                 guard node.role == .radioButton, let segment = segmentFrames(of: e).dropFirst(Int(node.part)).first else { return }

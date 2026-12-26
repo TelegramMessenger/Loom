@@ -4,13 +4,13 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChartFadeTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 250)
+final class ChartFadeTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 250) }
 
     private func open(_ options: String = "") throws -> Screen {
         let days = (0..<10).map { "\(1_704_067_200 + $0 * 86_400).0" }.joined(separator: ", ")
         let values = (1...10).map { "\($0).0" }.joined(separator: ", ")
-        let screen = try Screen(document: LoomCompiler.compile("""
+        return try super.open("""
         state days = [\(days)]
         state series = [["id": "y0", "name": "Joined", "values": [\(values)]], ["id": "y1", "name": "Left", "values": [\(values)]]]
         state loading = false
@@ -19,9 +19,7 @@ final class ChartFadeTests: XCTestCase {
         on ready() { loading = false }
         on rename() { title = "Views" }
         Chart(type: .percent, series: series, x: days, zoomToPie: true, loading: loading, title: title\(options)).height(250).fillWidth()
-        """), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        """)
     }
 
     private func chart(_ screen: Screen) -> ChartState { ChartState.of(screen.runtime.root) }

@@ -5,10 +5,6 @@ import LoomGeometry
 import XCTest
 
 final class PressFeedbackMotionTests: XCTestCase {
-    private func root(_ source: String) throws -> Element {
-        try LoomRuntime(document: LoomCompiler.compile(source)).root
-    }
-
     func testPressScaleMotionAndActiveGuard() throws {
         let change = try XCTUnwrap(LoomPressScale(0.95, pressed: true, isDown: false))
         XCTAssertTrue(change.isMoving(after: 0))

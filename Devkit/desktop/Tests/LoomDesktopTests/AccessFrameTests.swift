@@ -7,16 +7,7 @@ import XCTest
 final class AccessFrameTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
 
-    private func open(_ source: String, trust: LoomTrust = .app) throws -> Screen {
-        let screen = try make(source, trust: trust)
-        screen.hear { name, _ in self.events.append(name) }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
-    private func frame(_ screen: Screen, _ label: String) throws -> CGRect {
-        try XCTUnwrap(screen.accessNodes().first { $0.label == label }, label).frame
-    }
+    private func frame(_ screen: Screen, _ label: String) throws -> CGRect { try node(screen, label).frame }
 
     private let list = """
     VStack(spacing: 0) {

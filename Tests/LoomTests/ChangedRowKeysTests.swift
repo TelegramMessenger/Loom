@@ -3,18 +3,10 @@ import XCTest
 @testable import LoomCore
 
 final class ChangedRowKeysTests: XCTestCase {
-    private func runtime(_ source: String) throws -> LoomRuntime {
-        LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-    }
-
     private func loop(_ e: Element) -> Element? {
         if e.kind == .forEach { return e }
         for c in e.children { if let found = loop(c) { return found } }
         return nil
-    }
-
-    private func texts(_ e: Element) -> [String] {
-        (e.kind == .text ? [e.style.text] : []) + e.children.flatMap(texts)
     }
 
     func testAStateInTheKeyReplacesTheRowsOfAnUnchangedList() throws {

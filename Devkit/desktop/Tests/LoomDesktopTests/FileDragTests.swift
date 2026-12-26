@@ -14,8 +14,7 @@ final class FileDragTests: XCTestCase {
     private let system = (add: FileDrag.add, show: FileDrag.show)
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        folder = try temporaryFolder()
         file = folder.appendingPathComponent("a photo.png").path
         try Data([1]).write(to: URL(fileURLWithPath: file))
         let page = folder.appendingPathComponent("page.loom")
@@ -48,7 +47,6 @@ final class FileDragTests: XCTestCase {
         (FileDrag.add, FileDrag.show) = system
         Desktop.endDocuments()
         Desktop.retitle = retitle
-        try? FileManager.default.removeItem(at: folder)
     }
 
     private func point(_ id: String) throws -> (Float, Float) {

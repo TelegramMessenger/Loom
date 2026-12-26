@@ -9,12 +9,7 @@ import XCTest
 @testable import LoomRenderer
 @testable import LoomUI
 
-func find(_ screen: Screen, _ id: String) -> Element? {
-    if screen.runtime.root.style.id == id { return screen.runtime.root }
-    var found: Element?
-    screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-    return found
-}
+func find(_ screen: Screen, _ id: String) -> Element? { screen.element(withId: id) }
 
 func element(_ screen: Screen, _ id: String) throws -> Element {
     try XCTUnwrap(find(screen, id))

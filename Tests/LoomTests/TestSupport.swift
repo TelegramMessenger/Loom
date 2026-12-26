@@ -137,6 +137,10 @@ func loomRuntime(_ source: String, state: [String: Value] = [:], libraries: Loom
 
 func runtime(_ source: String) throws -> LoomRuntime { try loomRuntime(source, trust: .app, encoded: true) }
 
+func root(_ source: String, _ state: [String: Value] = [:], trust: LoomTrust = .untrusted) throws -> Element {
+    try loomRuntime(source, state: state, trust: trust).root
+}
+
 func scans(_ kernel: Kernel) -> Int {
     kernel.code.filter { $0.op == .scanFieldV || $0.op == .scanFieldS }.count
 }

@@ -4842,6 +4842,26 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.renderedImage(ofElement: "text", scale: 2)?.frame, place)
     }
 
+    func testUnknownTextActionCursorFallsBackToPointingHand() throws {
+        prepareDesktopText()
+        let registry = LoomHostText(limit: 1, keepsTextForRegistration: true), label = LoomCoreTextBackend.Label("tap here", font: LoomFont.systemFont(ofSize: 20), color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 1000)).withActions([LoomHostTextAction(range: NSRange(location: 0, length: 8), id: "act", cursor: "unknown")]).withFixedColors()
+        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
+        let view = LoomView(document: try LoomCompiler.compile("state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"text\").onTextAction { emit(\"act\") } }"),
+                            context: context(.standard), initialState: ["text": spans], frame: CGRect(x: 0, y: 0, width: 200, height: 60), trust: .app, hostTextRegistry: registry)
+        try show(view)
+        let place = view.rect(of: try XCTUnwrap(view.element(id: "text"))), screen = try XCTUnwrap(view.surface as? Screen)
+        let hit = CGPoint(x: place.midX, y: place.midY)
+        XCTAssertEqual(view.textAction(at: hit)?.cursor, "pointingHand")
+        screen.move(hit, held: false)
+        screen.frame(view.bounds.size, scale: 1, time: 1)
+        XCTAssertEqual(screen.shownCursor ?? nil, UInt32(LOOM_CURSOR_POINTING_HAND))
+        screen.pointerCursor = { _ in "crosshair" }
+        screen.move(CGPoint(x: hit.x + 1, y: hit.y), held: false)
+        screen.frame(view.bounds.size, scale: 1, time: 2)
+        XCTAssertEqual(screen.shownCursor ?? nil, UInt32(LOOM_CURSOR_POINTING_HAND))
+    }
+
     func testAnImageOfATextHasThePixelsOfTheScreen() throws {
         prepareDesktopText()
         let scale: CGFloat = 2, size = CGSize(width: 240, height: 60), registry = LoomHostText(limit: 1, keepsTextForRegistration: true)
