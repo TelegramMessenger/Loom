@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod effect_pixels;
 pub mod geometry;
 pub mod number;
 pub mod path;

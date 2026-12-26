@@ -1,0 +1,99 @@
+use loom_vectors::effect_pixels::apply;
+use loom_vectors::geometry::Transform;
+use loom_vectors::vector::digest;
+use loom_vectors::vector_effect::{VectorEffect, VectorShadow};
+
+const WIDTH: usize = 61;
+const HEIGHT: usize = 47;
+
+fn image() -> Vec<u8> {
+    let mut seed = 12_345u64;
+    let mut next = |count: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % count
+    };
+    let mut image = vec![0; WIDTH * HEIGHT * 4];
+    for _ in 0..3 {
+        let (left, top) = (next(WIDTH), next(HEIGHT));
+        let (width, height) = (1 + next(WIDTH / 3), 1 + next(HEIGHT / 3));
+        let alpha = 40 + next(215);
+        let color = [next(256).min(alpha), next(256).min(alpha), next(256).min(alpha), alpha].map(|value| value as u8);
+        for row in image.as_chunks_mut::<{ WIDTH * 4 }>().0.iter_mut().skip(top).take(height) {
+            row.as_chunks_mut().0.iter_mut().skip(left).take(width).for_each(|pixel| *pixel = color);
+        }
+    }
+    image
+}
+
+fn shadow(dx: f32, dy: f32, blur: f32, color: u32) -> VectorShadow {
+    VectorShadow { dx, dy, blur, color, ..VectorShadow::default() }
+}
+
+fn scaled(scale: f64) -> Transform {
+    Transform { a: scale, d: scale, ..Transform::IDENTITY }
+}
+
+#[test]
+fn pixels_stay_exactly_as_the_first_version_drew_them() {
+    let blur = |blur| VectorEffect { blur, ..VectorEffect::default() };
+    let shadows = |shadows: &[VectorShadow]| VectorEffect { shadows: shadows.into(), ..VectorEffect::default() };
+    let inner = |shadow| VectorShadow { is_inner: true, ..shadow };
+    let solid = |shadow| VectorShadow { is_solid: true, ..shadow };
+    let figma = [
+        solid(VectorShadow { is_cut_out: true, ..shadow(1.0, -4.0, 2.0, 0xff00_0066) }),
+        solid(inner(shadow(0.0, 3.0, 1.5, 0xff00_00ff))),
+    ];
+    let cases = [
+        ("blur 1", blur(1.0), [0x7764_3fdb_d4da_0142, 0x063d_ab1e_9dc4_1342]),
+        ("blur 3", blur(3.0), [0xd7a3_f78b_22f1_960f, 0x00fd_b057_2a4f_844c]),
+        (
+            "blur 10 linear",
+            VectorEffect { is_linear: true, ..blur(10.0) },
+            [0x7c10_4b32_3aa1_863d, 0xa722_7e4f_03f1_26ce],
+        ),
+        ("blur 2", blur(2.0), [0xf412_de08_6e00_7fc1, 0x9223_5514_f49c_3466]),
+        ("drop", shadows(&[shadow(3.0, 5.0, 4.0, 0xa0)]), [0x6036_a975_4570_0914, 0x6494_c33d_d409_0e98]),
+        ("figma", VectorEffect { blur: 1.0, ..shadows(&figma) }, [0x05d3_ccf7_dee3_6c13, 0xa9d2_4ad7_f7d8_ba8c]),
+        (
+            "two",
+            shadows(&[shadow(6.0, 6.0, 20.0, 0x1020_30c0), inner(shadow(-4.0, 2.0, 9.0, 0xffff_00ff))]),
+            [0xbb3d_ad49_a136_9e32, 0x7aed_16b9_695e_5dc3],
+        ),
+        (
+            "fraction",
+            VectorEffect { draws_source: false, ..shadows(&[shadow(-2.5, 7.25, 0.7, 0xff80)]) },
+            [0xc3f0_a587_3a6f_0b43, 0x5346_d87d_ef02_d21f],
+        ),
+        (
+            "big",
+            VectorEffect { blur: 40.0, ..shadows(&[shadow(2.0, 2.0, 60.0, 0xff)]) },
+            [0x9037_5c13_7991_b9e5, 0x29fd_c696_aa72_d395],
+        ),
+    ];
+    for (name, effect, digests) in cases {
+        for (scale, expected) in [1.0, 2.5].into_iter().zip(digests) {
+            let mut pixels = image();
+            assert!(apply(&mut pixels, WIDTH, HEIGHT, &effect, &scaled(scale)));
+            assert_eq!(digest(&pixels), expected, "{name} {scale}");
+        }
+    }
+}
+
+#[test]
+fn extreme_values_and_wrong_sizes_stay_inside() {
+    let huge = f32::MAX;
+    let effect = VectorEffect {
+        blur: huge,
+        shadows: vec![shadow(huge, -huge, huge, u32::MAX), shadow(-0.5, 1e9, 1e-9, 0xff)],
+        ..VectorEffect::default()
+    };
+    for (width, height) in [(1, 1), (1, 9), (17, 1), (3, 2)] {
+        for scale in [0.0, 1e-30, 1.0, 1e30, f64::NAN] {
+            let mut pixels = vec![200; width * height * 4];
+            assert!(apply(&mut pixels, width, height, &effect, &scaled(scale)), "{width} {height} {scale}");
+        }
+    }
+    for (width, height, count) in [(0, 1, 0), (1, 0, 0), (2, 2, 15), (2, 2, 17), (16_385, 1, 65_540)] {
+        assert!(!apply(&mut vec![0; count], width, height, &effect, &Transform::IDENTITY), "{width} {height} {count}");
+    }
+}

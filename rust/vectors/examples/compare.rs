@@ -1,3 +1,4 @@
+use loom_vectors::effect_pixels;
 use loom_vectors::geometry::{Point, Rect, Transform};
 use loom_vectors::number::read_number;
 use loom_vectors::path::{self, ArcSegment, Path, PathSink};
@@ -280,6 +281,15 @@ fn answer(kind: u8, bytes: &[u8]) -> Vec<u8> {
         b'f' => {
             let ([x, y], [width, height]) = (input.point(), input.point());
             output.transform(Transform::fit(Rect { x, y, width, height }, input.double(), input.double()));
+        }
+        b'x' => {
+            let (width, height) = (input.u32() as usize, input.u32() as usize);
+            let [[a, b], [c, d], [tx, ty]] = std::array::from_fn(|_| input.point());
+            let effect = input.effect();
+            output.0.extend_from_slice(input.0);
+            if !effect_pixels::apply(&mut output.0[1..], width, height, &effect, &Transform { a, b, c, d, tx, ty }) {
+                return b"!".into();
+            }
         }
         b'w' => {
             let (limits, picture) = (input.limits(), input.picture());

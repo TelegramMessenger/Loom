@@ -10,7 +10,7 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Give Rust and Swift the same paths, pictures and tables and compare every bit and refusal.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
-parser.add_argument("parts", nargs="*", help="only these parts: paths, pictures, tables")
+parser.add_argument("parts", nargs="*", help="only these parts: paths, pictures, tables, effects")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -302,6 +302,35 @@ def svg():
     return "".join(rng.choices(parts, k=rng.randrange(1, 14)) if rng.random() < 0.5 else ["<svg ", *rng.choices(parts, k=rng.randrange(1, 9)), rng.choice([">", ""])]).encode()
 
 
+def effect_case():
+    side = lambda: rng.choice([1, 2, 3, rng.randrange(1, 90), rng.randrange(1, 90), rng.choice([15, 16, 17, 31, 32, 33, 200])])
+    width, height, kind = side(), side(), rng.randrange(5)
+    if kind == 0:
+        pixels = rng.randbytes(width * height * 4)
+    elif kind == 1:
+        pixels = b"".join(bytes([*(rng.randrange(alpha + 1) for _ in range(3)), alpha]) for alpha in rng.randbytes(width * height))
+    else:
+        rows = [bytearray(width * 4) for _ in range(height)]
+        for _ in range(rng.randrange(5)):
+            alpha = rng.choice([255, 255, 1, rng.randrange(256)])
+            color = bytes([*(rng.randrange(alpha + 1) for _ in range(3)), alpha])
+            left, right = sorted(rng.randrange(width + 1) for _ in range(2))
+            for row in rows[rng.randrange(height):rng.randrange(height + 1)]:
+                row[left * 4:right * 4] = color * (right - left)
+        pixels = b"".join(rows)
+    far = lambda: rng.choice([0.0, 0.0, float(rng.randrange(-9, 10)), rng.uniform(-20, 20), rng.uniform(-200, 200), -0.0, 9e5])
+    blur = lambda: rng.choice([0.0, 0.0, rng.uniform(0, 2), rng.uniform(0, 2), rng.uniform(2, 12), rng.uniform(2, 90), 1e4, 0.01, 2.0, 1.9999999])
+    shadows = [struct.pack("<3fIB", far(), far(), blur(), rng.choice([rng.getrandbits(32), rng.getrandbits(32) | 255]), rng.randrange(8)) for _ in range(rng.choice([0, 1, 1, 2, 3, 8]))]
+    size = rng.choice([1.0, 1.0, 2.0, -1.0, rng.uniform(0, 3), 0.0, 1e6, 1e-9])
+    place = rng.choice([(size, 0, 0, size), (size, 0, 0, rng.uniform(0, 3)), [rng.uniform(-2, 2) for _ in range(4)], (float("nan"), 0, 0, 1), (1e30, 0, 0, 1e-30), (0, 1e300, 1e-300, 0)] if rng.random() < 0.3 else [(size, 0, 0, size)])
+    head = struct.pack("<2I", width, height) + doubles(*place, 0.0, 0.0)
+    return head + struct.pack("<f2BI", blur(), rng.randrange(2), rng.random() < 0.8, len(shadows)) + b"".join(shadows) + pixels
+
+
+def compare_effects():
+    compare("effects", [(b"x", effect_case()) for _ in range(20_000)])
+
+
 def compare_paths():
     paths = path_cases()
     compare("path data", [(b"p", data) for data in paths])
@@ -341,7 +370,7 @@ def compare_tables():
 
 
 build()
-for part, run in (("paths", compare_paths), ("pictures", compare_pictures), ("tables", compare_tables)):
+for part, run in (("paths", compare_paths), ("pictures", compare_pictures), ("tables", compare_tables), ("effects", compare_effects)):
     if part in args.parts or not args.parts:
         rng.seed(f"3954 {part}")
         run()
