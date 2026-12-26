@@ -56,13 +56,13 @@ struct RasterMaterial3D {
 
     func color(_ machine: LoomShaderMachine, world: F3, normal: F3, base: F4, screen: SIMD2<Float>, local: F3, localNormal: F3) -> F4 {
         machine.set(.surfaceWorld, SIMD4(world, 0))
-        machine.set(.surfaceNormal, RasterLight3D.unit(F4(normal, 0)))
+        machine.set(.surfaceNormal, RasterMath3D.unit(F4(normal, 0)))
         machine.set(.surfaceColor, base)
-        machine.set(.surfaceView, RasterLight3D.unit(F4(eye - world, 0)))
+        machine.set(.surfaceView, RasterMath3D.unit(F4(eye - world, 0)))
         machine.set(.surfaceScreen, SIMD4(screen.x, screen.y, 0, 0))
         machine.set(.surfaceLocal, SIMD4(local, 0))
-        machine.set(.surfaceLocalNormal, RasterLight3D.unit(F4(localNormal, 0)))
-        machine.set(.surfaceLocalView, RasterLight3D.unit(F4(localEye - local, 0)))
+        machine.set(.surfaceLocalNormal, RasterMath3D.unit(F4(localNormal, 0)))
+        machine.set(.surfaceLocalView, RasterMath3D.unit(F4(localEye - local, 0)))
         return machine.run()
     }
 
@@ -101,7 +101,7 @@ struct RasterBlocks3D {
     mutating func begin(width: Int, isCoarse: Bool) {
         band = -1
         columns = width / 2 + 1
-        let count = isCoarse ? columns * RasterLane3D.bandHeight / 2 : 0
+        let count = isCoarse ? columns * RasterShaderBand3D.bandHeight / 2 : 0
         if table.count != count { table = Array(repeating: Block(), count: count) }
     }
 
@@ -177,16 +177,16 @@ final class RasterMaterialLane3D {
         return machine
     }
 
-    func colors(_ frame: RasterFrame3D, _ triangle: UInt32, _ index: Int, _ shares: RasterQuad3D, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>, clashes: Bool) -> RasterQuad3D {
+    func colors(_ frame: RasterMaterialFrame3D, _ triangle: UInt32, _ index: Int, _ shares: RasterQuad3D, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>, clashes: Bool) -> RasterQuad3D {
         var held = RasterBlocks3D()
         swap(&held, &blocks)
         defer { swap(&held, &blocks) }
-        held.enter(y / RasterLane3D.bandHeight)
+        held.enter(y / RasterShaderBand3D.bandHeight)
         let step = frame.materials[index].step
         if step > 1 { return coarse(frame, triangle, index, step, x: x, y: y, seen, &held) }
         if clashes { held.clashed = true }
         guard held.clashed else { return shaded(frame, triangle, index, shares, x: x, y: y, seen) }
-        let line = y % RasterLane3D.bandHeight
+        let line = y % RasterShaderBand3D.bandHeight
         var colors = RasterQuad3D(F4.zero), points = seen
         for i in 0..<4 where seen[i] {
             guard let color = held.pixel(triangle, column: x + i, line: line) else { continue }
@@ -201,7 +201,7 @@ final class RasterMaterialLane3D {
         return colors
     }
 
-    private func coarse(_ frame: RasterFrame3D, _ triangle: UInt32, _ index: Int, _ step: Int, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>,
+    private func coarse(_ frame: RasterMaterialFrame3D, _ triangle: UInt32, _ index: Int, _ step: Int, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>,
                         _ held: inout RasterBlocks3D) -> RasterQuad3D {
         if last.triangle != triangle { last = (triangle, owner(frame, triangle, index)) }
         let owner = last.owner, line = (y - top) / step
@@ -227,7 +227,7 @@ final class RasterMaterialLane3D {
         return colors
     }
 
-    private func owner(_ frame: RasterFrame3D, _ triangle: UInt32, _ index: Int) -> UInt32 {
+    private func owner(_ frame: RasterMaterialFrame3D, _ triangle: UInt32, _ index: Int) -> UInt32 {
         let material = frame.materials[index]
         if material.step.trailingZeroBitCount >= material.shared { return .max - UInt32(index) }
         guard triangle > 0 else { return triangle }
@@ -240,7 +240,7 @@ final class RasterMaterialLane3D {
         return agrees(a.b) && agrees(a.c) && agrees(b.a) && agrees(b.b) && agrees(b.c) ? triangle - 1 : triangle
     }
 
-    private func middle(_ frame: RasterFrame3D, _ owner: UInt32, _ index: Int, _ column: Int, _ line: Int, _ step: Int) -> Point? {
+    private func middle(_ frame: RasterMaterialFrame3D, _ owner: UInt32, _ index: Int, _ column: Int, _ line: Int, _ step: Int) -> Point? {
         let half = step / 2, x: Int = min(column * step + half, frame.width - 1), y: Int = min(line * step + half, frame.height - 1 - top)
         let found = ids[y * frame.width + x]
         for i in 0..<4 where found[i] > 0 && (i == 0 || found[i] != found[i - 1]) {
@@ -252,7 +252,7 @@ final class RasterMaterialLane3D {
         return nil
     }
 
-    private func point(_ frame: RasterFrame3D, _ triangle: UInt32, x: Int, y: Int) -> Point {
+    private func point(_ frame: RasterMaterialFrame3D, _ triangle: UInt32, x: Int, y: Int) -> Point {
         let t = frame.triangles[Int(triangle)], weight = t.weight + t.weightX * Float(x - Int(t.minX)) + t.weightY * Float(y - Int(t.minY)), sum = weight.sum()
         let s = sum > 0 ? weight / sum : F3(repeating: 1 / 3)
         let a = frame.vertices[Int(t.a)], b = frame.vertices[Int(t.b)], c = frame.vertices[Int(t.c)]
@@ -279,7 +279,7 @@ final class RasterMaterialLane3D {
                                SIMD4(0, 1, 2, 3) .< Int32(count))
     }
 
-    private func shaded(_ frame: RasterFrame3D, _ triangle: UInt32, _ index: Int, _ shares: RasterQuad3D, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+    private func shaded(_ frame: RasterMaterialFrame3D, _ triangle: UInt32, _ index: Int, _ shares: RasterQuad3D, x: Int, y: Int, _ seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
         let material = frame.materials[index]
         guard let machine = machine(index, material) else { return RasterQuad3D(F4.zero) }
         let t = frame.triangles[Int(triangle)], a = frame.vertices[Int(t.a)], b = frame.vertices[Int(t.b)], c = frame.vertices[Int(t.c)]
@@ -337,7 +337,7 @@ final class RasterMaterials3D {
 
     func settle(_ materials: inout [RasterMaterial3D]) {
         dropInputs()
-        let before = share, order = materials.indices.map { (at: $0, least: materials[$0].work(step: RasterLane3D.bandHeight)) }.sorted { $0.least > $1.least }
+        let before = share, order = materials.indices.map { (at: $0, least: materials[$0].work(step: RasterShaderBand3D.bandHeight)) }.sorted { $0.least > $1.least }
         for (at, least) in order { materials[at].isPlain = !(least <= Self.work) || plain.contains(materials[at].node) }
         var sum = order.reduce(0) { materials[$1.at].isPlain ? $0 : $0 + $1.least }
         for (at, least) in order where sum > Self.work && !materials[at].isPlain {
@@ -359,8 +359,8 @@ final class RasterMaterials3D {
         for i in materials.indices.sorted(by: { materials[$0].work(step: 1) < materials[$1].work(step: 1) }) {
             let held = materials[i].work(detail: detail[i])
             var finer = RasterDetail3D(step: 1, isPlain: false)
-            while finer.step <= RasterLane3D.bandHeight, !(materials[i].work(step: finer.step) - held <= left) { finer.step *= 2 }
-            guard finer.step < (detail[i].isPlain ? RasterLane3D.bandHeight + 1 : detail[i].step) else { continue }
+            while finer.step <= RasterShaderBand3D.bandHeight, !(materials[i].work(step: finer.step) - held <= left) { finer.step *= 2 }
+            guard finer.step < (detail[i].isPlain ? RasterShaderBand3D.bandHeight + 1 : detail[i].step) else { continue }
             left -= materials[i].work(step: finer.step) - held
             detail[i] = finer
         }
@@ -368,7 +368,7 @@ final class RasterMaterials3D {
     }
 
     private func fit(_ materials: inout [RasterMaterial3D], remembering: Bool) -> Double {
-        let largest = RasterLane3D.bandHeight
+        let largest = RasterShaderBand3D.bandHeight
         var sum = 0.0
         for i in materials.indices where !materials[i].isPlain {
             let known = remembering ? steps[materials[i].node] ?? 1 : 1

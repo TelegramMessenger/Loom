@@ -1,3 +1,4 @@
+@testable import Loom3D
 import Foundation
 import LoomSIMD
 

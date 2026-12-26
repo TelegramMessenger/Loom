@@ -41,7 +41,7 @@ struct AsciiGrid3D {
     static func desktop(drawable: SIMD2<Int>, scale: Float, config: Ascii3DConfig, budget: Int) -> AsciiGrid3D? {
         guard drawable.x > 0, drawable.y > 0, budget >= 1 << 18, scale.isFinite else { return nil }
         let bytesPerPixel = 26
-        let band = RasterLane3D.bandHeight
+        let band = RasterShaderBand3D.bandHeight
         let rowBytes = (band - 1) * 12 + SceneRaster3D.maxLanes * band * 4 + 5 * MemoryLayout<SIMD2<Float>>.stride
         let imageLimit = (Float(budget) / (256 * config.cell.x * config.cell.y)).squareRoot()
         let maxScale = min(imageLimit, 256 / max(config.cell.x, config.cell.y))

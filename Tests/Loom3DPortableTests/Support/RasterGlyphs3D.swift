@@ -1,10 +1,6 @@
+@testable import Loom3D
 import Foundation
 import LoomSIMD
-
-extension GlyphGPU {
-    var isWater: Bool { countSparseInk.w >= 4 }
-    var maskOffset: Int { 256 * (Int(countSparseInk.w) & 3) }
-}
 
 final class RasterGlyphs3D {
     struct Vertex {
@@ -16,6 +12,8 @@ final class RasterGlyphs3D {
             Vertex(point: point + (other.point - point) * t, normal: normal + (other.normal - normal) * t, card: card)
         }
     }
+
+    static func slot(_ g: GlyphGPU, _ index: Int) -> Int { GlyphGPU.slot(g, index) }
 
     private weak var scene: Scene3DModel?
     private var version = -1
@@ -73,11 +71,6 @@ final class RasterGlyphs3D {
                 prepare(g.maskOffset + RasterWater3D.doubleDash)
             }
         }
-    }
-
-    static func slot(_ g: GlyphGPU, _ index: Int) -> Int {
-        let code = (g.codes[index >> 2] >> ((index & 3) * 8)) & 255
-        return Int(code) + g.maskOffset
     }
 
     static func hash(_ x: UInt32, _ y: UInt32) -> UInt32 {

@@ -52,7 +52,7 @@ struct RasterClouds3D {
         let reach = x * x + y * y
         if any(reach .>= 0x1p36) || any(reach .!= reach) { return nil }
         let n = Self.noise(x, y) * 0.65 + Self.noise(x * 2.13 + 17.3, y * 2.13 + 17.3) * 0.35
-        let t = RasterLight3D.share((n - low) / width)
+        let t = RasterMath3D.share((n - low) / width)
         return 1 - darkness * t * t * (3 - 2 * t)
     }
 

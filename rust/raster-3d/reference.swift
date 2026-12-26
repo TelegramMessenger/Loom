@@ -71,6 +71,7 @@ protocol Buffers {
 
 extension SceneRaster3D: Buffers {}
 
+#if !DRIVER
 final class Prepared: Buffers {
     var frame = RasterFrame3D()
     var pixels: [UInt8] = []
@@ -102,7 +103,7 @@ final class Prepared: Buffers {
         }
     }
 }
-
+#endif
 extension Data {
     mutating func lights(_ view: SceneView3D) {
         let l = view.lighting
@@ -193,16 +194,18 @@ struct Picture {
     var height: Int
     var view: SceneView3D
     var draws: [Draw] = []
+#if !DRIVER
     var maps: LinearMaps?
     var model: ModelMaps?
     var detail: DetailCase?
-
+#endif
     func paint(_ raster: SceneRaster3D) {
         precondition(raster.begin(view, width: width, height: height))
         for draw in draws { draw.add(to: raster, view) }
         raster.finish()
     }
 
+#if !DRIVER
     func write(to data: inout Data) {
         data.count(width)
         data.count(height)
@@ -247,6 +250,8 @@ struct Picture {
         FileHandle.standardOutput.write(size)
         FileHandle.standardOutput.write(data)
     }
+#endif
+
 }
 
 struct Random {
@@ -422,6 +427,9 @@ func workload(width: Int, height: Int, heavy: Bool) -> Picture {
     return scene
 }
 
+#if DRIVER
+try runDriver()
+#else
 struct LinearMaps {
     struct Image {
         var sprite: SceneSprite3D
@@ -1108,3 +1116,4 @@ if args.first == "compare" {
         print(times.sorted()[runs / 2], raster.bytes)
     }
 }
+#endif
