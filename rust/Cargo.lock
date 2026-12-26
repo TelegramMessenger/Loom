@@ -224,6 +224,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-audio-mixer"
+version = "0.1.0"
+
+[[package]]
 name = "loom-audio-payload"
 version = "0.1.0"
 
