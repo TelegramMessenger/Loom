@@ -1,0 +1,152 @@
+use crate::binary::Constants;
+use crate::model::{StringId, TableRange, Value};
+use crate::values::{Arena, COLLECTION_LIMIT, DYNAMIC, Error, Result, STRING_BYTES, Values};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpanRun {
+    pub location: u32,
+    pub length: u32,
+    pub attributes: Value,
+    pub attribute_bytes: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Stored {
+    text: StringId,
+    runs: TableRange,
+    plain: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct SpanStorage {
+    entries: Vec<Stored>,
+    runs: Vec<SpanRun>,
+}
+
+pub struct Spans<'a> {
+    pub text: StringId,
+    pub plain: bool,
+    pub runs: &'a [SpanRun],
+}
+
+impl Arena {
+    pub(crate) fn store_spans(
+        &mut self,
+        constants: &Constants<'_>,
+        text: StringId,
+        runs: &[SpanRun],
+        plain: bool,
+    ) -> Result<Value> {
+        if runs.len() > COLLECTION_LIMIT || plain && !runs.is_empty() {
+            return Err(Error::Limit("span runs"));
+        }
+        let values = Values {
+            constants,
+            arena: self,
+        };
+        let text_value = values.string(text)?;
+        if text_value.len() > STRING_BYTES {
+            return Err(Error::Limit("span text"));
+        }
+        let units = text_value.encode_utf16().count() as u32;
+        for run in runs {
+            if run.location > units || run.length > units - run.location {
+                return Err(Error::InvalidReference);
+            }
+            if !matches!(run.attributes, Value::Null | Value::Record(_)) {
+                return Err(Error::InvalidReference);
+            }
+        }
+        self.charge(size_of_val(runs) + size_of::<Stored>())?;
+        let range = TableRange {
+            start: self.spans.runs.len() as u32,
+            count: runs.len() as u32,
+        };
+        let id = self.spans.entries.len() as u32;
+        self.spans.runs.extend_from_slice(runs);
+        self.spans.entries.push(Stored {
+            text,
+            runs: range,
+            plain,
+        });
+        Ok(Value::Spans(DYNAMIC | id))
+    }
+}
+
+impl<'a> Values<'a> {
+    pub fn spans(self, id: u32) -> Result<Spans<'a>> {
+        let index = id.checked_sub(DYNAMIC).ok_or(Error::InvalidReference)?;
+        let stored = self
+            .arena
+            .spans
+            .entries
+            .get(index as usize)
+            .ok_or(Error::InvalidReference)?;
+        Ok(Spans {
+            text: stored.text,
+            plain: stored.plain,
+            runs: stored
+                .runs
+                .slice(&self.arena.spans.runs)
+                .ok_or(Error::InvalidReference)?,
+        })
+    }
+
+    pub(crate) fn transfer_spans(self, id: u32, into: &mut Arena, depth: usize) -> Result<Value> {
+        let spans = self.spans(id)?;
+        let Value::String(text) = self.transfer(Value::String(spans.text), into, depth + 1)? else {
+            return Err(Error::InvalidReference);
+        };
+        let mut runs = Vec::new();
+        for &run in spans.runs {
+            runs.push(SpanRun {
+                attributes: self.transfer(run.attributes, into, depth + 1)?,
+                ..run
+            });
+        }
+        into.store_spans(self.constants, text, &runs, spans.plain)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn run_ranges_use_utf16_and_transfer_their_attributes() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let Value::String(id) = arena.string("a😀".into()).unwrap() else {
+            panic!()
+        };
+        let run = SpanRun {
+            location: 1,
+            length: 2,
+            attributes: Value::Null,
+            attribute_bytes: 0,
+        };
+        assert!(
+            arena
+                .store_spans(&constants, id, &[SpanRun { length: 3, ..run }], false)
+                .is_err()
+        );
+        let value = arena.store_spans(&constants, id, &[run], false).unwrap();
+        let from = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let mut remaining = 51;
+        assert!(from.charge_state(value, &mut remaining, 0).is_err());
+        let mut remaining = 53;
+        from.charge_state(value, &mut remaining, 0).unwrap();
+        assert_eq!(remaining, 0);
+        let mut new = Arena::default();
+        let v = from.transfer(value, &mut new, 0).unwrap();
+        let to = Values {
+            constants: &constants,
+            arena: &new,
+        };
+        assert_eq!(to.text(v).unwrap(), "a😀");
+        let Value::Spans(index) = v else { panic!() };
+        assert_eq!(to.spans(index).unwrap().runs, &[run]);
+    }
+}

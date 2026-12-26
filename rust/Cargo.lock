@@ -225,6 +225,13 @@ name = "loom-physics"
 version = "0.1.0"
 
 [[package]]
+name = "loom-render"
+version = "0.1.0"
+dependencies = [
+ "loom-runtime",
+]
+
+[[package]]
 name = "loom-runtime"
 version = "0.1.0"
 
@@ -241,6 +248,14 @@ dependencies = [
  "p521",
  "rsa",
  "sha2",
+]
+
+[[package]]
+name = "loom-tools"
+version = "0.1.0"
+dependencies = [
+ "loom-compiler",
+ "loom-runtime",
 ]
 
 [[package]]

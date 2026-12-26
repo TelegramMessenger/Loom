@@ -533,9 +533,23 @@ impl Codegen<'_> {
             props.push(Prop::new(PropKey::Key, self.prop_value(&k, &inner)?));
         }
         for m in modifiers {
+            if m.name == "rowHeight" {
+                let [Arg { label: None, value: ArgValue::Expr(value), .. }] = m.args.as_slice() else {
+                    return Err(error("use one .rowHeight(height) per loop", Some(m.loc)));
+                };
+                if props.iter().any(|p| p.key == PropKey::RowHeight) {
+                    return Err(error("use one .rowHeight(height) per loop", Some(m.loc)));
+                }
+                let row = scope.child();
+                row.set_local(item, base);
+                row.set_local_count(base + 1);
+                row.set_type(item, inner.lookup_type(item));
+                props.push(Prop::new(PropKey::RowHeight, self.prop_value(value, &row)?));
+                continue;
+            }
             let last = m.args.last();
             let (true, Some(Arg { value: ArgValue::Action(stmts), .. })) = (m.name == "onMove", last) else {
-                return Err(error("a for loop takes only .onMove { … }", Some(m.loc)));
+                return Err(error("a for loop takes .rowHeight(height) and .onMove { … }", Some(m.loc)));
             };
             let mut exclusive = false;
             for a in &m.args[..m.args.len() - 1] {

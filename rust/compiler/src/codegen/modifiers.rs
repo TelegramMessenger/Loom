@@ -1,4 +1,3 @@
-use crate::view::is_role;
 use crate::{Prop, PropKey, PropValue, Value};
 
 use super::lint::edit_distance;
@@ -734,6 +733,8 @@ impl Codegen<'_> {
             let key = match a.label.as_deref() {
                 Some("shape") if shape => Some(PropKey::Mask),
                 Some(label) => match m.name.as_str() {
+                    "onLongPress" if label == "delay" => Some(PropKey::LongPressDelay),
+                    "onLongPress" => None,
                     "counter" => match label {
                         "count" => Some(PropKey::CounterCount),
                         "kerned" => Some(PropKey::CounterKerned),
@@ -802,17 +803,6 @@ impl Codegen<'_> {
                 props.push(Prop::new(PropKey::Binding, value));
             } else {
                 let value = self.prop_value(e, scope)?;
-                if k == PropKey::AccessibilityRole
-                    && let PropValue::Constant(Value::String(role)) = &value
-                    && !is_role(role)
-                {
-                    return Err(error(
-                        format!(
-                            "unknown role \"{role}\"; use button, checkBox, radioButton, switch, heading, staticText, link, image, slider, progressIndicator, group, groupWithChildren, buttonWithChildren, tabGroup or none"
-                        ),
-                        Some(m.loc),
-                    ));
-                }
                 if k == PropKey::BorderBackground
                     && let PropValue::Constant(v) = &value
                     && !matches!(v.as_str(), Some("inner" | "outer"))
@@ -859,10 +849,12 @@ impl Codegen<'_> {
             OnChangeOf => &["newValue", "oldValue"],
             OnAccessibilityAdjust => &["#increment"],
             OnLink => &["url"],
-            OnDrag => &["dx", "dy", "ended", "x", "y"],
+            OnDrag => &["dx", "dy", "ended", "x", "y", "vx", "vy", "began", "modifiers"],
             OnReveal | OnAccessibilityAction => &["action"],
             OnSwipe => &["direction"],
             OnHover => &["hovering"],
+            OnFlight => &["landing"],
+            OnTextAction => &["phase", "id", "payload", "x", "y", "width", "height"],
             OnRemove => &["id"],
             OnFocus => &["focused", "responder", "animated"],
             OnDrop => &["kinds", "files", "text", "pasteboard"],
@@ -871,7 +863,9 @@ impl Codegen<'_> {
             OnPress => &["pressed", "x", "y"],
             OnMagnify => &["magnification", "ended", "x", "y", "cancelled"],
             OnRotate => &["degrees", "ended", "x", "y", "cancelled"],
-            OnScroll => &["dx", "dy", "phase", "momentum", "x", "y", "t", "precise", "modifiers"],
+            OnScroll => {
+                &["dx", "dy", "phase", "momentum", "x", "y", "t", "precise", "modifiers", "inverted", "momentumPhase"]
+            }
             OnLook => &["dx", "dy", "locked"],
             OnMove => &["from", "to"],
             OnScrub => &["phase", "value"],

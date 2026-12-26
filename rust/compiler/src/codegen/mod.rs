@@ -381,7 +381,10 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
     if kind == Kind::Modifier
         && matches!(
             name,
-            "pixelSnap"
+            "dropKinds"
+                | "lineWidth"
+                | "longPressDelay"
+                | "pixelSnap"
                 | "crossfade"
                 | "counter"
                 | "rich"
