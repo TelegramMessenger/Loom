@@ -334,6 +334,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn неконечный_шаг_не_меняет_форму_и_следующий_кадр() {
+        let spec = WaveSpec::default();
+        let mut model = WaveModel::new(3, Some(-41));
+        let mut reference = WaveModel::new(3, Some(-41));
+        for wave in [&mut model, &mut reference] {
+            wave.set_level(1.0);
+            wave.advance(0.125);
+            wave.set_level(0.0);
+        }
+        for step in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+            model.advance(step);
+            assert_eq!(model.level().to_bits(), reference.level().to_bits());
+            assert_eq!(
+                model.parameters(0.125, &spec),
+                reference.parameters(0.125, &spec)
+            );
+        }
+        model.advance(0.5);
+        reference.advance(0.5);
+        assert_eq!(model.level().to_bits(), reference.level().to_bits());
+        assert_eq!(
+            model.parameters(0.125, &spec),
+            reference.parameters(0.125, &spec)
+        );
+    }
+
+    #[test]
     fn волны_совпадают_с_контрольными_кадрами_swift() {
         let mut model = WaveModel::new(3, Some(42));
         let spec = WaveSpec::default();

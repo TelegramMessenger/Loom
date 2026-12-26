@@ -81,4 +81,26 @@ for scene in 0..<96 {
         emit(Double(LoomGlassWaveModel.ease(Double(next() % 1025) / 1024)))
     }
 }
+let widths = [Double.leastNonzeroMagnitude, 0.125, 1.0.nextDown, 1.0.nextUp, 70.0.nextDown, 70.0.nextUp, Double(Float.greatestFiniteMagnitude)]
+let phases = [0.0, 1.0 / 60, 0.25, 1, 3, 20, 120, 120]
+for crests in 1...3 {
+    for (i, peak) in [0.0, 0.5, 1.0.nextDown, 1.0].enumerated() {
+        var spec = LoomGlassWaveSpec()
+        spec.crests = crests
+        spec.rest = i % 2 == 0 ? 0.5 : 35
+        spec.amplitude = 0.01
+        spec.travel = 1024
+        spec.disc = i % 2 == 0 ? 0.125 : nil
+        var model = LoomGlassWaveModel(crests: crests, seed: -41)
+        model.setLevel(peak)
+        model.advance(by: 0.75)
+        model.setLevel(-0.0)
+        for dt in phases {
+            model.advance(by: dt)
+            for width in widths {
+                sample(model, spec, width)
+            }
+        }
+    }
+}
 FileHandle.standardOutput.write(bytes)
