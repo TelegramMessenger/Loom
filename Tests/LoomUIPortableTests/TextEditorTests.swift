@@ -32,6 +32,18 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "")
     }
 
+    func testBackspaceErasesOneSignOfASyllableAndDeleteAllOfThem() {
+        for (text, kept) in ["\u{915}\u{93F}": 1, "\u{E17}\u{E35}\u{E48}": 2, "\u{645}\u{651}\u{64E}": 2, "\u{645}\u{6CC}\u{200C}": 2, "e\u{301}": 0, "🇷🇺": 0] {
+            let editor = GridEditor(text)
+            editor.send("deleteBackward:")
+            XCTAssertEqual(editor.length, kept, text)
+            editor.send("undo:")
+            XCTAssertEqual(Array(editor.string.utf16), Array(text.utf16), text)
+            editor.send("moveToBeginningOfDocument:", "deleteForward:")
+            XCTAssertEqual(editor.length, text.dropFirst().utf16.count, text)
+        }
+    }
+
     func testTheUndoStackKeepsALimitedNumberOfSteps() {
         let editor = GridEditor()
         for _ in 0..<(TextEditorUndoStack.limit + 5) { editor.replace(NSRange(0), with: NSAttributedString(string: "a")) }

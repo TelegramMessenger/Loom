@@ -333,6 +333,17 @@ final class TextKitEditorTests: XCTestCase {
         }
     }
 
+    func testBackspaceErasesAsMuchAsNSTextView() {
+        for text in ["नमस्ते", "क\u{94D}\u{200D}", "ক্ষি", "ที่", "မြန်", "ខ្មែ", "\u{645}\u{651}\u{64E}", "\u{645}\u{6CC}\u{200C}", "\u{5E9}\u{5C1}\u{5B8}", "\u{1112}\u{1161}\u{11AB}", "a\u{302}\u{301}", "1️⃣", "👍🏽", "🇷🇺"] {
+            let (editor, view, _) = makeEditor(), system = NSTextView(), inputs: [any NSTextInputClient] = [view, system]
+            for input in inputs { input.insertText(text, replacementRange: notFound) }
+            while !system.string.isEmpty {
+                for input in inputs { input.doCommand(by: #selector(NSResponder.deleteBackward(_:))) }
+                XCTAssertEqual(editor.string, system.string, text)
+            }
+        }
+    }
+
     func testTypingCoalescesUntilTheSelectionMoves() {
         let (editor, view, _) = makeEditor()
         for letter in ["a", "b", "c"] { view.insertText(letter, replacementRange: notFound) }

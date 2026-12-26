@@ -3,6 +3,17 @@ import LoomCore
 import XCTest
 
 final class LoadMoreTrackerTests: XCTestCase {
+    private func pager(_ document: Document) -> (session: LoomLayoutSession, pages: () -> [String]) {
+        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
+        let tracker = LoomLoadMoreTracker()
+        return (session, {
+            _ = session.layout(in: CGSize(width: 240, height: 200))
+            var requested: [String] = []
+            tracker.check(session.runtime) { requested.append($0) }
+            return requested
+        })
+    }
+
     func testHiddenSinglePagerKeepsItsInFlightTokenUntilShown() throws {
         for (modifier, id) in [(".loadMore(token: rows)", "list"), (".loadMore(id: \"feed\", token: rows)", "feed")] {
             let document = try LoomCompiler.compile("""
@@ -12,14 +23,7 @@ final class LoadMoreTrackerTests: XCTestCase {
                 VStack { Text("Row") }\(modifier).hidden(isHidden)
             }.frame(height: 200)
             """)
-            let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
-            let tracker = LoomLoadMoreTracker()
-            func pages() -> [String] {
-                _ = session.layout(in: CGSize(width: 240, height: 200))
-                var requested: [String] = []
-                tracker.check(session.runtime) { requested.append($0) }
-                return requested
-            }
+            let (session, pages) = pager(document)
             XCTAssertEqual(pages(), [id])
             XCTAssertEqual(pages(), [])
             session.runtime.set("isHidden", .bool(true))
@@ -50,14 +54,7 @@ final class LoadMoreTrackerTests: XCTestCase {
             VStack { Text("Second") }.loadMore(id: "feed", token: 20)
         }.frame(height: 200)
         """)
-        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
-        let tracker = LoomLoadMoreTracker()
-        func pages() -> [String] {
-            _ = session.layout(in: CGSize(width: 240, height: 200))
-            var requested: [String] = []
-            tracker.check(session.runtime) { requested.append($0) }
-            return requested
-        }
+        let (session, pages) = pager(document)
 
         XCTAssertEqual(pages(), ["feed"])
         XCTAssertEqual(pages(), [])
@@ -84,14 +81,7 @@ final class LoadMoreTrackerTests: XCTestCase {
             }.loadMore(loading: loading, token: thirdRows).hidden(thirdHidden)
         }.frame(height: 200)
         """)
-        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
-        let tracker = LoomLoadMoreTracker()
-        func pages() -> [String] {
-            _ = session.layout(in: CGSize(width: 240, height: 200))
-            var requested: [String] = []
-            tracker.check(session.runtime) { requested.append($0) }
-            return requested
-        }
+        let (session, pages) = pager(document)
 
         XCTAssertEqual(pages(), ["list"])
         XCTAssertEqual(pages(), [])
@@ -136,14 +126,7 @@ final class LoadMoreTrackerTests: XCTestCase {
             }
         }.frame(height: 200)
         """)
-        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
-        let tracker = LoomLoadMoreTracker()
-        func pages() -> [String] {
-            _ = session.layout(in: CGSize(width: 240, height: 200))
-            var requested: [String] = []
-            tracker.check(session.runtime) { requested.append($0) }
-            return requested
-        }
+        let (session, pages) = pager(document)
 
         XCTAssertEqual(pages(), ["list"])
         session.runtime.set("second", .bool(false))
@@ -212,14 +195,7 @@ final class LoadMoreTrackerTests: XCTestCase {
             }
         }.frame(height: 120).loadMore(id: "items", threshold: 60, hasMore: more, token: rows)
         """)
-        let session = LoomLayoutSession(document: document, measurer: FixedMeasurer())
-        let tracker = LoomLoadMoreTracker()
-        func pages() -> [String] {
-            _ = session.layout(in: CGSize(width: 240, height: 200))
-            var requested: [String] = []
-            tracker.check(session.runtime) { requested.append($0) }
-            return requested
-        }
+        let (session, pages) = pager(document)
 
         XCTAssertEqual(pages(), ["items"])
         XCTAssertEqual(pages(), [])

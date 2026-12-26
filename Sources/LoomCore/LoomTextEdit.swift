@@ -49,6 +49,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     public var selection: Range<Int> { min(anchor, caret)..<max(anchor, caret) }
     public var selected: String { self[selection] }
     public var isTyping: Bool { run?.kind == .typing }
+    public var isDeleting: Bool { run?.kind == .deleting }
     public var undoDepth: Int { min(Self.undoLimit, undo.count + (pendingUndo == nil ? 0 : 1)) }
 
     public subscript(range: Range<Int>) -> String {
@@ -90,6 +91,15 @@ public struct LoomTextEdit: Equatable, Sendable {
     public func before(_ offset: Int) -> Int {
         let offset = snapped(offset), start = character(at: offset)
         return start < offset ? start : character(at: offset - 1)
+    }
+
+    public static func unitsKept(erasing character: String) -> Int {
+        Array(character.utf16).lastIndex { 0x530..<0x1950 ~= $0 && !(0x1100..<0x1200 ~= $0) || $0 == 0x200C } ?? 0
+    }
+
+    public func erased(before offset: Int) -> Int {
+        let end = snapped(offset), start = before(end)
+        return start + Self.unitsKept(erasing: self[start..<end])
     }
 
     public func after(_ offset: Int) -> Int {

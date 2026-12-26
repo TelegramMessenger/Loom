@@ -342,7 +342,11 @@ public class LoomTextEditor: NSObject {
         case "insertTab:", "insertTabIgnoringFieldEditor:":
             insert("\t", replacing: NSRange(location: NSNotFound, length: 0))
         case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:":
-            delete(forward: false) { $0 == 0 ? nil : self.characters.rangeOfComposedCharacterSequence(at: $0 - 1).location }
+            delete(forward: false) { caret in
+                guard caret > 0 else { return nil }
+                let start = self.characters.rangeOfComposedCharacterSequence(at: caret - 1).location
+                return start + LoomTextEdit.unitsKept(erasing: self.characters.substring(with: NSRange(location: start, length: caret - start)))
+            }
         case "deleteForward:":
             delete(forward: true) { $0 >= self.length ? nil : NSMaxRange(self.characters.rangeOfComposedCharacterSequence(at: $0)) }
         case "deleteWordBackward:":

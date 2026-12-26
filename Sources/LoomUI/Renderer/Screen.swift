@@ -3059,7 +3059,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let before = field.synced
         guard field.ownsInput, let e = field.element, let text = field.unsaved() else { return }
         if e.kind == .codeField || !e.style.secretField.isEmpty {
-            keep(e, text, kind: text.count < before.count ? "delete" : "type")
+            keep(e, text, kind: text.count < before.count || field.edit.isDeleting ? "delete" : "type")
             if e.kind == .codeField, text.count >= max(before.count, Field.limit(e)) { submit(e, text) }
             return
         }
@@ -3858,7 +3858,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
         case "backspace":
             if removes(e, before: edit) { return }
-            edited(field) { $0.replace(selection.isEmpty ? left()..<edit.caret : selection, with: "", as: .deleting) }
+            let start = far || word || e.style.secure ? left() : edit.erased(before: edit.caret)
+            edited(field) { $0.replace(selection.isEmpty ? start..<edit.caret : selection, with: "", as: .deleting) }
         case "delete": edited(field) { $0.replace(selection.isEmpty ? edit.caret..<right() : selection, with: "", as: .deleting) }
         case "left": move(steps ? left() : selection.lowerBound)
         case "right": move(steps ? right() : selection.upperBound)

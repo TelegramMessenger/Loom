@@ -9,6 +9,25 @@ class ZeroMeasurer: TextMeasurer {
     func imageSize(_ element: Element) -> CGSize { .zero }
 }
 
+class DocumentCacheTestCase: XCTestCase {
+    private var savedLimits: (documents: Int, bytes: Int, enabled: Bool)!
+
+    override func setUp() {
+        super.setUp()
+        savedLimits = (LoomDocumentCache.documentLimit, LoomDocumentCache.byteLimit, LoomDocumentCache.isEnabled)
+        LoomDocumentCache.purge()
+        LoomDocumentCache.isEnabled = true
+    }
+
+    override func tearDown() {
+        LoomDocumentCache.purge()
+        LoomDocumentCache.documentLimit = savedLimits.documents
+        LoomDocumentCache.byteLimit = savedLimits.bytes
+        LoomDocumentCache.isEnabled = savedLimits.enabled
+        super.tearDown()
+    }
+}
+
 class FixedEnvironment: LoomEnvironment {
     let loomLocale: Locale
     let loomTimeZone: TimeZone

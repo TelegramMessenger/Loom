@@ -2,7 +2,7 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 
-final class CostlyCallTests: XCTestCase {
+final class CostlyCallTests: DocumentCacheTestCase {
     private final class Words: LoomEnvironment, LoomSeedObserver {
         var loomLocale = Locale(identifier: "en_US")
         var word = "one"
@@ -26,23 +26,6 @@ final class CostlyCallTests: XCTestCase {
     on toggle() { open = !open }
     VStack { Text("lines") }
     """
-
-    private var savedLimits: (documents: Int, bytes: Int, enabled: Bool)!
-
-    override func setUp() {
-        super.setUp()
-        savedLimits = (LoomDocumentCache.documentLimit, LoomDocumentCache.byteLimit, LoomDocumentCache.isEnabled)
-        LoomDocumentCache.purge()
-        LoomDocumentCache.isEnabled = true
-    }
-
-    override func tearDown() {
-        LoomDocumentCache.purge()
-        LoomDocumentCache.documentLimit = savedLimits.documents
-        LoomDocumentCache.byteLimit = savedLimits.bytes
-        LoomDocumentCache.isEnabled = savedLimits.enabled
-        super.tearDown()
-    }
 
     private func document(_ source: String = CostlyCallTests.source, libraries: LoomLibraries? = nil) throws -> Document {
         try LoomCompiler.compile(source, libraries: libraries)
