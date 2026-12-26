@@ -366,6 +366,11 @@ impl Sprites {
         let Some(mut coverage) = Coverage::for_draw(width, height, size, limit) else {
             return false;
         };
+        if let Target::Layer(layer) = &target
+            && !coverage.limit_layer(layer, MAX_PIXELS)
+        {
+            return false;
+        }
         if !coverage.add(&mut placer, count, time, arguments) {
             return false;
         }

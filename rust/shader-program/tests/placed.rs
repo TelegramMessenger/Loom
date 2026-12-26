@@ -77,3 +77,26 @@ fn quad_requires_complete_finite_record() {
     packed[39] = f32::NAN;
     assert!(Quad::unpack(&packed, 1).is_none());
 }
+
+#[test]
+fn layer_budget_charges_the_whole_tile_only_once() {
+    let mut p = placer();
+    let mut f = machine(Kind::Instance, Expr::Input(Input::InstanceArgs));
+    let mut layer = PlacedLayer::new(65, 33).unwrap();
+    let mut arguments = [[0.; 4]; 8];
+    arguments[0] = [64.5, 32.5, 1., 0.];
+    arguments[1] = [1.; 4];
+    arguments[3][0] = 1.;
+    let mut c = Coverage::for_draw(65, 33, [65., 33.], 100).unwrap();
+    assert!(c.limit_layer(&layer, 1));
+    assert!(c.add(&mut p, 2, 0., &arguments));
+    let job = Placement { width: 65, height: 33, size: [65., 33.], time: 0., arguments: &arguments, count: 1 };
+    job.draw(&mut f, &mut p, Target::Layer(&mut layer), &mut |_, _, _| [0.; 4]);
+    assert_eq!(layer.allocated_pixels(), 1);
+    let mut next = Coverage::for_draw(65, 33, [65., 33.], 100).unwrap();
+    assert!(next.limit_layer(&layer, 1024));
+    assert!(next.add(&mut p, 1, 0., &arguments));
+    arguments[0] = [12.5, 12.5, 1., 0.];
+    assert!(!next.add(&mut p, 1, 0., &arguments));
+    assert_eq!(layer.allocated_pixels(), 1);
+}

@@ -266,7 +266,7 @@ def through_bridge(swift, switched, cases, valid):
         count = 0
         for start in range(0, len(programs), 128):
             inputs = programs[start:start+128]
-            data = b"".join(base64.b64encode(p) + b"\\n" for p in inputs)
+            data = b"".join(base64.b64encode(p) + b"\n" for p in inputs)
             def lines(driver):
                 return subprocess.check_output([driver, *args], input=data, cwd=root).splitlines()
             left, right = lines(swift), lines(switched)

@@ -1,0 +1,29 @@
+# Shader programs
+
+LoomCore gives a document program or the typed output of LoomCompiler to loom_shader_program. The document path rejects nonfinite literals. The typed path accepts them for in-memory computations. An error message is a bytes answer. Success keeps a checked Program. Swift owns the handle in LoomBridgeObject and shares it between copies until a field changes.
+
+A program builds its CPU instructions once, on the first request for a worker. Workers share immutable instructions and have separate registers. A busy worker or layer refuses re-entry. No registry lock is held across execution, tile visits or sampling. Swift must keep each callback and its context alive until the call returns. The callback must neither retain its borrowed buffer nor alias the output.
+
+## Program data
+
+Swift extracts version 1 and the kind from the Loom record. It resolves text numbers with Swift's numeric conversions. Remaining fields occupy at most 2,097,152 native u64 words. The first word is the kind index in LoomShaderKind.allCases, followed by g, gv and f. The value tags are
+
+| Word | Value |
+| --- | --- |
+| 0 through 0xffffffff | unsigned immediate integer |
+| 0x100000000 + n | list of n values, with n at most 1,048,576 |
+| 0x200000000 | signed integer bits in the next word |
+| 0x200000001 | binary64 bits in the next word |
+| 0x200000002 or 0x200000003 | false or true |
+| 0x200000004 | null or unsupported value |
+| 0x200000005 | function followed by p, l, r and b |
+
+Swift asks for fields only to expose the public syntax tree. The reply is a stream of little-endian u32 words in canonical record order. The top level is f, g, gv and v. Functions are b, l, p and r. Lists start with their length, scalars use one word, floats use their binary32 bits and the kind string is already known. The Metal and WGSL answers are UTF-8 bytes, capped at 16 MiB each. The portable language lexer limits source to 256 KiB.
+
+## Drawing
+
+Lengths count elements. Machine info is three u64 words holding binary64 cost bits, the input mask and the register byte count. The slot buffer has 117 groups of four floats. Groups 0 through 7 hold arguments. Each input has four groups in LoomShaderInput order, one per component with four lanes. The last input is a 3 by 3 matrix and uses five more groups. A bit for each argument followed by each input marks changes. A run takes a four-bit active mask and writes four groups in channel order. Mode 16 returns the placement matrix.
+
+A frame writes width times height interleaved RGBA float pixels at pixel centers in one call. The texture callback gets an image index, UV, an optional level and a four-float result. A record draw takes time followed by up to eight RGBA arguments, then a separate array of 20-float instances in LoomShaderInstanceSpec order. Blending uses an initialized destination. The border checks its length, alignment and overlap with both inputs before borrowing it.
+
+A side is at most 16,384 pixels. Dense destinations and actual sparse tile storage are limited to 16,777,216 pixels. Sparse preflight accounts for edge tiles and tiles already owned. The scheduler retains the 512-instance, one-eighth-area test. Drawing preflights placement with Coverage::add using its own remaining work and area before Placement::draw. A drawing refuses nonfinite cost, and the cost of all covered pixels must fit the budget. The upper bound is 600 million work units including both passes over placements. Tile visits borrow one row-major tile at a time in first-touch order.

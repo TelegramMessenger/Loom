@@ -3253,6 +3253,7 @@ dependencies = [
  "loom-regex",
  "loom-render",
  "loom-runtime",
+ "loom-shader-program",
  "loom-spelling",
  "loom-text-tools",
  "loom-vectors",
@@ -3403,6 +3404,13 @@ dependencies = [
  "loom-raster-3d",
  "loom-runtime",
  "loom-terrain-particles",
+]
+
+[[package]]
+name = "loom-shader-program"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
 ]
 
 [[package]]

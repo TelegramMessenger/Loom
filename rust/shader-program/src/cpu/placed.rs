@@ -167,6 +167,7 @@ pub struct Coverage<const N: usize = 8> {
     instances: usize,
     saved: Vec<Lanes<N>>,
     drawing: bool,
+    tiles: Option<(usize, Vec<bool>)>,
 }
 
 impl<const N: usize> Coverage<N> {
@@ -187,6 +188,7 @@ impl<const N: usize> Coverage<N> {
             instances: 512,
             saved: Vec::new(),
             drawing: false,
+            tiles: None,
         })
     }
     pub fn for_draw(width: usize, height: usize, size: [f32; 2], pixels: usize) -> Option<Self> {
@@ -195,6 +197,35 @@ impl<const N: usize> Coverage<N> {
         coverage.pixels = pixels;
         coverage.drawing = true;
         Some(coverage)
+    }
+    pub fn limit_layer(&mut self, layer: &PlacedLayer, limit: usize) -> bool {
+        if (self.width, self.height) != (layer.width, layer.height) || layer.allocated > limit {
+            return false;
+        }
+        if self.width * self.height > limit {
+            let mut seen = vec![false; self.width.div_ceil(TILE) * self.height.div_ceil(TILE)];
+            for &key in &layer.touched {
+                seen[key] = true;
+            }
+            self.tiles = Some((limit - layer.allocated, seen));
+        }
+        true
+    }
+    fn fits_tiles(&mut self, xs: Range<usize>, ys: Range<usize>) -> bool {
+        let Some((left, seen)) = &mut self.tiles else { return true };
+        let cols = self.width.div_ceil(TILE);
+        for y in ys.start / TILE..ys.end.div_ceil(TILE) {
+            for x in xs.start / TILE..xs.end.div_ceil(TILE) {
+                let key = y * cols + x;
+                if !seen[key] {
+                    let size = TILE.min(self.width - x * TILE) * TILE.min(self.height - y * TILE);
+                    let Some(n) = left.checked_sub(size) else { return false };
+                    *left = n;
+                    seen[key] = true;
+                }
+            }
+        }
+        true
     }
     pub fn add(&mut self, placer: &mut Machine<N>, count: usize, time: f32, args: &[Pixel]) -> bool {
         if count > self.instances || placer.kind != Kind::Place || args.len() > 8 || (!self.drawing && args.len() != 8)
@@ -212,7 +243,7 @@ impl<const N: usize> Coverage<N> {
             };
             let Some(n) = self.pixels.checked_sub(xs.len() * ys.len()) else { return false };
             self.pixels = n;
-            true
+            self.fits_tiles(xs, ys)
         });
         std::mem::swap(&mut self.saved, &mut placer.registers);
         placer.dirty = dirty;
