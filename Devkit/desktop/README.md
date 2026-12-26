@@ -769,7 +769,7 @@ A running preview has a thread of its own. A window is drawn with `PrintWindow`,
 
 A page keeps its data in the `Web` folder of the app. A private one uses InPrivate mode. Pages with an own scheme have a folder of their own, because WebView2 fixes the schemes for each folder. Saved passwords, autofill, downloads, sign-in dialogs of servers and links into other programs are off. A page asks again for the camera and the microphone each time.
 
-A click or Tab gives the keys to the page. Tab goes into the page when nothing in Loom has the focus, and comes back after the last field of the page. A press beside the page takes the keys back, and a page that had them gets them again when the window becomes active.
+A click or Tab gives the keys to the page. Tab goes into the page when nothing in Loom has the focus, and comes back after the last field of the page. A press beside the page takes the keys back, and a page that had them gets them again when the window becomes active. `LOOM_KEYBOARD_SMOKE=1` lets `WebPaneTests` check that on Windows with a window of its own, which it minimises and covers with a message box.
 
 The handlers of the window hear a press anywhere in the page, also in a frame. On Windows it comes from `WM_PARENTNOTIFY`, so a script can't fake one.
 

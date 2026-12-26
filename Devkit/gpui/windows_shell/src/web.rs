@@ -9,11 +9,11 @@ use windows::{
         Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, LRESULT, RECT, WPARAM},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
-            Input::KeyboardAndMouse::SetFocus,
+            Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus},
             Shell::{DefSubclassProc, SHCreateMemStream, SetWindowSubclass},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetParent,
-                SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WS_CHILD, WS_CLIPCHILDREN,
+                CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SetParent, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WS_CHILD, WS_CLIPCHILDREN,
             },
         },
     },
@@ -98,7 +98,7 @@ pub struct Page {
     controller: RefCell<Option<ICoreWebView2Controller>>,
     waiting: RefCell<VecDeque<Work>>,
     scripts: Cell<usize>,
-    focused: Cell<bool>,
+    wanted: Cell<Option<i32>>,
     shown: Cell<bool>,
     opened: Cell<bool>,
     ended: Cell<bool>,
@@ -162,7 +162,7 @@ impl Page {
                 controller: RefCell::default(),
                 waiting: RefCell::default(),
                 scripts: Cell::default(),
-                focused: Cell::default(),
+                wanted: Cell::default(),
                 shown: Cell::default(),
                 opened: Cell::default(),
                 ended: Cell::default(),
@@ -255,7 +255,6 @@ impl Page {
                 let page = Rc::downgrade(self);
                 let changed = FocusChangedEventHandler::create(Box::new(move |_, _| {
                     if let Some(page) = live(&page) {
-                        page.focused.set(focused);
                         page.client.receive(Event::Focused(focused));
                     }
                     Ok(())
@@ -623,9 +622,11 @@ impl Page {
             let _ = SetWindowPos(self.pane, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             let _ = ShowWindow(self.pane, SW_SHOWNA);
         }
-        self.shown.set(true);
         let (left, top) = (area.x - clip.x, area.y - clip.y);
         self.show(true, Some(RECT { left, top, right: left + area.width, bottom: top + area.height }));
+        if !self.shown.replace(true) {
+            self.ask_for_keys();
+        }
     }
 
     pub fn moved(&self) {
@@ -634,9 +635,26 @@ impl Page {
         }
     }
 
+    fn window(&self) -> HWND {
+        unsafe { GetParent(self.pane).unwrap_or_default() }
+    }
+
+    fn has_keys(&self) -> bool {
+        unsafe { IsChild(self.pane, GetFocus()).as_bool() }
+    }
+
     pub fn focus(&self, step: i32) {
-        self.enqueue(move |page, _| {
-            if let Some(controller) = &*page.controller.borrow() {
+        self.wanted.set(Some(step));
+        self.ask_for_keys();
+    }
+
+    fn ask_for_keys(&self) {
+        self.enqueue(|page, _| {
+            let is_active = page.window() == unsafe { GetActiveWindow() };
+            if let Some(step) = page.wanted.get().filter(|step| is_active && (*step != 0 || !page.has_keys()))
+                && let Some(controller) = &*page.controller.borrow()
+            {
+                page.wanted.set(Some(0));
                 let reason = match step {
                     1 => COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
                     -1 => COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
@@ -648,8 +666,9 @@ impl Page {
     }
 
     pub fn unfocus(&self) {
-        if self.focused.replace(false) {
-            let _ = unsafe { GetParent(self.pane).and_then(|window| SetFocus(Some(window))) };
+        self.wanted.set(None);
+        if self.has_keys() {
+            let _ = unsafe { SetFocus(Some(self.window())) };
         }
     }
 

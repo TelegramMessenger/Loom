@@ -1121,8 +1121,11 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     private static var stages = LoomWeakSet<DesktopStage>()
-    private static let followsPresence: Void = loom_host_presence { _, _ in DesktopStage.followOcclusion() }
-    static func followOcclusion() { stages.live.forEach { $0.followOcclusion() } }
+    private static let followsPresence: Void = loom_host_presence { _, _ in DesktopStage.followPresence() }
+    static func followPresence() {
+        stages.live.forEach { $0.followOcclusion() }
+        RenderWindows.current.stage?.follow(active: Screen.isWindowActive())
+    }
 
     private func followOcclusion() {
         let isOccluded = window.isOccluded == true

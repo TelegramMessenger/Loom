@@ -8,21 +8,7 @@ import LoomNavigation
 @_spi(LoomTools) import LoomUI
 import XCTest
 
-final class TypedLetterTests: XCTestCase {
-    private final class Sheet: LoomHostView, PaintedPane {
-        let picture: UInt32? = nil
-        let cursor: UInt32 = 0
-        let text: PaneText? = PaneText(caret: .zero, fontSize: 13, ink: Ink(rgb: 0), paper: Ink(rgb: 0xffffff), isSecret: false, composed: "")
-        var edits: [PaneEdit] = []
-        func edit(_ change: PaneEdit) { edits.append(change) }
-        func place(_: CGRect, clip _: CGRect, in _: UInt32) {}
-        func unplace() {}
-        func takeFocus(step _: Int32) {}
-        func focusChanged(_: Bool) {}
-        func mouse(_: UInt32, at _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32) {}
-        func scroll(at _: CGPoint, dx _: Double, dy _: Double, modifiers _: UInt32) {}
-    }
-
+final class TypedLetterTests: DesktopStageTextTestCase {
     private let size = CGSize(width: 200, height: 200)
     private var window: LoomViewWindow!
     private var stage: DesktopStage!
@@ -32,8 +18,6 @@ final class TypedLetterTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        prepareDesktopText()
-        DesktopStage.install()
         Screen.isWindowActive = { true }
         window = LoomViewWindow(size: size)
         stage = try DesktopStage(window, title: "Chats")
@@ -163,7 +147,8 @@ final class TypedLetterTests: XCTestCase {
     }
 
     func testALetterThatOpensAPaneOfTheHostGoesThere() {
-        let sheet = Sheet(frame: CGRect(x: 0, y: 100, width: 200, height: 100))
+        let sheet = TestSheet(frame: CGRect(x: 0, y: 100, width: 200, height: 100))
+        sheet.text = PaneText(caret: .zero, fontSize: 13, ink: Ink(rgb: 0), paper: Ink(rgb: 0xffffff), isSecret: false, composed: "")
         window.root.addSubview(sheet)
         draw()
         onLetter { [unowned self] in XCTAssertTrue(window.makeFirstResponder(sheet)) }

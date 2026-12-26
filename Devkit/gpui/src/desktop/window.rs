@@ -191,7 +191,6 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     stage::begin(bounds, window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     surface::set_visible(window.is_visible());
-    ACTIVE.set(window.is_window_active());
     place::report(window, cx);
     let drawn = surface::measure(w, h);
     if drawn {
@@ -1002,6 +1001,7 @@ pub fn load_fonts(cx: &mut App) {
 }
 
 fn report_presence(window: &Window) {
+    ACTIVE.set(window.is_window_active() && window.is_visible());
     let (active, visible) = panes::report(window);
     for changed in PRESENCE.with_borrow(Vec::clone) {
         changed(active, visible);
@@ -2885,9 +2885,9 @@ mod tests {
 
     #[test]
     fn requests_reach_a_window_that_draws_no_frames() {
-        thread_local! { static SEEN: RefCell<Vec<(bool, bool)>> = const { RefCell::new(Vec::new()) }; }
+        thread_local! { static SEEN: RefCell<Vec<(bool, bool, bool)>> = const { RefCell::new(Vec::new()) }; }
         extern "C" fn seen(active: bool, visible: bool) {
-            SEEN.with_borrow_mut(|s| s.push((active, visible)));
+            SEEN.with_borrow_mut(|s| s.push((active, visible, loom_host_active())));
         }
         loom_host_presence(seen);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
@@ -2897,7 +2897,7 @@ mod tests {
         SEEN.take();
         cx.platform().window(any).unwrap().simulate_visibility_change(gpui::WindowVisibility::Hidden);
         gpui::VisualTestContext::from_window(any, &cx).deactivate_window();
-        assert_eq!(SEEN.take().last(), Some(&(false, false)));
+        assert_eq!(SEEN.take().last(), Some(&(false, false, false)));
 
         loom_host_hide();
         loom_host_activate();
@@ -2905,10 +2905,10 @@ mod tests {
         assert!(PENDING.with_borrow(|p| p.activate && p.attention && !p.hide && !p.redraw));
         cx.update_window(any, |_, window, cx| settle(window, cx)).unwrap();
         cx.run_until_parked();
-        assert_eq!(SEEN.take(), [(true, false)]);
+        assert_eq!(SEEN.take(), [(true, false, false)]);
         assert!(PENDING.with_borrow(|p| !p.activate && !p.attention && !p.hide));
         cx.platform().window(any).unwrap().simulate_visibility_change(gpui::WindowVisibility::Visible);
-        assert_eq!(SEEN.take(), [(true, true)]);
+        assert_eq!(SEEN.take(), [(true, true, true)]);
         PRESENCE.take();
     }
 

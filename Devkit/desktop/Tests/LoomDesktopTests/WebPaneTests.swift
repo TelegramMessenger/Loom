@@ -36,4 +36,58 @@ final class WebPaneTests: XCTestCase {
         XCTAssertEqual(client.windows.count, 3)
     }
 }
+#elseif os(Windows) && LOOM_PLATFORM_SERVICES
+import CLoomHost
+import LoomDesktop
+import LoomUI
+import PlatformServices
+import WinSDK
+import XCTest
+
+final class WebPaneTests: XCTestCase {
+    func testAPageHasTheKeysAgainAfterItsWindowWasAway() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LOOM_KEYBOARD_SMOKE"] == "1")
+        let program = try LoomHostProgram([], size: CGSize(width: 300, height: 200)), window = LoomPresentedWindow(size: program.size)
+        let title = "Loom page keyboard test", setup = PlatformWebViewSetup(messageName: "app", store: .ephemeral)
+        setup.loaders = ["site": { _, reply in
+            let page = "<input><script>for (const kind of ['focus', 'blur']) addEventListener(kind, () => webkit.messageHandlers.app.postMessage({kind}))</script>"
+            reply(.success(PlatformWebResponse(status: 200, headers: ["Content-Type": "text/html"], body: Data(page.utf8))))
+            return nil
+        }]
+        func later(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
+        var heard: [String] = [], returns = 0
+        func leave() {
+            if returns > 0 { XCTAssertEqual(heard, ["blur", "focus"], "return \(returns)") }
+            (heard, returns) = ([], returns + 1)
+            let own = FindWindowW(nil, Array(title.utf16) + [0])
+            if returns == 1 {
+                ShowWindow(own, SW_MINIMIZE)
+                later(0.5) { ShowWindow(own, SW_RESTORE); SetActiveWindow(own) }
+            } else if returns == 2 {
+                DispatchQueue.global().async {
+                    while GetLastActivePopup(own) == own { Thread.sleep(forTimeInterval: 0.1) }
+                    Thread.sleep(forTimeInterval: 0.5)
+                    PostMessageW(GetLastActivePopup(own), UINT(WM_CLOSE), 0, 0)
+                }
+                MessageBoxW(own, nil, nil, UINT(MB_OK))
+            } else {
+                return loom_host_quit()
+            }
+            later(1.5, leave)
+        }
+        let web = try XCTUnwrap(Platform.current.webViews).makeView(setup) { event in
+            if case let .decide(_, reply) = event { reply(true) }
+            if case let .message(message) = event { heard.append(message.fields["kind"] ?? "") }
+            if case .finished = event { later(1.5, leave) }
+        }
+        let pane = try XCTUnwrap(web.host as? LoomHostView)
+        pane.frame = CGRect(x: 0, y: 0, width: 300, height: 100)
+        window.root.addSubview(pane)
+        window.makeFirstResponder(pane)
+        web.load(PlatformWebRequest(try XCTUnwrap(URL(string: "site://pages/one"))))
+        later(20, loom_host_quit)
+        XCTAssertTrue(try program.run(window, title: title))
+        XCTAssertEqual(returns, 3)
+    }
+}
 #endif
