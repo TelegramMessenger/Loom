@@ -5,10 +5,6 @@ use crate::host::Host;
 use crate::vm::{self, COLLECTION_LIMIT, STRING_LIMIT, binary, compare, equal, field, sort_order, string, to_int};
 use crate::{BinaryOp, Builtin, ColorRef, Value, standard, text};
 
-const REGEX_PATTERN_LIMIT: usize = 128;
-const REGEX_INPUT_LIMIT: usize = 4_096;
-const REGEX_WORK_LIMIT: usize = 65_536;
-
 pub fn cost(f: Builtin, args: &[Value]) -> i64 {
     use Builtin::*;
     match f {
@@ -21,11 +17,7 @@ pub fn cost(f: Builtin, args: &[Value]) -> i64 {
             else {
                 return 0;
             };
-            if text.len() > REGEX_INPUT_LIMIT || pattern.len() > REGEX_PATTERN_LIMIT {
-                return 0;
-            }
-            let work = (text.len() + 1) * (pattern.len() + 1);
-            if work <= REGEX_WORK_LIMIT { work as i64 } else { 0 }
+            loom_regex::evaluation_cost(text.len(), pattern) as i64
         }
         Count => match args.first() {
             Some(Value::String(s)) => (s.len() >> 5) as i64,

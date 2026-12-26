@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::builtins::fill;
 use crate::vm::{COLLECTION_LIMIT, STRING_LIMIT, admitted, compare, equal, int_exactly};
-use crate::{Builtin, Record, Value, date, json, limits, number, regex, text};
+use crate::{Builtin, Record, Value, date, json, limits, number, text};
 
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
@@ -119,18 +119,18 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
         }
         RegexMatches => {
             let (Some(text), Some(pattern)) = (first.as_str(), second.as_str()) else { return Value::Null };
-            regex::matches(text, pattern).map(Value::Bool).unwrap_or_default()
+            loom_regex::matches(text, pattern).map(Value::Bool).unwrap_or_default()
         }
         RegexExtract => {
             let (Some(text), Some(pattern)) = (first.as_str(), second.as_str()) else { return Value::Null };
             let group = if args.len() > 2 { args[2].as_int().unwrap_or(0) } else { 0 };
-            regex::extract(text, pattern, group).map(|s| Value::string(&s)).unwrap_or_default()
+            loom_regex::extract(text, pattern, group).map(Value::string).unwrap_or_default()
         }
         RegexFindAll => {
             let (Some(text), Some(pattern)) = (first.as_str(), second.as_str()) else { return Value::Null };
             let limit = if args.len() > 2 { args[2].as_int().unwrap_or(32) } else { 32 };
             let group = if args.len() > 3 { args[3].as_int().unwrap_or(0) } else { 0 };
-            regex::find_all(text, pattern, limit, group)
+            loom_regex::find_all(text, pattern, limit, group)
                 .map(|items| Value::list(items.iter().map(|s| Value::string(s)).collect()))
                 .unwrap_or_default()
         }
@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn regular_expressions() {
         assert_eq!(run(Builtin::RegexMatches, &[s("abc123"), s("^[a-z]+\\d+$")]), Value::Bool(true));
-        assert_eq!(run(Builtin::RegexMatches, &[s("abc"), s("a{2}")]), Value::Null);
+        assert_eq!(run(Builtin::RegexMatches, &[s("abc"), s("a{2}")]), Value::Bool(false));
         assert_eq!(run(Builtin::RegexExtract, &[s("key=value; k2=v2"), s("(\\w+)=(\\w+)"), Value::Int(2)]), s("value"));
         let all = run(Builtin::RegexFindAll, &[s("a1 b22 c333"), s("\\d+")]);
         assert_eq!(all, Value::list(vec![s("1"), s("22"), s("333")]));

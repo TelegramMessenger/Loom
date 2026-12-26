@@ -13,7 +13,6 @@ mod number;
 mod ops;
 mod prune;
 mod record;
-mod regex;
 mod standard;
 mod value;
 mod view;
