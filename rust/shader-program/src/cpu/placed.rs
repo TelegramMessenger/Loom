@@ -80,6 +80,11 @@ pub struct Quad {
     pub args: Pixel,
 }
 
+#[inline(never)]
+fn angle_sine(angle: f32) -> f32 {
+    angle.sin()
+}
+
 impl Quad {
     pub fn unpack(packed: &[f32], index: usize) -> Option<Self> {
         let v = packed.as_chunks::<20>().0.get(index)?;
@@ -114,7 +119,7 @@ impl Quad {
         if !self.angle.is_finite() || self.size.iter().any(|&x| !x.is_finite() || x == 0.) {
             return None;
         }
-        let (c, s) = (self.angle.cos(), self.angle.sin());
+        let (c, s) = (self.angle.cos(), angle_sine(self.angle));
         let extent = |i: usize, limit: usize| {
             let d = 0.5 * ((self.size[i] * c).abs() + (self.size[1 - i] * s).abs());
             let lo = ((self.center[i] - d) * scale[i]).floor() as usize;
@@ -233,7 +238,7 @@ impl Placement<'_> {
             let Some(q) = Quad::place(placer, index) else { continue };
             fragment.set_quad(&q);
             let Some([xs, ys]) = q.bounds(w, h, scale) else { continue };
-            let (c, s) = (q.angle.cos(), q.angle.sin());
+            let (c, s) = (q.angle.cos(), angle_sine(q.angle));
             for y in ys {
                 let py = (y as f32 + 0.5) / scale[1];
                 let dy = py - q.center[1];

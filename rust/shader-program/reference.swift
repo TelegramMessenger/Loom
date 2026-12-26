@@ -18,8 +18,8 @@ func stored(_ value: Value) -> Data {
     return Data(out.bytes + body.bytes)
 }
 
-func read(_ data: Data) throws -> LoomShaderProgram {
-    var r = Reader(Array(data), limits: DecodeLimits())
+func read(_ data: Data, limits: DecodeLimits = DecodeLimits()) throws -> LoomShaderProgram {
+    var r = Reader(Array(data), limits: limits)
     guard data.count <= r.limits.maxBytes else { throw r.fail("too large") }
     let strings = try r.uint(max: r.limits.maxStrings)
     for _ in 0..<strings {
@@ -52,6 +52,17 @@ func captureEdge(_ p: LoomShaderProgram) {
 
 func main() throws {
     switch CommandLine.arguments[1] {
+    case "memory":
+        for seed in 1...3200 {
+            var maker = Maker(UInt64(seed))
+            let p = maker.program()
+            if (try? LoomShaderProgram(value: p.value)) != nil { continue }
+            try p.validate()
+            print(stored(p.value).base64EncodedString(), Data(p.metalSource(name: "s").utf8).base64EncodedString(),
+                  Data(p.wgslSource().utf8).base64EncodedString(), try cpu(p, rounds: 12))
+        }
+    case "limits":
+        try Limits.programs()
     case "edge":
         try ShaderLanguageTests().testSharedEmitterCoversAllTargetEdgeCases()
     case "benchmarks":
@@ -91,9 +102,10 @@ func main() throws {
         let a = CommandLine.arguments
         try bench(Data(contentsOf: URL(fileURLWithPath: a[2])), Int(a[3])!, Int(a[4])!, Int(a[5])!)
     default:
+        let limits = CommandLine.arguments.contains("--bundled") ? DecodeLimits.bundled : DecodeLimits()
         while let line = readLine() {
             do {
-                let p = try read(Data(base64Encoded: line)!)
+                let p = try read(Data(base64Encoded: line)!, limits: limits)
                 if CommandLine.arguments[1] == "gpu" {
                     print(Data(p.metalSource(name: "s").utf8).base64EncodedString(), Data(p.wgslSource().utf8).base64EncodedString())
                 } else if CommandLine.arguments[1] == "cpu" {

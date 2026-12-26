@@ -5,13 +5,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = BufWriter::new(io::stdout().lock());
     let args: Vec<_> = std::env::args().collect();
     let mut sprites = vec![];
+    let decode = if args.iter().any(|s| s == "--bundled") { Program::decode_bundled } else { Program::decode };
     for line in io::stdin().lock().lines() {
         let line = line?;
         let mut bytes = Vec::with_capacity(line.len() / 2);
         for pair in line.as_bytes().as_chunks::<2>().0 {
             bytes.push(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?)
         }
-        match Program::decode(&bytes) {
+        match decode(&bytes) {
+            Ok(mut p) if args.get(1).is_some_and(|s| s == "memory") => {
+                restore_literals(&mut p);
+                for data in [p.encode()?, p.metal_source("s")?.into_bytes(), p.wgsl_source()?.into_bytes()] {
+                    for byte in data {
+                        write!(out, "{byte:02x}")?
+                    }
+                    write!(out, " ")?;
+                }
+                writeln!(out, "{}", cpu(&p, 12)?)?;
+            }
             Ok(p) if args.get(1).is_some_and(|s| s == "placed") => sprites.push(p),
             Err(e) => writeln!(out, "!{e}")?,
             Ok(p) if args.get(1).is_some_and(|s| s == "gpu") => {
@@ -27,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(p) if args.get(1).is_some_and(|s| s == "cpu") => {
                 let rounds = args.get(2).ok_or("rounds")?.parse()?;
-                match cpu::<8>(&p, rounds) {
+                match cpu(&p, rounds) {
                     Ok(line) => writeln!(out, "{line}")?,
                     Err(e) => writeln!(out, "!{e}")?,
                 }
@@ -47,9 +58,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn cpu<const N: usize>(p: &Program, rounds: usize) -> Result<String, String> {
+fn cpu(p: &Program, rounds: usize) -> Result<String, String> {
     use std::fmt::Write;
-    let mut machine = Machine::<N>::new(p)?;
+    let mut machine = Machine::<8>::new(p)?;
     let mut result = machine.cost().to_bits().to_string();
     let mut state = 0x79120acu32;
     let edge = [
@@ -82,7 +93,7 @@ fn cpu<const N: usize>(p: &Program, rounds: usize) -> Result<String, String> {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
         ((state as i32) >> 8) as f32 / 1048576.
     };
-    let mut samples = 0;
+    let mut samples = 0u64;
     for j in 0..rounds {
         for &input in Input::ALL {
             let n = input.ty().components();
@@ -101,8 +112,8 @@ fn cpu<const N: usize>(p: &Program, rounds: usize) -> Result<String, String> {
             }
             continue;
         }
-        let mut x = [0.; N];
-        let mut y = [0.; N];
+        let mut x = [0.; 8];
+        let mut y = [0.; 8];
         for i in 0..4 {
             if j < 4 {
                 x[i] = number();
@@ -113,26 +124,37 @@ fn cpu<const N: usize>(p: &Program, rounds: usize) -> Result<String, String> {
                 y[i] = edge[k / edge.len() % edge.len()]
             }
         }
+        for i in 0..4 {
+            x[7 - i] = x[i];
+            y[7 - i] = y[i];
+        }
         machine.set_lanes(Input::Position, &[x, y]);
         machine.set_lanes(Input::Color, &[y, x, y.map(|v| 0. - v), x]);
-        let mask = match j {
+        let mask: u32 = match j {
             1 => 5,
             2 => 10,
             _ => 15,
         };
-        let v = machine.run_with(mask, &mut |tex, uv, lod| {
+        let lanes = mask | (mask.reverse_bits() >> 24);
+        let v = machine.run_with(lanes, &mut |tex, uv, lod| {
             samples += 1;
             [uv[0], uv[1] * 0.5, lod.unwrap_or(0.25), tex as u8 as f32 + 1.]
         });
         for i in 0..4 {
             if mask & (1 << i) != 0 {
                 for channel in v {
+                    if channel[i].to_bits() != channel[7 - i].to_bits() {
+                        return Err("lane order changed shader result".into());
+                    }
                     let _ = write!(result, " {}", channel[i].to_bits());
                 }
             }
         }
     }
-    let _ = write!(result, " {samples}");
+    if !samples.is_multiple_of(2) {
+        return Err("asymmetric sampler count".into());
+    }
+    let _ = write!(result, " {}", samples / 2);
     Ok(result)
 }
 
@@ -168,4 +190,63 @@ fn placed(p: &[Program], out: &mut impl Write) -> Result<(), Box<dyn std::error:
         }
     }
     Ok(())
+}
+
+fn restore_literals(p: &mut Program) {
+    use loom_shader_program::{Expr, PathStep, Stmt};
+    fn expr(e: &mut Expr) {
+        use Expr::*;
+        match e {
+            Float(x) => match x.to_bits() {
+                0x7f100001 => *x = f32::NAN,
+                0x7f100002 => *x = f32::INFINITY,
+                0x7f100003 => *x = f32::NEG_INFINITY,
+                _ => {}
+            },
+            Argument(a) | Unary(_, a) | Convert(_, a) | Swizzle(a, _) => expr(a),
+            Index(a, b) | Binary(_, a, b) => {
+                expr(a);
+                expr(b)
+            }
+            Select(a, b, c) => {
+                expr(a);
+                expr(b);
+                expr(c)
+            }
+            Call(_, args) | Construct(_, args) | Intrinsic(_, args) => args.iter_mut().for_each(expr),
+            Sample(_, uv, lod) => {
+                expr(uv);
+                if let Some(l) = lod {
+                    expr(l)
+                }
+            }
+            _ => {}
+        }
+    }
+    fn block(stmts: &mut [Stmt]) {
+        for s in stmts {
+            match s {
+                Stmt::Assign(_, path, e) => {
+                    expr(e);
+                    for step in path {
+                        if let PathStep::Index(i) = step {
+                            expr(i)
+                        }
+                    }
+                }
+                Stmt::Branch(c, a, b) => {
+                    expr(c);
+                    block(a);
+                    block(b)
+                }
+                Stmt::Loop { body, .. } => block(body),
+                Stmt::Result(Some(e)) => expr(e),
+                _ => {}
+            }
+        }
+    }
+    p.global_values.iter_mut().flatten().for_each(expr);
+    for f in &mut p.functions {
+        block(&mut f.body)
+    }
 }

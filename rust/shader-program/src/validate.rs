@@ -232,13 +232,7 @@ impl Checker<'_> {
         let p = self.program;
         let kind = p.kind;
         match e {
-            Expr::Float(x) => {
-                if x.is_finite() {
-                    Ok(Type::FLOAT)
-                } else {
-                    Err("bad shader float".into())
-                }
-            }
+            Expr::Float(_) => Ok(Type::FLOAT),
             Expr::Int(_) => Ok(Type::INT),
             Expr::Uint(_) => Ok(Type::UINT),
             Expr::Bool(_) => Ok(Type::BOOL),

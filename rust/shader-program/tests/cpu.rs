@@ -138,3 +138,30 @@ fn equal_zeros_and_nan_payloads() {
     assert_eq!(v[2][2].to_bits(), nan.to_bits());
     assert_eq!(v[3][2].to_bits(), nan.to_bits());
 }
+
+#[test]
+fn nonfinite_literals_only_exist_in_typed_programs() {
+    for x in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        let p = program(vec![], vec![color(Expr::Float(x))]);
+        let mut m = Machine::<8>::new(&p).unwrap();
+        assert_eq!(m.run(255)[0].map(f32::to_bits), [x.to_bits(); 8]);
+        assert_eq!(Program::decode(&p.encode().unwrap()).unwrap_err(), "bad shader float");
+    }
+}
+
+#[test]
+fn deepest_worker_call_chain() {
+    let mut p = program(vec![], vec![color(Expr::Float(1.))]);
+    for i in 0..126 {
+        p.functions.push(Function {
+            parameters: 0,
+            locals: vec![],
+            returns: Type::FLOAT4,
+            body: vec![Stmt::Result(Some(Expr::Call(i, vec![])))],
+        });
+    }
+    let mut m = Machine::<8>::new(&p).unwrap();
+    let size = if cfg!(debug_assertions) { 16 << 20 } else { 1 << 20 };
+    let job = std::thread::Builder::new().stack_size(size).spawn(move || m.run(255)).unwrap();
+    assert_eq!(job.join().unwrap(), [[1.; 8]; 4]);
+}

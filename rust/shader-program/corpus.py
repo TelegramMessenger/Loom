@@ -1,11 +1,44 @@
-import itertools
 import base64
+import itertools
 from pathlib import Path
 import re
 import subprocess
 
 root = Path(__file__).resolve().parents[2]
 tests = root / "Tests/LoomTests"
+
+
+def machine_limits(machine):
+    chain = machine[machine.index("    private func chain"):machine.index("    func testAChain")]
+    loop = machine[machine.index("        let x = LoomShaderExpr.convert", machine.index("func testAPointThatLeaves")):]
+    loop = loop[:loop.index("        let m = try LoomShaderMachine")]
+    return "enum Limits {\n" + chain.replace("private func", "private static func") + """
+    static func programs() throws {
+        func emit(_ program: LoomShaderProgram) throws {
+            try program.validate()
+            print((try? LoomShaderMachine(program)) == nil ? "refused" : "accepted", stored(program.value).base64EncodedString())
+        }
+        var branches = [40]
+        while (try? LoomShaderMachine(chain(branches + [0]))) != nil { branches.append(0) }
+        try emit(chain(Array(repeating: 40, count: 128)))
+        try emit(chain(branches))
+        try emit(chain(branches + [0]))
+        let reserved = 32 + LoomShaderInput.allCases.filter { $0.available(in: .fill) }.reduce(0) { $0 + $1.type.components }
+        let left = LoomShaderMachine.maxRegisters - reserved - 4
+        let huge = LoomShaderType(.float, 4, columns: 4, count: 256)
+        for extra in 0...1 {
+            let rest = left % huge.components + extra
+            var locals = Array(repeating: huge, count: left / huge.components)
+            locals += Array(repeating: LoomShaderType.matrix(4), count: rest / 16)
+            locals += Array(repeating: .float, count: rest % 16)
+            let f = LoomShaderFunction(parameters: 0, locals: locals, returns: .float4, body: [])
+            try emit(LoomShaderProgram(kind: .fill, globals: [], globalValues: [], functions: [f]))
+        }
+""" + loop + """
+        try emit(LoomShaderProgram(kind: .fill, globals: [], globalValues: [], functions: [entry]))
+    }
+}
+"""
 
 
 def fixtures():
@@ -19,6 +52,7 @@ def fixtures():
                                 'print("mutation", stored(v).base64EncodedString())\n            if let program = try? LoomShaderProgram(value: v) {')
     language = language.replace('let metal = program.metalSource(name: "edge")',
                                 'captureEdge(program)\n        let metal = program.metalSource(name: "edge")')
+    limits = machine_limits(machine)
     machine = machine[:machine.index("    private func chain")]
     desktop = (root / "Devkit/desktop/Tests/LoomDesktopTests/DocumentShaderTests.swift").read_text(encoding="utf-8")
     generator = desktop[desktop.index("    private struct Rng"):desktop.index("    private func picture")]
@@ -32,7 +66,7 @@ def fixtures():
     }
 }
 """
-    code = generator + maker + "\n" + language + "}\n" + machine + "}\n"
+    code = limits + generator + maker + "\n" + language + "}\n" + machine + "}\n"
     code = code.replace("LoomShaderLanguage.compile(", "capture(")
     code = code.replace(": XCTestCase", "")
     names = re.findall(r"func (test\w+)\(\) throws", machine)
@@ -110,6 +144,24 @@ def operations():
         a[i], b[j] = "position.x", "position.y"
         yield "cross", "s", ("LOOM_FILL(s) { return half4(cross(float3(" + ",".join(a)
                              + "),float3(" + ",".join(b) + ")),1); }")
+
+    for size in range(2, 5):
+        vector = f"float{size}"
+        matrix = f"{vector}x{size}"
+        x = ", ".join(["a", "b", "1", "-1"][:size])
+        y = ", ".join(["b", "a", "-1", "1"][:size])
+        cols = ", ".join(["x", "y", vector + "(1)", vector + "(-1)"][:size])
+        for op in ["x+y", "x*y", "x-y", "x/y", "a*y", "x+b", "m*x", "y*m", "(m*m)[0]", "(m*b)[0]", "(a*m)[0]",
+                   "determinant(m)", "distance(x,y)", "dot(x,y)", "normalize(x)", "faceforward(x,y,x)", "reflect(x,y)",
+                   "refract(x,y,a)", "mix(x,y,y)", "smoothstep(x,y,y)", "fma(x,y,x)", "min(x,y)", "max(x,y)", "clamp(x,y,x)"]:
+            scalar = op.startswith(("determinant", "distance", "dot"))
+            pad = "" if scalar or size == 4 else ",1" if size == 3 else ",0,1"
+            yield "matrix", "s", f"""LOOM_FILL(s) {{
+                float a = position.x, b = position.y;
+                {vector} x = {vector}({x}), y = {vector}({y});
+                {matrix} m = {matrix}({cols});
+                return half4({op}{pad});
+            }}"""
 
 
 def sprite_programs():
