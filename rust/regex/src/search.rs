@@ -1,12 +1,14 @@
 use crate::class::{Class, after, before, find, scalars};
 use crate::pattern::{Assertion, Node, Pattern};
 use crate::sequence::Exhausted;
+use crate::table::Reader;
 use crate::{MAX_GROUPS, Match, UNSET, WORK_LIMIT};
+use std::sync::Mutex;
 
-type Place = u16;
+pub(crate) type Place = u16;
 
 #[derive(Clone, Copy)]
-enum Step {
+pub(crate) enum Step {
     Accept,
     Class(Place, Place),
     Assert(Assertion, Place),
@@ -16,12 +18,16 @@ enum Step {
 }
 
 pub(crate) struct Search {
-    steps: Vec<Step>,
-    classes: Vec<Class>,
+    pub(crate) steps: Vec<Step>,
+    pub(crate) classes: Vec<Class>,
+    pub(crate) start: Place,
+    pub(crate) anchored: bool,
+    pub(crate) has_boundary: bool,
+    reader: Mutex<Reader>,
+    is_simple: bool,
+    lead: Option<Place>,
     group: usize,
-    start: Place,
     starts: [u64; 4],
-    anchored: bool,
     can_be_empty: bool,
     prefix: Vec<u8>,
     joins: Place,
@@ -130,6 +136,10 @@ impl Search {
             start: 0,
             starts: [0; 4],
             anchored: false,
+            has_boundary: false,
+            reader: Mutex::default(),
+            is_simple: false,
+            lead: None,
             can_be_empty: false,
             prefix,
             joins: 0,
@@ -142,6 +152,11 @@ impl Search {
             }
         }
         search.anchored = search.is_anchored();
+        search.has_boundary =
+            search.steps.iter().any(|step| matches!(step, Step::Assert(Assertion::Boundary | Assertion::Interior, _)));
+        search.is_simple =
+            search.anchored && !search.steps.iter().any(|step| matches!(step, Step::Split(..) | Step::Run(.., false)));
+        search.lead = search.leading_run();
         let first = search.first(search.start);
         (search.starts, search.can_be_empty) = (first.starts, first.accepts || first.ends);
         search
@@ -251,6 +266,20 @@ impl Search {
         !(first.accepts && first.asserts) && class.starts().iter().zip(first.starts).all(|(a, b)| a & b == 0)
     }
 
+    fn leading_run(&self) -> Option<Place> {
+        let (mut place, mut lead) = (self.start, None);
+        loop {
+            match self.steps[usize::from(place)] {
+                Step::Save(_, next) => place = next,
+                Step::Class(class, next) if lead.is_none_or(|lead| lead == class) => {
+                    (place, lead) = (next, Some(class))
+                }
+                Step::Run(_, class, _, true) => return lead.filter(|&lead| lead == class),
+                _ => return None,
+            }
+        }
+    }
+
     fn is_anchored(&self) -> bool {
         let mut seen = vec![false; self.steps.len()];
         let mut stack = vec![self.start];
@@ -272,15 +301,8 @@ impl Search {
         if self.can_be_empty {
             return Some(from);
         }
-        if let Some(&first) = self.prefix.first() {
-            let mut at = from;
-            loop {
-                at = find(text, at, first)?;
-                if text[at..].starts_with(&self.prefix) {
-                    return Some(at);
-                }
-                at += 1;
-            }
+        if !self.prefix.is_empty() {
+            return find(text, from, &self.prefix);
         }
         let starts = &self.starts;
         text.get(from..)?
@@ -300,12 +322,15 @@ impl Search {
             if found.is_some() || self.anchored || start >= text.len() {
                 return found;
             }
-            start = self.next_start(text, after(text, start))?;
+            let past = self.lead.map_or(0, |class| self.classes[usize::from(class)].run(text, start));
+            start = self.next_start(text, past.max(after(text, start)))?;
         }
     }
 
     pub(crate) fn matches(&self, text: &[u8]) -> bool {
-        self.find(text, 0, &mut Scratch::default()).is_some()
+        let reader = if self.is_simple { None } else { self.reader.try_lock().ok() };
+        let known = reader.and_then(|mut reader| reader.matches(self, text));
+        known.unwrap_or_else(|| self.find(text, 0, &mut Scratch::default()).is_some())
     }
 
     pub(crate) fn within_budget(
@@ -415,10 +440,10 @@ impl Scratch {
         let mut word = row[index] >> (at % 64) << (at % 64);
         while word == 0 {
             index += 1;
-            match row.get(index) {
-                Some(&next) => word = next,
-                None => return UNSET,
+            if index > self.far / 64 {
+                return UNSET;
             }
+            word = row[index];
         }
         index * 64 + word.trailing_zeros() as usize
     }

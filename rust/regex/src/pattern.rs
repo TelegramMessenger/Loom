@@ -1,6 +1,6 @@
 use crate::PATTERN_LIMIT;
 use crate::category::{LETTER, MARK, NUMBER};
-use crate::class::{Class, DIGIT, SPACE, WORD, is_word};
+use crate::class::{Class, DIGIT, SPACE, Set, WORD, is_word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Assertion {
@@ -84,16 +84,25 @@ struct Parser<'a> {
     expanded: usize,
 }
 
-struct Item {
-    categories: u8,
-    ranges: &'static [(u32, u32)],
-    single: Option<u32>,
+enum Item {
+    Single(char),
+    Ranges(&'static [(u32, u32)]),
+    Category(u8),
+}
+
+fn class(item: Item, inverted: bool) -> Class {
+    let mut set = Set::new(inverted);
+    item.add(&mut set);
+    Class::new(set)
 }
 
 impl Item {
-    fn class(self, inverted: bool) -> Class {
-        let ranges = self.single.map_or(self.ranges.to_vec(), |scalar| vec![(scalar, scalar)]);
-        Class::new(self.categories, ranges, inverted)
+    fn add(self, set: &mut Set) {
+        match self {
+            Item::Single(scalar) => set.add(scalar.into(), scalar.into()),
+            Item::Ranges(ranges) => ranges.iter().for_each(|&(low, high)| set.add(low, high)),
+            Item::Category(category) => set.categories |= category,
+        }
     }
 }
 
@@ -149,11 +158,11 @@ impl Parser<'_> {
                 }
                 return self.repeated(Node::Group(group, Box::new(body)), start, before);
             }
-            '.' => Class::new(0, vec![(10, 10), (13, 13)], true),
+            '.' => class(Item::Ranges(&[(10, 10), (13, 13)]), true),
             '\\' => self.escape()?,
             '[' => self.class()?,
             ']' | '{' | '}' | '*' | '+' | '?' => return None,
-            scalar => Class::new(0, vec![(scalar.into(), scalar.into())], false),
+            scalar => class(Item::Single(scalar), false),
         };
         let index = self.classes.iter().position(|other| *other == class).unwrap_or(self.classes.len());
         if index == self.classes.len() {
@@ -209,75 +218,66 @@ impl Parser<'_> {
     }
 
     fn class(&mut self) -> Option<Class> {
-        let inverted = self.eat('^');
-        let (mut categories, mut ranges) = (0, Vec::new());
+        let mut set = Set::new(self.eat('^'));
+        let start = self.at;
         while self.peek()? != ']' {
             let item = self.item()?;
-            if self.source[self.at..].starts_with('-')
-                && !matches!(self.source[self.at + 1..].chars().next(), None | Some(']'))
-            {
-                self.at += 1;
-                let (low, high) = (item.single?, self.item()?.single?);
-                if low > high {
-                    return None;
-                }
-                ranges.push((low, high));
+            let is_range = self.source[self.at..].starts_with('-')
+                && !matches!(self.source[self.at + 1..].chars().next(), None | Some(']'));
+            if !is_range {
+                item.add(&mut set);
                 continue;
             }
-            categories |= item.categories;
-            match item.single {
-                Some(scalar) => ranges.push((scalar, scalar)),
-                None => ranges.extend(item.ranges),
+            self.at += 1;
+            match (item, self.item()?) {
+                (Item::Single(low), Item::Single(high)) if low <= high => set.add(low.into(), high.into()),
+                _ => return None,
             }
         }
         self.at += 1;
-        (categories != 0 || !ranges.is_empty()).then(|| Class::new(categories, ranges, inverted))
+        (self.at > start + 1).then(|| Class::new(set))
     }
 
     fn item(&mut self) -> Option<Item> {
-        let scalar = self.next()?;
-        if scalar == '\\' {
-            self.escaped()
-        } else {
-            Some(Item { categories: 0, ranges: &[], single: Some(scalar.into()) })
+        match self.next()? {
+            '\\' => self.escaped(),
+            scalar => Some(Item::Single(scalar)),
         }
     }
 
     fn escape(&mut self) -> Option<Class> {
-        let ranges = match self.peek()? {
-            'D' => DIGIT,
-            'W' => WORD,
-            'S' => SPACE,
+        let item = match self.peek()? {
+            'D' => Item::Ranges(DIGIT),
+            'W' => Item::Ranges(WORD),
+            'S' => Item::Ranges(SPACE),
             'P' => {
                 self.at += 1;
-                return Some(Class::new(self.category()?, Vec::new(), true));
+                return Some(class(self.category()?, true));
             }
-            _ => return Some(self.escaped()?.class(false)),
+            _ => return Some(class(self.escaped()?, false)),
         };
         self.at += 1;
-        Some(Class::new(0, ranges.to_vec(), true))
+        Some(class(item, true))
     }
 
-    fn category(&mut self) -> Option<u8> {
+    fn category(&mut self) -> Option<Item> {
         let category = [("{L}", LETTER), ("{M}", MARK), ("{N}", NUMBER)];
         let (_, category) = category.into_iter().find(|(name, _)| self.source[self.at..].starts_with(name))?;
         self.at += 3;
-        Some(category)
+        Some(Item::Category(category))
     }
 
     fn escaped(&mut self) -> Option<Item> {
-        let mut item = Item { categories: 0, ranges: &[], single: None };
-        match self.next()? {
-            'd' => item.ranges = DIGIT,
-            'w' => item.ranges = WORD,
-            's' => item.ranges = SPACE,
-            'p' => item.categories = self.category()?,
-            'n' => item.single = Some(10),
-            'r' => item.single = Some(13),
-            't' => item.single = Some(9),
-            scalar if r"\.[](){}|?*+^$-".contains(scalar) => item.single = Some(scalar.into()),
+        Some(match self.next()? {
+            'd' => Item::Ranges(DIGIT),
+            'w' => Item::Ranges(WORD),
+            's' => Item::Ranges(SPACE),
+            'p' => return self.category(),
+            'n' => Item::Single('\n'),
+            'r' => Item::Single('\r'),
+            't' => Item::Single('\t'),
+            scalar if r"\.[](){}|?*+^$-".contains(scalar) => Item::Single(scalar),
             _ => return None,
-        }
-        Some(item)
+        })
     }
 }

@@ -22,7 +22,7 @@ sources = crate.parents[1] / "Sources" / "LoomCore"
 tests = crate.parents[1] / "Tests"
 suffix = ".exe" if os.name == "nt" else ""
 reference = out / "main.swift"
-reference.write_text(r"""import Foundation
+reference.write_text(encoding="utf-8", data=r"""import Foundation
 
 func bytes(_ hex: Substring) -> [UInt8] {
     let digits = Array(hex.utf8).map { $0 < 58 ? $0 - 48 : $0 - 87 }
@@ -177,7 +177,7 @@ if args.time:
         for name, mode, text in (("memory of one kept pattern: ^[0-9]+$", "keep", "^[0-9]+$\n"), ("memory of one kept pattern: trim", "keep", trim + "\n"),
                                  ("memory of one kept pattern: mail address", "keep", mail + "\n"), ("empty loop: peak of the process", "", heavy["empty loop (a|b*)*c, 2,000 bytes, extract"])):
             sizes = [(peak(program, mode, text) - peak(program, "", "")) / (20000 if mode else 1) for program in programs]
-            print(f"| {name} | " + " | ".join(f"{size:,.0f} bytes" for size in sizes) + " |" + (f" {sizes[0] / sizes[1]:.1f}x |" if len(sizes) == 2 else ""))
+            print(f"| {name} | " + " | ".join(f"{size:,.0f} bytes" for size in sizes) + " |" + (f" {sizes[0] / sizes[1]:.1f}x |" if len(sizes) == 2 and min(sizes) > 0 else " not measurable |"))
     raise SystemExit
 
 rng = random.Random(args.seed)
@@ -193,9 +193,9 @@ def literals(source):
 
 def written():
     files = sorted((tests / "LoomTests").glob("*Regex*.swift"))
-    files += [path for path in sorted((crate.parents[1] / "docs").rglob("*.md")) if re.search(r"\b(matches|extract|findAll)\(", path.read_text())]
+    files += [path for path in sorted((crate.parents[1] / "docs").rglob("*.md")) if re.search(r"\b(matches|extract|findAll)\(", path.read_text(encoding="utf-8"))]
     for path in files:
-        texts = sorted(set(literals(path.read_text())))
+        texts = sorted(set(literals(path.read_text(encoding="utf-8"))))
         short = [text for text in texts if len(text.encode()) <= 200]
         for pattern in texts:
             yield line("p", pattern)
@@ -269,6 +269,15 @@ def heavy():
                 yield line("f", source, sample, rng.choice([1, 2, 64]), rng.randrange(3))
 
 
+def long():
+    for _ in range(args.cases // 20):
+        source = pattern() + rng.choice(["", "", "#", "1x", "$", r"\b@"])
+        for _ in range(6):
+            sample = text(rng.randrange(250, 1500)) + rng.choice(["", "aB1@", text(9)])
+            yield line("m", source, sample, cache="kept")
+            yield line("t", source, sample[:rng.randrange(400)])
+
+
 def loops():
     sources = ["(b?)*" * 6 + "()+" * 20 + "c|a", "(b?)*" * 5 + "(b?)+" * 10 + "c|a"]
     for _ in range(200):
@@ -314,12 +323,12 @@ def newer(cases):
 def show(case, answers):
     mode, source, sample, limit, group, cache = case.rstrip("\n").split(" ")
     sample = bytes.fromhex(sample).decode()
-    print(f"{mode} pattern {bytes.fromhex(source).decode()!r} text {sample[:120]!r} ({len(sample)}) limit {limit} group {group} {cache}: {answers[0][:200]} | {answers[1][:200]}", file=sys.stderr)
+    print(f"{mode} pattern {bytes.fromhex(source).decode()!a} text {sample[:120]!a} ({len(sample)}) limit {limit} group {group} {cache}: {answers[0][:200]} | {answers[1][:200]}", file=sys.stderr)
 
 
 failures = 0
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
-    for name, cases in (("written", written()), ("limits", limits()), ("random", generated(args.cases)), ("heavy", heavy()), ("loops", loops()), ("categories", categories())):
+    for name, cases in (("written", written()), ("limits", limits()), ("random", generated(args.cases)), ("heavy", heavy()), ("loops", loops()), ("long", long()), ("categories", categories())):
         cases = list(cases)
         parts = [cases[at:at + 2000] for at in range(0, len(cases), 2000)]
         answers = [[answer for part in pool.map(lambda part: ask(program, part), parts) for answer in part] for program in programs]
@@ -331,7 +340,7 @@ with concurrent.futures.ThreadPoolExecutor(4) as pool:
             wrong = wrong if other else []
         for index in wrong[:20]:
             show(cases[index], [side[index] for side in answers])
-        found = sum(answer not in ("-", "0", ".", "=") for answer in answers[0])
+        found = sum(answer not in ("-", "0", ".", "=") and not answer.endswith("false") for answer in answers[0])
         print(f"{name}: {len(cases):,} cases, {found:,} with a result, {len(wrong)} differences")
         failures += len(wrong)
 raise SystemExit(1 if failures else 0)

@@ -10,6 +10,11 @@ pub(crate) fn has(categories: u8, scalar: u32) -> bool {
     kind != 0 && categories >> (kind - 1) & 1 != 0
 }
 
+pub(crate) fn ascii(categories: u8) -> u128 {
+    let letters = if categories & LETTER != 0 { 0x07FF_FFFE_07FF_FFFE << 64 } else { 0 };
+    if categories & NUMBER != 0 { letters | 0x03FF << 48 } else { letters }
+}
+
 static PLANE: [u8; 0x4000] = {
     let mut plane = [0; 0x4000];
     let (mut scalar, mut index) = (0, 0);

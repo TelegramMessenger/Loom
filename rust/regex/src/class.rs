@@ -4,6 +4,7 @@ use crate::category;
 pub(crate) struct Class {
     bytes: [u64; 4],
     wide: Wide,
+    spans: Option<[(u8, u8); SPANS]>,
     pub(crate) literal: Option<u8>,
 }
 
@@ -14,12 +15,16 @@ enum Wide {
     Set(Box<Set>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Set {
-    categories: u8,
-    ranges: Vec<(u32, u32)>,
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Set {
+    pub(crate) categories: u8,
     inverted: bool,
+    parts: usize,
+    ascii: u128,
+    ranges: Vec<(u32, u32)>,
 }
+
+const SPANS: usize = 3;
 
 pub(crate) const DIGIT: &[(u32, u32)] = &[(48, 57)];
 pub(crate) const WORD: &[(u32, u32)] = &[(48, 57), (65, 90), (95, 95), (97, 122)];
@@ -60,41 +65,82 @@ pub(crate) fn scalars(text: &[u8]) -> usize {
     text.iter().filter(|&&byte| byte & 0xC0 != 0x80).count()
 }
 
-pub(crate) fn find(text: &[u8], from: usize, byte: u8) -> Option<usize> {
+pub(crate) fn find(text: &[u8], from: usize, word: &[u8]) -> Option<usize> {
+    let (&first, &last) = (word.first()?, word.last()?);
+    let (starts, ends) = (text.get(from..)?, text.get(from + word.len() - 1..)?);
+    let (whole, rest) = ends.as_chunks::<16>();
     let mut at = from;
-    for chunk in text.get(from..)?.chunks(32) {
-        if chunk.iter().fold(false, |found, &other| found | (other == byte)) {
-            return chunk.iter().position(|&other| other == byte).map(|index| at + index);
+    for (starts, ends) in starts.as_chunks::<16>().0.iter().zip(whole) {
+        let mut found = 0;
+        for index in 0..16 {
+            found |= u8::from(starts[index] == first) & u8::from(ends[index] == last);
         }
-        at += chunk.len();
+        if found != 0
+            && let Some(index) = (0..16)
+                .find(|&index| starts[index] == first && ends[index] == last && text[at + index..].starts_with(word))
+        {
+            return Some(at + index);
+        }
+        at += 16;
     }
-    None
+    (at..at + rest.len()).find(|&at| text[at] == first && text[at..].starts_with(word))
+}
+
+fn spans(ascii: u128, wide: &Wide) -> Option<[(u8, u8); SPANS]> {
+    let mut starts = ascii & !(ascii << 1);
+    if starts == 0 || starts.count_ones() as usize > SPANS {
+        return None;
+    }
+    let mut spans = [(0, 0); SPANS];
+    for index in 0..SPANS {
+        let low = starts.trailing_zeros();
+        if low == 128 {
+            spans[index] = spans[0];
+            continue;
+        }
+        let length = (ascii >> low).trailing_ones();
+        spans[index] =
+            (low as u8, if low + length == 128 && *wide == Wide::All { 255 - low } else { length - 1 } as u8);
+        starts &= starts - 1;
+    }
+    Some(spans)
+}
+
+impl Set {
+    pub(crate) fn new(inverted: bool) -> Set {
+        Set { inverted, ..Set::default() }
+    }
+
+    pub(crate) fn add(&mut self, low: u32, high: u32) {
+        self.parts += 1;
+        if low < 128 {
+            self.ascii |= u128::MAX << low & u128::MAX >> (127 - high.min(127));
+        }
+        if high >= 128 {
+            self.ranges.push((low, high));
+        }
+    }
 }
 
 impl Class {
-    pub(crate) fn new(categories: u8, ranges: Vec<(u32, u32)>, inverted: bool) -> Class {
-        let mut bytes = [0u64; 4];
-        for byte in 0..128u8 {
-            let scalar = u32::from(byte);
-            let found =
-                category::has(categories, scalar) || ranges.iter().any(|&(low, high)| (low..=high).contains(&scalar));
-            if found != inverted {
-                bytes[usize::from(byte >> 6)] |= 1 << (byte & 63);
-            }
-        }
-        let literal = match ranges[..] {
-            [(low, high)] if low == high && low < 128 && categories == 0 && !inverted => Some(low as u8),
-            _ => None,
+    pub(crate) fn new(set: Set) -> Class {
+        let ascii = set.ascii | category::ascii(set.categories);
+        let is_ascii = set.categories == 0 && set.ranges.is_empty();
+        let literal = (is_ascii && !set.inverted && set.parts == 1 && ascii.is_power_of_two())
+            .then(|| ascii.trailing_zeros() as u8);
+        let ascii = if set.inverted { !ascii } else { ascii };
+        let wide = match (is_ascii, set.inverted) {
+            (true, false) => Wide::None,
+            (true, true) => Wide::All,
+            _ => Wide::Set(Box::new(set)),
         };
-        let wide = if categories != 0 || ranges.iter().any(|&(_, high)| high >= 128) {
-            Wide::Set(Box::new(Set { categories, ranges, inverted }))
-        } else if inverted {
-            bytes[2..].fill(!0);
-            Wide::All
-        } else {
-            Wide::None
-        };
-        Class { bytes, wide, literal }
+        Class::with(ascii, wide, literal)
+    }
+
+    fn with(ascii: u128, wide: Wide, literal: Option<u8>) -> Class {
+        let upper = if wide == Wide::All { !0 } else { 0 };
+        let bytes = [ascii as u64, (ascii >> 64) as u64, upper, upper];
+        Class { spans: spans(ascii, &wide), bytes, wide, literal }
     }
 
     pub(crate) fn has(&self, byte: u8) -> bool {
@@ -136,13 +182,12 @@ impl Class {
             (Wide::Set(a), Wide::Set(b)) if !a.inverted && !b.inverted => Wide::Set(Box::new(Set {
                 categories: a.categories | b.categories,
                 ranges: [&a.ranges[..], &b.ranges[..]].concat(),
-                inverted: false,
+                ..Set::default()
             })),
             _ => return None,
         };
-        let mut bytes = [0, 1, 2, 3].map(|index| self.bytes[index] | other.bytes[index]);
-        bytes[2..].fill(if wide == Wide::All { !0 } else { 0 });
-        Some(Class { bytes, wide, literal: None })
+        let ascii = |class: &Class| u128::from(class.bytes[0]) | u128::from(class.bytes[1]) << 64;
+        Some(Class::with(ascii(self) | ascii(other), wide, None))
     }
 
     pub(crate) fn step(&self, text: &[u8], at: usize) -> Option<usize> {
@@ -154,9 +199,32 @@ impl Class {
         self.accepts_wide(scalar).then_some(next)
     }
 
+    #[inline(never)]
+    fn run_far(&self, text: &[u8], mut at: usize) -> usize {
+        if let Some(spans) = self.spans {
+            for chunk in text[at..].as_chunks::<32>().0 {
+                let mut is_inside = [false; 32];
+                for (low, width) in spans {
+                    for (inside, byte) in is_inside.iter_mut().zip(chunk) {
+                        *inside |= byte.wrapping_sub(low) <= width;
+                    }
+                }
+                if !is_inside.iter().fold(true, |all, inside| all & inside) {
+                    break;
+                }
+                at += 32;
+            }
+        }
+        text[at..].iter().position(|&byte| !self.has(byte)).map_or(text.len(), |index| at + index)
+    }
+
     pub(crate) fn run(&self, text: &[u8], mut at: usize) -> usize {
         loop {
-            at = text[at..].iter().position(|&byte| !self.has(byte)).map_or(text.len(), |index| at + index);
+            let near = text.len().min(at + 32);
+            at = match text[at..near].iter().position(|&byte| !self.has(byte)) {
+                Some(index) => at + index,
+                None => self.run_far(text, near),
+            };
             match self.wide {
                 Wide::Set(_) if at < text.len() && text[at] >= 128 => match self.step(text, at) {
                     Some(next) => at = next,

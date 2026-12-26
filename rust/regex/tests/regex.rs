@@ -164,6 +164,36 @@ fn a_cache_changes_no_result() {
 }
 
 #[test]
+fn a_kept_pattern_finds_a_word_anywhere_in_a_long_text() {
+    let cache = Cache::default();
+    for (word, other) in [("cat", "cap"), ("café", "cafe"), ("x12", "x1y")] {
+        let pattern = format!(r"\b({word}|bird[0-9]+)(\B|$|[^a-z0-9])");
+        for at in (0..600).step_by(7) {
+            let text =
+                |word: &str| format!("{} {word} {}", "bé ".repeat(at / 4) + &"-".repeat(at % 4), "dog ".repeat(200));
+            assert_eq!(cache.matches(&text(word), &pattern), Some(true), "{word} at {at}");
+            assert_eq!(cache.matches(&text(other), &pattern), Some(false), "{other} at {at}");
+        }
+    }
+}
+
+#[test]
+fn a_kept_pattern_with_too_many_states_stays_right() {
+    let cache = Cache::default();
+    let mut seed = 1u32;
+    for length in 300..340 {
+        let text: String = (0..length)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                if seed >> 16 & 1 == 0 { 'a' } else { 'b' }
+            })
+            .collect();
+        let expected = text.as_bytes()[length - 10] == b'a';
+        assert_eq!(cache.matches(&text, "(a|x)[ab]{9}$"), Some(expected), "{length}");
+    }
+}
+
+#[test]
 fn a_filter_reads_the_whole_text() {
     let digits = Filter::new("[0-9]").unwrap();
     assert!(digits.matches(&"0123456789".repeat(400)) && digits.matches(""));

@@ -1,7 +1,7 @@
 use crate::class::{Class, after};
 use crate::pattern::{Assertion, Node, Pattern};
 use crate::search::{Cost, literal_prefix};
-use crate::{MAX_GROUPS, Match, UNSET};
+use crate::{Finder, MAX_GROUPS, Match, UNSET};
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -41,7 +41,7 @@ struct Thread {
 }
 
 #[derive(Default)]
-pub(crate) struct Threads {
+struct Threads {
     current: Vec<Thread>,
     next: Vec<Thread>,
     stack: Vec<Thread>,
@@ -187,11 +187,13 @@ impl Exact {
         }
     }
 
-    pub(crate) fn threads(&self, text: &[u8]) -> Threads {
-        Threads { seen: vec![0; self.steps.len()], work: self.cost.budget(text), ..Threads::default() }
+    pub(crate) fn read<T>(&self, text: &[u8], read: impl Fn(Finder) -> T) -> T {
+        let mut threads =
+            Threads { seen: vec![0; self.steps.len()], work: self.cost.budget(text), ..Threads::default() };
+        read(&mut |from| self.find(text, from, &mut threads))
     }
 
-    pub(crate) fn find(&self, text: &[u8], from: usize, threads: &mut Threads) -> Option<Match> {
+    fn find(&self, text: &[u8], from: usize, threads: &mut Threads) -> Option<Match> {
         if threads.work == 0 {
             return None;
         }

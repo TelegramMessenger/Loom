@@ -7,6 +7,7 @@ mod pattern;
 mod problem;
 mod search;
 mod sequence;
+mod table;
 
 use class::after;
 use exact::Exact;
@@ -33,19 +34,22 @@ struct Match {
     group: (usize, usize),
 }
 
-fn collect(text: &str, limit: Option<usize>, mut find: impl FnMut(&[u8], usize) -> Option<Match>) -> Vec<&str> {
-    let (mut results, mut from) = (Vec::new(), 0);
-    while from <= text.len() && results.len() < limit.unwrap_or(1) {
-        let Some(found) = find(text.as_bytes(), from) else { break };
-        if found.group.0 != UNSET {
-            results.push(&text[found.group.0..found.group.1]);
-        }
-        if limit.is_none() {
-            break;
-        }
+type Finder<'a> = &'a mut dyn FnMut(usize) -> Option<Match>;
+
+fn collect<'a>(text: &'a str, cap: usize, find: Finder) -> Vec<&'a str> {
+    let (mut results, mut from) = (Vec::with_capacity(cap.min(16)), 0);
+    while from <= text.len() && results.len() < cap {
+        let Some(found) = find(from) else { break };
+        results.extend(found.part(text));
         from = if found.end > found.start { found.end } else { after(text.as_bytes(), found.start) };
     }
     results
+}
+
+impl Match {
+    fn part(self, text: &str) -> Option<&str> {
+        (self.group.0 != UNSET).then(|| &text[self.group.0..self.group.1])
+    }
 }
 
 enum Engine {
@@ -97,38 +101,53 @@ impl Program {
         }
     }
 
-    fn find_all<'a>(&self, text: &'a str, limit: Option<usize>) -> Vec<&'a str> {
-        let group = self.group.unwrap_or(0);
-        if group > self.groups {
-            return Vec::new();
-        }
-        let mut is_exhausted = false;
+    fn read<T>(&self, text: &[u8], group: usize, read: impl Fn(Finder) -> T) -> Option<T> {
+        let mut is_over = false;
         let mut check = |found: Result<Option<Match>, Exhausted>| {
-            is_exhausted = found.is_err();
+            is_over |= found.is_err();
             found.ok().flatten()
         };
-        let results = match &self.engine {
-            Engine::Invalid => return Vec::new(),
+        let mut scratch = Scratch::default();
+        let result = match &self.engine {
+            Engine::Invalid => return None,
             Engine::Sequence(sequence) => {
                 let mut budget = WORK_LIMIT.max(text.len() * 8);
-                collect(text, limit, |bytes, from| check(sequence.find(bytes, from, &mut budget)))
+                read(&mut |from| check(sequence.find(text, from, &mut budget)))
             }
-            Engine::Search(search) => {
-                let mut scratch = Scratch::default();
-                collect(text, limit, |bytes, from| check(search.within_budget(bytes, from, &mut scratch)))
-            }
-            Engine::Exact(exact) => return exactly(exact, text, limit),
+            Engine::Search(search) => read(&mut |from| check(search.within_budget(text, from, &mut scratch))),
+            Engine::Exact(exact) => return Some(exact.read(text, read)),
         };
-        match is_exhausted.then(|| Pattern::parse(&self.pattern)).flatten() {
-            Some(parsed) => exactly(&Exact::new(parsed, group), text, limit),
-            None => results,
+        if !is_over {
+            return Some(result);
+        }
+        if let Engine::Sequence(_) = self.engine {
+            is_over = false;
+            let search = Search::new(Pattern::parse(&self.pattern)?, group);
+            let result = read(&mut |from| {
+                search.within_budget(text, from, &mut scratch).unwrap_or_else(|_| {
+                    is_over = true;
+                    None
+                })
+            });
+            if !is_over {
+                return Some(result);
+            }
+        }
+        Some(Exact::new(Pattern::parse(&self.pattern)?, group).read(text, read))
+    }
+
+    fn extract<'a>(&self, text: &'a str) -> Option<&'a str> {
+        let group = self.group.filter(|&group| group <= self.groups)?;
+        self.read(text.as_bytes(), group, |find| find(0)?.part(text))?
+    }
+
+    fn find_all<'a>(&self, text: &'a str, limit: i64) -> Option<Vec<&'a str>> {
+        let cap = limit.clamp(1, MAX_MATCHES as i64) as usize;
+        match self.group.filter(|&group| group <= self.groups) {
+            Some(group) => self.read(text.as_bytes(), group, |find| collect(text, cap, find)),
+            None => Some(Vec::new()),
         }
     }
-}
-
-fn exactly<'a>(exact: &Exact, text: &'a str, limit: Option<usize>) -> Vec<&'a str> {
-    let mut threads = exact.threads(text.as_bytes());
-    collect(text, limit, |bytes, from| exact.find(bytes, from, &mut threads))
 }
 
 fn fits(text: &str, pattern: &str) -> bool {
@@ -139,10 +158,6 @@ fn requested(group: i64) -> Option<usize> {
     usize::try_from(group).ok().filter(|&group| group <= MAX_GROUPS)
 }
 
-fn cap(limit: i64) -> Option<usize> {
-    Some(limit.clamp(1, MAX_MATCHES as i64) as usize)
-}
-
 pub fn matches(text: &str, pattern: &str) -> Option<bool> {
     let program = fits(text, pattern).then(|| Program::new(pattern, None))?;
     program.reads(text).then(|| program.matches(text.as_bytes()))
@@ -151,13 +166,13 @@ pub fn matches(text: &str, pattern: &str) -> Option<bool> {
 pub fn extract<'a>(text: &'a str, pattern: &str, group: i64) -> Option<&'a str> {
     let group = requested(group)?;
     let program = fits(text, pattern).then(|| Program::new(pattern, Some(group)))?;
-    program.reads(text).then(|| program.find_all(text, None).pop())?
+    program.reads(text).then(|| program.extract(text))?
 }
 
 pub fn find_all<'a>(text: &'a str, pattern: &str, limit: i64, group: i64) -> Option<Vec<&'a str>> {
     let group = requested(group)?;
     let program = fits(text, pattern).then(|| Program::new(pattern, Some(group)))?;
-    program.reads(text).then(|| program.find_all(text, cap(limit)))
+    program.reads(text).then(|| program.find_all(text, limit))?
 }
 
 pub fn evaluation_cost(input_bytes: usize, pattern: &str) -> usize {
@@ -183,29 +198,46 @@ impl Cache {
     pub fn extract<'a>(&self, text: &'a str, pattern: &str, group: i64) -> Option<&'a str> {
         let group = requested(group)?;
         let program = fits(text, pattern).then(|| self.program(pattern, Some(group)))?;
-        program.reads(text).then(|| program.find_all(text, None).pop())?
+        program.reads(text).then(|| program.extract(text))?
     }
 
     pub fn find_all<'a>(&self, text: &'a str, pattern: &str, limit: i64, group: i64) -> Option<Vec<&'a str>> {
         let group = requested(group)?;
         let program = fits(text, pattern).then(|| self.program(pattern, Some(group)))?;
-        program.reads(text).then(|| program.find_all(text, cap(limit)))
+        program.reads(text).then(|| program.find_all(text, limit))?
     }
 
     fn program(&self, pattern: &str, group: Option<usize>) -> Arc<Program> {
-        let start = group.map_or(0, |group| group as u32 + 1);
-        let hash = pattern.bytes().fold(start, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
-        let slot = (hash >> 16 ^ hash) as usize % SLOTS;
-        let kept = self.programs.lock().unwrap_or_else(PoisonError::into_inner).get(slot).cloned().flatten();
+        let hash = hash(pattern, group);
+        let kept = {
+            let programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
+            hash.checked_rem(programs.len()).and_then(|slot| programs[slot].clone())
+        };
         if let Some(program) = kept.filter(|program| program.group == group && *program.pattern == *pattern) {
             return program;
         }
         let program = Arc::new(Program::new(pattern, group));
         let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
-        programs.resize(SLOTS, None);
+        if programs.is_empty() {
+            programs.resize(4, None);
+        }
+        while programs.len() < SLOTS && programs[hash % programs.len()].is_some() {
+            let length = programs.len() * 2;
+            for kept in std::mem::replace(&mut *programs, vec![None; length]).into_iter().flatten() {
+                let slot = self::hash(&kept.pattern, kept.group) % length;
+                programs[slot] = Some(kept);
+            }
+        }
+        let slot = hash % programs.len();
         programs[slot] = Some(program.clone());
         program
     }
+}
+
+fn hash(pattern: &str, group: Option<usize>) -> usize {
+    let start = group.map_or(0, |group| group as u32 + 1);
+    let hash = pattern.bytes().fold(start, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    (hash >> 16 ^ hash) as usize
 }
 
 pub struct Filter {

@@ -121,12 +121,8 @@ impl Sequence {
         let mut at = from;
         loop {
             at = match self.prefix.first() {
-                Some(&byte) => match find(text, at, byte) {
-                    Some(at) if text[at..].starts_with(&self.prefix) => at,
-                    Some(next) => {
-                        at = next + 1;
-                        continue;
-                    }
+                Some(_) => match find(text, at, &self.prefix) {
+                    Some(at) => at,
                     None => return Ok(None),
                 },
                 None if first.least == 0 => at,
@@ -180,7 +176,7 @@ impl Sequence {
         let first = &self.atoms[0];
         let mut scan = from;
         while scan < text.len() {
-            let Some(at) = find(text, scan, anchor) else { return Ok(None) };
+            let Some(at) = find(text, scan, &[anchor]) else { return Ok(None) };
             let (mut left, mut count) = (at, 0);
             while left > from && count < first.most {
                 *budget = budget.saturating_sub(1);
@@ -229,8 +225,7 @@ impl Sequence {
     }
 
     fn follow(&self, text: &[u8], start: usize, from: usize, budget: &mut usize) -> Result<Match, usize> {
-        let mut at = start;
-        let mut first_end = start;
+        let (mut at, mut first_end, mut work) = (start, start, 0);
         let mut group = (start, start);
         for (index, atom) in self.atoms.iter().enumerate().skip(from) {
             if index == self.group.0 {
@@ -240,22 +235,25 @@ impl Sequence {
                 group.1 = at;
             }
             let (next, count, tries) = atom.take(text, at);
-            *budget = budget.saturating_sub(1 + tries);
-            if *budget == 0 {
-                return Err(first_end);
-            }
+            work += 1 + tries;
             at = next;
             if index == from {
                 first_end = at;
             }
             if count < atom.least {
+                *budget = budget.saturating_sub(work);
                 return Err(first_end);
             }
         }
+        *budget = budget.saturating_sub(work);
         if self.group.1 == self.atoms.len() {
             group.1 = at;
         }
-        if self.to_end && at != text.len() { Err(first_end) } else { Ok(Match { start, end: at, group }) }
+        if *budget == 0 || self.to_end && at != text.len() {
+            Err(first_end)
+        } else {
+            Ok(Match { start, end: at, group })
+        }
     }
 }
 
