@@ -66,6 +66,7 @@ fn lock<T>(mutex: &'static Mutex<T>) -> MutexGuard<'static, T> {
 }
 
 fn emit(kind: u32, id: u32, code: u32) {
+    super::late_paste::acted();
     let event = *lock(&EVENT);
     if let Some(event) = event {
         event(kind, id, code);

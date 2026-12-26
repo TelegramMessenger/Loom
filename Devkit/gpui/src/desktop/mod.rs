@@ -50,6 +50,7 @@ mod image_cache;
 mod keyboard;
 #[cfg(target_os = "linux")]
 mod launcher;
+mod late_paste;
 #[cfg(target_os = "windows")]
 mod layouts;
 #[cfg(feature = "capture")]

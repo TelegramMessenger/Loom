@@ -20,7 +20,7 @@ final class ClipboardTransport: WindowsClipboardTransport {
 
     func availableFormats() -> [WindowsClipboardFormat] {
         let formats = board.formats
-        return (formats + (Self.isLinkAlone(formats) ? [.text] : [])).compactMap(Self.format)
+        return (formats + (Self.isLinkAlone(formats) ? [.text] : []) + (formats.contains(.named("FileGroupDescriptorW")) && Set(formats).isDisjoint(with: [.text, .files]) ? [.files] : [])).compactMap(Self.format)
     }
 
     func read(_ format: WindowsClipboardFormat) -> Data? {

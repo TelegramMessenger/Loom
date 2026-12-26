@@ -56,6 +56,7 @@ fn activate(event: &IInspectable, input: &HSTRING, activated: Activated) -> Resu
         .and_then(|value| value.GetString())
         .unwrap_or_default();
     if let (Ok(arguments), Ok(typed)) = (char_p::Box::try_from(event.Arguments()?.to_string()), char_p::Box::try_from(typed.to_string())) {
+        super::late_paste::acted();
         activated(arguments.as_ref().into(), typed.as_ref().into());
     }
     Ok(())

@@ -701,6 +701,7 @@ fn perform((id, part): (u64, u32), code: u32, value: f64, text: &str) {
     let Some(perform) = PERFORM.get() else {
         return;
     };
+    super::late_paste::acted();
     if text.is_empty() {
         perform(id, part, code, value, char_p::Ref::from(c"").into());
         return;

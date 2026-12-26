@@ -1,4 +1,8 @@
-use super::{access, carry, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, media, panes, place, shield, stage, stages, stay, surface, text, wm};
+use super::{access, carry, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, late_paste, media, panes, place, shield, stage, stages, stay, surface, text, wm};
+#[cfg(target_os = "windows")]
+use super::clipboard;
+#[cfg(any(target_os = "windows", test))]
+use super::late_paste::Place;
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
@@ -499,7 +503,43 @@ fn button(b: MouseButton) -> u32 {
     }
 }
 
-fn paste(cx: &mut App) {
+#[cfg(target_os = "windows")]
+fn paste(window: &mut Window, cx: &mut App) {
+    if !clipboard::offers_files_without_paths() {
+        return paste_ready(cx);
+    }
+    let read = cx.read_clipboard_async(gpui::ClipboardKind::Standard);
+    let read = async move { read.await.ok().flatten() };
+    paste_when_read(read, |item, cx| clipboard::paste_written_files(item, || paste_ready(cx)), window, cx);
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn paste_when_read(
+    read: impl Future<Output = Option<ClipboardItem>> + 'static,
+    paste: impl FnOnce(&ClipboardItem, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let place = Place::asked();
+    let paste = async move |cx: &mut gpui::AsyncWindowContext| {
+        let Some(item) = read.await else { return };
+        let _ = cx.update(|window, cx| {
+            panes::enter(window);
+            if place.is_current() {
+                paste(&item, cx);
+                settle(window, cx);
+            }
+        });
+    };
+    window.spawn(cx, paste).detach();
+}
+
+#[cfg(not(target_os = "windows"))]
+fn paste(_: &mut Window, cx: &mut App) {
+    paste_ready(cx);
+}
+
+fn paste_ready(cx: &mut App) {
     if let Some(paste) = PASTE.get() {
         paste();
     } else if let Some(text) = cx.read_clipboard(gpui::ClipboardKind::Standard).and_then(|item| item.text()) {
@@ -546,7 +586,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     super::window_icon::show(panes::current(), window);
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
-        paste(cx);
+        paste(window, cx);
     }
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste_selection)) {
         if let Some(text) = selected(cx) {
@@ -747,12 +787,14 @@ impl Render for Screen {
                 });
                 let is_character = event.prefer_character_input;
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
-                    paste(cx);
+                    paste(window, cx);
                 } else if let Some(code) = code(key, modifiers).filter(|_| !is_character) {
                     held_keys::press(event, NAMED[code as usize]);
+                    late_paste::pressed(NAMED[code as usize], modifiers);
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else if let Some(text) = typed(event) {
                     held_keys::press(event, text);
+                    late_paste::acted();
                     field::type_without_field(text, event.is_held);
                 } else {
                     return;
@@ -899,6 +941,7 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            late_paste::acted();
             if e.button == MouseButton::Left {
                 carry::pressed(window, cx);
             }
@@ -1008,7 +1051,11 @@ fn listen(window: &mut Window) {
             }
             let lifted = normalized.precise && e.touch_phase == gpui::TouchPhase::Ended;
             if lifted {
-                let taken = LIFT.get().is_some_and(|lift| lift()) || is_finger && cfg!(target_os = "linux");
+                let swiped = LIFT.get().is_some_and(|lift| lift());
+                if swiped {
+                    late_paste::acted();
+                }
+                let taken = swiped || is_finger && cfg!(target_os = "linux");
                 MOMENTUM.set(Momentum::lifted(taken, now()));
                 settle(window, cx);
             }
@@ -1923,6 +1970,64 @@ mod tests {
                 RECEIVED.take()
             })
             .collect()
+    }
+
+    #[test]
+    fn files_are_pasted_only_where_the_key_was_pressed() {
+        type Act = fn(&mut Window, &mut App);
+        fn field(session: u32, text: char_p::Ref<'_>) {
+            field::loom_host_field(session, text, false, 0, 0, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        }
+        fn press(key: &'static str, window: &mut Window, cx: &mut App) {
+            let event = KeyDownEvent { keystroke: Keystroke::parse(key).unwrap(), is_held: false, prefer_character_input: false };
+            window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx);
+        }
+        let acts: [(&str, Act, bool); 9] = [
+            ("nothing", |_, _| {}, true),
+            ("typing", |window, cx| {
+                field(7, c"hello".into());
+                ["enter", "backspace", "shift-left"].into_iter().for_each(|key| press(key, window, cx));
+            }, true),
+            ("a wheel turn", |window, cx| {
+                let event = ScrollEvent { position: gpui::point(px(50.), px(50.)), delta: ScrollDelta::Pixels(gpui::point(px(0.), px(9.))), ..Default::default() };
+                window.dispatch_event(gpui::PlatformInput::Scroll(event), cx);
+            }, true),
+            ("another field", |_, _| field(8, c"".into()), false),
+            ("no field", |_, _| field(0, c"".into()), false),
+            ("a click with the same field", |window, cx| {
+                let event = MouseDownEvent { button: MouseButton::Left, position: gpui::point(px(50.), px(50.)), click_count: 1, ..Default::default() };
+                window.dispatch_event(gpui::PlatformInput::MouseDown(event), cx);
+            }, false),
+            ("escape with the same field", |window, cx| press("escape", window, cx), false),
+            ("another chat with the same field", |window, cx| {
+                press(if cfg!(target_os = "macos") { "cmd-1" } else { "ctrl-1" }, window, cx);
+            }, false),
+            ("a second paste", |window, cx| paste_when_read(std::future::pending(), |_, _| {}, window, cx), false),
+        ];
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        for (name, act, is_pasted) in acts {
+            field(7, c"".into());
+            cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+            cx.run_until_parked();
+            let (written, read) = futures::channel::oneshot::channel();
+            let pasted = Rc::new(Cell::new(false));
+            let paste = pasted.clone();
+            cx.update_window(handle.into(), |_, window, cx| {
+                paste_when_read(async { read.await.ok() }, move |_, _| paste.set(true), window, cx);
+                act(window, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert!(!pasted.get(), "{name}");
+            written.send(ClipboardItem::new_string("files".into())).unwrap();
+            cx.run_until_parked();
+            assert_eq!(pasted.get(), is_pasted, "{name}");
+        }
+        field::reset();
+        RECEIVED.take();
     }
 
     #[test]

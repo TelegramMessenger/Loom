@@ -233,6 +233,11 @@ pub fn attend(window: &mut Window, cx: &mut App) {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+pub fn session() -> u32 {
+    FIELD.with_borrow(|f| f.session)
+}
+
 pub fn active() -> bool {
     FIELD.with_borrow(|f| f.session != 0 && !f.offered)
 }
