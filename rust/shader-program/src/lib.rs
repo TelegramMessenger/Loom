@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 mod coding;
+mod cpu;
+pub use cpu::{Coverage, Machine, PlacedLayer, Placement, Quad, Sampler, Target};
 mod validate;
 mod wire;
 mod work;

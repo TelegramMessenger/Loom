@@ -6,8 +6,9 @@ import os
 from pathlib import Path
 import random
 import sys
+import struct
 import subprocess
-from corpus import documents, fixtures, root, sources
+from corpus import documents, fixtures, root, sources, operations, sprite_programs
 
 crate = Path(__file__).resolve().parent
 exe = ".exe" if os.name == "nt" else ""
@@ -71,6 +72,7 @@ def compare(swift, rust, cases):
     counts = Counter()
     accepted = Counter()
     start = 0
+    valid = []
     while batch := list(itertools.islice(cases, 1024)):
         left = subprocess.check_output([swift, "decode"], input=b"".join(base64.b64encode(p) + b"\n" for _, p in batch))
         right = subprocess.check_output([rust, "decode"], input=b"".join(p.hex().encode() + b"\n" for _, p in batch))
@@ -81,6 +83,8 @@ def compare(swift, rust, cases):
                 canonical = base64.b64decode(encoded)
                 if tag in ("test", "random", "document") and data != canonical:
                     raise ValueError(f"noncanonical {tag} {start+i}")
+                if tag in ("test", "random", "document"):
+                    valid.append((data, struct.unpack("d", struct.pack("Q", int(work)))[0]))
                 a = work + b" " + canonical.hex().encode()
                 accepted[tag] += 1
             if a != b:
@@ -92,6 +96,52 @@ def compare(swift, rust, cases):
     print("Decode, validation, work and bytes", sum(counts.values()), dict(counts), "accepted", dict(accepted))
     if accepted["random"] < 1000 or accepted["test"] < 75 or accepted["document"] < 25:
         raise ValueError("missing shader fixtures")
+    return valid
+
+
+def compiled(swift, items):
+    programs = []
+    for item, data in sources(swift, items):
+        if not data:
+            raise ValueError(f"could not compile {item}")
+        programs.append(data)
+    return programs
+
+
+def run_pair(swift, rust, args, programs):
+    left = subprocess.check_output([swift, *args], input=b"".join(base64.b64encode(p) + b"\n" for p in programs))
+    right = subprocess.check_output([rust, *args], input=b"".join(p.hex().encode() + b"\n" for p in programs))
+    return zip(left.splitlines(), right.splitlines(), strict=True)
+
+
+def check_cpu(swift, rust, programs, rounds):
+    results = 0
+    words = 0
+    for i, (left, right) in enumerate(run_pair(swift, rust, ["cpu", str(rounds)], programs)):
+        if left != right:
+            for k, (a, b) in enumerate(zip(left.split(), right.split(), strict=True)):
+                if a != b:
+                    raise ValueError(f"CPU program {i} word {k}, Swift {a!r}, Rust {b!r}, {programs[i][:100].hex()}")
+            raise ValueError(f"CPU program {i}")
+        if left.startswith(b"!"):
+            raise ValueError(f"Unexpected CPU error {i} {left!r}")
+        results += 1
+        words += len(left.split()) - 2
+    if results != len(programs) or not results:
+        raise ValueError("missing CPU results")
+    print("CPU", results, "programs,", rounds, "rounds,", words, "component bit patterns", flush=True)
+
+
+def check_placed(swift, rust):
+    programs = compiled(swift, sprite_programs())
+    lines = 0
+    for i, (left, right) in enumerate(run_pair(swift, rust, ["placed"], programs)):
+        if left != right:
+            raise ValueError(f"Placed sprite result {i}, Swift {left!r}, Rust {right!r}")
+        lines += 1
+    if lines < 5 * 67 * 35:
+        raise ValueError("missing placed sprite pixels")
+    print("Dense and sparse placed sprites", lines - 5, "pixels, 5 coverage and allocation checks", flush=True)
 
 
 def main():
@@ -107,7 +157,14 @@ def main():
     swift, rust = out / ("swift" + exe), out / "target/release/examples" / ("compare" + exe)
     cases = list(corpus(swift))
     programs = [p for tag, p in cases if tag in ("test", "document", "random")]
-    compare(swift, rust, itertools.chain(cases, marked(programs), damaged(programs)))
+    valid = compare(swift, rust, itertools.chain(cases, marked(programs), damaged(programs)))
+    check_placed(swift, rust)
+    probes = compiled(swift, list(operations()))
+    check_cpu(swift, rust, probes, 148)
+    check_cpu(swift, rust, [data for data, work in valid if work <= 1e6], 12)
+    large = [data for data, work in valid if work > 1e6]
+    if large:
+        check_cpu(swift, rust, large, 1)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,140 @@
+use loom_shader_program::*;
+
+fn program(locals: Vec<Type>, body: Vec<Stmt>) -> Program {
+    Program {
+        kind: Kind::Fill,
+        globals: vec![],
+        global_values: vec![],
+        functions: vec![Function { parameters: 0, locals, body, returns: Type::FLOAT4 }],
+    }
+}
+fn color(x: Expr) -> Stmt {
+    Stmt::Result(Some(Expr::Construct(Type::FLOAT4, vec![x])))
+}
+fn x() -> Expr {
+    Expr::Swizzle(Box::new(Expr::Input(Input::Position)), vec![0])
+}
+fn op(k: Binary, a: Expr, b: Expr) -> Expr {
+    Expr::Binary(k, Box::new(a), Box::new(b))
+}
+
+#[test]
+fn row_handles_tail_and_changes_uniforms_without_rebuilding() {
+    let p = program(
+        vec![Type::FLOAT],
+        vec![
+            Stmt::Assign(0, vec![], op(Binary::Multiply, Expr::Input(Input::Time), Expr::Float(2.))),
+            color(op(Binary::Add, Expr::Local(0), x())),
+        ],
+    );
+    let mut m = Machine::<16>::new(&p).unwrap();
+    assert!(m.uses(Input::Position));
+    assert!(!m.uses(Input::Scale));
+    let bytes = m.register_bytes();
+    for time in [0.5, 1., -7.] {
+        m.set(Input::Time, &[time]);
+        let mut row = [[0.; 4]; 35];
+        m.row(0.5, 0., 0.5, &mut row, &mut |_, _, _| [0.; 4]);
+        for (i, v) in row.iter().enumerate() {
+            assert_eq!(*v, [time * 2. + 0.5 + i as f32 * 0.5; 4])
+        }
+        assert_eq!(m.register_bytes(), bytes);
+    }
+}
+
+#[test]
+fn register_and_depth_limits_are_independent_of_packing() {
+    let huge = Type { count: 256, ..Type::matrix(4) };
+    let mut p = program(vec![huge; 63], vec![]);
+    assert!(Machine::<4>::new(&p).is_ok());
+    p.functions[0].locals.push(huge);
+    assert_eq!(Machine::<4>::new(&p).unwrap_err(), "shader program does not fit the CPU evaluator");
+    p.functions.clear();
+    for i in 0..128 {
+        let body = if i == 0 {
+            vec![Stmt::Result(Some(Expr::Input(Input::Color)))]
+        } else {
+            vec![Stmt::Result(Some(Expr::Call(i - 1, vec![])))]
+        };
+        p.functions.push(Function { parameters: 0, locals: vec![], returns: Type::FLOAT4, body });
+    }
+    p.functions[0].body = vec![];
+    p.functions[0].body.push(Stmt::Branch(Expr::Bool(true), vec![], vec![]));
+    assert!(Machine::<4>::new(&p).is_ok());
+    p.functions[0].body = vec![color(Expr::Float(1.))];
+    assert_eq!(Machine::<4>::new(&p).unwrap_err(), "shader program does not fit the CPU evaluator");
+    p.functions.pop();
+    let mut m = Machine::<4>::new(&p).unwrap();
+    assert_eq!(m.run(15), [[1.; 4]; 4]);
+}
+
+#[test]
+fn branch_masks_and_texture_reads() {
+    let cond = op(Binary::Less, x(), Expr::Float(3.));
+    let p = program(
+        vec![],
+        vec![
+            Stmt::Branch(
+                cond,
+                vec![Stmt::Result(Some(Expr::Sample(Image::Input1, Box::new(Expr::Input(Input::Position)), None)))],
+                vec![],
+            ),
+            color(Expr::Float(-1.)),
+        ],
+    );
+    let mut m = Machine::<8>::new(&p).unwrap();
+    m.set_lanes(Input::Position, &[[1., 4., 2., 5., 0., 1., 3., 4.], [0.; 8]]);
+    let mut read = vec![];
+    let v = m.run_with(0b11110111, &mut |image, uv, lod| {
+        assert_eq!(image, Image::Input1);
+        assert!(lod.is_none());
+        read.push(uv[0]);
+        [uv[0]; 4]
+    });
+    assert_eq!(read, [1., 2., 0., 1.]);
+    assert_eq!(v[0], [1., -1., 2., 0., 0., 1., -1., -1.]);
+}
+
+#[test]
+fn constant_and_dynamic_arguments_share_one_updated_value() {
+    let fixed = Expr::Argument(Box::new(Expr::Int(2)));
+    let dynamic = Expr::Argument(Box::new(Expr::Convert(Scalar::Int, Box::new(x()))));
+    let p = program(
+        vec![Type::FLOAT4],
+        vec![Stmt::Assign(0, vec![], fixed), Stmt::Result(Some(op(Binary::Add, Expr::Local(0), dynamic)))],
+    );
+    let mut m = Machine::<4>::new(&p).unwrap();
+    m.set_lanes(Input::Position, &[[-10., 2., 7., 99.]]);
+    for i in 0..8 {
+        m.set_argument(i, [i as f32; 4])
+    }
+    assert_eq!(m.run(15), [[2., 4., 9., 9.]; 4]);
+    m.set_argument(2, [3.; 4]);
+    assert_eq!(m.run(15), [[3., 6., 10., 10.]; 4]);
+}
+
+#[test]
+fn equal_zeros_and_nan_payloads() {
+    let a = x();
+    let b = Expr::Swizzle(Box::new(Expr::Input(Input::Position)), vec![1]);
+    let p = program(
+        vec![],
+        vec![Stmt::Result(Some(Expr::Construct(
+            Type::FLOAT4,
+            vec![
+                Expr::Intrinsic(Intrinsic::Min, vec![a.clone(), b.clone()]),
+                Expr::Intrinsic(Intrinsic::Max, vec![a.clone(), b.clone()]),
+                op(Binary::Add, a.clone(), b.clone()),
+                op(Binary::Multiply, a, b),
+            ],
+        )))],
+    );
+    let mut m = Machine::<4>::new(&p).unwrap();
+    let nan = f32::from_bits(0xffc00012);
+    m.set_lanes(Input::Position, &[[-0., 0., nan, 1.], [0., -0., f32::NAN, nan]]);
+    let v = m.run(15);
+    assert_eq!(v[0].map(f32::to_bits), [-0f32, 0., nan, 1.].map(f32::to_bits));
+    assert_eq!(v[1].map(f32::to_bits), [0f32, -0., nan, 1.].map(f32::to_bits));
+    assert_eq!(v[2][2].to_bits(), nan.to_bits());
+    assert_eq!(v[3][2].to_bits(), nan.to_bits());
+}

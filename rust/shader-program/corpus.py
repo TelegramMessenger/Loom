@@ -1,3 +1,4 @@
+import itertools
 import base64
 from pathlib import Path
 import re
@@ -79,3 +80,41 @@ def sources(swift, items):
     results = subprocess.check_output([swift, "sources"], input=b"\n".join(lines) + b"\n", cwd=root).splitlines()
     for item, result in zip(items, results, strict=True):
         yield item, base64.b64decode(result) if result != b"!" else None
+
+
+def operations():
+    one = ("abs sign floor ceil round trunc fract sqrt rsqrt exp exp2 log log2 sin cos tan asin acos atan "
+           "sinh cosh tanh saturate radians degrees fwidth dfdx dfdy").split()
+    two = "pow atan2 fmod mod min max step".split()
+    three = "clamp mix smoothstep fma".split()
+    expressions = [f"{name}(a)" for name in one] + [f"{name}(a,b)" for name in two]
+    expressions += [f"{name}(a,b,b)" for name in three]
+    expressions += ["length(x)", "normalize(x)", "distance(x,y)", "dot(x,y)", "cross(x,y)", "reflect(x,y)",
+                    "refract(x,y,a)", "faceforward(x,y,x)", "determinant(m)", "transpose(m)[0]"]
+    expressions += [f"a {op} b" for op in ["+", "-", "*", "/"]]
+    expressions += [f"a {op} b ? a : b" for op in ["<", "<=", ">", ">=", "==", "!="]]
+    for ty in ("int", "uint"):
+        expressions += [f"float({ty}(a) {op} {ty}(b))" for op in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"]]
+        expressions += [f"float(~{ty}(a))", f"float(abs({ty}(a)))", f"float(clamp({ty}(a),{ty}(b),{ty}(1)))"]
+    for expr in expressions:
+        shape = expr.startswith(("normalize", "cross", "reflect", "refract", "faceforward", "transpose"))
+        end = ", 1" if shape else ""
+        yield "operations", "s", f"""LOOM_FILL(s) {{
+            float a = position.x, b = position.y;
+            float3 x = float3(a,b,1), y = float3(b,a,-1);
+            float3x3 m = float3x3(x,y,float3(a,1,b));
+            return half4({expr}{end});
+        }}"""
+    for i, j in itertools.permutations(range(3), 2):
+        a, b = ["1"] * 3, ["2"] * 3
+        a[i], b[j] = "position.x", "position.y"
+        yield "cross", "s", ("LOOM_FILL(s) { return half4(cross(float3(" + ",".join(a)
+                             + "),float3(" + ",".join(b) + ")),1); }")
+
+
+def sprite_programs():
+    source = (tests / "PlacedSpriteLayerTests.swift").read_text(encoding="utf-8")
+    spot = re.search(r"LOOM_PLACE\(spot\).*?\}", source, re.S)[0]
+    paint = re.search(r'let paint = "([^"]+)"', source)[1]
+    uv = re.search(r'let uv = "([^"]+)"', source)[1]
+    return [("sprites", "spot", spot), ("sprites", "dot", paint), ("sprites", "dot", uv)]
