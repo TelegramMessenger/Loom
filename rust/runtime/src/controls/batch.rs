@@ -396,12 +396,14 @@ impl Controls {
         p: Point,
         check: impl Fn(u32, &Target) -> bool,
     ) -> Option<Hit> {
-        self.walk.first(&scene.tree, scene.root, p, |h| {
-            scene
-                .targets
-                .get(h.instance as usize)
-                .is_some_and(|t| check(h.instance, t))
-        })
+        self.walk
+            .first(&scene.tree, scene.root, p, |h| {
+                scene
+                    .targets
+                    .get(h.instance as usize)
+                    .is_some_and(|t| check(h.instance, t))
+            })
+            .filter(|h| !scene.targets[h.instance as usize].control.busy)
     }
 
     pub fn batch<'a>(
@@ -460,9 +462,7 @@ impl Controls {
                     }) && !self.yields(scene, hit.instance, point, false)
                     {
                         let t = scene.targets[hit.instance as usize];
-                        if let Some(action) = t.on_menu
-                            && !t.control.busy
-                        {
+                        if let Some(action) = t.on_menu {
                             let segment = segments
                                 .filter(|(id, _, _)| {
                                     *id == hit.instance && t.control.kind == Kind::Segments
@@ -522,10 +522,7 @@ impl Controls {
                             state,
                             due: t.control.hold_delay(0.35).map(|delay| input.time + delay),
                         });
-                        if (t.press_feedback || t.state_content)
-                            && !t.control.disabled
-                            && !t.control.busy
-                        {
+                        if (t.press_feedback || t.state_content) && !t.control.disabled {
                             self.set_press_look(Some(hit.instance));
                         }
                         if state.activates_on_press && t.control.can_activate() {
@@ -541,8 +538,7 @@ impl Controls {
                         && let Some(t) = scene.targets.get(id as usize)
                         && (t.press_feedback || t.state_content)
                     {
-                        let shown = !t.control.busy
-                            && !t.control.disabled
+                        let shown = !t.control.disabled
                             && self.hit(scene, point, |i, _| i == id).is_some();
                         self.set_press_look(shown.then_some(id));
                     }
@@ -940,10 +936,7 @@ impl Controls {
                         self.hit(scene, point, |_, t| {
                             t.on_scroll.is_some() && !t.control.disabled
                         })
-                        .filter(|h| {
-                            !scene.targets[h.instance as usize].control.busy
-                                && !self.yields(scene, h.instance, point, true)
-                        })
+                        .filter(|h| !self.yields(scene, h.instance, point, true))
                         .map(|h| h.instance)
                     });
                     self.scroll = route;
@@ -1271,9 +1264,6 @@ impl Controls {
         let Some(hit) = self.hit(scene, point, |_, _| true) else {
             return false;
         };
-        if scene.targets[hit.instance as usize].control.busy {
-            return false;
-        }
         let mut id = Some(hit.instance);
         while let Some(i) = id {
             if scene.targets[i as usize].swallows_scroll {
@@ -1444,9 +1434,6 @@ impl Controls {
                 .map(|h| h.instance)
         });
         self.wheel_chain.clear();
-        if target.is_some_and(|id| scene.targets[id as usize].control.busy) {
-            target = None;
-        }
         while let Some(id) = target {
             let t = &scene.targets[id as usize];
             if let Some(s) = t.scroll
