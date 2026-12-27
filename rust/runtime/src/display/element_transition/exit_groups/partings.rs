@@ -18,6 +18,7 @@ struct Child {
     id: u64,
     depth: f64,
     is_view: bool,
+    shown: bool,
 }
 
 #[derive(Default)]
@@ -32,7 +33,8 @@ pub(crate) struct Partings {
 
 struct Order {
     views: Vec<(u32, u64)>,
-    gone: Map<u64, usize>,
+    gone: Map<u64, (usize, usize)>,
+    rank: usize,
 }
 
 #[derive(Default)]
@@ -57,7 +59,15 @@ impl PageLayout {
         } else if !self.partings.former.contains_key(&id) {
             let mut children = std::mem::take(&mut self.partings.children);
             let start = children.len();
-            children.extend(self.layout.tree.children(e).iter().map(|&child| Child::of(self, child)));
+            let mut rows = Map::default();
+            let screen = self.entrances.screen.filter(|_| self.layout.tree.is_lazy(e));
+            children.extend(self.layout.tree.children(e).iter().map(|&element| {
+                let mut child = Child::of(self, element);
+                if let Some((_, size, _)) = screen {
+                    child.shown &= self.shows_row(element, size, &mut rows);
+                }
+                child
+            }));
             self.partings.former.insert(id, start..children.len());
             self.partings.children = children;
         }
@@ -104,6 +114,7 @@ impl Child {
             element,
             id: page.identity(element).0,
             depth: page.paints[element as usize].depth + 0.,
+            shown: !page.layout.tree.style(element).has(flag::HIDDEN),
             is_view: !page.layout.tree.n(element).kind.transparent(),
         }
     }
@@ -128,7 +139,7 @@ fn gather_former(page: &PageLayout, (parent, id): (u32, u64), units: &mut Vec<Ch
     let mut visit = |child: Child| {
         let is_here = page.present(child.element, child.id);
         let child = if is_here { Child::of(page, child.element) } else { child };
-        if is_here && page.layout.tree.style(child.element).has(flag::HIDDEN) {
+        if !child.shown {
             return;
         }
         if child.is_view || child.depth != 0. || !is_here {
@@ -147,7 +158,7 @@ fn gather_former(page: &PageLayout, (parent, id): (u32, u64), units: &mut Vec<Ch
 
 impl Order {
     fn of(page: &PageLayout, host: (u32, u64)) -> Self {
-        let mut order = Self { views: Vec::new(), gone: Map::default() };
+        let mut order = Self { views: Vec::new(), gone: Map::default(), rank: 0 };
         order.add(page, host);
         order
     }
@@ -158,10 +169,11 @@ impl Order {
         units.sort_by(|a, b| a.depth.total_cmp(&b.depth));
         for unit in units {
             if !page.present(unit.element, unit.id) {
-                self.gone.insert(unit.id, self.views.len());
+                self.gone.insert(unit.id, (self.views.len(), self.rank));
             } else if unit.is_view {
                 self.views.push((unit.element, unit.id));
             }
+            self.rank += usize::from(unit.is_view);
             if !unit.is_view && unit.depth != 0. {
                 self.add(page, (unit.element, unit.id));
             }
@@ -170,14 +182,14 @@ impl Order {
 }
 
 impl Orders {
-    pub(super) fn after(&mut self, page: &PageLayout, id: u64, host: (u32, u64)) -> Option<Followers> {
+    pub(super) fn after(&mut self, page: &PageLayout, id: u64, host: (u32, u64)) -> Option<(Followers, usize)> {
         if page.partings.overflows || !page.present(host.0, host.1) {
             return None;
         }
         let order = self.orders.entry(host.1).or_insert_with(|| Order::of(page, host));
-        let &at = order.gone.get(&id)?;
+        let &(at, rank) = order.gone.get(&id)?;
         let after = self.after.entry((host.1, at));
-        Some(after.or_insert_with(|| order.views[at..].iter().take(TRAIL).copied().collect()).clone())
+        Some((after.or_insert_with(|| order.views[at..].iter().take(TRAIL).copied().collect()).clone(), rank))
     }
 
     pub(super) fn relinked(&mut self, page: &PageLayout, views: &Followers, host: (u32, u64)) -> Followers {
@@ -192,7 +204,7 @@ impl Orders {
             if page.present(element, id) {
                 next.push((element, id));
             } else if page.leaves(id)
-                && let Some(after) = self.after(page, id, host)
+                && let Some((after, _)) = self.after(page, id, host)
             {
                 next.extend_from_slice(&after);
                 break;

@@ -754,21 +754,32 @@ fn same_input(a: Input<'_>, b: Input<'_>) -> bool {
     }
 }
 
+fn repeated_sources<'a>(calls: impl Iterator<Item = &'a usize> + Clone, items: &[Input<'_>], count: usize) -> bool {
+    let mut pairs = calls.clone().zip(calls.skip(count));
+    (0..count).all(|_| matches!(pairs.next(), Some((&a, &b)) if same_input(items[a], items[b])))
+}
+
 fn replay_calls<'a>(calls: &'a [usize], items: &[Input<'_>], sources: usize) -> impl Iterator<Item = &'a usize> {
     let source = |id: &&usize| matches!(items[**id], Input::List([_, Input::Text("source"), ..]));
+    let theme = |id: &&usize| matches!(items[**id],
+        Input::List([Input::Text("theme.scale" | "theme.components"), Input::Text("source"), _, _, _]));
+    let appended = calls.iter().filter(theme);
+    let total = if sources == 0 { 0 } else { appended.clone().count() };
+    let themes = total / 2;
     let opening = calls.iter()
         .take_while(|id| source(id) || matches!(items[**id], Input::List([_, Input::Text("pure"), ..])))
-        .filter(source);
-    let mut pairs = opening.clone().zip(opening.skip(sources));
-    let repeated = (0..sources).all(|_| {
-        matches!(pairs.next(), Some((&a, &b)) if same_input(items[a], items[b]))
-    });
-    let mut skip = if repeated { sources } else { 0 };
+        .filter(|id| source(id) && !theme(id));
+    let repeated = total == 2 * themes && themes <= sources
+        && repeated_sources(appended, items, themes)
+        && repeated_sources(opening, items, sources - themes);
+    let mut skip = if repeated { sources - themes } else { 0 };
+    let mut skip_theme = if repeated { themes } else { 0 };
     calls.iter().filter(move |id| {
-        if skip == 0 || !source(id) {
+        let remaining = if theme(id) { &mut skip_theme } else { &mut skip };
+        if *remaining == 0 || !source(id) {
             return true;
         }
-        skip -= 1;
+        *remaining -= 1;
         false
     })
 }
@@ -932,7 +943,7 @@ impl Report {
             page.wave_seed = capture.is_some().then_some(1);
             page.layout.scale = if capture.is_some() { scale } else { 2.0 };
             page.layout.right_to_left = *rtl;
-            page.row_keep = Some(4.0);
+            page.row_keep = capture.is_none().then_some(4.0);
             page.builds_rows_later = capture.is_some();
             page.theme = Theme::standard(*dark);
             page.without_tokens = capture.is_none();
@@ -1083,7 +1094,7 @@ impl Report {
                         return Err(state.err().unwrap_or_else(|| "missing open".into()));
                     }
                     self.record(0, state.err());
-                    let s = session.as_ref().ok_or("missing session")?;
+                    let s = session.as_mut().ok_or("missing session")?;
                     if let Some(capture) = capture {
                         let stage = loom_runtime::display::Stage {
                             active,
@@ -1092,7 +1103,9 @@ impl Report {
                         let grid = loom_runtime::display::Grid { factor: 1., backing: scale };
                         outline.update(&mut page, s)?;
                         if active { display.request_animation_frame(); }
-                        if slides.display(&mut page, stage, size, grid, &mut display) {
+                        if slides.display_rows(&mut page, s, measure, stage, size, grid, &mut display)
+                            .map_err(|e| format!("sliding rows: {e:?}"))?
+                        {
                             display.append_field_labels(&page, s).map_err(|e| format!("field labels: {e:?}"))?;
                         }
                         let seconds = display.drawing().and_then(|scene| scene.physics_ticks(stage.time)).map(|ticks| ticks.time).unwrap_or(f64::NAN);
@@ -1304,6 +1317,26 @@ mod tests {
         let packet = b"57\t-\tstep\tsc2Nyb2xsSWZQcmVzZW50\n57\t@0\tkind\tsroot\n";
         assert_eq!(step_name(packet).as_deref(), Some("scrollIfPresent"));
         assert_eq!(step_name(b"57\t@0\tkind\tsroot\n"), None);
+    }
+
+    #[test]
+    fn drawing_rebind_includes_theme_replies_appended_after_mock_calls() {
+        use Input::{Bool, Int, List, Null, Text};
+        let calls = [
+            List(&[Text("items"), Text("source"), List(&[Bool(false)]), Bool(true), Int(3), Null]),
+            List(&[Text("items"), Text("source"), List(&[Bool(true)]), Bool(true), Int(4), Null]),
+            List(&[Text("go"), Text("action"), List(&[]), Bool(false), Null, Null]),
+            List(&[Text("theme.scale"), Text("source"), List(&[]), Bool(true), Int(2)]),
+            List(&[Text("theme.scale"), Text("source"), List(&[]), Bool(true), Int(1)]),
+            List(&[Text("theme.components"), Text("source"), List(&[Int(1)]), Bool(true), Int(8)]),
+        ];
+        let replay = |ids: &[usize], count| replay_calls(ids, &calls, count).copied().collect::<Vec<_>>();
+        assert_eq!(replay(&[0, 0, 2, 1, 3, 3], 2), [0, 2, 1, 3]);
+        assert_eq!(replay(&[0, 0, 2, 1, 3, 5, 3, 5], 3), [0, 2, 1, 3, 5]);
+        for order in [[0, 0, 2, 1, 3, 4], [0, 1, 2, 1, 3, 3], [0, 2, 0, 1, 3, 3]] {
+            assert_eq!(replay(&order, 2), order);
+        }
+        assert_eq!(replay(&[0, 0, 2, 1, 3], 2), [0, 0, 2, 1, 3]);
     }
 
     #[test]

@@ -144,35 +144,7 @@ impl Sample {
     }
 }
 
-pub fn center(
-    viewport: f64,
-    top: f64,
-    bottom: f64,
-    content: f64,
-    scale: f64,
-    row: f64,
-    row_height: f64,
-) -> f64 {
-    let height = (viewport - bottom).max(0.);
-    let document = content - top - bottom;
-    if document < height {
-        return f64::NAN;
-    }
-    let start = row - top;
-    let y = if row_height > height {
-        start
-    } else if start + row_height > height / 2. {
-        start - ((height - row_height) / 2. * scale).floor() / scale
-    } else {
-        0.
-    };
-    let y = y
-        .max(-top)
-        .min(document - height)
-        .round()
-        .min(document - viewport + bottom);
-    loom_motion::clamped(y + top, (content - viewport).max(0.))
-}
+pub use loom_runtime::layout::request::center;
 
 #[repr(C)]
 pub struct DragInput {
@@ -545,12 +517,7 @@ pub fn advance(
         SwipeTracker::begin(input, inverted, rtl)
     } else {
         let mut tracker = sample.tracker();
-        tracker.phase = match phase {
-            1 => SwipePhase::Began,
-            2 => SwipePhase::Changed,
-            3 => SwipePhase::Committed,
-            _ => SwipePhase::Cancelled,
-        };
+        tracker.phase = read_phase(phase);
         tracker.advanced(
             (event != u64::MAX).then_some(input),
             inverted,
@@ -562,12 +529,7 @@ pub fn advance(
     let Some(t) = next else {
         return SwipeUpdate::default();
     };
-    let phase = match t.phase {
-        SwipePhase::Began => 1,
-        SwipePhase::Changed => 2,
-        SwipePhase::Committed => 3,
-        SwipePhase::Cancelled => 4,
-    };
+    let phase = write_phase(t.phase);
     SwipeUpdate {
         distance: t.distance,
         velocity: t.velocity,
@@ -920,6 +882,9 @@ pub struct DragState {
     landing: bool,
     drop_row: bool,
     moved: bool,
+    drag: u8,
+    release: u8,
+    cancel: u8,
 }
 pub fn drag_state(phase: u8, from: isize, hole: isize) -> DragState {
     DragState {
@@ -927,6 +892,21 @@ pub fn drag_state(phase: u8, from: isize, hole: isize) -> DragState {
         landing: phase == 2,
         drop_row: phase == 1,
         moved: hole != from,
+        drag: match phase {
+            0 => 1,
+            1 => 2,
+            _ => 0,
+        },
+        release: match phase {
+            1 => 1,
+            2 => 2,
+            _ => 0,
+        },
+        cancel: match (phase, from == hole) {
+            (0, _) => 0,
+            (_, true) => 1,
+            _ => 2,
+        },
     }
 }
 pub fn row_slot(slot: ControlRect, frame: ControlRect, mirror: f64) -> ControlRect {
@@ -972,4 +952,201 @@ mod drag_tests {
         let union = row_slot(slot, frame, f64::NAN);
         assert_eq!((union.x, union.width), (5., 45.));
     }
+}
+
+fn read_phase(phase: u8) -> SwipePhase {
+    match phase {
+        1 => SwipePhase::Began,
+        2 => SwipePhase::Changed,
+        3 => SwipePhase::Committed,
+        _ => SwipePhase::Cancelled,
+    }
+}
+
+fn write_phase(phase: SwipePhase) -> u8 {
+    match phase {
+        SwipePhase::Began => 1,
+        SwipePhase::Changed => 2,
+        SwipePhase::Committed => 3,
+        SwipePhase::Cancelled => 4,
+    }
+}
+
+pub fn backward(delta: f64, time: f64) -> bool {
+    SwipeTracker::new(delta, time).direction == Direction::Back
+}
+
+pub fn moved(phase: u8) -> bool {
+    read_phase(phase) != SwipePhase::Began
+}
+
+pub fn settle(sample: Sample, phase: u8, distance: f64) -> f64 {
+    let mut tracker = sample.tracker();
+    tracker.phase = read_phase(phase);
+    tracker.settle(distance);
+    tracker.distance
+}
+
+pub fn end(sample: Sample, phase: u8, width: f64, time: f64, cancelled: bool, flings: bool) -> u8 {
+    let mut tracker = sample.tracker();
+    tracker.phase = read_phase(phase);
+    write_phase(tracker.ending(width, time, cancelled, flings).phase)
+}
+
+pub fn navigate(back: bool, phase: u8, previous: u8, answer: bool) -> u8 {
+    const MOVING: u8 = 1;
+    const COVERED: u8 = 2;
+    const CLAIMED: u8 = 3;
+    const ANNOUNCE: u8 = 4;
+    const AVAILABLE: u8 = 5;
+    const BEGIN: u8 = 6;
+    const TRACK: u8 = 7;
+    const UNLOCK: u8 = 8;
+    const RETURN: u8 = 9;
+    const OPEN: u8 = 10;
+    const ABORT: u8 = 11;
+    const SETTLE: u8 = 12;
+    use SwipePhase::*;
+    if !back {
+        return 0;
+    }
+    match (read_phase(phase), previous, answer) {
+        (Began, 0, _) => MOVING,
+        (_, 0, _) => ANNOUNCE,
+        (Began, MOVING, false) => COVERED,
+        (Began, COVERED, false) => CLAIMED,
+        (Began, CLAIMED, false) => ANNOUNCE,
+        (Began, ANNOUNCE, _) => AVAILABLE,
+        (Began, AVAILABLE, true) => BEGIN,
+        (Changed, ANNOUNCE, _) => TRACK,
+        (Committed, ANNOUNCE, _) => UNLOCK,
+        (Committed, UNLOCK, _) => COVERED,
+        (Committed, COVERED, false) => RETURN,
+        (Committed, COVERED | RETURN, _) => OPEN,
+        (Committed, OPEN, true) => ABORT,
+        (Cancelled, ANNOUNCE, _) => SETTLE,
+        _ => 0,
+    }
+}
+
+#[test]
+fn swipe_queries_observe_the_stage_after_callbacks() {
+    let steps = |phase, positive: &[u8]| {
+        let mut seen = vec![];
+        let mut step = 0;
+        loop {
+            step = navigate(true, phase, step, positive.contains(&step));
+            if step == 0 {
+                break;
+            }
+            seen.push(step);
+            assert!(seen.len() < 8);
+        }
+        seen
+    };
+    assert_eq!(navigate(false, 1, 0, false), 0);
+    assert_eq!(steps(1, &[1]), [1]);
+    assert_eq!(steps(1, &[3]), [1, 2, 3]);
+    assert_eq!(steps(1, &[5]), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(steps(2, &[]), [4, 7]);
+    assert_eq!(steps(3, &[2, 10]), [4, 8, 2, 10, 11]);
+    assert_eq!(steps(3, &[]), [4, 8, 2, 9, 10]);
+    assert_eq!(steps(4, &[]), [4, 12]);
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct RevealEdge {
+    value: f64,
+    possible: bool,
+}
+
+pub fn minimal(
+    row: f64,
+    height: f64,
+    viewport: f64,
+    offset: f64,
+    content: f64,
+    top: f64,
+    bottom: f64,
+    limit: f64,
+    start: bool,
+    previous: f64,
+) -> RevealEdge {
+    let (value, possible) = loom_runtime::layout::request::minimal(
+        row, height, viewport, offset, content, top, bottom, limit, start, previous,
+    );
+    RevealEdge { value, possible }
+}
+
+pub fn launch(shown: f64, target: f64, viewport: f64, limit: f64) -> RevealEdge {
+    let near = (shown - target).abs() <= viewport;
+    let start = if shown < target {
+        target - viewport
+    } else {
+        target + viewport
+    };
+    RevealEdge {
+        value: if near {
+            shown
+        } else {
+            loom_motion::clamped(start, limit)
+        },
+        possible: near,
+    }
+}
+
+pub fn pending(minimal: bool, same: bool, matching: bool, waiting: bool, answer: u8) -> u8 {
+    if !matching || minimal && !same {
+        return 0;
+    }
+    if !minimal {
+        return 1;
+    }
+    match answer {
+        0 => 2,
+        1 if !waiting => 3,
+        4 => 4,
+        _ => 5,
+    }
+}
+
+#[test]
+fn pending_reveals_do_not_retry_missing_rows_or_confuse_replacements() {
+    assert_eq!(pending(false, false, true, false, 0), 1);
+    assert_eq!(pending(true, false, true, false, 0), 0);
+    assert_eq!(pending(true, true, true, false, 0), 2);
+    assert_eq!(pending(true, true, true, false, 1), 3);
+    assert_eq!(pending(true, true, true, true, 1), 5);
+    assert_eq!(pending(true, true, true, true, 4), 4);
+}
+
+pub fn row_content(page: u64, instance: u32, slide: f64) -> Option<ControlRect> {
+    crate::page::with_page_snapshot(page, |snapshot| {
+        let index = snapshot.layout.element(instance as usize)?;
+        let tree = &snapshot.layout.layout.tree;
+        let kind = tree.n(index).kind;
+        use loom_runtime::layout::tree::Kind;
+        if !matches!(kind, Kind::Scroll | Kind::HScroll) {
+            return None;
+        }
+        let (viewport, _) = snapshot.layout.reveal_location(instance, u32::MAX)?;
+        let offset = tree.offset(index);
+        Some(ControlRect {
+            x: viewport.x - offset.x,
+            y: viewport.y - offset.y - slide,
+            width: viewport.width,
+            height: viewport.height,
+        })
+    })?
+}
+
+#[test]
+fn landing_ignores_new_drags_and_consumes_the_release() {
+    let hold = drag_state(0, 3, 3);
+    assert_eq!((hold.drag, hold.release, hold.cancel), (1, 0, 0));
+    let lifted = drag_state(1, 3, 4);
+    assert_eq!((lifted.drag, lifted.release, lifted.cancel), (2, 1, 2));
+    let landed = drag_state(2, 3, 3);
+    assert_eq!((landed.drag, landed.release, landed.cancel), (0, 2, 1));
 }

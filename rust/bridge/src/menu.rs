@@ -1159,3 +1159,227 @@ mod levels_tests {
         assert_eq!(kept, [0, 1, 1, 0, 1, 0, 0]);
     }
 }
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Selection {
+    value: isize,
+    change: bool,
+    reveal: bool,
+}
+pub fn selection(old: isize, next: isize, reveal: bool) -> Selection {
+    Selection {
+        value: next,
+        change: old != next,
+        reveal: old != next && reveal && next >= 0,
+    }
+}
+pub fn delay(kind: u8) -> f64 {
+    match kind {
+        0 => submenu::HOVER_DELAY,
+        1 => submenu::OPEN_DELAY,
+        2 => submenu::CLOSE_DELAY,
+        3 => 0.02,
+        _ => 0.3,
+    }
+}
+pub fn ready(closed: bool, present: bool, row: isize, actual: isize, count: isize) -> bool {
+    !closed && present && row >= 0 && row < count && row == actual
+}
+pub fn cancel(
+    revision: isize,
+    current: isize,
+    index: isize,
+    inside: bool,
+    parent: isize,
+    hit: isize,
+) -> bool {
+    revision == current && index > 0 && !inside && (parent < 0 || parent != hit)
+}
+pub fn hover_close(inside: bool, pending: bool) -> u8 {
+    if inside {
+        1
+    } else if pending {
+        0
+    } else {
+        2
+    }
+}
+pub fn child(
+    closed: bool,
+    index: isize,
+    count: isize,
+    parent: isize,
+    row: isize,
+    length: isize,
+) -> u8 {
+    if !ready(closed, index >= 0 && index < count, row, row, length) {
+        return 0;
+    }
+    if index + 1 >= count {
+        return 1;
+    }
+    if parent == row { 0 } else { 2 }
+}
+pub fn child_source(empty: bool, can_load: bool, pending: isize, row: isize) -> u8 {
+    if !empty {
+        1
+    } else if can_load && pending != row {
+        2
+    } else {
+        0
+    }
+}
+#[cfg(test)]
+mod delayed_rows {
+    use super::*;
+    #[test]
+    fn cancelled_or_obsolete_callbacks_do_nothing() {
+        assert!(ready(false, true, 3, 3, 4));
+        assert!(!ready(true, true, 3, 3, 4));
+        assert!(!ready(false, true, 3, 3, 3));
+        assert!(!ready(false, false, 3, 3, 4));
+        assert!(!ready(false, true, 3, 2, 4));
+        assert!(!cancel(2, 3, 1, false, 0, 1));
+        assert!(!cancel(2, 2, 1, false, 0, 0));
+        assert!(!cancel(2, 2, 1, true, 0, 1));
+        assert!(cancel(2, 2, 1, false, 0, 1));
+    }
+    #[test]
+    fn moving_between_child_rows_replaces_the_previous_level_once() {
+        assert_eq!(child(false, 0, 1, -1, 3, 4), 1);
+        assert_eq!(child(false, 0, 2, 3, 3, 4), 0);
+        assert_eq!(child(false, 0, 2, 3, 1, 4), 2);
+        assert_eq!(child(false, 0, 2, 3, 1, 0), 0);
+        assert_eq!(child_source(true, true, 2, 2), 0);
+        assert_eq!(child_source(true, true, 2, 1), 2);
+        assert_eq!(child_source(false, true, 2, 2), 1);
+        assert!(!selection(1, 1, true).change);
+        assert!(!selection(1, -1, true).reveal);
+        assert!(selection(1, 2, true).reveal);
+    }
+}
+
+impl HitRow {
+    pub const EMPTY: Self = Self {
+        hovered: -1,
+        highlighted: -1,
+        stop: false,
+    };
+}
+
+pub fn live_rows(page: u64, bits: &[u8], x: f64, y: f64, highlight: bool) -> HitRow {
+    let entries: Vec<_> = bits.iter().copied().map(entry).collect();
+    let Some(result) = crate::page::menu_rows(page, &entries, Point { x, y }, highlight) else {
+        return HitRow::EMPTY;
+    };
+    HitRow {
+        hovered: result.hovered.map_or(-1, |i| i as isize),
+        highlighted: result.highlighted.map_or(-1, |i| i as isize),
+        stop: result.hovered.is_some() && (!highlight || result.highlighted.is_some()),
+    }
+}
+
+#[test]
+fn hits_and_highlights_only_the_named_menu_rows_on_the_live_page() {
+    let page = crate::page::motion_tests::test_page(
+        r#"ZStack { Rect().frame(width: 80, height: 80).id("menu.1") }"#,
+    );
+    let r = crate::page::popover_anchor(
+        page,
+        "menu.1",
+        ControlRect {
+            x: 0.,
+            y: 0.,
+            width: 420.,
+            height: 1360.,
+        },
+    )
+    .unwrap();
+    assert_eq!((r.width, r.height), (80., 80.));
+    let at = |dx: f64, flags: u8| live_rows(page, &[0, flags], r.x + dx, r.y + 20., true);
+    assert_eq!(at(1., 4).hovered, 1);
+    assert_eq!(at(1., 4).highlighted, -1);
+    assert_eq!(at(10., 4).highlighted, 1);
+    assert_eq!(at(10., 2).hovered, -1);
+    assert_eq!(at(10., 1).hovered, -1);
+    assert_eq!(at(81., 4).hovered, -1);
+    assert!(crate::free(page));
+    assert_eq!(at(10., 4).hovered, -1);
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub struct Opening {
+    show: bool,
+    press: bool,
+    pointer: bool,
+    button: bool,
+    keep: bool,
+    animate: bool,
+}
+
+pub fn numbered_event(kind: isize) -> bool {
+    matches!(kind, 0 | 2 | 3 | 5 | 6 | 8)
+}
+
+pub fn opening(
+    count: usize,
+    kind: isize,
+    numbered: bool,
+    hover: bool,
+    stay: bool,
+    motion: bool,
+) -> Opening {
+    Opening {
+        show: count != 0,
+        press: !hover,
+        pointer: numbered && numbered_event(kind),
+        button: hover,
+        keep: stay,
+        animate: !hover || motion,
+    }
+}
+
+pub fn panel_bounds(
+    rect: ControlRect,
+    owner: ControlRect,
+    screen: ControlRect,
+    parent: ControlRect,
+    inside: bool,
+    full: bool,
+    rtl: bool,
+    keep: bool,
+    stay: bool,
+) -> ControlRect {
+    use loom_motion::menu::{INSET, MARGIN, adjusted, constrained};
+    let parent = parent.optional();
+    let visible = if (parent.is_some() || !inside) && !full {
+        screen
+    } else {
+        owner
+    }
+    .menu_rect();
+    if keep {
+        let shade = if stay { MARGIN - INSET } else { 0. };
+        return constrained(rect.menu_rect(), visible.inset(shade, shade), false).into();
+    }
+    let placed = adjusted(rect.menu_rect(), visible, full, parent, rtl);
+    if full {
+        placed
+    } else {
+        constrained(placed, visible.inset(-INSET, -INSET), false)
+    }
+    .into()
+}
+
+#[test]
+fn presses_use_the_pointer_only_for_numbered_button_events() {
+    for kind in 0..22 {
+        let click = opening(1, kind, true, false, false, false);
+        assert!(click.show && click.press && click.animate && !click.button);
+        assert_eq!(click.pointer, kind < 9 && kind % 3 != 1);
+        let hover = opening(0, kind, false, true, true, false);
+        assert!(hover.keep && hover.button && !hover.animate && !hover.show && !hover.pointer);
+    }
+}

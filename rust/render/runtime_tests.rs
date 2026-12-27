@@ -1814,12 +1814,21 @@ fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_playing_them() {
 }
 
 #[test]
-fn what_moves_inside_a_view_that_leaves_before_it_was_shown_keeps_moving() {
+fn what_changed_inside_a_view_that_leaves_before_it_was_shown_is_at_its_new_place() {
     let page = "4c4f4f4d06000b000573686f776e057374696c6c0723666630303030056375727665086475726174696f6e066c696e6561720a746f704c656164696e67076f7061636974790e7c666164652f312f6c696e656172137374727563747572616c416e696d6174696f6e03020405020508010a0002010202020002050101080400030007050003280101000005110005110005030a0003140b0003146901002b0008000506030200020005020005070a0003500b00032848000801030206020300030233000509010013000001010f00012601010102020003020005070a0003500b00035001030400000802030000";
     let steps: [(f64, &[u32]); 3] = [(1., &[1]), (1., &[0]), (1.5, &[])];
-    let [left, reached] = [5, 15].map(|x| leaving_pixels(page, &steps, [x, 5]));
-    assert_eq!((left[3][0], reached[2][0]), (0, 0), "{left:?} {reached:?}");
+    let [passed, reached] = [15, 25].map(|x| leaving_pixels(page, &steps, [x, 5]));
+    assert_eq!((passed[3][0], reached[2][0]), (0, 0), "{passed:?} {reached:?}");
     assert!((63..=65).contains(&reached[3][0]), "{reached:?}");
+}
+
+#[test]
+fn what_moves_inside_a_view_that_leaves_a_small_container_moves_as_little_as_there() {
+    let page = "4c4f4f4d060009000573686f776e046e6561720723666630303030056375727665086475726174696f6e066c696e6561720a746f704c656164696e670e7c666164652f312f6c696e6561720102040500020102020200030501010804000314070500033c050101080400030007050003280101000006110005110005030a01000b0003506901012b0008000506030200020004020005070a0003500b00035033000508010013000001010f00012601020102020004020005070a0003500b0003502e0004000000000000e03f0103020003020005070a0003500b0003500104050000070000";
+    let steps: [(f64, &[u32]); 3] = [(1., &[1]), (1., &[0]), (1.5, &[])];
+    let [left, reached, beyond] = [12, 20, 28].map(|x| leaving_pixels(page, &steps, [x, 20])[3][0]);
+    assert_eq!((left, beyond), (0, 0), "{reached}");
+    assert!((127..=128).contains(&reached), "{reached}");
 }
 
 #[test]

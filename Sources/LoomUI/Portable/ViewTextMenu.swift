@@ -21,8 +21,7 @@ public struct LoomTextMenu {
 
 public extension LoomUIContext {
     var textMenu: LoomTextMenuPresenter? {
-        get { platform.textMenu }
-        set { platform.textMenu = newValue }
+        get { platform.textMenu } set { platform.textMenu = newValue }
     }
 }
 
@@ -34,9 +33,9 @@ struct LoomCopiedText {
 
 extension TextKey {
     func selectedSpans(_ range: NSRange, of string: NSString) -> LoomRichText? {
-        guard host == nil, !spans.isNull else { return nil }
+        guard loomRustControls ? loom_selection_spans(host != nil, spans.isNull) : (host == nil && !spans.isNull) else { return nil }
         let rich = TextSystem.spanText(spans, markdown: markdown, boldInk: boldInk, linkWeight: linkWeight)
-        guard rich.string.utf16.elementsEqual((string as String).utf16) else { return nil }
+        guard loomRustControls ? loom_selection_matches(Array(rich.string.utf8), rich.string.utf8.count, Array((string as String).utf8), (string as String).utf8.count) : rich.string.utf16.elementsEqual((string as String).utf16) else { return nil }
         return rich.slice(range)
     }
 }
@@ -63,29 +62,28 @@ extension LoomView {
         let action = loomRustControls ? loom_selection_copy(textSelectionPermitted, hostedTextSelection != nil) : nil
         guard action.map({ $0 != 0 }) ?? textSelectionPermitted else { return false }
         if let hostedTextSelection, action == nil || action == 1 { hostedTextSelection.copy(); return true }
-        guard let text = selectedText else { return false }
-        return takesCopy(text, selectedAttributedText)
+        guard let text = selectedText else { return false }; return takesCopy(text, selectedAttributedText)
     }
 
     func takesCopy(_ text: String, _ attributed: @autoclosure () -> NSAttributedString?) -> Bool {
-        if let copier = copyAttributedText, let attributed = attributed(), copier(attributed) { return true }
+        let job = loomRustControls ? loom_selection_copier(0, copyAttributedText != nil, copyText != nil) : nil
+        if job == nil || job == 1, let copier = copyAttributedText, let attributed = attributed(), copier(attributed) { return true }
+        if job == 0 || (job == 1 && loom_selection_copier(1, false, copyText != nil) != 2) { return false }
         return copyText?(text) == true
     }
 
     func openTextMenu(_ e: Element, _ kind: LoomTextMenuKind, _ text: LoomCopiedText, link: (target: String, range: NSRange?, header: String?)?, event: LoomPlatformEvent,
                       word: (_ nativeSelection: Bool) -> NSRange?) -> Bool {
         guard let present = textMenu, textSelectionPermitted else { return false }
-        let selectionOnly = selectionOnlyTextMenu?(e) == true
-        let mode = loomRustControls ? loom_text_menu_present(nativeParagraphText != nil, selectionOnly, e.style.disabled) : nil
-        let nativeSelection = mode.map { $0 == 2 } ?? (nativeParagraphText != nil || selectionOnly)
+        let selectionOnly = selectionOnlyTextMenu?(e) == true, mode = loomRustControls ? loom_text_menu_present(nativeParagraphText != nil, selectionOnly, e.style.disabled) : nil
+        let nativeSelection: Bool = mode.map { $0 == 2 } ?? (nativeParagraphText != nil || selectionOnly)
         if mode.map({ $0 == 0 }) ?? (nativeSelection && e.style.disabled) { return false }
         let selected = hasTextSelection(in: e) ? selectedTextRange : nil
         guard let selection = LoomTextMenuSelection(kind: kind, string: text.string, selected: selected, hasLink: link != nil, linkRange: link?.range, linkHeader: link?.header,
                                                     selectionOnly: selectionOnly, nativeSelection: nativeSelection, word: { word(nativeSelection) }) else { return false }
         if let range = selection.range, loomRustControls ? loom_text_menu_select(e.style.selectable, selected == range) : e.style.selectable && selected != range { setTextSelection(e, range) }
         let attributed = selection.attributedRange.flatMap { attributedText(in: $0, of: e, text) }
-        menuEvent = event
-        defer { menuEvent = nil }
+        menuEvent = event; defer { menuEvent = nil }
         present(self, LoomTextMenu(event: event, text: selection.text, link: link?.target, attributedText: attributed, linkValue: link.map { linkValue($0.target, in: e) },
                                    linkText: selection.linkText, selectionRange: selection.range, selectionOnly: selectionOnly, spans: selection.range.flatMap(text.spans)))
         return true
@@ -93,7 +91,7 @@ extension LoomView {
 
     private func linkValue(_ target: String, in e: Element) -> Any {
         if let value = runtime.libraries?.linkValue?(target) { return value }
-        return e.style.spans == .null ? LoomMarkdownLink(target: target) : target
+        return (loomRustControls ? loom_selection_links(false, e.style.spans == .null) == 2 : e.style.spans == .null) ? LoomMarkdownLink(target: target) : target
     }
 
     private func attributedText(in range: NSRange, of e: Element, _ text: LoomCopiedText) -> NSAttributedString? {
@@ -102,13 +100,16 @@ extension LoomView {
                 : range.location >= 0 && range.location < source.length && range.length > 0 && range.length <= source.length - range.location else { return nil }
             return source.attributedSubstring(from: range)
         }
-        if let source = originalTextForCopy?(e), source.string.utf16.elementsEqual((text.string as String).utf16) { return part(of: source) }
-        if let source = nativeParagraphText, text.isHosted, text.string.isEqual(to: source.string) { return part(of: source.bridged) }
+        let original = originalTextForCopy?(e), shown = text.string as String
+        let same = original.map { loomRustControls ? loom_selection_matches(Array($0.string.utf8), $0.string.utf8.count, Array(shown.utf8), shown.utf8.count) : $0.string.utf16.elementsEqual(shown.utf16) } ?? false
+        let choice = loomRustControls ? loom_selection_source(text.isHosted, nativeParagraphText != nil, original != nil, same) : nil
+        if let original, choice.map({ $0 == 1 }) ?? same { return part(of: original) }
+        if let source = nativeParagraphText, choice.map({ $0 == 2 }) ?? text.isHosted, text.string.isEqual(to: source.string) { return part(of: source.bridged) }
         return resolvingLinks(text.attributed(range), in: e)
     }
 
     private func resolvingLinks(_ text: NSAttributedString?, in e: Element) -> NSAttributedString? {
-        guard let text, runtime.libraries?.linkValue != nil || e.style.spans == .null else { return text }
+        guard let text, loomRustControls ? loom_selection_links(runtime.libraries?.linkValue != nil, e.style.spans == .null) != 0 : (runtime.libraries?.linkValue != nil || e.style.spans == .null) else { return text }
         let out = NSMutableAttributedString(attributedString: text)
         text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let target = value as? String else { return }

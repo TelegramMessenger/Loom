@@ -1590,3 +1590,446 @@ mod slide_tests {
         assert_eq!(slide_request(3., 3.005), 0.);
     }
 }
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Batch {
+    amount: f64,
+    flush: bool,
+    wait: bool,
+    step: bool,
+}
+pub fn batch(queued: f64, same: bool, dy: f64, deferred: bool, offset: f64, limit: f64) -> Batch {
+    let flush = !deferred || !same;
+    let amount = if flush {
+        dy
+    } else if reversed(queued, dy) {
+        wheel_queue(queued, dy, offset, limit)
+    } else {
+        queued + dy
+    };
+    Batch {
+        amount,
+        flush,
+        wait: deferred,
+        step: !deferred && dy != 0.,
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct KnobPress {
+    grab: f64,
+    offset: f64,
+    holds: bool,
+    scroll: bool,
+    animate: bool,
+}
+impl Knob {
+    pub fn down(self, point: f64, top: f64, scale: f64, jumps: bool, page: f64) -> KnobPress {
+        let scale = scale.max(1.);
+        let knob = self.frame(true, scale);
+        let result = press(point, knob.y + top, knob.height, jumps, page);
+        let offset = if !result.holds {
+            self.offset + result.amount
+        } else if result.moves {
+            self.drag(point - top, result.amount, scale)
+        } else {
+            self.offset
+        };
+        KnobPress {
+            grab: result.amount,
+            offset,
+            holds: result.holds,
+            scroll: result.moves || !result.holds,
+            animate: !result.holds,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Activity {
+    pub notify: bool,
+    pub schedule: bool,
+    pub delay: f64,
+}
+pub fn activity(phase: u8, live: bool, handles: bool, same: bool, rest: f64) -> Activity {
+    match phase {
+        0 if handles && !live => Activity {
+            notify: !same,
+            schedule: true,
+            delay: rest,
+        },
+        1 => Activity {
+            notify: !live,
+            ..Default::default()
+        },
+        2 => Activity {
+            notify: live,
+            ..Default::default()
+        },
+        3 if live => Activity {
+            schedule: true,
+            delay: 0.05,
+            ..Default::default()
+        },
+        _ => Activity::default(),
+    }
+}
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    #[test]
+    fn grabbing_paging_and_jumping_use_the_displayed_knob() {
+        let knob = Knob {
+            bar: ScrollBar {
+                start: 0.,
+                track: 200.,
+                visible: 200.,
+                content: 800.,
+            },
+            style: IndicatorStyle {
+                width: 3.,
+                expanded: 8.,
+                inset: 0.,
+                radius: 2.,
+                top: 0.,
+                bottom: 0.,
+                styled: true,
+            },
+            width: 500.,
+            normal: 3.,
+            hover: 8.,
+            offset: 200.,
+        };
+        let frame = knob.frame(true, 2.);
+        let grab = knob.down(frame.y + 10. + frame.height * 0.5, 10., 2., false, 180.);
+        assert!(grab.holds && !grab.scroll && (grab.grab - 0.5).abs() < 1e-7);
+        let page = knob.down(200., 10., 2., false, 180.);
+        assert!(page.scroll && page.animate && !page.holds);
+        assert_eq!(page.offset, 380.);
+        let jump = knob.down(200., 10., 2., true, 180.);
+        assert!(jump.holds && jump.scroll && !jump.animate);
+        assert_eq!(jump.offset, knob.drag(190., jump.grab, 2.));
+    }
+    #[test]
+    fn coalescing_keeps_the_reversed_distance_at_edges() {
+        let turn = batch(38., true, -8., true, 92., 100.);
+        assert_eq!(turn.amount, 0.);
+        assert!(turn.wait && !turn.flush && !turn.step);
+        assert_eq!(batch(20., true, 4., true, 90., 100.).amount, 24.);
+        assert!(batch(5., false, 0., true, 0., 5.).flush);
+        assert!(batch(0., false, 9., false, 0., 5.).step);
+    }
+    #[test]
+    fn only_the_first_wheel_event_reports_the_start() {
+        assert!(activity(0, false, true, false, 0.2).notify);
+        let next = activity(0, false, true, true, 0.2);
+        assert!(!next.notify && next.schedule && next.delay == 0.2);
+        assert!(!activity(0, true, true, false, 0.2).schedule);
+        assert!(!activity(1, true, true, false, 0.).notify);
+        assert!(activity(2, true, true, false, 0.).notify);
+        assert!(!activity(3, false, true, false, 0.).schedule);
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Drift {
+    moved: f64,
+    base: f64,
+    translate: bool,
+}
+pub fn drift(
+    owned: bool,
+    same: bool,
+    setting: bool,
+    base: f64,
+    current: f64,
+    previous: f64,
+    delta: f64,
+    explicit: bool,
+    limit: f64,
+    last_limit: f64,
+) -> Drift {
+    let moved = if explicit { delta } else { current - previous };
+    let translate = owned && same && !setting && (moved.abs() > 1e-6 || limit != last_limit);
+    Drift {
+        moved,
+        base: if translate { base + moved } else { base },
+        translate,
+    }
+}
+pub fn sample_glide(current: f64, last: f64, track: f64, tracked: bool, limit: f64) -> GlideTick {
+    let offset = if tracked {
+        track + (current - last)
+    } else {
+        current
+    };
+    GlideTick::new(offset, false, current, limit, false)
+}
+pub fn settle_after_stop(offset: f64, limit: f64, touch: bool) -> f64 {
+    if touch {
+        f64::NAN
+    } else {
+        release_bounce(offset, limit, 0.)
+    }
+}
+#[cfg(test)]
+mod drift_tests {
+    use super::*;
+    #[test]
+    fn moving_content_and_changing_extent_request_one_rebase() {
+        let changed = drift(true, true, false, 40., 120., 100., 0., false, 800., 800.);
+        assert!(changed.translate && changed.moved == 20. && changed.base == 60.);
+        assert!(drift(true, true, false, 40., 100., 100., 0., false, 820., 800.).translate);
+        assert!(!drift(true, true, true, 40., 120., 100., 0., false, 820., 800.).translate);
+        assert!(!drift(true, false, false, 40., 120., 100., 0., false, 820., 800.).translate);
+        let nested = drift(true, true, false, 40., 120., 100., 4., true, 820., 800.);
+        assert_eq!(nested.base, 44.);
+    }
+    #[test]
+    fn catch_uses_the_live_origin_unless_a_presentation_track_exists() {
+        let positioned = sample_glide(125., 100., 90., true, 500.);
+        assert!(positioned.position && !positioned.elastic && positioned.offset == 115.);
+        let live = sample_glide(125., 100., 0., false, 500.);
+        assert!(!live.position && live.offset == 125.);
+        assert_eq!(settle_after_stop(525., 500., false), 500.);
+        assert!(settle_after_stop(525., 500., true).is_nan());
+        assert!(settle_after_stop(125., 500., false).is_nan());
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct LiveFlight {
+    value: f64,
+    remaining: f64,
+    active: bool,
+}
+pub fn displayed(old: f64, residual: f64, start: f64, duration: f64, now: f64) -> LiveFlight {
+    let remaining = NavigationPlan::remaining(Some(start + duration), now, 0.);
+    let active = remaining > 0. && residual.is_finite();
+    LiveFlight {
+        value: if active { old - residual } else { old },
+        remaining: remaining.max(0.),
+        active,
+    }
+}
+pub fn jump_displacement(
+    old: f64,
+    presented: f64,
+    target: f64,
+    viewport: f64,
+    furthest: f64,
+    replacing: bool,
+    settled: f64,
+    scale: f64,
+) -> f64 {
+    let plan = NavigationPlan::new(Jump {
+        old,
+        presented,
+        target,
+        viewport,
+        furthest,
+        replacing,
+        content: -old,
+        duration: 0.,
+        now: 0.,
+    });
+    let far = plan.is_far_after_settling(presented, settled, viewport);
+    NavigationPlan::displacement(plan.start(far), -target, scale)
+}
+#[cfg(test)]
+mod navigation_live {
+    use super::*;
+    #[test]
+    fn the_next_jump_begins_at_the_visible_position() {
+        let p = displayed(300., 25., 9., 2., 10.);
+        assert!(p.active && p.value == 275. && p.remaining == 1.);
+        assert_eq!(
+            jump_displacement(300., p.value, 325., 200., 1200., true, 325., 2.),
+            50.
+        );
+        assert_eq!(
+            jump_displacement(300., p.value, 1125., 200., 1200., true, 1125., 2.),
+            200.
+        );
+        let expired = displayed(300., 25., 9., 2., 11.);
+        assert!(!expired.active && expired.value == 300. && expired.remaining == 0.);
+    }
+}
+
+pub fn request(
+    id: &str,
+    kind: u8,
+    anchor: &str,
+    number: f64,
+    animated: bool,
+) -> Option<request::ScrollRequest> {
+    use request::Aim;
+    let value = if number.is_finite() { number } else { 0. };
+    let aim = match kind {
+        0 => Aim::Anchor(Anchor::named(anchor), value),
+        1 => Aim::Reveal(value),
+        2 if number.is_finite() => Aim::Offset(number),
+        3 if number.is_finite() => Aim::By(number),
+        4 => Aim::Centered(if value > 0. { value } else { 1. }),
+        5 | 6 => Aim::Minimal {
+            top: kind == 5,
+            previous: value,
+        },
+        _ => return None,
+    };
+    Some(request::ScrollRequest {
+        id: id.to_owned(),
+        aim,
+        animated,
+    })
+}
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+    #[test]
+    fn direct_actions_keep_the_same_defaults_as_document_effects() {
+        let aim = |kind, value| request("entry", kind, "end", value, true).map(|r| r.aim);
+        assert_eq!(
+            aim(0, f64::NAN),
+            Some(request::Aim::Anchor(Anchor::End, 0.))
+        );
+        assert_eq!(aim(1, 10.), Some(request::Aim::Reveal(10.)));
+        assert_eq!(aim(2, 25.), Some(request::Aim::Offset(25.)));
+        assert_eq!(aim(3, -5.), Some(request::Aim::By(-5.)));
+        assert_eq!(aim(3, f64::INFINITY), None);
+        assert_eq!(aim(4, 2.), Some(request::Aim::Centered(2.)));
+        assert_eq!(
+            aim(5, 12.),
+            Some(request::Aim::Minimal {
+                top: true,
+                previous: 12.
+            })
+        );
+        assert_eq!(
+            aim(6, 5.),
+            Some(request::Aim::Minimal {
+                top: false,
+                previous: 5.
+            })
+        );
+    }
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct PathFrame {
+    time: f64,
+    x: f64,
+    y: f64,
+    scale: f64,
+    opacity: f64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct PathRun {
+    count: usize,
+    scales: bool,
+    fades: bool,
+}
+
+pub fn path_at(stops: &[f64], at: f64) -> Option<PathFrame> {
+    let [x, y, scale, opacity] =
+        loom_runtime::display::ScrollPath::from_samples(0., stops)?.sample(at);
+    Some(PathFrame {
+        time: 0.,
+        x,
+        y,
+        scale,
+        opacity,
+    })
+}
+
+pub fn path_run(
+    stops: &[f64],
+    base: f64,
+    times: &[f64],
+    offsets: &[f64],
+    out: &mut [PathFrame],
+) -> Option<PathRun> {
+    if times.len() != offsets.len() || out.len() != times.len() || times.len() < 2 {
+        return None;
+    }
+    let path = loom_runtime::display::ScrollPath::from_samples(base, stops)?;
+    let mut count = 0;
+    let (moves, scales, fades) = path.ride(offsets, |index, [x, y, scale, opacity]| {
+        out[count] = PathFrame {
+            time: times[index],
+            x,
+            y,
+            scale,
+            opacity,
+        };
+        count += 1;
+    });
+    Some(PathRun {
+        count: if moves { count } else { 0 },
+        scales,
+        fades,
+    })
+}
+
+#[test]
+fn path_tracks_keep_plateau_edges_and_rebase_the_scale() {
+    let stops = [0., 0., 1., 2., 1., 10., 20., 3., 3., 0.];
+    let mut frames = [PathFrame::default(); 6];
+    let times = [0., 1., 2., 3., 4., 5.];
+    let path = path_run(&stops, 0., &times, &[0., 0., 0., 5., 10., 10.], &mut frames).unwrap();
+    assert!(path.fades && path.scales);
+    assert_eq!(path.count, 5);
+    assert_eq!(frames[1].time, 2.);
+    assert_eq!(
+        (frames[2].x, frames[2].y, frames[2].scale, frames[2].opacity),
+        (10., 1., 1.25, 0.5)
+    );
+    assert_eq!(
+        path_run(&stops, 0., &times, &[0.; 6], &mut frames)
+            .unwrap()
+            .count,
+        0
+    );
+    assert!(path_at(&stops[..9], 5.).is_none());
+    assert!(path_at(&[0.; 10], 5.).is_none());
+}
+
+pub fn live_event(
+    phase: u8,
+    vertical: bool,
+    follows: bool,
+    current: bool,
+    offset: f64,
+    previous: f64,
+) -> u8 {
+    if !vertical || !follows {
+        return 0;
+    }
+    match phase {
+        1 => 1,
+        2 if current && previous != offset => 2,
+        3 if current => 3,
+        _ => 0,
+    }
+}
+
+#[test]
+fn live_events_follow_only_the_claimed_vertical_list() {
+    let event = |phase, current, offset| live_event(phase, true, true, current, offset, 20.);
+    assert_eq!(event(1, false, 20.), 1);
+    assert_eq!(event(2, true, 20.), 0);
+    assert_eq!(event(2, true, 21.), 2);
+    assert_eq!(event(2, false, 21.), 0);
+    assert_eq!(event(3, false, 21.), 0);
+    assert_eq!(event(3, true, 21.), 3);
+    assert_eq!(live_event(1, false, true, true, 0., 0.), 0);
+    assert_eq!(live_event(1, true, false, true, 0., 0.), 0);
+}

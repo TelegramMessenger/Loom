@@ -3,6 +3,9 @@
 #include "loom_scroll.h"
 typedef struct { intptr_t start, end; } LoomShownRange;
 typedef struct { intptr_t start, length; LoomControlRect box; intptr_t line; } LoomShownGlyph;
+typedef struct { uint8_t generation[16]; intptr_t index, start, length; } LoomFindMatch;
+size_t loom_find_groups(const LoomFindMatch *_Nonnull hits, size_t count, int64_t *_Nonnull ends, size_t capacity);
+bool loom_find_validate(const LoomFindMatch *_Nonnull hits, size_t count, LoomFindMatch selection, const int64_t *_Nonnull lengths, size_t size);
 LoomBridgeAnswer loom_find_segments(const LoomShownGlyph *_Nonnull glyphs, size_t count);
 size_t loom_find_glyphs(const LoomShownGlyph *_Nonnull glyphs, size_t count, intptr_t start, intptr_t length, bool join, LoomShownGlyph *_Nonnull result, size_t capacity);
 uint8_t loom_shown_unit(intptr_t clicks, bool whole);
@@ -57,6 +60,7 @@ uint8_t loom_selection_set(bool element, bool permitted, intptr_t start, intptr_
 bool loom_selection_active(bool element, intptr_t start);
 bool loom_selection_clear(bool same, bool anchor);
 bool loom_selection_selected(bool permitted, intptr_t length, bool same);
+uint8_t loom_selection_copier(uint8_t after, bool rich, bool plain);
 uint8_t loom_selection_copy(bool permitted, bool hosted);
 bool loom_selection_attributed(intptr_t start, intptr_t length, intptr_t limit);
 uint8_t loom_text_menu_kind(bool text, bool hidden, bool local, bool parent, bool selectable);
@@ -71,4 +75,19 @@ bool loom_find_reuse(intptr_t cost, intptr_t glyphs);
 bool loom_find_retain(bool cached, bool spoiler);
 bool loom_find_accepts(bool accepted, bool selection, bool included);
 double loom_find_strip_delta(double mid, double parent);
+typedef struct { bool multiple, compare, extend, seek, handled; } LoomSelectionRelease;
+bool loom_selection_matches(const uint8_t *_Nonnull source, size_t n, const uint8_t *_Nonnull shown, size_t count);
+LoomSelectionRelease loom_selection_release(intptr_t clicks, bool shift, bool native, bool anchored, bool pressed, bool same, intptr_t length, bool selected);
+uint8_t loom_selection_source(bool hosted, bool paragraph, bool original, bool matching);
+uint8_t loom_selection_links(bool library, bool markdown);
+bool loom_selection_box(bool text, bool hidden);
+bool loom_selection_spans(bool host, bool empty);
+LoomControlRect loom_selection_local(double x, double y, double left, double top);
+bool loom_text_menu_passive(bool text, bool selectable, bool disabled, bool direct);
+bool loom_text_menu_yields(bool opens, bool yields);
+bool loom_find_simple(uint64_t page);
+bool loom_find_ready(bool live, bool deferred, bool simple, bool rows, bool pending, bool working);
+bool loom_find_plane(bool hidden, double opacity, bool mask, bool shader, bool filters, bool affine, bool identity);
+uint8_t loom_find_node(size_t count, uint8_t kind, bool pager, double width, double height, bool plain, bool runs);
+bool loom_find_runs(bool images, bool host);
 #endif

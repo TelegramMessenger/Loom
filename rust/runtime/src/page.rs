@@ -71,6 +71,7 @@ pub enum AccessAction {
     Named(u32),
     Swipe(u32),
     Link(u32),
+    Segment(u32),
     MoveBack,
     MoveForward,
 }
@@ -120,6 +121,7 @@ pub struct Page<'doc> {
     resources: u64,
     revision: u64,
     failed: bool,
+    retries: bool,
     host_changed: bool,
     host_timers: bool,
     looks_ahead: bool,
@@ -425,6 +427,7 @@ impl<'doc> Page<'doc> {
             resources: 0,
             revision: 0,
             failed: false,
+            retries: false,
             host_changed: config.deferred,
             host_timers: config.deferred,
             looks_ahead: false,
@@ -512,6 +515,10 @@ impl<'doc> Page<'doc> {
         self.display.set_timer_wall(wall);
     }
 
+    pub fn request_scroll(&mut self, request: crate::layout::request::ScrollRequest) {
+        self.layout.scroll_to(request);
+    }
+
     pub fn slide_targets(&mut self) -> Vec<(u32, f64)> {
         self.slides.targets(&mut self.layout)
     }
@@ -556,6 +563,13 @@ impl<'doc> Page<'doc> {
         }))
     }
 
+    pub fn spoken_chart_step(&mut self, instance: u32, index: usize) -> Result<Option<access::SpokenChartChange>> {
+        if !access::can_adjust_chart(&self.session, instance)? {
+            return Ok(None);
+        }
+        self.layout.spoken_chart_step(&self.session, instance, index)
+    }
+
     pub fn spoken_nodes(&mut self, host: &impl AccessHost) -> Result<Vec<AccessNode>> {
         let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
         let mut nodes = self.layout.access(&self.session, host, focus)?;
@@ -589,12 +603,21 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Snapshot<'_, 'doc>> {
         if self.failed {
-            return Err(Error::PageFault);
+            if !std::mem::take(&mut self.retries) {
+                return Err(Error::PageFault);
+            }
+            self.failed = false;
+            self.host_changed = true;
         }
         match catch_unwind(AssertUnwindSafe(|| {
             self.advance(events, scrolls, surface, host)
         })) {
-            Ok(result) => result?,
+            Ok(result) => {
+                if self.failed {
+                    self.settle(&result);
+                }
+                result?;
+            }
             Err(_) => {
                 self.failed = true;
                 return Err(Error::PageFault);
@@ -677,7 +700,10 @@ impl<'doc> Page<'doc> {
         let Some(node) = self.access.get(row as usize) else {
             return Ok(false);
         };
-        let on_control = matches!(action, AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::Link(_));
+        let on_control = matches!(
+            action,
+            AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::Link(_) | AccessAction::Segment(_)
+        );
         if revision != self.revision || on_control && !node.enabled {
             return Ok(false);
         }
@@ -691,6 +717,7 @@ impl<'doc> Page<'doc> {
                     let Some(link) = links.into_iter().nth(index as usize) else { return Ok(false) };
                     Some(link.target)
                 }
+                AccessAction::Segment(index) if !self.layout.has_segment(node.element, index as usize) => return Ok(false),
                 _ => None,
             };
             let state = self.interaction.get_or_insert_with(Box::default);
@@ -730,6 +757,10 @@ impl<'doc> Page<'doc> {
                     instance,
                     direction: -1,
                 }),
+                AccessAction::Segment(index) => dispatch(Change::Pick {
+                    instance,
+                    index: index as usize,
+                }),
                 AccessAction::Link(_) => Ok(false),
                 AccessAction::Named(_)
                 | AccessAction::Swipe(_)
@@ -747,7 +778,7 @@ impl<'doc> Page<'doc> {
             Ok(true)
         }))
         .unwrap_or(Err(Error::PageFault));
-        self.failed = result.is_err();
+        self.settle(&result);
         if matches!(result, Ok(true)) {
             self.leave_unseen_focus(host)?;
         }
@@ -783,12 +814,38 @@ impl<'doc> Page<'doc> {
         Ok((self.snapshot()?, changes))
     }
 
+    pub fn text_point(&mut self, point: Point, instance: u32) -> Option<Point> {
+        self.sync_controls().ok()?;
+        let scene = self.interaction.as_mut()?.view.scene()?;
+        crate::controls::hit::HitWalk::default().local_point(&scene.tree, scene.root, instance, point)
+    }
+
     pub fn takes_click(&mut self, point: Point, paints_background: bool) -> Result<bool> {
         self.sync_controls()?;
         Ok(self
             .interaction
             .as_mut()
             .is_some_and(|state| state.view.takes_click(point, paints_background)))
+    }
+
+    pub fn scroll_instance(&self, name: Option<&str>) -> Option<u32> {
+        let root = self.layout.root();
+        if self.failed || root == crate::layout::tree::NIL {
+            return None;
+        }
+        let e = match name {
+            None => self.layout.first_scroll(root)?,
+            Some(name) => self.layout.find(&self.session, name).ok()??,
+        };
+        if self.layout.layout.tree.n(e).kind != crate::layout::tree::Kind::Scroll {
+            return None;
+        }
+        self.layout.instance(e)
+    }
+
+    pub fn reveal_ready(&mut self, name: &str) -> bool {
+        !self.failed && !name.is_empty() && (self.named_instance(name).is_some()
+            || self.layout.matching_row(&mut self.session, name, None).ok().flatten().is_some())
     }
 
     pub fn named_instance(&self, name: &str) -> Option<u32> {
@@ -802,8 +859,54 @@ impl<'doc> Page<'doc> {
         state.view.translated_frame(instance).ok_or(Error::PageFault)
     }
 
+    pub fn context_hit(&mut self, point: Point, text_menu: bool) -> Result<Option<crate::controls::hit::Hit>> {
+        if text_menu && self.text_hit(point)?.is_some() {
+            return Ok(None);
+        }
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        Ok(state.controls.menu_hit(&scene, point).filter(|h| {
+            scene.targets[h.instance as usize].control.kind != crate::controls::widgets::Kind::Segments
+        }))
+    }
+
     pub fn control_hit(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
         self.hit_where(point, |_, control| control.interactive() && !control.busy)
+    }
+
+    pub fn wheel_blocked(&mut self, point: Point, paging: bool) -> Result<bool> {
+        if paging {
+            return Ok(false);
+        }
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        Ok(scene.targets.get(scene.root as usize).is_some_and(|t| t.swallows_in_tree)
+            && state.controls.wheel_blocked(&scene, point))
+    }
+
+    pub fn wheel_hit(&mut self, point: Option<Point>, horizontal: bool, bounce: bool) -> Result<Option<u32>> {
+        self.sync_controls()?;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = state.view.scene().ok_or(Error::PageFault)?;
+        let matches = |index: usize, elastic: bool| {
+            let target = &scene.targets[index];
+            let policy = &target.scroll_policy;
+            target.scroll.is_some_and(|s| s.horizontal == horizontal && !(horizontal && policy.pager)
+                && if elastic { policy.elastic_start || policy.elastic_end } else { s.furthest > 0. })
+        };
+        let Some(point) = point else {
+            return Ok(scene.tree.nodes.iter().enumerate().position(|(i,n)| !n.hidden && matches(i,false)).map(|i| i as u32));
+        };
+        let mut walk = crate::controls::hit::HitWalk::default();
+        for elastic in [false, true] {
+            if elastic && !bounce { break; }
+            if let Some(hit) = walk.first(&scene.tree, scene.root, point, |hit| matches(hit.instance as usize, elastic)) {
+                return Ok(Some(hit.instance));
+            }
+        }
+        Ok(None)
     }
 
     pub fn text_hit(&mut self, point: Point) -> Result<Option<crate::controls::hit::Hit>> {
@@ -893,6 +996,76 @@ impl<'doc> Page<'doc> {
             .and_then(|state| state.view.tooltip_for_identity(identity)))
     }
 
+    pub fn allow_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<&str>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.allow_for_identity(id)))
+    }
+
+    pub fn sync_field_allow(
+        &mut self,
+        id: crate::identity::InstanceId,
+        edit: &mut crate::controls::field::TextEdit,
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.sync_field_allow(id, edit)))
+    }
+
+    pub fn allows_field_text(
+        &mut self,
+        id: crate::identity::InstanceId,
+        text: &str,
+    ) -> Result<bool> {
+        let pattern = self.allow_for_identity(id)?.unwrap_or("");
+        Ok(crate::controls::filter::allows(pattern, text))
+    }
+
+    pub fn content_type_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<crate::controls::batch::TextContentType>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.content_type_for_identity(id)))
+    }
+
+    pub fn has_declines_focus(&mut self) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.has_declines_focus()))
+    }
+
+    pub fn declines_focus_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.declines_focus_for_identity(id)))
+    }
+
+    pub fn declines_focus_at(&mut self, point: Point) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .is_some_and(|state| state.view.declines_focus_at(point)))
+    }
+
     pub fn tooltip_regions(
         &mut self,
         clip: crate::model::Frame,
@@ -919,6 +1092,71 @@ impl<'doc> Page<'doc> {
             .interaction
             .as_ref()
             .is_some_and(|state| state.view.has_text_actions()))
+    }
+
+    pub fn has_selectable_text(&mut self) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.has_selectable_text()))
+    }
+
+    pub fn selectable_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<crate::controls::batch::TextSelectionMode>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.selectable_for_identity(id)))
+    }
+
+    pub fn selectable_text_at(
+        &mut self,
+        point: Point,
+    ) -> Result<Option<crate::controls::batch::SelectableTextTarget>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.view.selectable_text_at(point)))
+    }
+
+    pub fn move_disabled_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.move_disabled_for_identity(id)))
+    }
+
+    pub fn is_movable_row_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.is_movable_row_for_identity(id)))
+    }
+
+    pub fn movable_range_for_loop(
+        &mut self,
+        loop_id: crate::identity::InstanceId,
+        index: usize,
+        reach: usize,
+    ) -> Result<Option<std::ops::RangeInclusive<usize>>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.movable_range_for_loop(loop_id, index, reach)))
     }
 
     pub fn text_action_handler(
@@ -998,7 +1236,7 @@ impl<'doc> Page<'doc> {
             Ok(true)
         }))
         .unwrap_or(Err(Error::PageFault));
-        self.failed = result.is_err();
+        self.settle(&result);
         if matches!(result, Ok(true)) {
             self.leave_unseen_focus(host)?;
         }
@@ -1040,6 +1278,27 @@ impl<'doc> Page<'doc> {
             dispatched |= self.perform_text_action(&now, "enter", host)?;
         }
         Ok(dispatched)
+    }
+
+    pub fn menu_rows(&mut self, entries: &[crate::controls::submenu::Entry], at: Point, highlight: bool) -> Result<crate::controls::submenu::Rows> {
+        let mut frames = vec![None; entries.len()];
+        self.sync_controls()?;
+        let state = self.interaction.as_ref().ok_or(Error::PageFault)?;
+        let size = self.surface.viewport;
+        let viewport = Frame { width: size.width, height: size.height, ..Default::default() };
+        for index in 0..self.session.instances().len() {
+            let Some(e) = self.layout.element(index) else { continue };
+            let name = self.layout.id(&self.session, e);
+            let Some(suffix) = name.strip_prefix("menu.") else { continue };
+            if suffix.starts_with('0') && suffix.len() > 1 || !suffix.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                continue;
+            }
+            let Some(row) = suffix.parse::<usize>().ok().filter(|&i| i < entries.len()) else { continue };
+            if frames[row].is_none() && entries[row].selectable {
+                frames[row] = state.view.popover_anchor(index as u32, None, viewport);
+            }
+        }
+        Ok(crate::controls::submenu::rows(entries, at, highlight, |i| frames[i]))
     }
 
     pub fn popover_anchor(&mut self, id: &str) -> Result<Option<crate::model::Frame>> {
@@ -1327,7 +1586,7 @@ impl<'doc> Page<'doc> {
             Ok(())
         }))
         .unwrap_or(Err(Error::PageFault));
-        self.failed = result.is_err();
+        self.settle(&result);
         result?;
         self.leave_unseen_focus(host)
     }
@@ -1400,11 +1659,20 @@ impl<'doc> Page<'doc> {
         Ok(())
     }
 
+    fn settle<T>(&mut self, result: &Result<T>) {
+        self.failed = result.is_err();
+        self.retries = !matches!(result, Ok(_) | Err(Error::PageFault));
+        if let Some(state) = self.interaction.as_mut().filter(|_| result.is_err()) {
+            state.controls.pending_field = None;
+        }
+    }
+
     fn leave_unseen_focus(&mut self, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
         let Some(state) = &mut self.interaction else { return Ok(()) };
         let removed = std::mem::take(&mut state.controls.focus_is_removed) && state.controls.focus.is_none();
+        let closed = state.controls.focus.is_some_and(|instance| self.layout.closes_field(&state.view, instance));
         let focused = state.controls.focus.and_then(|instance| self.layout.element(instance as usize));
-        if !removed && !focused.is_some_and(|e| self.layout.is_out_of_sight(e)) {
+        if !removed && !closed && !focused.is_some_and(|e| self.layout.is_out_of_sight(e)) {
             return Ok(());
         }
         self.failed = true;
@@ -1418,7 +1686,7 @@ impl<'doc> Page<'doc> {
             self.present_with_field(self.surface, host, false, None, Some(captured))
         }))
         .unwrap_or(Err(Error::PageFault));
-        self.failed = result.is_err();
+        self.settle(&result);
         result
     }
 
@@ -1444,6 +1712,7 @@ impl<'doc> Page<'doc> {
             media.follow(surface.now, host);
         }
         self.layout.layout.scale = surface.grid.factor * surface.grid.backing;
+        self.layout.layout.interface_scale = surface.grid.factor;
         self.layout.layout.right_to_left = surface.right_to_left;
         self.layout.row_keep = surface.row_keep;
         self.layout.reduces_transparency = surface.reduces_transparency;
@@ -1502,7 +1771,7 @@ impl<'doc> Page<'doc> {
             self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
         }
         self.layout.outlined_at(surface.now, self.session.revision());
-        if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display)
+        if self.slides.display_rows(&mut self.layout, &mut self.session, host, stage, surface.viewport, surface.grid, &mut self.display)?
             && !self.display.skip_field_labels
             && !self.display.flat_dirty
         {

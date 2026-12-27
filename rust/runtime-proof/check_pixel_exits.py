@@ -3,12 +3,46 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 from pixels import page
 from replay import prepare
 
 
 def check(swift, native):
+    replay_exit(swift, native, "successive groups", '''state phase = 0
+on change() { phase = 1 }
+on hide() { phase = 2 }
+ZStack {
+ Rect().fill("#ffffff").frame(width:156,height:76)
+ ZStack {
+  for i in (phase == 0 ? [1,2] : phase == 1 ? [3] : []) key i {
+   ZStack {
+    Rect().fill(i == 2 ? "#2255ff" : "#dd3344").frame(width:40,height:36)
+   }.transition("|fade/0.2")
+  }
+ }
+}''', [{"handle": {"name": "change", "args": []}}])
+    replay_exit(swift, native, "unseen lazy rows in successive exits", '''state phase = 0
+on change() { phase = 1 }
+on hide() { phase = 2 }
+component Row(i) {
+    if i == 5 || i == 8 {
+        HStack { Spacer() }.frame(height: 0).fillWidth()
+    } else {
+        ZStack { Rect().fill(i <= 4 ? "#3377ee" : "#dd3355").frame(width: 148, height: 16) }.transition("|fade/0.2")
+    }
+}
+ZStack {
+    Rect().fill("#ffffff").frame(width: 156, height: 76)
+    ScrollView {
+        List(spacing: 0) {
+            for i in (phase == 1 ? [5, 6] : []) key i { Row(i: i) }
+            for i in (phase == 0 ? [1] : phase == 1 ? [7] : []) key i { Row(i: i) }
+            for i in (phase == 0 ? [2, 3, 4] : phase == 1 ? [8, 9] : []) key i { Row(i: i) }
+        }
+    }.fillHeight()
+}.fillWidth().fillHeight()''', [{"handle": {"name": "change", "args": []}}])
     replay_exit(swift, native, "explicit exit", group("", '.transition("fade/0.2/linear|fade/0.2/linear")'))
     replay_exit(swift, native, "timed exit", group("meta structuralAnimation = 0.2", ""))
     replay_exit(swift, native, "resize before the parent first appears", '''state phase = 0
@@ -40,6 +74,46 @@ ZStack {
     }
 }
 ''', [{"handle": {"name": "show", "args": []}}, {"advance": 500}, {"advance": 5000}])
+    replay_exit(swift, native, "resizing backdrop", '''state narrow = false
+state shown = true
+on resize() { narrow = true }
+on hide() { shown = false }
+
+ZStack(alignment: .topLeading) {
+    Rect().fill("#975dee").frame(width: 150, height: 74)
+    if shown {
+        ZStack { Spacer() }.frame(width: narrow ? 64 : 130, height: 44)
+            .backdrop(material: "ultraDark").cornerRadius(10).margin(leading: 10, top: 12)
+            .animation(duration: 0.2, curve: "easeOut").transition("|fade/0.2")
+    }
+}
+''', [{"handle": {"name": "resize", "args": []}}])
+    replay_exit(swift, native, "a hosted slot in a departing group", '''state open = true
+on hide() { open = false }
+ZStack {
+    Rect().fill("#194673").frame(width: 140, height: 68)
+    if open {
+        ZStack {
+            Rect().fill("#ffffff").frame(width: 110, height: 52)
+            ZStack {
+                Media("emptySlot").frame(width: 64, height: 34).transition("springGrow@0.1|fade")
+            }.frame(width: 88, height: 42)
+        }.transition("|fade/0.2")
+    }
+}''', slots=("emptySlot",))
+    with patch.dict("os.environ", LOOM_PROOF_BENCH_PICTURES="1"):
+        replay_exit(swift, native, "sticker in a leaving panel", '''state shown = true
+on hide() { shown = false }
+
+ZStack {
+    Rect().fill("#294662").frame(width: 140, height: 68)
+    if shown {
+        ZStack {
+            Media("sticker:3").frame(width: 48, height: 48)
+        }.frame(width: 72, height: 56).background("#ffffff").transition("|fade/0.25")
+    }
+}
+''')
     replay_exit(swift, native, "first push", '''state visible = true
 state direction = ""
 on hide() {
@@ -167,7 +241,7 @@ ZStack {
 '''
 
 
-def replay_exit(swift, native, name, body, first=()):
+def replay_exit(swift, native, name, body, first=(), slots=()):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         source = root / "exit.loom"
@@ -185,7 +259,7 @@ def replay_exit(swift, native, name, body, first=()):
         results = page(row, swift, native, 60, root)
         for scale in ("1", "2"):
             frame = results[scale]
-            if (frame["status"] != "equal" or frame.get("unboundMedia")
+            if (frame["status"] != "equal" or tuple(frame.get("unboundMedia", [])) != slots
                     or frame["nonuniformFrames"] != frame["steps"] or frame["steps"] < 7):
                 raise ValueError(f"{name} at {scale}x: {frame}")
 

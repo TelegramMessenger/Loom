@@ -57,11 +57,13 @@ pub struct Source {
     pub matched: Vec<(Range<usize>, u32)>,
     pub slides: Range<usize>,
     waves: Vec<u64>,
+    pub entered: Option<Pose>,
     pub id: u64,
     pub start: usize,
     pub end: usize,
     element: u32,
     frame: Frame,
+    anchor: [f64; 2],
     departure: Arc<Departure>,
     row: Option<Row>,
 }
@@ -149,6 +151,7 @@ pub struct Sample {
     pub time: f64,
     pub id: u64,
     pub frame: Frame,
+    pub anchor: [f64; 2],
     pub pose: Pose,
     pub sinks: bool,
     pub before: Option<usize>,
@@ -158,7 +161,7 @@ pub struct Sample {
 impl Sample {
     fn painted_at(&self, commands: &[Command]) -> usize {
         let end = || commands.iter().rev().find_map(|command| match command.step {
-            Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_), end }
+            Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Transform(_), end }
                 if Some(command.element) == self.host => Some(end as usize),
             _ => None,
         });
@@ -169,6 +172,7 @@ impl Sample {
 struct Active {
     element: u32,
     frame: Frame,
+    anchor: [f64; 2],
     sinks: bool,
     host: Host,
     scale: Option<ExitScale>,
@@ -230,6 +234,7 @@ pub struct ExitGroups {
     taken_parts: Vec<(u64, u32, Option<u32>)>,
     dressed: Vec<u32>,
     dresses: Vec<u32>,
+    turned: Vec<(u32, [f64; 2])>,
     screen: Option<(InstanceId, Size, Grid)>,
     pub time: f64,
     known: [usize; 2],
@@ -248,7 +253,14 @@ impl PageLayout {
         !self.entrances.styles.is_empty() || self.structural_animation > 0. || self.animates
     }
 
-    fn exit_scale(&self, command: &Command, before: &[Command], element: u32, time: f64, fill: Option<Frame>) -> Option<ExitScale> {
+    fn exit_scale(
+        &self,
+        command: &Command,
+        (before, turned): (&[Command], &[(u32, [f64; 2])]),
+        element: u32,
+        time: f64,
+        fill: Option<Frame>,
+    ) -> Option<ExitScale> {
         if self.movers.motions.is_empty() {
             return None;
         }
@@ -276,17 +288,23 @@ impl PageLayout {
         {
             return None;
         }
-        let [x, y] = if let Some(frame) = fill {
-            self.pivot(element, frame)
-        } else {
+        let [x, y] = self.pivot(element, fill.unwrap_or_else(|| {
             let node = self.layout.tree.n(element);
-            let (frame, [x, y]) = (node.frame, self.content_origin(node.parent, false));
-            [x + frame.x + frame.width / 2., y + frame.y + frame.height / 2.]
-        };
-        let center = before.iter().rev().fold(Affine::moved(x, y).then(t), |center, outer| match outer.step {
-            Step::Group { effect: Effect::Transform(t), end } if end as usize > before.len() => center.then(t),
-            _ => center,
-        });
+            let [x, y] = self.content_origin(node.parent, false);
+            Frame { x: x + node.frame.x, y: y + node.frame.y, ..node.frame }
+        }));
+        let mut center = Affine::moved(x, y).then(t);
+        for outer in before.iter().rev() {
+            let Step::Group { effect: Effect::Transform(t), end } = outer.step else { continue };
+            if end as usize <= before.len() {
+                continue;
+            }
+            if let Some(&(_, [x, y])) = turned.iter().find(|(element, _)| *element == outer.element) {
+                center = center.then(Affine::moved(x, y));
+                break;
+            }
+            center = center.then(t);
+        }
         ExitScale::capture(track, time, [center.tx, center.ty])
     }
 
@@ -399,6 +417,36 @@ impl PageLayout {
         self.exit_owner(parent, None).map(|_| moving)
     }
 
+    pub fn entering(&self, element: u32, [x, y]: [f64; 2]) -> Option<(f64, Affine)> {
+        let pose = self.entrances.pose(element).filter(|pose| pose.opacity > 0. && self.leaves_whole(element))?;
+        if pose.scale == 1. && pose.offset.x == 0. && pose.offset.y == 0. {
+            return Some((pose.opacity, Affine::moved(0., 0.)));
+        }
+        let Frame { width, height, .. } = self.layer(element, self.layout.tree.n(element).frame);
+        let turn = Turn { scale: [pose.scale; 2], ..Turn::STILL };
+        let turned = self.turned(element, turn, Frame { x, y, width, height });
+        Some((pose.opacity, turned.then(Affine::moved(pose.offset.x, pose.offset.y))))
+    }
+
+    pub(in crate::display) fn leave_unseen(&mut self, element: u32) {
+        let mut rest = self.layout.tree.children(element).to_vec();
+        while let Some(child) = rest.pop() {
+            self.movers.leave_unseen(child);
+            rest.extend_from_slice(self.layout.tree.children(child));
+        }
+    }
+
+    fn leaves_whole(&self, element: u32) -> bool {
+        (self.entrances.has_style(element) || self.leaves_alone(element))
+            && !(self.matching.matches_views && self.holds_matched(element))
+    }
+
+    fn holds_matched(&self, element: u32) -> bool {
+        let tree = &self.layout.tree;
+        tree.n(element).kind == Kind::Media || self.matching.named(element)
+            || tree.children(element).iter().any(|&child| self.holds_matched(child))
+    }
+
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
             if self.entrances.has_style(e) || self.leaves_alone(e) {
@@ -502,9 +550,9 @@ impl PageLayout {
         if turn == Turn::STILL || self.matching.arriving_frame(element).is_some() {
             return frame;
         }
-        let center = Frame { x: frame.x + frame.width / 2., y: frame.y + frame.height / 2., width: 0., height: 0. };
-        let placed = self.turned(element, turn, frame).bounds(center);
-        Frame { x: frame.x + placed.x - center.x, y: frame.y + placed.y - center.y, ..frame }
+        let [x, y] = self.pivot(element, frame);
+        let placed = self.turned(element, turn, frame).bounds(Frame { x, y, width: 0., height: 0. });
+        Frame { x: frame.x + placed.x - x, y: frame.y + placed.y - y, ..frame }
     }
 
     fn shown_frame_at(&self, element: u32, origin: [f64; 2]) -> Frame {
@@ -566,6 +614,7 @@ impl ExitGroups {
         self.orders.clear();
         self.dressed.clear();
         self.dresses.clear();
+        self.turned.clear();
         self.sources.clear();
         self.slides = Default::default();
         self.places = Vec::new();
@@ -579,6 +628,11 @@ impl ExitGroups {
 
     pub(crate) fn dresses(&self, element: u32) -> bool {
         self.dresses.binary_search(&element).is_ok()
+    }
+
+    pub fn turned(&self, element: u32) -> Option<[f64; 2]> {
+        let at = self.turned.binary_search_by_key(&element, |&(turned, _)| turned).ok()?;
+        Some(self.turned[at].1)
     }
 
     pub fn is_open(&self, element: u32) -> bool {
@@ -602,6 +656,7 @@ impl ExitGroups {
         grid: Grid,
         commands: &[Command],
         waves: &[(u32, u64)],
+        turns: &[(usize, [f64; 2])],
         wake: &mut Option<f64>,
     ) {
         self.samples.clear();
@@ -609,6 +664,7 @@ impl ExitGroups {
         self.waves.clear();
         self.orders.clear();
         self.dressed.clear();
+        self.turned.clear();
         let Some(stage) =
             stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
         else {
@@ -680,6 +736,7 @@ impl ExitGroups {
             let data = Active {
                 element: source.element,
                 frame: source.frame,
+                anchor: source.anchor,
                 sinks: source.departure.sinks,
                 host: source.host,
                 scale: source.scale.take(),
@@ -690,21 +747,24 @@ impl ExitGroups {
             };
             if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(page), data, now) {
                 let parent = source.parent.filter(|_| !source.departure.sinks && !source.departure.lifts);
-                let trail = match parent.and_then(|host| orders.after(page, source.id, host)) {
-                    Some(views) => {
+                let former = parent.and_then(|host| orders.after(page, source.id, host));
+                let rank = former.as_ref().map(|(_, rank)| *rank);
+                let trail = match former {
+                    Some((views, _)) => {
                         let around = std::iter::successors(parent.map(|(host, _)| host), |&e| Some(page.layout.tree.n(e).parent).filter(|&e| e != NIL)).collect::<Vec<_>>();
                         let above = places.iter().filter(|place| place.start >= source.end && around.contains(&place.element)).take(TRAIL);
                         Trail { views, over: above.map(|place| (place.element, place.id, place.run.len())).collect(), parent }
                     }
                     None => Trail { views: later(&places, source).map(|place| (place.element, place.id)).collect(), over: Arc::default(), parent: None },
                 };
-                let (start, rank) = match source.parent {
+                let (start, rank) = match (rank, source.parent) {
+                    (Some(rank), _) => (source.start, rank),
                     _ if source.departure.lifts => (usize::MAX, usize::MAX),
-                    Some((owner, _)) => {
+                    (_, Some((owner, _))) => {
                         let earlier = places.iter().take_while(|place| place.start < source.start);
                         (source.start, earlier.filter(|place| place.scope == source.scope && place.parent == owner).count())
                     }
-                    None => (source.start, 0),
+                    _ => (source.start, 0),
                 };
                 let order = Order { painted: self.active.len(), parent: source.parent, rank };
                 self.active.push(OrderedExit { exit, trail, place: (start, true), order });
@@ -761,6 +821,7 @@ impl ExitGroups {
                             time: now,
                             id,
                             frame: active.frame,
+                            anchor: active.anchor,
                             pose,
                             sinks: active.sinks,
                             before: None,
@@ -803,11 +864,16 @@ impl ExitGroups {
                 };
                 let container = match command.step {
                     Step::Group { effect: Effect::Clip(_), .. } => Some((start + 1, false)),
-                    _ => commands.get(start..at).and_then(dressed).map(|look| {
+                    _ => commands.get(start..at).and_then(dressed).and_then(|look| {
+                        if look.is_turned {
+                            let turn = turns.binary_search_by_key(&start, |&(at, _)| at).ok()?;
+                            let ([x, y], [left, top]) = (page.content_origin(command.element, true), turns[turn].1);
+                            self.turned.push((command.element, [x - left, y - top]));
+                        }
                         if !look.is_clipped {
                             self.dressed.push(command.element);
                         }
-                        (start + look.content, look.is_clear)
+                        Some((start + look.content, look.is_clear))
                     }),
                 };
                 if let Some((content, is_clear)) = container
@@ -864,7 +930,7 @@ impl ExitGroups {
                 let scaling = commands.get(shown..at).and_then(|steps| {
                     let ([fill] | [_, fill]) = steps else { return None };
                     let Step::Fill { shell, .. } = fill.step else { return None };
-                    page.exit_scale(command, &commands[..start], fill.element, now, Some(shell.frame))
+                    page.exit_scale(command, (&commands[..start], &self.turned), fill.element, now, Some(shell.frame))
                 });
                 let color = commands.get(start..at).and_then(|steps| page.exit_color(steps, now)).map(|color| (start..at, color));
                 let kept = open.iter().zip(chain.iter().rev()).take_while(|((element, _), owner)| element == *owner).count();
@@ -916,6 +982,7 @@ impl ExitGroups {
         }
         self.dressed.sort_unstable();
         self.dressed.dedup();
+        self.turned.sort_unstable_by_key(|&(element, _)| element);
         if tracks {
             self.follow(page, commands, changed);
         }
@@ -1085,8 +1152,9 @@ impl ExitGroups {
         } else {
             None
         };
+        let scale = page.exit_scale(steps.first()?, (&commands[..range.start], &self.turned), element, now, None);
         self.sources.push(Source {
-            scale: page.exit_scale(steps.first()?, &commands[..range.start], element, now, None),
+            scale,
             motion,
             scope,
             is_unseen: false,
@@ -1099,11 +1167,13 @@ impl ExitGroups {
             matched: Vec::new(),
             slides: 0..0,
             waves: Vec::new(),
+            entered: page.entrances.pose(element).filter(|pose| pose.opacity > 0. && pose.scale > 0.),
             id: departure.element.0,
             start: range.start,
             end: range.end,
             element,
             frame: page.turned_frame(element, frame),
+            anchor: page.pivot(element, Frame { x: 0., y: 0., width: 1., height: 1. }),
             row: page.row_around(element),
             departure,
         });
@@ -1150,20 +1220,25 @@ fn dressed_around(page: &PageLayout, dressed: &[u32], inner: u32, outer: Option<
 
 struct Look {
     content: usize,
+    is_turned: bool,
     is_clipped: bool,
     is_clear: bool,
 }
 
 fn dressed(steps: &[Command]) -> Option<Look> {
     let first = steps.first()?;
-    let (mut content, mut is_dressed, mut is_clear, mut is_clipped) = (0, false, true, false);
+    let (mut content, mut is_dressed, mut is_turned, mut is_clear, mut is_clipped) = (0, false, false, true, false);
     while !is_clipped
         && let Some(Command { element, step: Step::Group { effect, end }, .. }) = steps.get(content)
         && *element == first.element
         && matches!(first.step, Step::Group { end: last, .. } if last == *end)
     {
         match effect {
-            Effect::Transform(by) if content == 0 && (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) => {}
+            Effect::Transform(by) if content == 0 => {
+                is_turned = (by.a, by.b, by.c, by.d) != (1., 0., 0., 1.);
+                (is_dressed, is_clear) = (is_turned, !is_turned);
+            }
+            Effect::Mix(_) | Effect::Project { .. } if is_turned => return None,
             Effect::Opacity(by) => (is_dressed, is_clear) = (true, is_clear && *by == 1.),
             Effect::Blur(_) => (is_dressed, is_clear) = (true, false),
             Effect::Clip(_) if is_dressed => (is_clipped, is_clear) = (true, false),
@@ -1171,7 +1246,7 @@ fn dressed(steps: &[Command]) -> Option<Look> {
         }
         content += 1;
     }
-    is_dressed.then_some(Look { content, is_clipped, is_clear })
+    is_dressed.then_some(Look { content, is_turned, is_clipped, is_clear })
 }
 
 fn only_shifts(steps: &[Command]) -> bool {

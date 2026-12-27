@@ -8,6 +8,7 @@ use crate::{
 };
 use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage};
 
+mod layers;
 mod text;
 pub use text::{GlyphMask, GlyphSource};
 
@@ -183,11 +184,11 @@ impl Painter<'_> {
                 None,
                 1.,
             ),
-            Layer::Transform(_) => return Err(Unsupported("transform")),
+            Layer::Transform(t) => return self.turned(image, t, children, clip),
             Layer::Mask { .. } => return Err(Unsupported("mask")),
             Layer::Cut { .. } => return Err(Unsupported("cutout")),
             Layer::CrossFade { .. } => return Err(Unsupported("cross-fade")),
-            Layer::Blur(_) => return Err(Unsupported("blur")),
+            Layer::Blur(sigma) => return self.blurred(image, sigma, children, clip),
             Layer::ContentShadow { .. } => return Err(Unsupported("shadow")),
             Layer::Blend { .. } => return Err(Unsupported("blend")),
         };

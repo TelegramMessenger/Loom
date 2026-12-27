@@ -751,3 +751,224 @@ mod walk_tests {
         assert_eq!(within(isize::MIN, 6, 3, 2, 12), -1);
     }
 }
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Release {
+    pub multiple: bool,
+    pub compare: bool,
+    pub extend: bool,
+    pub seek: bool,
+    pub handled: bool,
+}
+pub fn release(
+    clicks: isize,
+    shift: bool,
+    native: bool,
+    anchored: bool,
+    pressed: bool,
+    same: bool,
+    length: isize,
+    selected: bool,
+) -> Release {
+    let press = selection(clicks, shift, native, false, false);
+    Release {
+        multiple: press.multiple,
+        compare: press.words && pressed && same && length > 0,
+        extend: press.extend && selected,
+        seek: native && !anchored,
+        handled: selected || anchored,
+    }
+}
+pub fn copy_source(hosted: bool, paragraph: bool, original: bool, matching: bool) -> u8 {
+    if original && matching {
+        1
+    } else if hosted && paragraph {
+        2
+    } else {
+        0
+    }
+}
+pub fn copy_links(library: bool, markdown: bool) -> u8 {
+    if library {
+        1
+    } else if markdown {
+        2
+    } else {
+        0
+    }
+}
+pub fn menu_passive(text: bool, selectable: bool, disabled: bool, direct: bool) -> bool {
+    text && !selectable && !disabled && direct
+}
+#[cfg(test)]
+mod copying_tests {
+    use super::*;
+    #[test]
+    fn original_formatting_requires_the_exact_displayed_text() {
+        assert_eq!(copy_source(true, true, true, true), 1);
+        assert_eq!(copy_source(true, true, true, false), 2);
+        assert_eq!(copy_source(false, true, true, false), 0);
+        assert_eq!(copy_links(false, true), 2);
+        assert_eq!(copy_links(true, true), 1);
+    }
+    #[test]
+    fn release_distinguishes_dragged_words_from_extension() {
+        let words = release(2, false, true, true, true, true, 4, true);
+        assert!(words.compare && words.handled && !words.extend);
+        let shift = release(1, true, true, false, false, true, 2, true);
+        assert!(shift.extend && shift.seek && !shift.compare);
+        assert!(!release(1, true, false, false, false, false, 0, false).handled);
+    }
+}
+
+pub fn simple_text(page: u64) -> bool {
+    use loom_runtime::layout::tree::Kind::{self, *};
+    crate::with_page_snapshot(page, |s| {
+        let tree = &s.session.document().tree;
+        tree.nodes.iter().all(|n| {
+            matches!(
+                Kind::from_code(n.kind),
+                Some(Text | VStack | HStack | ZStack | Spacer | Rect)
+            )
+        }) && !tree.properties.iter().any(|p| {
+            matches!(
+                p.key,
+                241 | 125 | 79 | 42 | 47 | 46 | 146 | 147 | 135 | 84 | 72 | 173 | 149
+            )
+        })
+    })
+    .unwrap_or(false)
+}
+pub fn ready(
+    live: bool,
+    deferred: bool,
+    simple: bool,
+    rows: bool,
+    pending: bool,
+    working: bool,
+) -> bool {
+    live && deferred && simple && !rows && !pending && !working
+}
+pub fn plane(
+    hidden: bool,
+    opacity: f64,
+    mask: bool,
+    shader: bool,
+    filters: bool,
+    affine: bool,
+    identity: bool,
+) -> bool {
+    !hidden && opacity > 0. && !mask && !shader && !filters && affine && identity
+}
+pub fn supported_node(
+    count: usize,
+    kind: u8,
+    pager: bool,
+    width: f64,
+    height: f64,
+    plain: bool,
+    has_runs: bool,
+) -> u8 {
+    use loom_runtime::layout::tree::Kind;
+    if count > 2048 || !plain || !supports(kind, pager, width, height) {
+        0
+    } else if Kind::from_code(kind) == Some(Kind::Text) && has_runs {
+        2
+    } else {
+        1
+    }
+}
+#[cfg(test)]
+mod displayed_tests {
+    use super::*;
+    #[test]
+    fn pending_rows_cannot_be_searched_as_the_previous_display() {
+        assert!(ready(true, true, true, false, false, false));
+        assert!(!ready(true, true, true, true, false, false));
+        assert!(!ready(true, true, true, false, true, false));
+        assert!(plane(false, 1., false, false, false, true, true));
+        assert!(!plane(false, 1., true, false, false, true, true));
+        assert!(!plane(true, 1., false, false, false, true, true));
+    }
+    #[test]
+    fn rich_text_checks_every_image_and_rejects_host_content() {
+        let check = |n, runs| {
+            supported_node(
+                n,
+                loom_runtime::layout::tree::Kind::Text as u8,
+                false,
+                0.,
+                0.,
+                true,
+                runs,
+            )
+        };
+        assert_eq!(check(2048, true), 2);
+        assert_eq!(check(2048, false), 1);
+        assert_eq!(check(2049, false), 0);
+    }
+}
+
+pub fn copier(after: u8, rich: bool, plain: bool) -> u8 {
+    if after == 0 && rich { 1 }
+    else if after <= 1 && plain { 2 }
+    else { 0 }
+}
+
+#[test]
+fn copying_tries_the_rich_handler_before_plain_text_and_then_the_host() {
+    assert_eq!(copier(0,true,true),1);
+    assert_eq!(copier(0,false,true),2);
+    assert_eq!(copier(1,true,true),2);
+    assert_eq!(copier(1,true,false),0);
+    assert_eq!(copier(2,true,true),0);
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Match {
+    generation: [u8; 16],
+    index: isize,
+    start: isize,
+    length: isize,
+}
+
+pub fn accepts(hits: &[Match], current: Match, lengths: &[i64]) -> bool {
+    let mut found = current.index < 0;
+    for hit in hits {
+        let Some(&limit) = lengths.get(hit.index as usize) else { return false };
+        if hit.generation != current.generation || hit.length <= 0 || !loom_runtime::controls::shown_text::holds(hit.start,hit.length,limit as isize) {
+            return false;
+        }
+        found |= *hit == current;
+    }
+    found
+}
+
+pub fn runs(hits: &[Match], ends: &mut [i64]) -> usize {
+    let mut used = 0;
+    for (i, hit) in hits.iter().enumerate() {
+        if hits.get(i+1).is_none_or(|next| next.index != hit.index || next.generation != hit.generation) {
+            ends[used] = (i+1) as i64;
+            used += 1;
+        }
+    }
+    used
+}
+
+#[test]
+fn runs_keep_search_order_and_refuse_stale_generations() {
+    let a = Match { length: 1, ..Default::default() };
+    let b = Match { index: 1, ..a };
+    let c = Match { generation: [1;16], ..a };
+    let mut ends = [0;5];
+    assert_eq!(runs(&[a,a,b,a,c], &mut ends),4);
+    assert_eq!(ends,[2,3,4,5,0]);
+    assert!(accepts(&[a,b], b, &[1,2]));
+    assert!(!accepts(&[a,b], c, &[1,2]));
+    assert!(!accepts(&[a,c], a, &[1]));
+    assert!(!accepts(&[a,b], b, &[1]));
+    assert!(!accepts(&[a,b], Match {start:1,..b}, &[1,2]));
+    assert!(!accepts(&[a,b], a, &[0,2]));
+}

@@ -19,6 +19,18 @@ package struct LoomBackdropStyle {
     }
 }
 
+extension Node {
+    package var hostsPlainTextField: Bool {
+        kind == .textField && !props.contains { prop in
+            if prop.key == .secure { return prop.value != .constant(.bool(false)) }
+            if prop.key == .secretField { return prop.value != .constant(.string("")) }
+            guard prop.key == .contentType else { return false }
+            guard case let .constant(value) = prop.value else { return true }
+            return ["password", "newPassword", "oneTimeCode"].contains(value.text)
+        }
+    }
+}
+
 extension Element {
     package static func isBoxKey(_ key: PropKey) -> Bool {
         switch key {
@@ -35,11 +47,31 @@ extension Element {
         return element
     }
 
-    package static func tapTarget(_ row: LoomElementRow, node: Int32, locals: [Value], action: Int32, frame: CGRect) -> Element {
+    package static func hostedField(_ previous: Element?, node: Int32, props: [Prop], locals: [Value], style: Style, font: FontSpec, foreground: ColorRef?) -> Element {
+        let field = previous ?? Element(node: node, kind: .textField, scope: LocalScope.make(locals))
+        field.updateStyle { s in
+            s = style; s.font = font; s.foreground = foreground
+            for prop in props {
+                switch (prop.key, prop.value) {
+                case let (.binding, .binding(slot)): s.binding = slot
+                case let (.onChange, .action(action)): s.onChange = action
+                case let (.onRemove, .action(action)): s.onRemove = action
+                case let (.onFocus, .action(action)): s.onFocus = action
+                case let (.onTap, .action(action)): s.onTap = action
+                default: break
+                }
+            }
+        }
+        if !field.scope.elementsEqual(locals) { field.scope.assign(locals) }
+        field.styleStamp &+= 1
+        return field
+    }
+
+    package static func tapTarget(_ row: LoomElementRow, node: Int32, locals: [Value], action: Int32, frame: CGRect, menu: Bool = false) -> Element {
         let element = Element(node: node, kind: row.kind, scope: LocalScope.make(locals))
         element.updateStyle { style in
             for (key, value) in row.properties { style.apply(key, value) }
-            style.onTap = action
+            if menu { style.onMenu = action } else { style.onTap = action }
         }
         element.frame = frame
         return element
@@ -61,14 +93,14 @@ extension Element {
                     }
                 }
             }
+            if row.kind == .text, element.storedStyle.layoutDirection == Style.rightToLeftDirection { element.storedDirection = Element.directionRTL }
             if let child = chain.last {
                 element.children = [child]
                 child.parent = element
             }
             chain.append(element)
         }
-        guard let element = chain.first else { return nil }
-        return (element, Array(chain.dropFirst()))
+        return chain.first.map { ($0, Array(chain.dropFirst())) }
     }
 
     package func place(_ size: CGSize) {
@@ -79,6 +111,7 @@ extension Element {
 
     package func adoptRustScroll(content: CGSize, size: CGSize, offset: CGPoint) {
         let bounce = kind == .scroll ? overscroll : 0
+        rendered = true
         frame.size = size
         contentSize = content
         scrollOffset = kind == .scroll ? CGPoint(x: offset.x, y: offset.y + bounce) : offset
