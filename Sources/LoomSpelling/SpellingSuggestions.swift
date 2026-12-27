@@ -131,7 +131,7 @@ final class SpellingSuggester {
         word.first != 0x2D && works {
             let verdict = reader.look(word, hash: hash)
             if let reading = verdict.reading {
-                let set = reader.stem(reading)
+                let set = words.flags(reading.word)
                 return !reader.has(set, rules.noSuggest) && !(rules.substandard != 0 && reader.has(set, rules.substandard))
             }
             return joins && verdict.answer == .unknown && reader.joins(word, capital: false)
@@ -140,7 +140,8 @@ final class SpellingSuggester {
 
     private func offer(_ word: [UInt16], hash: SpellingHash? = nil, joins: Bool) {
         let hash = hash ?? SpellingHash(word, word.indices)
-        guard left > 0, !word.isEmpty, !joins || joined < Self.joinedWords, tried.insert(word, hash: hash), suits(word, hash: hash, joins: joins), seen.insert(word).inserted else { return }
+        guard left > 0, !word.isEmpty, !joins || joined < Self.joinedWords, tried.insert(word, hash: hash), suits(word, hash: hash, joins: joins) else { return }
+        guard seen.insert(word).inserted else { return }
         if joins { joined += 1 }
         found.append(word)
     }

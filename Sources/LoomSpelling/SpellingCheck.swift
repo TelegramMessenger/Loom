@@ -44,36 +44,27 @@ extension SpellingReader {
             return look(word + [0x2E], capitals: capitals)
         }
 
-        switch shape {
-        case .lower, .mixed, .mixedTitle:
-            let found = simple(word)
-            if found.answer != .unknown { return found.answer }
-            return joins(word, capital: shape == .mixedTitle) ? .known : .unknown
-        case .title, .upper:
-            let isUpper = shape == .upper
-            let found = simple(word, capitals: isUpper)
-            if found.answer != .unknown { return found.answer }
-            if joins(word, capital: true) { return .known }
-            if isUpper {
-                let answer = afterApostrophe(word)
-                if answer != .unknown { return answer }
-                if dictionary.rules.checksSharps, sharpened(word) { return .known }
-            }
-            let low = dictionary.rules.letters.lower(word)
-            if isUpper {
-                let title = dictionary.rules.letters.title(low), found = simple(title, capitals: true)
-                if found.answer == .forbidden { return .forbidden }
-                if found.answer == .known, !keepsCase(found.reading) || dictionary.rules.checksSharps && !low.contains(0xDF) { return .known }
-                if joins(title, capital: true) { return .known }
-            }
-            let plain = simple(low)
-            if plain.answer == .forbidden { return .forbidden }
-            if plain.answer == .known {
-                guard keepsCase(plain.reading) else { return .known }
-                return dictionary.rules.checksSharps && low.contains(0xDF) && !(isUpper && word.contains(0xDF)) ? .known : .unknown
-            }
-            return joins(low, capital: true) ? .known : .unknown
+        let isUpper = shape == .upper, found = simple(word, capitals: isUpper)
+        if found.answer != .unknown { return found.answer }
+        if joins(word, capital: shape != .lower && shape != .mixed) { return .known }
+        guard isUpper || shape == .title else { return .unknown }
+        let low = dictionary.rules.letters.lower(word)
+        if isUpper {
+            let answer = afterApostrophe(word)
+            if answer != .unknown { return answer }
+            if dictionary.rules.checksSharps, sharpened(word) { return .known }
+            let title = dictionary.rules.letters.title(low), found = simple(title, capitals: true)
+            if found.answer == .forbidden { return .forbidden }
+            if found.answer == .known, !keepsCase(found.reading) || dictionary.rules.checksSharps && !low.contains(0xDF) { return .known }
+            if joins(title, capital: true) { return .known }
         }
+        let plain = simple(low)
+        if plain.answer == .forbidden { return .forbidden }
+        if plain.answer == .known {
+            guard keepsCase(plain.reading) else { return .known }
+            return dictionary.rules.checksSharps && low.contains(0xDF) && !(isUpper && word.contains(0xDF)) ? .known : .unknown
+        }
+        return joins(low, capital: true) ? .known : .unknown
     }
 
     private func afterApostrophe(_ word: [UInt16]) -> Answer {

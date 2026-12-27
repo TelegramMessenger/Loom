@@ -22,15 +22,12 @@ final class SpellingReader {
 
     @discardableResult
     func spend(_ steps: Int = 1) -> Bool {
-        left = max(0, left - steps)
-        return left > 0
+        dictionary.spend(steps, &left)
     }
 
     func rest() { left = Self.effort }
 
     func has(_ set: UInt32, _ flag: UInt16) -> Bool { dictionary.has(set, flag) }
-
-    func stem(_ reading: Reading) -> UInt32 { dictionary.words.flags(reading.word) }
 
     func each(_ word: [UInt16], _ range: Range<Int>, hash: SpellingHash? = nil, _ search: inout some SpellingSearch) {
         var left = left

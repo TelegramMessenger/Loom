@@ -81,7 +81,8 @@ public final class LoomSpellingChecker {
     }
 
     public func ignore(_ word: String) {
-        if ignored.insert(plain(word)).inserted { changed() }
+        guard ignored.insert(plain(word)).inserted else { return }
+        changed()
     }
 
     public func learn(_ word: String) {

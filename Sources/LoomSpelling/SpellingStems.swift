@@ -40,21 +40,26 @@ extension LoomSpellingDictionary {
     }
 
     private func suffixed(_ word: [UInt16], _ range: Range<Int>, _ hash: SpellingHash, by prefixes: [Int], _ left: inout Int, _ search: inout some SpellingSearch) -> Bool {
-        var start = hash, node = 0, rest = range
         let cost = 2 + range.count / 8
+        return endings(word, range, hash) { group, rest, start in
+            guard spend(cost, &left) else { return false }
+            let strip = rules.suffixes.groups[group].strip, following = rules.suffixes.groups[group].following
+            guard !rest.isEmpty || rules.stripsFully && !strip.isEmpty else { return false }
+            let hash = start.followed(by: rules.suffixes.groups[group].tail)
+            if ends(word, rest, group, hash, by: prefixes, &left, &search) { return true }
+            guard !following.isEmpty, spend(following.count, &left) else { return false }
+            let outer = rules.suffixes.members[following].filter { rules.suffixes.holds($0, word, rest) }
+            guard !outer.isEmpty else { return false }
+            let inner = strip.isEmpty ? word : Array(word[rest]) + rules.suffixes.letters[strip]
+            return twice(inner, strip.isEmpty ? rest : inner.indices, hash, by: outer, prefixes, &left, &search)
+        }
+    }
+
+    @inline(__always)
+    private func endings(_ word: [UInt16], _ range: Range<Int>, _ hash: SpellingHash, _ isFound: (_ group: Int, _ rest: Range<Int>, _ start: SpellingHash) -> Bool) -> Bool {
+        var start = hash, node = 0, rest = range
         while true {
-            for group in rules.suffixes.groups(at: node) {
-                guard spend(cost, &left) else { continue }
-                let strip = rules.suffixes.groups[group].strip, following = rules.suffixes.groups[group].following
-                guard !rest.isEmpty || rules.stripsFully && !strip.isEmpty else { continue }
-                let hash = start.followed(by: rules.suffixes.groups[group].tail)
-                if ends(word, rest, group, hash, by: prefixes, &left, &search) { return true }
-                guard !following.isEmpty, spend(following.count, &left) else { continue }
-                let outer = rules.suffixes.members[following].filter { rules.suffixes.holds($0, word, rest) }
-                guard !outer.isEmpty else { continue }
-                let inner = strip.isEmpty ? word : Array(word[rest]) + rules.suffixes.letters[strip]
-                if twice(inner, strip.isEmpty ? rest : inner.indices, hash, by: outer, prefixes, &left, &search) { return true }
-            }
+            for group in rules.suffixes.groups(at: node) where isFound(group, rest, start) { return true }
             guard !rest.isEmpty, let next = rules.suffixes.node(after: node, word[rest.upperBound - 1]) else { return false }
             start.remove(word[rest.upperBound - 1])
             (node, rest) = (next, rest.dropLast())
@@ -87,16 +92,10 @@ extension LoomSpellingDictionary {
     }
 
     private func twice(_ word: [UInt16], _ range: Range<Int>, _ hash: SpellingHash, by outer: [Int], _ prefixes: [Int], _ left: inout Int, _ search: inout some SpellingSearch) -> Bool {
-        var start = hash, node = 0, rest = range
-        while true {
-            for group in rules.suffixes.groups(at: node) {
-                let leading = rules.suffixes.groups[group].leading, strip = rules.suffixes.groups[group].strip
-                guard !leading.isEmpty, spend(1 + leading.count * outer.count, &left), !rest.isEmpty || rules.stripsFully && !strip.isEmpty else { continue }
-                if both(word, rest, group, start.followed(by: rules.suffixes.groups[group].tail), by: outer, prefixes, &left, &search) { return true }
-            }
-            guard !rest.isEmpty, let next = rules.suffixes.node(after: node, word[rest.upperBound - 1]) else { return false }
-            start.remove(word[rest.upperBound - 1])
-            (node, rest) = (next, rest.dropLast())
+        endings(word, range, hash) { group, rest, start in
+            let leading = rules.suffixes.groups[group].leading, strip = rules.suffixes.groups[group].strip
+            guard !leading.isEmpty, spend(1 + leading.count * outer.count, &left), !rest.isEmpty || rules.stripsFully && !strip.isEmpty else { return false }
+            return both(word, rest, group, start.followed(by: rules.suffixes.groups[group].tail), by: outer, prefixes, &left, &search)
         }
     }
 
@@ -154,7 +153,7 @@ extension LoomSpellingDictionary {
         return place != .alone || !has(set, rules.onlyInCompound)
     }
 
-    private func spend(_ steps: Int, _ left: inout Int) -> Bool {
+    func spend(_ steps: Int, _ left: inout Int) -> Bool {
         left = max(0, left - steps)
         return left > 0
     }
