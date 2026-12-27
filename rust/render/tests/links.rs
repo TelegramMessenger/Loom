@@ -246,6 +246,19 @@ fn the_named_overlay_covers_links() {
 }
 
 #[test]
+fn the_scroll_bar_covers_links() {
+    let line = r#"Text(spans: [["text": "twenty letters in all", "link": "a"]]).frame(width: 200, height: 20)"#;
+    let list = |lines: usize| {
+        let content = vec![line; lines].join(" ");
+        stack(&format!("ScrollView {{ VStack(spacing: 0) {{ {content} }} }}.frame(width: 200, height: 100).onLink {{ log = log + url }}"))
+    };
+    let on_bar = at(196., 10.);
+    assert_eq!(clicked(&list(20), FIRST), "a");
+    assert_eq!(clicked(&list(20), on_bar), "");
+    assert_eq!(clicked(&list(2), on_bar), "a");
+}
+
+#[test]
 fn only_a_press_and_its_release_ask_for_a_link() {
     let page = stack(&text(".onLink { log = log + url }"));
     let moves = [(0.1, Input::MovePress { point: FIRST, threshold: 3. }), (0.2, release(FIRST))];

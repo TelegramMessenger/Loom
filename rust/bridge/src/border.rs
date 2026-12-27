@@ -1155,6 +1155,68 @@ extern "C" fn loom_text_pairs(
     )
 }
 
+impl Number for text_tools::LoomTextEditMark {}
+
+fn lend_optional<T: Number, R>(
+    data: *const T,
+    length: usize,
+    work: impl FnOnce(Option<&[T]>) -> R,
+) -> R {
+    if length == 0 {
+        work(Some(&[]))
+    } else {
+        lend(data, length, work)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_edits(
+    text: *const u8,
+    length: usize,
+    marks: *const text_tools::LoomTextEditMark,
+    count: usize,
+    replacements: *const u8,
+    replacement_count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        crate::bytes(|| {
+            lend_optional(text, length, |text| {
+                lend_optional(marks, count, |marks| {
+                    lend_optional(replacements, replacement_count, |replacements| {
+                        text_tools::edits(text?, marks?, replacements?)
+                    })
+                })
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_field_text_runs(
+    text: *const u8,
+    length: usize,
+    starts: *const i64,
+    count: usize,
+    context: *mut std::ffi::c_void,
+    direction: Option<extern "C" fn(*mut std::ffi::c_void, usize, usize, usize) -> bool>,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        crate::bytes(|| {
+            let direction = direction?;
+            if context.is_null() {
+                return None;
+            }
+            lend_optional(text, length, |text| {
+                lend_optional(starts, count, |starts| {
+                    text_tools::field_runs(text?, starts?, |line, range| {
+                        direction(context, line, range.start, range.end)
+                    })
+                })
+            })
+        })
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_text_links(
     text: *const u16,
@@ -3003,18 +3065,21 @@ extern "C" fn loom_pose_slerp(
 }
 
 use scene::rig::{
-    self as rig_3d, LoomRigBinding, LoomRigFrame, LoomRigHit, LoomRigJoint, LoomRigLocomotion,
-    LoomRigMotion, LoomRigOptionalFloat, LoomRigPlayback, LoomRigPose, LoomRigQuaternion,
-    LoomRigQueries, LoomRigResult, LoomRigSpring, LoomRigSpringBinding, LoomRigSpringInput,
-    LoomRigVector,
+    self as rig_3d, LoomRigBinding, LoomRigChain, LoomRigFrame, LoomRigHit, LoomRigJoint,
+    LoomRigLocomotion, LoomRigMatrix, LoomRigMotion, LoomRigOptionalFloat, LoomRigPlayback,
+    LoomRigPose, LoomRigQuaternion, LoomRigQueries, LoomRigResult, LoomRigSpring,
+    LoomRigSpringBinding, LoomRigSpringInput, LoomRigVector,
 };
 
-numbers!(LoomRigHit LoomRigJoint LoomRigPose LoomRigSpring LoomRigSpringBinding LoomRigSpringInput);
+numbers!(LoomRigChain LoomRigHit LoomRigJoint LoomRigMatrix LoomRigPose LoomRigSpring);
+numbers!(LoomRigSpringBinding LoomRigSpringInput);
 
 const _: () = {
     assert!(size_of::<LoomRigHit>() == 5 * size_of::<u32>());
     assert!(size_of::<LoomRigJoint>() == 11 * size_of::<u32>());
     assert!(size_of::<LoomRigPose>() == 10 * size_of::<u32>());
+    assert!(size_of::<LoomRigMatrix>() == 16 * size_of::<u32>());
+    assert!(size_of::<LoomRigChain>() == (4 + 11 * 6) * size_of::<u32>());
     assert!(size_of::<LoomRigSpring>() == 9 * size_of::<u32>());
     assert!(size_of::<LoomRigSpringBinding>() == (3 + 11 * 5) * size_of::<u32>());
     assert!(size_of::<LoomRigSpringInput>() == 10 * size_of::<u32>());
@@ -3529,6 +3594,20 @@ extern "C" fn loom_rig_apply(
             result
         },
     )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_rig_globals(id: u64, output: *mut LoomRigMatrix, count: usize) -> u32 {
+    fill(no_input(), 0, output, count, |_, output| {
+        rig_3d::globals(id, output)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_rig_chains(id: u64, output: *mut LoomRigChain, count: usize) -> u32 {
+    fill(no_input(), 0, output, count, |_, output| {
+        rig_3d::chains(id, output)
+    })
 }
 
 #[unsafe(no_mangle)]

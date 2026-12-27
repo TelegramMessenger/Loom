@@ -99,6 +99,9 @@ impl LinkPress {
 }
 
 pub(super) fn text_at(scene: &Scene<'_>, walk: &mut HitWalk, point: Point, pressing: bool) -> Option<Hit> {
+    if pressing && scene.bar_at(walk, point).is_some() {
+        return None;
+    }
     let mut first = |takes: fn(&Target) -> bool| {
         let mut cover = NativeCover::new(scene.tree.nodes.iter().any(|node| node.above_natives));
         walk.first(&scene.tree, scene.root, point, |hit| {
