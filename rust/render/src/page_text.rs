@@ -1,8 +1,9 @@
 pub use loom_runtime::layout::tree::bit::RTL;
-pub use loom_runtime::controls::{field_display, field_geometry, tokens};
+pub use loom_runtime::controls::{field, field_display, field_geometry, tokens};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
+    field_view::FieldView,
     list::{Error, MAX_COMMANDS, Picture, Revision, TextLine},
     runtime::{Align, DisplayLayer, Op, Rgba},
     search_icon::IconMark,
@@ -29,6 +30,24 @@ pub fn field_clip(
         Kind::TextField | Kind::SearchField | Kind::TokenField => Some(frame),
         _ => None,
     }
+}
+
+pub fn icon_clip(
+    layout: &crate::runtime::PageLayout,
+    layer: &DisplayLayer,
+    images: &[Picture],
+    icons: &[IconMark],
+) -> Option<(std::ops::Range<usize>, Frame)> {
+    use loom_runtime::layout::tree::Kind;
+    let clipped = match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
+        Kind::SearchField => {
+            let magnifier = crate::search_field::SearchField::magnifier(images, icons)?;
+            magnifier..magnifier + 1
+        }
+        Kind::TokenField => 0..images.len() + icons.len(),
+        _ => return None,
+    };
+    Some((clipped, layer.frame))
 }
 
 pub struct TextRequest<'a> {
@@ -192,7 +211,7 @@ impl TextBackground {
 pub struct QuoteBox {
     pub frame: Frame,
     pub fill: u32,
-    pub color: u32,
+    pub bar: crate::quote_bar::QuoteBar,
     pub header: Option<u32>,
 }
 
@@ -216,7 +235,9 @@ pub struct TextOutput<'a> {
     first_background: usize,
     first_spoiler: usize,
     first_picture: usize,
-    quote: &'a mut Option<QuoteBox>,
+    first_icon: usize,
+    first_quote: usize,
+    quotes: &'a mut Vec<QuoteBox>,
     backgrounds: &'a mut Vec<TextBackground>,
     spoilers: &'a mut Vec<Frame>,
     lines: &'a mut Vec<TextLine>,
@@ -225,6 +246,8 @@ pub struct TextOutput<'a> {
     pictures: &'a mut Vec<Picture>,
     icons: &'a mut Vec<IconMark>,
     slides: &'a mut SearchSlides,
+    active: Option<&'a field_display::ActiveField>,
+    view_of_field: &'a mut FieldView,
     shift: &'a mut f64,
 }
 
@@ -288,8 +311,8 @@ impl TextOutput<'_> {
         &self.pictures[self.first_picture..]
     }
 
-    pub fn current_quote(&self) -> Option<QuoteBox> {
-        *self.quote
+    pub fn written_quotes(&self) -> &[QuoteBox] {
+        &self.quotes[self.first_quote..]
     }
 
     pub fn current_clip(&self) -> Option<Frame> {
@@ -308,7 +331,10 @@ impl TextOutput<'_> {
         if !crate::list::frame_ok(quote.frame) {
             return Err(Error::Geometry);
         }
-        *self.quote = Some(quote);
+        if self.quotes.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        self.quotes.push(quote);
         Ok(())
     }
 
@@ -355,6 +381,23 @@ impl TextOutput<'_> {
         self.slides.offset(id, x, focused)
     }
 
+    pub fn field_shift(
+        &mut self,
+        area: Frame,
+        size: [f64; 2],
+        shape: &impl field_geometry::ShapedField,
+        end: usize,
+        has_suffix: bool,
+    ) -> f64 {
+        self.active
+            .filter(|active| !active.edit.multiline)
+            .map_or(0., |active| self.view_of_field.shift(active, area, size, shape, end, has_suffix))
+    }
+
+    pub fn written_icons(&self) -> &[IconMark] {
+        &self.icons[self.first_icon..]
+    }
+
     pub fn shift_query(&mut self, shift: f64) {
         *self.shift = shift;
     }
@@ -380,7 +423,7 @@ struct Entry {
     icons: TableRange,
     backgrounds: TableRange,
     spoilers: TableRange,
-    quote: Option<QuoteBox>,
+    quotes: TableRange,
     clip: Option<Frame>,
     shift: f64,
 }
@@ -390,12 +433,14 @@ pub struct PageText {
     revision: Option<Revision>,
     backgrounds: Vec<TextBackground>,
     spoilers: Vec<Frame>,
+    quotes: Vec<QuoteBox>,
     entries: Vec<Entry>,
     lines: Vec<TextLine>,
     turns: Vec<TurnedLine>,
     pictures: Vec<Picture>,
     icons: Vec<IconMark>,
     slides: SearchSlides,
+    field: FieldView,
     font_slots: Vec<u16>,
 }
 
@@ -417,7 +462,7 @@ pub struct TextLayer<'a> {
     pub icons: &'a [IconMark],
     pub backgrounds: &'a [TextBackground],
     pub spoilers: &'a [Frame],
-    pub quote: Option<QuoteBox>,
+    pub quotes: &'a [QuoteBox],
     pub clip: Option<Frame>,
 }
 
@@ -522,7 +567,7 @@ impl PageText {
                     icons: empty,
                     backgrounds: empty,
                     spoilers: empty,
-                    quote: None,
+                    quotes: empty,
                     clip: None,
                     shift: 0.,
                 });
@@ -540,7 +585,7 @@ impl PageText {
             let icons = self.icons.len();
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
-            let mut quote = None;
+            let quotes = self.quotes.len();
             let mut clip = None;
             let mut shift = 0.;
             let natural = s.layout.paint(layer.element).natural;
@@ -592,16 +637,20 @@ impl PageText {
                     first_background: backgrounds,
                     first_spoiler: spoilers,
                     first_picture: pictures,
+                    first_icon: icons,
                     clip: &mut clip,
                     backgrounds: &mut self.backgrounds,
                     spoilers: &mut self.spoilers,
-                    quote: &mut quote,
+                    first_quote: quotes,
+                    quotes: &mut self.quotes,
                     lines: &mut self.lines,
                     turns: &mut self.turns,
                     body: TextBody::default(),
                     pictures: &mut self.pictures,
                     icons: &mut self.icons,
                     slides: &mut self.slides,
+                    active: None,
+                    view_of_field: &mut self.field,
                     shift: &mut shift,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
@@ -612,7 +661,7 @@ impl PageText {
                         icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
-                        quote,
+                        quotes: appended(quotes, self.quotes.len())?,
                         clip,
                         shift,
                     });
@@ -642,7 +691,7 @@ impl PageText {
                         icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
-                        quote,
+                        quotes: appended(quotes, self.quotes.len())?,
                         clip,
                         shift,
                     });
@@ -673,6 +722,10 @@ impl PageText {
                     s.session,
                     layer.instance,
                 )?;
+                let active = s.layout.active_field(layer.instance);
+                if active.is_none() {
+                    self.field.leave(item.identity);
+                }
                 let field =
                     loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
                         .map_err(|_| Error::Resource)?;
@@ -720,16 +773,20 @@ impl PageText {
                             first_background: backgrounds,
                             first_spoiler: spoilers,
                             first_picture: pictures,
+                            first_icon: icons,
                             clip: &mut clip,
                             backgrounds: &mut self.backgrounds,
                             spoilers: &mut self.spoilers,
-                            quote: &mut quote,
+                            first_quote: quotes,
+                            quotes: &mut self.quotes,
                             lines: &mut self.lines,
                     turns: &mut self.turns,
                     body: TextBody::default(),
                             pictures: &mut self.pictures,
                             icons: &mut self.icons,
                             slides: &mut self.slides,
+                            active,
+                            view_of_field: &mut self.field,
                             shift: &mut shift,
                         },
                     )
@@ -743,7 +800,7 @@ impl PageText {
                 icons: appended(icons, self.icons.len())?,
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
                 spoilers: appended(spoilers, self.spoilers.len())?,
-                quote,
+                quotes: appended(quotes, self.quotes.len())?,
                 clip,
                 shift,
             });
@@ -778,7 +835,7 @@ impl PageText {
                 .slice(&self.backgrounds)
                 .ok_or(Error::Index)?,
             spoilers: entry.spoilers.slice(&self.spoilers).ok_or(Error::Index)?,
-            quote: entry.quote,
+            quotes: entry.quotes.slice(&self.quotes).ok_or(Error::Index)?,
             clip: entry.clip,
         })
     }
@@ -791,8 +848,8 @@ impl PageText {
     pub fn backgrounds(&self, layer: &DisplayLayer) -> Result<&[TextBackground], Error> {
         self.entry(layer)?.backgrounds.slice(&self.backgrounds).ok_or(Error::Index)
     }
-    pub fn quote(&self, layer: &DisplayLayer) -> Result<Option<QuoteBox>, Error> {
-        Ok(self.entry(layer)?.quote)
+    pub fn quotes(&self, layer: &DisplayLayer) -> Result<&[QuoteBox], Error> {
+        self.entry(layer)?.quotes.slice(&self.quotes).ok_or(Error::Index)
     }
     pub fn spoilers(&self, layer: &DisplayLayer) -> Result<&[Frame], Error> {
         self.entry(layer)?.spoilers.slice(&self.spoilers).ok_or(Error::Index)

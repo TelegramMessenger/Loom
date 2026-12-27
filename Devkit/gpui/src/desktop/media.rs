@@ -28,6 +28,9 @@ mod symbol;
 #[cfg(feature = "desktop")]
 #[path = "../../../../rust/render/named_pictures.rs"]
 pub mod named_pictures;
+#[cfg(feature = "desktop")]
+#[path = "../../../../rust/render/media_players.rs"]
+pub mod media_players;
 pub use hosted::{MAX_SIDE, loom_image_push, show_snapshot};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};
@@ -995,6 +998,10 @@ pub fn loom_image_close_lottie(image: LottieImage) {
 
 fn read<T: Default>(id: u32, f: impl FnOnce(&Media) -> T) -> T {
     STORE.with_borrow(|s| s.items.get(id.wrapping_sub(1) as usize).map_or_else(T::default, f))
+}
+
+pub fn awaits_pixels(id: u32) -> bool {
+    read(id, |m| !m.failed && m.pixels.is_none())
 }
 
 #[ffi_export]

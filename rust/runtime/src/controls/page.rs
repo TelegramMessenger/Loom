@@ -14,7 +14,7 @@ use crate::{
         page::{PageLayout, TextSpot},
         tree::{Kind as Element, NIL, Tree, bit},
     },
-    model::{TableRange, Value},
+    model::{Frame, TableRange, Value},
     session::{EvaluatedProperty, Session},
     values::{Error, Result, Values},
 };
@@ -59,8 +59,11 @@ pub struct ControlPage {
     by_element: Vec<u32>,
     order: FocusOrder,
     ready: bool,
+    has_text_actions: bool,
     read: Option<(u64, [u64; 3])>,
     scrolls: Vec<Scrolled>,
+    lists: Vec<u32>,
+    pins: Vec<(u32, u32)>,
     paths: Vec<Ridden>,
     pub(crate) reduces_motion: bool,
     pub(crate) row_dirty: bool,
@@ -233,6 +236,7 @@ fn read_properties(
             }
             184 => target.on_drop = p.action.is_some(),
             185 => target.on_drop_hover = p.action.is_some(),
+            186 => target.drop_kinds = super::drops::DropKinds::read(values, v)?,
             188 => control.vertical = values.truth(v)?,
             189 => {
                 let text = values.text(v)?;
@@ -293,6 +297,7 @@ fn read_properties(
             254 => focus.skips_tab = v != Value::Null && !values.truth(v)?,
             258 => control.mirrored = values.truth(v)?,
             259 => control.busy = values.truth(v)?,
+            263 => target.on_text_action = p.action,
             266 => {
                 control.delay = values
                     .double(v)
@@ -343,17 +348,20 @@ fn read_properties(
 impl ControlPage {
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
         page.follow_page();
+        self.unpin();
         if (self.keeps(session, page) || self.is_untouched(session, page))
             && self.follow_scrolls(&page.layout.tree)
         {
             self.follow_paths(page);
             self.follow_values(session)?;
+            self.pin_headers(page)?;
             self.revision = session.revision();
             self.read = Some((self.revision, page.shape()));
             self.ready = true;
             return Ok(());
         }
         self.ready = false;
+        self.has_text_actions = false;
         self.read = None;
         let instances = session.instances();
         self.by_element.clear();
@@ -372,6 +380,7 @@ impl ControlPage {
         self.z.clear();
         self.rows.clear();
         self.scrolls.clear();
+        self.lists.clear();
         let tree = &page.layout.tree;
         if page.element(instances.len()).is_some() || page.element(0) != Some(page.root()) {
             return Err(Error::InvalidReference);
@@ -381,6 +390,7 @@ impl ControlPage {
         let mut scroll_handlers = false;
         let mut reveal_rows = false;
         let mut reveal_drags = false;
+        let mut has_text_actions = false;
         let mut hover_questions = 0u8;
         let occluder = super::links::occluder(session)?;
         for (index, item) in instances.iter().enumerate() {
@@ -404,6 +414,9 @@ impl ControlPage {
                 transparent: n.kind.transparent(),
                 ..Default::default()
             };
+            if tree.is_lazy(e) {
+                self.lists.push(e);
+            }
             let mut focus = FocusNode::default();
             let mut target = Target {
                 identity: item.identity,
@@ -414,7 +427,7 @@ impl ControlPage {
                     Element::List | Element::HList | Element::Scroll | Element::HScroll
                 ),
                 is_media: n.kind == Element::Media,
-                is_color_picker: n.kind == Element::ColorPicker,
+                is_picker: matches!(n.kind, Element::ColorPicker | Element::TimePicker),
                 is_cursor_field: matches!(
                     n.kind,
                     Element::TextField | Element::SearchField | Element::TokenField | Element::KeyEntry
@@ -467,19 +480,26 @@ impl ControlPage {
                 &mut self.cursors,
                 &mut self.tooltips,
             )?);
+            target.is_shut_field = target.control.disabled
+                && matches!(n.kind, Element::TextField | Element::SearchField | Element::TokenField);
             target.takes_text = n.kind == Element::Text && !target.control.disabled
-                || super::links::is_occluder(session.values(), props, occluder)?;
+                || occluder.map_or(Ok(false), |id| super::links::is_named(session.values(), props, id))?;
+            target.is_text = n.kind == Element::Text;
+            has_text_actions |= target.on_text_action.is_some();
             if let Some(parent) = item.parent {
                 target.control.busy |= self.targets[parent as usize].control.busy;
             }
             let pose = page.pose(e);
             let effects = (!node.transparent).then(|| page.effects.get(&e)).flatten();
-            let own_matrix = effects.and_then(|fx| fx.matrix.as_deref()).copied();
+            let own_matrix = effects.and_then(|fx| fx.matrix().map(|m| **m));
             let look = effects
-                .and_then(|fx| fx.tilt.as_deref())
+                .and_then(|fx| fx.tilt().map(std::sync::Arc::as_ref))
                 .map(|tilt| {
+                    let unit = effects
+                        .and_then(|fx| fx.anchor)
+                        .map_or([0.5; 2], |a| a.unit(n.has(bit::RTL)));
                     page.tilts
-                        .look(e, tilt, [n.frame.width, n.frame.height], page.layout.scale.max(1.))
+                        .look(e, tilt, [n.frame.width, n.frame.height], page.layout.scale.max(1.), unit)
                 });
             if look.as_ref().is_some_and(|look| !look.is_visible) {
                 node.hidden = true;
@@ -495,13 +515,13 @@ impl ControlPage {
                     &target,
                     n.kind,
                     n.frame,
-                    tree.style(e).padding,
+                    page.insets(e),
                     pose,
                     own_matrix,
                     leaning,
                 )?);
             }
-            if effects.is_some_and(|fx| fx.scroll_path.is_some()) {
+            if effects.is_some_and(|fx| fx.scroll_path().is_some()) {
                 let own = node.pose.and_then(|at| self.poses.get(at as usize).copied());
                 let slot = self.poses.len() as u32;
                 node.pose = Some(slot);
@@ -619,9 +639,41 @@ impl ControlPage {
             root.has_scroll_handlers = Some(scroll_handlers);
             root.hover_questions = Some(hover_questions);
         }
+        self.has_text_actions = has_text_actions;
+        self.pin_headers(page)?;
         self.read = Some((session.revision(), page.shape()));
         self.ready = true;
         Ok(())
+    }
+
+    fn pin_headers(&mut self, page: &PageLayout) -> Result<()> {
+        for at in 0..self.lists.len() {
+            let list = self.lists[at];
+            let Some((views, shift)) = page.pinned_views(list) else { continue };
+            for view in views {
+                let (mut child, mut shift) = (view, Some(shift));
+                while child != list {
+                    self.pin(self.by_element[child as usize], shift.take())?;
+                    child = page.layout.tree.n(child).parent;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn unpin(&mut self) {
+        while let Some((parent, index)) = self.pins.pop() {
+            let node = &mut self.nodes[parent as usize];
+            node.pinned_children = match node.pinned_children {
+                TableRange { count: 1, .. } => TableRange::default(),
+                TableRange { start, count } => TableRange { start: start + 1, count: count - 1 },
+            };
+            node.children.count += 1;
+            let start = node.children.start as usize;
+            let edges = &mut self.edges[start + index as usize..start + node.children.count as usize];
+            edges[edges.len() - 1].pinned_shift = None;
+            edges.rotate_right(1);
+        }
     }
 
     pub(crate) fn keeps(&self, session: &Session<'_>, page: &PageLayout) -> bool {
@@ -810,25 +862,25 @@ impl ControlPage {
         if !self.ready || !shift.is_finite() {
             return Err(Error::InvalidReference);
         }
-        let parent = self
-            .nodes
-            .get(row as usize)
-            .and_then(|n| n.parent)
-            .ok_or(Error::InvalidReference)?;
+        self.pin(row, Some(shift))
+    }
+
+    fn pin(&mut self, child: u32, shift: Option<f64>) -> Result<()> {
+        let parent = self.nodes.get(child as usize).and_then(|n| n.parent).ok_or(Error::InvalidReference)?;
         let node = &mut self.nodes[parent as usize];
+        if node.pinned_children.slice(&self.edges).is_some_and(|edges| edges.iter().any(|e| e.child == child)) {
+            return Ok(());
+        }
         let start = node.children.start as usize;
         let end = start + node.children.count as usize;
         let edges = &mut self.edges[start..end];
-        let index = edges
-            .iter()
-            .position(|e| e.child == row)
-            .ok_or(Error::InvalidReference)?;
-        edges[index].pinned_shift = Some(shift);
+        let index = edges.iter().position(|e| e.child == child).ok_or(Error::InvalidReference)?;
+        edges[index].pinned_shift = shift;
         edges[index..].rotate_left(1);
         node.children.count -= 1;
         node.pinned_children.start = (end - 1) as u32;
         node.pinned_children.count += 1;
-        self.read = None;
+        self.pins.push((parent, index as u32));
         Ok(())
     }
 
@@ -849,6 +901,7 @@ impl ControlPage {
             choices: &self.choices,
             scale: self.scale.max(1.),
             focus_order: self.order.items(),
+            focus_left_out: self.order.left_out(),
             root: 0,
         })
     }
@@ -1038,6 +1091,24 @@ impl ControlPage {
             .unwrap_or(0.)
     }
 
+    pub(crate) fn translated_frame(&self, instance: u32) -> Option<crate::model::Frame> {
+        let mut current = instance;
+        for _ in 0..self.nodes.len() {
+            let node = self.nodes.get(current as usize)?;
+            if node.plugin_pose || node.content_pose.is_some() {
+                return None;
+            }
+            if let Some(i) = node.pose {
+                if !self.poses.get(i as usize)?.is_translation() {
+                    return None;
+                }
+            }
+            let Some(parent) = node.parent else { return Some(self.absolute_frame(instance)) };
+            current = parent;
+        }
+        None
+    }
+
     fn absolute_frame(&self, instance: u32) -> crate::model::Frame {
         let Some(node) = self.nodes.get(instance as usize) else {
             return crate::model::Frame::default();
@@ -1079,6 +1150,96 @@ impl ControlPage {
         }
     }
 
+    fn posed(&self, node: &HitNode, frame: crate::model::Frame) -> crate::model::Frame {
+        match node.pose.and_then(|pose| self.poses.get(pose as usize)) {
+            Some(pose) => pose.bounds(frame),
+            None => frame,
+        }
+    }
+
+    pub fn drawn_frame(&self, instance: u32) -> Option<crate::model::Frame> {
+        self.drawn_part(instance, self.nodes.get(instance as usize)?.frame)
+    }
+
+    fn drawn_part(&self, instance: u32, part: Frame) -> Option<Frame> {
+        let mut frame = self.posed(self.nodes.get(instance as usize)?, part);
+        let mut child = instance;
+        while let Some(parent) = self.nodes[child as usize].parent {
+            let node = self.nodes.get(parent as usize)?;
+            frame.y += self.pinned_shift_for(parent, child);
+            if !node.transparent {
+                let scroll = node.scroll_offset.unwrap_or_default();
+                frame.x += node.frame.x - scroll.x;
+                frame.y += node.frame.y - scroll.y;
+                frame = self.posed(node, frame);
+            }
+            child = parent;
+        }
+        Some(frame)
+    }
+
+    pub(crate) fn spoken_frame(
+        &self,
+        instance: u32,
+        identity: crate::identity::InstanceId,
+        slide: (u32, f64),
+        viewport: crate::model::Frame,
+        clipped: bool,
+    ) -> Option<crate::model::Frame> {
+        let index = if self.targets.get(instance as usize).is_some_and(|t| t.identity == identity) {
+            instance
+        } else {
+            self.targets.iter().position(|t| t.identity == identity)? as u32
+        };
+        let mut frame = self.drawn_frame(index)?;
+        let mut visible = frame;
+        let mut parent = self.nodes.get(index as usize)?.parent;
+        while let Some(id) = parent {
+            let node = self.nodes.get(id as usize)?;
+            if node.hidden || node.invisible {
+                return None;
+            }
+            if id == slide.0 {
+                frame.y -= slide.1;
+                visible.y -= slide.1;
+            }
+            if node.scroll_offset.is_some() || node.clips && !node.transparent {
+                visible = super::popover::clipped_anchor(visible, self.drawn_frame(id)?)?;
+            }
+            parent = node.parent;
+        }
+        visible = super::popover::clipped_anchor(visible, viewport)?;
+        Some(if clipped { visible } else { frame })
+    }
+
+    pub fn answers(&self, instance: u32) -> bool {
+        self.targets
+            .get(instance as usize)
+            .is_some_and(|target| target.control.interactive())
+    }
+
+    pub fn popover_anchor(&self, instance: u32, inside: Option<Frame>, viewport: Frame) -> Option<Frame> {
+        let mut child = instance;
+        while let Some(parent) = self.nodes.get(child as usize)?.parent {
+            if !self.focus.get(parent as usize)?.children.slice(&self.logical)?.contains(&child) {
+                return None;
+            }
+            child = parent;
+        }
+        if !self.is_visible_instance(instance) {
+            return None;
+        }
+        let anchor = super::popover::visible_anchor(&self.nodes, instance, viewport, |id| self.drawn_frame(id).unwrap_or_default())?;
+        match inside {
+            Some(inside) => {
+                let frame = self.nodes[instance as usize].frame;
+                let part = Frame { x: frame.x + inside.x, y: frame.y + inside.y, ..inside };
+                super::popover::clipped_anchor(self.drawn_part(instance, part)?, anchor)
+            }
+            None => Some(anchor),
+        }
+    }
+
     fn is_visible_instance(&self, instance: u32) -> bool {
         let mut current = Some(instance);
         let mut steps = self.nodes.len();
@@ -1096,6 +1257,63 @@ impl ControlPage {
             current = node.parent;
         }
         true
+    }
+
+    pub fn takes_drops(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| target.on_drop || target.on_drop_hover)
+    }
+
+    pub fn drop_target(&mut self, point: Point, accepts: impl Fn(&Target) -> bool) -> Option<u32> {
+        let possible = self.nodes.iter().any(|n| n.above_natives);
+        let mut cover = super::hit::NativeCover::new(possible);
+        let scene = self.scene()?;
+        let (tree, targets) = (&scene.tree, &*scene.targets);
+        let mut walk = super::hit::HitWalk::default();
+        let hit = walk.first(tree, scene.root, point, |hit| {
+            !cover.hides(tree.nodes, targets, hit.instance, |_| true)
+                && targets.get(hit.instance as usize).is_some_and(&accepts)
+        })?;
+        let target = targets.get(hit.instance as usize)?;
+        (!target.control.busy).then_some(hit.instance)
+    }
+
+    pub fn drop_chain(
+        &self,
+        from: Option<u32>,
+        kinds: super::drops::DropKinds,
+    ) -> Vec<crate::identity::InstanceId> {
+        super::drops::chain(&self.nodes, &self.targets, from, kinds)
+    }
+
+    pub fn drop_shield(
+        &self,
+        bounds: crate::model::Frame,
+        is_raised: impl Fn(u32) -> bool,
+    ) -> Option<super::drops::DropShield> {
+        let mut plan = super::drops::DropShieldPlan::default();
+        let mut shown = vec![0];
+        while let Some(index) = shown.pop() {
+            let node = self.nodes.get(index as usize)?;
+            let target = self.targets.get(index as usize)?;
+            if node.hidden {
+                continue;
+            }
+            if node.above_natives && super::drops::is_shielded(node, target, is_raised(index)) {
+                plan.cover(self.absolute_frame(index), target.drop_kinds);
+            }
+            for range in [node.pinned_children, node.children] {
+                let edges = range.slice(&self.edges)?;
+                shown.extend(
+                    edges
+                        .iter()
+                        .map(|edge| edge.child)
+                        .filter(|&child| child > index),
+                );
+            }
+        }
+        plan.shield(bounds)
     }
 
     fn tooltip_hit_index(&mut self, point: Point) -> Option<u32> {
@@ -1156,6 +1374,10 @@ impl ControlPage {
     }
 
     pub fn tooltip_regions(&self, clip: crate::model::Frame) -> Vec<super::tooltip::TooltipRegion> {
+        self.slid_tooltip_regions(clip, None)
+    }
+
+    pub fn slid_tooltip_regions(&self, clip: crate::model::Frame, slide: Option<(u32, f64)>) -> Vec<super::tooltip::TooltipRegion> {
         fn intersect(a: crate::model::Frame, b: crate::model::Frame) -> crate::model::Frame {
             let x0 = a.x.max(b.x);
             let y0 = a.y.max(b.y);
@@ -1218,7 +1440,10 @@ impl ControlPage {
                         });
                     }
                 }
-                let scroll = node.scroll_offset.unwrap_or_default();
+                let mut scroll = node.scroll_offset.unwrap_or_default();
+                if let Some((_, distance)) = slide.filter(|(instance, _)| *instance == index) {
+                    scroll.y += distance;
+                }
                 let next_origin = Point {
                     x: drawn.x - scroll.x,
                     y: drawn.y - scroll.y,
@@ -1244,6 +1469,147 @@ impl ControlPage {
             }
         }
         found
+    }
+
+    pub fn has_text_actions(&self) -> bool {
+        self.ready && self.has_text_actions
+    }
+
+    fn text_action_handler_for_instance(
+        &self,
+        instance: u32,
+    ) -> Option<super::text_actions::TextActionHandler> {
+        let mut current = Some(instance);
+        let mut steps = self.nodes.len();
+        while let Some(idx) = current {
+            if steps == 0 {
+                return None;
+            }
+            steps -= 1;
+            let target = self.targets.get(idx as usize)?;
+            if let Some(action) = target.on_text_action {
+                return Some(super::text_actions::TextActionHandler {
+                    owner: target.identity,
+                    owner_instance: idx,
+                    action,
+                });
+            }
+            current = self.nodes.get(idx as usize)?.parent;
+        }
+        None
+    }
+
+    pub fn text_action_handler(
+        &self,
+        id: crate::identity::InstanceId,
+    ) -> Option<super::text_actions::TextActionHandler> {
+        if !self.ready || !self.has_text_actions {
+            return None;
+        }
+        let index = self.targets.iter().position(|t| t.identity == id)?;
+        self.text_action_handler_for_instance(index as u32)
+    }
+
+    pub(crate) fn text_action_target_state(
+        &self,
+        id: crate::identity::InstanceId,
+    ) -> Option<(bool, bool, super::text_actions::TextActionHandler)> {
+        if !self.ready || !self.has_text_actions {
+            return None;
+        }
+        let (index, target) = self
+            .targets
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.identity == id)?;
+        let handler = self.text_action_handler_for_instance(index as u32)?;
+        Some((target.control.disabled, target.control.busy, handler))
+    }
+
+    pub fn text_action_target_at(
+        &mut self,
+        point: Point,
+    ) -> Option<super::text_actions::TextActionTarget> {
+        fn skips_hit(nodes: &[HitNode], instance: u32) -> bool {
+            let mut current = Some(instance);
+            let mut steps = nodes.len();
+            while let Some(idx) = current {
+                if steps == 0 {
+                    return true;
+                }
+                steps -= 1;
+                let Some(node) = nodes.get(idx as usize) else {
+                    return true;
+                };
+                if node.hit_through || node.invisible {
+                    return true;
+                }
+                current = node.parent;
+            }
+            false
+        }
+        fn has_handler(nodes: &[HitNode], targets: &[Target], instance: u32) -> bool {
+            let mut current = Some(instance);
+            let mut steps = nodes.len();
+            while let Some(idx) = current {
+                if steps == 0 {
+                    return false;
+                }
+                steps -= 1;
+                if targets
+                    .get(idx as usize)
+                    .is_some_and(|t| t.on_text_action.is_some())
+                {
+                    return true;
+                }
+                current = nodes.get(idx as usize).and_then(|n| n.parent);
+            }
+            false
+        }
+        if !self.ready || !self.has_text_actions {
+            return None;
+        }
+        let mut walk = super::hit::HitWalk::default();
+        let tree = HitTree {
+            nodes: &mut self.nodes,
+            edges: &self.edges,
+            poses: &self.poses,
+            lazy: &[],
+            offsets: &[],
+            grid_starts: &[],
+            row_edges: &[],
+            content_poses: &[],
+        };
+        let targets = &self.targets;
+        let hit = walk.first(&tree, 0, point, |hit| {
+            if skips_hit(tree.nodes, hit.instance) {
+                return false;
+            }
+            let Some(t) = targets.get(hit.instance as usize) else {
+                return false;
+            };
+            if t.takes_text && !t.is_text {
+                return true;
+            }
+            t.is_text
+                && !t.control.disabled
+                && !t.control.busy
+                && has_handler(tree.nodes, targets, hit.instance)
+        })?;
+        drop(tree);
+        let target = self.targets.get(hit.instance as usize)?;
+        if !target.is_text || target.control.disabled || target.control.busy {
+            return None;
+        }
+        let handler = self.text_action_handler_for_instance(hit.instance)?;
+        Some(super::text_actions::TextActionTarget {
+            target: target.identity,
+            instance: hit.instance,
+            local: hit.point,
+            owner: handler.owner,
+            owner_instance: handler.owner_instance,
+            action: handler.action,
+        })
     }
 }
 

@@ -320,13 +320,14 @@ pub(super) fn draw(
                 } else {
                     None
                 };
-                let quote = if let Some(entry) = cached {
-                    entry.quote
+                let quotes = if let Some(entry) = cached {
+                    entry.quotes
                 } else {
-                    resources.text_quote(layer)?
+                    resources.text_quotes(layer)?
                 };
-                if let Some(quote) = quote {
+                for quote in quotes {
                     batch.spend(3)?;
+                    let whole = quote.bar.color;
                     let backdrop = |batch: &mut Batch<'_>, frame, radii, ink| {
                         quad(batch, Quad {
                             shape: BoxShape { frame, radii, smooth: false },
@@ -340,16 +341,31 @@ pub(super) fn draw(
                         let header = super::Frame { height: 22., ..frame };
                         backdrop(batch, header, [3., 3., 0., 0.], ink)?;
                     }
-                    let bar = super::Frame { width: 3., ..frame };
+                    let bar = super::Frame { width: loom_render::quote_bar::WIDTH, ..frame };
                     if exact.is_some_and(|t| !t.straight()) {
-                        backdrop(batch, bar, [3., 0., 0., 3.], quote.color)?;
+                        backdrop(batch, bar, [3., 0., 0., 3.], whole)?;
                     } else {
                         let [x, y, w, h] = placement(exact.map_or(bar, |t| t.bounds(bar)));
                         host::loom_clip_push(x, y, w, h);
-                        let result = backdrop(batch, frame, [3.; 4], quote.color);
+                        let result = backdrop(batch, frame, [3.; 4], whole);
                         host::loom_clip_pop();
                         result?;
                     }
+                    quote.bar.stripes(bar, |ink, points| {
+                        batch.spend(1)?;
+                        host::loom_path_begin();
+                        for (index, &[x, y]) in points.iter().enumerate() {
+                            let (x, y) = exact.map_or((x, y), |t| t.apply(x, y));
+                            if index == 0 {
+                                host::loom_path_move(x as f32, y as f32);
+                            } else {
+                                host::loom_path_line(x as f32, y as f32);
+                            }
+                        }
+                        host::loom_path_close();
+                        host::loom_path_fill(super::faded(ink, opacity), false);
+                        Ok(())
+                    })?;
                 }
                 let (backgrounds, lines, images, icons, spoilers) = if let Some(entry) = cached {
                     (entry.backgrounds, entry.lines, entry.attachments, entry.icons, entry.spoilers)
@@ -417,7 +433,18 @@ pub(super) fn draw(
                     opacity,
                 )?;
                 batch.spend(images.len())?;
-                for mut image in images.iter().copied() {
+                let icon_clip = resources.layout().and_then(|layout| {
+                    loom_render::page_text::icon_clip(layout, layer, images, icons)
+                });
+                let clipped = |at: usize| {
+                    icon_clip.as_ref().filter(|(clipped, _)| clipped.contains(&at)).map(|&(_, bounds)| {
+                        let [x, y, w, h] = placement(exact.map_or(bounds, |t| t.bounds(bounds)));
+                        host::loom_clip_push(x, y, w, h);
+                        TextClip
+                    })
+                };
+                for (at, mut image) in images.iter().copied().enumerate() {
+                    let _clip = clipped(at);
                     if let Some(t) = exact {
                         if !t.straight() {
                             return Err(Error::Effect);
@@ -429,8 +456,10 @@ pub(super) fn draw(
                     }
                     batch.picture(image, opacity)?;
                 }
-                for icon in icons {
-                    icon.draw(|list| drawing(batch, list, opacity, exact))?;
+                for (at, icon) in icons.iter().enumerate() {
+                    let _clip = clipped(images.len() + at);
+                    let outer = exact.unwrap_or(Affine::IDENTITY);
+                    icon.draw(outer, |list| drawing(batch, list, opacity, None))?;
                 }
             }
             Op::Vector {

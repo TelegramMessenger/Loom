@@ -1,5 +1,6 @@
 mod exit_groups;
 pub use exit_groups::{ExitGroups, ExitPlacementSample, ExitShadowSample, Sample as ExitSample, Source as ExitSource};
+pub(crate) use exit_groups::Partings;
 use super::{Grid, Stage, keyframes::Channel, motion::FRAME};
 use crate::{
     hashing::Map,
@@ -137,6 +138,12 @@ impl PageLayout {
             }
             row = parent;
         }
+    }
+
+    pub(super) fn keeps_entrance(&self, e: u32) -> bool {
+        self.entrances.styles.get(&e)
+            .and_then(|style| sides(style).1)
+            .is_some_and(|exit| !Side::read(exit, crate::number::parse_double).immediate)
     }
 
     pub(super) fn returns_while_leaving(&self, e: u32) -> bool {
@@ -375,11 +382,10 @@ impl PageLayout {
             if own.is_some() && parent != NIL && self.layout.tree.n(parent).kind.transparent() {
                 branch = Some((parent, self.identity(parent).0));
             }
-            let curve = own.or_else(|| (animation > 0.).then(|| loom_motion::Curve::named("linear", animation, 0.)));
-            if curve.is_none() && !self.animates {
+            if own.is_none() && animation <= 0. && !self.animates {
                 return None;
             }
-            (root, ExitStyle::Fade(curve), false, false)
+            (root, ExitStyle::Fade(own), false, false)
         };
         Some(Departure {
             element: self.identity(e),

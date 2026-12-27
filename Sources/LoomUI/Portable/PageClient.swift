@@ -4,6 +4,7 @@ import LoomCore
 public extension LoomDocumentHost {
     var pageSession: any LoomStateSession { runtime }
     func value(of name: String) -> Value? { pageSession.value(of: name) }
+    func listCount(of name: String) -> Int? { runtime.listCount(of: name) }
     func set(_ name: String, _ value: Value) { pageSession.set(name, value) }
     func set(_ name: String, _ value: Value, animation: Double) { runtime.set(name, value, animation: animation) }
     @discardableResult func dispatch(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
@@ -48,7 +49,7 @@ public extension LoomView {
         if rustPage?.isLive == true, let source = attachmentLayer(for: element), let layer, source.isDescendant(of: layer) {
             return layer.convert(source.bounds, from: source)
         }
-        if rustPage?.isLive == true { wakeSwiftLayout(); return self.element(id: id).map(rect(of:)) }
+        if rustPage?.isLive == true { return self.element(id: id).map(rect(of:)) }
         #endif
         return rect(of: element)
     }

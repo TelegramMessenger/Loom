@@ -965,6 +965,51 @@ fn fractional_path_keeps_own_offset_after_transform() {
 }
 
 #[test]
+fn icons_of_a_moved_or_scaled_page_lie_where_an_unmoved_page_draws_them() {
+    use super::super::super as host;
+    use loom_render::search_icon::{IconMark, SearchIcon};
+    struct Icons([IconMark; 1]);
+    impl loom_render::runtime::Bindings for Icons {
+        fn text(&self, _: &DisplayLayer, _: Frame, _: Rgba, _: Align) -> Result<&[TextLine], Error> {
+            Ok(&[])
+        }
+        fn text_icons(&self, _: &DisplayLayer) -> Result<&[IconMark], Error> {
+            Ok(&self.0)
+        }
+    }
+    let full = Frame { x: 0., y: 0., width: 400., height: 400. };
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer { instance: 0, element: 0, clip: full, frame: full, opacity: 1., ops: 0 });
+    display.ops.push(Op::Text { frame: full, color: [1.; 4], align: Align::Start });
+    let outlines = |icon, frame, outer| {
+        let resources = Icons([IconMark { icon, frame, color: 0x112233ff }]);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 400., 400.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        let page = RuntimeFrame { display: &display, resources: &resources };
+        runtime_batch::layers(&mut batch, page, TableRange { start: 0, count: 1 }, 1., outer).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let drawn = built.items().iter().filter_map(|item| match &item.shape {
+            Shape::Path(outline, _) => Some((outline.contours.style, outline.contours.steps.clone())),
+            _ => None,
+        });
+        drawn.collect::<Vec<_>>()
+    };
+    for icon in [SearchIcon::Magnifier, SearchIcon::Clear] {
+        for (zoom, step) in [1., 0.5].into_iter().flat_map(|zoom| (0..32).map(move |step| (zoom, f64::from(step)))) {
+            let (x, y, side) = (step * 3.7, step * 0.9, 13.);
+            let outer = Affine { a: zoom, d: zoom, tx: 20.3, ty: 6.7, ..Affine::IDENTITY };
+            let shown = Frame { x: x * zoom + 20.3, y: y * zoom + 6.7, width: side * zoom, height: side * zoom };
+            let moved = outlines(icon, Frame { x, y, width: side, height: side }, Some(outer));
+            assert_eq!(moved.len(), if icon == SearchIcon::Magnifier { 2 } else { 1 });
+            assert!(moved == outlines(icon, shown, None), "{icon:?} {zoom} {step}");
+        }
+    }
+}
+
+#[test]
 fn fractional_and_radial_blended_fills_mix_in_a_layer() {
     use super::super::super as host;
     use loom_render::drawing::{Command as SceneCommand, Effect, GradientShape, Mixing, Scene, SceneGradient, Shell, Step};
@@ -1766,6 +1811,15 @@ fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_playing_them() {
     let pixels = leaving_pixels(page, &[(1., &[0]), (1.5, &[]), (2., &[])], [5, 5]);
     assert_eq!((pixels[0][0], pixels[1][0], pixels[3][0]), (0, 0, 0), "{pixels:?}");
     assert!((63..=65).contains(&pixels[2][0]), "{pixels:?}");
+}
+
+#[test]
+fn what_moves_inside_a_view_that_leaves_before_it_was_shown_keeps_moving() {
+    let page = "4c4f4f4d06000b000573686f776e057374696c6c0723666630303030056375727665086475726174696f6e066c696e6561720a746f704c656164696e67076f7061636974790e7c666164652f312f6c696e656172137374727563747572616c416e696d6174696f6e03020405020508010a0002010202020002050101080400030007050003280101000005110005110005030a0003140b0003146901002b0008000506030200020005020005070a0003500b00032848000801030206020300030233000509010013000001010f00012601010102020003020005070a0003500b00035001030400000802030000";
+    let steps: [(f64, &[u32]); 3] = [(1., &[1]), (1., &[0]), (1.5, &[])];
+    let [left, reached] = [5, 15].map(|x| leaving_pixels(page, &steps, [x, 5]));
+    assert_eq!((left[3][0], reached[2][0]), (0, 0), "{left:?} {reached:?}");
+    assert!((63..=65).contains(&reached[3][0]), "{reached:?}");
 }
 
 #[test]

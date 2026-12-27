@@ -417,6 +417,10 @@ impl ScenePictures {
                             more: false,
                             host_ticks: false,
                             pending: None,
+                            fixed: None,
+                            origin: snapshot.layout.element_origin(cmd.element),
+                            press: None,
+                            hover: String::new(),
                         }))),
                     });
                     self.retained.len() - 1
@@ -441,6 +445,7 @@ impl ScenePictures {
                 world.document.driver.glyph_mask = self.glyph_mask;
                 world.document.driver.raster_size = Some([width, height]);
                 world.size = size;
+                world.origin = snapshot.layout.element_origin(cmd.element);
                 let panels: Vec<_> = {
                     let drawn = world
                         .document
@@ -518,41 +523,13 @@ impl ScenePictures {
                     )?
                 } else {
                     state.ascii = None;
-                    if refine {
-                        Arc::from(
-                            state
-                                .raster
-                                .refine_with_sprites(drawn.picture)
-                                .map_err(|_| Error::Resource)?
-                                .pixels,
-                        )
-                    } else if capture {
-                        let _ = state
-                            .raster
-                            .draw_progressive(drawn.picture, width, height)
-                            .map_err(|_| Error::Resource)?;
-                        while state.raster.refining() {
-                            let _ = state
-                                .raster
-                                .refine_with_sprites(drawn.picture)
-                                .map_err(|_| Error::Resource)?;
-                        }
-                        Arc::from(
-                            state
-                                .raster
-                                .refine_with_sprites(drawn.picture)
-                                .map_err(|_| Error::Resource)?
-                                .pixels,
-                        )
+                    let image = if refine {
+                        state.raster.refine_with_sprites(drawn.picture)
                     } else {
-                        Arc::from(
-                            state
-                                .raster
-                                .draw_progressive(drawn.picture, width, height)
-                                .map_err(|_| Error::Resource)?
-                                .pixels,
-                        )
+                        state.raster.draw_progressive(drawn.picture, width, height)
                     }
+                    .map_err(|_| Error::Resource)?;
+                    Arc::from(image.pixels)
                 };
                 let duration = start.elapsed().as_secs_f64();
                 world.lively = lively;

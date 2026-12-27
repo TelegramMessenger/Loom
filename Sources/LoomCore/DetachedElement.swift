@@ -10,6 +10,15 @@ package struct LoomElementRow {
     }
 }
 
+package struct LoomBackdropStyle {
+    package let backdrop: Value, mask: Value, corners: Value, pathData: String, glassSize: String
+    package let cornerRadius: CGFloat, glassGroup: CGFloat
+
+    package init(_ s: borrowing Style) {
+        (backdrop, mask, corners, pathData, glassSize, cornerRadius, glassGroup) = (s.backdrop, s.mask, s.corners, s.pathData, s.glassSize, s.cornerRadius, s.glassGroup)
+    }
+}
+
 extension Element {
     package static func isBoxKey(_ key: PropKey) -> Bool {
         switch key {
@@ -17,6 +26,23 @@ extension Element {
              .background, .cornerRadius, .mask, .borderColor, .borderWidth, .opacity, .shadow, .offsetX, .offsetY, .scale, .scaleX, .scaleY, .rotation: true
         default: false
         }
+    }
+
+    package static func hostedLeaf(kind: NodeKind, style: Style, font: FontSpec, foreground: ColorRef?, size: CGSize) -> Element {
+        let element = Element(node: 0, kind: kind, scope: LocalScope.make(capacity: 0))
+        element.updateStyle { $0 = style; $0.font = font; $0.foreground = foreground }
+        element.place(size)
+        return element
+    }
+
+    package static func tapTarget(_ row: LoomElementRow, node: Int32, locals: [Value], action: Int32, frame: CGRect) -> Element {
+        let element = Element(node: node, kind: row.kind, scope: LocalScope.make(locals))
+        element.updateStyle { style in
+            for (key, value) in row.properties { style.apply(key, value) }
+            style.onTap = action
+        }
+        element.frame = frame
+        return element
     }
 
     package static func detached(_ rows: [LoomElementRow], vectors: [LoomVector], contentOnly: Bool) -> (element: Element, ancestors: [Element])? {
@@ -43,13 +69,6 @@ extension Element {
         }
         guard let element = chain.first else { return nil }
         return (element, Array(chain.dropFirst()))
-    }
-
-    private static let glassKeys: Set<PropKey> = [.backdrop, .cornerRadius, .corners, .pathData]
-
-    package static func detachedGlass(_ rows: [LoomElementRow]) -> Element? {
-        guard let row = rows.first else { return nil }
-        return detached([LoomElementRow(kind: .zstack, properties: row.properties.filter { glassKeys.contains($0.0) })], vectors: [], contentOnly: false)?.element
     }
 
     package func place(_ size: CGSize) {

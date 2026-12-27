@@ -1,5 +1,6 @@
 use loom_runtime::{
-    access::named_actions,
+    access::{allowed, offered_actions, text_links},
+    page::AccessAction,
     display::Op,
     host::Effect,
     model::{Frame, Value},
@@ -224,7 +225,7 @@ fn header(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
     Some(())
 }
 
-fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>) -> Option<()> {
+pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>) -> Option<()> {
     let values = session.values();
     let name = |id: u32| {
         session
@@ -334,11 +335,32 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.rect(layer.clip)?;
         }
         w.byte(node.focused as u8)?;
-        let actions = named_actions(s.session, node.instance).ok()?;
+        w.u32(allowed(s.session, node).ok()?.0)?;
+        let actions = offered_actions(s.session, s.layout, node.instance).ok()?;
         w.count(actions.len())?;
         for action in actions {
-            w.u32(action.index)?;
+            let (kind, index) = match action.action {
+                AccessAction::Named(index) => (3, index),
+                AccessAction::Swipe(place) => (4, place),
+                AccessAction::MoveBack => (5, 0),
+                AccessAction::MoveForward => (5, 1),
+                AccessAction::Press
+                | AccessAction::Increment
+                | AccessAction::Decrement
+                | AccessAction::Link(_) => return None,
+            };
+            w.byte(kind)?;
+            w.u32(index)?;
             w.string(&action.name)?;
+        }
+        let links = text_links(s.session, s.layout, node).ok()?;
+        w.count(links.len())?;
+        for link in links {
+            w.count(link.range.start)?;
+            w.count(link.range.len())?;
+            w.string(&link.text)?;
+            w.string(&link.target)?;
+            w.byte(link.is_answered as u8)?;
         }
     }
     Some(w.0)

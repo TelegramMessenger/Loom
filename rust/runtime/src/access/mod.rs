@@ -1,11 +1,15 @@
 mod actions;
+mod allowed;
 mod charts;
 mod content;
+mod links;
 mod role;
 
 pub(crate) use actions::perform;
-pub use actions::{NamedAction, named_actions};
-pub use role::Role;
+pub use actions::{OfferedAction, offered_actions, visit_actions};
+pub use allowed::{Allowed, allowed};
+pub use links::{TextLink, text_links};
+pub use role::{Reading, Role};
 
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
@@ -14,6 +18,7 @@ use crate::model::Value;
 use crate::session::{EvaluatedProperty, Session};
 use crate::values::{Error, Result, Values};
 use content::Content;
+use links::Link;
 
 const MAX_NODES: usize = 200_000;
 
@@ -22,18 +27,25 @@ mod key {
     pub const VALUE: u16 = 30;
     pub const PLACEHOLDER: u16 = 33;
     pub const ON_TAP: u16 = 35;
+    pub const ON_CHANGE: u16 = 36;
     pub const BINDING: u16 = 37;
     pub const LABEL: u16 = 49;
     pub const DISABLED: u16 = 58;
+    pub const ON_MENU: u16 = 61;
     pub const SECURE: u16 = 63;
     pub const STEPS: u16 = 65;
+    pub const MARKDOWN: u16 = 67;
     pub const ROLE: u16 = 69;
     pub const SPOKEN: u16 = 70;
     pub const HELP: u16 = 71;
     pub const SPANS: u16 = 125;
+    pub const ON_MOVE: u16 = 114;
+    pub const ON_LONG_PRESS: u16 = 117;
     pub const ACTION: u16 = 129;
     pub const ON_ACTION: u16 = 130;
+    pub const ON_REVEAL: u16 = 138;
     pub const CHECKMARK: u16 = 140;
+    pub const MOVE_DISABLED: u16 = 176;
     pub const CHART_TYPE: u16 = 206;
     pub const SERIES: u16 = 207;
     pub const CHART_RANGE: u16 = 209;
@@ -41,6 +53,7 @@ mod key {
     pub const SELECTED: u16 = 218;
     pub const ON_PRESS: u16 = 223;
     pub const OVERLAPPING: u16 = 224;
+    pub const SECRET_FIELD: u16 = 241;
     pub const SECRET_TEXT: u16 = 244;
     pub const ON_ADJUST: u16 = 255;
     pub const BUSY: u16 = 259;
@@ -81,6 +94,7 @@ pub struct AccessNode {
     pub help: String,
     pub enabled: bool,
     pub focused: bool,
+    pub link: Option<String>,
 }
 
 #[derive(Default)]
@@ -101,12 +115,8 @@ struct Traits {
     adjust: bool,
     has_label: bool,
     describes_text: bool,
+    link: Option<String>,
     plain: Option<String>,
-}
-
-struct Link {
-    range: std::ops::Range<usize>,
-    target: String,
 }
 
 struct Reader<'a, 'd, H> {
@@ -117,6 +127,20 @@ struct Reader<'a, 'd, H> {
     around_focus: Vec<u32>,
     nodes: Vec<AccessNode>,
 }
+
+pub fn trim_text(raw: String) -> String {
+    let solid = |c: char| matches!(c, '!'..='~') || c.is_alphabetic();
+    let whole = raw.chars().next().is_none_or(solid) && raw.chars().next_back().is_none_or(solid);
+    if whole { raw } else { trim(&raw).to_owned() }
+}
+
+pub fn is_single_link(text: &str, range: std::ops::Range<usize>) -> bool {
+    let Some(part) = crate::controls::shown_text::copy(text,range,true) else {return false;};
+    let whole=trim(text);
+    !whole.is_empty() && trim(part)==whole
+}
+
+pub use content::{is_chevron, trimmed};
 
 fn trim(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || c == '\u{200b}')
@@ -237,79 +261,36 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(found)
     }
 
-    fn links(&self, spans: Value) -> Result<Vec<Link>> {
-        let values = self.session.values();
-        let mut links: Vec<Link> = Vec::new();
-        let mut add = |target: Option<Value>, range: std::ops::Range<usize>| -> Result<()> {
-            let target = target.map_or(Ok(String::new()), |t| values.text(t))?;
-            if target.is_empty() || range.is_empty() {
-                return Ok(());
-            }
-            match links.last_mut() {
-                Some(last) if last.range.end == range.start && last.target == target => {
-                    last.range.end = range.end;
-                }
-                _ => links.push(Link { range, target }),
-            }
-            Ok(())
-        };
-        match spans {
-            Value::Spans(id) => {
-                for run in values.spans(id)?.runs {
-                    let start = run.location as usize;
-                    let target = named(values, run.attributes, "link")?;
-                    add(target, start..start + run.length as usize)?;
-                }
-            }
-            Value::List(range) => {
-                let mut at = 0;
-                for &item in values.list(range)? {
-                    let words = match item {
-                        Value::Record(_) => named(values, item, "text")?.unwrap_or(Value::Null),
-                        other => other,
-                    };
-                    let end = at + values.text(words)?.encode_utf16().count();
-                    add(named(values, item, "link")?, at..end)?;
-                    at = end;
-                }
-            }
-            _ => {}
-        }
-        Ok(links)
+    fn styled(&self, e: u32) -> Result<(String, Vec<Link>)> {
+        links::styled(self.session, self.page, self.page.instance_of(e), |text, spans, values| {
+            Ok((text, links::read(values, spans)?))
+        })
     }
 
-    fn span_text(&self, e: u32, text: String, spans: Value) -> Result<String> {
-        let source = self.properties(e)?.iter().rev().find(|p| {
-            p.action.is_none() && matches!(p.key, key::TEXT | key::BINDING | key::SPANS)
-        });
-        if source.is_some_and(|p| p.key == key::SPANS) {
-            Ok(text)
-        } else {
-            crate::layout::page::plain_text(self.session.values(), spans)
-        }
-    }
-
-    fn single_link(&self, e: u32, text: &str, links: &[Link]) -> Result<bool> {
-        let [link] = links else { return Ok(false) };
+    fn single_link(&self, e: u32, text: &str, links: &[Link]) -> Result<Option<String>> {
+        let [link] = links else { return Ok(None) };
         if self.acts(e, key::ON_TAP)? {
-            return Ok(false);
+            return Ok(None);
         }
-        let units: Vec<u16> = text.encode_utf16().collect();
-        let Some(part) = units.get(link.range.clone()) else { return Ok(false) };
-        let part = String::from_utf16_lossy(part);
-        let whole = trim(text);
-        Ok(!whole.is_empty() && trim(&part) == whole)
+        Ok(is_single_link(text, link.range.clone()).then(|| link.target.clone()))
+    }
+
+    fn whole_link(&self, e: u32) -> Result<Option<String>> {
+        let (text, links) = self.styled(e)?;
+        self.single_link(e, &text, &links)
     }
 
     fn role(&mut self, e: u32, traits: &mut Traits) -> Result<Option<Role>> {
         if let Some(role) = Role::named(&traits.role) {
             return Ok(Some(role));
         }
-        if traits.adjust && !traits.tap && !traits.press {
-            return Ok(Some(Role::Slider));
-        }
-        Ok(match self.kind(e) {
-            Kind::Text => {
+        let kind = self.kind(e);
+        let labelled = if kind == Kind::Image { !self.string(e, key::LABEL)?.is_empty() } else { traits.has_label };
+        let checkmark = kind == Kind::Image && self.checks(e)?;
+        Ok(match Role::infer(kind, traits.adjust, traits.tap, traits.press, labelled, checkmark) {
+            Reading::Role(role) => Some(role),
+            Reading::Silent => None,
+            Reading::Text => {
                 if self.host.offers_text_actions(self.page.instance_of(e)) {
                     return Ok(Some(Role::Group));
                 }
@@ -326,18 +307,11 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 if traits.press {
                     return Ok(Some(Role::Button));
                 }
-                let (text, spans) = self.page.content(self.session, self.page.instance_of(e))?;
-                if matches!(spans, Value::Null) {
-                    if !traits.has_label && !traits.describes_text {
-                        traits.plain = Some(text);
-                    }
-                    return Ok(Some(Role::StaticText));
-                }
-                let text = self.span_text(e, text, spans)?;
-                let links = self.links(spans)?;
+                let (text, links) = self.styled(e)?;
                 let role = if links.is_empty() {
                     Some(Role::StaticText)
-                } else if self.single_link(e, &text, &links)? {
+                } else if let Some(target) = self.single_link(e, &text, &links)? {
+                    traits.link = Some(target);
                     Some(Role::Link)
                 } else {
                     Some(Role::Group)
@@ -347,26 +321,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 }
                 role
             }
-            Kind::Button => Some(Role::Button),
-            Kind::Toggle => Some(Role::CheckBox),
-            Kind::Slider | Kind::StepSlider | Kind::ChartPreview => Some(Role::Slider),
-            Kind::Progress => Some(Role::ProgressIndicator),
-            Kind::Image => {
-                if self.checks(e)? {
-                    Some(Role::CheckBox)
-                } else if self.string(e, key::LABEL)?.is_empty() {
-                    None
-                } else {
-                    Some(Role::Image)
-                }
-            }
-            Kind::TextField | Kind::SearchField | Kind::TokenField => Some(Role::TextField),
-            Kind::Segments => Some(Role::RadioGroup),
-            Kind::Chart => Some(Role::Image),
-            Kind::ChartLegend => Some(Role::Group),
-            _ if traits.tap || traits.press => Some(Role::Button),
-            _ if !traits.has_label => None,
-            _ => {
+            Reading::Label => {
                 let label = self.string(e, key::LABEL)?;
                 let silent = label.is_empty() || self.holds_readable(e)?;
                 (!silent).then_some(Role::Group)
@@ -380,18 +335,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
     }
 
     fn chosen(&mut self, e: u32) -> Option<u32> {
-        let mut owner = e;
-        while self.kind(owner).transparent() {
-            owner = self.page.layout.host(owner)?;
-        }
-        let tree = &mut self.page.layout.tree;
-        let at = match tree.n(owner).kind {
-            Kind::Fits => tree.n(owner).choice as usize,
-            _ if tree.is_pager(owner) => tree.selected_page(owner),
-            _ => return None,
-        };
-        let laid = tree.laid(owner);
-        Some(if at < laid.len() { tree.id(laid, at) } else { NIL })
+        self.page.chosen_part(e)
     }
 
     fn speaks(&self, child: u32, chosen: Option<u32>) -> bool {
@@ -428,19 +372,9 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             let read = self.host.reads_sensitive();
             read.then(|| self.host.secret_text(instance)).flatten().unwrap_or_default()
         } else {
-            let (text, spans) = self.page.content(self.session, instance)?;
-            match spans {
-                Value::Null => text,
-                spans => self.span_text(e, text, spans)?,
-            }
+            self.styled(e)?.0
         };
-        Ok(Self::trim_text(raw))
-    }
-
-    fn trim_text(raw: String) -> String {
-        let solid = |c: char| matches!(c, '!'..='~') || c.is_alphabetic();
-        let whole = raw.chars().next().is_none_or(solid) && raw.chars().next_back().is_none_or(solid);
-        if whole { raw } else { trim(&raw).to_owned() }
+        Ok(trim_text(raw))
     }
 
     fn given(&self, e: u32) -> Result<Value> {
@@ -698,8 +632,13 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             if self.nodes.len() >= MAX_NODES {
                 return Err(Error::Limit("access nodes"));
             }
+            let decided = !traits.role.is_empty() || traits.press || traits.adjust;
+            let link = match traits.link.take() {
+                None if decided && self.kind(e) == Kind::Text => self.whole_link(e)?,
+                link => link,
+            };
             let spoken = match traits.plain {
-                Some(text) => Spoken { label: Self::trim_text(text), ..Spoken::default() },
+                Some(text) => Spoken { label: trim_text(text), ..Spoken::default() },
                 None => self.spoken(e, role, &traits.role)?,
             };
             self.nodes.push(AccessNode {
@@ -714,6 +653,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 help: spoken.help,
                 enabled: !self.truth(e, key::DISABLED)?,
                 focused: false,
+                link,
             });
             if !Role::exposes_children(&traits.role) {
                 return match self.focus {

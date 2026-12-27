@@ -184,10 +184,6 @@ impl PageLayout {
     }
 
     pub(crate) fn is_hollow(&self, e: u32, kind: Kind, paint: &Paint, effects: &Effects) -> bool {
-        let is_quiet = effects.motions.is_none() || {
-            let bare = Effects { motions: None, ..effects.clone() };
-            bare == Effects::default()
-        };
         let is_frame = matches!(
             kind,
             Kind::VStack
@@ -204,8 +200,7 @@ impl PageLayout {
                 | Kind::Circle
         );
         is_frame
-            && is_quiet
-            && (effects.motions.is_some() || *effects == Effects::default())
+            && effects.only_motions()
             && paint.opacity == 1.0
             && !(paint.border > 0.0)
             && !paint.clips
@@ -232,7 +227,10 @@ impl PageLayout {
         let tree = &self.layout.tree;
         let mut at = e;
         while at != NIL {
-            if self.was_hidden(at) {
+            if self.was_hidden(at)
+                || at != e && !self.matching.matches_views
+                    && self.entrances.pose(at).is_some_and(|pose| pose.opacity <= super::scene::UNSEEN)
+            {
                 return false;
             }
             at = tree.n(at).parent;

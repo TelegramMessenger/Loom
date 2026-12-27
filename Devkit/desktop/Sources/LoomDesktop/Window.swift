@@ -71,6 +71,7 @@ enum Desktop {
         if options.shot != nil, Shot.start == nil { Shot.begin(at: LoomHostClock.now, date: Date().timeIntervalSince1970, drivesTimers: pause == nil) }
         GlassHost.capturing = options.shot != nil
         PressFades.areInstant = options.shot != nil
+        Screen.rustWheelRolls = options.shot == nil
         defer {
             Shot.end()
             PressFades.areInstant = false
@@ -247,6 +248,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if PointerLock.takesKey(name, modifiers: modifiers) { return }
         if Desktop.stage?.menuTakesKey(name, modifiers: modifiers) == true { return }
         if name == "enter", modifiers & 32 != 0, Desktop.documents?.top is DocumentQuestion { return }
+        if name == "enter" || name == "space", Desktop.documents?.ignores(repeat: modifiers & 32 != 0) == true { return }
         if name == "menu" {
             if modifiers & 32 == 0, Desktop.stage?.openFocusedMenu() != true { Desktop.screen?.openFocusedMenu() }
             return

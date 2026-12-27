@@ -11,6 +11,7 @@ pub(crate) mod charts;
 pub mod choice;
 pub mod clipboard;
 pub mod code_entry;
+pub mod drops;
 pub mod editing;
 pub mod editor_menu;
 pub mod field;
@@ -47,6 +48,7 @@ mod row_press;
 pub mod scroll;
 mod scroll_bar;
 pub mod search;
+pub mod shown_text;
 pub mod secret;
 pub mod seek;
 pub mod segments;
@@ -57,6 +59,7 @@ pub mod submenu;
 pub mod swipe;
 pub mod swipe_drawing;
 pub mod swipe_wheel;
+pub mod text_actions;
 pub mod text_drop;
 pub mod tab_elements;
 pub mod tab_feedback;
@@ -91,6 +94,8 @@ fn frame_midpoint(origin: f64, length: f64) -> f64 {
     }
 }
 
+#[cfg(test)]
+mod drops_tests;
 #[cfg(test)]
 mod track_tests;
 #[cfg(test)]

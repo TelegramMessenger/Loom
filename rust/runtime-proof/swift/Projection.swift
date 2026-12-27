@@ -62,11 +62,7 @@ final class ProofSurface: LoomViewSurface, LoomSurfaceControls {
         return true
     }
     func focus(on e: Element) {
-        if focused !== e {
-            Self.input?("focus", [.string(e.style.id), focused.map { .string($0.style.id) } ?? .null])
-        } else {
-            Self.input?("focus", [])
-        }
+        Self.input?("focus", focused === e ? [] : [.string(e.style.id), focused.map { .string($0.style.id) } ?? .null])
         if let old = focused, old !== e, let action = old.style.onFocus { session.runtime.perform(action: action, on: old, arguments: [.bool(false),.bool(false),.bool(true)]) }
         if focused !== e, let action = e.style.onFocus { session.runtime.perform(action: action, on: e, arguments: [.bool(true),.bool(true),.bool(true)]) }
         focused = e
@@ -74,8 +70,7 @@ final class ProofSurface: LoomViewSurface, LoomSurfaceControls {
     func press(_ key: String) -> Bool {
         guard let chord = LoomKeyChord(key) else { return false }
         let name = LoomKeyNames.navigation(chord.keyCode) ?? chord.key
-        let flags = chord.modifiers
-        let modifiers = flags.names
+        let modifiers = chord.modifiers.names
         if let e = focused, let id = LoomFocusTraversal.fieldId(e), session.runtime.handle("fieldKey", [.string(name),.string(id),.bool(false)]) {
             Self.input?("handle", [.string("fieldKey"),.string(name),.string(id),.bool(false)])
             return true
@@ -161,8 +156,8 @@ private struct Reader: LoomAccessibilityReader {
     func isReadable(_ e: Element) -> Bool { e.kind.isFieldInput }
     func offersTextActions(_ e: Element) -> Bool { false }
     func styledText(_ e: Element) -> LoomAccessibilityText? {
-        guard !e.style.spans.isNull else { return nil }
-        let text = LoomSpans.parse(e.style.spans)
+        guard e.kind == .text, !e.style.markdown.isEmpty || !e.style.spans.isNull else { return nil }
+        let text = e.textRuns.rich
         return (text.string as NSString, text.links)
     }
     func secretText(_ e: Element) -> String? { nil }
@@ -236,7 +231,7 @@ struct Snapshot {
             let next = e.style.clip || e.kind.isScroll ? overlap(clip, r) : clip
             if let next, !next.isEmpty { for c in paintChildren(e, lifted: lifted) { display(c, next) } }
         }
-        display(runtime.root, CGRect(origin: .zero, size: screen.test.size(for: runtime.document)))
+        display(runtime.root, (runtime.delegate as? LoomView)?.bounds ?? CGRect(origin: .zero, size: screen.test.size(for: runtime.document)))
         let reader = Reader(hasAdjustables: runtime.hasAdjustables)
         func access(_ e: Element, parent: String) {
             guard !e.style.hidden, !e.isInactiveAlternative, !LoomAccessibilityRole.isWithheld(e.style.accessibilityRole, readsSensitive: false) else { return }
@@ -245,10 +240,15 @@ struct Snapshot {
                 let path = paths[ObjectIdentifier(e)]!, spoken = reader.spoken(e, role: role)
                 let waits = sequence(first: e, next: \.parent).contains { $0.style.busy }
                 let actions = waits ? [] : LoomNamedAction.offered(by: e).map { list(["i\($0.index)", string($0.name)]) }
+                let moves = e.reorderableRow.flatMap { loop, moved -> [ReorderMove.Action]? in
+                    guard let index = loop.reorderIndex(of: moved), let range = loop.movableRange(around: index, reach: 1) else { return nil }
+                    return ReorderMove.actions(from: index, in: range, horizontal: moved.layoutChildren.first?.layoutParent?.rowLineIsHorizontal == true) { runtime.environment?.localized($0) }
+                }
+                let offered = waits ? [] : LoomAccessibilityActions(for: e, moves: moves ?? [], charts: []).names.map(string)
                 for (name, data) in [
                     ("parent", parent), ("role", string(String(describing: spoken.state ?? role))), ("label", string(spoken.label)),
                     ("value", spoken.value.map(string) ?? "n"), ("number", spoken.number.map(bits) ?? "n"), ("on", spoken.isOn.map { value(.bool($0)) } ?? "n"),
-                    ("help", string(spoken.help)), ("enabled", value(.bool(!e.style.disabled))), ("actions", list(actions)),
+                    ("help", string(spoken.help)), ("enabled", value(.bool(!e.style.disabled))), ("actions", list(actions)), ("offered", list(offered)),
                 ] { row(path, "access." + name, data) }
                 if !LoomAccessibilityRole.exposesNestedChildren(named: e.style.accessibilityRole) { return }
                 parent = path

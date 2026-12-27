@@ -207,6 +207,10 @@ impl Display {
         self.drawing.as_deref_mut()
     }
 
+    pub fn set_timer_wall(&mut self, wall: Option<f64>) {
+        self.drawing.get_or_insert_default().set_timer_wall(wall);
+    }
+
     pub(crate) fn show_thumbs(&mut self, thumbs: Vec<(InstanceId, f64)>) -> bool {
         let changed = self.thumbs != thumbs;
         self.thumbs = thumbs;
@@ -548,7 +552,7 @@ impl PageLayout {
                 let node = self.layout.tree.n(layer.element);
                 let paint = &self.paints[layer.element as usize];
                 matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
-                    || (node.kind == Kind::Text && self.layout.tree.style(layer.element).has(flag::FRACTIONAL))
+                    || (node.kind == Kind::Text && (self.layout.tree.style(layer.element).has(flag::FRACTIONAL) || self.dusts_words(layer.element)))
                     || (node.kids.count != 0 && (paint.opacity != 1.
                         || paint.border > 0.
                         || (paint.radius > 0. && self.clips_children(layer.element, node.kind))))
@@ -558,6 +562,7 @@ impl PageLayout {
             }
         }
         let scene = drawing.get_or_insert_with(Default::default);
+        scene.set_reduced_transparency(self.reduces_transparency);
         let changed = self.stage_scene(Some(stage), viewport, grid, scene, Some(entrance_wake), flights, !into.skip_exits);
         into.drawing = drawing;
         changed || flat
@@ -1166,7 +1171,7 @@ impl PageLayout {
             self.effects.get(&e).map(std::sync::Arc::as_ref)
         };
         let linear_slider = initial_effects
-            .and_then(|fx| fx.slider.as_ref())
+            .and_then(|fx| fx.slider())
             .is_some_and(super::slider::Slider::is_linear);
         let mut sides = if hidden || transparent || empty(frame) && !linear_slider {
             NOWHERE
@@ -1266,7 +1271,7 @@ impl PageLayout {
                     });
                 }
             }
-            Kind::Divider => ops.extend(self.content_op(e, kind, paint, frame, foreground, grid)),
+            Kind::Divider if !paint.has_state => ops.extend(self.content_op(e, kind, paint, frame, foreground, grid)),
             _ => {
                 let color = crate::controls::field_display::surface(kind, paint.background, theme)
                     .or_else(|| shown(paint.background));
@@ -1284,7 +1289,7 @@ impl PageLayout {
                 }
             }
         }
-        if kind != Kind::Divider {
+        if kind != Kind::Divider || paint.has_state {
             ops.extend(self.content_op(e, kind, paint, frame, foreground, grid));
         }
         if paint.border > 0.0 {

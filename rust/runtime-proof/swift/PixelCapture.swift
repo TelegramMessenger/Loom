@@ -25,10 +25,10 @@ enum PixelCapture {
             }
         }
     }
-
     static func install(_ value: String?) throws {
         guard let value, let factor = Int(value), [1, 2].contains(factor) else { throw LoomToolError("expected pixel scale 1 or 2") }
         scale = factor
+        GlassHost.capturing = ProcessInfo.processInfo.environment["LOOM_PROOF_ACTIVE"] == "1"
         DesktopStage.install()
         LoomView.makeSurface = { [make = LoomView.makeSurface] request in
             guard let screen = make?(request) as? Screen else { return nil }
@@ -43,6 +43,10 @@ enum PixelCapture {
             }
             return screen
         }
+    }
+    static func hover(_ runtime: LoomRuntime, _ x: Double, _ y: Double) {
+        guard let surface = runtime.delegate as? Screen, surface.runtime === runtime else { return }
+        surface.move(CGPoint(x: x, y: y), held: false)
     }
     static func write(_ step: Int, runtime: LoomRuntime, size: CGSize, time: Double, to output: FileHandle = .standardOutput) throws {
         guard let surface = runtime.delegate as? Screen, surface.runtime === runtime, runtime.root != nil else { throw LoomToolError("missing desktop surface") }
