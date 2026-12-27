@@ -30,6 +30,7 @@ const KNOWN_ORDERS: usize = 16;
 struct KnownOrder {
     names: Vec<Box<str>>,
     order: Vec<usize>,
+    shape: Option<TableRange>,
     used: u64,
 }
 
@@ -43,9 +44,19 @@ struct KnownOrders {
     items: Vec<Value>,
 }
 
+impl KnownOrders {
+    fn position<'s>(&self, names: impl ExactSizeIterator<Item = &'s str> + Clone) -> Option<usize> {
+        self.known.iter().position(|known| {
+            known.names.len() == names.len()
+                && known.names.iter().map(|name| &**name).eq(names.clone())
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Arena {
     orders: KnownOrders,
+    pub(crate) pending: Vec<Value>,
     pub(crate) app: bool,
     pub(crate) string_field: Option<(StringId, u8, Value)>,
     pub(crate) forms: Option<std::sync::Arc<crate::builtins::canonical::Forms>>,
@@ -194,16 +205,14 @@ impl Arena {
         values: &[Value],
         names: impl ExactSizeIterator<Item = &'s str> + Clone,
     ) -> Result<Value> {
-        let found = self.orders.known.iter_mut().find(|known| {
-            known.names.len() == names.len()
-                && known.names.iter().map(|name| &**name).eq(names.clone())
-        });
-        let Some(known) = found else {
+        let found = self.orders.position(names.clone());
+        let Some(found) = found else {
             let made = self.record(constants, keys, values)?;
             self.learn_order(names);
             return Ok(made);
         };
         self.orders.clock += 1;
+        let known = &mut self.orders.known[found];
         known.used = self.orders.clock;
         if known.order.len() != keys.len() {
             return self.record(constants, keys, values);
@@ -217,7 +226,43 @@ impl Arena {
         let made = self.record_ordered(constants, &ordered, &items);
         self.orders.keys = ordered;
         self.orders.items = items;
+        if made.is_ok() {
+            self.orders.known[found].shape = self.records.last().map(|&(shape, _)| shape);
+        }
         made
+    }
+
+    pub(crate) fn record_kept<'s>(
+        &mut self,
+        names: impl ExactSizeIterator<Item = &'s str> + Clone,
+        from: usize,
+    ) -> Result<Option<Value>> {
+        let Some(found) = self.orders.position(names) else {
+            return Ok(None);
+        };
+        let known = &self.orders.known[found];
+        let count = self.pending.len() - from;
+        let Some(shape) = known.shape.filter(|_| known.order.len() == count) else {
+            return Ok(None);
+        };
+        let size = size_of::<(TableRange, TableRange)>() + count * size_of::<Value>();
+        if let Err(error) = self.charge(size) {
+            self.pending.truncate(from);
+            return Err(error);
+        }
+        self.orders.clock += 1;
+        let known = &mut self.orders.known[found];
+        known.used = self.orders.clock;
+        let values = TableRange {
+            start: self.items.len() as u32,
+            count: shape.count,
+        };
+        let pending = &self.pending[from..];
+        self.items.extend(known.order.iter().map(|&at| pending[at]));
+        self.pending.truncate(from);
+        let id = DYNAMIC | self.records.len() as u32;
+        self.records.push((shape, values));
+        Ok(Some(Value::Record(id)))
     }
 
     fn learn_order<'s>(&mut self, names: impl ExactSizeIterator<Item = &'s str> + Clone) {
@@ -246,6 +291,7 @@ impl Arena {
         let learnt = KnownOrder {
             names: names.iter().map(|&name| name.into()).collect(),
             order,
+            shape: None,
             used: orders.clock,
         };
         if orders.known.len() < KNOWN_ORDERS {
@@ -651,6 +697,11 @@ impl Arena {
             .truncate(self.ends.last().copied().unwrap_or(0) as usize);
         self.items.truncate(m.items);
         self.keys.truncate(m.keys);
+        for known in &mut self.orders.known {
+            known.shape = known
+                .shape
+                .filter(|shape| (shape.start + shape.count) as usize <= m.keys);
+        }
         self.records.truncate(m.records);
         self.spans.rewind(m.spans);
         self.bytes = m.bytes;
@@ -662,11 +713,32 @@ mod tests {
     use super::*;
     use crate::session::Input;
 
-    fn snapshot(a: &Arena) -> String {
-        format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{}",
-            a.text, a.ends, a.items, a.keys, a.records, a.bytes
-        )
+    fn contents(arena: &Arena) -> Vec<Vec<(String, Value)>> {
+        let constants = Constants::default();
+        let view = Values {
+            constants: &constants,
+            arena,
+        };
+        (0..arena.records.len())
+            .map(|i| {
+                let (keys, values) = view.record(DYNAMIC | i as u32).unwrap();
+                let names = keys.iter().map(|&key| view.string(key).unwrap().to_owned());
+                names.zip(values.iter().map(|&v| plain(v))).collect()
+            })
+            .collect()
+    }
+
+    fn plain(value: Value) -> Value {
+        match value {
+            Value::Int(n) => Value::Int(n),
+            _ => Value::Null,
+        }
+    }
+
+    fn same(fast: &Arena, slow: &Arena) -> bool {
+        contents(fast) == contents(slow)
+            && fast.bytes <= slow.bytes
+            && fast.keys.len() <= slow.keys.len()
     }
 
     fn import(a: &mut Arena, forget: bool, names: &[&str], at: usize) -> Result<Value> {
@@ -689,6 +761,23 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_record_of_a_known_kind_leaves_no_values_waiting() {
+        let c = Constants::default();
+        let one: &[(&str, Input)] = &[("a", Input::Int(1)), ("b", Input::Int(2))];
+        let two: &[(&str, Input)] = &[("c", Input::Int(3)), ("d", Input::Int(4))];
+        let mut arena = Arena::default();
+        for _ in 0..3 {
+            Input::Record(one).value(&c, &mut arena).unwrap();
+            Input::Record(two).value(&c, &mut arena).unwrap();
+        }
+        arena.bytes = arena.limit() - 8;
+        for _ in 0..100 {
+            assert!(Input::Record(one).value(&c, &mut arena).is_err());
+        }
+        assert!(arena.pending.is_empty());
+    }
+
+    #[test]
     fn records_with_known_keys_are_built_as_the_sorting_way_builds_them() {
         let pool = [
             "id", "hue", "tags", "bounce", "premium", "a", "b", "Id", "é", "e\u{301}", "", "zz",
@@ -707,7 +796,7 @@ mod tests {
             let a = import(&mut fast, false, &names, at);
             let b = import(&mut slow, true, &names, at);
             assert_eq!(a, b, "record {at} {names:?}");
-            assert_eq!(snapshot(&fast), snapshot(&slow), "record {at} {names:?}");
+            assert!(same(&fast, &slow), "record {at} {names:?}");
         }
     }
 
@@ -734,14 +823,14 @@ mod tests {
                     import(&mut fast, false, shape, at + again),
                     import(&mut slow, true, shape, at + again)
                 );
-                assert_eq!(snapshot(&fast), snapshot(&slow), "{shape:?}");
+                assert!(same(&fast, &slow), "{shape:?}");
             }
         }
         assert_eq!(
             import(&mut fast, false, &base, 1),
             import(&mut slow, true, &base, 1)
         );
-        assert_eq!(snapshot(&fast), snapshot(&slow));
+        assert!(same(&fast, &slow));
     }
 
     #[test]
@@ -768,7 +857,7 @@ mod tests {
                         import(&mut fast, false, shape, at),
                         import(&mut slow, true, shape, at)
                     );
-                    assert_eq!(snapshot(&fast), snapshot(&slow), "{turns} {first} {at}");
+                    assert!(same(&fast, &slow), "{turns} {first} {at}");
                 }
                 assert_eq!(fast.orders.known.len(), turns, "{turns} {first}");
             }
@@ -781,30 +870,55 @@ mod tests {
                 import(&mut fast, false, &shape, at),
                 import(&mut slow, true, &shape, at)
             );
-            assert_eq!(snapshot(&fast), snapshot(&slow), "{at}");
+            assert!(same(&fast, &slow), "{at}");
         }
         assert!(fast.orders.known.is_empty());
     }
 
     #[test]
-    fn the_arena_limit_refuses_the_same_record_whichever_way_the_record_is_built() {
+    fn the_arena_limit_refuses_a_known_record_no_earlier_than_the_sorting_way() {
         let names = ["id", "hue", "tags", "bounce", "premium"];
-        let (mut fast, mut slow) = (Arena::default(), Arena::default());
-        for arena in [&mut fast, &mut slow] {
+        let accepted = |forget: bool| {
+            let mut arena = Arena::default();
             arena.bytes = arena.limit() - 5000;
-        }
-        let mut refused = None;
-        for at in 0..400 {
-            let a = import(&mut fast, false, &names, at);
-            let b = import(&mut slow, true, &names, at);
-            assert_eq!(a, b, "record {at}");
-            assert_eq!(snapshot(&fast), snapshot(&slow));
-            if a.is_err() {
-                refused = Some(at);
-                break;
+            let refused = (0..400)
+                .map(|at| import(&mut arena, forget, &names, at))
+                .position(|made| made == Err(Error::Limit("value arena")));
+            assert!(arena.bytes <= arena.limit());
+            refused.unwrap()
+        };
+        assert!(accepted(false) >= accepted(true));
+        assert!(accepted(true) > 0);
+    }
+
+    #[test]
+    fn kinds_in_turns_share_their_keys_and_a_rewind_forgets_them() {
+        let (first, second): (&[&str], &[&str]) = (&["b", "a"], &["d", "c"]);
+        let mut arena = Arena::default();
+        let mut early = 0;
+        for at in 0..100 {
+            let shape = if at % 2 == 0 { first } else { second };
+            import(&mut arena, false, shape, at).unwrap();
+            if at == 9 {
+                early = arena.keys.len();
             }
         }
-        assert!(refused.is_some_and(|at| at > 0));
+        assert_eq!(arena.keys.len(), early);
+        let mut arena = Arena::default();
+        let mark = arena.mark();
+        for at in 0..3 {
+            import(&mut arena, false, first, at).unwrap();
+        }
+        arena.rewind(mark);
+        import(&mut arena, false, second, 0).unwrap();
+        import(&mut arena, false, first, 1).unwrap();
+        assert_eq!(
+            contents(&arena),
+            [
+                vec![("c".into(), Value::Int(1)), ("d".into(), Value::Int(0))],
+                vec![("a".into(), Value::Int(11)), ("b".into(), Value::Int(10))],
+            ]
+        );
     }
 
     #[test]
