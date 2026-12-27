@@ -1420,7 +1420,11 @@ extern "C" fn loom_shader_tiles(id: u64, index: usize, out: *mut f32, floats: us
     guard(ShaderTile::default(), || {
         lend_written(out, floats, |out| {
             out.and_then(|out| shader::tile(id, index, out))
-                .map(|(start, width, count)| ShaderTile { start, width, count })
+                .map(|(start, width, count)| ShaderTile {
+                    start,
+                    width,
+                    count,
+                })
                 .unwrap_or_default()
         })
     })
