@@ -1939,10 +1939,13 @@ extern "C" fn loom_physics_2d_bodies(
     bodies: *mut LoomPhysicsBody,
     slots: usize,
 ) -> u32 {
-    let (commands, none) = ((commands, count), (no_input(), 0));
-    change(commands, none, none, (bodies, slots), |commands, _, _, bodies| {
-        physics_2d::bodies(id, commands, bodies)
-    })
+    change(
+        (commands, count),
+        (no_input(), 0),
+        (no_input(), 0),
+        (bodies, slots),
+        |commands, _, _, bodies| physics_2d::bodies(id, commands, bodies),
+    )
 }
 
 #[unsafe(no_mangle)]

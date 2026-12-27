@@ -256,7 +256,7 @@ public final class P2World {
             let parts = line.split(separator: " ")
             return parts.count == 2 ? Int(parts[1]).map { (String(parts[0]), $0) } : nil
         }
-        let words = commands.capacity + answer.capacity + bodies.capacity * 16
+        let words = commands.capacity + answer.capacity + bodies.capacity * 18
         let events = events.reduce(0) { $0 + $1.list.capacity * MemoryLayout<P2ContactEvent>.stride }
         return rows + [("border", words * 4 + types.capacity + events)]
     }
@@ -296,8 +296,7 @@ public final class P2World {
     }
 
     @inline(__always) private static func pose(_ body: LoomPhysicsBody) -> P2Transform {
-        let q = V2(body.turn)
-        return P2Transform(p: V2(body.center) - rotate(q, V2(body.local_center)), q: q)
+        P2Transform(p: V2(body.origin), q: V2(body.turn))
     }
 
     public func transform(_ body: Int32) -> P2Transform { read(body, P2Transform()) { Self.pose($0) } }

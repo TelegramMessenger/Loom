@@ -6,7 +6,7 @@
 typedef struct { float x, y; } LoomPhysicsPoint;
 
 typedef struct {
-    LoomPhysicsPoint center, turn, center_before, turn_before, local_center, velocity;
+    LoomPhysicsPoint origin, turn, center, center_before, turn_before, local_center, velocity;
     float spin, mass, inertia;
     uint32_t flags;
 } LoomPhysicsBody;

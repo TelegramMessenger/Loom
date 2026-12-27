@@ -84,8 +84,9 @@ const JOINTS: [JointType; 7] = [
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LoomPhysicsBody {
-    center: [f32; 2],
+    origin: [f32; 2],
     turn: [f32; 2],
+    center: [f32; 2],
     center_before: [f32; 2],
     turn_before: [f32; 2],
     local_center: [f32; 2],
@@ -100,8 +101,9 @@ impl LoomPhysicsBody {
     fn new(sim: &BodySim, state: &BodyState) -> Self {
         let point = |v: V2| [v.x, v.y];
         Self {
-            center: point(sim.c),
+            origin: point(sim.origin()),
             turn: point(sim.q),
+            center: point(sim.c),
             center_before: point(sim.c0),
             turn_before: point(sim.q0),
             local_center: point(sim.local_center),
