@@ -440,6 +440,21 @@ final class NavigationHostTests: HeldMotionTestCase {
         XCTAssertTrue(navigation.controller === screen)
     }
 
+    func testAWayBackDropsAPageThatIsStillWaiting() throws {
+        for key: UInt16 in [53, 65533] {
+            let screen = try Screen("slow", Self.detail)
+            navigation.push(screen)
+            XCTAssertTrue(press(key))
+            screen.readyOnce()
+            XCTAssertTrue(navigation.controller === root)
+            XCTAssertFalse(press(key), "nothing waits, so the window closes")
+        }
+        navigation.push(try Screen("late", Self.detail))
+        XCTAssertTrue(press(53))
+        _ = try open("next")
+        XCTAssertEqual(navigation.stack.count, 2)
+    }
+
     func testANativeSlotHoldsAHostViewWhereItsElementIs() {
         let hosted = LoomHostView()
         root.document.media = { element, _ in element.style.image == "slot" ? LoomViewSlot(hosted) : nil }

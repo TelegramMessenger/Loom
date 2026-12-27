@@ -48,9 +48,7 @@ final class LoomViewSharedTests: XCTestCase {
         view.updateNow()
         let list = try XCTUnwrap(view.element(withId: "list"))
         func event(_ kind: LoomEventKind, _ y: CGFloat) -> InputEventStub {
-            let event = InputEventStub()
-            (event.eventKind, event.clickCount, event.eventWindow, event.locationInWindow) = (kind, 1, window, CGPoint(x: 100, y: y))
-            return event
+            InputEventStub(kind, in: window, at: CGPoint(x: 100, y: y))
         }
         func moved(_ change: () -> Void) -> CGFloat {
             let before = list.scrollOffset.y
