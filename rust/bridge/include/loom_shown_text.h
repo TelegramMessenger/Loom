@@ -49,4 +49,26 @@ bool loom_find_moving(bool effects, double scale, double x, double y, double ang
 bool loom_find_static(bool moves, bool clip, bool scroll);
 double loom_find_row_target(double row, double top, double position, double height);
 bool loom_find_cache(bool observed, bool evaluate, bool image);
+typedef struct { LoomControlRect rect; double radius; uint64_t kind; } LoomSelectionMark;
+size_t loom_selection_marks(uint8_t kind, const LoomControlRect *_Nonnull rects, size_t count, double a, double b, LoomSelectionMark *_Nonnull output, size_t capacity);
+double loom_selection_radius(double height);
+LoomControlRect loom_selection_band(double baseline, double height, double descent, double leading);
+uint8_t loom_selection_set(bool element, bool permitted, intptr_t start, intptr_t length, intptr_t limit);
+bool loom_selection_active(bool element, intptr_t start);
+bool loom_selection_clear(bool same, bool anchor);
+bool loom_selection_selected(bool permitted, intptr_t length, bool same);
+uint8_t loom_selection_copy(bool permitted, bool hosted);
+bool loom_selection_attributed(intptr_t start, intptr_t length, intptr_t limit);
+uint8_t loom_text_menu_kind(bool text, bool hidden, bool local, bool parent, bool selectable);
+typedef struct { uint8_t source; bool all, attributed; } LoomCopyPlan;
+LoomCopyPlan loom_text_menu_plan(bool anywhere, intptr_t start, intptr_t length, intptr_t limit, bool link, bool header, bool selection, bool native);
+uint8_t loom_text_menu_present(bool paragraph, bool selection, bool disabled);
+bool loom_text_menu_select(bool selectable, bool same);
+intptr_t loom_find_walk(intptr_t processed, intptr_t total, intptr_t first, intptr_t rows, intptr_t glyphs, intptr_t results, double now, double deadline);
+intptr_t loom_find_within(intptr_t start, intptr_t count, intptr_t offset, intptr_t length, intptr_t total);
+intptr_t loom_find_balance(intptr_t glyphs, intptr_t spent);
+bool loom_find_reuse(intptr_t cost, intptr_t glyphs);
+bool loom_find_retain(bool cached, bool spoiler);
+bool loom_find_accepts(bool accepted, bool selection, bool included);
+double loom_find_strip_delta(double mid, double parent);
 #endif

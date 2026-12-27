@@ -867,3 +867,295 @@ pub fn match_index(rows: &[u8], kind: u8, selected: isize, repeat: bool, plain: 
     }
     -1
 }
+
+use loom_runtime::{
+    binary::DecodeProfile,
+    document::decode,
+    model::{Frame, Trust},
+    session::Session,
+};
+use popover::{Edge, Placement};
+type Floating = std::sync::Mutex<Session<'static>>;
+
+pub fn open_floating(data: &[u8]) -> crate::LoomBridgeAnswer {
+    crate::keep(
+        |_| 0,
+        || {
+            let document = decode(data, DecodeProfile::Bundled).ok()?.into_owned();
+            Session::open(document, Trust::App).ok().map(Floating::new)
+        },
+    )
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub struct Popover {
+    body: ControlRect,
+    arrow: ControlRect,
+    side: u8,
+}
+
+pub fn place_popover(
+    id: u64,
+    width: f64,
+    height: f64,
+    anchor: ControlRect,
+    w: f64,
+    h: f64,
+    edge: u8,
+    arrow: bool,
+    radius: f64,
+) -> Option<Popover> {
+    let handle = crate::find::<Floating>(id)?;
+    let mut session = handle.try_lock().ok()?;
+    let edge = match edge {
+        1 => Edge::Above,
+        2 => Edge::Below,
+        3 => Edge::Left,
+        4 => Edge::Right,
+        _ => return None,
+    };
+    let plan = Placement::in_session(
+        &mut session,
+        Point {
+            x: width,
+            y: height,
+        },
+        anchor.into(),
+        Point { x: w, y: h },
+        edge,
+        arrow,
+        radius,
+    )
+    .ok()??;
+    let rect = |Frame {
+                    x,
+                    y,
+                    width,
+                    height,
+                }| ControlRect {
+        x,
+        y,
+        width,
+        height,
+    };
+    Some(Popover {
+        body: rect(plan.body),
+        arrow: rect(plan.arrow),
+        side: match plan.side {
+            Edge::Above => 1,
+            Edge::Below => 2,
+            Edge::Left => 3,
+            Edge::Right => 4,
+        },
+    })
+}
+
+pub fn arrow_origin(body: ControlRect, arrow: ControlRect) -> ControlRect {
+    let origin = Placement {
+        body: body.into(),
+        arrow: arrow.into(),
+        side: Edge::Above,
+    }
+    .arrow_origin();
+    ControlRect {
+        x: origin.x,
+        y: origin.y,
+        ..ControlRect::default()
+    }
+}
+
+pub fn source(window: bool, same: bool) -> bool {
+    popover::valid_source(window.then_some(1), same.then_some(1))
+}
+
+pub fn pose(
+    opened: f64,
+    closed: f64,
+    time: f64,
+    still: bool,
+    radius: f64,
+    width: f64,
+    height: f64,
+) -> Bubble {
+    let dismissed = !closed.is_nan();
+    let absent = Bubble {
+        fraction: -1.,
+        ..Bubble::default()
+    };
+    if opened.is_nan() || dismissed && still {
+        return absent;
+    }
+    let alpha = if dismissed { fade(time - closed) } else { 1. };
+    if alpha < 0. {
+        return absent;
+    }
+    let bubble = if still {
+        Bubble {
+            fraction: -1.,
+            ..Default::default()
+        }
+    } else {
+        frame(time - opened, 0.42, radius, width, height)
+    };
+    let active = bubble.fraction >= 0.;
+    Bubble {
+        fraction: if active || dismissed { 1. } else { 0. },
+        scale: if active { bubble.scale } else { 1. },
+        opacity: if active {
+            bubble.opacity * alpha
+        } else {
+            alpha
+        },
+        radius: if active { bubble.radius } else { radius },
+    }
+}
+#[repr(C)]
+#[derive(Default)]
+pub struct Panel {
+    rim: f64,
+    hairline: f64,
+    ground: f64,
+    glass: bool,
+    hosts: bool,
+    raster: bool,
+    veiled: bool,
+}
+pub fn panel(
+    wants_glass: bool,
+    veil: bool,
+    glass: bool,
+    dark: bool,
+    hosts: bool,
+    raster: bool,
+) -> Panel {
+    let glass = wants_glass && glass;
+    Panel {
+        rim: if dark { 0.1 } else { 0.5 },
+        hairline: if dark { 0.85 } else { 0.2 },
+        ground: if dark { 0.16 } else { 1. },
+        glass,
+        hosts: glass && hosts,
+        raster: veil && raster,
+        veiled: veil,
+    }
+}
+
+use menu_events::{KeepOpen, RestoreMain, WindowCandidate};
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Window {
+    pub same: bool,
+    pub visible: bool,
+    pub main: bool,
+}
+impl Window {
+    pub fn candidate(self) -> WindowCandidate {
+        WindowCandidate {
+            is_self: self.same,
+            visible: self.visible,
+            can_become_main: self.main,
+        }
+    }
+}
+pub fn restore(
+    took: bool,
+    active: bool,
+    same: bool,
+    visible: bool,
+    previous: Window,
+    key: Window,
+) -> u8 {
+    match menu_events::restore_main(
+        took,
+        active,
+        same,
+        visible,
+        Some(previous.candidate()),
+        Some(key.candidate()),
+    ) {
+        RestoreMain::None => 0,
+        RestoreMain::Previous => 1,
+        RestoreMain::Key => 2,
+    }
+}
+pub fn last_level(levels: &[u8], enabled: bool) -> isize {
+    if !enabled {
+        return -1;
+    }
+    output(KeepOpen::last_match(levels, |&hit| hit != 0))
+}
+pub fn purify(bits: &[u8], result: &mut [u8]) -> bool {
+    if bits.len() != result.len() {
+        return false;
+    }
+    let mut previous = true;
+    let mut last = None;
+    for (i, &flags) in bits.iter().enumerate() {
+        let separator = flags & 1 != 0;
+        let keep = !separator || !previous;
+        result[i] = u8::from(keep);
+        if keep {
+            last = Some(i);
+        }
+        previous = separator;
+    }
+    if previous && let Some(i) = last {
+        result[i] = 0;
+    }
+    true
+}
+pub fn command(first: u32, length: usize, code: u16, command: bool) -> u8 {
+    if !command {
+        return 0;
+    }
+    if (33..=126).contains(&first) {
+        if length != 1 {
+            return 0;
+        }
+        return match (first as u8).to_ascii_lowercase() {
+            b's' => 1,
+            b'c' => 2,
+            b'e' => 3,
+            b'r' => 4,
+            _ => 0,
+        };
+    }
+    match code {
+        1 => 1,
+        8 => 2,
+        14 => 3,
+        15 => 4,
+        _ => 5,
+    }
+}
+
+#[cfg(test)]
+mod levels_tests {
+    use super::*;
+    #[test]
+    fn keyboard_and_window_ownership() {
+        assert_eq!(last_level(&[1, 1, 0], true), 1);
+        assert_eq!(last_level(&[1], false), -1);
+        assert_eq!(command(0, 0, 14, true), 3);
+        assert_eq!(command(88, 1, 14, true), 0);
+        assert_eq!(command(83, 1, 14, true), 1);
+        let eligible = Window {
+            same: false,
+            visible: true,
+            main: true,
+        };
+        assert_eq!(restore(true, true, true, true, eligible, eligible), 1);
+        assert_eq!(
+            restore(true, true, false, false, Window::default(), eligible),
+            2
+        );
+    }
+    #[test]
+    fn separators_are_only_between_groups() {
+        let mut kept = [0; 7];
+        assert!(purify(&[1, 0, 1, 1, 0, 1, 1], &mut kept));
+        assert_eq!(kept, [0, 1, 1, 0, 1, 0, 0]);
+    }
+}
