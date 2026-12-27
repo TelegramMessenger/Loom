@@ -34,17 +34,40 @@ pub(super) struct Target {
     previous: Option<[f64; FIELDS]>,
 }
 
-pub(super) struct Report {
-    element: u32,
-    offset: Option<(SlotId, f64)>,
-    geometry: Option<(SlotId, [f64; FIELDS])>,
-    bound_position: Option<f64>,
+#[derive(Clone, Copy, PartialEq)]
+enum Measured {
+    Position(f64),
+    Frame([f64; FIELDS], bool),
 }
 
-fn holds(session: &Session<'_>, slot: SlotId, v: f64) -> bool {
-    match (session.state().get(slot.0 as usize), number(v)) {
-        (Some(Value::Int(old)), Input::Int(new)) => *old == new,
-        (Some(Value::Double(old)), Input::Double(new)) => *old == new,
+pub(super) struct Report {
+    element: u32,
+    writes: [Option<(SlotId, Measured)>; 2],
+    argument: Measured,
+}
+
+fn holds(session: &Session<'_>, reports: &[Report], slot: SlotId, measured: Measured) -> bool {
+    let sent = reports.iter().rev().flat_map(|report| report.writes.iter().rev().flatten());
+    if let Some((_, last)) = sent.into_iter().find(|write| write.0 == slot) {
+        return *last == measured;
+    }
+    let same = |old: Value, new: Input<'_>| match (old, new) {
+        (Value::Int(old), Input::Int(new)) => old == new,
+        (Value::Double(old), Input::Double(new)) => old == new,
+        _ => false,
+    };
+    match (session.state().get(slot.0 as usize), measured) {
+        (Some(&old), Measured::Position(v)) => same(old, number(v)),
+        (Some(&Value::Record(id)), Measured::Frame(values, scrolls)) => {
+            let (new, len) = fields(&values, scrolls);
+            let values = session.values();
+            values.record(id).is_ok_and(|(keys, old)| {
+                keys.len() == len
+                    && new[..len].iter().zip(keys).zip(old).all(|((&(name, new), &key), &old)| {
+                        same(old, new) && values.string(key).is_ok_and(|key| key == name)
+                    })
+            })
+        }
         _ => false,
     }
 }
@@ -71,6 +94,28 @@ fn fields(values: &[f64; FIELDS], scrolls: bool) -> ([(&'static str, Input<'stat
             out[dst] = (SCROLL_NAMES[at], number(values[at]));
         }
         (out, PLAIN.len())
+    }
+}
+
+struct Packed {
+    number: Input<'static>,
+    fields: [(&'static str, Input<'static>); FIELDS],
+    len: usize,
+}
+
+impl Packed {
+    fn new(measured: Measured) -> Self {
+        match measured {
+            Measured::Position(v) => Self { number: number(v), fields: [("", Input::Null); FIELDS], len: 0 },
+            Measured::Frame(values, scrolls) => {
+                let (fields, len) = fields(&values, scrolls);
+                Self { number: Input::Null, fields, len }
+            }
+        }
+    }
+
+    fn input(&self) -> Input<'_> {
+        if self.len == 0 { self.number } else { Input::Record(&self.fields[..self.len]) }
     }
 }
 
@@ -214,69 +259,53 @@ impl PageLayout {
                 target.previous = target.published.replace(now);
                 true
             });
-            let offset = target.scroll.filter(|&slot| !holds(session, slot, position)).map(|slot| (slot, position));
-            if offset.is_none() && geometry.is_none() {
-                continue;
+            let frame = Measured::Frame(now, matches!(kind, Kind::Scroll | Kind::HScroll));
+            let position = target.scroll.map(|slot| (slot, Measured::Position(position)));
+            let writes = [position, geometry.map(|slot| (slot, frame))]
+                .map(|write| write.filter(|&(slot, value)| !holds(session, &reports, slot, value)));
+            if writes != [None; 2] {
+                reports.push(Report {
+                    element: e,
+                    writes,
+                    argument: position.map_or(frame, |(_, position)| position),
+                });
             }
-            reports.push(Report {
-                element: e,
-                offset,
-                geometry: geometry.map(|slot| (slot, now)),
-                bound_position: target.scroll.map(|_| position),
-            });
         }
-        let mut changed = false;
-        let result = (|| -> Result<()> {
-            for report in &reports {
-                let before = session.revision();
-                if let Some((slot, position)) = report.offset
-                    && !holds(session, slot, position)
-                {
-                    session.step(&[Event::Set(slot, number(position))])?;
-                    self.note(session);
-                }
-                if let Some((slot, values)) = &report.geometry {
-                    let kind = self.layout.tree.n(report.element).kind;
-                    let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
-                    let (record, len) = fields(values, scrolls);
-                    session.step(&[Event::Set(*slot, Input::Record(&record[..len]))])?;
-                    self.note(session);
-                }
-                if session.revision() == before {
-                    continue;
-                }
-                changed = true;
-                let identity = self.identity(report.element);
-                let found = session.instances().iter().position(|i| i.identity == identity);
-                let Some(instance) = found else { continue };
-                let handles = session.instances()[instance]
-                    .properties
-                    .slice(session.properties())
-                    .is_some_and(|p| p.iter().any(|p| p.key == ON_CHANGE && p.action.is_some()));
-                if !handles {
-                    continue;
-                }
-                let record;
-                let argument = if let Some(position) = report.bound_position {
-                    number(position)
-                } else {
-                    let (_, values) = report.geometry.as_ref().ok_or(Error::InvalidReference)?;
-                    let kind = self.layout.tree.n(report.element).kind;
-                    let (items, len) = fields(values, matches!(kind, Kind::Scroll | Kind::HScroll));
-                    record = items;
-                    Input::Record(&record[..len])
-                };
-                session.step(&[Event::ActivateWith {
-                    instance: instance as u32,
-                    property: ON_CHANGE,
-                    arguments: &[argument],
-                }])?;
-            }
-            Ok(())
-        })();
+        let result = if reports.is_empty() { Ok(()) } else { self.send(session, &reports) };
+        let changed = !reports.is_empty();
         reports.clear();
         self.scratch.reports = reports;
         result?;
         Ok(changed)
+    }
+
+    fn send(&mut self, session: &mut Session<'_>, reports: &[Report]) -> Result<()> {
+        let writes: Vec<_> = reports
+            .iter()
+            .flat_map(|report| report.writes.iter().flatten())
+            .map(|&(slot, measured)| (slot, Packed::new(measured)))
+            .collect();
+        let mut changes = Vec::new();
+        for report in reports {
+            let instance = self.instance_of(report.element);
+            let found = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+            let props = found.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+            if props.iter().any(|p| p.key == ON_CHANGE && p.action.is_some()) {
+                changes.push((instance, Packed::new(report.argument)));
+            }
+        }
+        let arguments: Vec<_> = changes.iter().map(|(_, packed)| [packed.input()]).collect();
+        let events: Vec<_> = writes
+            .iter()
+            .map(|(slot, packed)| Event::Set(*slot, packed.input()))
+            .chain(changes.iter().zip(&arguments).map(|(&(instance, _), arguments)| Event::ActivateWith {
+                instance,
+                property: ON_CHANGE,
+                arguments,
+            }))
+            .collect();
+        session.step(&events)?;
+        self.note(session);
+        Ok(())
     }
 }
