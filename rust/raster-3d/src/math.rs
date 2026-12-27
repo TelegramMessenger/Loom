@@ -46,6 +46,39 @@ pub(crate) fn interpolate<const N: usize>(v: [[f32; N]; 3], w: [f32; 3]) -> [f32
     std::array::from_fn(|i| v[0][i] * w[0] + v[1][i] * w[1] + v[2][i] * w[2])
 }
 
+pub(crate) type Lanes<const N: usize> = [[f32; N]; 3];
+
+#[inline]
+pub(crate) fn wide<const N: usize>(v: [f32; 3]) -> Lanes<N> {
+    v.map(|c| [c; N])
+}
+
+#[inline]
+pub(crate) fn lane<const N: usize, const M: usize>(v: &[[f32; N]; M], i: usize) -> [f32; M] {
+    v.map(|c| c[i])
+}
+
+#[inline]
+pub(crate) fn interpolate_lanes<const N: usize, const M: usize>(v: [[f32; M]; 3], w: &Lanes<N>) -> [[f32; N]; M] {
+    std::array::from_fn(|k| add(add(scale(w[0], v[0][k]), scale(w[1], v[1][k])), scale(w[2], v[2][k])))
+}
+
+#[inline]
+pub(crate) fn dot_lanes<const N: usize>(a: Lanes<N>, b: Lanes<N>) -> [f32; N] {
+    add(add(mul(a[0], b[0]), mul(a[1], b[1])), mul(a[2], b[2]))
+}
+
+#[inline]
+pub(crate) fn unit_lanes<const N: usize>(v: Lanes<N>) -> Lanes<N> {
+    let length = dot_lanes(v, v).map(|n| if n > 0. { n.sqrt() } else { 1. });
+    v.map(|c| std::array::from_fn(|i| c[i] / length[i]))
+}
+
+#[inline]
+pub(crate) fn mix_lanes<const N: usize>(a: [f32; N], b: [f32; N], t: [f32; N]) -> [f32; N] {
+    add(a, mul(sub(b, a), t))
+}
+
 #[inline]
 pub(crate) fn shares(w: [f32; 3]) -> [f32; 3] {
     let sum = w[0] + w[1] + w[2];
@@ -56,6 +89,14 @@ pub(crate) fn shares(w: [f32; 3]) -> [f32; 3] {
 pub(crate) fn pack(rgb: [f32; 3]) -> u32 {
     let [r, g, b] = rgb.map(|x| (x.clamp(0., 1.) * 255. + 0.5) as u8);
     u32::from_le_bytes([r, g, b, 255])
+}
+
+#[inline]
+pub(crate) fn pack_lanes<const N: usize>(rgb: Lanes<N>) -> [u32; N] {
+    std::array::from_fn(|i| {
+        let byte = |k: usize| (rgb[k][i].clamp(0., 1.) * 255. + 0.5) as i32 as u32;
+        byte(0) | byte(1) << 8 | byte(2) << 16 | 0xff00_0000
+    })
 }
 
 #[inline]
