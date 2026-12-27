@@ -366,7 +366,7 @@ class Difference(Exception):
 
 
 def select_pages(rows, previous, causes, corpus=None):
-    with previous.open() as source:
+    with previous.open(encoding="utf-8") as source:
         prior = {page_name(row["page"]): row for row in map(json.loads, source)
                  if row.get("recorded") is not False}
     selected = []
@@ -423,14 +423,14 @@ def main():
             result["firstCause"] = label
         return result
 
-    with args.manifest.open() as source:
+    with args.manifest.open(encoding="utf-8") as source:
         rows = list(map(json.loads, source))
     if args.cause:
         try:
             rows = select_pages(rows, args.previous, args.cause, corpus)
         except ValueError as error:
             parser.error(str(error))
-    with args.output.open("x", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:
+    with args.output.open("x", encoding="utf-8", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:
         for result in workers.map(run, rows):
             print(json.dumps(result, ensure_ascii=False), file=output)
             counts[result["status"]] += 1
