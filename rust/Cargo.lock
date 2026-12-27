@@ -58,6 +58,7 @@ dependencies = [
  "loom-svg",
  "loom-terrain-particles",
  "loom-text-tools",
+ "loom-tiled-import",
  "loom-vectors",
  "loom-wire-bytes",
 ]
