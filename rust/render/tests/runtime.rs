@@ -2721,6 +2721,76 @@ ZStack {
 }
 
 #[test]
+fn only_what_leaves_by_itself_plays_its_own_fade() {
+    use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
+    let source = r##"
+state shown = true
+state inner = true
+state note = 1
+VStack(spacing: 0) {
+    if shown {
+        if inner {
+            Media("nested").frame(width: 10, height: 10).animation(duration: 0.4, curve: "linear").transition(.fade)
+            Rect().fill("#ff0000").frame(width: 10, height: 10).animation(duration: 0.4, curve: "linear").transition(.fade)
+        }
+        Media("direct").frame(width: 20, height: 10).animation(duration: 0.4, curve: "linear").transition(.fade)
+        Rect().fill("#ff0000").frame(width: 20, height: 10).animation(duration: 0.4, curve: "linear").transition(.fade)
+    }
+    if note > 0 {
+        let width = note > 1 ? 40 : 30
+        Media("named").frame(width: width, height: 10).animation(duration: 0.4, curve: "linear").transition(.fade)
+        Rect().fill("#ff0000").frame(width: width, height: 10).animation(duration: 0.4, curve: "linear").transition(.fade)
+    }
+}.frame(width: 64, height: 64)
+"##;
+    let bytes = compiled(source);
+    for (slot, value, leaving) in [
+        (0, Input::Bool(false), &["direct"][..]),
+        (1, Input::Bool(false), &["nested"]),
+        (2, Input::Int(0), &[]),
+    ] {
+        let mut surface = Surface { viewport: Size { width: 64., height: 64. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 1.;
+        let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+        let mut exits = loom_render::hosted_exit::Exits::default();
+        exits.begin(&shown).unwrap();
+        for index in 0..shown.session.instances().len() {
+            let Some(e) = shown.layout.element(index).filter(|&e| shown.layout.layout.tree.n(e).kind == loom_render::Kind::Media) else { continue };
+            let Some((departure, owner_parent)) = shown.layout.media_departure(index) else { continue };
+            let source = match shown.layout.layout.tree.n(e).frame.width {
+                10. => "nested",
+                20. => "direct",
+                _ => "named",
+            };
+            exits.remember(departure, loom_render::hosted_exit::MediaFrame {
+                source: source.into(),
+                mode: "fill".into(),
+                current: 0xffffffff,
+                width: 10.,
+                height: 10.,
+                picture: None,
+                sinks: false,
+                followers: Vec::new(),
+                owner_parent,
+            }).unwrap();
+        }
+        surface.now = 2.;
+        let next = page.step(&[Event::Set(SlotId(slot), value)], &[], surface, &mut Room).unwrap();
+        exits.begin(&next).unwrap();
+        let mut seen = Vec::new();
+        exits.sample(|frame, _| {
+            seen.push(frame.source.clone());
+            Ok::<_, ()>(())
+        }).unwrap();
+        assert_eq!(seen, leaving, "slot {slot}");
+        let samples = &next.display.drawing().unwrap().exits.samples;
+        let widths: Vec<_> = samples.iter().map(|sample| if sample.frame.width == 10. { "nested" } else { "direct" }).collect();
+        assert_eq!(widths, leaving, "slot {slot}");
+    }
+}
+
+#[test]
 fn delayed_replicate_lags_child_keyframes_per_copy() {
     use loom_render::drawing::{Effect, Step};
     use loom_runtime::page::{Page, Surface};

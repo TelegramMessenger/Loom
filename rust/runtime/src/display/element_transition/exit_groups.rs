@@ -256,7 +256,7 @@ impl PageLayout {
         there(row.list) && !there(row.child) && self.holds_row_key(row.list.0, row.key)
     }
 
-    fn present(&self, element: u32, id: u64) -> bool {
+    pub(super) fn present(&self, element: u32, id: u64) -> bool {
         self.instance(element)
             .and_then(|n| self.element(n as usize))
             == Some(element)
@@ -304,7 +304,6 @@ impl ExitGroups {
         self.screen = screen;
         let changed = self.memory.begin(page, &mut self.sources);
         let places = std::mem::take(&mut self.places);
-        let update = page.update_duration();
         for (id, _) in self.taken.drain(..) {
             self.active.retain(|exit| exit.id() != id);
         }
@@ -326,7 +325,7 @@ impl ExitGroups {
                 source.parent_origin,
                 followers(&places, source),
             );
-            if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(update), data, now) {
+            if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(page), data, now) {
                 self.active.push(exit);
                 self.taken.extend(page.matching.taker(source.element).map(|new| (source.id, new)));
             }

@@ -209,6 +209,7 @@ pub struct Departure {
     motion: Moving,
     settled: bool,
     style: ExitStyle,
+    branch: Option<(u32, u64)>,
 }
 
 impl Departure {
@@ -228,9 +229,13 @@ impl Departure {
         }
     }
 
-    pub fn during(mut self, update: f64) -> Self {
-        if matches!(self.style, ExitStyle::Fade(None)) && update > 0. {
-            self.style = ExitStyle::Fade(Some(loom_motion::Curve::named("linear", update, 0.)));
+    pub fn during(mut self, page: &PageLayout) -> Self {
+        let update = page.entrances.running;
+        let left_with_branch = self.branch.is_some_and(|(element, id)| !page.present(element, id));
+        if let ExitStyle::Fade(curve) = &mut self.style
+            && (curve.is_none() || left_with_branch)
+        {
+            *curve = (update > 0.).then(|| loom_motion::Curve::named("linear", update, 0.));
         }
         self
     }
@@ -251,10 +256,6 @@ impl Departure {
 }
 
 impl PageLayout {
-    pub fn update_duration(&self) -> f64 {
-        self.entrances.running
-    }
-
     pub fn media_departure(&self, instance: usize) -> Option<(Departure, Option<u64>)> {
         let mut at = self.element(instance)?;
         while at != NIL {
@@ -298,6 +299,7 @@ impl PageLayout {
             }
             at = self.layout.tree.n(at).parent;
         }
+        let mut branch = None;
         let (owner, style, sinks, lifts) = if let Some((owner, text)) = explicit {
             let side = Side::read(text, crate::number::parse_double);
             if side.immediate {
@@ -328,6 +330,10 @@ impl PageLayout {
                 .and_then(|fx| fx.motions.as_ref())
                 .and_then(|m| m.curve)
                 .filter(|_| explicit_fade);
+            let parent = self.layout.tree.n(root).parent;
+            if own.is_some() && parent != NIL && self.layout.tree.n(parent).kind.transparent() {
+                branch = Some((parent, self.identity(parent).0));
+            }
             let curve = own.or_else(|| (animation > 0.).then(|| loom_motion::Curve::named("linear", animation, 0.)));
             if curve.is_none() && !self.animates {
                 return None;
@@ -342,6 +348,7 @@ impl PageLayout {
             style,
             sinks,
             lifts,
+            branch,
         })
     }
 }
