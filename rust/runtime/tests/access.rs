@@ -7,9 +7,9 @@ use loom_runtime::host::Effect;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
-use loom_runtime::model::{Trust, Value};
+use loom_runtime::model::{SlotId, Trust, Value};
 use loom_runtime::page::{AccessAction, Page, Surface};
-use loom_runtime::session::Session;
+use loom_runtime::session::{Event, Input as Given, Session};
 
 const PAGE: &[u8] = include_bytes!("../../../Tests/Fixtures/format/format.v9.loomb");
 
@@ -120,6 +120,9 @@ fn a_text_label_follows_the_current_words_and_the_current_host() {
 const ROW_WITH_CONTROLS: &str = "4c4f4f4d04001200026f6e06616363657074076465636c696e6504686f6c6403726f7704416e6e6106416363657074066d656469756d0a616363656e745465787406616363656e740c706f696e74696e6748616e64074465636c696e65044e6f746504486f6c640648696464656e046e6f6e65044c6173740001010200000501040200010403000104040000010405000c0300010000050600030002000005071b0003020007000a2303001900031a1a00050812000509040003180500030c1100050a130003105100040ad7a3703d0aef3fb500050b01010300020000050c23030100080001250200000900012100050d000300020000050e750302000300030000050f4500051023030300010002010003002303040700020304050607030002000005111b0003020007000a2303031900031a1a00050812000509040003180500030c1100050a130003105100040ad7a3703d0aef3fb500050b01090000010100030002080a0b00000700";
 const TWO_ROWS_AND_ONE_INSIDE: &str = "4c4f4f4d04000a00026f6e04416e6e6106416363657074066d656469756d0a616363656e745465787406616363656e740c706f696e74696e6748616e6405426f726973044d75746500010102000001000a0300010000050200030002000005031b0003020007000a2303001900031a1a00050412000505040003180500030c11000506130003105100040ad7a3703d0aef3fb500050701010100020100030023030002000203000100000508000300010000050900080001250200000100020100030023030002050601000201000300230300020407000001010003000203080900000700";
 const ROW_WITH_A_SILENT_FIELD: &str = "4c4f4f4d0400050003726f7704416e6e6106536561726368046e6f6e65000000000101040100040300010000050200090001210005030001000201000300450005040101010002010003002303000200020300000700";
+const ROW_WITH_ALTERNATIVES: &str = "4c4f4f4d04000c000661636365707403726f7704416e6e6106416363657074066d656469756d0a616363656e745465787406616363656e740c706f696e74696e6748616e64074465636c696e65044d6f7265044c61737400000000030104010000010402000d0300010000050300030002000005041b0003020007000b2303001900031a1a00050512000506040003180500030c11000507130003105100040ad7a3703d0aef3fb50005080a000390030101030002000005091b0003020007000b2303011900031a1a00050512000506040003180500030c11000507130003105100040ad7a3703d0aef3fb50005080a0003c8010103010001010003000202040300020000050a1b0003020007000b2303011900031a1a00050512000506040003180500030c11000507130003105100040ad7a3703d0aef3fb50005080a00037801061b0000020507010002010003002303020200080300020000050b1b0003020007000a2303011900031a1a00050512000506040003180500030c11000507130003105100040ad7a3703d0aef3fb5000508010a0000010100030002090b0c00000700";
+const ROW_WITH_PAGES: &str = "4c4f4f4d04000c0004706167650661636365707403726f7704416e6e6106416363657074066d656469756d0a616363656e745465787406616363656e740c706f696e74696e6748616e64074465636c696e65044c61737400010103000000030104020000010403000a0300010000050400030002000005051b0003020007000a2303001900031a1a00050612000507040003180500030c11000508130003105100040ad7a3703d0aef3fb500050901010300020000050a1b0003020007000a2303011900031a1a00050612000507040003180500030c11000508130003105100040ad7a3703d0aef3fb500050901031e0004c000022502000a000390030b000350020204010002010003002303020200050300020000050b1b0003020007000a2303011900031a1a00050612000507040003180500030c11000508130003105100040ad7a3703d0aef3fb50005090107000001010003000206080900000700";
+const ROW_WITH_A_SENSITIVE_BUTTON: &str = "4c4f4f4d0400080004416e6e610350696e066d656469756d0a616363656e745465787406616363656e740c706f696e74696e6748616e640973656e736974697665000000000100040300010000050100030002000005021b0003020007000b2303001900031a1a00050312000504040003180500030c11000505130003105100040ad7a3703d0aef3fb5000506450005070101010002010003002303000200020300000700";
 
 fn compiled(hex: &str) -> Vec<u8> {
     (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect()
@@ -215,4 +218,65 @@ fn a_focused_control_belongs_to_the_outer_row_that_holds_it() {
         assert_eq!(heard(&page), (labels.iter().map(|label| label.to_string()).collect(), vec![focused]));
         assert_eq!(page.snapshot().unwrap().access[focused].parent, parent);
     }
+}
+
+#[test]
+fn a_focused_control_of_an_alternative_that_no_longer_fits_leaves_the_row() {
+    let data = compiled(ROW_WITH_ALTERNATIVES);
+    let wide = |width| Surface { viewport: Size { width, height: 700. }, ..surface() };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], wide(400.), &mut Lines).unwrap();
+    tab(&mut page);
+    tab(&mut page);
+    assert_eq!(heard(&page), (["Anna", "Accept", "Last"].map(String::from).to_vec(), vec![1]));
+    page.step(&[], &[], wide(200.), &mut Lines).unwrap();
+    assert_eq!(heard(&page), (["Anna", "Last"].map(String::from).to_vec(), vec![0]));
+    assert_eq!(pressed(&mut page, 0), ["row"]);
+}
+
+#[test]
+fn a_focused_control_of_a_page_that_is_turned_away_leaves_the_row() {
+    let data = compiled(ROW_WITH_PAGES);
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut Lines).unwrap();
+    tab(&mut page);
+    tab(&mut page);
+    assert_eq!(heard(&page), (["Anna", "Accept", "Last"].map(String::from).to_vec(), vec![1]));
+    let still = |now| Surface { now, reduces_motion: true, ..surface() };
+    page.step(&[Event::Set(SlotId(0), Given::Int(1))], &[], still(1.), &mut Lines).unwrap();
+    page.step(&[], &[], still(2.), &mut Lines).unwrap();
+    assert_eq!(heard(&page), (["Anna", "Last"].map(String::from).to_vec(), vec![0]));
+    assert_eq!(pressed(&mut page, 0), ["row"]);
+}
+
+struct Reads;
+
+impl AccessHost for Reads {
+    fn reads_sensitive(&self) -> bool {
+        true
+    }
+}
+
+impl TextHost for Reads {
+    fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+        Lines.text(item, width)
+    }
+
+    fn image(&mut self, name: &str) -> Size {
+        Lines.image(name)
+    }
+}
+
+fn heard_by(host: &mut (impl TextHost + AccessHost)) -> (Vec<String>, Vec<usize>) {
+    let data = compiled(ROW_WITH_A_SENSITIVE_BUTTON);
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), host).unwrap();
+    for _ in 0..2 {
+        let next = TimedInput { time: 0., event: Input::Traverse { forward: true } };
+        page.step_inputs(&[], &[next], surface(), host, |_, _, _| Tap::default()).unwrap();
+    }
+    heard(&page)
+}
+
+#[test]
+fn a_focused_sensitive_control_is_named_only_for_a_host_that_reads_it() {
+    assert_eq!(heard_by(&mut Lines), (vec!["Anna".to_owned()], vec![0]));
+    assert_eq!(heard_by(&mut Reads), (["Anna", "Pin"].map(String::from).to_vec(), vec![1]));
 }

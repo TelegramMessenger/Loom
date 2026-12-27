@@ -652,11 +652,16 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
     fn enclose_focus(&mut self) -> Result<()> {
         let Some(mut e) = self.focus else { return Ok(()) };
         while !self.hidden(e) && !self.withheld(&self.string(e, key::ROLE)?) {
-            e = self.page.layout.n(e).parent;
-            if e == NIL {
+            let above = self.page.layout.n(e).parent;
+            if above == NIL {
                 break;
             }
-            self.around_focus.push(e);
+            let chosen = self.chosen(above);
+            if !self.speaks(e, chosen) {
+                break;
+            }
+            self.around_focus.push(above);
+            e = above;
         }
         Ok(())
     }
