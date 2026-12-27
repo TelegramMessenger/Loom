@@ -3,7 +3,7 @@ use loom_runtime::controls::{
     Point,
     menu::{self, MenuEntry},
     menu_events::{self, MenuContext, MenuEvent, MenuRoute},
-    popover,
+    popover, search,
     submenu::{self, Activation, Arm, Entry, Focus, Rows},
 };
 
@@ -276,7 +276,7 @@ impl MenuText for Search {
             !e.separator
                 && !e.inert
                 && (!enabled_only || e.enabled)
-                && starts_with(&lowercased(e.searchable.trim()), &query)
+                && starts_with(&lowercased(search::query(e.searchable)), &query)
         }))
     }
 }
