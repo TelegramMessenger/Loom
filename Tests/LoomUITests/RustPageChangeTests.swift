@@ -18,9 +18,6 @@ extension LoomDocumentModalView.HostedControl: LoomHostedGlassGroup {
 }
 
 final class RustPageChangeTests: XCTestCase {
-    private static func fixture(_ name: String) throws -> String {
-        try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).loom"), encoding: .utf8)
-    }
     private var windows: [NSWindow] = []
     private func makeHostedView(_ source: String, state: [String: Value], size: CGSize, native: LoomUIContext? = nil, layers: LoomHostedLayerFactory? = nil) throws -> (LoomView, NSWindow) {
         let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, initialState: state, frame: CGRect(origin: .zero, size: size), native: native, layers: layers, trust: .app, rendersInitially: false)
@@ -98,6 +95,21 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertEqual(view.runtime.value(of: "inside"), .bool(true))
             view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 1800, animated: false); flush(view)
             XCTAssertEqual(view.runtime.value(of: "inside"), .bool(false)); XCTAssertTrue(view.rustDeferredLayout)
+        }
+    }
+
+    func testRustScrollPlacesOnlyTheVisibleTooltips() throws {
+        try withRustUI {
+            let source = #"ScrollView { List { for i in range(200) key i { Text("row").frame(height: 40).tooltip("row \(i)") }.rowHeight(40) } }"#
+            let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 120))
+            let scroll = try XCTUnwrap(view.firstScroll())
+            for first in [0, 1, 50] {
+                view.scroll(scroll, toOffset: CGFloat(first * 40), animated: false)
+                flush(view)
+                XCTAssertEqual(view.tooltipRegions.map(\.text), (first..<first + 3).map { "row \($0)" })
+                XCTAssertEqual(view.tooltipRegions.map(\.rect.minY), [0, 40, 80])
+                XCTAssertTrue(view.rustDeferredLayout)
+            }
         }
     }
 
@@ -253,11 +265,7 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testVisibleRowsIncludePartialRowsAndExcludeSpacing() throws {
-        let source = """
-        state rows = []
-        ScrollView { List(spacing: 6) { for item in rows key item.id { Text(item.body).frame(height: 40).id("r\\(item.id)") } } }
-        """
-        try comparePages(source, state: ["rows": Self.rows]) { reference, page in
+        try comparePages(Self.fixture("rust-page-partial-rows"), state: ["rows": Self.rows]) { reference, page in
             let scroll = try XCTUnwrap(firstScroll(in: page.runtime.root))
             for y: CGFloat in [0, 12, 42, 920, 931, 2] {
                 try withRustUI(false) { reference.scroll(try XCTUnwrap(firstScroll(in: reference.runtime.root)), toOffset: y, animated: false) }
@@ -430,15 +438,7 @@ final class RustPageChangeTests: XCTestCase {
         try withRustUI {
             let size = CGSize(width: 200, height: 300)
             let (list, _) = try makeHostedView("state rows = range(40)\nScrollView { List(spacing: 0) { for row in rows key row { Rect().fill(\"#808080\").frame(height: 50).fillWidth().id(\"r\\(row)\") }.rowHeight(50) } }.fillWidth().fillHeight()", state: [:], size: size)
-            let source = #"""
-            state groups = [0, 1, 2, 3]
-            ZStack(alignment: .topLeading) {
-                for g in groups key g { Circle().fill("#ff0000").frame(width: 30, height: 30).rowPin(id: "p\(g)", from: g * 10, to: g * 10 + 9, line: 8, edge: .bottom, bottom: 4).id("p\(g)") }
-                for d in range(4) key d { Rect().fill("#aaaaff").frame(height: 20).fillWidth().rowPin(id: "d\(d)", from: d * 10, to: d * 10 + 9, line: 8).id("d\(d)") }
-                Rect().fill("#ffff00").frame(height: 20).fillWidth().rowPin(from: 2, to: 39, line: 8, level: 1).id("topic")
-            }.fillWidth().fillHeight()
-            """#
-            let pins = LoomView(document: try LoomCompiler.compile(source), theme: .light, initialState: [:], frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
+            let pins = LoomView(document: try LoomCompiler.compile(Self.fixture("rust-page-row-pins")), theme: .light, initialState: [:], frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
             list.addSubview(pins); pins.updateNow(); flush(pins)
             pins.pinRows(to: list)
             let scroll = try XCTUnwrap(list.firstScroll())
@@ -850,11 +850,9 @@ final class RustPageChangeTests: XCTestCase {
         try withRustUI {
             let source = "state messages = []\nScrollView(anchor: .bottom) { List(spacing: 4) { for m in messages key m.id { VStack { Text(m.body) }.padding(8).fillWidth().id(\"m\\(m.id)\") } } }"
             let messages = Value.list((1 ... 300).map { .record(["id": .int($0), "body": .string("msg \($0) " + String(repeating: "lorem ipsum ", count: 1 + ($0 * 7 % 11)))]) })
-            let size = CGSize(width: 340, height: 360)
-            LoomRustPage.isOn = false
-            let (swiftView, _) = try makeHostedView(source, state: ["messages": messages], size: size)
-            LoomRustPage.isOn = true
-            let (rustView, _) = try makeHostedView(source, state: ["messages": messages], size: size)
+            let size = CGSize(width: 340, height: 360), state = ["messages": messages]
+            LoomRustPage.isOn = false; let (swiftView, _) = try makeHostedView(source, state: state, size: size)
+            LoomRustPage.isOn = true; let (rustView, _) = try makeHostedView(source, state: state, size: size)
             XCTAssertEqual(rustView.rustPage?.isLive, true)
             for target in [15, 150, 260, 42] {
                 let id = "m\(target)"
@@ -864,6 +862,10 @@ final class RustPageChangeTests: XCTestCase {
                 let rustFirst = try XCTUnwrap(rustView.rustPage?.firstVisibleRow())
                 XCTAssertEqual(rustFirst.place, swiftView.rect(of: try XCTUnwrap(swiftView.element(id: "m\(rustFirst.index + 1)"))).minY, accuracy: 2.0, "first visible row mismatch after reveal(\(id))")
             }
+            let changes: [LoomListOp] = [.move(key: .int(200), to: 4, from: 199), .patch(key: .int(1), fields: ["body": .string("edited")], at: 0), .remove(key: .int(300), at: 299)]
+            XCTAssertEqual(rustView.runtime.value(of: "messages"), messages)
+            for view in [swiftView, rustView] { XCTAssertTrue(view.runtime.applyListOps("messages", changes)) }
+            XCTAssertEqual(rustView.runtime.value(of: "messages"), swiftView.runtime.value(of: "messages"))
         }
     }
 
