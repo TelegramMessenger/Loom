@@ -1,3 +1,4 @@
+mod radial;
 mod checkmark;
 mod morphology;
 pub use morphology::{AlphaFilter, Morphology};
@@ -62,3 +63,10 @@ pub(crate) use space::GradientSpaces;
 pub use theme::{Ink, Rgba, Theme};
 pub use timing::MotionLimits;
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
+
+impl crate::layout::page::PageLayout {
+    pub fn vector_trim(&self, element: u32) -> Option<[f64; 2]> {
+        self.movers.shown(element).and_then(|shown| shown.trim)
+            .or_else(|| self.effects.get(&element)?.line.trim)
+    }
+}

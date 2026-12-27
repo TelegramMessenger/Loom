@@ -347,7 +347,10 @@ pub(super) fn draw(
                 tint,
             } => {
                 if let Some((sources, trust)) = resources.vector_source(layer) {
-                    let plan = loom_render::vector::VectorDrawing::from_op(sources, op, trust)?;
+                    let mut plan = loom_render::vector::VectorDrawing::from_op(sources, op, trust)?;
+                    if let Some(trim) = resources.layout().and_then(|layout| layout.vector_trim(layer.element)) {
+                        plan.trim_strokes(trim)?;
+                    }
                     drawing(batch, plan.list(), opacity, exact)?;
                 } else {
                     let list = resources.vector(layer, frame, picture, color, tint)?;

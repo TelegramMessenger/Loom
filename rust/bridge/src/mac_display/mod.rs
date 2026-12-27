@@ -225,7 +225,8 @@ impl Presenter {
             self.reason = "3D scene picture unavailable".into();
             return None;
         }
-        let (size, _) = s.display.surface()?;
+        let (size, grid) = s.display.surface()?;
+        let metrics = loom_motion::scale::InterfaceScale { factor: grid.factor, backing: grid.backing };
         let canvas = Frame {
             x: 0.,
             y: 0.,
@@ -251,6 +252,16 @@ impl Presenter {
                 identity: item.identity.0,
                 instance: cmd.instance,
                 ..Node::default()
+            };
+            let hard_edges = || -> Option<bool> {
+                let props = item.properties.slice(s.session.properties())?;
+                let last = |key| {
+                    props.iter().rev().find(|p| p.action.is_none() && p.key == key)
+                        .map_or(Value::Null, |p| p.value)
+                };
+                let press = s.session.values().double(last(81));
+                Some(s.session.values().truth(last(150)).ok()?
+                    || press.is_some_and(|v| v.is_finite() && v != 1.))
             };
             let style = &mut node.style;
             style.rect(canvas);
@@ -379,18 +390,8 @@ impl Presenter {
                         continue;
                     }
                     style.kind = 1;
-                    if shell.radii[0] > 0. && shell.radii.iter().all(|&r| r == shell.radii[0]) {
-                        let props = item.properties.slice(s.session.properties())?;
-                        let last = |key| {
-                            props.iter().rev().find(|p| p.action.is_none() && p.key == key)
-                                .map_or(Value::Null, |p| p.value)
-                        };
-                        let press = s.session.values().double(last(81));
-                        if s.session.values().truth(last(150)).ok()?
-                            || press.is_some_and(|v| v.is_finite() && v != 1.)
-                        {
-                            style.kind = 28;
-                        }
+                    if shell.radii[0] > 0. && shell.radii.iter().all(|&r| r == shell.radii[0]) && hard_edges()? {
+                        style.kind = 28;
                     }
                     if scene.commands.get(i + 1).is_some_and(|next| {
                         next.instance == cmd.instance
@@ -410,10 +411,13 @@ impl Presenter {
                         );
                         return None;
                     }
-                    style.kind = 2;
+                    style.kind = if shell.radii.iter().all(|&r| r == shell.radii[0]) { 31 } else { 2 };
                     style.shell(shell);
                     style.color = stroke.color;
-                    style.args[0] = stroke.width;
+                    style.args[0] = metrics.stroke(stroke.width);
+                    if style.kind == 31 && hard_edges()? {
+                        style.flags |= 2;
+                    }
                 }
                 Step::Shadow {
                     shell,

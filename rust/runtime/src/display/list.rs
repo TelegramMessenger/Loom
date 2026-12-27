@@ -744,7 +744,7 @@ impl PageLayout {
         let foreground = paint.foreground.or(scope.ink);
         let transparent = kind.transparent();
         if !transparent && !empty(frame)
-            && (!empty(crossing(frame, clip)) || self.layout.tree.near_pager_media(e, frame, clip)) {
+            && (!empty(crossing(frame, clip)) || self.layout.tree.media_in_range(e, frame, clip)) {
             into.layers.push(DisplayLayer {
                 element: e,
                 instance: self.instance_of(e),
@@ -919,7 +919,13 @@ impl PageLayout {
         let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let transparent = kind.transparent();
-        let mut sides = if hidden || transparent || empty(frame) { NOWHERE } else { around(frame) };
+        let mut sides = if hidden || transparent || empty(frame) {
+            NOWHERE
+        } else if kind == Kind::Media {
+            around(crate::layout::slides::media_bounds(frame))
+        } else {
+            around(frame)
+        };
         let (mut roams, mut ordered) = (false, false);
         let layered = count > MANY && self.is_layered(e);
         if !hidden && !scrolls && !(self.paints[e as usize].clips && self.clips_children(e, kind)) {

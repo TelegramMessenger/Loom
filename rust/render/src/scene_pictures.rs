@@ -103,12 +103,40 @@ impl SceneInputs {
     }
 }
 
+struct SceneClock {
+    last: f64,
+    interval: f64,
+}
+
+impl SceneClock {
+    fn tick(&mut self, now: f64) -> f64 {
+        let elapsed = now - self.last;
+        if elapsed < self.interval * 0.9 {
+            return 0.;
+        }
+        self.last = now;
+        elapsed
+    }
+
+    fn painted(&mut self, now: f64, seconds: f64) {
+        let limit = 0.5 / seconds.max(1e-6);
+        let rate = [60., 30., 20., 10.]
+            .into_iter()
+            .find(|&rate| rate <= limit)
+            .unwrap_or_else(|| 10. / (10. / limit).ceil());
+        if self.interval != 1. / rate {
+            self.interval = 1. / rate;
+            self.last = now;
+        }
+    }
+}
+
 struct Retained {
     inputs: SceneInputs,
     identity: u64,
     document: DocumentScene,
     raster: Renderer,
-    time: f64,
+    clock: SceneClock,
     size: [f32; 2],
 }
 
@@ -209,15 +237,16 @@ impl ScenePictures {
                         identity,
                         document: DocumentScene::new(trust),
                         raster: Renderer::default(),
-                        time: now,
+                        clock: SceneClock { last: now, interval: 0. },
                         size: [0.; 2],
                     });
                     self.retained.len() - 1
                 });
                 let state = &mut self.retained[i];
                 let size = [frame.width as f32, frame.height as f32];
+                let elapsed = state.clock.tick(now);
                 let refine = !state.inputs.0.is_empty()
-                    && now == state.time
+                    && elapsed == 0.
                     && size == state.size
                     && state.document.driver.raster_size == Some([width, height])
                     && self.scratch.capture(snapshot, cmd.instance as usize).is_some()
@@ -229,7 +258,7 @@ impl ScenePictures {
                     .frame(
                         snapshot,
                         cmd.instance as usize,
-                        now - state.time,
+                        elapsed,
                         size,
                         &mut NoPhysics,
                         &mut Rest,
@@ -238,13 +267,18 @@ impl ScenePictures {
                 if drawn.picture.view.ascii {
                     return Err(Error::Resource);
                 }
+                let start = std::time::Instant::now();
                 let image = if refine {
                     state.raster.refine()
                 } else {
                     state.raster.draw_progressive(drawn.picture, width, height)
                 }
                 .map_err(|_| Error::Resource)?;
+                let duration = start.elapsed().as_secs_f64();
                 let pixels = Arc::from(image.pixels);
+                if !refine || state.raster.refining() {
+                    state.clock.painted(now, duration);
+                }
                 if !refine {
                     state.inputs.0.clear();
                     if state.raster.refining() && self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
@@ -257,7 +291,6 @@ impl ScenePictures {
                     height,
                     pixels,
                 });
-                state.time = now;
             }
         }
         self.retained.retain(|r| {
@@ -271,5 +304,16 @@ impl ScenePictures {
         });
         self.revision = Some(stamp);
         Ok(true)
+    }
+}
+
+#[test]
+fn scene_clock_tracks_the_drawing_budget_and_keeps_fractional_steps() {
+    let mut clock = SceneClock { last: 0., interval: 0. };
+    for (seconds, rate) in [(0.008, 60.), (0.010, 30.), (0.020, 20.), (0.035, 10.), (0.120, 10. / 3.)] {
+        clock.painted(1., seconds);
+        assert_eq!(clock.interval, 1. / rate);
+        assert_eq!(clock.tick(1. + 0.89 / rate), 0.);
+        assert!((clock.tick(1. + 0.91 / rate) - 0.91 / rate).abs() < 1e-12);
     }
 }

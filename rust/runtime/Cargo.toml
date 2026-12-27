@@ -15,6 +15,7 @@ loom-animation-clock = { path = "../animation-clock" }
 loom-charts = { path = "../charts" }
 loom-glass = { path = "../glass" }
 loom-motion = { path = "../motion" }
+loom-physics-2d = { path = "../physics-2d" }
 loom-regex = { path = "../regex" }
 loom-strings = { path = "../strings" }
 loom-text-tools = { path = "../text-tools" }

@@ -6,7 +6,7 @@ use crate::{
     free,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    pixels, radial, raster, read, regex, spelling, svg, text_tools, wire_bytes,
+    pixels, radial, raster, read, regex, spelling, svg, text_tools, tile_gids, wire_bytes,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -946,6 +946,21 @@ extern "C" fn loom_ascii_3d_render(
             },
         )
     })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tile_gids_encode(gids: *const u32, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(gids, length, tile_gids::encode))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tile_gids_decode(
+    text: *const u8,
+    length: usize,
+    gids: *mut u32,
+    count: usize,
+) -> u32 {
+    fill(text, length, gids, count, tile_gids::decode)
 }
 
 #[unsafe(no_mangle)]

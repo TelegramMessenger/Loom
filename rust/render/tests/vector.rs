@@ -331,3 +331,24 @@ fn vector_clip_uses_object_bounds_or_absolute_units_and_skips_empty_clips() {
     let result = VectorDrawing::new(&picture, viewport, [1.; 4], None, Trust::App).unwrap();
     assert!(result.list().commands.is_empty());
 }
+
+#[test]
+fn trim_changes_only_the_stroke_geometry() {
+    let input = source();
+    let make = || VectorDrawing::new(&input, FRAME, [1.; 4], None, Trust::App).unwrap();
+    let mut empty = make();
+    empty.trim_strokes([0., 0.]).unwrap();
+    let list = empty.list();
+    assert_eq!(list.paths[0].verbs.count, 4);
+    assert_eq!(list.paths[1].verbs.count, 0);
+    assert_eq!(list.paths[1].coordinates.count, 0);
+    let mut cut = make();
+    cut.trim_strokes([0.25, 0.75]).unwrap();
+    let list = cut.list();
+    let stroke = list.paths[1];
+    assert_eq!(list.paths[0].coordinates.start, 0);
+    assert!(stroke.verbs.count > 0);
+    assert!(stroke.coordinates.start >= 6);
+    assert!(matches!(stroke.style, PathStyle::Stroke { dash, .. } if dash.count == 2));
+    assert_eq!(make().trim_strokes([0., f64::NAN]), Err(Error::Geometry));
+}

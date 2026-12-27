@@ -164,6 +164,7 @@ dependencies = [
  "loom-charts",
  "loom-glass",
  "loom-motion",
+ "loom-physics-2d",
  "loom-regex",
  "loom-strings",
  "loom-text-tools",

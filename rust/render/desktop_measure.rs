@@ -1,7 +1,7 @@
 use super::{desktop_rows, face, resources};
 use loom_render::{
     Frame,
-    page_text::{TextPlace, TextRequest, requested},
+    page_text::{FieldLines, TextPlace, TextRequest, requested},
     runtime::{Align, Size, Theme},
     text::{
         AccessHost, EvaluatedProperty, ImageItem, InstanceId, Session, TextAnswer, TextHost,
@@ -44,7 +44,12 @@ impl DesktopMeasurer {
         self.pictures.proof_appearance = Some(dark);
     }
 
-    fn lay(&mut self, request: &TextRequest<'_>, width: f64) -> Option<(Size, Shape)> {
+    fn lay(
+        &mut self,
+        request: &TextRequest<'_>,
+        width: f64,
+        field: Option<FieldLines>,
+    ) -> Option<(Size, Shape)> {
         let Self {
             paragraphs,
             pictures,
@@ -56,11 +61,18 @@ impl DesktopMeasurer {
             paragraphs,
             request,
             theme,
-            None,
+            field,
             |rows| pictures.answer_inline(rows, *scale),
             |_, _| Ok(()),
         )
         .ok()?;
+        if field.is_some() {
+            let height = laid.rows.len().max(1) as f64 * laid.grid.advance();
+            return Some((Size { width, height }, Shape {
+                broke: Some(laid.rows.len() > 1),
+                baseline: laid.grid.baseline(0),
+            }));
+        }
         let mut widths = Vec::new();
         let size = laid.measured(&mut widths, width).ok()?.answer(true).size;
         let cut = laid.rows.last().is_some_and(|row| {
@@ -176,7 +188,12 @@ impl TextHost for DesktopMeasurer {
             spans,
             place(width.max(0.)),
             |request| {
-                let (size, shape) = self.lay(&request, width.max(0.))?;
+                let kind = session.instances().get(item.instance as usize)?.kind;
+                let field = FieldLines::measured_placeholder(kind, item.line_limit);
+                let (size, shape) = self.lay(&request, width.max(0.), field)?;
+                if field.is_some() {
+                    return Some(size);
+                }
                 if self.shapes.len() >= KEPT {
                     self.shapes.clear();
                 }

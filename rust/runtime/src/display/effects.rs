@@ -50,6 +50,8 @@ pub(crate) mod key {
     pub const CONTENT_MODE: u16 = 126;
     pub const SHADER: u16 = 135;
     pub const COLOR_ANIMATION: u16 = 148;
+    pub const PHYSICS: u16 = 152;
+    pub const BODY: u16 = 153;
     pub const PREVENTS_CAPTURE: u16 = 164;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
 }
@@ -167,7 +169,10 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(super) radial: Option<super::radial::Meter>,
     pub(super) checkmark: Option<bool>,
+    pub(super) physics_scale: Option<f32>,
+    pub(super) body: bool,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
     pub(super) ring: Option<super::infinite::Ring>,
     pub(super) toggle: Option<super::toggle::Toggle>,
@@ -689,6 +694,7 @@ impl Effects {
                 | key::CONTENT_MODE
                 | key::SHADER
                 | key::COLOR_ANIMATION
+                | key::PHYSICS | key::BODY
                 | key::PREVENTS_CAPTURE
                 | key::ALPHA_MORPHOLOGY
         )
@@ -721,6 +727,7 @@ impl Effects {
                 found.checkmark = Some(property(30).and_then(|v| values.double(v)).unwrap_or_default() != 0.);
             }
         }
+        if kind == Kind::RadialProgress { found.radial = Some(super::radial::Meter::read(values, props)?); }
         if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
         if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
         if matches!(kind, Kind::Slider | Kind::Progress) {
@@ -863,6 +870,11 @@ impl Effects {
                 key::ANCHOR if !matches!(kind, Kind::Scroll | Kind::HScroll) => {
                     found.anchor = Some(anchor(&fields, value)?);
                 }
+                key::PHYSICS => {
+                    found.physics_scale = Some(fields.length("scale")?
+                        .filter(|s| (1.0..=1000.0).contains(s)).unwrap_or(50.) as f32);
+                }
+                key::BODY => found.body = matches!(prop.value, Value::Record(_)),
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,

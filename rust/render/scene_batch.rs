@@ -75,6 +75,7 @@ struct Canvas {
 
 #[derive(Default)]
 struct Look {
+    origin: [f64; 2],
     mix: Option<Mixing>,
     blur: f64,
     fades: bool,
@@ -342,6 +343,7 @@ fn clipped(
 }
 
 fn turned(
+    [x, y]: [f64; 2],
     batch: &mut Batch<'_>,
     canvas: Canvas,
     body: &mut dyn FnMut(&mut Batch<'_>, Canvas) -> Result<(), Error>,
@@ -355,12 +357,12 @@ fn turned(
     } else {
         ((detail(t) * 16.).round() / 16.).max(1. / 16.)
     };
-    let turn = scaled(1. / size).then(t);
+    let turn = scaled(1. / size).then(moved(x, y)).then(t);
     if !turn.is_finite() || !host::soft::loom_turn_begin() {
         return Ok(false);
     }
     let inner = Canvas {
-        t: scaled(size),
+        t: moved(-x, -y).then(scaled(size)),
         alpha: 1.,
         flat: canvas.flat || !t.straight(),
         ..canvas
@@ -466,7 +468,10 @@ impl Painter<'_> {
             }
             stage = order;
             match effect {
-                Effect::Transform(t) => canvas.t = placed(t).then(canvas.t),
+                Effect::Transform(t) => {
+                    look.origin = scene.turn_origin(at);
+                    canvas.t = placed(t).then(canvas.t);
+                }
                 Effect::Mix(mix) => look.mix = Some(mix),
                 Effect::Opacity(by) => canvas.alpha *= by,
                 Effect::Blur(by) => look.blur = by,
@@ -639,7 +644,7 @@ impl Painter<'_> {
             let mut body = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.inner(batch, range.start, range.end, inner)
             };
-            if turned(batch, canvas, &mut body)? {
+            if turned(look.origin, batch, canvas, &mut body)? {
                 return Ok(());
             }
         }
@@ -1235,12 +1240,10 @@ impl Painter<'_> {
                 layout, &layer, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)),
             )
         {
-            let local = Canvas { t: moved(frame.x, frame.y).then(canvas.t), ..canvas };
-            let mut draw = |batch: &mut Batch<'_>, mut inner: Canvas| {
-                inner.t = moved(-frame.x, -frame.y).then(inner.t);
+            let mut draw = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.draw(batch, &layer, ops, inner)
             };
-            if turned(batch, local, &mut draw)? {
+            if turned([frame.x, frame.y], batch, canvas, &mut draw)? {
                 return Ok(());
             }
         }
