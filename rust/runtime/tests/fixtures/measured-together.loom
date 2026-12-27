@@ -1,5 +1,7 @@
 state wide = false
 state known = ["height": 10, "rootX": 0, "rootY": 0, "width": 8]
+state longer = ["height": 10, "rootX": 0, "rootY": 0, "width": 8, "x": 0]
+state renamed = ["height": 10, "rootX": 0, "rootY": 0, "wide": 8]
 state shared = ["height": 5, "rootX": 13, "rootY": 36, "width": 6]
 state first = null
 state second = null
@@ -7,7 +9,11 @@ state seen = null
 state order = ""
 state sums = []
 VStack(alignment: .leading) {
-    Rect().frame(width: 8, height: 10).geometry($known).onChange { order = order + "k" }
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: 8, height: 10).geometry($known).onChange { order = order + "k" }
+        Rect().frame(width: 8, height: 10).geometry($longer).onChange { order = order + "l" }
+        Rect().frame(width: 8, height: 10).geometry($renamed).onChange { order = order + "r" }
+    }
     HStack {
         Rect().frame(width: wide ? 40 : 20, height: 10).geometry($first).onChange { seen = second; order = order + "a" }
         Rect().frame(width: wide ? 70 : 30, height: 10).geometry($second).onChange { order = order + "b" }

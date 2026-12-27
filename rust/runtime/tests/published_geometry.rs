@@ -103,8 +103,8 @@ fn all_measured_views_are_written_before_the_first_handler_runs() {
             let widths = ["seen", "shared"].map(|name| field(session, name, "width"));
             (widths, text("order"), text("sums"))
         };
-        assert_eq!(shown(session), ([30, 6], "abcd".into(), "[50]".into()));
-        for (widths, order, sums) in [([70, 7], "abcdabd", "[50, 110]"), ([30, 6], "abcdabdabd", "[50, 110, 50]")] {
+        assert_eq!(shown(session), ([30, 6], "lrabcd".into(), "[50]".into()));
+        for (widths, order, sums) in [([70, 7], "lrabcdabd", "[50, 110]"), ([30, 6], "lrabcdabdabd", "[50, 110, 50]")] {
             session.step(&[Event::Handler("widen", &[])]).unwrap();
             page.show(session, &mut Cells, VIEWPORT).unwrap();
             assert_eq!(shown(session), (widths, order.into(), sums.into()));
