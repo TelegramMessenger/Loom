@@ -31,6 +31,7 @@ type Followers = Arc<[(u32, u64)]>;
 
 struct Place {
     scope: usize,
+    parent: Option<u32>,
     host: Option<u32>,
     start: usize,
     element: u32,
@@ -156,12 +157,18 @@ struct Active {
     followers: Followers,
 }
 
+struct OrderedExit {
+    exit: HostedExit<Active>,
+    parent: Host,
+    rank: usize,
+}
+
 #[derive(Default)]
 pub struct ExitGroups {
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
     pub skipped: Vec<(u64, u32)>,
-    active: Vec<HostedExit<Active>>,
+    active: Vec<OrderedExit>,
     places: Vec<Place>,
     trails: Vec<Followers>,
     taken: Vec<(u64, u32)>,
@@ -461,7 +468,7 @@ impl ExitGroups {
         let changed = self.memory.begin(page, &mut self.sources);
         let places = std::mem::take(&mut self.places);
         for (id, _) in self.taken.drain(..) {
-            self.active.retain(|exit| exit.id() != id);
+            self.active.retain(|entry| entry.exit.id() != id);
         }
         for (_, _, arrival) in &mut self.taken_parts {
             *arrival = None;
@@ -470,7 +477,7 @@ impl ExitGroups {
             if self.active.len() >= LIMIT
                 || page.present(source.element, source.id)
                 || source.row.is_some_and(|row| page.only_out_of_sight(&row))
-                || self.active.iter().any(|exit| exit.id() == source.id)
+                || self.active.iter().any(|entry| entry.exit.id() == source.id)
             {
                 continue;
             }
@@ -494,7 +501,17 @@ impl ExitGroups {
                 followers: followers(&places, source),
             };
             if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(page), data, now) {
-                self.active.push(exit);
+                let parent = source.parent.filter(|_| !source.departure.sinks && !source.departure.lifts);
+                let mut next = OrderedExit { exit, parent, rank: 0 };
+                if let Some((owner, _)) = parent {
+                    let rank = places.iter().take_while(|place| place.start < source.start)
+                        .filter(|place| place.scope == source.scope && place.parent == Some(owner)).count();
+                    next.rank = rank;
+                    for slot in self.active.iter_mut().filter(|entry| entry.parent == parent && entry.rank > rank) {
+                        std::mem::swap(slot, &mut next);
+                    }
+                }
+                self.active.push(next);
                 self.taken.extend(page.matching.taker(source.element).map(|new| (source.id, new)));
                 for &(_, matched) in &source.matched {
                     if let Some(new) = page.matching.taker(matched)
@@ -505,7 +522,8 @@ impl ExitGroups {
                 }
             }
         }
-        self.active.retain_mut(|exit| {
+        self.active.retain_mut(|entry| {
+            let exit = &mut entry.exit;
             let id = exit.id();
             let mut gone = true;
             exit.sample(
@@ -537,7 +555,7 @@ impl ExitGroups {
                 },
             ) && gone
         });
-        self.taken_parts.retain(|&(id, _, _)| self.active.iter().any(|exit| exit.id() == id));
+        self.taken_parts.retain(|&(id, _, _)| self.active.iter().any(|entry| entry.exit.id() == id));
         if !self.active.is_empty() {
             *wake = Some(wake.map_or(FRAME, |t| t.min(FRAME)));
         }
@@ -576,7 +594,8 @@ impl ExitGroups {
                 }
                 if self.places.last().is_none_or(|last| last.scope != first || last.element != command.element) {
                     let (element, id) = (command.element, page.identity(command.element).0);
-                    self.places.push(Place { scope: first, host: host.map(|(e, _)| e), start, element, id });
+                    let parent = page.layout.tree.host(element);
+                    self.places.push(Place { scope: first, parent, host: host.map(|(e, _)| e), start, element, id });
                 }
                 if !tracks {
                     continue;

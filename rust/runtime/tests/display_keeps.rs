@@ -140,6 +140,24 @@ fn page(hex: &str) -> Vec<u8> {
 }
 
 #[test]
+fn overlapping_exits_keep_sibling_order_without_moving_the_other_stack() {
+    let bytes = page(include_str!("fixtures/display-exit-order.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    let ids = |s: &Shown<'_>| s.display.drawing().unwrap().exits.samples.iter().map(|exit| exit.id).collect::<Vec<_>>();
+    shown.session.step(&[Event::Handler("remove", &[Input::Int(2)])]).unwrap();
+    shown.present(1.0);
+    shown.present(1.1);
+    let first = ids(&shown);
+    assert_eq!(first.len(), 4);
+    shown.session.step(&[Event::Handler("remove", &[Input::Int(3)])]).unwrap();
+    shown.present(1.1);
+    let next = ids(&shown);
+    let added = *next.iter().find(|id| !first.contains(id)).unwrap();
+    assert_eq!(next, [first[0], added, first[2], first[3], first[1]]);
+}
+
+#[test]
 fn what_is_kept_is_what_would_be_written_anew() {
     let bytes = page(PAGE);
     let (mut kept, mut anew) = (Shown::open(&bytes), Shown::open(&bytes));
