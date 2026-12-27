@@ -4,14 +4,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::admission::MAX_CONTACTS;
-use crate::blocks::{BLOCK, Blocks};
+use crate::blocks::BLOCK;
 use crate::box_tree::BoxTree;
+use crate::contacts::Block;
 use crate::crew::{Shift, Work};
 use crate::joints::Joint;
 use crate::pair_map::{PairMap, pair_key};
 use crate::physics_buffer::clear_tight;
 use crate::polygons::Polygons;
 use crate::quad_tree::QuadTree;
+use crate::touches::{Contacts, Touch};
 use crate::types::{BodySim, BodyState, Contact, Shape, shape_flags};
 use crate::world::{Bodies, World, should_collide};
 
@@ -35,6 +37,7 @@ struct Search {
 #[derive(Debug, Default)]
 struct Update {
     contacts: Vec<Contact>,
+    touches: Vec<Touch>,
     results: Vec<u8>,
 }
 
@@ -45,7 +48,7 @@ pub(crate) struct Contacting {
     pub shapes: Vec<Shape>,
     pub polygons: Polygons,
     pub joints: Vec<Joint>,
-    pub contacts: Blocks<Contact>,
+    pub contacts: Contacts,
     pub pairs: PairMap,
     pub static_tree: BoxTree,
     pub dynamic_tree: BoxTree,
@@ -66,7 +69,7 @@ impl Default for Contacting {
             shapes: Vec::new(),
             polygons: Polygons::default(),
             joints: Vec::new(),
-            contacts: Blocks::default(),
+            contacts: Contacts::default(),
             pairs: PairMap::with_capacity(0),
             static_tree: BoxTree::default(),
             dynamic_tree: BoxTree::default(),
@@ -93,7 +96,7 @@ impl Contacting {
         });
         let updates = self.updates.iter().map(|cell| {
             let cell = cell.lock().unwrap_or_else(PoisonError::into_inner);
-            cell.results.capacity() + cell.contacts.capacity() * size_of::<Contact>()
+            cell.results.capacity()
         });
         searches.sum::<usize>()
             + updates.sum::<usize>()
@@ -111,8 +114,9 @@ impl Contacting {
     }
 
     fn swap_blocks(&mut self) {
-        for (cell, block) in self.updates.iter_mut().zip(self.contacts.blocks_mut()) {
-            swap(&mut open(cell).contacts, block);
+        for (cell, (contacts, touches)) in self.updates.iter_mut().zip(self.contacts.blocks_mut()) {
+            swap(&mut open(cell).contacts, contacts);
+            swap(&mut open(cell).touches, touches);
         }
     }
 
@@ -143,8 +147,8 @@ impl Contacting {
         }
     }
 
-    fn update(&self, Update { contacts, results }: &mut Update) {
-        self.bodies().update_block(contacts, results);
+    fn update(&self, Update { contacts, touches, results }: &mut Update) {
+        self.bodies().update_block(Block { contacts, touches }, results);
     }
 }
 

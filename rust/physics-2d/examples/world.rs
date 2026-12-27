@@ -2,7 +2,7 @@
 
 use std::io;
 
-use loom_physics_2d::collision::ManifoldPoint;
+use loom_physics_2d::collision::{Manifold, ManifoldPoint};
 use loom_physics_2d::math::{Transform, V2, rotation};
 use loom_physics_2d::types::{Contact, ContactEvent};
 use loom_physics_2d::world::World;
@@ -69,17 +69,17 @@ impl Output {
         self.f32(p.max_normal_impulse);
     }
 
-    fn contact(&mut self, c: &Contact) {
+    fn contact(&mut self, c: &Contact, m: &Manifold) {
         self.i32(c.shape_a);
         self.i32(c.shape_b);
         self.i32(c.body_a);
         self.i32(c.body_b);
         self.u32(u32::from(c.flags));
         self.u32(u32::from(c.color));
-        self.i32(c.manifold.count);
-        self.v2(c.manifold.normal);
-        self.point(&c.manifold.p0);
-        self.point(&c.manifold.p1);
+        self.i32(m.count);
+        self.v2(m.normal);
+        self.point(&m.p0);
+        self.point(&m.p1);
     }
 
     fn joints(&mut self, world: &World) {
@@ -131,8 +131,8 @@ impl Output {
                 self.body(world, id);
             }
         }
-        for contact in world.contacts() {
-            self.contact(contact);
+        for (i, contact) in world.contacts().iter().enumerate() {
+            self.contact(contact, &world.contacts().manifold(i));
         }
         self.joints(world);
         self.events(world, world.contact_begin_events());

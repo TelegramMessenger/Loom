@@ -1,11 +1,10 @@
-use crate::blocks::Blocks;
 use crate::box_tree::BoxTree;
 use crate::collision::{FLUSH_TOLERANCE, SINKING_IN_ONE_STEP};
 use crate::lanes::LANES;
 use crate::math::{Transform, V2, dot, inv_rotate, max, min, rotate};
 use crate::pair_map::{PairMap, pair_key};
 use crate::physics_world::contact_flags::{LEFT_OUT, SENSOR, TOUCHING};
-use crate::types::Contact;
+use crate::touches::Contacts;
 use crate::world::{Bodies, StaticContact};
 
 pub(crate) mod collide_result {
@@ -20,7 +19,7 @@ pub(crate) mod collide_result {
 #[derive(Clone, Copy)]
 pub(crate) struct ContactView<'a> {
     pub bodies: Bodies<'a>,
-    pub contacts: &'a Blocks<Contact>,
+    pub contacts: &'a Contacts,
 }
 
 impl Bodies<'_> {
@@ -62,11 +61,12 @@ impl Bodies<'_> {
 impl ContactView<'_> {
     fn support(&self, neighbour: i32, contact: i32, obstacle: i32, origin: V2) -> Option<(V2, f32)> {
         let c = &self.contacts[contact as usize];
-        let normal = c.manifold.normal;
+        let touch = self.contacts.touch(contact as usize);
+        let normal = touch.normal;
         let up = self.bodies.face(neighbour, if c.shape_a == neighbour { normal } else { -normal });
         let top = self.bodies.reach(neighbour, up, origin, None, 0.0);
         if self.bodies.reach(obstacle, up, origin, None, 0.0) <= top + FLUSH_TOLERANCE {
-            Some((up, top + min(min(0.0, c.manifold.p0.separation), c.manifold.p1.separation)))
+            Some((up, top + min(min(0.0, touch.points[0].separation), touch.points[1].separation)))
         } else {
             None
         }
@@ -88,7 +88,8 @@ impl ContactView<'_> {
         let c = &self.contacts[i as usize];
         let first = self.bodies.sims[c.body_a as usize].is_static();
         let (obstacle, shape) = if first { (c.shape_a, c.shape_b) } else { (c.shape_b, c.shape_a) };
-        let normal = if first { c.manifold.normal } else { -c.manifold.normal };
+        let normal = self.contacts.touch(i as usize).normal;
+        let normal = if first { normal } else { -normal };
         let origin = self.bodies.sims[if first { c.body_b } else { c.body_a } as usize].c;
         let mut k = last[shape as usize];
         while k != -1 {

@@ -1,9 +1,8 @@
-use std::mem::replace;
-
-use crate::collision::{FACES_OF_B, FLUSH_TOLERANCE, Manifold, SPECULATIVE_DISTANCE};
+use crate::collision::{FACES_OF_B, FLUSH_TOLERANCE, SPECULATIVE_DISTANCE};
 use crate::lanes::{F4, LANES, M4, transpose};
 use crate::math::V2;
 use crate::polygons::Corners;
+use crate::touches::{Found, TouchPoint};
 use crate::types::{BodySim, Shape};
 use crate::wide_vector::V2W;
 
@@ -175,28 +174,23 @@ pub(crate) fn collide_boxes(pairs: &[BoxPair; LANES]) -> BoxContacts {
 
 impl BoxContacts {
     #[inline(always)]
-    pub fn gap_face(&self, lane: usize) -> u8 {
-        self.gap_face[lane] as u8
-    }
-
-    #[inline(always)]
-    pub fn write(&self, lane: usize, m: &mut Manifold) {
-        let old = replace(m, Manifold::default());
-        if self.gap_face[lane] != 0 {
-            return;
+    pub fn found(&self, lane: usize) -> Result<Found, u8> {
+        if let Some(face) = self.gap_face[lane].checked_sub(1) {
+            return Err(face as u8);
         }
-        m.normal = self.normal.get(lane);
+        let mut found = Found { normal: self.normal.get(lane), ..Found::default() };
         for (point, near) in self.points.iter().zip(&self.near) {
             if near.0[lane] != 0 {
-                let p = if m.count == 0 { &mut m.p0 } else { &mut m.p1 };
-                p.anchor_a = point.anchor_a.get(lane);
-                p.anchor_b = point.anchor_b.get(lane);
-                p.separation = point.separation.0[lane];
-                p.id = point.id[lane] as u16;
-                p.match_impulse(&old);
-                m.count += 1;
+                let place = TouchPoint {
+                    anchor_a: point.anchor_a.get(lane),
+                    anchor_b: point.anchor_b.get(lane),
+                    separation: point.separation.0[lane],
+                    ..TouchPoint::default()
+                };
+                found.add(place, point.id[lane]);
             }
         }
+        Ok(found)
     }
 }
 
@@ -247,22 +241,16 @@ mod tests {
             for (lane, two) in boxes.chunks_exact(2).enumerate() {
                 let ((a, corners_a, sim_a), (b, corners_b, sim_b)) = (&two[0], &two[1]);
                 let (xf_a, xf_b) = (sim_a.transform(), sim_b.transform());
-                let mut expected = collide(a, xf_a, b, xf_b);
-                for p in [&mut expected.p0, &mut expected.p1].into_iter().take(expected.count as usize) {
-                    let at = p.world_point();
-                    (p.anchor_a, p.anchor_b) = (at - sim_a.c, at - sim_b.c);
-                }
-                let mut m = Manifold::default();
-                found.write(lane, &mut m);
-                assert_eq!(m, expected);
-                let gap_face = found.gap_face(lane);
+                let expected = collide(a, xf_a, b, xf_b);
+                let (m, gap_face) = found.found(lane).map_or_else(|face| (Found::default(), Some(face)), |m| (m, None));
+                assert_eq!(m, Found::new(&expected, sim_a.c, sim_b.c));
                 let xf = inv_mul_transforms(xf_a, xf_b);
                 let has_gap = |face| {
                     let count = CORNERS as i32;
                     has_gap((corners_a, count, 0.0), (corners_b, count, 0.0), xf, face)
                 };
-                assert!(gap_face == 0 || m.count == 0 && has_gap(gap_face));
-                for face in (1..=4).chain(9..=12) {
+                assert!(gap_face.is_none_or(|face| m.count == 0 && has_gap(face)));
+                for face in (0..4).chain(8..12) {
                     assert!(m.count == 0 || !has_gap(face));
                 }
                 match m.count {

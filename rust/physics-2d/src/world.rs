@@ -2,7 +2,6 @@ use std::mem::take;
 use std::sync::Arc;
 
 use crate::admission::{MAX_GEOMETRY_ROWS, MAX_SHAPES, WorldDef, valid, valid_vector};
-use crate::blocks::Blocks;
 use crate::body_islands::BodyIslands;
 use crate::box_tree::BoxTree;
 use crate::collision::{AABB_MARGIN, Poly, SPECULATIVE_DISTANCE};
@@ -23,7 +22,8 @@ use crate::polygons::Polygons;
 use crate::shape_bounds::{bounds, shape_aabb};
 use crate::solving::Solving;
 use crate::step::Profile;
-use crate::types::{BodyDef, BodySim, BodyState, BodyType, Contact, ContactEvent, Shape, ShapeDef, shape_flags};
+use crate::touches::Contacts;
+use crate::types::{BodyDef, BodySim, BodyState, BodyType, ContactEvent, Shape, ShapeDef, shape_flags};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StaticContact {
@@ -41,7 +41,7 @@ pub struct World {
     pub(crate) polygons: Polygons,
     pub(crate) free_shapes: Vec<i32>,
     pub(crate) geometry_rows: usize,
-    pub(crate) contacts: Blocks<Contact>,
+    pub(crate) contacts: Contacts,
     pub(crate) pairs: PairMap,
     pub(crate) static_tree: BoxTree,
     pub(crate) dynamic_tree: BoxTree,

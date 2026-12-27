@@ -1,4 +1,4 @@
-use crate::collision::Manifold;
+use crate::blocks::BLOCK;
 use crate::math::{Aabb, Transform, V2, length_squared, rotate};
 use crate::physics_world::body_flags::AWAKE;
 use crate::physics_world::{IslandSim, IslandState, PhysicsContact};
@@ -276,11 +276,30 @@ pub struct Contact {
     pub body_b: i32,
     pub flags: u8,
     pub color: u8,
-    pub(crate) gap_face: u8,
-    pub friction: f32,
-    pub restitution: f32,
-    pub rolling_resistance: f32,
-    pub manifold: Manifold,
+    pub points: u8,
+    pub(crate) link: u8,
+}
+
+impl Contact {
+    #[inline]
+    pub(crate) fn place(&self) -> Option<usize> {
+        (1..=BLOCK as u8).contains(&self.link).then(|| usize::from(self.link) - 1)
+    }
+
+    #[inline]
+    pub(crate) fn set_place(&mut self, place: Option<usize>) {
+        self.link = place.map_or(0, |place| place as u8 + 1);
+    }
+
+    #[inline]
+    pub(crate) fn gap_face(&self) -> Option<u8> {
+        self.link.checked_sub(BLOCK as u8 + 1)
+    }
+
+    #[inline]
+    pub(crate) fn set_gap_face(&mut self, face: u8) {
+        self.link = BLOCK as u8 + 1 + face;
+    }
 }
 
 impl PhysicsContact for Contact {

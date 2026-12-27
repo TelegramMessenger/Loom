@@ -1,27 +1,21 @@
 use std::array::from_fn;
-use std::mem::take;
+use std::mem::{replace, take};
 
 use crate::admission::MAX_CONTACTS;
-use crate::blocks::{BLOCK, Blocks};
+use crate::blocks::BLOCK;
 use crate::boxes::{BoxPair, collide_boxes, is_box};
-use crate::collision::{LINEAR_SLOP, Manifold, ManifoldPoint, collide_or_gap, has_gap};
+use crate::collision::{LINEAR_SLOP, collide_or_gap, has_gap};
 use crate::distance::distance;
 use crate::lanes::LANES;
-use crate::math::{Transform, V2, cross_sv, dot, inv_mul_transforms, max, min};
+use crate::math::{Transform, cross_sv, dot, inv_mul_transforms, max, min};
 use crate::pair_map::pair_key;
 use crate::physics_buffer::clear_tight;
 use crate::physics_world::body_flags::AWAKE;
 use crate::physics_world::contact_flags::{EVENTS, LEFT_OUT, SENSOR, TOUCHING};
 use crate::support::{ContactView, collide_result};
+use crate::touches::{Contacts, Found, Touch, add_touch, drop_touch};
 use crate::types::{Contact, ContactEvent, shape_flags};
 use crate::world::{Bodies, StaticContact, World};
-
-fn anchor(p: &mut ManifoldPoint, old: &Manifold, center_a: V2, center_b: V2) {
-    let point = p.world_point();
-    p.anchor_b = point - center_b;
-    p.anchor_a = point - center_a;
-    p.match_impulse(old);
-}
 
 impl Bodies<'_> {
     fn sensor_overlap(&self, c: &Contact, xf_a: Transform, xf_b: Transform) -> bool {
@@ -50,48 +44,63 @@ impl Bodies<'_> {
         }
         if c.flags & TOUCHING == 0 && (shape_a.flags | shape_b.flags) & shape_flags::ONE_WAY != 0 {
             if self.passes_one_way(c, shape_a.has(shape_flags::ONE_WAY)) {
-                c.manifold = Manifold::default();
                 return Some(collide_result::PROCESSED);
             }
         }
-        (c.gap_face != 0 && self.is_still_apart(c)).then_some(collide_result::PROCESSED)
+        c.gap_face().filter(|&face| self.is_still_apart(c, face)).map(|_| collide_result::PROCESSED)
     }
 
-    fn is_still_apart(&self, c: &Contact) -> bool {
+    fn is_still_apart(&self, c: &Contact, gap_face: u8) -> bool {
         let side = |id: i32| {
             let shape = &self.shapes[id as usize];
             (self.polygons.first(id), shape.count, shape.radius)
         };
         let xf_a = self.sims[c.body_a as usize].transform();
         let xf = inv_mul_transforms(xf_a, self.sims[c.body_b as usize].transform());
-        has_gap(side(c.shape_a), side(c.shape_b), xf, c.gap_face)
+        has_gap(side(c.shape_a), side(c.shape_b), xf, gap_face)
     }
 
-    fn touch(&self, c: &mut Contact) {
+    fn collide(&self, c: &Contact) -> Result<Found, u8> {
         let (sa, sb) = (&self.sims[c.body_a as usize], &self.sims[c.body_b as usize]);
         let (a, b) = (self.polygon(c.shape_a), self.polygon(c.shape_b));
-        let (mut m, gap_face) = collide_or_gap(&a, sa.transform(), &b, sb.transform());
-        if m.count > 0 {
-            anchor(&mut m.p0, &c.manifold, sa.c, sb.c);
-            if m.count > 1 {
-                anchor(&mut m.p1, &c.manifold, sa.c, sb.c);
-            }
-        }
-        c.manifold = m;
-        c.gap_face = gap_face;
+        collide_or_gap(&a, sa.transform(), &b, sb.transform()).map(|m| Found::new(&m, sa.c, sb.c))
     }
 
-    fn result(&self, c: &mut Contact) -> u8 {
-        let m = &c.manifold;
-        if m.count == 0 {
+    #[inline]
+    fn settle(&self, block: &mut Block<'_>, i: usize, found: &Result<Found, u8>) -> u8 {
+        let found = match found {
+            Ok(found) if !found.is_nothing() => found,
+            Ok(_) => return block.part(i),
+            Err(gap_face) => {
+                let result = block.part(i);
+                block.contacts[i].set_gap_face(*gap_face);
+                return result;
+            }
+        };
+        let count = replace(&mut block.contacts[i].points, found.count);
+        let c = block.contacts[i];
+        let place = c.place().unwrap_or_else(|| {
+            let (a, b) = (&self.shapes[c.shape_a as usize], &self.shapes[c.shape_b as usize]);
+            let touch = Touch {
+                friction: (a.friction * b.friction).sqrt(),
+                restitution: max(a.restitution, b.restitution),
+                rolling_resistance: max(a.rolling_resistance, b.rolling_resistance),
+                ..Touch::default()
+            };
+            add_touch(block.contacts, block.touches, i, touch);
+            block.touches.len() - 1
+        });
+        block.touches[place].renew(count, found);
+        if found.count == 0 {
             return collide_result::PROCESSED;
         }
         if !self.sims[c.body_a as usize].is_static() && !self.sims[c.body_b as usize].is_static() {
             return collide_result::PROCESSED | collide_result::TOUCHING;
         }
-        let gap = if m.count > 1 { min(m.p0.separation, m.p1.separation) } else { m.p0.separation };
+        let [p0, p1] = &found.points;
+        let gap = if found.count > 1 { min(p0.separation, p1.separation) } else { p0.separation };
         let approaching = gap > 0.0 || c.flags & (TOUCHING | LEFT_OUT) != TOUCHING;
-        c.flags &= !LEFT_OUT;
+        block.contacts[i].flags &= !LEFT_OUT;
         collide_result::PROCESSED
             | collide_result::TOUCHING
             | collide_result::ON_STATIC
@@ -103,32 +112,47 @@ impl Bodies<'_> {
             .map(|(shape, body)| (self.polygons.first(shape), &self.sims[body as usize]))
     }
 
-    pub fn update_block(&self, contacts: &mut [Contact], results: &mut Vec<u8>) {
+    pub fn update_block(&self, mut block: Block<'_>, results: &mut Vec<u8>) {
         results.clear();
         let mut boxes = [0; BLOCK];
         let mut count = 0;
-        for (i, c) in contacts.iter_mut().enumerate() {
-            let result = self.check(c).unwrap_or_else(|| {
-                if is_box(&self.shapes[c.shape_a as usize]) && is_box(&self.shapes[c.shape_b as usize]) {
-                    boxes[count] = i;
-                    count += 1;
-                    return 0;
-                }
-                self.touch(c);
-                self.result(c)
-            });
+        for i in 0..block.contacts.len() {
+            let c = &mut block.contacts[i];
+            let result = self.check(c);
+            let result = if result == Some(collide_result::PROCESSED) && c.place().is_some() {
+                block.part(i)
+            } else if let Some(result) = result {
+                result
+            } else if is_box(&self.shapes[c.shape_a as usize]) && is_box(&self.shapes[c.shape_b as usize]) {
+                boxes[count] = i;
+                count += 1;
+                0
+            } else {
+                let found = self.collide(c);
+                self.settle(&mut block, i, &found)
+            };
             results.push(result);
         }
         for four in boxes[..count].chunks(LANES) {
-            let pairs = from_fn(|lane| self.boxes(&contacts[four[lane.min(four.len() - 1)]]));
+            let pairs = from_fn(|lane| self.boxes(&block.contacts[four[lane.min(four.len() - 1)]]));
             let found = collide_boxes(&pairs);
             for (lane, &i) in four.iter().enumerate() {
-                let c = &mut contacts[i];
-                found.write(lane, &mut c.manifold);
-                c.gap_face = found.gap_face(lane);
-                results[i] = self.result(c);
+                results[i] = self.settle(&mut block, i, &found.found(lane));
             }
         }
+    }
+}
+
+pub(crate) struct Block<'a> {
+    pub contacts: &'a mut [Contact],
+    pub touches: &'a mut Vec<Touch>,
+}
+
+impl Block<'_> {
+    fn part(&mut self, i: usize) -> u8 {
+        drop_touch(self.contacts, self.touches, i);
+        self.contacts[i].points = 0;
+        collide_result::PROCESSED
     }
 }
 
@@ -163,36 +187,32 @@ impl World {
             body_a: a.body,
             body_b: b.body,
             flags: sensor | events,
-            color: 0,
-            gap_face: 0,
-            friction: (a.friction * b.friction).sqrt(),
-            restitution: max(a.restitution, b.restitution),
-            rolling_resistance: max(a.rolling_resistance, b.rolling_resistance),
-            manifold: Manifold::default(),
+            ..Contact::default()
         };
         self.pairs.insert(key, self.contacts.len() as i32);
-        self.contacts.push(contact);
+        self.contacts.push(contact, None);
     }
 
     pub(crate) fn destroy_contact(&mut self, i: usize) {
         let c = self.contacts[i];
         if c.flags & (TOUCHING | EVENTS) == TOUCHING | EVENTS {
-            self.report(&c, false, 0.0);
+            self.report(i, false, 0.0);
         }
         self.pairs.remove(pair_key(c.shape_a, c.shape_b));
         self.contacts.swap_remove(i);
-        if let Some(moved) = self.contacts.get(i) {
+        if let Some(moved) = self.contacts.list().get(i) {
             self.pairs.update(pair_key(moved.shape_a, moved.shape_b), i as i32);
         }
     }
 
-    fn report(&mut self, c: &Contact, begins: bool, speed: f32) {
+    fn report(&mut self, i: usize, begins: bool, speed: f32) {
+        let c = self.contacts[i];
         let event = ContactEvent {
             shape_a: c.shape_a,
             shape_b: c.shape_b,
             body_a: c.body_a,
             body_b: c.body_b,
-            point: self.sims[c.body_a as usize].c + c.manifold.p0.anchor_a,
+            point: self.sims[c.body_a as usize].c + self.contacts.touch(i).points[0].anchor_a,
             speed,
         };
         let list = match (c.flags & SENSOR != 0, begins) {
@@ -254,7 +274,7 @@ impl World {
                 && view.is_behind_another(contact, links, results, dt, collide_result::COVERED)
             {
                 contacts[i].flags |= LEFT_OUT;
-                contacts[i].manifold.count = 0;
+                contacts[i].points = 0;
             }
         }
         let view = ContactView { bodies: self.bodies(), contacts: &contacts };
@@ -291,7 +311,7 @@ impl World {
             }
             if c.flags & EVENTS != 0 {
                 let solid = touching && c.flags & (SENSOR | LEFT_OUT) == 0;
-                self.report(&c, touching, if solid { self.approach_speed(&c) } else { 0.0 });
+                self.report(i, touching, if solid { self.approach_speed(i) } else { 0.0 });
             }
         }
     }
@@ -302,14 +322,15 @@ impl World {
         }
     }
 
-    fn approach_speed(&self, c: &Contact) -> f32 {
+    fn approach_speed(&self, i: usize) -> f32 {
+        let (c, touch) = (&self.contacts[i], self.contacts.touch(i));
         let (a, b) = (&self.states[c.body_a as usize], &self.states[c.body_b as usize]);
-        let p = &c.manifold.p0;
+        let p = &touch.points[0];
         let relative = b.v + cross_sv(b.w, p.anchor_b) - a.v - cross_sv(a.w, p.anchor_a);
-        -dot(relative, c.manifold.normal)
+        -dot(relative, touch.normal)
     }
 
-    pub fn contacts(&self) -> &Blocks<Contact> {
+    pub fn contacts(&self) -> &Contacts {
         &self.contacts
     }
 
@@ -334,19 +355,25 @@ impl World {
             return 0.0;
         }
         let index = self.pairs.find(pair_key(event.shape_a, event.shape_b));
-        self.contacts.get(index as usize).map_or(0.0, |c| strongest_push(&c.manifold))
+        if index < 0 { 0.0 } else { self.strongest_push(index as usize) }
     }
 
     pub fn visit_contact_impulses(&self, mut visit: impl FnMut(i32, i32, f32)) {
-        for c in self.contacts.iter() {
+        for (i, c) in self.contacts.iter().enumerate() {
             if c.flags & (TOUCHING | SENSOR) != TOUCHING || !(self.is_awake(c.body_a) || self.is_awake(c.body_b)) {
                 continue;
             }
-            let impulse = strongest_push(&c.manifold);
+            let impulse = self.strongest_push(i);
             if impulse > 0.0 {
                 visit(c.body_a, c.body_b, impulse);
             }
         }
+    }
+
+    fn strongest_push(&self, i: usize) -> f32 {
+        let points = &self.contacts.touch(i).points;
+        let push = |k: usize| if usize::from(self.contacts[i].points) > k { points[k].max_normal_impulse } else { 0.0 };
+        push(0) + push(1)
     }
 
     pub fn solver_stats(&self) -> SolverStats {
@@ -354,7 +381,7 @@ impl World {
         for c in self.contacts.iter() {
             if c.flags & (TOUCHING | SENSOR) == TOUCHING {
                 stats.touching += 1;
-                stats.one_point += usize::from(c.manifold.count == 1);
+                stats.one_point += usize::from(c.points == 1);
             }
         }
         stats.bundle_lanes = self.solving.work.coloring.slots().iter().filter(|&&slot| slot >= 0).count();
@@ -368,9 +395,4 @@ pub struct SolverStats {
     pub one_point: usize,
     pub bundles: usize,
     pub bundle_lanes: usize,
-}
-
-fn strongest_push(m: &Manifold) -> f32 {
-    (if m.count > 0 { m.p0.max_normal_impulse } else { 0.0 })
-        + if m.count > 1 { m.p1.max_normal_impulse } else { 0.0 }
 }

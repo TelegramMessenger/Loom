@@ -263,7 +263,7 @@ impl World {
             awake: &mut self.awake,
             states: &mut self.states,
             sims: &mut self.sims,
-            contacts: &self.contacts,
+            contacts: self.contacts.list(),
             solved_contacts: &mut self.solved_contacts,
             contact_mask: TOUCHING | SENSOR,
             joints: &self.joints,

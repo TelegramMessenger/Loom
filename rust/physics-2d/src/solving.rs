@@ -1,7 +1,6 @@
 use std::ops::Range;
 use std::sync::{Mutex, PoisonError};
 
-use crate::blocks::Blocks;
 use crate::contact_coloring::{ContactColoring, OVERFLOW};
 use crate::crew::{Shift, Work};
 use crate::math::{V2, integrate_rotation, length_squared};
@@ -9,7 +8,8 @@ use crate::physics_buffer::PhysicsBuffer;
 use crate::physics_world::body_flags::DYNAMIC;
 use crate::shared_state::SharedState;
 use crate::solver::{Kernels, Part, Restitution, Solve, Stage};
-use crate::types::{BodySim, BodyState, Contact};
+use crate::touches::Contacts;
+use crate::types::{BodySim, BodyState};
 
 const PART: usize = 32;
 const BODIES: usize = 256;
@@ -48,7 +48,7 @@ pub(crate) struct Solving {
     pub settings: Settings,
     pub states: Vec<SharedState>,
     pub sims: Vec<BodySim>,
-    pub contacts: Blocks<Contact>,
+    pub contacts: Contacts,
     pub awake: PhysicsBuffer<i32>,
     pub velocity_steps: Vec<VelocityStep>,
     pub coloring: ContactColoring,
@@ -60,13 +60,13 @@ pub(crate) struct Solving {
 impl Solving {
     pub fn color(
         &mut self,
-        contacts: &mut Blocks<Contact>,
+        contacts: &mut Contacts,
         states: &[BodyState],
         solved: &mut PhysicsBuffer<i32>,
         mask: u8,
     ) {
-        self.coloring.color(contacts, states, solved, mask, |c, color| {
-            if color == OVERFLOW || c.manifold.count > 1 { 2 } else { 1 }
+        self.coloring.color(contacts.list_mut(), states, solved, mask, |c, color| {
+            if color == OVERFLOW || c.points > 1 { 2 } else { 1 }
         });
         self.lay_out();
     }
@@ -101,7 +101,7 @@ impl Solving {
         rows + self.parts.capacity() * size_of::<Mutex<Part>>()
     }
 
-    pub fn store(&mut self, contacts: &mut Blocks<Contact>) {
+    pub fn store(&mut self, contacts: &mut Contacts) {
         for part in &mut self.parts[..self.used] {
             part.get_mut().unwrap_or_else(PoisonError::into_inner).store(contacts, self.coloring.slots());
         }

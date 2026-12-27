@@ -35,6 +35,7 @@ mod solver;
 mod solving;
 mod step;
 mod support;
+pub mod touches;
 pub mod types;
 mod wide_vector;
 pub mod world;

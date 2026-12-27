@@ -64,6 +64,10 @@ impl<T> Blocks<T> {
         self.blocks.iter_mut().flatten()
     }
 
+    pub(crate) fn block_mut(&mut self, block: usize) -> &mut [T] {
+        &mut self.blocks[block]
+    }
+
     pub(crate) fn blocks_mut(&mut self) -> &mut [Vec<T>] {
         let used = self.len.div_ceil(BLOCK);
         &mut self.blocks[..used]

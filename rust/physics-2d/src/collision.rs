@@ -101,19 +101,6 @@ impl ManifoldPoint {
     pub fn set_world_point(&mut self, p: V2) {
         self.anchor_a = p;
     }
-
-    #[inline]
-    pub(crate) fn match_impulse(&mut self, old: &Manifold) {
-        let source = if old.count > 0 && old.p0.id == self.id {
-            &old.p0
-        } else if old.count > 1 && old.p1.id == self.id {
-            &old.p1
-        } else {
-            return;
-        };
-        self.normal_impulse = source.normal_impulse;
-        self.tangent_impulse = source.tangent_impulse;
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -146,16 +133,13 @@ pub fn collide(a: &Poly, xf_a: Transform, b: &Poly, xf_b: Transform) -> Manifold
     }
 }
 
-pub(crate) fn collide_or_gap(a: &Poly, xf_a: Transform, b: &Poly, xf_b: Transform) -> (Manifold, u8) {
+pub(crate) fn collide_or_gap(a: &Poly, xf_a: Transform, b: &Poly, xf_b: Transform) -> Result<Manifold, u8> {
     if !matches!(a.count, 2 | 4) || !matches!(b.count, 2 | 4) {
-        return (collide(a, xf_a, b, xf_b), 0);
+        return Ok(collide(a, xf_a, b, xf_b));
     }
     let xf = inv_mul_transforms(xf_a, xf_b);
     let local_b = Poly { v: b.v.transformed(xf), n: b.n.rotated(xf.q), ..*b };
-    match separations(a, &local_b) {
-        Ok(found) => (meet(a, &local_b, xf_a, found), 0),
-        Err(face) => (Manifold::default(), face + 1),
-    }
+    separations(a, &local_b).map(|found| meet(a, &local_b, xf_a, found))
 }
 
 pub(crate) fn has_gap(
@@ -164,7 +148,7 @@ pub(crate) fn has_gap(
     xf: Transform,
     gap_face: u8,
 ) -> bool {
-    let face = u32::from(gap_face) - 1;
+    let face = u32::from(gap_face);
     let of_b = face >= FACES_OF_B;
     let i = (face % FACES_OF_B) as usize % LANES;
     let (normal, corner, x, y, count) = if of_b {

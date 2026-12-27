@@ -1,5 +1,3 @@
-use crate::blocks::Blocks;
-use crate::collision::ManifoldPoint;
 use crate::contact_coloring::Run;
 use crate::contact_softness::ContactSoftness;
 #[cfg(target_arch = "x86_64")]
@@ -8,7 +6,8 @@ use crate::lanes::{F4, I4, LANES, Lanes, Two, transpose};
 use crate::math::{cross, cross_sv, dot, right_perp};
 use crate::physics_world::body_flags::DYNAMIC;
 use crate::shared_state::SharedState;
-use crate::types::{BodySim, Contact};
+use crate::touches::{Contacts, TouchPoint};
+use crate::types::BodySim;
 use std::array::{from_fn, from_mut, from_ref};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -90,7 +89,7 @@ impl Part {
             + self.bounces.capacity() * size_of::<Bounce>()
     }
 
-    pub fn prepare(&mut self, states: &[SharedState], sims: &[BodySim], contacts: &Blocks<Contact>, slots: &[i32]) {
+    pub fn prepare(&mut self, states: &[SharedState], sims: &[BodySim], contacts: &Contacts, slots: &[i32]) {
         let (count, points_each) = (self.count, self.points_each);
         renew(&mut self.bundles, count);
         renew(&mut self.points, count * points_each);
@@ -106,7 +105,7 @@ impl Part {
                     bundle.b.0[j] = first.body_b;
                     continue;
                 }
-                let c = &contacts[ci as usize];
+                let (c, touch) = (&contacts[ci as usize], contacts.touch(ci as usize));
                 let a = c.body_a as usize;
                 let b = c.body_b as usize;
                 bundle.a.0[j] = c.body_a;
@@ -127,35 +126,35 @@ impl Part {
                 if ma == 0.0 || mb == 0.0 {
                     bundle.fixed |= 1 << j;
                 }
-                let n = c.manifold.normal;
+                let n = touch.normal;
                 let t = right_perp(n);
                 bundle.nx.0[j] = n.x;
                 bundle.ny.0[j] = n.y;
-                bundle.friction.0[j] = c.friction;
-                if c.rolling_resistance > 0.0 {
+                bundle.friction.0[j] = touch.friction;
+                if touch.rolling_resistance > 0.0 {
                     if self.rolling.is_empty() {
                         renew(&mut self.rolling, count);
                     }
                     let row = &mut self.rolling[k];
-                    row.resistance.0[j] = c.rolling_resistance;
+                    row.resistance.0[j] = touch.rolling_resistance;
                     let kr = ia + ib;
                     row.mass.0[j] = if kr > 0.0 { 1.0 / kr } else { 0.0 };
                     bundle.rolls = true;
                 }
                 let speed = |ra, rb| dot(n, vb.v + cross_sv(vb.w, rb) - va.v - cross_sv(va.w, ra));
-                if c.restitution > 0.0 {
+                if touch.restitution > 0.0 {
                     if self.bounces.is_empty() {
                         renew(&mut self.bounces, count);
                     }
-                    let (p0, p1) = (&c.manifold.p0, &c.manifold.p1);
+                    let [p0, p1] = &touch.points;
                     let row = &mut self.bounces[k];
-                    row.restitution.0[j] = c.restitution;
+                    row.restitution.0[j] = touch.restitution;
                     row.speed[0].0[j] = speed(p0.anchor_a, p0.anchor_b);
-                    if points_each == 2 && c.manifold.count > 1 {
+                    if points_each == 2 && c.points > 1 {
                         row.speed[1].0[j] = speed(p1.anchor_a, p1.anchor_b);
                     }
                 }
-                let prep = |mp: &ManifoldPoint, p: &mut PointW| {
+                let prep = |mp: &TouchPoint, p: &mut PointW| {
                     let ra = mp.anchor_a;
                     let rb = mp.anchor_b;
                     p.ax.0[j] = ra.x;
@@ -174,30 +173,31 @@ impl Part {
                     p.n_mass.0[j] = mass(n);
                     p.t_mass.0[j] = mass(t);
                 };
-                prep(&c.manifold.p0, &mut ps[0]);
-                if points_each == 2 && c.manifold.count > 1 {
-                    prep(&c.manifold.p1, &mut ps[1]);
+                prep(&touch.points[0], &mut ps[0]);
+                if points_each == 2 && c.points > 1 {
+                    prep(&touch.points[1], &mut ps[1]);
                 }
             }
         }
     }
 
-    pub fn store(&self, contacts: &mut Blocks<Contact>, slots: &[i32]) {
+    pub fn store(&self, contacts: &mut Contacts, slots: &[i32]) {
         let slots = slots[self.first * LANES..].chunks_exact(LANES);
         for (ps, slots) in self.points.chunks_exact(self.points_each).zip(slots) {
             for (lane, ci) in slots.iter().copied().enumerate() {
                 if ci < 0 {
                     continue;
                 }
-                let m = &mut contacts[ci as usize].manifold;
-                let store = |mp: &mut ManifoldPoint, p: &PointW| {
+                let count = contacts[ci as usize].points;
+                let Some(touch) = contacts.touch_mut(ci as usize) else { continue };
+                let store = |mp: &mut TouchPoint, p: &PointW| {
                     mp.normal_impulse = p.n_imp.0[lane];
                     mp.tangent_impulse = p.t_imp.0[lane];
                     mp.max_normal_impulse = p.max_n.0[lane];
                 };
-                store(&mut m.p0, &ps[0]);
-                if ps.len() == 2 && m.count > 1 {
-                    store(&mut m.p1, &ps[1]);
+                store(&mut touch.points[0], &ps[0]);
+                if ps.len() == 2 && count > 1 {
+                    store(&mut touch.points[1], &ps[1]);
                 }
             }
         }
@@ -706,11 +706,12 @@ mod tests {
     use crate::physics_buffer::PhysicsBuffer;
     use crate::physics_world::body_flags::AWAKE;
     use crate::physics_world::contact_flags::TOUCHING;
-    use crate::types::BodyState;
+    use crate::touches::Touch;
+    use crate::types::{BodyState, Contact};
 
     struct Rig {
         states: Vec<SharedState>,
-        contacts: Blocks<Contact>,
+        contacts: Contacts,
         coloring: ContactColoring,
         parts: Vec<Part>,
     }
@@ -722,17 +723,19 @@ mod tests {
     }
 
     impl Rig {
-        fn new(state: BodyState, contact: Contact, copies: usize) -> Self {
+        fn new(state: BodyState, touch: Touch, points: u8, copies: usize) -> Self {
             let mut states = vec![BodyState { flags: AWAKE | DYNAMIC, ..state }; copies + 1];
             states[0] = BodyState::default();
             let mut sims = vec![BodySim { inv_mass: 1.0, inv_i: 1.0, ..BodySim::default() }; copies + 1];
             sims[0] = BodySim::default();
-            let mut contacts: Blocks<_> =
-                (1..=copies).map(|i| Contact { flags: TOUCHING, body_b: i as i32, ..contact }).collect();
+            let mut contacts = Contacts::default();
+            for body_b in 1..=copies as i32 {
+                contacts.push(Contact { flags: TOUCHING, body_b, points, ..Contact::default() }, Some(touch));
+            }
             let mut coloring = ContactColoring::default();
             let mut solved = PhysicsBuffer::default();
-            let count = |c: &Contact, _| c.manifold.count as usize;
-            coloring.color(&mut contacts, &states, &mut solved, TOUCHING, count);
+            let count = |c: &Contact, _| usize::from(c.points);
+            coloring.color(contacts.list_mut(), &states, &mut solved, TOUCHING, count);
             let states: Vec<_> = states.iter().map(shared).collect();
             let mut first = 0;
             let mut parts = Vec::new();
@@ -773,15 +776,13 @@ mod tests {
 
     #[test]
     fn warm_start_applies_both_cached_impulses() {
-        let mut c = Contact::default();
-        c.manifold.normal = V2::new(0.0, 1.0);
-        c.manifold.count = 2;
-        c.manifold.p0.normal_impulse = 2.0;
-        c.manifold.p0.tangent_impulse = -0.5;
-        c.manifold.p1.anchor_b = V2::new(-1.0, 0.0);
-        c.manifold.p1.normal_impulse = 1.0;
+        let mut touch = Touch { normal: V2::new(0.0, 1.0), ..Touch::default() };
+        touch.points[0].normal_impulse = 2.0;
+        touch.points[0].tangent_impulse = -0.5;
+        touch.points[1].anchor_b = V2::new(-1.0, 0.0);
+        touch.points[1].normal_impulse = 1.0;
         for copies in [1, 4, 5, 13] {
-            let mut rig = Rig::new(BodyState::default(), c, copies);
+            let mut rig = Rig::new(BodyState::default(), touch, 2, copies);
             assert_eq!(rig.parts[0].bundles[0].write_b & 1, 1);
             assert_eq!(rig.parts[0].points[1].n_mass.0[0], 0.5);
             let state = rig.run(Stage::WarmStart);
@@ -793,15 +794,13 @@ mod tests {
     #[test]
     fn bias_relaxation_and_restitution_at_threshold() {
         let state = BodyState { v: V2::new(3.0, -4.0), w: 2.0, ..BodyState::default() };
-        let mut c =
-            Contact { friction: 0.5, restitution: 0.5, rolling_resistance: 0.25, ..Contact::default() };
-        c.manifold.normal = V2::new(0.0, 1.0);
-        c.manifold.count = 1;
-        c.manifold.p0.separation = -0.25;
+        let (normal, friction, restitution, rolling_resistance) = (V2::new(0.0, 1.0), 0.5, 0.5, 0.25);
+        let mut touch = Touch { normal, friction, restitution, rolling_resistance, ..Touch::default() };
+        touch.points[0].separation = -0.25;
         let soft = ContactSoftness { bias_rate: 0.0, mass_scale: 0.5, impulse_scale: 0.5 };
         let fixed = ContactSoftness { bias_rate: 8.0, mass_scale: 1.0, impulse_scale: 0.0 };
         for copies in [1, 4, 5, 13] {
-            let mut rig = Rig::new(state, c, copies);
+            let mut rig = Rig::new(state, touch, 1, copies);
             let state = rig.run(Stage::Solve(&Solve::push(60.0, 1.0, soft, fixed)));
             assert_eq!(state.v, V2::new(0.5, 1.0));
             assert_eq!(state.w, 0.75);
@@ -811,8 +810,8 @@ mod tests {
             let state = rig.run(Stage::Restitution(&Restitution { threshold: 4.0 }));
             assert_eq!(state.v.y.to_bits(), 2.0_f32.to_bits());
             rig.parts.iter().for_each(|part| part.store(&mut rig.contacts, rig.coloring.slots()));
-            for contact in &rig.contacts {
-                let p = contact.manifold.p0;
+            for i in 0..copies {
+                let p = rig.contacts.touch(i).points[0];
                 assert_eq!(p.normal_impulse, 6.0);
                 assert_eq!(p.tangent_impulse, -2.0);
                 assert_eq!(p.max_normal_impulse, 5.0);
