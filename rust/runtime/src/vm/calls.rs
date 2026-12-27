@@ -59,7 +59,7 @@ struct Entry {
     hit_limit: bool,
     pure_scalar: bool,
     held: bool,
-    asked: bool,
+    asked: Option<u64>,
     args: Vec<Value>,
     reads: Vec<SlotId>,
     slots: Vec<(SlotId, Value)>,
@@ -196,6 +196,7 @@ impl Machine<'_, '_> {
                 && (entry.pure_scalar
                     || entry.rewinds == self.arena.rewinds
                     || entry.held && self.arena.holds(entry.rewinds))
+                && (entry.asked.is_none() || entry.asked == self.arena.current_build())
                 && entry.args.len() == argc
                 && entry
                     .args
@@ -213,7 +214,7 @@ impl Machine<'_, '_> {
                 self.arena.charge(entry.bytes)?;
                 let (work, result, sub_depth, sub_tail) =
                     (entry.work, entry.result, entry.sub_depth, entry.sub_tail);
-                self.budget.calls.asked += u64::from(entry.asked);
+                self.budget.calls.asked += u64::from(entry.asked.is_some());
                 if let Some(gate) = self.budget.calls.gates.get_mut(gate_slot)
                     && gate.function == f
                 {
@@ -269,7 +270,7 @@ impl Machine<'_, '_> {
         let asked = asked != self.budget.calls.asked;
         if reads.len() <= 512
             && external == self.budget.calls.external
-            && (!asked || self.arena.building())
+            && (!asked || self.arena.current_build().is_some())
         {
             let mut slots = Vec::new();
             for &id in reads {
@@ -300,7 +301,7 @@ impl Machine<'_, '_> {
                 hit_limit,
                 pure_scalar,
                 held,
-                asked,
+                asked: self.arena.current_build().filter(|_| asked),
                 args,
                 reads: reads.to_vec(),
                 slots,

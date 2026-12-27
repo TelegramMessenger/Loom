@@ -163,6 +163,7 @@ struct Copies {
 pub(crate) struct Arena {
     copies: Copies,
     pub(crate) rewinds: u64,
+    builds: u64,
     building: Option<u64>,
     held: Option<ArenaMark>,
     spare: usize,
@@ -1357,18 +1358,18 @@ impl Arena {
     }
 
     pub(crate) fn begin_build(&mut self) {
+        self.builds += 1;
         self.building = Some(self.rewinds);
     }
 
     pub(crate) fn end_build(&mut self) {
-        self.rewinds = self.rewinds.wrapping_add(1);
         self.building = None;
         self.held = None;
         self.bytes = (self.bytes + std::mem::take(&mut self.spare)).min(self.limit());
     }
 
-    pub(crate) fn building(&self) -> bool {
-        self.building.is_some()
+    pub(crate) fn current_build(&self) -> Option<u64> {
+        self.building.map(|_| self.builds)
     }
 
     pub(crate) fn holds(&self, rewinds: u64) -> bool {
@@ -1376,7 +1377,7 @@ impl Arena {
     }
 
     pub(crate) fn hold(&mut self, bytes: usize) -> bool {
-        let holds = self.building() && self.spare + bytes <= HELD_BYTES;
+        let holds = self.building.is_some() && self.spare + bytes <= HELD_BYTES;
         if holds {
             self.held = Some(self.mark());
         }
