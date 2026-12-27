@@ -51,13 +51,15 @@ mod command {
     pub const SHAPE: u32 = 30;
     pub const BODY: u32 = 31;
     pub const JOINT: u32 = 32;
-    pub const OUTLINE: u32 = 33;
-    pub const PROFILE: u32 = 34;
-    pub const COUNTS: u32 = 35;
-    pub const SET_PROFILING: u32 = 36;
-    pub const UPDATE_PAIRS: u32 = 37;
-    pub const SLEEP_ISLANDS: u32 = 38;
-    pub const ISLAND: u32 = 39;
+    pub const JOINT_IMPULSE: u32 = 33;
+    pub const JOINT_FORCE: u32 = 34;
+    pub const OUTLINE: u32 = 35;
+    pub const PROFILE: u32 = 36;
+    pub const COUNTS: u32 = 37;
+    pub const SET_PROFILING: u32 = 38;
+    pub const UPDATE_PAIRS: u32 = 39;
+    pub const SLEEP_ISLANDS: u32 = 40;
+    pub const ISLAND: u32 = 41;
 }
 
 mod list {
@@ -427,6 +429,7 @@ impl Output<'_> {
     fn impulses(&mut self, world: &World) -> Option<()> {
         let (count, room) = take(&mut self.0).split_first_mut()?;
         let mut rows = room.as_chunks_mut().0.iter_mut();
+        *count = 0;
         world.visit_contact_impulses(|a, b, impulse| {
             if let Some(row) = rows.next() {
                 *row = [a.cast_unsigned(), b.cast_unsigned(), impulse.to_bits()];
@@ -546,6 +549,8 @@ impl Turn<'_> {
                     output.vector(hit.point)?;
                     output.vector(hit.normal)?;
                     output.numbers([hit.fraction])?;
+                } else {
+                    output.word(0)?;
                 }
             }
             command::POINT => {
@@ -568,6 +573,8 @@ impl Turn<'_> {
                     output.word(1)?;
                     output.id(body)?;
                     output.numbers([fraction])?;
+                } else {
+                    output.word(0)?;
                 }
             }
             command::BOX_CAST => {
@@ -578,6 +585,8 @@ impl Turn<'_> {
                     output.numbers([hit.fraction])?;
                     output.vector(hit.normal)?;
                     output.vector(hit.velocity)?;
+                } else {
+                    output.word(0)?;
                 }
             }
             command::CONTACT_IMPULSE => {
@@ -596,16 +605,20 @@ impl Turn<'_> {
                 output.word(world.shape_count(body) as u32)?;
             }
             command::JOINT => {
-                let joint = input.id()?;
-                output.id(world.joint_type(joint).map_or(-1, |kind| kind as i32))?;
-                output.numbers([world.joint_impulse(joint)])?;
-                output.vector(world.joint_reaction_force(joint))?;
+                let kind = world.joint_type(input.id()?);
+                output.id(kind.map_or(-1, |kind| kind as i32))?;
             }
+            command::JOINT_IMPULSE => output.numbers([world.joint_impulse(input.id()?)])?,
+            command::JOINT_FORCE => output.vector(world.joint_reaction_force(input.id()?))?,
             command::OUTLINE => {
                 if let Some(hull) = input.geometry()?.hull() {
                     output.word(hull.points().len() as u32)?;
                     output.numbers([hull.radius])?;
-                    hull.points().iter().try_for_each(|&point| output.vector(point))?;
+                    hull.points()
+                        .iter()
+                        .try_for_each(|&point| output.vector(point))?;
+                } else {
+                    output.word(0)?;
                 }
             }
             command::PROFILE => {
@@ -698,6 +711,50 @@ mod tests {
         assert_eq!(hit[..3], [1, 1, 1]);
         assert!((f32::from_bits(hit[4]) - 1.5).abs() < 0.01);
         assert_eq!(list(id, list::CONTACTS).length, 12);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn many_questions_share_an_answer_that_held_other_words() {
+        let id = open(Kernels::default()).id;
+        let fall = [command::STEP, (1.0_f32 / 60.0).to_bits(), 4].repeat(40);
+        let mut joint = vec![command::CREATE_JOINT, 0, JointType::Weld as u32, 0, 1];
+        joint.extend([0; 25]);
+        let world = [
+            body(0, 0.0),
+            circle(0),
+            body(2, 0.9),
+            circle(1),
+            body(2, 3.0),
+            circle(2),
+        ];
+        assert!(ask(id, &[world.concat(), joint, fall].concat(), 7).is_some());
+        let question = |commands: &[u32], length: usize| {
+            let mut answer = vec![u32::MAX; STATUS + length];
+            assert!(run(id, commands, &mut answer));
+            answer.split_off(STATUS)
+        };
+        let joints = [
+            [command::JOINT_IMPULSE, 0],
+            [command::JOINT_IMPULSE, 5],
+            [command::JOINT_IMPULSE, 0],
+        ];
+        let pull = question(&joints[0], 1)[0];
+        assert!(f32::from_bits(pull) > 0.0);
+        assert_eq!(question(joints.as_flattened(), 3), [pull, 0, pull]);
+        assert_eq!(
+            question(&[command::JOINT, 0, command::JOINT, 5], 2),
+            [2, u32::MAX]
+        );
+        let contacts = question(&[command::CONTACT_IMPULSES], 7);
+        let push = question(&[command::CONTACT_IMPULSE, 1, 2], 1)[0];
+        assert!(f32::from_bits(push) > 0.0);
+        assert_eq!(contacts[0], 2);
+        assert!(contacts[1..].chunks(3).any(|row| row[2] == push));
+        let mut nowhere = vec![command::RAY];
+        nowhere.extend(floats([50.0, 5.0, 50.0, -5.0]));
+        nowhere.push(u32::MAX);
+        assert_eq!(question(&nowhere, 8)[0], 0);
         assert!(crate::free(id));
     }
 

@@ -1945,9 +1945,13 @@ extern "C" fn loom_physics_2d_run(
     answer: *mut u32,
     length: usize,
 ) -> u32 {
-    fill(commands, count, answer, length, |commands, answer| {
-        physics_2d::run(id, commands, answer)
-    })
+    change(
+        (commands, count),
+        (no_input(), 0),
+        (no_input(), 0),
+        (answer, length),
+        |commands, _, _, answer| physics_2d::run(id, commands, answer),
+    )
 }
 
 numbers!(LoomPhysicsBody);
