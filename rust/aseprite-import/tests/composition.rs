@@ -200,3 +200,45 @@ fn ping_pong_ends_and_finite_repetitions() {
     assert_eq!(clip(2, 0, u16::MAX).frames.len(), 256);
     assert_eq!(clip(3, 2, u16::MAX).frames.len(), 255);
 }
+
+#[test]
+fn group_pictures_start_empty_for_every_group_and_frame() {
+    let mut bytes = file(
+        2,
+        32,
+        &[
+            layer(0, true, 200),
+            layer(1, false, 255),
+            layer(0, true, 200),
+            layer(1, false, 255),
+            cel(1, 2, false, &[255, 0, 0, 255].repeat(4)),
+            cel(3, 1, false, &[0, 0, 255, 255]),
+        ],
+    );
+    let green = cel(3, 1, false, &[0, 255, 0, 255]);
+    let size = 16 + green.len() as u32;
+    bytes.extend(size.to_le_bytes());
+    bytes.extend(0xf1fa_u16.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(100_u16.to_le_bytes());
+    bytes.extend([0; 2]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(green);
+    bytes[6] = 2;
+    let length = bytes.len() as u32;
+    bytes[..4].copy_from_slice(&length.to_le_bytes());
+    let mut frames = Vec::new();
+    parse(&bytes)
+        .unwrap()
+        .compose_frames(|_, canvas| frames.push(canvas.to_vec()))
+        .unwrap();
+    let pixel = u32::from_be_bytes;
+    let red = pixel([255, 0, 0, 200]);
+    assert_eq!(
+        frames,
+        [
+            vec![pixel([45, 0, 210, 243]), red, red, red],
+            vec![pixel([0, 255, 0, 200]), 0, 0, 0],
+        ]
+    );
+}

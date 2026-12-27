@@ -77,6 +77,10 @@ def document(chunks, depth=32):
     return (struct.pack("<I5HI110x",144+len(content),0xa5e0,1,8,4,depth,3)
             +struct.pack("<IHHH2xI",16+len(content),0xf1fa,len(chunks),123,len(chunks))+content)
 
+def animation(frames, depth):
+    content = b"".join(struct.pack("<IHHH2xI",16+len(b"".join(chunks)),0xf1fa,len(chunks),123,len(chunks))+b"".join(chunks) for chunks in frames)
+    return struct.pack("<I5HI110x",128+len(content),0xa5e0,len(frames),8,4,depth,3)+content
+
 def fixtures():
     for path in sorted((pkg.parents[1]/"Tests/Fixtures/aseprite").glob("*.aseprite")):
         data = path.read_bytes()
@@ -92,6 +96,13 @@ def fixtures():
                 b = rng.randbytes(32*depth//8)
                 yield document(palette+[layer(b"a"),layer(b"b",blend=mode,opacity=opacity),cel(0,a),cel(1,b,2,211)],depth)
                 yield document(palette+[layer(b"a"),layer(b"group",1,blend=mode,opacity=opacity),layer(b"b",level=1),cel(0,a),cel(2,b,2)],depth)
+    groups = random.Random(414)
+    for depth in (16,32):
+        for mode in (0,1,9):
+            full = groups.randbytes(32*depth//8)
+            half = bytes(16*depth//8)+groups.randbytes(16*depth//8)
+            layers = [layer(b"one",1,opacity=200),layer(b"a",level=1),layer(b"two",1,blend=mode,opacity=113),layer(b"b",level=1)]
+            yield animation([layers+[cel(1,full),cel(3,half)],[cel(3,half[::-1])]],depth)
     for n in (0,1,2,3,4,4096,4097,0xffffffff):
         yield document([chunk(0x2022,struct.pack("<IIIH",n,3,0,1)+b"s"+bytes(44))])
 
