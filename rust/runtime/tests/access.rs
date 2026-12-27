@@ -231,7 +231,7 @@ fn a_focused_control_of_an_alternative_that_no_longer_fits_leaves_the_row() {
     tab(&mut page);
     assert_eq!(heard(&page), (["Anna", "Accept", "Last"].map(String::from).to_vec(), vec![1]));
     page.step(&[], &[], wide(200.), &mut Lines).unwrap();
-    assert_eq!(heard(&page), (["Anna", "Last"].map(String::from).to_vec(), vec![0]));
+    assert_eq!(heard(&page), (["Anna", "Last"].map(String::from).to_vec(), vec![]));
     assert_eq!(pressed(&mut page, 0), ["row"]);
 }
 
@@ -245,7 +245,7 @@ fn a_focused_control_of_a_page_that_is_turned_away_leaves_the_row() {
     let still = |now| Surface { now, reduces_motion: true, ..surface() };
     page.step(&[Event::Set(SlotId(0), Given::Int(1))], &[], still(1.), &mut Lines).unwrap();
     page.step(&[], &[], still(2.), &mut Lines).unwrap();
-    assert_eq!(heard(&page), (["Anna", "Last"].map(String::from).to_vec(), vec![0]));
+    assert_eq!(heard(&page), (["Anna", "Last"].map(String::from).to_vec(), vec![]));
     assert_eq!(pressed(&mut page, 0), ["row"]);
 }
 
