@@ -498,6 +498,39 @@ def limits_cases(rng):
     return out
 
 
+FAR = ["1e7", "-1e7", "9999999", ".5e8", "1e16", "-4e22", "1e38", "-1e38"]
+
+
+def far_cases(rng, count=3000):
+    def far(plain):
+        return rng.choice(FAR) if rng.random() < 0.3 else str(plain)
+
+    def box():
+        return f"{far(0)} {far(0)} {far(rng.choice([1, 24, 300]))} {far(rng.choice([2, 24, 150]))}"
+
+    def shape():
+        extra = rng.choice(["", ' filter="url(#f)"', ' filter="blur(2)"', ' mask="url(#m)"', ' clip-path="url(#c)"', ' fill="url(#g)"', f' transform="scale({far(3)})"',
+                            f' transform="translate({far(1)} {far(2)}) rotate({far(30)})"', f' stroke="red" stroke-width="{far(2)}"', f' stroke="red" stroke-dasharray="{far(4)} {far(2)}" pathLength="{far(10)}"'])
+        return rng.choice([f'<line x2="{far(9)}" stroke="red"{extra}/>', f'<rect x="{far(1)}" y="{far(1)}" width="{far(5)}" height="{far(5)}" rx="{far(1)}"{extra}/>',
+                           f'<circle cx="{far(5)}" r="{far(3)}"{extra}/>', f'<polygon points="{far(76)},4 73,{far(9)}"{extra}/>', f'<path d="M{far(0)} 0l{far(4)} {far(4)}h{far(2)}"{extra}/>'])
+
+    out = []
+    for _ in range(count):
+        units = rng.choice(["objectBoundingBox", "userSpaceOnUse"])
+        defs = (f'<filter id="f" filterUnits="{units}" x="{far(0)}" width="{far(2)}"><feGaussianBlur stdDeviation="{far(1)}"/></filter>'
+                f'<mask id="m" maskUnits="{units}" x="{far(0)}" width="{far(2)}"><rect width="{far(9)}" height="9" fill="white"/></mask>'
+                f'<clipPath id="c"><rect x="{far(0)}" width="{far(9)}" height="9"/></clipPath>'
+                f'<linearGradient id="g" gradientUnits="{units}" x1="{far(0)}" x2="{far(1)}"><stop stop-color="red"/><stop offset="1"/></linearGradient>')
+        inner = "".join(shape() for _ in range(rng.choice([1, 1, 2])))
+        for _ in range(rng.choice([0, 1, 1, 2])):
+            view = f' viewBox="{box()}"' if rng.random() < 0.7 else ""
+            size = f' width="{far(20)}" height="{far(10)}"' if rng.random() < 0.3 else ""
+            inner = f'<svg x="{far(2)}" y="{far(3)}"{view}{size}>{inner}</svg>'
+        head = f' viewBox="{box()}"' if rng.random() < 0.3 else ""
+        out.append((rng.choice([0, 0, 1, 2]), f"<svg{head}>{defs}{inner}</svg>"))
+    return out
+
+
 def corpus(count, seed):
     rng = random.Random(seed)
     written = written_pictures()
@@ -511,7 +544,7 @@ def corpus(count, seed):
         pick = rng.random()
         text = document(rng) if pick < 0.65 else mutate(rng, rng.choice(seeds) if pick < 0.85 else document(rng))
         cases.append((rng.choice([0, 0, 0, 0, 1, 2]), text))
-    return cases
+    return cases + far_cases(random.Random(seed))
 
 
 def run(program, lines, env):
