@@ -71,6 +71,7 @@ pub(crate) fn input<'a>(values: Values<'a>, value: Value) -> Result<Input<'a>> {
 pub(super) struct Learned {
     pub facts: RowFacts,
     edit: Option<Edit>,
+    in_place: bool,
     revision: u64,
     version: u64,
 }
@@ -1124,6 +1125,7 @@ impl PageLayout {
             let mut known = self.facts.remove(&id);
             let edits = session.row_edits(id)?;
             let (edit, covering) = edits.unzip();
+            let in_place = session.is_edited_in_place(id);
             if let Some(edit) = edit
                 && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty() || session.animation_ms() > 0)
                 && self.entrances.observes()
@@ -1137,7 +1139,8 @@ impl PageLayout {
                 if changed || !edit.is_none_or(Edit::is_nothing) {
                     self.versions += 1;
                     self.relearned = true;
-                    (known.edit, known.version) = (edit, self.versions);
+                    (known.in_place, known.version) = (in_place, self.versions);
+                    known.edit = if in_place { covering } else { edit };
                 }
             }
             let learned = match known {
@@ -1145,7 +1148,7 @@ impl PageLayout {
                 None => {
                     self.versions += 1;
                     self.relearned = true;
-                    Learned { facts: session.row_facts(id)?, edit, revision, version: self.versions }
+                    Learned { facts: session.row_facts(id)?, edit, in_place: false, revision, version: self.versions }
                 }
             };
             self.facts.insert(id, learned);
@@ -1801,7 +1804,8 @@ impl PageLayout {
             }
             let tree = &mut self.layout.tree;
             let edit = learned.and_then(|learned| learned.edit);
-            tree.rows_mut(e).follow(known, keys, count, edit, hint);
+            let in_place = learned.is_some_and(|learned| learned.in_place);
+            tree.rows_mut(e).follow(known, keys, count, edit, in_place, hint);
             known.clear();
             known.extend_from_slice(keys);
         }

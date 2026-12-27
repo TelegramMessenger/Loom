@@ -105,12 +105,10 @@ impl Default for Rows {
 struct Waiting(Map<u64, VecDeque<usize>>);
 
 impl Waiting {
-    fn of(known: &[u64], elements: &[u32], among: Range<usize>) -> Self {
+    fn of(known: &[u64], among: impl IntoIterator<Item = usize>) -> Self {
         let mut waiting: Map<u64, VecDeque<usize>> = Map::default();
         for at in among {
-            if elements.get(at).is_some_and(|&row| row != NIL) {
-                waiting.entry(known[at]).or_default().push_back(at);
-            }
+            waiting.entry(known[at]).or_default().push_back(at);
         }
         Self(waiting)
     }
@@ -121,6 +119,33 @@ impl Waiting {
 }
 
 impl Rows {
+    fn sources(&self, known: &[u64], old: Range<usize>, keys: &[u64], in_place: bool) -> Vec<Option<usize>> {
+        let mut sources = vec![None; keys.len()];
+        let mut waiting = if in_place {
+            let mut left = Vec::new();
+            let mut next = old.start;
+            for (source, key) in sources.iter_mut().zip(keys) {
+                let rest = &known[next..old.end];
+                if rest.first() != Some(key) && rest.get(1) == Some(key) {
+                    left.push(next);
+                    next += 1;
+                }
+                if known[next..old.end].first() == Some(key) {
+                    *source = Some(next);
+                    next += 1;
+                }
+            }
+            Waiting::of(known, left.into_iter().chain(next..old.end))
+        } else {
+            let is_built = |&at: &usize| self.elements.get(at).is_some_and(|&row| row != NIL);
+            Waiting::of(known, old.filter(is_built))
+        };
+        for (source, &key) in sources.iter_mut().zip(keys) {
+            *source = source.or_else(|| waiting.pop(key));
+        }
+        sources
+    }
+
     pub fn count(&self) -> usize {
         self.elements.len()
     }
@@ -150,17 +175,18 @@ impl Rows {
         keys: &[u64],
         count: usize,
         edit: Option<Edit>,
+        in_place: bool,
         hint: impl Fn(usize) -> f64,
     ) {
         let laid = self.offsets.len() == self.heights.len() && self.valid;
         let steady = laid && self.heights.len() == known.len() && !known.is_empty() && count > 0;
         let middle = edit
             .filter(|_| steady && keys.len() == count)
-            .is_some_and(|edit| self.splice(known, keys, edit, &hint));
+            .is_some_and(|edit| self.splice(known, keys, edit, in_place, &hint));
         if !middle {
-            let mut waiting = Waiting::of(known, &self.elements, 0..known.len());
+            let sources = self.sources(known, 0..known.len(), keys, in_place);
             let heights = (0..count).map(|at| {
-                let old = keys.get(at).and_then(|&key| waiting.pop(key));
+                let old = sources.get(at).copied().flatten();
                 old.and_then(|old| self.heights.get(old).copied()).unwrap_or_else(|| hint(at))
             });
             self.heights = heights.collect();
@@ -178,6 +204,7 @@ impl Rows {
         known: &[u64],
         keys: &[u64],
         edit: Edit,
+        in_place: bool,
         hint: impl Fn(usize) -> f64,
     ) -> bool {
         let Edit { start, old_end, new_end } = edit;
@@ -188,11 +215,12 @@ impl Rows {
         if !(0..start).chain(old_end..known.len()).all(kept) {
             return false;
         }
-        let mut waiting = Waiting::of(known, &self.elements, start..old_end);
+        let sources = self.sources(known, start..old_end, &keys[start..new_end], in_place);
         let middle: Vec<f64> = (start..new_end)
-            .map(|at| {
+            .zip(sources)
+            .map(|(at, source)| {
                 let hinted = hint(at);
-                match waiting.pop(keys[at]) {
+                match source {
                     Some(old) if hinted <= 0.0 => self.heights[old],
                     Some(old) if self.heights[old] != hinted => {
                         self.placed = false;
@@ -431,7 +459,7 @@ mod hint_tests {
         rows.offsets = vec![0.0, 82.0];
         rows.valid = true;
         rows.placed = true;
-        rows.follow(&[1, 2], &[1, 2], 2, Some(Edit {start: 0, old_end: 1, new_end: 1}), |_| 81.0);
+        rows.follow(&[1, 2], &[1, 2], 2, Some(Edit {start: 0, old_end: 1, new_end: 1}), false, |_| 81.0);
         assert!(!rows.placed);
         assert_eq!(rows.heights, [81.0, 10.0]);
     }

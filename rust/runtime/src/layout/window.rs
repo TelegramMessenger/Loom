@@ -520,6 +520,7 @@ impl PageLayout {
     fn survivor(
         &self,
         pin: &Pin,
+        moved: &[InstanceId],
         places: &mut Vec<(usize, f64)>,
         starts: &mut Vec<f64>,
     ) -> Option<(usize, f64)> {
@@ -527,6 +528,7 @@ impl PageLayout {
             .rows
             .iter()
             .enumerate()
+            .filter(|(_, row)| !moved.contains(&row.identity))
             .filter_map(|(i, row)| self.row_top(row, pin.scroll).map(|y| (i, y)));
         if pin.rows.len() == 1 || is_grid(&self.layout.tree, pin.rows.first()?.list) {
             return iter.into_iter().next();
@@ -555,13 +557,14 @@ impl PageLayout {
     fn restore_with(
         &mut self,
         pin: &mut Pin,
+        moved: &[InstanceId],
         places: &mut Vec<(usize, f64)>,
         starts: &mut Vec<f64>,
     ) -> bool {
         if pin.edge || !self.layout.tree.is_live(pin.scroll) {
             return false;
         }
-        let Some((index, y)) = self.survivor(pin, places, starts) else { return false };
+        let Some((index, y)) = self.survivor(pin, moved, places, starts) else { return false };
         let tree = &mut self.layout.tree;
         let limit = furthest(tree, pin.scroll);
         let across = tree.n(pin.scroll).kind == Kind::HScroll;
@@ -778,6 +781,7 @@ impl PageLayout {
         let mut places = std::mem::take(&mut self.scratch.survivor_places);
         let mut starts = std::mem::take(&mut self.scratch.survivor_starts);
         let mut pins = std::mem::take(&mut self.scratch.pins);
+        let moved = session.take_moved_rows();
         let result = (|| -> Result<()> {
             if !calm {
                 self.flights.built = false;
@@ -790,7 +794,7 @@ impl PageLayout {
                 self.movers.updates.rearranged |= self.movers.updates.restructured || self.layout.rows_resized;
             }
             held.retain_mut(|pin| {
-                if self.restore_with(pin, &mut places, &mut starts) {
+                if self.restore_with(pin, &moved, &mut places, &mut starts) {
                     true
                 } else {
                     pin.rows.clear();
@@ -832,7 +836,7 @@ impl PageLayout {
                 self.fill_pins(viewport, 1, &held, &mut pins, &mut pool);
                 self.layout(session, host, viewport)?;
                 for pin in held.iter_mut().chain(pins.iter_mut()) {
-                    self.restore_with(pin, &mut places, &mut starts);
+                    self.restore_with(pin, &[], &mut places, &mut starts);
                 }
             }
             Err(Error::Limit("row rounds"))

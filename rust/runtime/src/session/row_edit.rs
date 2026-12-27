@@ -26,15 +26,6 @@ impl Edit {
         }
     }
 
-    pub(super) fn between(
-        a: Values<'_>,
-        (before, seen): (u32, Value),
-        b: Values<'_>,
-        (count, now): (u32, Value),
-    ) -> Self {
-        Self::find(before as usize, count as usize, equal_rows(a, seen, b, now))
-    }
-
     fn covering(self, count: usize, same: impl Fn(usize, usize) -> bool) -> Self {
         let compared = self.start.min(count - self.old_end);
         let mut before = compared..self.start;
@@ -45,7 +36,7 @@ impl Edit {
         Self { start, old_end, new_end: moved(old_end) }
     }
 
-    fn find(m: usize, n: usize, same: impl Fn(usize, usize) -> bool) -> Self {
+    pub(super) fn find(m: usize, n: usize, same: impl Fn(usize, usize) -> bool) -> Self {
         let limit = m.min(n);
         let edit = |start, old_end, new_end| Self {
             start,
@@ -98,7 +89,7 @@ impl Edit {
     }
 }
 
-fn equal_rows<'a>(
+pub(super) fn equal_rows<'a>(
     a: Values<'a>,
     seen: Value,
     b: Values<'a>,
@@ -201,6 +192,10 @@ impl FrameState {
 }
 
 impl Session<'_> {
+    pub(crate) fn is_edited_in_place(&self, id: InstanceId) -> bool {
+        self.frame.lists.get(&id).is_some_and(|list| list.is_edited_in_place)
+    }
+
     pub fn row_edit(&mut self, id: InstanceId) -> Result<Option<Edit>> {
         Ok(self.row_edits(id)?.map(|(edit, _)| edit))
     }
@@ -210,8 +205,9 @@ impl Session<'_> {
         let (seen, now, count) = (list.seen, list.items, list.count);
         let values = self.values();
         let edits = seen.map(|(seen, before)| {
-            let edit = Edit::between(values, (before, seen), values, (count, now));
-            (edit, edit.covering(before as usize, equal_rows(values, seen, values, now)))
+            let same = equal_rows(values, seen, values, now);
+            let edit = Edit::find(before as usize, count as usize, &same);
+            (edit, edit.covering(before as usize, same))
         });
         if let Some(list) = self.frame.lists.get_mut(&id) {
             list.seen = Some((now, count));

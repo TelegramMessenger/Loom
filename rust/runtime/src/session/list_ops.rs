@@ -84,6 +84,18 @@ impl Extractor {
     }
 }
 
+impl Extractor {
+    fn reads_only_the_row(&self, doc: &Document<'_>) -> bool {
+        let Self::Expression(expr, base) = *self else { return true };
+        let code = doc.program.expressions[expr.0 as usize].slice(&doc.program.instructions);
+        code.unwrap_or_default().iter().all(|step| match *step {
+            Instruction::Local(at) => at as usize == base,
+            Instruction::Slot(_) | Instruction::Host(..) | Instruction::Apply(..) | Instruction::Each(..) => false,
+            _ => true,
+        })
+    }
+}
+
 struct Keys {
     extractor: Extractor,
     scope: Vec<Value>,
@@ -210,6 +222,10 @@ impl Turn<'_, '_> {
         };
         self.budget.charge(list.count as usize)?;
         let old_len = self.values().list(list)?.len();
+        let mut moved = self.state.moved.take_places(slot, field);
+        let follows = !self.state.moved.is_replaced(slot)
+            && keys.extractor.reads_only_the_row(self.doc)
+            && (ops.len() <= 64 || ops.len() * 2 <= old_len);
         let front = ops
             .iter()
             .take(COLLECTION_LIMIT.saturating_sub(old_len))
@@ -217,6 +233,7 @@ impl Turn<'_, '_> {
             .take_while(|(i, op)| matches!(op, ListOp::Insert { at, .. } if *at == *i as i64))
             .count();
         let (prefix, ops) = ops.split_at(front);
+        moved.iter_mut().for_each(|at| *at += front);
         let mut rows = Vec::with_capacity(old_len + front);
         for op in prefix {
             if let ListOp::Insert { record, .. } = op {
@@ -232,6 +249,7 @@ impl Turn<'_, '_> {
                         let i = at.clamp(0, rows.len() as i64) as usize;
                         self.budget.charge(rows.len() - i)?;
                         rows.insert(i, record.value(&self.doc.constants, &mut self.state.arena)?);
+                        moved.iter_mut().filter(|at| **at >= i).for_each(|at| *at += 1);
                         keys.index = None;
                     }
                     continue;
@@ -251,7 +269,10 @@ impl Turn<'_, '_> {
                         .iter()
                         .map(|record| record.value(&self.doc.constants, &mut self.state.arena))
                         .collect::<Result<Vec<_>>>()?;
+                    let added = records.len();
                     rows.splice(at..end, records);
+                    moved.retain(|row| !(at..end).contains(row));
+                    moved.iter_mut().filter(|row| **row >= end).for_each(|row| *row = *row - count + added);
                     keys.index = None;
                     continue;
                 }
@@ -268,6 +289,8 @@ impl Turn<'_, '_> {
                 ListOp::Remove { .. } => {
                     self.budget.charge(rows.len() - i)?;
                     rows.remove(i);
+                    moved.retain(|&at| at != i);
+                    moved.iter_mut().filter(|at| **at > i).for_each(|at| *at -= 1);
                     keys.index = None;
                 }
                 ListOp::Move { to, .. } => {
@@ -278,6 +301,14 @@ impl Turn<'_, '_> {
                             rows[i..=dest].rotate_left(1);
                         } else {
                             rows[dest..=i].rotate_right(1);
+                        }
+                        moved.retain(|&at| at != i);
+                        for at in &mut moved {
+                            *at -= usize::from(*at > i);
+                            *at += usize::from(*at >= dest);
+                        }
+                        if follows {
+                            moved.push(dest);
                         }
                         keys.index = None;
                     }
@@ -314,7 +345,12 @@ impl Turn<'_, '_> {
         if let Some((id, name)) = parent {
             value = self.write_record(id, name, value)?;
         }
-        self.assign(slot, value)
+        if follows {
+            self.state.moved.put_places(slot, field, moved);
+        } else {
+            self.state.moved.replace(slot);
+        }
+        self.put(slot, value)
     }
 }
 

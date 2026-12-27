@@ -7,6 +7,7 @@ mod kept_rows;
 pub(crate) use kept_rows::Kept;
 mod list_ops;
 mod locals;
+mod moved_rows;
 mod row_edit;
 pub use list_ops::ListOp;
 mod row_facts;
@@ -288,6 +289,7 @@ struct FrameState {
     list_nodes: HashMap<SlotId, usize>,
     orders: HashMap<InstanceId, reorder::Order>,
     written: Vec<SlotId>,
+    moved: moved_rows::MovedRows,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
     altered: Option<Vec<u32>>,
@@ -1663,6 +1665,7 @@ impl<'a> Session<'a> {
             let mut next = if reuse {
                 let mut next = FrameState {
                     list_nodes: self.frame.list_nodes.clone(),
+                    moved: self.frame.moved.clone(),
                     views: self.frame.views.clone(),
                     timers: self.frame.timers.clone(),
                     pending: self.frame.pending.clone(),
@@ -1786,6 +1789,7 @@ impl<'a> Session<'a> {
         }
         next.usage = self.frame.usage.clone();
         next.list_nodes.clone_from(&self.frame.list_nodes);
+        next.moved.clone_from(&self.frame.moved);
         next.timers = self.frame.timers.transfer(self.values(), &mut next.arena)?;
         next.pending = self
             .frame
@@ -2047,6 +2051,7 @@ impl<'a> Session<'a> {
         self.identities
             .set(std::mem::replace(&mut turn.ids, Identities::new(identity)).recycle());
         turn.state.orders.retain(|_, order| order.seen);
+        turn.state.find_moved_rows(&self.document.constants)?;
         turn.state.keep_seen(&self.frame.lists, prior, &self.document.constants)?;
         Ok(Rebuilt::Tree(identity))
     }

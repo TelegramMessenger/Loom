@@ -1,3 +1,4 @@
+use super::row_edit::equal_rows;
 use super::*;
 use crate::identity::Waiting;
 
@@ -84,6 +85,7 @@ pub(super) struct List {
     pub(super) instance: u32,
     pub(super) seen: Option<(Value, u32)>,
     pub(super) items: Value,
+    pub(super) is_edited_in_place: bool,
 }
 
 impl Turn<'_, '_> {
@@ -130,6 +132,10 @@ impl Turn<'_, '_> {
         scope: &mut Vec<Value>,
     ) -> Result<Value> {
         let item = self.place(node, items, index, scope)?;
+        self.key(node, item, scope)
+    }
+
+    fn key(&mut self, node: Node, item: Value, scope: &[Value]) -> Result<Value> {
         let props = node
             .properties
             .slice(&self.doc.tree.properties)
@@ -159,12 +165,13 @@ impl Turn<'_, '_> {
         if built == 0 {
             return Ok(Window::default());
         }
-        let edit = Edit::between(
-            self.prior.unwrap_or(self.values()),
-            before,
-            self.values(),
-            (count, items),
-        );
+        let (edit, changed) = {
+            let same = equal_rows(self.prior.unwrap_or(self.values()), before.1, self.values(), items);
+            let edit = Edit::find(before.0 as usize, count as usize, &same);
+            let is_changed = |&row: &u32| edit.place(row as usize).is_some_and(|at| !same(row as usize, at));
+            (edit, window.indices().filter(is_changed).collect::<Vec<_>>())
+        };
+        let mut keys = scope.clone();
         let mut waiting = self.ids.waiting(parent, id);
         let mut waits = |turn: &mut Self, waiting: &mut Waiting, row: u32| -> Result<bool> {
             turn.state.reads.clear();
@@ -176,6 +183,10 @@ impl Turn<'_, '_> {
         let mut steady = true;
         for row in window.indices() {
             let Some(at) = edit.place(row as usize) else { continue };
+            if changed.contains(&row) && !self.keeps_key(node, before.1, row, items, at as u32, &mut keys)? {
+                steady = false;
+                break;
+            }
             steady = waits(self, &mut waiting, at as u32)?;
             if !steady {
                 break;
@@ -206,6 +217,29 @@ impl Turn<'_, '_> {
             });
         }
         Ok(Window::of(kept))
+    }
+
+    fn keeps_key(
+        &mut self,
+        node: Node,
+        before: Value,
+        row: u32,
+        items: Value,
+        at: u32,
+        scope: &mut Vec<Value>,
+    ) -> Result<bool> {
+        let prior = self.prior.unwrap_or(self.values());
+        let Value::List(range) = before else { return Ok(true) };
+        let old = *prior.list(range)?.get(row as usize).ok_or(Error::InvalidReference)?;
+        let new = self.row(node, items, at, scope)?;
+        let old = match self.prior {
+            Some(prior) => prior.transfer(old, &mut self.state.arena, 0)?,
+            None => old,
+        };
+        scope.truncate(node.locals as usize);
+        scope.extend_from_slice(&[old, Value::Int(i64::from(row))]);
+        let old = self.key(node, old, scope)?;
+        self.values().equivalent(old, new)
     }
 
     pub(super) fn items(&mut self, mut items: Value) -> Result<(Value, u32)> {
@@ -243,6 +277,7 @@ impl Turn<'_, '_> {
                 Some(before) => self.follow(id, node, items, &scope, requested, before, count)?,
                 None => requested.clamp(count),
             };
+            let is_edited_in_place = self.state.is_edited_in_place(&self.doc.constants, items)?;
             self.state.lists.insert(
                 key,
                 List {
@@ -251,6 +286,7 @@ impl Turn<'_, '_> {
                     instance: id,
                     items,
                     seen: None,
+                    is_edited_in_place,
                 },
             );
             window
