@@ -1884,6 +1884,27 @@ ZStack {{
 }
 
 #[test]
+fn a_swap_knows_the_shape_of_its_container_and_only_children_are_redrawn() {
+    use loom_runtime::page::{Page, Surface};
+    let surface = Surface { viewport: Size { width: 200., height: 200. }, ..Surface::default() };
+    for (body, live, shell) in [
+        (r##"ZStack { Rect().fill("#4488cc").frame(width: 20, height: 25) }.frame(width: 100, height: 80).cornerRadius(12)"##, true, Some(([50., 60., 100., 80.], 12.))),
+        (r#"Text("Hello")"#, false, None),
+    ] {
+        let bytes = drawing_document(&format!("ZStack {{ {body}.opacity(0.5).contentTransition(\"flip\") }}.fillWidth().fillHeight()"));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let [swap] = snapshot.display.drawing().unwrap().swaps() else { panic!("{body}") };
+        assert_eq!(swap.live, live, "{body}");
+        if let Some((frame, radius)) = shell {
+            let found = swap.shell.frame;
+            assert_eq!([found.x, found.y, found.width, found.height], frame);
+            assert_eq!(swap.shell.radii, [radius; 4]);
+        }
+    }
+}
+
+#[test]
 fn a_swap_inside_a_rounded_clip_keeps_the_parts_of_its_old_side() {
     use loom_runtime::page::{Page, Surface};
     let surface = Surface {
@@ -3666,7 +3687,7 @@ fn a_search_field_draws_its_own_icons_when_the_theme_has_no_pictures() {
         bindings::{PageScene, Prepared},
         list::Revision,
         page_images::PageImages,
-        page_text::{PageText, field_clip},
+        page_text::{PageText, field_clip, icon_clip},
         search_field::SearchField,
         search_icon::SearchIcon,
     };
@@ -3677,10 +3698,11 @@ state query = "abc"
 VStack(spacing: 10) {
     SearchField(text: $empty, placeholder: "Search").frame(width: 200, height: 30)
     SearchField(text: $query, placeholder: "Search").frame(width: 200, height: 30)
-}.frame(width: 200, height: 70)
+    SearchField(text: $empty, placeholder: "Search").frame(width: 40, height: 30)
+}.frame(width: 200, height: 110)
 "##;
     let surface = Surface {
-        viewport: Size { width: 200., height: 70. },
+        viewport: Size { width: 200., height: 110. },
         ..Surface::default()
     };
     let bytes = compiled(source);
@@ -3704,7 +3726,7 @@ VStack(spacing: 10) {
     })
     .unwrap();
     let [glass, cross] = ["icon.searchField", "icon.searchClear"].map(|n| (n.to_owned(), true));
-    assert_eq!(asked, [glass.clone(), glass, cross]);
+    assert_eq!(asked, [glass.clone(), glass.clone(), cross, glass]);
     let revision = Revision::from(&snapshot);
     let scene = PageScene::new(
         &snapshot,
@@ -3719,6 +3741,8 @@ VStack(spacing: 10) {
         assert!(resources.attachments(layer).unwrap().is_empty());
         let icons = resources.text_icons(layer).unwrap().to_vec();
         let clip = field_clip(snapshot.layout, layer, layer.frame, &[], &icons);
+        let magnifier = icon_clip(snapshot.layout, layer, &[], &icons);
+        assert_eq!(magnifier, Some((icons.len() - 1..icons.len(), layer.frame)));
         fields.push((icons, clip.unwrap()));
     }
     let gray = snapshot.layout.theme.color_or(
@@ -3742,6 +3766,7 @@ VStack(spacing: 10) {
     assert!(search.x + search.width <= fields[1].1.x + 2.);
     assert!(fields[1].1.x + fields[1].1.width <= clear.x);
     assert!(clear.x + clear.width <= 200.);
+    assert!(fields[2].0[0].frame.x < layers[2].frame.x);
 }
 
 #[test]
@@ -4736,6 +4761,84 @@ fn area_chart_fades_to_the_plot_floor_before_stroking_the_series() {
     assert_eq!(stops[1].color & 255, 0);
     assert_eq!(stops[1].color >> 8, list.paths[1].color >> 8);
     assert!(chart.stroke_preview(bounds, 2., false).unwrap().is_some());
+}
+
+#[test]
+fn an_empty_physics_container_delivers_one_tick_per_host_frame() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled("Physics(gravity: [0, 0]) { Spacer() }.frame(width: 1, height: 1)");
+    let surface = Surface { viewport: Size { width: 80., height: 80. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    assert_eq!(page.snapshot().unwrap().display.drawing().unwrap().take_physics_tick(), None);
+    assert!(page.motion_schedule().0);
+    for now in [0.02, 0.04, 0.06] {
+        let snapshot = page.step(&[], &[], Surface { now, ..surface }, &mut Room).unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert_eq!(scene.take_physics_tick(), Some(0.02));
+        assert_eq!(scene.take_physics_tick(), None);
+    }
+}
+
+#[test]
+fn a_page_burst_is_bounded_drawn_and_removed_from_the_physics_world() {
+    use loom_runtime::{display::Step, page::{Page, Surface}, session::Input};
+    let bytes = compiled(r#"
+import p2d
+on fire() { p2d.burst(50, 50, 12) }
+Physics { Rect().frame(width: 8, height: 8) }.frame(width: 100, height: 100)
+"#);
+    let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let count = |frame: &loom_runtime::page::Snapshot<'_, '_>| frame.display.drawing().unwrap().commands.iter()
+        .filter(|c| matches!(c.step, Step::Fill { shell, .. } if shell.frame.width == 2.)).count();
+    let first = page.snapshot().unwrap();
+    assert_eq!(count(&first), 0);
+    first.session.scene_call("p2d.burst", &[Input::Int(50), Input::Int(50), Input::Int(12)], true, |_, _| ()).unwrap();
+    let first = page.step(&[], &[], Surface { now: 0.01, resources: 1, ..surface }, &mut Room).unwrap();
+    assert_eq!(count(&first), 12);
+    for i in 1..=260 {
+        page.step(&[], &[], Surface { now: 0.01 + i as f64 / 60., resources: 1, ..surface }, &mut Room).unwrap();
+    }
+    assert_eq!(count(&page.snapshot().unwrap()), 0);
+}
+
+#[test]
+fn a_host_steps_the_same_world_it_can_pick_and_read() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(r#"
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), gravity: [0,-10,0]) {
+    Mesh(.box).body3d(.dynamic).id("body")
+}.frame(width: 64, height: 64)
+"#);
+    let surface = Surface { viewport: Size { width: 64., height: 64. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let mut pictures = ScenePictures::default();
+    let frame = page.snapshot().unwrap();
+    pictures.prepare_frame(&frame, 1., true).unwrap();
+    let s = frame.session;
+    let (axes, paused) = s.scene_listener().unwrap();
+    assert_eq!(axes[0], [0., 0., 10.]);
+    assert_eq!(axes[1], [0., 0., -1.]);
+    assert!(!paused);
+    assert!(s.instances().iter().any(|e| s.sound_position(e.identity.0).is_some()));
+    let center = [32., 32.];
+    assert!(s.scene_pointer(center, 0).is_some());
+    assert_eq!(s.scene_pointer(center, 2).unwrap().0, "body");
+    assert!(s.scene_pointer(center, 0).is_some());
+    assert_eq!(s.scene_pointer([48., 32.], 1), None);
+    assert_eq!(s.scene_pointer(center, 2), None);
+    assert_eq!(s.scene_fixed(0.), None);
+    let now = 1. / 30.;
+    let mut ticks = 0;
+    while let Some(interval) = s.scene_fixed(now) {
+        assert!(interval > 0.);
+        ticks += 1;
+        assert!(ticks <= 8);
+    }
+    assert!(ticks > 0);
+    let frame = page.step(&[], &[], Surface { now, ..surface }, &mut Room).unwrap();
+    assert!((frame.session.scene_clock(false).unwrap() - now).abs() < 0.0001);
 }
 
 #[test]
