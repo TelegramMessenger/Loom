@@ -638,7 +638,7 @@ impl Machine<'_, '_> {
                     }
                 }
                 Host(f, n) => {
-                    self.budget.calls.external += 1;
+                    self.budget.calls.external += u64::from(!self.arena.building());
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let reply =
                         self.hosts
@@ -652,6 +652,7 @@ impl Machine<'_, '_> {
                     if (tail && depth / DEPTH_UNIT >= TAIL_DEPTH)
                         || (!tail && depth % DEPTH_UNIT >= CALL_DEPTH)
                     {
+                        self.budget.calls.external += 1;
                         self.stack.truncate(start);
                         Value::Null
                     } else if tail {
@@ -677,11 +678,7 @@ impl Machine<'_, '_> {
                         continue;
                     } else {
                         self.budget.consume(slice - left);
-                        let value = match self.stack[start..] {
-                            [] => self.apply(f, None, start, depth + 1)?,
-                            [Value::Int(n)] => self.apply(f, Some(n), start, depth + 1)?,
-                            _ => self.run_from(f, start, depth + 1, 0, usize::MAX, 0)?,
-                        };
+                        let value = self.apply(f, start, depth + 1)?;
                         self.stack.truncate(start);
                         self.budget.instruction(1 + self.value_cost(value, true)?)?;
                         slice = self.budget.slice();
@@ -697,6 +694,7 @@ impl Machine<'_, '_> {
                     };
                     let source = self.pop(base);
                     if depth % DEPTH_UNIT >= CALL_DEPTH {
+                        self.budget.calls.external += 1;
                         self.stack.push(Value::Null);
                         continue;
                     }

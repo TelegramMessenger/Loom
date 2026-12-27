@@ -757,6 +757,13 @@ impl Turn<'_, '_> {
         Ok(id)
     }
 
+    fn build_page(&mut self) -> Result<()> {
+        self.state.arena.begin_build();
+        let built = self.build(self.doc.root, None, &[], 0);
+        self.state.arena.end_build();
+        built
+    }
+
     fn build(
         &mut self,
         index: NodeId,
@@ -1220,7 +1227,7 @@ impl<'a> Session<'a> {
         if live_sources {
             turn.sources(opening.as_deref(), 0, None)?;
         }
-        turn.build(document.root, None, &[], 0)?;
+        turn.build_page()?;
         turn.budget.check_time()?;
         let next_identity = turn.ids.next();
         frame.written.clear();
@@ -1988,7 +1995,7 @@ impl<'a> Session<'a> {
             let written = &turn.state.written;
             self.plans.before(&self.document, &self.frame, written)
         });
-        turn.build(self.document.root, None, &[], 0)?;
+        turn.build_page()?;
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
         let identity = turn.ids.next();

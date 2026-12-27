@@ -91,20 +91,20 @@ fn repeated_calls_still_spend_the_work_and_arena_space_of_the_first_call() {
     };
     let mark = m.arena.mark();
     m.budget.expression = 260;
-    let first = m.apply(ExprId(2), None, 0, 1).unwrap();
+    let first = m.apply(ExprId(2), 0, 1).unwrap();
     assert_eq!(m.budget.expression, 130);
-    assert_eq!(m.apply(ExprId(2), None, 0, 1).unwrap(), first);
+    assert_eq!(m.apply(ExprId(2), 0, 1).unwrap(), first);
     assert_eq!(m.budget.expression, 0);
     m.budget.expression = 129;
     assert_eq!(
-        m.apply(ExprId(2), None, 0, 1),
+        m.apply(ExprId(2), 0, 1),
         Err(Error::Limit("instruction limit"))
     );
     assert_eq!(m.arena.used_bytes(), 2 * size_of::<Value>());
     m.arena.rewind(mark);
     m.arena.list(&[Value::Int(11)]).unwrap();
     m.budget.expression = 130;
-    let Value::List(items) = m.apply(ExprId(2), None, 0, 1).unwrap() else {
+    let Value::List(items) = m.apply(ExprId(2), 0, 1).unwrap() else {
         panic!()
     };
     assert_eq!(m.values().list(items).unwrap(), [Value::Int(7)]);
@@ -113,7 +113,7 @@ fn repeated_calls_still_spend_the_work_and_arena_space_of_the_first_call() {
         .unwrap();
     m.budget.expression = 130;
     assert_eq!(
-        m.apply(ExprId(2), None, 0, 1),
+        m.apply(ExprId(2), 0, 1),
         Err(Error::Limit("value arena"))
     );
 }
@@ -133,9 +133,9 @@ fn a_shallower_result_cannot_bypass_the_call_limit() {
         stack: &mut vec![],
     };
     m.budget.expression = 1000;
-    assert_eq!(m.apply(ExprId(1), None, 0, CALL_DEPTH - 1), Ok(Value::Int(7)));
+    assert_eq!(m.apply(ExprId(1), 0, CALL_DEPTH - 1), Ok(Value::Int(7)));
     m.reads.clear();
-    assert_ne!(m.apply(ExprId(1), None, 0, CALL_DEPTH).unwrap(), Value::Int(7));
+    assert_ne!(m.apply(ExprId(1), 0, CALL_DEPTH).unwrap(), Value::Int(7));
     assert!(m.reads.is_empty());
 }
 
@@ -159,4 +159,165 @@ fn a_translation_from_the_host_runs_for_each_property() {
     let env = Environment::default().with_fact_host(&[13], &host);
     Session::open_with_environment(doc, Trust::App, &[], &[], env).unwrap();
     assert_eq!(host.0.load(Ordering::Relaxed), 2);
+}
+
+fn costly(mut end: Vec<Instruction>) -> Document<'static> {
+    let mut doc = page();
+    doc.program.instructions.append(&mut end);
+    let start = doc.program.expressions[2].start;
+    let count = doc.program.instructions.len() as u32 - start;
+    doc.program.expressions[2].count = count;
+    doc.program.expressions.push(TableRange { start, count: 1 });
+    doc
+}
+
+fn run<T>(doc: &Document<'_>, hosts: &Hosts<'_>, work: impl FnOnce(&mut Machine<'_, '_>) -> T) -> T {
+    let mut budget = Budget::for_trust(Trust::App);
+    budget.expression = 1 << 20;
+    work(&mut Machine {
+        document: doc,
+        arena: &mut Arena::default(),
+        trust: Trust::App,
+        hosts,
+        slots: &[Value::Int(7)],
+        budget: &mut budget,
+        reads: &mut vec![],
+        stack: &mut vec![],
+    })
+}
+
+fn list(m: &Machine<'_, '_>, value: Value) -> Vec<Value> {
+    let Value::List(range) = value else { panic!() };
+    m.values().list(range).unwrap().to_vec()
+}
+
+#[test]
+fn a_result_outlives_the_properties_of_one_build() {
+    let doc = costly(vec![List(1)]);
+    run(&doc, &Hosts::resolve(&doc, &[]).unwrap(), |m| {
+        let mark = m.arena.mark();
+        m.arena.begin_build();
+        let first = m.apply(ExprId(2), 0, 1).unwrap();
+        for n in 11..14 {
+            m.arena.rewind(mark);
+            assert_eq!(m.arena.used_bytes(), 0);
+            let other = m.arena.list(&[Value::Int(n)]).unwrap();
+            assert_eq!(m.apply(ExprId(2), 0, 1).unwrap(), first);
+            assert_eq!(list(m, first), [Value::Int(7)]);
+            assert_eq!(list(m, other), [Value::Int(n)]);
+        }
+        m.arena.rewind(mark);
+        m.arena.end_build();
+        assert_eq!(m.arena.used_bytes(), size_of::<Value>());
+        assert_ne!(m.apply(ExprId(2), 0, 1).unwrap(), first);
+        m.arena.rewind(mark);
+        assert_eq!(m.arena.used_bytes(), 0);
+    });
+}
+
+#[test]
+fn a_build_that_already_keeps_a_lot_keeps_no_more() {
+    let doc = costly(vec![List(1)]);
+    run(&doc, &Hosts::resolve(&doc, &[]).unwrap(), |m| {
+        let mark = m.arena.mark();
+        m.arena.begin_build();
+        m.arena.charge(1 << 20).unwrap();
+        for (n, kept) in [(1, true), (2, false), (1, true), (3, false)] {
+            m.stack.push(Value::Int(n));
+            let result = m.apply(ExprId(2), 0, 1).unwrap();
+            m.stack.clear();
+            m.arena.rewind(mark);
+            let other = m.arena.list(&[Value::Int(n)]).unwrap();
+            assert_eq!(other != result, kept, "{n}");
+            m.arena.rewind(mark);
+        }
+    });
+}
+
+#[test]
+fn arguments_made_in_the_same_place_are_told_apart() {
+    let made = [vec![Local(0), List(2)], vec![Local(0), Push(Value::String(StringId(0))), Binary(5)]];
+    for end in made {
+        let doc = costly(end);
+        run(&doc, &Hosts::resolve(&doc, &[]).unwrap(), |m| {
+            let mark = m.arena.mark();
+            m.arena.begin_build();
+            for text in ["n", "m", "n"] {
+                let argument = m.arena.push_text(text).unwrap();
+                m.stack.push(argument);
+                let result = m.apply(ExprId(2), 0, 1).unwrap();
+                m.stack.clear();
+                match result {
+                    Value::Bool(same) => assert_eq!(same, text == "n"),
+                    made => {
+                        let Value::String(id) = list(m, made)[1] else { panic!() };
+                        assert_eq!(m.values().string(id).unwrap(), text);
+                    }
+                }
+                m.arena.rewind(mark);
+            }
+        });
+    }
+}
+
+#[test]
+fn a_result_cut_short_by_the_call_limit_is_not_kept() {
+    for call in [vec![Apply(ExprId(3), 0), List(1)], vec![List(1), Each(0, ExprId(3), 0)]] {
+        let doc = costly(call);
+        run(&doc, &Hosts::resolve(&doc, &[]).unwrap(), |m| {
+            m.arena.begin_build();
+            let mut results = [CALL_DEPTH, CALL_DEPTH - 1, 1, CALL_DEPTH].map(|depth| {
+                let result = m.apply(ExprId(2), 0, depth).unwrap();
+                m.stack.clear();
+                result
+            });
+            for result in &mut results {
+                if let Value::List(range) = *result {
+                    *result = m.values().list(range).unwrap()[0];
+                }
+            }
+            assert_eq!(results, [Value::Null, Value::Int(7), Value::Int(7), Value::Null]);
+        });
+    }
+}
+
+#[test]
+fn a_library_function_is_asked_once_in_a_build_and_again_after_it() {
+    use crate::{
+        environment::Environment,
+        host::{Binding, Kind, PureHost},
+    };
+    use std::sync::atomic::{AtomicI64, Ordering};
+    struct Clock(AtomicI64);
+    impl PureHost for Clock {
+        fn reply(&self, _: &str, _: Values<'_>, _: &[Value]) -> Result<Option<Input<'_>>> {
+            Ok(Some(Input::Int(self.0.fetch_add(1, Ordering::Relaxed))))
+        }
+    }
+
+    let mut doc = costly(vec![Host(0, 0)]);
+    doc.functions = vec![StringId(0)];
+    let binding = Binding {
+        name: "n",
+        kind: Kind::Pure,
+        access: Trust::App,
+        min_arguments: 0,
+        max_arguments: 0,
+        replies: &[],
+    };
+    let clock = Clock(AtomicI64::new(0));
+    let mut hosts = Hosts::resolve(&doc, &[binding]).unwrap();
+    hosts.environment = Some(Box::new(Environment::default().with_pure_host(&clock)));
+    run(&doc, &hosts, |m| {
+        let mut asks = |m: &mut Machine<'_, '_>| {
+            m.stack.clear();
+            [m.apply(ExprId(2), 0, 1).unwrap(), m.apply(ExprId(2), 0, 1).unwrap()]
+        };
+        for build in 0..2 {
+            m.arena.begin_build();
+            assert_eq!(asks(m), [Value::Int(3 * build); 2]);
+            m.arena.end_build();
+            assert_eq!(asks(m), [1, 2].map(|n| Value::Int(3 * build + n)));
+        }
+    });
 }
