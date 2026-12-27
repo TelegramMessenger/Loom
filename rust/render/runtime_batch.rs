@@ -160,25 +160,9 @@ fn plain_layers(
                 return draw(batch, frame, layer, ops, opacity, None);
             }
             let t = transform(layer.frame, pose)?;
-            if direct_transform(t, ops) {
-                return draw(batch, frame, layer, ops, opacity, Some(t));
-            }
-            if !host::soft::loom_turn_begin() {
-                return Err(Error::Effect);
-            }
-            draw(batch, frame, layer, ops, 1., None)?;
-            if !host::soft::loom_turn_end(
-                t.a as f32,
-                t.b as f32,
-                t.c as f32,
-                t.d as f32,
-                t.tx as f32,
-                t.ty as f32,
-                opacity as f32,
-            ) {
-                draw(batch, frame, layer, ops, opacity, Some(t))?;
-            }
-            Ok(())
+            super::scene_batch::posed(batch, [layer.frame.x, layer.frame.y], t, opacity, |batch, t, opacity| {
+                draw(batch, frame, layer, ops, opacity, Some(t))
+            })
         };
         let group = alpha < 1.
             && (ops.len() > 1 || frame.has_hosted_content(layer.instance))
