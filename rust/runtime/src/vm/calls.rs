@@ -282,8 +282,7 @@ impl Machine<'_, '_> {
                 }
             }
             let args = saved_args[..argc].to_vec();
-            let pure_scalar = !asked
-                && is_plain(result)
+            let pure_scalar = is_plain(result)
                 && args.iter().all(|&v| is_plain(v))
                 && slots.iter().all(|&(_, v)| is_plain(v));
             let bytes = self.arena.used_bytes() - bytes;
