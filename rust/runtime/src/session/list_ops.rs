@@ -209,7 +209,24 @@ impl Turn<'_, '_> {
             index: None,
         };
         self.budget.charge(list.count as usize)?;
-        let mut rows = self.values().list(list)?.to_vec();
+        // A page of older messages arrives as inserts at 0, 1, ... . Copy the
+        // old rows once, but charge each shift before reading its new record.
+        let old_len = self.values().list(list)?.len();
+        let front = ops
+            .iter()
+            .take(COLLECTION_LIMIT.saturating_sub(old_len))
+            .enumerate()
+            .take_while(|(i, op)| matches!(op, ListOp::Insert { at, .. } if *at == *i as i64))
+            .count();
+        let (prefix, ops) = ops.split_at(front);
+        let mut rows = Vec::with_capacity(old_len + front);
+        for op in prefix {
+            if let ListOp::Insert { record, .. } = op {
+                self.budget.charge(old_len)?;
+                rows.push(record.value(&self.doc.constants, &mut self.state.arena)?);
+            }
+        }
+        rows.extend_from_slice(self.values().list(list)?);
         for &op in ops {
             let (key, hint) = match op {
                 ListOp::Insert { at, record } => {

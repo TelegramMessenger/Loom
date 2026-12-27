@@ -312,3 +312,26 @@ fn a_splice_replaces_rows_by_position_and_refuses_what_does_not_fit() {
     assert!(splice(3, 1, &[]).is_none());
     assert!(splice(usize::MAX, 2, &[]).is_none());
 }
+
+#[test]
+fn inserts_at_the_front_keep_input_order_before_the_next_operation() {
+    let data = fixture(2);
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let ops = [
+        ListOp::Insert {
+            at: 0,
+            record: Input::Record(&[("id", Input::Int(4)), ("title", Input::Text("four"))]),
+        },
+        ListOp::Insert {
+            at: 1,
+            record: Input::Record(&[("id", Input::Int(5)), ("title", Input::Text("five"))]),
+        },
+        ListOp::Remove {
+            key: Input::Int(2),
+            at: Some(3),
+        },
+    ];
+    page.apply_list_ops(SlotId(0), None, &ops).unwrap();
+    assert_eq!(labels(&page), ["four", "five", "one", "three"]);
+}
