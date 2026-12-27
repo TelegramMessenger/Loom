@@ -2,130 +2,226 @@ use super::Input;
 
 const MAX_VALUES: usize = 2_000_000 - 2;
 
-enum Values<'a> {
-    List(Vec<Input<'a>>),
-    Record(Vec<(&'a str, Input<'a>)>),
+const BLOCK_BYTES: usize = 32 << 10;
+
+struct Blocks<T> {
+    blocks: Vec<Vec<T>>,
+    open: usize,
 }
 
-struct Group<'a> {
-    parent: usize,
-    index: usize,
-    values: Values<'a>,
-}
-
-impl Group<'_> {
-    fn input(&self) -> Input<'_> {
-        match &self.values {
-            Values::List(items) => Input::List(items),
-            Values::Record(fields) => Input::Record(fields),
+impl<T> Default for Blocks<T> {
+    fn default() -> Self {
+        Self {
+            blocks: Vec::new(),
+            open: 0,
         }
     }
 }
 
-struct Reader<'a> {
-    data: &'a [u8],
-    levels: Vec<Vec<Group<'a>>>,
+impl<T> Blocks<T> {
+    fn with_room(&mut self, n: usize, most: usize) -> usize {
+        let largest = BLOCK_BYTES / size_of::<T>();
+        let mut previous = 0;
+        if let Some(open) = self.blocks.get(self.open) {
+            if open.capacity() - open.len() >= n {
+                return self.open;
+            }
+            previous = open.capacity();
+        }
+        let id = self.blocks.len();
+        let mut size = n;
+        if n <= largest / 16 {
+            size = n.max((previous * 2).min(largest).min(most));
+            self.open = id;
+        }
+        self.blocks.push(Vec::with_capacity(size));
+        id
+    }
+}
+
+#[derive(Default)]
+struct Level<'a> {
+    items: Blocks<Input<'a>>,
+    fields: Blocks<(&'a str, Input<'a>)>,
+    groups: Vec<Group>,
+    below: Option<Box<Level<'a>>>,
+}
+
+#[derive(Clone, Copy)]
+struct Place {
+    record: bool,
+    block: u32,
+    at: u32,
+}
+
+struct Group {
+    first: Place,
+    count: u32,
+    parent: Place,
+}
+
+impl Level<'_> {
+    fn input(&self, group: &Group) -> Input<'_> {
+        let Place { record, block, at } = group.first;
+        let range = at as usize..(at + group.count) as usize;
+        if record {
+            Input::Record(&self.fields.blocks[block as usize][range])
+        } else {
+            Input::List(&self.items.blocks[block as usize][range])
+        }
+    }
+}
+
+struct Reader {
     left: usize,
     recording: bool,
 }
 
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let (item, rest) = self.data.split_at_checked(n)?;
-        self.data = rest;
-        Some(item)
-    }
+fn take<'a, const N: usize>(data: &mut &'a [u8]) -> Option<&'a [u8; N]> {
+    let (item, rest) = data.split_first_chunk()?;
+    *data = rest;
+    Some(item)
+}
 
-    fn count(&mut self) -> Option<usize> {
-        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?) as usize)
-    }
+fn count(data: &mut &[u8]) -> Option<usize> {
+    Some(u32::from_le_bytes(*take(data)?) as usize)
+}
 
-    fn text(&mut self) -> Option<&'a str> {
-        let n = self.count()?;
+impl Reader {
+    fn text<'a>(&self, data: &mut &'a [u8]) -> Option<&'a str> {
+        let n = count(data)?;
         (n <= crate::values::STRING_BYTES || self.recording).then_some(())?;
-        std::str::from_utf8(self.take(n)?).ok()
+        let (text, rest) = data.split_at_checked(n)?;
+        *data = rest;
+        std::str::from_utf8(text).ok()
     }
 
-    fn node(&mut self, level: usize, parent: usize, index: usize) -> Option<Input<'a>> {
-        if level > 64 || level == 64 && !self.recording {
-            return None;
-        }
-        let tag = self.take(1)?[0];
+    #[inline(always)]
+    fn node<'a>(
+        &mut self,
+        data: &mut &'a [u8],
+        level: &mut Option<Box<Level<'a>>>,
+        depth: usize,
+        parent: Place,
+    ) -> Option<Input<'a>> {
+        let [tag] = *take(data)?;
         Some(match tag {
             0 => Input::Null,
             1 | 2 => Input::Bool(tag == 2),
-            3 => Input::Int(i64::from_le_bytes(self.take(8)?.try_into().ok()?)),
-            4 => Input::Double(f64::from_le_bytes(self.take(8)?.try_into().ok()?)),
-            5 => Input::Text(self.text()?),
+            3 => Input::Int(i64::from_le_bytes(*take(data)?)),
+            4 => Input::Double(f64::from_le_bytes(*take(data)?)),
+            5 => Input::Text(self.text(data)?),
             6 | 7 => {
-                let n = self.count()?;
-                self.left = self.left.checked_sub(n)?;
-                let minimum = if tag == 6 { 1 } else { 5 };
-                if n > self.data.len() / minimum {
-                    return None;
+                let record = tag == 7;
+                let n = count(data)?;
+                if n == 0 {
+                    return Some(if record {
+                        Input::Record(&[])
+                    } else {
+                        Input::List(&[])
+                    });
                 }
-                if self.levels.len() == level {
-                    self.levels.push(Vec::new());
-                }
-                let id = self.levels[level].len();
-                let values = if tag == 6 {
-                    let mut items = Vec::with_capacity(n);
-                    for i in 0..n {
-                        items.push(self.node(level + 1, id, i)?);
-                    }
-                    Values::List(items)
-                } else {
-                    let mut fields = Vec::with_capacity(n);
-                    for i in 0..n {
-                        if self.recording && self.take(1)? != [5] {
-                            return None;
-                        }
-                        fields.push((self.text()?, self.node(level + 1, id, i)?));
-                    }
-                    Values::Record(fields)
-                };
-                self.levels[level].push(Group {
-                    parent,
-                    index,
-                    values,
-                });
+                *data = self.group(data, n, level, depth, record, parent)?;
                 Input::Null
             }
             _ => return None,
         })
     }
-}
 
-fn visit<T>(
-    mut levels: Vec<Vec<Group<'_>>>,
-    children: &[Group<'_>],
-    work: impl FnOnce(Input<'_>) -> T,
-) -> T {
-    let Some(mut groups) = levels.pop() else {
-        return work(children[0].input());
-    };
-    for child in children {
-        let target = match &mut groups[child.parent].values {
-            Values::List(items) => &mut items[child.index],
-            Values::Record(fields) => &mut fields[child.index].1,
-        };
-        *target = child.input();
-    }
-    visit(levels, &groups, work)
-}
-
-impl Reader<'_> {
-    fn read<T>(mut self, work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
-        let root = self.node(0, 0, 0)?;
-        if !self.recording && !self.data.is_empty() {
+    #[inline(never)]
+    fn group<'a>(
+        &mut self,
+        mut data: &'a [u8],
+        n: usize,
+        level: &mut Option<Box<Level<'a>>>,
+        depth: usize,
+        record: bool,
+        parent: Place,
+    ) -> Option<&'a [u8]> {
+        self.left = self.left.checked_sub(n)?;
+        let most = data.len() / if record { 5 } else { 1 };
+        let deepest = 63 + usize::from(self.recording);
+        if n > most || depth == deepest {
             return None;
         }
-        Some(if self.levels.is_empty() {
-            work(root)
+        let level = level.get_or_insert_default();
+        let block = if record {
+            level.fields.with_room(n, most)
         } else {
-            visit(self.levels, &[], work)
-        })
+            level.items.with_room(n, most)
+        };
+        let mut place = Place {
+            record,
+            block: block as u32,
+            at: 0,
+        };
+        let first;
+        if record {
+            let fields = &mut level.fields.blocks[block];
+            first = fields.len();
+            for at in first..first + n {
+                if self.recording && *take(&mut data)? != [5] {
+                    return None;
+                }
+                let name = self.text(&mut data)?;
+                place.at = at as u32;
+                let value = self.node(&mut data, &mut level.below, depth + 1, place)?;
+                fields.push((name, value));
+            }
+        } else {
+            let items = &mut level.items.blocks[block];
+            first = items.len();
+            for at in first..first + n {
+                place.at = at as u32;
+                items.push(self.node(&mut data, &mut level.below, depth + 1, place)?);
+            }
+        }
+        place.at = first as u32;
+        level.groups.push(Group {
+            first: place,
+            count: n as u32,
+            parent,
+        });
+        Some(data)
     }
+
+    fn read<T>(mut self, mut data: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+        let mut top = None;
+        let outside = Place {
+            record: false,
+            block: 0,
+            at: 0,
+        };
+        let root = self.node(&mut data, &mut top, 0, outside)?;
+        if !self.recording && !data.is_empty() {
+            return None;
+        }
+        let Some(mut level) = top.map(|level| *level) else {
+            return Some(work(root));
+        };
+        let mut above = Vec::new();
+        while let Some(below) = level.below.take() {
+            above.push(level);
+            level = *below;
+        }
+        Some(visit(above, &level, work))
+    }
+}
+
+fn visit<T>(mut above: Vec<Level<'_>>, level: &Level<'_>, work: impl FnOnce(Input<'_>) -> T) -> T {
+    let Some(mut next) = above.pop() else {
+        return work(level.input(&level.groups[0]));
+    };
+    for group in &level.groups {
+        let Place { record, block, at } = group.parent;
+        let target = if record {
+            &mut next.fields.blocks[block as usize][at as usize].1
+        } else {
+            &mut next.items.blocks[block as usize][at as usize]
+        };
+        *target = level.input(group);
+    }
+    visit(above, &next, work)
 }
 
 pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
@@ -133,22 +229,18 @@ pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
         return None;
     }
     Reader {
-        data: bytes.strip_prefix(b"LPI1")?,
-        levels: Vec::new(),
         left: MAX_VALUES,
         recording: false,
     }
-    .read(work)
+    .read(bytes.strip_prefix(b"LPI1")?, work)
 }
 
 pub fn recorded<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
     Reader {
-        data: bytes,
-        levels: Vec::new(),
         left: MAX_VALUES,
         recording: true,
     }
-    .read(work)
+    .read(bytes, work)
 }
 
 #[cfg(test)]
@@ -206,5 +298,306 @@ mod tests {
         }
         deep.push(0);
         assert!(page(&deep, |_| ()).is_none());
+    }
+    #[derive(Debug, PartialEq)]
+    enum Tree {
+        Null,
+        Bool(bool),
+        Int(i64),
+        Double(u64),
+        Text(String),
+        List(Vec<Tree>),
+        Record(Vec<(String, Tree)>),
+    }
+
+    fn copy(value: Input<'_>) -> Tree {
+        match value {
+            Input::Null => Tree::Null,
+            Input::Bool(v) => Tree::Bool(v),
+            Input::Int(v) => Tree::Int(v),
+            Input::Double(v) => Tree::Double(v.to_bits()),
+            Input::Text(v) => Tree::Text(v.to_owned()),
+            Input::List(v) => Tree::List(v.iter().map(|&v| copy(v)).collect()),
+            Input::Record(v) => {
+                Tree::Record(v.iter().map(|&(k, v)| (k.to_owned(), copy(v))).collect())
+            }
+        }
+    }
+
+    fn plain_text(data: &mut &[u8]) -> Option<String> {
+        let n = count(data)?;
+        let text = data.get(..n)?.to_vec();
+        *data = &data[n..];
+        String::from_utf8(text).ok()
+    }
+
+    fn plain(data: &mut &[u8], depth: usize, recording: bool) -> Option<Tree> {
+        (depth <= 63 + usize::from(recording)).then_some(())?;
+        Some(match take::<1>(data)?[0] {
+            0 => Tree::Null,
+            1 => Tree::Bool(false),
+            2 => Tree::Bool(true),
+            3 => Tree::Int(i64::from_le_bytes(*take(data)?)),
+            4 => Tree::Double(u64::from_le_bytes(*take(data)?)),
+            5 => Tree::Text(plain_text(data)?),
+            6 => {
+                let n = count(data)?;
+                let item = |_| plain(data, depth + 1, recording);
+                Tree::List((0..n).map(item).collect::<Option<_>>()?)
+            }
+            7 => {
+                let n = count(data)?;
+                let field = |_| {
+                    if recording && take::<1>(data)? != &[5] {
+                        return None;
+                    }
+                    Some((plain_text(data)?, plain(data, depth + 1, recording)?))
+                };
+                Tree::Record((0..n).map(field).collect::<Option<_>>()?)
+            }
+            _ => return None,
+        })
+    }
+
+    fn compare(data: &[u8]) -> [bool; 2] {
+        let mut rest = data;
+        let expected = plain(&mut rest, 0, false).filter(|_| rest.is_empty());
+        let mut packet = b"LPI1".to_vec();
+        packet.extend(data);
+        assert_eq!(page(&packet, copy), expected, "{data:?}");
+        let recording = plain(&mut &data[..], 0, true);
+        assert_eq!(recorded(data, copy), recording, "{data:?}");
+        [expected.is_some(), recording.is_some()]
+    }
+
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) as usize % n
+        }
+
+        fn group(&mut self, tag: u8, n: usize, data: &mut Vec<u8>) {
+            data.push(tag);
+            data.extend((n as u32).to_le_bytes());
+        }
+
+        fn text(&mut self, data: &mut Vec<u8>) {
+            let text = [
+                "",
+                "a",
+                "id",
+                "сообщение",
+                "👍🏽",
+                "日本",
+                "a longer plain text",
+            ][self.below(7)];
+            data.extend((text.len() as u32).to_le_bytes());
+            data.extend(text.as_bytes());
+        }
+
+        fn write(&mut self, depth: usize, recording: bool, data: &mut Vec<u8>) {
+            let tag = match depth {
+                0 => 6 + self.below(2),
+                1..5 => self.below(8),
+                _ => self.below(6),
+            } as u8;
+            match tag {
+                3 | 4 => {
+                    data.push(tag);
+                    let value = self.0.rotate_left(17);
+                    data.extend(value.to_le_bytes());
+                }
+                5 => {
+                    data.push(tag);
+                    self.text(data);
+                }
+                6 | 7 => {
+                    let n = [0, 1, 2, 5, 9, 60][self.below(if depth < 2 { 6 } else { 4 })];
+                    self.group(tag, n, data);
+                    for _ in 0..n {
+                        if tag == 7 {
+                            if recording {
+                                data.push(5);
+                            }
+                            self.text(data);
+                        }
+                        self.write(depth + 1, recording, data);
+                    }
+                }
+                _ => data.push(tag),
+            }
+        }
+    }
+
+    #[test]
+    fn random_and_damaged_packets_read_like_a_plain_reader() {
+        let mut random = Random(5);
+        let mut seen = [[0; 2]; 2];
+        for round in 0..600 {
+            let mut data = Vec::new();
+            random.write(0, round % 2 == 1, &mut data);
+            for damage in 0..12 {
+                let mut data = data.clone();
+                let at = random.below(data.len());
+                match damage {
+                    0 => {}
+                    1 => data.truncate(at),
+                    2 | 3 => drop(data.remove(at)),
+                    4 | 5 => data.insert(at, random.below(9) as u8),
+                    6..9 => data[at] = random.below(9) as u8,
+                    _ => data[at] = random.below(256) as u8,
+                }
+                for (seen, accepted) in seen.iter_mut().zip(compare(&data)) {
+                    seen[usize::from(accepted)] += 1;
+                }
+            }
+        }
+        assert!(seen.iter().flatten().all(|&n| n > 500), "{seen:?}");
+    }
+
+    #[test]
+    fn groups_of_every_size_keep_their_children_beside_each_other() {
+        for tag in [6, 7] {
+            let mut data = Vec::new();
+            let sizes = (0..180)
+                .flat_map(|n| [n, 1, 90 - n / 2, 0])
+                .chain([1400, 3, 2000, 2]);
+            let sizes = sizes.collect::<Vec<usize>>();
+            data.push(6);
+            data.extend((sizes.len() as u32).to_le_bytes());
+            for (at, &n) in sizes.iter().enumerate() {
+                data.push(tag);
+                data.extend((n as u32).to_le_bytes());
+                for i in 0..n {
+                    if tag == 7 {
+                        data.extend([1, 0, 0, 0, b'k']);
+                    }
+                    if i % 7 == 3 {
+                        data.extend([6, 1, 0, 0, 0]);
+                    }
+                    data.push(3);
+                    data.extend(((at * 10_000 + i) as i64).to_le_bytes());
+                }
+            }
+            assert!(compare(&data)[0]);
+        }
+    }
+
+    #[test]
+    fn a_recording_goes_one_level_deeper_than_a_page() {
+        for (depth, accepted) in [
+            (62, [true, true]),
+            (63, [true, true]),
+            (64, [false, true]),
+            (65, [false, false]),
+        ] {
+            for tag in [6, 7] {
+                let mut data = Vec::new();
+                for _ in 0..depth {
+                    data.extend([tag, 1, 0, 0, 0]);
+                    if tag == 7 {
+                        data.extend([1, 0, 0, 0, b'k']);
+                    }
+                }
+                data.extend([6, 0, 0, 0, 0]);
+                if tag == 6 {
+                    assert_eq!(compare(&data), accepted, "{depth}");
+                } else {
+                    assert_eq!(compare(&data), [accepted[0], false], "{depth}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_is_never_larger_than_asked_or_than_the_packet_can_fill() {
+        let mut blocks = Blocks::<u64>::default();
+        let largest = BLOCK_BYTES / 8;
+        for (n, most, size) in [
+            (3, 1000, 3),
+            (2, 1000, 6),
+            (4, 1000, 6),
+            (7, 9, 9),
+            (largest, largest, largest),
+            (200, 100_000, 200),
+        ] {
+            let at = blocks.with_room(n, most);
+            assert_eq!(blocks.blocks[at].capacity(), size, "{n}");
+            assert!(blocks.blocks[at].capacity() - blocks.blocks[at].len() >= n);
+            blocks.blocks[at].extend((0..n).map(|v| v as u64));
+        }
+        for _ in 0..10_000 {
+            let at = blocks.with_room(5, 100_000);
+            blocks.blocks[at].extend([0; 5]);
+        }
+        assert!(blocks.blocks.iter().all(|b| b.capacity() <= largest));
+        let sizes = blocks.blocks.iter().map(Vec::capacity).sum::<usize>();
+        let used = blocks.blocks.iter().map(Vec::len).sum::<usize>();
+        assert!(sizes < used + largest + used / 16);
+    }
+
+    #[test]
+    fn texts_values_and_packets_are_accepted_up_to_their_exact_limits() {
+        let text = |n: usize| {
+            let mut data = vec![5];
+            data.extend((n as u32).to_le_bytes());
+            data.resize(5 + n, b'x');
+            data
+        };
+        let list = |n: usize| {
+            let mut data = vec![6];
+            data.extend((n as u32).to_le_bytes());
+            data
+        };
+        let packet = |data: &[u8]| [b"LPI1", data].concat();
+        for (data, accepted, recording) in [
+            (text(1 << 20), true, true),
+            (text((1 << 20) + 1), false, true),
+            ([list(MAX_VALUES), vec![0; MAX_VALUES]].concat(), true, true),
+            (
+                [list(MAX_VALUES + 1), vec![0; MAX_VALUES + 1]].concat(),
+                false,
+                false,
+            ),
+            (
+                [
+                    list(MAX_VALUES - 3),
+                    vec![0; MAX_VALUES - 4],
+                    list(3),
+                    vec![0; 3],
+                ]
+                .concat(),
+                true,
+                true,
+            ),
+            (
+                [
+                    list(MAX_VALUES - 3),
+                    vec![0; MAX_VALUES - 4],
+                    list(4),
+                    vec![0; 4],
+                ]
+                .concat(),
+                false,
+                false,
+            ),
+        ] {
+            assert_eq!(page(&packet(&data), |_| ()).is_some(), accepted);
+            assert_eq!(recorded(&data, |_| ()).is_some(), recording);
+        }
+        assert_eq!(MAX_VALUES, 1_999_998);
+        let mut full = packet(&list(16));
+        full.extend((0..15).flat_map(|_| text((1 << 20) - 5)));
+        for (left, accepted) in [(16 << 20, true), ((16 << 20) + 1, false)] {
+            let mut data = full.clone();
+            data.extend(text(left - full.len() - 5));
+            assert_eq!(data.len(), left);
+            assert_eq!(page(&data, |_| ()).is_some(), accepted);
+        }
     }
 }
