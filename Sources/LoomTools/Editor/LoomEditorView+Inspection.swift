@@ -79,7 +79,7 @@ extension LoomEditorView {
         }
         hoverNode = e
         refreshOutlines()
-        canvas.stage.note = preview.map { PreviewStageState.Note(label: tree.label(e), target: $0.renderedFrame(e)) }
+        canvas.stage.note = preview.map { PreviewStageState.Note(label: EditorTreeModel.label(e), target: $0.renderedFrame(e)) }
     }
 
     public func selectTheme(_ index: Int) {

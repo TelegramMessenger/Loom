@@ -34,6 +34,7 @@ final class LoomChromeHostView: NSView {
     let loomView: LoomView
     var onEmit: ((String, [Value]) -> Void)?
     var dragsWindowOnEmptyClick = false
+    var onType: ((String) -> Void)?
 
     init(source: String, frame: NSRect = .zero) {
         let doc = EditorChromeDocuments.document(source)
@@ -46,6 +47,11 @@ final class LoomChromeHostView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func keyDown(with event: NSEvent) {
+        guard let onType, event.modifierFlags.isDisjoint(with: [.command, .control]), let text = event.characters, EditorTreeState.types(text) else { return super.keyDown(with: event) }
+        onType(text)
+    }
 
     func updateAppearance() {
         loomView.update(context: LoomUIContext(theme: EditorDesign.chromeTheme(dark: effectiveAppearance.loomIsDark), localize: { $0 }))
@@ -619,7 +625,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let items: [(String, NSView)] = [
             ("state", stateHost),
             ("events", eventsHost),
-            ("tree", tree.scroll),
+            ("tree", tree.host),
             ("journal", journalHost),
             ("profile", profilePanel),
             ("bytecode", bytecodePanel),
@@ -672,7 +678,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         journalView.backgroundColor = editorBg
         profileView.backgroundColor = editorBg
         bytecodeView.backgroundColor = editorBg
-        tree.outline.backgroundColor = editorBg
         bottomPanel.layer?.backgroundColor = editorBg.cgColor
         codeView.applyEditorAppearance()
     }
@@ -2275,7 +2280,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         hoverNode = e
         refreshOutlines()
         if let e = e, let preview {
-            canvas.stage.note = PreviewStageState.Note(label: tree.label(e), target: preview.renderedFrame(e))
+            canvas.stage.note = PreviewStageState.Note(label: EditorTreeModel.label(e), target: preview.renderedFrame(e))
             if let r = sourceMap[e.node] {
                 let ns = codeView.string as NSString
                 if r.upperBound <= ns.length {
@@ -2292,7 +2297,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     func pickElement(_ e: Element) {
         tree.reveal(e)
-        canvas.stage.note = preview.map { PreviewStageState.Note(label: tree.label(e), target: $0.renderedFrame(e)) }
+        canvas.stage.note = preview.map { PreviewStageState.Note(label: EditorTreeModel.label(e), target: $0.renderedFrame(e)) }
         if config.demoTools != nil { showTool(.properties) }
         jump(to: e, focus: true)
     }

@@ -16,6 +16,7 @@ final class EditorPreviewZoomTests: XCTestCase {
             fixture.view.runtime.set("presses", .int(0))
             fixture.view.updateNow()
             let frame = try rightButtonFrame(in: fixture.view)
+            XCTAssertEqual(frame.size, CGSize(width: 128, height: 100), "the tree and the inspector label show points of the preview")
             let logical = CGPoint(x: frame.midX, y: frame.midY)
             let displayed = try displayedPoint(logical, at: zoom, in: fixture.view)
             CATransaction.flush()

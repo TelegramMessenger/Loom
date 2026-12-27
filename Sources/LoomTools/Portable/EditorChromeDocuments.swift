@@ -879,4 +879,58 @@ enum EditorChromeDocuments {
         if measure != nil { Tag(box: measure, size: 10, weight: .medium, plate: "#1A1F29E0", corner: 6).margin(left: measure.x, top: measure.y).id("stage.measure") }
     }
     """#
+
+    static let elementTree = #"""
+    import scroll
+    state rows = []
+    state selected = -1
+    state view = ["width": 0, "height": 0]
+    state y = 0
+    state block = 0
+    state tall = 0
+
+    on showSelected() { if selected >= 0 { scroll.to("row-\(selected)", "nearest", false) } }
+    on key(name, modifiers) {
+        if name == "pageUp" { scroll.by("editor.tree", 22 - view.height) }
+        else if name == "pageDown" { scroll.by("editor.tree", view.height - 22) }
+        else if name == "home" { scroll.toOffset("editor.tree", 0) }
+        else if name == "end" { scroll.toOffset("editor.tree", count(rows) * 22) }
+        else if name == "space" { emit("type", " ") }
+        else if name == "up" || name == "down" || name == "left" || name == "right" { emit("key", name) }
+        else { emit("pass") }
+    }
+
+    component Cell(text, width, tint) {
+        Text(text).font(size: 11).monospaced().color(tint).lineLimit(1).frame(width: width, alignment: .leading)
+    }
+
+    VStack(spacing: 0, alignment: .leading) {
+        HStack(spacing: 6) {
+            Text("Element").font(size: 11, weight: .semibold).color(.secondary).lineLimit(1).grow(1)
+            Cell(text: "Frame", width: 160, tint: .secondary)
+            Cell(text: "Layers", width: 58, tint: .secondary)
+            Cell(text: "Flags", width: 110, tint: .secondary)
+        }.padding(h: 6).frame(height: 22).fillWidth()
+        Rect().fill(.separator).frame(height: 1).fillWidth()
+        ScrollView(offset: $y) {
+            LazyVStack(spacing: 0) {
+                for row, idx in rows key row.id {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 0) {
+                            Text(row.arrow).font(size: 10).color(idx == selected ? .accentText : .secondary).textAlign(.center)
+                                .frame(width: 14, height: 22).onTap { emit("toggle", idx, modifiers) }.id("arrow-\(idx)")
+                            Text(row.name).font(size: 11, weight: .medium).monospaced().color(idx == selected ? .accentText : row.dim ? .secondary : .text).lineLimit(1).grow(1)
+                        }.padding(left: row.depth * 14).grow(1)
+                        Cell(text: row.frame, width: 160, tint: idx == selected ? .accentText : row.dim ? .secondary : .text)
+                        Cell(text: row.layers, width: 58, tint: idx == selected ? .accentText : row.dim ? .secondary : .text)
+                        Cell(text: row.flags, width: 110, tint: idx == selected ? .accentText : .secondary)
+                    }.padding(h: 6).frame(height: 22).fillWidth().background(idx == selected ? .listSelection : .clear)
+                        .onTap { emit("select", idx) }.id("row-\(idx)")
+                }
+            }.fillWidth()
+        }.fillWidth().grow(1).geometry($view).onChange {
+            if floor(y / 440) != block || view.height != tall { emit("seen", floor(y / 440), view.height) }
+        }.onTap { emit("select", -1) }.accessibility("Element tree").id("editor.tree")
+    }.fillWidth().fillHeight().background(.editorBg)
+    """#
 }
