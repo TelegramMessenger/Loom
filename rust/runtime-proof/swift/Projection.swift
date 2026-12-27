@@ -126,18 +126,9 @@ private struct Palette: FlatTheme {
 }
 
 private func fieldSurface(_ e: Element, in bounds: CGRect, theme: LoomTheme) -> (color: LoomColor, radius: CGFloat)? {
-    let token: String
-    let radius: CGFloat
-    switch e.kind {
-    case .textField:
-        token = "surface"
-        radius = min(6, min(bounds.width, bounds.height) / 2)
-    case .searchField:
-        token = theme.colors["searchField"] == nil ? "surface" : "searchField"
-        radius = bounds.height / 2
-    default:
-        return nil
-    }
+    guard e.kind == .searchField || e.kind == .textField else { return nil }
+    let token = e.kind == .searchField && theme.colors["searchField"] != nil ? "searchField" : "surface"
+    let radius = e.kind == .searchField ? bounds.height / 2 : min(6, min(bounds.width, bounds.height) / 2)
     return (theme.color(e.style.background, default: token), e.style.cornerRadius == 0 && e.style.corners.isNull ? radius : e.style.cornerRadius)
 }
 
@@ -179,9 +170,18 @@ private struct Reader: LoomAccessibilityReader {
     func fieldValue(_ e: Element) -> String? { e.style.secure ? nil : e.style.text }
 }
 
+func paintChildren(_ e: Element, lifted: Element?) -> [Element] {
+    guard e.raisesChildren else { return e.children }
+    func gather(_ child: Element) -> [Element] {
+        if !child.kind.isTransparent || child.style.zIndex != 0 || child === lifted || child.parent === lifted { return [child] }
+        return child.style.hidden ? [] : child.children.flatMap(gather)
+    }
+    return Element.stackedByDepth(e.isPager ? e.children : e.children.flatMap(gather))
+}
+
 struct Snapshot {
     var calls = 0, events = 0
-    mutating func write(_ screen: LoomTestScreen, step: Int, name: String, theme: LoomTheme, scenePixels: (Element) -> [UInt8]?, framed: Bool = false) {
+    mutating func write(_ screen: LoomTestScreen, step: Int, name: String, theme: LoomTheme, scenePixels: (Element) -> [UInt8]?, framed: Bool = false, lifted: Element? = nil) {
         var output = ""
         func row(_ path: String, _ property: String, _ data: String) {
             output += "\(step)\t\(path)\t\(property)\t\(data)\n"
@@ -224,7 +224,7 @@ struct Snapshot {
                 }
             }
             let next = e.style.clip || e.kind.isScroll ? clip.intersection(r) : clip
-            if !next.isEmpty { for c in Element.stackedByDepth(e.children) { display(c, next) } }
+            if !next.isEmpty { for c in paintChildren(e, lifted: lifted) { display(c, next) } }
         }
         display(runtime.root, CGRect(origin: .zero, size: screen.test.size(for: runtime.document)))
         let reader = Reader(hasAdjustables: runtime.hasAdjustables)
