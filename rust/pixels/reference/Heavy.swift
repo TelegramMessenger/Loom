@@ -12,10 +12,11 @@ struct Heavy {
     static let sign = "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM11 6h2v7h-2zM11 15h2v2h-2z"
 
     let name: String
-    let runs: Int
+    let runs: Int?
     var cases: Cases
 
     private func measure(_ body: () -> Void) {
+        guard let runs else { exit(0) }
         body()
         var times: [Double] = []
         for _ in 0 ..< runs {

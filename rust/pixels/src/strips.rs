@@ -1,6 +1,6 @@
 use std::num::NonZero;
 
-const AREA_PER_WORKER: usize = 1 << 17;
+const AREA_PER_WORKER: usize = 1 << 18;
 const MOST_WORKERS: usize = 8;
 
 pub(crate) type Block<T, const LANES: usize> = [[T; 4]; LANES];
@@ -15,9 +15,13 @@ pub(crate) fn share<T: Send>(parts: impl Iterator<Item = T>, workers: usize, wor
         return parts.for_each(work);
     }
     std::thread::scope(|scope| {
-        for part in parts {
-            let work = &work;
-            scope.spawn(move || work(part));
+        let (mut parts, work) = (parts.peekable(), &work);
+        while let Some(part) = parts.next() {
+            if parts.peek().is_some() {
+                scope.spawn(move || work(part));
+            } else {
+                work(part);
+            }
         }
     });
 }
@@ -42,7 +46,7 @@ pub(crate) fn across<T: Copy + Default + Send, const LANES: usize>(
     work: impl Fn(&mut [Block<T, LANES>], &mut [Block<T, LANES>]) + Sync,
 ) {
     let height = pixels.len() / width;
-    let workers = workers(pixels.len(), height.div_ceil(LANES));
+    let workers = workers(pixels.len() * 2, height.div_ceil(LANES));
     let share_of_lines = height.div_ceil(LANES).div_ceil(workers) * LANES;
     share(pixels.chunks_mut(share_of_lines * width), workers, |part| {
         let mut strip = Strip::<T, LANES>::new(width, before, after);
@@ -65,7 +69,7 @@ pub(crate) fn down<T: Copy + Default + Send, const LANES: usize>(
     work: impl Fn(&mut [Block<T, LANES>], &mut [Block<T, LANES>]) + Sync,
 ) {
     let height = pixels.len() / width;
-    let workers = workers(pixels.len(), width.div_ceil(LANES));
+    let workers = workers(pixels.len() * 2, width.div_ceil(LANES));
     let share_of_columns = width.div_ceil(LANES).div_ceil(workers) * LANES;
     let mut parts: Vec<Vec<&mut [[T; 4]]>> = Vec::new();
     parts.resize_with(width.div_ceil(share_of_columns), || Vec::with_capacity(height));

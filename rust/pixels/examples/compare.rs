@@ -214,10 +214,14 @@ fn replay_ink(log: &mut Log, images: &[Image], canvas: Canvas) -> Vec<u8> {
 
 struct Watch {
     runs: usize,
+    is_dry: bool,
 }
 
 impl Watch {
     fn time<T>(&self, mut body: impl FnMut() -> T) -> T {
+        if self.is_dry {
+            std::process::exit(0);
+        }
         let mut times: Vec<f64> = (0..self.runs)
             .map(|_| {
                 let start = Instant::now();
@@ -277,7 +281,8 @@ impl Tally {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args().skip(1);
     let data = std::fs::read(arguments.next().ok_or("file")?)?;
-    let watch = Watch { runs: arguments.next().map_or(Ok(0), |runs| runs.parse())? };
+    let runs = arguments.next().unwrap_or_default();
+    let watch = Watch { runs: runs.parse().unwrap_or(0), is_dry: runs == "dry" };
     let mut input = Input(&data);
     let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
     let mut index = 0;
