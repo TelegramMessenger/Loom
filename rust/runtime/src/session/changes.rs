@@ -194,6 +194,7 @@ impl Turn<'_, '_> {
                 break;
             }
             batch.sort_by_key(|(s, ..)| s.map(|s| s.0));
+            let written = self.state.written.len();
             for (_, index, action, new, old) in batch {
                 let instance = &self.state.instances[index as usize];
                 self.target = Some(instance.identity);
@@ -209,6 +210,9 @@ impl Turn<'_, '_> {
             if !self.state.subscriptions.is_empty() {
                 let subscriptions = std::mem::take(&mut self.state.subscriptions);
                 self.sources(None, 0, Some((&subscriptions, None)))?;
+            }
+            if self.trust == Trust::App && self.update_tree(written) {
+                break;
             }
             prior = self.state.observed();
             self.ids = Identities::resume(self.ids.next(), &self.state.instances, self.values())?;
@@ -232,5 +236,18 @@ impl Turn<'_, '_> {
             self.build(self.doc.root, None, &[], 0)?;
         }
         Ok(())
+    }
+
+    fn update_tree(&mut self, written: usize) -> bool {
+        let mut tree = std::mem::take(&mut *self.state);
+        tree.trade_values(self.state);
+        self.state.written = tree.written[written..].to_vec();
+        let update = self.update_written(&tree);
+        tree.trade_values(self.state);
+        *self.state = tree;
+        let Some(update) = update else { return false };
+        self.state.apply(update, &self.doc.constants);
+        self.state.changed = None;
+        true
     }
 }
