@@ -1,5 +1,5 @@
 use loom_runtime::{
-    access::offered_actions,
+    access::{allowed, offered_actions},
     page::AccessAction,
     display::Op,
     host::Effect,
@@ -335,6 +335,7 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.rect(layer.clip)?;
         }
         w.byte(node.focused as u8)?;
+        w.u32(allowed(s.session, node).ok()?.0)?;
         let actions = offered_actions(s.session, s.layout, node.instance).ok()?;
         w.count(actions.len())?;
         for action in actions {

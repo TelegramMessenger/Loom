@@ -1,10 +1,12 @@
 mod actions;
+mod allowed;
 mod charts;
 mod content;
 mod role;
 
 pub(crate) use actions::perform;
 pub use actions::{OfferedAction, offered_actions};
+pub use allowed::{Allowed, allowed};
 pub use role::{Reading, Role};
 
 use crate::layout::page::PageLayout;
@@ -22,9 +24,11 @@ mod key {
     pub const VALUE: u16 = 30;
     pub const PLACEHOLDER: u16 = 33;
     pub const ON_TAP: u16 = 35;
+    pub const ON_CHANGE: u16 = 36;
     pub const BINDING: u16 = 37;
     pub const LABEL: u16 = 49;
     pub const DISABLED: u16 = 58;
+    pub const ON_MENU: u16 = 61;
     pub const SECURE: u16 = 63;
     pub const STEPS: u16 = 65;
     pub const ROLE: u16 = 69;
@@ -32,6 +36,7 @@ mod key {
     pub const HELP: u16 = 71;
     pub const SPANS: u16 = 125;
     pub const ON_MOVE: u16 = 114;
+    pub const ON_LONG_PRESS: u16 = 117;
     pub const ACTION: u16 = 129;
     pub const ON_ACTION: u16 = 130;
     pub const ON_REVEAL: u16 = 138;
@@ -44,6 +49,7 @@ mod key {
     pub const SELECTED: u16 = 218;
     pub const ON_PRESS: u16 = 223;
     pub const OVERLAPPING: u16 = 224;
+    pub const SECRET_FIELD: u16 = 241;
     pub const SECRET_TEXT: u16 = 244;
     pub const ON_ADJUST: u16 = 255;
     pub const BUSY: u16 = 259;
@@ -84,6 +90,7 @@ pub struct AccessNode {
     pub help: String,
     pub enabled: bool,
     pub focused: bool,
+    pub link: bool,
 }
 
 #[derive(Default)]
@@ -104,6 +111,7 @@ struct Traits {
     adjust: bool,
     has_label: bool,
     describes_text: bool,
+    link: bool,
     plain: Option<String>,
 }
 
@@ -314,6 +322,15 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(is_single_link(text, link.range.clone()))
     }
 
+    fn is_link(&self, e: u32) -> Result<bool> {
+        let (text, spans) = self.page.content(self.session, self.page.instance_of(e))?;
+        if matches!(spans, Value::Null) {
+            return Ok(false);
+        }
+        let text = self.span_text(e, text, spans)?;
+        self.single_link(e, &text, &self.links(spans)?)
+    }
+
     fn role(&mut self, e: u32, traits: &mut Traits) -> Result<Option<Role>> {
         if let Some(role) = Role::named(&traits.role) {
             return Ok(Some(role));
@@ -353,6 +370,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 let role = if links.is_empty() {
                     Some(Role::StaticText)
                 } else if self.single_link(e, &text, &links)? {
+                    traits.link = true;
                     Some(Role::Link)
                 } else {
                     Some(Role::Group)
@@ -677,6 +695,8 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             if self.nodes.len() >= MAX_NODES {
                 return Err(Error::Limit("access nodes"));
             }
+            let named = !traits.role.is_empty() && self.kind(e) == Kind::Text;
+            let link = traits.link || named && self.is_link(e)?;
             let spoken = match traits.plain {
                 Some(text) => Spoken { label: trim_text(text), ..Spoken::default() },
                 None => self.spoken(e, role, &traits.role)?,
@@ -693,6 +713,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 help: spoken.help,
                 enabled: !self.truth(e, key::DISABLED)?,
                 focused: false,
+                link,
             });
             if !Role::exposes_children(&traits.role) {
                 return match self.focus {
