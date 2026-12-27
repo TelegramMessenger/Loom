@@ -851,3 +851,40 @@ fn a_cube_turns_its_first_two_children_and_draws_only_those_that_face_the_viewer
     page.set(4, Input::Int(0));
     assert!(sides(&page).is_empty() && turned(&page).is_empty());
 }
+
+#[test]
+fn bends_bottom_emits_group_and_keeps_source_rows_in_the_bend_band() {
+    let bytes = hex_bytes(
+        "4c4f4f4d040008000462656e640672616469757307626c757272656407236666333330300723303061613434072366666363303007233030363666660003010202030003010003010101010100050102080400030407050003000006110003110005040a0003c8010b00037800110003110005050a0003c8010b00032c00110003110005060a0003c8010b00031400110003110005070a0003c8010b00033c000000010100030004000102030c00060a0003c8010b0003a0011301002a0002f801014d010201040500000700",
+    );
+    let viewport = Size { width: 100.0, height: 80.0 };
+    let mut page = Page::open(&bytes);
+    page.draw(viewport);
+    let fills = |page: &Page<'_>| -> Vec<f64> {
+        page.scene
+            .commands
+            .iter()
+            .filter_map(|c| match c.step {
+                Step::Fill { shell, .. } => Some(shell.frame.y),
+                _ => None,
+            })
+            .collect()
+    };
+    let has_bend = |page: &Page<'_>| {
+        page.scene.commands.iter().any(|c| {
+            matches!(
+                c.step,
+                Step::Group {
+                    effect: Effect::BendBottom(frame),
+                    ..
+                } if frame.width == 100.0 && frame.height == 80.0
+            )
+        })
+    };
+    assert!(has_bend(&page), "{:?}", page.scene.commands);
+    assert_eq!(fills(&page), vec![0.0, 60.0, 82.0]);
+    page.session.step(&[Event::Set(SlotId(0), Input::Bool(false))]).unwrap();
+    page.draw(viewport);
+    assert!(!has_bend(&page));
+    assert_eq!(fills(&page), vec![0.0, 60.0]);
+}

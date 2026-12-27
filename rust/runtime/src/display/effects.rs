@@ -61,6 +61,7 @@ pub(crate) mod key {
     pub const BACKFACE: u16 = 182;
     pub const CUBE: u16 = 183;
     pub const GAME: u16 = 219;
+    pub const BENDS_BOTTOM: u16 = 248;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
     pub const SCROLL_PATH: u16 = 293;
 }
@@ -214,6 +215,7 @@ pub struct Effects {
     pub mask: Option<MaskOperand>,
     pub is_mask: bool,
     pub bends_below: bool,
+    pub bends_bottom: bool,
     pub line: Line,
     pub sides: Option<[f64; 4]>,
     pub path: Option<std::sync::Arc<str>>,
@@ -832,6 +834,7 @@ impl Effects {
                 | key::ROLL
                 | key::BACKFACE
                 | key::CUBE
+                | key::BENDS_BOTTOM
                 | key::ALPHA_MORPHOLOGY
                 | key::SCROLL_PATH
         )
@@ -856,6 +859,7 @@ impl Effects {
             key::BLUR => or(value.finite(), 0.0) > 0.0,
             key::MASK_CONTENT | key::PREVENTS_CAPTURE => value.truthy(),
             key::LOADING => kind == Kind::SearchField && value.truthy(),
+            key::BENDS_BOTTOM => kind == Kind::Scroll && value.truthy(),
             key::BACKFACE => !value.truthy(),
             key::CONTENT_MODE => value.text() == Some("original"),
             key::FILL_RULE => value.text() == Some("evenOdd"),
@@ -1104,6 +1108,7 @@ impl Effects {
                 }
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::LOADING => found.loading = kind == Kind::SearchField && value.truthy(),
+                key::BENDS_BOTTOM => found.bends_bottom = kind == Kind::Scroll && value.truthy(),
                 key::BACKFACE => found.one_sided = !value.truthy(),
                 key::CUBE if matches!(prop.value, Value::Record(_)) => {
                     found.cube = Some(Box::new(super::cube::Cube::read(&fields)?));

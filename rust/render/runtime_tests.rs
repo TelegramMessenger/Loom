@@ -1720,3 +1720,84 @@ fn a_hosted_picture_stays_with_the_group_that_leaves() {
     let [red, green, blue, _] = leaving.get_pixel(32, 32).0;
     assert!(red > 0 && red < 255 && green == 0 && blue == 0, "{:?}", leaving.get_pixel(32, 32));
 }
+
+#[test]
+fn bends_bottom_curves_and_fades_scroll_edge_at_1x_and_2x() {
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageEvent, PageLayout, PageSurface, Size, SlotId, StateInput};
+    struct LayoutOnly<'a>(&'a PageLayout);
+    impl loom_render::runtime::Bindings for LayoutOnly<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+    }
+    let hex = "4c4f4f4d040008000462656e640672616469757307626c757272656407236666333330300723303061613434072366666363303007233030363666660003010202030003010003010101010100050102080400030407050003000006110003110005040a0003c8010b00037800110003110005050a0003c8010b00032c00110003110005060a0003c8010b00031400110003110005070a0003c8010b00033c000000010100030004000102030c00060a0003c8010b0003a0011301002a0002f801014d010201040500000700";
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let render_case = |scale: f32, bend: bool, radius: i64, blurred: bool| {
+        let mut measure = DesktopMeasurer::new(f64::from(scale));
+        let surface = PageSurface {
+            viewport: Size { width: 100., height: 80. },
+            now: 0.,
+            ..PageSurface::default()
+        };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page
+            .step(
+                &[
+                    PageEvent::Set(SlotId(0), StateInput::Bool(bend)),
+                    PageEvent::Set(SlotId(1), StateInput::Int(radius)),
+                    PageEvent::Set(SlotId(2), StateInput::Bool(blurred)),
+                ],
+                &[],
+                surface,
+                &mut measure,
+            )
+            .unwrap();
+        let mut capture = Capture::open_on(100., 80., scale, Some(0xff_ff_ff_ff)).unwrap();
+        let resources = LayoutOnly(snapshot.layout);
+        let frame = RuntimeFrame { display: snapshot.display, resources: &resources };
+        capture
+            .render(Revision { session: 1, display: 1, resources: 1 }, Input::Runtime(frame))
+            .unwrap()
+            .unwrap()
+    };
+    for scale in [1.0_f32, 2.0_f32] {
+        let bent = render_case(scale, true, 0, false);
+        let flat = render_case(scale, false, 0, false);
+        let s = scale as u32;
+        assert_eq!(bent.get_pixel(50 * s, 30 * s), flat.get_pixel(50 * s, 30 * s));
+        let mut edge_diffs = 0u32;
+        let mut yellow_seen = false;
+        let mut faded_bottom = false;
+        for y in (60 * s)..(80 * s) {
+            for x in 0..(100 * s) {
+                let b = bent.get_pixel(x, y).0;
+                let f = flat.get_pixel(x, y).0;
+                if b != f {
+                    edge_diffs += 1;
+                }
+                if x == 50 * s && b[0] > b[2].saturating_add(10) {
+                    yellow_seen = true;
+                }
+            }
+        }
+        let bottom = bent.get_pixel(50 * s, 80 * s - 1).0;
+        if bottom[0] > 200 && bottom[1] > 200 && bottom[2] > 200 {
+            faded_bottom = true;
+        }
+        assert!(edge_diffs > 200 * s * s, "expected bent pixels at {scale}x, got {edge_diffs}");
+        let col: Vec<_> = ((60 * s)..(80 * s)).map(|y| (y, bent.get_pixel(50 * s, y).0)).collect();
+        assert!(yellow_seen, "expected yellow source row curved into visible edge at {scale}x: {col:?}");
+        assert!(faded_bottom, "expected bottom edge faded toward white at {scale}x, got {bottom:?}");
+        let rounded_bent = render_case(scale, true, 12, false);
+        let rounded_flat = render_case(scale, false, 12, false);
+        assert_eq!(rounded_bent.get_pixel(0, 80 * s - 1).0, [255, 255, 255, 255]);
+        assert_ne!(rounded_bent.get_pixel(50 * s, 76 * s), rounded_flat.get_pixel(50 * s, 76 * s));
+    }
+    let blurred_bent = render_case(1.0, true, 0, true);
+    let blurred_flat = render_case(1.0, false, 0, true);
+    assert_eq!(blurred_bent.as_raw(), blurred_flat.as_raw());
+}

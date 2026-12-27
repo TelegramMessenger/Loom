@@ -289,6 +289,13 @@ fn flush_specks(batch: &mut Vec<LoomSpeck>) {
     });
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BendCapture {
+    Idle,
+    Active,
+    Cancelled,
+}
+
 struct Batch<'a> {
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
@@ -320,6 +327,8 @@ struct Batch<'a> {
     labels: Vec<resources::ShapedText>,
     clips: [RoundedRect; MAX_GROUP_DEPTH],
     depth: usize,
+    blur_depth: u32,
+    bend_capture: BendCapture,
 }
 
 impl<'a> Batch<'a> {
@@ -355,6 +364,8 @@ impl<'a> Batch<'a> {
             labels: Vec::new(),
             clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
             depth: 0,
+            blur_depth: 0,
+            bend_capture: BendCapture::Idle,
         }
     }
 
@@ -972,10 +983,12 @@ impl<'a> Batch<'a> {
                 Ok(())
             }
             Layer::Blur(sigma) => {
+                self.blur_depth += 1;
                 soft::loom_blur_begin();
-                draw(self, children, opacity)?;
+                let res = draw(self, children, opacity);
                 soft::loom_blur_end(sigma);
-                Ok(())
+                self.blur_depth -= 1;
+                res
             }
         }
     }

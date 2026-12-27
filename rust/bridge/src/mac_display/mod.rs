@@ -1780,6 +1780,7 @@ impl Presenter {
                             style.kind = 5;
                             style.args[0] = 1.;
                         }
+                        Effect::BendBottom(_) => continue,
                         Effect::Opacity(a) => {
                             let clip_matches_end = |shell: Shell, c_stop: usize| {
                                 c_stop == stop as usize

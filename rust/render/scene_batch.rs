@@ -77,6 +77,118 @@ const FADE_LEVELS: [f32; 32] = [
 
 const FIRST_PROGRAM: u32 = 1 << 16;
 
+const SCROLL_BEND_DEPTH: f64 = 25.0;
+const SCROLL_BEND_LEAD: f64 = 4.0;
+const SCROLL_BEND_BAND: f64 = SCROLL_BEND_DEPTH - SCROLL_BEND_LEAD;
+const SCROLL_BEND_FADE: f64 = 6.0;
+const SCROLL_BEND_ALPHAS: [f32; 6] = [1.0, 0.96, 0.84, 0.64, 0.36, 0.0];
+
+struct ScrollBend {
+    head: Frame,
+    edge: Frame,
+    source: Frame,
+    fade: f32,
+    geometry: Vec<f32>,
+}
+
+fn scroll_bend_profile() -> &'static Option<(f64, Vec<(f64, f32)>)> {
+    static PROFILE: std::sync::OnceLock<Option<(f64, Vec<(f64, f32)>)>> = std::sync::OnceLock::new();
+    PROFILE.get_or_init(|| {
+        let step = std::f64::consts::FRAC_PI_2 / 8.0;
+        let strip_length = 2.0 * (step / 2.0).sin() * SCROLL_BEND_DEPTH;
+        let perspective = 1.0 / 240.0;
+        let mut points = Vec::new();
+        for index in 0..8 {
+            let angle = f64::from(index) * step;
+            let theta = angle + step / 2.0;
+            let ty = angle.sin() * SCROLL_BEND_DEPTH;
+            let tz = (1.0 - angle.cos()) * SCROLL_BEND_DEPTH;
+            let m22 = theta.cos();
+            let m24 = theta.sin() * perspective;
+            let m44 = tz * perspective + 1.0;
+            for y in [0.0, strip_length] {
+                let w = m24 * y + m44;
+                if !w.is_finite() || w <= 0.0 {
+                    return None;
+                }
+                let projected = (m22 * y + ty) / w;
+                points.push((projected, (1.0 / w) as f32));
+            }
+            if points.last().is_some_and(|&(y, _)| y >= SCROLL_BEND_BAND) {
+                return Some(((points.len() / 2) as f64 * strip_length, points));
+            }
+        }
+        None
+    })
+}
+
+impl ScrollBend {
+    fn new(frame: Frame, t: Affine, scale: f64, clips: &[RoundedRect]) -> Option<Self> {
+        if !frame.width.is_finite()
+            || !frame.height.is_finite()
+            || frame.width < SCROLL_BEND_BAND
+            || frame.height < SCROLL_BEND_BAND
+            || !t.straight()
+            || t.b != 0.0
+            || t.c != 0.0
+            || !t.a.is_finite()
+            || !t.d.is_finite()
+            || !t.tx.is_finite()
+            || !t.ty.is_finite()
+        {
+            return None;
+        }
+        let (length, points) = scroll_bend_profile().as_ref()?;
+        let start = frame.height - SCROLL_BEND_BAND;
+        let head = t.bounds(Frame { x: frame.x, y: frame.y, width: frame.width, height: start });
+        let edge = t.bounds(Frame { x: frame.x, y: frame.y + start, width: frame.width, height: SCROLL_BEND_BAND });
+        let source = t.bounds(Frame { x: frame.x, y: frame.y + start, width: frame.width, height: *length });
+        let fade = (SCROLL_BEND_FADE * t.d) as f32;
+        if edge.width <= 0.0
+            || edge.height <= 0.0
+            || source.width <= 0.0
+            || source.height <= 0.0
+            || !fade.is_finite()
+            || ![
+                head.x,
+                head.y,
+                head.width,
+                head.height,
+                edge.y,
+                edge.height,
+                source.height,
+                source.y + source.height,
+                source.x + source.width,
+            ]
+            .into_iter()
+            .all(|v| (v as f32).is_finite())
+        {
+            return None;
+        }
+        let view = Edges::frame(t.bounds(frame)).device(scale, false);
+        let mut current = RoundedRect { rect: view, radii: [0.0; 4], smooth: false };
+        for &clip in clips {
+            let (next, exact) = clip.quad(current);
+            if !exact || next.rect != view {
+                return None;
+            }
+            current = next;
+        }
+        let mut geometry = Vec::with_capacity(4 + points.len() * 2);
+        for radius in current.radii {
+            geometry.push((radius / scale) as f32);
+        }
+        for &(y, x_scale) in points {
+            geometry.push((y * t.d) as f32);
+            geometry.push(x_scale);
+        }
+        if !geometry.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        Some(Self { head, edge, source, fade, geometry })
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Canvas {
     t: Affine,
@@ -1049,6 +1161,7 @@ impl Painter<'_> {
         look: &Look,
     ) -> Result<(), Error> {
         if look.blur > 0. {
+            batch.blur_depth += 1;
             host::soft::loom_blur_begin();
         }
         let before = batch.sources.len();
@@ -1056,6 +1169,7 @@ impl Painter<'_> {
         if look.blur > 0. {
             super::exit_groups::preserve(&mut batch.sources[before..]);
             host::soft::loom_blur_end((look.blur * canvas.t.magnitude()) as f32);
+            batch.blur_depth -= 1;
         }
         result
     }
@@ -1249,7 +1363,11 @@ impl Painter<'_> {
                 clipped(batch, Canvas { mixing: mixes, ..canvas }, shape(shell), |batch| {
                     let outer = batch.scroll_snap;
                     let mut canvas = Canvas { shifted: false, ..canvas };
-                    if let Some(layout) = self.layout
+                    let bends_bottom = body.start < body.end
+                        && self.scene.commands[body.start].element == command.element
+                        && matches!(self.scene.commands[body.start].step, Step::Group { effect: Effect::BendBottom(_), .. });
+                    if !bends_bottom
+                        && let Some(layout) = self.layout
                         && layout.layout.tree.nodes.get(command.element as usize)
                             .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll))
                     {
@@ -1263,6 +1381,9 @@ impl Painter<'_> {
                     batch.scroll_snap = outer;
                     result
                 })?;
+            }
+            Effect::BendBottom(frame) => {
+                self.bend_bottom(batch, command.element, body, canvas, frame)?;
             }
             Effect::Shadow {
                 offset: [dx, dy],
@@ -1385,6 +1506,90 @@ impl Painter<'_> {
             0,
         );
         result
+    }
+
+    fn bend_bottom(
+        &mut self,
+        batch: &mut Batch<'_>,
+        element: u32,
+        body: std::ops::Range<usize>,
+        canvas: Canvas,
+        frame: Frame,
+    ) -> Result<(), Error> {
+        let descend = |this: &mut Self, batch: &mut Batch<'_>| -> Result<(), Error> {
+            let outer = batch.scroll_snap;
+            let mut inner = Canvas { shifted: false, ..canvas };
+            if let Some(layout) = this.layout
+                && layout.layout.tree.nodes.get(element as usize)
+                    .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll))
+            {
+                let offset = layout.layout.tree.offset(element);
+                let scale = stage(|s| f64::from(s.scale));
+                let [x, y] = loom_render::clip::scroll_shift(inner.t, [offset.x, offset.y], scale);
+                batch.scroll_snap = [outer[0] + x, outer[1] + y];
+                inner.t = moved(x, y).then(inner.t);
+            }
+            let result = super::exit_groups::clipped(batch, this.scene, element, body.clone(), |batch, range| this.walk(batch, range, inner));
+            batch.scroll_snap = outer;
+            result
+        };
+        let scale = stage(|s| f64::from(s.scale));
+        let Some(bend) = (batch.blur_depth == 0)
+            .then(|| ScrollBend::new(frame, canvas.t, scale, &batch.clips[..batch.depth]))
+            .flatten()
+        else {
+            return descend(self, batch);
+        };
+        let edge_rect = super::rect(bend.edge.x as f32, bend.edge.y as f32, bend.edge.width as f32, bend.edge.height as f32);
+        let edge_visible = stage(|s| s.clips.last().map_or(true, |clip| clip.intersects(&edge_rect)));
+        if edge_visible {
+            if batch.bend_capture != super::BendCapture::Idle {
+                batch.bend_capture = super::BendCapture::Cancelled;
+                return Ok(());
+            }
+            let [ex, ey, ew, eh] = placement(bend.edge);
+            host::loom_clip_push(ex, ey, ew, eh);
+            batch.bend_capture = super::BendCapture::Active;
+            host::soft::loom_bend_begin();
+            let saved_clips = batch.clips;
+            let saved_depth = batch.depth;
+            batch.depth = 0;
+            let [sx, sy, sw, sh] = placement(bend.source);
+            host::loom_clip_push(sx, sy, sw, sh);
+            let before = batch.sources.len();
+            let result = descend(self, batch);
+            super::exit_groups::preserve(&mut batch.sources[before..]);
+            host::loom_clip_pop();
+            batch.clips = saved_clips;
+            batch.depth = saved_depth;
+            let cancelled = batch.bend_capture == super::BendCapture::Cancelled;
+            let applied = result.is_ok()
+                && host::soft::loom_bend_end(
+                    if cancelled { 0. } else { bend.edge.height as f32 },
+                    bend.fade,
+                    bend.head.height as f32,
+                    bend.geometry.as_slice().into(),
+                    SCROLL_BEND_ALPHAS.as_slice().into(),
+                );
+            batch.bend_capture = super::BendCapture::Idle;
+            host::loom_clip_pop();
+            result?;
+            if !applied {
+                return descend(self, batch);
+            }
+        }
+        if bend.head.width > 0. && bend.head.height > 0. {
+            let head_rect = super::rect(bend.head.x as f32, bend.head.y as f32, bend.head.width as f32, bend.head.height as f32);
+            let head_visible = stage(|s| s.clips.last().map_or(true, |clip| clip.intersects(&head_rect)));
+            if head_visible {
+                let [hx, hy, hw, hh] = placement(bend.head);
+                host::loom_clip_push(hx, hy, hw, hh);
+                let result = descend(self, batch);
+                host::loom_clip_pop();
+                result?;
+            }
+        }
+        Ok(())
     }
 
     fn shader_effect(

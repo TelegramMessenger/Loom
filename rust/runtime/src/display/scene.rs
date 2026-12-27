@@ -96,6 +96,7 @@ pub enum Effect {
     Shader { shell: Shell, shader: u32 },
     Shadow { offset: [f64; 2], radius: f64, color: Rgba },
     Clip(Shell),
+    BendBottom(Frame),
     Mask { kind: MaskKind, bounds: Frame, stencil: u32, operand: u32 },
 }
 
@@ -127,6 +128,28 @@ impl Step {
             _ => false,
         }
     }
+}
+
+fn scroll_bend_source_length() -> f64 {
+    let depth = 25.0_f64;
+    let band = 21.0_f64;
+    let step = std::f64::consts::FRAC_PI_2 / 8.0;
+    let length = 2.0 * (step / 2.0).sin() * depth;
+    let perspective = 1.0 / 240.0;
+    for index in 0..8 {
+        let angle = f64::from(index) * step;
+        let theta = angle + step / 2.0;
+        let ty = angle.sin() * depth;
+        let tz = (1.0 - angle.cos()) * depth;
+        let m22 = theta.cos();
+        let m24 = theta.sin() * perspective;
+        let m44 = tz * perspective + 1.0;
+        let w = m24 * length + m44;
+        if w.is_finite() && w > 0.0 && (m22 * length + ty) / w >= band {
+            return f64::from(index + 1) * length;
+        }
+    }
+    8.0 * length
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2152,7 +2175,19 @@ impl Traversal<'_> {
             self.put_content(e, kind, &paint, effects, content, ink, grid, clip, &mut pen);
         }
         let emits_particles = seen && is_plain(kind) && effects.is_some_and(|fx| fx.missing == key::PARTICLES || fx.emitter.as_ref().is_some_and(|emitter| !emitter.is_plain()));
+        let bends_bottom = kind == Kind::Scroll && !self.layout.tree.is_pager(e) && effects.is_some_and(|fx| fx.bends_bottom);
         let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
+        if bends_bottom && !empty(next) && frame.width >= 21.0 && frame.height >= 21.0 {
+            let edge = Frame { x: frame.x, y: frame.y + frame.height - 21.0, width: frame.width, height: 21.0 };
+            if !empty(crossing(edge, next)) {
+                let source_bottom = edge.y + scroll_bend_source_length();
+                let left = next.x.min(edge.x);
+                let top = next.y.min(edge.y);
+                let right = (next.x + next.width).max(edge.x + edge.width);
+                let bottom = (next.y + next.height).max(source_bottom);
+                next = Frame { x: left, y: top, width: right - left, height: bottom - top };
+            }
+        }
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
             && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN) && self.stirs(e)
@@ -2206,6 +2241,9 @@ impl Traversal<'_> {
                 pen.open(Effect::Composite(frame));
             } else if !transparent && self.effects.has_cuts() && self.holds_cut(e, 0) {
                 pen.open(Effect::Composite(crossing(frame, clip)));
+            }
+            if bends_bottom {
+                pen.open(Effect::BendBottom(frame));
             }
             let physics_cfg = effects.and_then(|fx| fx.physics.as_deref()).cloned();
             let glass_group = effects.and_then(|fx| fx.glass_group);
