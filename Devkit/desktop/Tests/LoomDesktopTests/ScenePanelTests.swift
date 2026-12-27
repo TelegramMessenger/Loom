@@ -57,9 +57,8 @@ final class ScenePanelTests: ScreenTestCase {
     }
 
     func testAPanelIsDrawnAgainOnlyWhenItsViewsChange() throws {
-        let screen = try make("state on = false\nstate other = 0\nVStack { " + scene(panel("Rect().fill(on ? \"#00ff00\" : \"#ff0000\")") + "; " + panel("Rect().fill(\"#0000ff\")", ".position([5, 0, 0])"))
+        let screen = try open("state on = false\nstate other = 0\nVStack { " + scene(panel("Rect().fill(on ? \"#00ff00\" : \"#ff0000\")") + "; " + panel("Rect().fill(\"#0000ff\")", ".position([5, 0, 0])"))
             + "; Rect().frame(width: other + 1, height: 1) }")
-        screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(try drawings(screen), 2)
         XCTAssertNil(screen.clock.next)
         screen.frame(size, scale: 1, time: 1)
@@ -273,12 +272,11 @@ final class ScenePanelTests: ScreenTestCase {
 
     func testAMouseMoveOverAPanelAsksForAFrameOnlyWhenItChangesItsViews() throws {
         let views = "VStack(spacing: 0) { Rect().fill(\"#ff0000\").hoverColor(\"#00ff00\").frame(width: 100, height: 50); Rect().fill(\"#0000ff\").frame(width: 100, height: 50) }"
-        let screen = try make(scene(panel(views)))
+        let screen = try open(scene(panel(views)))
         func asks(_ x: Double, _ y: Double) -> Bool {
             screen.move(CGPoint(x: x, y: y), held: false)
             return screen.awaitsFrame
         }
-        screen.frame(size, scale: 1, time: 0)
         _ = asks(100, 125)
         screen.frame(size, scale: 1, time: 1)
         XCTAssertFalse(asks(110, 125))
@@ -320,8 +318,7 @@ final class ScenePanelTests: ScreenTestCase {
         let views = scene(panel("Rect().fill(\"#ff0000\")")).replacingOccurrences(of: "height: 200)", with: "height: 100)")
         let screen = try open("VStack(spacing: 0) { \(views); \(views) }")
         XCTAssertEqual(try drawings(screen), 1)
-        let plain = try make(scene("Mesh(.box)"))
-        plain.frame(size, scale: 1, time: 0)
+        let plain = try open(scene("Mesh(.box)"))
         XCTAssertNotNil(plain.scenes)
         XCTAssertNil(plain.scenes?.panels)
     }

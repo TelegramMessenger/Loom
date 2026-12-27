@@ -88,8 +88,7 @@ final class PinchTests: ScreenTestCase {
             let screen = try open(source, rightToLeft: true)
             screen.pinch(CGPoint(x: 20, y: 90), by: 0, .began)
             screen.pinch(CGPoint(x: 30, y: 90), by: 0.5, .changed)
-            XCTAssertEqual(events, expected, source)
-            events = []
+            XCTAssertEqual(take(), expected, source)
         }
     }
 
@@ -171,8 +170,7 @@ final class PinchTests: ScreenTestCase {
             screen.pinch(away, by: 0, .began)
             screen.pinch(away, by: 0, .ended)
             screen.up(away, button: 0, clicks: 1, modifiers: 0)
-            XCTAssertEqual(events, ["bottom", "bottom"], modifier)
-            events = []
+            XCTAssertEqual(take(), ["bottom", "bottom"], modifier)
         }
     }
 
