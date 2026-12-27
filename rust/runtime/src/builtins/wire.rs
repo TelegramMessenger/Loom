@@ -310,7 +310,7 @@ pub(super) fn with_forms(
         },
         62 | 64 => {
             let mut staging = Arena::default();
-            let mut scanner = Scanner::new(source.as_bytes(), true);
+            let mut scanner = Scanner::from_text(source, true);
             scanner.skip_whitespace();
             let Some(value) = read(&mut scanner, c, &mut staging, &mut 8192, 24, forms)? else {
                 return Ok(Null);

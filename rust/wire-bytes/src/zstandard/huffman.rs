@@ -162,12 +162,12 @@ fn unpacked_weights(mut bytes: &[u8]) -> Option<Vec<u8>> {
     let mut weights = Vec::with_capacity(LARGEST_WEIGHTS + 1);
     while weights.len() < LARGEST_WEIGHTS - 1 {
         let step = states.steps[state];
-        weights.push(step.base as u8);
-        let Some(low) = take_bits(bytes, &mut left, step.next_bits) else {
-            weights.push(states.steps[other].base as u8);
+        weights.push(step.base() as u8);
+        let Some(low) = take_bits(bytes, &mut left, step.next_bits()) else {
+            weights.push(states.steps[other].base() as u8);
             return Some(weights);
         };
-        (state, other) = (other, usize::from(step.next) + low);
+        (state, other) = (other, step.next() + low);
     }
     None
 }
