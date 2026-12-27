@@ -11,6 +11,8 @@ mod desktop_counter;
 mod desktop_letters;
 #[path = "desktop_morph.rs"]
 mod desktop_morph;
+#[path = "desktop_range.rs"]
+mod desktop_range;
 #[path = "desktop_rows.rs"]
 mod desktop_rows;
 #[path = "desktop_text.rs"]
@@ -393,6 +395,7 @@ impl NativePage {
                     let mut used_inline = false;
                     let (_, palette) = palette_slot
                         .get_or_insert_with(|| (theme_gen, snapshot.layout.theme.clone()));
+                    let ranged = field_lines.is_none() && desktop_range::is_on(&request);
                     match desktop_rows::shape(
                         &mut self.paragraphs,
                         &mut self.blocks,
@@ -435,7 +438,7 @@ impl NativePage {
                             }
                             self.blocks.push(block);
                         }
-                        Ok(block) if field_lines.is_none() && desktop_morph::Labels::tracked(&request) => {
+                        Ok(block) if field_lines.is_none() && !ranged && desktop_morph::Labels::tracked(&request) => {
                             let fast_key = (!used_inline && search.is_none())
                                 .then(|| cache_key.map(|k| &k.fast))
                                 .flatten();
@@ -450,7 +453,7 @@ impl NativePage {
                                 output,
                             )?;
                         }
-                        Ok(block) if field_lines.is_none() && desktop_counter::Counters::tracked(&request)? => {
+                        Ok(block) if field_lines.is_none() && !ranged && desktop_counter::Counters::tracked(&request)? => {
                             self.counters.prepare(
                                 &mut self.paragraphs,
                                 &request,
@@ -461,7 +464,10 @@ impl NativePage {
                                 output,
                             )?;
                         }
-                        Ok(block) => {
+                        Ok(mut block) => {
+                            if ranged && !used_inline {
+                                desktop_range::cut(&request, &mut block, output)?;
+                            }
                             if let Some(cache_key) = cache_key
                                 && !used_inline
                                 && search.is_none()
