@@ -2,6 +2,8 @@ mod border;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
+mod copy_tests;
+#[cfg(test)]
 mod shader_tests;
 mod places;
 mod slide;
@@ -457,6 +459,34 @@ impl Planes {
     }
 }
 
+const COPY_SHIFT: u32 = 32;
+const MOST_COPIES: u32 = (1 << 15) - 1;
+
+#[derive(Default)]
+struct Copies {
+    open: Vec<(usize, u32)>,
+    last: Option<(u32, usize, u32)>,
+}
+
+impl Copies {
+    fn at(&mut self, index: usize) -> u32 {
+        while self.open.last().is_some_and(|copy| copy.0 <= index) {
+            self.open.pop();
+        }
+        self.open.last().map_or(0, |copy| copy.1)
+    }
+
+    fn open(&mut self, element: u32, start: usize, end: usize) {
+        let outer = self.at(start);
+        let number = match self.last {
+            Some((same, stop, number)) if same == element && stop == start => number + 1,
+            _ => 1,
+        };
+        self.last = Some((element, end, number));
+        self.open.push((end, outer.wrapping_mul(1021).wrapping_add(number) & MOST_COPIES));
+    }
+}
+
 #[derive(Default)]
 struct Pins {
     known: HashMap<u32, Option<u32>>,
@@ -645,6 +675,7 @@ impl Presenter {
         self.counts.clear();
         let mut near = tree.nodes.len();
         let mut all = std::mem::take(&mut self.by_place);
+        let mut copies = Copies::default();
         let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
             let ordinal = self.counts.entry((identity, kind)).or_insert(0);
             let key = (identity, kind, *ordinal);
@@ -690,6 +721,7 @@ impl Presenter {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
+            let copy = u64::from(copies.at(i)) << COPY_SHIFT;
             if i < painted || clip_borders.remove(&i) {
                 continue;
             }
@@ -759,8 +791,9 @@ impl Presenter {
                 groups.push((end, parent, plane));
             }
             let item = s.session.instances().get(cmd.instance as usize)?;
+            debug_assert_eq!(item.identity.0 >> COPY_SHIFT, 0);
             let mut node = Node {
-                identity: item.identity.0,
+                identity: item.identity.0 | copy,
                 instance: cmd.instance,
                 ..Node::default()
             };
@@ -1765,7 +1798,15 @@ impl Presenter {
                                 node.operands.extend(stage);
                             }
                         }
-                        Effect::Replica { .. } | Effect::Shader { .. } => return None,
+                        Effect::Replica { transform: t, opacity } => {
+                            style.kind = 6;
+                            style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
+                            style.flags = 64;
+                            style.color[3] = opacity;
+                            copies.open(cmd.element, i, stop as usize);
+                            shimmer_done.clear();
+                        }
+                        Effect::Shader { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
                             node.name = match mode {

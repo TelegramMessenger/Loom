@@ -951,7 +951,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         }
         case 5: layer.opacity = s->args[0]; break;
-        case 6: layer.affineTransform = CGAffineTransformMake(s->args[0],s->args[1],s->args[2],s->args[3],s->args[4],s->args[5]); break;
+        case 6: layer.affineTransform = CGAffineTransformMake(s->args[0],s->args[1],s->args[2],s->args[3],s->args[4],s->args[5]); layer.opacity = s->flags & 64 ? s->color[3] : 1; break;
         case 8: {
             CIFilter *filter = [CIFilter filterWithName:@"CIGaussianBlur"];
             [filter setValue:@(s->args[0]) forKey:kCIInputRadiusKey];
