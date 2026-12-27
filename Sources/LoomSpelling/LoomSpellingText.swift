@@ -151,17 +151,12 @@ public struct LoomSpellingWord: Equatable, Sendable {
             let start = at
             while at < part.upperBound, SpellingLetters.isLetter(letters[at]) || at + 1 < part.upperBound && SpellingLetters.isLetter(letters[at + 1]) && joins(letters, at) { at += 1 }
             let run = letters[start ..< at], pieces = run.split(whereSeparator: isSign).compactMap { piece(letters, $0.indices, in: part) }
-            guard let first = pieces.first, run.contains(where: isSign) else {
-                result += pieces
-                continue
-            }
-            var whole = word(letters, run.indices, first.script, pieces)
-            whole.joined = run.split(whereSeparator: isHyphen).flatMap { run in
+            let joined = run.count > LoomSpellingDictionary.longestWord ? [] : run.split(whereSeparator: isHyphen).flatMap { run in
                 run.split(whereSeparator: isSign).dropLast().reversed().compactMap { cut in
                     script(of: run[cut.startIndex...]).map { word(letters, cut.startIndex ..< run.endIndex, $0, []) }
                 }
             }
-            result.append(whole)
+            result += joined.isEmpty ? pieces : pieces.prefix(1).map { word(letters, run.indices, $0.script, pieces, joined) }
         }
     }
 
@@ -172,9 +167,9 @@ public struct LoomSpellingWord: Equatable, Sendable {
         return word(letters, range, script, parts.count > 1 ? parts.map { word(letters, $0.indices, script, []) } : [])
     }
 
-    private static func word(_ letters: [UInt16], _ range: Range<Int>, _ script: LoomSpellingScript, _ parts: [LoomSpellingWord]) -> LoomSpellingWord {
+    private static func word(_ letters: [UInt16], _ range: Range<Int>, _ script: LoomSpellingScript, _ parts: [LoomSpellingWord], _ joined: [LoomSpellingWord] = []) -> LoomSpellingWord {
         let shown = letters[range].compactMap { $0 == 0xAD ? nil : $0 == 0x2011 ? 0x2D : $0 == 0x5F4 ? 0x22 : $0 == 0x5F3 ? 0x27 : $0 }
-        return LoomSpellingWord(range: range, text: SpellingLetters.composed(String(decoding: shown, as: UTF16.self)), script: script, parts: parts)
+        return LoomSpellingWord(range: range, text: SpellingLetters.composed(String(decoding: shown, as: UTF16.self)), script: script, parts: parts, joined: joined)
     }
 
     private static func isHyphen(_ letter: UInt16) -> Bool { letter == 0x2D || letter == 0x2011 }

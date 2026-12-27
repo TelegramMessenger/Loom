@@ -4,9 +4,9 @@ import XCTest
 final class SpellingCheckerTests: XCTestCase {
     private func texts(_ text: String) -> [String] { LoomSpellingWord.words(in: text).map(\.text) }
 
-    private func checker() throws -> LoomSpellingChecker {
+    private func checker(learned: [String] = [], keep: @escaping (String) -> Void = { _ in }) throws -> LoomSpellingChecker {
         let english = try SpellingSamples.english(), russian = try SpellingSamples.russian()
-        return LoomSpellingChecker { script, done in
+        return LoomSpellingChecker(learned: learned, keep: keep) { script, done in
             switch script {
             case .latin: done([english])
             case .cyrillic: done([russian])
@@ -56,6 +56,8 @@ final class SpellingCheckerTests: XCTestCase {
             (french, "actuel·lookng CANCEL·LAT", ["lookng", "CANCEL"], nil),
             (hebrew, "מנכ\"ל מנכ״ל ג׳ירפה ב\"הגדרות\" ב\"מנכ״ל\" ב׳שלום-הגדרות מנכ\"ל-שלום מנכ\"ל2 א\"ב", [], nil),
             (hebrew, "מנכ״ל-הגדררות", ["הגדררות"], "הגדרות"),
+            (hebrew, "WhatsAppב\"הגדרות\" abcב\"הגדרות\"", [], nil),
+            (hebrew, Array(repeating: "מנכ\"ל", count: 30).joined(separator: "\""), Array(repeating: "מנכ", count: 30), nil),
             (hebrew, "הגדררות\"שלום2\" abcב\"הגדררות\"", ["הגדררות", "הגדררות"], "הגדרות"),
             (hebrew, "מנכ\"ק", ["מנכ"], nil),
         ]
@@ -110,8 +112,7 @@ final class SpellingCheckerTests: XCTestCase {
 
     func testIgnoredAndLearnedWords() throws {
         var kept: [String] = [], changes = 0
-        let english = try SpellingSamples.english(), russian = try SpellingSamples.russian()
-        let checker = LoomSpellingChecker(learned: ["телега"], keep: { kept.append($0) }) { script, done in done(script == .latin ? [english] : [russian]) }
+        let checker = try checker(learned: ["телега"]) { kept.append($0) }
         XCTAssertEqual(marked(checker, "loomy мошина Телега"), ["loomy", "мошина"])
         checker.onChange = { changes += 1 }
         let revision = checker.revision
