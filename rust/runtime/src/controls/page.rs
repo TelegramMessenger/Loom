@@ -505,7 +505,7 @@ impl ControlPage {
                     &target,
                     n.kind,
                     n.frame,
-                    tree.style(e).padding,
+                    page.insets(e),
                     pose,
                     own_matrix,
                     leaning,
