@@ -219,16 +219,13 @@ pub(crate) fn render(
     coarse.resize(count, Cell::default());
     let mut supplied = Vec::new();
     let (coarse, detail) = match action {
-        0 if fine.is_some() => {
-            let table = analyzer.analyze(&frame, main, fine, coarse).ok()?;
-            (table.coarse, table.detail)
+        0 => {
+            let detail = analyzer.analyze_detail(&frame, main, fine, coarse).ok()?;
+            (&coarse[..], detail)
         }
-        0 | 1 => {
+        1 => {
             analyzer.analyze_cells(&frame, main, coarse).ok()?;
-            if action == 1 {
-                return pack(coarse, output);
-            }
-            (&coarse[..], &[][..])
+            return pack(coarse, output);
         }
         2 => {
             let table = analyzer.analyze(&frame, main, None, coarse).ok()?;

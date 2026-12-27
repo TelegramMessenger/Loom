@@ -12,6 +12,8 @@ pub struct Analyzer {
     edges: crate::edges::Edges,
     columns: Vec<usize>,
     rows: Vec<usize>,
+    fine_columns: Vec<usize>,
+    fine_rows: Vec<usize>,
     detail: Vec<Cell>,
 }
 
@@ -38,10 +40,10 @@ struct Scan<'a> {
     edges: &'a [u8],
 }
 
-fn scans<'a>(rows: &[usize], codes: &'a [u8], w: usize, full: bool) -> [Scan<'a>; 8] {
+fn scans<'a>(rows: &[usize], codes: &'a [u8], w: usize, traced: &[usize]) -> [Scan<'a>; 8] {
     let mut lines = [Scan::default(); 8];
     for (k, &offset) in rows.iter().enumerate() {
-        let start = if full { offset } else { k * w };
+        let start = traced.iter().position(|&row| row == offset).map_or(offset, |line| line * w);
         let edges = if codes.is_empty() { &[][..] } else { &codes[start..][..w] };
         lines[k] = Scan { offset, edges };
     }
@@ -70,7 +72,11 @@ fn sky_band(frame: &Frame<'_>, rows: &[usize]) -> bool {
 impl Analyzer {
     pub fn bytes(&self) -> usize {
         self.edges.bytes()
-            + (self.columns.capacity() + self.rows.capacity()) * size_of::<usize>()
+            + (self.columns.capacity()
+                + self.rows.capacity()
+                + self.fine_columns.capacity()
+                + self.fine_rows.capacity())
+                * size_of::<usize>()
             + self.detail.capacity() * size_of::<Cell>()
     }
 
@@ -88,13 +94,24 @@ impl Analyzer {
         self.analyze_inner(frame, glyphs, fine, output, true)
     }
 
+    pub fn analyze_detail(
+        &mut self,
+        frame: &Frame<'_>,
+        glyphs: Glyphs,
+        fine: Option<Glyphs>,
+        output: &mut [Cell],
+    ) -> Result<&[Cell], Error> {
+        self.analyze_inner(frame, glyphs, fine, output, false)?;
+        Ok(&self.detail)
+    }
+
     fn analyze_inner<'a>(
         &'a mut self,
         frame: &Frame<'_>,
         glyphs: Glyphs,
         fine: Option<Glyphs>,
         output: &'a mut [Cell],
-        full: bool,
+        mut full: bool,
     ) -> Result<Table<'a>, Error> {
         frame.validate()?;
         glyphs.validate()?;
@@ -104,11 +121,22 @@ impl Analyzer {
         if output.len() != frame.cols * frame.rows {
             return Err(Error::Length);
         }
-        self.edges.prepare(frame, full)?;
         self.detail.clear();
         let pass = Pass::new(frame, glyphs, 1);
         coordinates(&mut self.columns, frame.cols, frame.width, 6, 1)?;
         coordinates(&mut self.rows, frame.rows, frame.height, 8, frame.width)?;
+        let level = frame.fine_level;
+        let fine = fine.filter(|_| (2..=4).contains(&level));
+        let lines = 8 / level.max(1) * level;
+        if fine.is_some() {
+            self.prepare_fine(frame)?;
+            let mut rows = self.fine_rows.chunks_exact(lines).zip(self.rows.as_chunks::<8>().0);
+            full |= frame.cols * 18 <= frame.width || !rows.all(|(fine, rows)| fine.iter().all(|y| rows.contains(y)));
+        }
+        self.edges.prepare(frame, full)?;
+        let mut count = 0;
+        let mut fine_pass = None;
+        let mut fine_previous = Light::default();
         let basic = pass.simple && frame.config.quiet <= 0. && frame.config.fog.is_none() && frame.config.aerial <= 0.;
         let mut previous = Light::default();
         for (row, cells) in output.chunks_exact_mut(frame.cols).enumerate() {
@@ -137,7 +165,8 @@ impl Analyzer {
                 self.edges.sample(frame, offsets, &self.columns);
                 &self.edges.codes
             };
-            let ys = &scans(offsets, codes, frame.width, full);
+            let traced = if full { &[][..] } else { offsets };
+            let ys = &scans(offsets, codes, frame.width, traced);
             for (x, (cell, xs)) in cells.iter_mut().zip(self.columns.as_chunks::<6>().0).enumerate() {
                 let s = if !basic {
                     pass.collect(xs, ys)
@@ -148,9 +177,26 @@ impl Analyzer {
                 };
                 *cell = pass.shade(x, row, &s, paper, &mut previous);
             }
-        }
-        if let Some(g) = fine {
-            self.divide(frame, g, output)?;
+            let Some(g) = fine else { continue };
+            let marked = cells.iter().filter(|c| c.mode == 1).count();
+            count += marked;
+            if count > MAX_FINE_CELLS {
+                self.detail.clear();
+            } else if marked > 0 {
+                if sky {
+                    self.edges.sample(frame, offsets, &self.columns);
+                }
+                let ys = scans(&self.fine_rows[row * lines..][..lines], &self.edges.codes, frame.width, traced);
+                self.detail.try_reserve(marked * level * level).map_err(|_| Error::Allocation)?;
+                fine_pass.get_or_insert_with(|| Pass::new(frame, g, level)).divide(
+                    row,
+                    cells,
+                    &self.fine_columns,
+                    &ys[..lines],
+                    &mut fine_previous,
+                    &mut self.detail,
+                );
+            }
         }
         Ok(Table { edges: &self.edges.codes, coarse: output, detail: &self.detail })
     }
@@ -161,39 +207,29 @@ impl Analyzer {
         if parent.len() != frame.cols * frame.rows {
             return Err(Error::Length);
         }
-        self.edges.prepare(frame, true)?;
         self.detail.clear();
-        self.divide(frame, glyphs, parent)?;
+        let level = frame.fine_level;
+        let count = parent.iter().filter(|c| c.mode == 1).count();
+        if !(2..=4).contains(&level) || !(1..=MAX_FINE_CELLS).contains(&count) {
+            return Ok(&self.detail);
+        }
+        self.edges.prepare(frame, true)?;
+        self.prepare_fine(frame)?;
+        self.detail.try_reserve_exact(count * level * level).map_err(|_| Error::Allocation)?;
+        let pass = Pass::new(frame, glyphs, level);
+        let mut previous = Light::default();
+        let rows = self.fine_rows.chunks_exact(8 / level * level);
+        for (row, (cells, offsets)) in parent.chunks_exact(frame.cols).zip(rows).enumerate() {
+            let ys = scans(offsets, &self.edges.codes, frame.width, &[]);
+            pass.divide(row, cells, &self.fine_columns, &ys[..offsets.len()], &mut previous, &mut self.detail);
+        }
         Ok(&self.detail)
     }
 
-    fn divide(&mut self, frame: &Frame<'_>, g: Glyphs, output: &[Cell]) -> Result<(), Error> {
+    fn prepare_fine(&mut self, frame: &Frame<'_>) -> Result<(), Error> {
         let level = frame.fine_level;
-        if (2..=4).contains(&level) {
-            let edges = &self.edges.codes;
-            let mut previous = Light::default();
-            let count = output.iter().filter(|c| c.mode == 1).count();
-            if (1..=MAX_FINE_CELLS).contains(&count) {
-                let pass = Pass::new(frame, g, level);
-                let (sx, sy) = (6 / level, 8 / level);
-                coordinates(&mut self.columns, frame.cols * level, frame.width, sx, 1)?;
-                coordinates(&mut self.rows, frame.rows * level, frame.height, sy, frame.width)?;
-                self.detail.try_reserve_exact(count * level * level).map_err(|_| Error::Allocation)?;
-                for (i, _) in output.iter().enumerate().filter(|(_, c)| c.mode == 1) {
-                    let x0 = i % frame.cols * level;
-                    let y0 = i / frame.cols * level;
-                    for y in y0..y0 + level {
-                        let paper = pass.sky_paper(y);
-                        let ys = scans(&self.rows[y * sy..][..sy], edges, frame.width, true);
-                        for x in x0..x0 + level {
-                            let s = pass.collect(&self.columns[x * sx..][..sx], &ys[..sy]);
-                            self.detail.push(pass.shade(x, y, &s, paper, &mut previous));
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
+        coordinates(&mut self.fine_columns, frame.cols * level, frame.width, 6 / level, 1)?;
+        coordinates(&mut self.fine_rows, frame.rows * level, frame.height, 8 / level, frame.width)
     }
 }
 
@@ -467,6 +503,27 @@ impl<'a> Pass<'a> {
             }
         }
         s
+    }
+
+    fn divide(
+        &self,
+        row: usize,
+        cells: &[Cell],
+        columns: &[usize],
+        ys: &[Scan<'_>],
+        previous: &mut Light,
+        detail: &mut Vec<Cell>,
+    ) {
+        let level = self.frame.fine_level;
+        for (col, _) in cells.iter().enumerate().filter(|(_, c)| c.mode == 1) {
+            for (y, ys) in ys.chunks_exact(8 / level).enumerate() {
+                let y = row * level + y;
+                let paper = self.sky_paper(y);
+                for (x, xs) in columns.chunks_exact(6 / level).enumerate().skip(col * level).take(level) {
+                    detail.push(self.shade(x, y, &self.collect(xs, ys), paper, previous));
+                }
+            }
+        }
     }
 
     fn collect(&self, xs: &[usize], ys: &[Scan<'_>]) -> Samples {

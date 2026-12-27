@@ -21,9 +21,11 @@ red in the low byte.
 
 Call `Analyzer::analyze_cells` for the coarse grid alone. It traces only
 sampled rows and keeps eight rows of edge codes. When the grid uses at most
-one third of a row, only sampled columns need a gradient. For the full edge map
-or fine cells, call `Analyzer::analyze`. Both take glyph counts after font
-filtering and an output slice of exactly `cols * rows` cells. Each eight-byte
+one third of a row, only sampled columns need a gradient.
+`Analyzer::analyze_detail` adds fine cells from the same eight rows. It traces
+the full map only if they sample other rows or columns. For the full edge map,
+call `Analyzer::analyze`. All take glyph counts after font filtering
+and an output slice of exactly `cols * rows` cells. Each eight-byte
 cell holds RGB ink, the glyph index, RGB paper and a mode byte (0 ordinary,
 1 divided, 2 plain). The full table borrows the output, the edge map
 and detail cells in parent order, then row order. Pass fine glyph counts
@@ -85,7 +87,8 @@ byte transition in that bucket. Tests check both sides of the transitions.
 
 The ordinary compositor prepares masks by scanline for cells of at most
 1,024 pixels. It blends adjacent paper rows before applying the ink.
-A row with no active glyphs needs only paper. Crisp cells can share a
+A row with no active glyphs needs only paper. Fine cells are painted over
+the finished row. Crisp cells can share a
 finished span if the cells are equal and no position-dependent effect
 applies. Plain cells sample the raster at their own coordinates.
 `unit_blend` requires zero vignette and no level quantization.

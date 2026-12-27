@@ -282,6 +282,16 @@ impl<R: Read> Input<R> {
         if streamed != output {
             return Err(Error::other(format!("streaming table {index} differs from full analysis")));
         }
+        let rows = analyzer
+            .analyze_detail(&frame, glyphs, Some(glyphs), &mut streamed)
+            .map_err(|e| Error::other(format!("detail table {index}: {e:?}")))?
+            .to_vec();
+        let table = analyzer
+            .analyze(&frame, glyphs, Some(glyphs), &mut output)
+            .map_err(|e| Error::other(format!("table {index}: {e:?}")))?;
+        if rows != table.detail || streamed != table.coarse {
+            return Err(Error::other(format!("detail table {index} differs from full analysis")));
+        }
         counts.cells += coarse.len() + detail.len();
         counts.edges += edges.len();
         Ok(())

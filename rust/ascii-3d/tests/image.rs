@@ -153,9 +153,60 @@ fn changing_atlases_and_plain_runs_match_the_general_path() {
         let mut got = vec![0; w * h * 4];
         let mut expected = got.clone();
         composer.compose(&image, w, h, &mut got).expect("ordinary");
-        image.fine = Some(atlas);
+        let general = Frame { config: Config { vignette: 1e-30, ..frame.config }, ..frame };
+        image.frame = &general;
         reference.compose(&image, w, h, &mut expected).expect("general");
         assert_eq!(got, expected);
+    }
+}
+
+#[test]
+fn detailed_cells_over_quick_rows_match_the_general_path() {
+    let mut composer = Composer::default();
+    let mut reference = Composer::default();
+    let info = [[0; 4]; 20];
+    let depth = [0.5; 20];
+    let color = |i: usize| [(i * 37) as u8, (i * 91) as u8, (i * 53) as u8];
+    let cell = |i: usize, mode: u8| Cell { ink: color(i), paper: color(i + 3), glyph: (i % 6) as u8, mode };
+    let coarse: Vec<_> = (0..20).map(|i| cell(i, [1, 0, 1, 1, 0, 2, 1][i % 7])).collect();
+    let marked = coarse.iter().filter(|c| c.mode == 1).count();
+    for level in [2, 3, 4] {
+        let detail: Vec<_> = (0..marked * level * level).map(|i| cell(i * 5, 0)).collect();
+        for (cw, ch) in [(6, 10), (8, 12), (7, 9), (4, 4)] {
+            let frame = Frame {
+                width: 5,
+                height: 4,
+                cols: 5,
+                rows: 4,
+                cell: [cw, ch],
+                pixels: &[77; 80],
+                info: &info,
+                depth: &depth,
+                fine_level: level,
+                ..Frame::default()
+            };
+            let general = Frame { config: Config { vignette: 1e-30, ..frame.config }, ..frame };
+            let small = [cw / level, ch / level];
+            let alpha: Vec<_> = (0..cw * ch * 5).map(|i| (i * 67) as u8).collect();
+            for used in [detail.len(), detail.len() - level * level, 0] {
+                let mut image = Image {
+                    frame: &frame,
+                    atlas: Masks { slot: frame.cell, alpha: &alpha },
+                    coarse: &coarse,
+                    fine: Some(Masks { slot: small, alpha: &alpha[..small[0] * small[1] * 5] }),
+                    detail: &detail[..used],
+                };
+                for (w, h) in [(cw * 5, ch * 4), (cw * 5 - 3, ch * 4 - 1), (cw + 1, ch)] {
+                    let mut got = vec![0; w * h * 4];
+                    let mut expected = got.clone();
+                    composer.compose(&image, w, h, &mut got).expect("quick");
+                    image.frame = &general;
+                    reference.compose(&image, w, h, &mut expected).expect("general");
+                    image.frame = &frame;
+                    assert_eq!(got, expected, "{level} {cw} {used} {w}");
+                }
+            }
+        }
     }
 }
 

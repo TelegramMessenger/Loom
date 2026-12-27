@@ -119,6 +119,13 @@ fn fine_cell_limit_does_not_truncate_a_table() {
     frame.fine_rects = &[[0., 0., 4096., 1.]];
     let table = analyzer.analyze(&frame, glyphs, Some(glyphs), &mut out).expect("at limit");
     assert_eq!(table.detail.len(), 4096 * 4);
+    (frame.width, frame.height) = (241, 17);
+    (frame.cols, frame.rows) = (241, 17);
+    for (rects, expected) in [(&[[0., 0., 241., 17.]], 0), (&[[0., 0., 240., 17.]], 240 * 17 * 4)] {
+        frame.fine_rects = rects;
+        let detail = analyzer.analyze_detail(&frame, glyphs, Some(glyphs), &mut out).expect("rows");
+        assert_eq!(detail.len(), expected);
+    }
 }
 
 #[test]
@@ -246,6 +253,94 @@ fn sky_bands_preserve_stars_and_grass_dimming() {
         assert_eq!(streamed, full);
     }
 }
+
+#[test]
+fn fine_cells_follow_their_place_in_the_parent() {
+    let (width, height) = (18, 24);
+    let place = |i: usize| i / width / 4 * 6 + i % width / 3;
+    let pixels: Vec<_> = (0..width * height).flat_map(|i| [(place(i) * 7) as u8; 4]).collect();
+    let info = vec![[128, 7, 0, 128]; width * height];
+    let mut frame = Frame {
+        width,
+        height,
+        cols: 6,
+        rows: 6,
+        pixels: &pixels,
+        info: &info,
+        config: Config { edges: false, ..Config::default() },
+        ..Frame::default()
+    };
+    let glyphs = Glyphs::default();
+    let mut analyzer = Analyzer::default();
+    let mut small = [Cell::default(); 36];
+    analyzer.analyze_cells(&frame, glyphs, &mut small).expect("small");
+    (frame.cols, frame.rows, frame.fine_level) = (3, 3, 2);
+    frame.fine_rects = &[[1., 0., 3., 1.], [0., 2., 1., 3.]];
+    let detail = analyzer.analyze_detail(&frame, glyphs, Some(glyphs), &mut [Cell::default(); 9]).expect("detail");
+    let expected = [2, 3, 8, 9, 4, 5, 10, 11, 24, 25, 30, 31].map(|i| small[i].paper);
+    assert!(detail.iter().map(|c| c.paper).eq(expected));
+}
+
+#[test]
+fn detail_from_shared_rows_matches_the_full_map() {
+    let mut analyzer = Analyzer::default();
+    let mut state = 7u32;
+    let mut next = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state >> 24) as u8
+    };
+    let mut refined = 0;
+    for (width, height, cols, rows) in
+        [(61, 87, 9, 7), (240, 160, 40, 20), (33, 11, 28, 9), (300, 9, 11, 3), (95, 90, 90, 90)]
+    {
+        let n = width * height;
+        for (step, level) in [(1, 2), (5, 2), (5, 3), (9, 4)] {
+            let mut pixels: Vec<_> = (0..4 * n).map(|_| next()).collect();
+            for y in 1..height {
+                if y % 7 != 0 {
+                    pixels.copy_within((y - 1) * width * 4..y * width * 4, y * width * 4);
+                }
+            }
+            let info: Vec<_> = (0..n)
+                .map(|i| {
+                    let distance = if i / width % 16 < 8 { ((i / step) * 29) as u8 } else { 255 };
+                    [distance, [6, 7, 6, 7, 7, 0, 5, 1][next() as usize % 8], 0, next()]
+                })
+                .collect();
+            let depth: Vec<_> = info.iter().map(|p| p[0] as f32 / 255.).collect();
+            for rects in [&[[2., 1., 4., 3.]][..], &[[1., 0., 2., 1.], [6., 2., 9., 3.]], &[[0., 0., 99., 99.]]] {
+                for edges in [true, false] {
+                    let frame = Frame {
+                        width,
+                        height,
+                        cols,
+                        rows,
+                        pixels: &pixels,
+                        info: &info,
+                        depth: &depth,
+                        fine_level: level,
+                        fine_rects: rects,
+                        config: Config { edges, edge_threshold: 0.02, ..Config::default() },
+                        ..Frame::default()
+                    };
+                    let glyphs = Glyphs::default();
+                    let mut full = vec![Cell::default(); cols * rows];
+                    let mut streamed = full.clone();
+                    let expected =
+                        analyzer.analyze(&frame, glyphs, Some(glyphs), &mut full).expect("full").detail.to_vec();
+                    let detail =
+                        analyzer.analyze_detail(&frame, glyphs, Some(glyphs), &mut streamed).expect("rows").to_vec();
+                    assert_eq!(full, streamed);
+                    assert_eq!(detail, expected);
+                    assert_eq!(analyzer.refine(&frame, glyphs, &full).expect("refined"), expected);
+                    refined += detail.len();
+                }
+            }
+        }
+    }
+    assert!(refined > 10_000);
+}
+
 #[test]
 fn nan_hue_does_not_shift_the_color() {
     let mut f = single();

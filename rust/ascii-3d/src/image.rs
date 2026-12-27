@@ -306,18 +306,29 @@ fn plain_row(
 }
 
 impl Image<'_> {
-    fn subcell(&self, atlas: Masks<'_>, start: usize, x: usize, y: usize, steps: f32) -> Rgb {
-        let f = self.frame;
-        let [cw, ch] = f.cell;
-        let level = f.fine_level;
-        let (w, h) = ((cw / level).max(1), (ch / level).max(1));
-        let (col, row) = (x / cw * level, y / ch * level);
-        let sx = (x / w).min(col + level - 1);
-        let sy = (y / h).min(row + level - 1);
-        let cell = self.detail[start + (sy - row) * level + sx - col];
-        let mask = atlas.line((y - sy * h).min(h - 1))(cell.glyph);
-        let cover = mask.get((x - sx * w).min(w - 1)).copied().unwrap_or(0);
-        blend(quantize(color(cell.paper), steps), quantize(color(cell.ink), steps), UNIT[cover as usize])
+    fn details<'a>(
+        &self,
+        atlas: Masks<'a>,
+        start: usize,
+        col: usize,
+        y: usize,
+        steps: f32,
+    ) -> impl Fn(usize) -> Rgb + use<'a> {
+        let [cw, ch] = self.frame.cell;
+        let level = self.frame.fine_level;
+        let (w, h) = (cw / level, ch / level);
+        let (left, top) = (col * level, y / ch * level);
+        let sy = (y / h).min(top + level - 1);
+        let masks = atlas.line((y - sy * h).min(h - 1));
+        let parts: [_; 4] = std::array::from_fn(|k| {
+            let cell = self.detail[start + (sy - top) * level + k.min(level - 1)];
+            (quantize(color(cell.paper), steps), quantize(color(cell.ink), steps), masks(cell.glyph))
+        });
+        move |x| {
+            let sx = (x / w).min(left + level - 1);
+            let (paper, ink, mask) = parts[sx - left];
+            blend(paper, ink, UNIT[mask.get((x - sx * w).min(w - 1)).copied().unwrap_or(0) as usize])
+        }
     }
 }
 
@@ -467,7 +478,7 @@ impl Composer {
         let vig = (f.config.vignette * 0.225).max(0.);
         let (gw, gh) = ((f.cols * cw) as f32, (f.rows * ch) as f32);
         let unit = unit_blend(vig, steps);
-        let fast = !crisp && unit && block == 0 && cw * ch <= 1024;
+        let fast = !crisp && unit && cw * ch <= 1024;
         if !fast {
             resize(&mut self.tiles, f.cols, Tile::default())?;
         }
@@ -491,6 +502,7 @@ impl Composer {
         }
         let mut glyphs = 0u64;
         let mut next = 0;
+        let mut starts = 0..0;
         let mut previous = None;
         let row_cells = |y: usize| &image.coarse[y * f.cols..][..f.cols];
         for (y, line) in pixels.chunks_exact_mut(width * 4).enumerate() {
@@ -498,6 +510,11 @@ impl Composer {
             let place = Place::new(y, ch, f.rows, height);
             if y % ch == 0 && fast {
                 glyphs = self.start_row(row_cells(row), cw, width);
+                if block > 0 {
+                    let marked = row_cells(row).iter().filter(|c| c.mode == 1).count();
+                    starts = next..(next + marked * block).min(image.detail.len());
+                    next = starts.end;
+                }
             } else if y % ch == 0 {
                 let mid_y = ((row * ch) as f32 + ch as f32 * 0.5) / height as f32 * 2. - 1.;
                 for (col, (tile, c)) in self.tiles.iter_mut().zip(row_cells(row)).enumerate() {
@@ -533,6 +550,18 @@ impl Composer {
                 for run in &self.plain {
                     plain_row(f, vertical, &self.taps[run.clone()], &mut dst[run.clone()], true, |_| 1.)?;
                 }
+                if let Some(fine) = image.fine
+                    && !starts.is_empty()
+                {
+                    let marked = row_cells(row).iter().enumerate().filter(|(_, c)| c.mode == 1);
+                    for ((col, _), start) in marked.zip(starts.clone().step_by(block)) {
+                        let color = image.details(fine, start, col, y, steps);
+                        for (x, out) in dst.iter_mut().enumerate().skip(col * cw).take(cw) {
+                            let Rgb(r, g, b) = color(x);
+                            *out = [byte(r), byte(g), byte(b), 255];
+                        }
+                    }
+                }
                 continue;
             }
             let masks = image.atlas.line(y % ch);
@@ -562,10 +591,12 @@ impl Composer {
                     draw_crisp(span, mask, tile);
                     continue;
                 }
+                let details =
+                    tile.detail.zip(image.fine).map(|(start, fine)| image.details(fine, start, col, y, steps));
                 for (k, dst) in span.iter_mut().enumerate() {
                     let x = col * cw + k;
-                    let c = if let (Some(start), Some(fine)) = (tile.detail, image.fine) {
-                        image.subcell(fine, start, x, y, steps)
+                    let c = if let Some(color) = &details {
+                        color(x)
                     } else {
                         let cover = mask.get(k).copied().unwrap_or(0);
                         let base = if crisp {
