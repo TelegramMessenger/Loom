@@ -130,7 +130,10 @@ class SwiftFrames(unittest.TestCase):
                 return cache_path(root, [swift, "pixels", bundle, scale], dict(env, **extra))
 
             initial = key()
-            (catalog / "bundles").mkdir()
+            other_bundle = catalog / "bundles" / "13" / "day"
+            other_bundle.mkdir(parents=True)
+            (other_bundle / "a").write_bytes(b"other bundle art")
+            (catalog / "manifest.json").write_text("{}")
             self.assertEqual(initial, key())
             values = [initial, key("2"), key(LOOM_PROOF_WHITE_HOST="1")]
             (catalog / "night/a").write_bytes(b"art")
@@ -140,3 +143,84 @@ class SwiftFrames(unittest.TestCase):
             swift.write_bytes(b"other recorder")
             values.append(key())
             self.assertEqual(len(set(values)), len(values))
+
+    @patch("swift_frames.linked_libraries", return_value=())
+    def test_nested_asset_edit_records_fresh_bytes_with_unchanged_directory_times(self, _):
+        cases = (
+            ("PROFILE", "profile", "modules"),
+            ("STRINGS", "strings", "locales"),
+            ("SLOT_ROOT", "slots", "stickers"),
+            ("PICTURE_CATALOG", "art", "day/images"),
+            ("PICTURE_CATALOG", "art", "night/images"),
+        )
+        for name, directory, subfolder in cases:
+            with self.subTest(name=name, subfolder=subfolder), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                swift = root / "swift"
+                swift.write_bytes(b"recorder")
+                bundle = root / "bundle"
+                bundle.mkdir()
+                assets = root / directory
+                if name == "PICTURE_CATALOG":
+                    (assets / "day").mkdir(parents=True)
+                    (assets / "night").mkdir()
+                nested = assets / subfolder
+                nested.mkdir(parents=True)
+                asset = nested / "asset.dat"
+                asset.write_bytes(b"old")
+                modified = {path: path.stat().st_mtime_ns for path in (assets, nested.parent, nested)}
+                command = [swift, "pixels", bundle, "1"]
+                env = {"LOOM_PROOF_" + name: str(assets)}
+
+                def record(out):
+                    out.write(asset.read_bytes())
+
+                original = cache_path(root, command, env)
+                populate(original, record)
+                with patch.object(Path, "open", side_effect=AssertionError("unchanged files are already fingerprinted")):
+                    self.assertEqual(original, cache_path(root, command, env))
+                asset.write_bytes(b"changed bytes")
+                self.assertEqual(modified, {path: path.stat().st_mtime_ns for path in modified})
+                updated = cache_path(root, command, env)
+                populate(updated, record)
+                self.assertEqual(gzip.decompress(original.read_bytes()), b"old")
+                self.assertEqual(gzip.decompress(updated.read_bytes()), b"changed bytes")
+                self.assertNotEqual(original, updated)
+
+    @patch("swift_frames.linked_libraries", return_value=())
+    def test_catalog_key_tracks_added_removed_and_renamed_entries_with_unchanged_directory_time(self, _):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            swift = root / "swift"
+            swift.write_bytes(b"recorder")
+            bundle = root / "bundle"
+            bundle.mkdir()
+            catalog = root / "art"
+            (catalog / "day").mkdir(parents=True)
+            night = catalog / "night"
+            night.mkdir()
+            original = night / "original"
+            original.write_bytes(b"art")
+            timestamps = night.stat()
+            command = [swift, "pixels", bundle, "1"]
+            env = {"LOOM_PROOF_PICTURE_CATALOG": str(catalog)}
+
+            def key():
+                os.utime(night, ns=(timestamps.st_atime_ns, timestamps.st_mtime_ns))
+                self.assertEqual(night.stat().st_mtime_ns, timestamps.st_mtime_ns)
+                return cache_path(root, command, env)
+
+            initial = key()
+            extra = night / "extra"
+            extra.write_bytes(b"extra art")
+            added = key()
+            with self.subTest(change="add"):
+                self.assertNotEqual(initial, added)
+            extra.unlink()
+            removed = key()
+            with self.subTest(change="remove"):
+                self.assertNotEqual(added, removed)
+                self.assertEqual(initial, removed)
+            original.rename(night / "renamed")
+            with self.subTest(change="rename"):
+                self.assertNotEqual(removed, key())

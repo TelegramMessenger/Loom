@@ -3,6 +3,7 @@ import functools
 import gzip
 import hashlib
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -21,31 +22,48 @@ files = {}
 asset_lock = threading.Lock()
 
 
-def fingerprint(path):
-    stat = path.stat()
-    identity = stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+def fingerprint(path, info=None):
+    if info is None:
+        info = os.stat(path)
+    identity = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
     if identity not in files:
         result = hashlib.sha256()
-        with path.open("rb") as source:
+        with Path(path).open("rb") as source:
             for block in iter(lambda: source.read(262144), b""):
                 result.update(block)
         files[identity] = result.digest()
     return files[identity]
 
 
+def file_entries(folder, relative=Path()):
+    with os.scandir(folder) as scan:
+        entries = [(relative / entry.name, entry) for entry in scan]
+    if os.name == "nt" and len({name for name, _ in entries}) != len(entries):
+        base = Path(folder)
+        yield from ((relative / path.relative_to(base), path) for path in base.rglob("*"))
+        return
+    for name, entry in entries:
+        if entry.is_dir(follow_symlinks=False):
+            yield from file_entries(entry.path, name)
+        else:
+            yield name, entry.path
+
+
 def digest(folder):
     if folder.is_file():
         return fingerprint(folder)
     result = hashlib.sha256()
-    for file in sorted(folder.rglob("*")):
-        if file.is_file():
-            result.update(os.fsencode(file.relative_to(folder)) + b"\0" + fingerprint(file))
+    if folder.is_dir():
+        for name, file in sorted(file_entries(folder), key=lambda item: item[0]):
+            try:
+                info = os.stat(file)
+            except OSError:
+                if Path(file).is_file():
+                    raise
+                continue
+            if stat.S_ISREG(info.st_mode):
+                result.update(os.fsencode(name) + b"\0" + fingerprint(file, info))
     return result.digest()
-
-
-@functools.cache
-def assets(folder, modified):
-    return digest(folder)
 
 
 @functools.cache
@@ -78,7 +96,8 @@ def cache_path(root, command, env):
             paths = (folder / "day", folder / "night") if name == "PICTURE_CATALOG" else (folder,)
             for path in paths:
                 with asset_lock:
-                    key.update(assets(path, path.stat().st_mtime_ns))
+                    path.stat()
+                    key.update(digest(path))
     for name in ("LOOM_PROOF_SLOT_ONCE", "LOOM_PROOF_BENCH_PICTURES", "LOOM_PROOF_WHITE_HOST",
                  "LOOM_PROOF_SLOT_AUDIT", "LOOM_CAPTURE_RETAIN_RESOURCES"):
         key.update(name.encode() + b"\0" + env.get(name, "").encode() + b"\0")
