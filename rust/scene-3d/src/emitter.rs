@@ -1,5 +1,6 @@
 use super::*;
 const STEP: f32 = 1. / 60.;
+const TILE: usize = 64;
 impl Trust {
     pub fn particles(self) -> usize {
         match self {
@@ -13,6 +14,9 @@ impl Trust {
 pub struct Keys {
     times: Vec<f32>,
     segments: Vec<(V4, V4)>,
+    small_times: [f32; 4],
+    small_a: [V4; 5],
+    small_b: [V4; 5],
 }
 impl Keys {
     pub fn new(data: &[(f32, V4)]) -> Option<Self> {
@@ -33,14 +37,119 @@ impl Keys {
             last = t
         }
         segments.push((value, [0.; 4]));
-        Some(Self { times, segments })
+        let mut small_times = [f32::INFINITY; 4];
+        let mut small_a = [[0.0; 4]; 5];
+        let mut small_b = [[0.0; 4]; 5];
+        if times.len() <= 4 {
+            for (i, &t) in times.iter().enumerate() {
+                small_times[i] = t;
+            }
+            for (i, &(a, b)) in segments.iter().enumerate() {
+                small_a[i] = a;
+                small_b[i] = b;
+            }
+        }
+        Some(Self {
+            times,
+            segments,
+            small_times,
+            small_a,
+            small_b,
+        })
     }
     pub fn times(&self) -> &[f32] {
         &self.times
     }
+    #[inline]
     pub fn at(&self, t: f32) -> V4 {
-        let (a, b) = self.segments[self.times.partition_point(|x| *x <= t)];
+        let mut idx = 0usize;
+        for &time in &self.times {
+            idx += usize::from(time <= t);
+        }
+        let (a, b) = self.segments[idx];
         add(a, scale(b, t))
+    }
+    fn eval_scalar_slice(&self, ts: &[f32], out: &mut [f32]) {
+        if self.times.len() <= 4 {
+            let [t0, t1, t2, t3] = self.small_times;
+            let [a0, a1, a2, a3, a4] = [
+                self.small_a[0][0],
+                self.small_a[1][0],
+                self.small_a[2][0],
+                self.small_a[3][0],
+                self.small_a[4][0],
+            ];
+            let [b0, b1, b2, b3, b4] = [
+                self.small_b[0][0],
+                self.small_b[1][0],
+                self.small_b[2][0],
+                self.small_b[3][0],
+                self.small_b[4][0],
+            ];
+            for (o, &t) in out.iter_mut().zip(ts) {
+                let mut a = a0;
+                let mut b = b0;
+                if t0 <= t { a = a1; b = b1; }
+                if t1 <= t { a = a2; b = b2; }
+                if t2 <= t { a = a3; b = b3; }
+                if t3 <= t { a = a4; b = b4; }
+                *o = a + b * t;
+            }
+        } else {
+            for (o, &t) in out.iter_mut().zip(ts) {
+                *o = self.at(t)[0];
+            }
+        }
+    }
+    fn eval_color_slice(
+        &self,
+        ts: &[f32],
+        r: &mut [f32],
+        g: &mut [f32],
+        b: &mut [f32],
+        a: &mut [f32],
+    ) {
+        let len = ts.len().min(r.len()).min(g.len()).min(b.len()).min(a.len());
+        let ts = &ts[..len];
+        let (r, g, b, a) = (&mut r[..len], &mut g[..len], &mut b[..len], &mut a[..len]);
+        if self.times.len() <= 4 {
+            let [t0, t1, t2, t3] = self.small_times;
+            let sa = self.small_a;
+            let sb = self.small_b;
+            for k in 0..len {
+                let t = ts[k];
+                let (mut ar, mut ag, mut ab, mut aa) = (sa[0][0], sa[0][1], sa[0][2], sa[0][3]);
+                let (mut br, mut bg, mut bb, mut ba) = (sb[0][0], sb[0][1], sb[0][2], sb[0][3]);
+                if t0 <= t {
+                    (ar, ag, ab, aa) = (sa[1][0], sa[1][1], sa[1][2], sa[1][3]);
+                    (br, bg, bb, ba) = (sb[1][0], sb[1][1], sb[1][2], sb[1][3]);
+                }
+                if t1 <= t {
+                    (ar, ag, ab, aa) = (sa[2][0], sa[2][1], sa[2][2], sa[2][3]);
+                    (br, bg, bb, ba) = (sb[2][0], sb[2][1], sb[2][2], sb[2][3]);
+                }
+                if t2 <= t {
+                    (ar, ag, ab, aa) = (sa[3][0], sa[3][1], sa[3][2], sa[3][3]);
+                    (br, bg, bb, ba) = (sb[3][0], sb[3][1], sb[3][2], sb[3][3]);
+                }
+                if t3 <= t {
+                    (ar, ag, ab, aa) = (sa[4][0], sa[4][1], sa[4][2], sa[4][3]);
+                    (br, bg, bb, ba) = (sb[4][0], sb[4][1], sb[4][2], sb[4][3]);
+                }
+                r[k] *= ar + br * t;
+                g[k] *= ag + bg * t;
+                b[k] *= ab + bb * t;
+                a[k] *= aa + ba * t;
+            }
+        } else {
+            for k in 0..len {
+                let c = self.at(ts[k]);
+                r[k] *= c[0];
+                g[k] *= c[1];
+                b[k] *= c[2];
+                a[k] *= c[3];
+            }
+        }
     }
 }
 #[derive(Debug, Clone, Copy)]
@@ -87,6 +196,90 @@ impl Field {
         } else {
             let q = dot(d, d).max(0.01);
             scale(d, self.strength / (q * q.sqrt()))
+        }
+    }
+    fn accumulate_slice(
+        self,
+        px: &[f32],
+        py: &[f32],
+        pz: &[f32],
+        ax: &mut [f32],
+        ay: &mut [f32],
+        az: &mut [f32],
+    ) {
+        let len = px
+            .len()
+            .min(py.len())
+            .min(pz.len())
+            .min(ax.len())
+            .min(ay.len())
+            .min(az.len());
+        let (px, py, pz) = (&px[..len], &py[..len], &pz[..len]);
+        let (ax, ay, az) = (&mut ax[..len], &mut ay[..len], &mut az[..len]);
+        let [atx, aty, atz] = self.at;
+        let strength = self.strength;
+        match (self.axis, self.half) {
+            (None, None) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let s = strength / (q * q.sqrt());
+                    ax[k] += dx * s;
+                    ay[k] += dy * s;
+                    az[k] += dz * s;
+                }
+            }
+            (None, Some([hx, hy, hz])) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let inside = (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
+                    let q = (dx * dx + dy * dy + dz * dz).max(0.01);
+                    let s = strength / (q * q.sqrt());
+                    let m = 0u32.wrapping_sub(u32::from(inside));
+                    ax[k] += f32::from_bits((dx * s).to_bits() & m);
+                    ay[k] += f32::from_bits((dy * s).to_bits() & m);
+                    az[k] += f32::from_bits((dz * s).to_bits() & m);
+                }
+            }
+            (Some([ux, uy, uz]), None) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let vx = uy * dz - uz * dy;
+                    let vy = uz * dx - ux * dz;
+                    let vz = ux * dy - uy * dx;
+                    let l = (vx * vx + vy * vy + vz * vz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(l > 1e-6));
+                    let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
+                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    ax[k] += f32::from_bits((vx * s).to_bits() & m);
+                    ay[k] += f32::from_bits((vy * s).to_bits() & m);
+                    az[k] += f32::from_bits((vz * s).to_bits() & m);
+                }
+            }
+            (Some([ux, uy, uz]), Some([hx, hy, hz])) => {
+                for k in 0..len {
+                    let dx = px[k] - atx;
+                    let dy = py[k] - aty;
+                    let dz = pz[k] - atz;
+                    let inside = (dx.abs() <= hx) & (dy.abs() <= hy) & (dz.abs() <= hz);
+                    let vx = uy * dz - uz * dy;
+                    let vy = uz * dx - ux * dz;
+                    let vz = ux * dy - uy * dx;
+                    let l = (vx * vx + vy * vy + vz * vz).sqrt();
+                    let m = 0u32.wrapping_sub(u32::from(inside & (l > 1e-6)));
+                    let safe_l = f32::from_bits((l.to_bits() & m) | (0x3f80_0000 & !m));
+                    let s = strength * (dx * dx + dy * dy + dz * dz).sqrt() / safe_l;
+                    ax[k] += f32::from_bits((vx * s).to_bits() & m);
+                    ay[k] += f32::from_bits((vy * s).to_bits() & m);
+                    az[k] += f32::from_bits((vz * s).to_bits() & m);
+                }
+            }
         }
     }
 }
@@ -155,6 +348,18 @@ impl Default for EmitterSpec {
 }
 fn bounded(x: f32, default: f32, min: f32, max: f32) -> f32 {
     scalar(x.into(), default).clamp(min, max)
+}
+#[inline(always)]
+fn rem_cells(v: f32, cells: f32) -> f32 {
+    if v >= 0.0 && v < 8_388_608.0 {
+        let mut q = (v / cells).floor();
+        if q * cells > v {
+            q -= 1.0;
+        }
+        v - q * cells
+    } else {
+        v % cells
+    }
 }
 impl EmitterSpec {
     fn admitted(&self) -> Self {
@@ -231,8 +436,9 @@ impl EmitterSpec {
         let mut motion = point(scale(p.velocity, self.stretch));
         motion[3] = p.angle;
         let [x, y] = self.frames.map(|i| i.clamp(1, 64) as f32);
-        let frame = if x * y > 1. {
-            p.age * self.fps % (x * y)
+        let cells = x * y;
+        let frame = if cells > 1. {
+            rem_cells(p.age * self.fps, cells)
         } else {
             0.
         };
@@ -261,11 +467,11 @@ pub struct Particle {
     pub size: f32,
     pub angle: f32,
 }
-impl Particle {
-    fn drift(&mut self, t: f32) {
-        self.position = add(self.position, scale(self.velocity, t));
-        self.age += t
-    }
+#[derive(Clone, Copy)]
+struct Style {
+    color: V4,
+    size: f32,
+    angle: f32,
 }
 struct Random(u64);
 impl Random {
@@ -276,6 +482,7 @@ impl Random {
                 .wrapping_add(0x2545f4914f6cdd1d),
         )
     }
+    #[inline(always)]
     fn unit(&mut self) -> f32 {
         self.0 = self
             .0
@@ -283,9 +490,11 @@ impl Random {
             .wrapping_add(1442695040888963407);
         ((((self.0 >> 33) ^ (self.0 >> 14)) as u32) >> 8) as f32 / 16777216.
     }
+    #[inline(always)]
     fn range(&mut self, [a, b]: [f32; 2]) -> f32 {
         if a == b { a } else { a + (b - a) * self.unit() }
     }
+    #[inline(always)]
     fn offset<const N: usize>(&mut self) -> [f32; N] {
         std::array::from_fn(|_| self.unit() - 0.5)
     }
@@ -310,7 +519,12 @@ pub fn varied([r, g, b, a]: V4, delta: V4) -> V4 {
     let s = ((if high > 0. { range / high } else { 0. }) + delta[1]).clamp(0., 1.);
     let v = (high + delta[2]).max(0.);
     let channel = |n: f32| {
-        let k = (n + h * 6.) % 6.;
+        let x = n + h * 6.;
+        let k = if x >= 0. && x < 12. {
+            if x >= 6. { x - 6. } else { x }
+        } else {
+            x % 6.
+        };
         v - v * s * k.min(4. - k).clamp(0., 1.)
     };
     [
@@ -336,14 +550,124 @@ fn basis(d: V) -> [V; 2] {
     ));
     [scale(a, l), scale(cross(n, a), l)]
 }
+#[derive(Default)]
+struct Particles {
+    px: Vec<f32>,
+    py: Vec<f32>,
+    pz: Vec<f32>,
+    vx: Vec<f32>,
+    vy: Vec<f32>,
+    vz: Vec<f32>,
+    age: Vec<f32>,
+    life: Vec<f32>,
+    style: Vec<Style>,
+}
+impl Particles {
+    fn len(&self) -> usize {
+        self.px.len()
+    }
+    fn clear(&mut self) {
+        self.px.clear();
+        self.py.clear();
+        self.pz.clear();
+        self.vx.clear();
+        self.vy.clear();
+        self.vz.clear();
+        self.age.clear();
+        self.life.clear();
+        self.style.clear();
+    }
+    fn truncate(&mut self, len: usize) {
+        self.px.truncate(len);
+        self.py.truncate(len);
+        self.pz.truncate(len);
+        self.vx.truncate(len);
+        self.vy.truncate(len);
+        self.vz.truncate(len);
+        self.age.truncate(len);
+        self.life.truncate(len);
+        self.style.truncate(len);
+    }
+    fn reserve(&mut self, additional: usize) {
+        self.px.reserve(additional);
+        self.py.reserve(additional);
+        self.pz.reserve(additional);
+        self.vx.reserve(additional);
+        self.vy.reserve(additional);
+        self.vz.reserve(additional);
+        self.age.reserve(additional);
+        self.life.reserve(additional);
+        self.style.reserve(additional);
+    }
+    fn push(&mut self, p: Particle) {
+        self.px.push(p.position[0]);
+        self.py.push(p.position[1]);
+        self.pz.push(p.position[2]);
+        self.vx.push(p.velocity[0]);
+        self.vy.push(p.velocity[1]);
+        self.vz.push(p.velocity[2]);
+        self.age.push(p.age);
+        self.life.push(p.life);
+        self.style.push(Style {
+            color: p.color,
+            size: p.size,
+            angle: p.angle,
+        });
+    }
+    fn get(&self, i: usize) -> Particle {
+        let s = self.style[i];
+        Particle {
+            position: [self.px[i], self.py[i], self.pz[i]],
+            velocity: [self.vx[i], self.vy[i], self.vz[i]],
+            color: s.color,
+            age: self.age[i],
+            life: self.life[i],
+            size: s.size,
+            angle: s.angle,
+        }
+    }
+    fn compact(&mut self, runs: &[(usize, usize)]) {
+        fn pack<T: Copy>(buf: &mut Vec<T>, runs: &[(usize, usize)]) {
+            let mut dst = 0usize;
+            for &(start, end) in runs {
+                let len = end - start;
+                if dst != start {
+                    if len >= 64 {
+                        buf.copy_within(start..end, dst);
+                    } else {
+                        for k in 0..len {
+                            buf[dst + k] = buf[start + k];
+                        }
+                    }
+                }
+                dst += len;
+            }
+            buf.truncate(dst);
+        }
+        pack(&mut self.px, runs);
+        pack(&mut self.py, runs);
+        pack(&mut self.pz, runs);
+        pack(&mut self.vx, runs);
+        pack(&mut self.vy, runs);
+        pack(&mut self.vz, runs);
+        pack(&mut self.age, runs);
+        pack(&mut self.life, runs);
+        pack(&mut self.style, runs);
+    }
+}
 pub struct Emitter {
     spec: EmitterSpec,
-    particles: Vec<Particle>,
+    particles: Particles,
+    runs: Vec<(usize, usize)>,
+    ax: Vec<f32>,
+    ay: Vec<f32>,
+    az: Vec<f32>,
     random: Random,
     due: f32,
     warmed: bool,
     base: V4,
     axes: [V; 2],
+    spread_drop: f32,
 }
 impl Emitter {
     pub fn new(s: &EmitterSpec) -> Self {
@@ -352,12 +676,18 @@ impl Emitter {
             .across
             .or_else(|| spec.direction.map(basis))
             .unwrap_or_default();
+        let spread_drop = 1. - spec.spread.cos();
         Self {
             random: Random::new(spec.seed),
             base: linear(spec.color),
             axes,
+            spread_drop,
             spec,
-            particles: vec![],
+            particles: Particles::default(),
+            runs: Vec::new(),
+            ax: Vec::new(),
+            ay: Vec::new(),
+            az: Vec::new(),
             due: 0.,
             warmed: false,
         }
@@ -365,11 +695,20 @@ impl Emitter {
     pub fn spec(&self) -> &EmitterSpec {
         &self.spec
     }
-    pub fn particles(&self) -> &[Particle] {
-        &self.particles
+    pub fn len(&self) -> usize {
+        self.particles.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.particles.len() == 0
+    }
+    pub fn particle(&self, i: usize) -> Particle {
+        self.particles.get(i)
+    }
+    pub fn particles(&self) -> Vec<Particle> {
+        (0..self.particles.len()).map(|i| self.particles.get(i)).collect()
     }
     pub fn active(&self) -> bool {
-        self.spec.speed > 0. && (self.spec.rate > 0. || !self.particles.is_empty())
+        self.spec.speed > 0. && (self.spec.rate > 0. || self.particles.len() > 0)
     }
     pub fn update(&mut self, s: &EmitterSpec) {
         let mut new = Self::new(s);
@@ -381,6 +720,10 @@ impl Emitter {
             self.particles.clear()
         }
         new.particles = std::mem::take(&mut self.particles);
+        new.runs = std::mem::take(&mut self.runs);
+        new.ax = std::mem::take(&mut self.ax);
+        new.ay = std::mem::take(&mut self.ay);
+        new.az = std::mem::take(&mut self.az);
         *self = new
     }
     pub fn advance(&mut self, dt: f32, world: Matrix, budget: usize) {
@@ -400,33 +743,188 @@ impl Emitter {
             }
         }
     }
+    pub fn instances_into(&self, out: &mut Vec<Instance>) {
+        let n = self.particles.len();
+        out.clear();
+        out.reserve(n);
+        let s = &self.spec;
+        let [fx, fy] = s.frames.map(|i| i.clamp(1, 64) as f32);
+        let cells = fx * fy;
+        let animate = cells > 1.;
+        let fps = s.fps;
+        let stretch = s.stretch;
+        let p = &self.particles;
+        let (px, py, pz) = (&p.px[..n], &p.py[..n], &p.pz[..n]);
+        let (vx, vy, vz) = (&p.vx[..n], &p.vy[..n], &p.vz[..n]);
+        let (age, life) = (&p.age[..n], &p.life[..n]);
+        let style = &p.style[..n];
+
+        let mut ts = [0.0f32; TILE];
+        let mut r = [0.0f32; TILE];
+        let mut g = [0.0f32; TILE];
+        let mut b = [0.0f32; TILE];
+        let mut a = [0.0f32; TILE];
+        let mut sz = [0.0f32; TILE];
+        let mut op = [0.0f32; TILE];
+        let mut fr = [0.0f32; TILE];
+        let mut base = 0usize;
+        while base < n {
+            let len = (n - base).min(TILE);
+            let ages = &age[base..base + len];
+            let lifes = &life[base..base + len];
+            let styles = &style[base..base + len];
+            for k in 0..len {
+                ts[k] = ages[k] / lifes[k];
+            }
+            for k in 0..len {
+                let st = styles[k];
+                r[k] = st.color[0];
+                g[k] = st.color[1];
+                b[k] = st.color[2];
+                a[k] = st.color[3];
+            }
+            if let Some(c) = &s.color_curve {
+                c.eval_color_slice(&ts[..len], &mut r[..len], &mut g[..len], &mut b[..len], &mut a[..len]);
+            }
+            if let Some(c) = &s.opacity_curve {
+                c.eval_scalar_slice(&ts[..len], &mut op[..len]);
+                for k in 0..len {
+                    a[k] *= op[k];
+                }
+            }
+            for k in 0..len {
+                a[k] = a[k].clamp(0., 1.);
+            }
+            if let Some(c) = &s.size_curve {
+                c.eval_scalar_slice(&ts[..len], &mut sz[..len]);
+                for k in 0..len {
+                    sz[k] = (styles[k].size * sz[k]).max(0.);
+                }
+            } else {
+                for k in 0..len {
+                    sz[k] = styles[k].size.max(0.);
+                }
+            }
+            if animate {
+                let mut fast = true;
+                for k in 0..len {
+                    let v = ages[k] * fps;
+                    fr[k] = v;
+                    fast &= (v >= 0.0) & (v < 8_388_608.0);
+                }
+                if fast {
+                    for k in 0..len {
+                        let v = fr[k];
+                        let q = (v / cells).floor();
+                        let q = if q * cells > v { q - 1.0 } else { q };
+                        fr[k] = v - q * cells;
+                    }
+                } else {
+                    for k in 0..len {
+                        fr[k] = rem_cells(fr[k], cells);
+                    }
+                }
+            } else {
+                for k in 0..len {
+                    fr[k] = 0.0;
+                }
+            }
+            let (pxt, pyt, pzt) = (&px[base..base + len], &py[base..base + len], &pz[base..base + len]);
+            let (vxt, vyt, vzt) = (&vx[base..base + len], &vy[base..base + len], &vz[base..base + len]);
+            out.extend((0..len).map(|k| Instance {
+                place: [pxt[k], pyt[k], pzt[k], sz[k]],
+                motion: [vxt[k] * stretch, vyt[k] * stretch, vzt[k] * stretch, styles[k].angle],
+                color: [r[k], g[k], b[k], a[k]],
+                extra: [fr[k], fx, fy, 0.],
+            }));
+            base += len;
+        }
+    }
     fn step(&mut self, dt: f32, world: Matrix, budget: usize) {
         if dt <= 0. {
             return;
         }
-        let s = &self.spec;
-        let falls = s.gravity != [0.; 3] || !s.fields.is_empty();
-        self.particles.retain_mut(|p| {
-            p.drift(dt);
-            if p.age >= p.life {
-                return false;
+        let n = self.particles.len();
+        if n > 0 {
+            let p = &mut self.particles;
+            let (px, py, pz) = (&mut p.px[..n], &mut p.py[..n], &mut p.pz[..n]);
+            let (vx, vy, vz) = (&p.vx[..n], &p.vy[..n], &p.vz[..n]);
+            let age = &mut p.age[..n];
+            for i in 0..n {
+                px[i] += vx[i] * dt;
+                py[i] += vy[i] * dt;
+                pz[i] += vz[i] * dt;
+                age[i] += dt;
             }
-            if falls {
-                let a = s
-                    .fields
-                    .iter()
-                    .fold(s.gravity, |a, f| add(a, f.acceleration(p.position)));
-                p.velocity = add(p.velocity, scale(a, dt))
+            let life = &p.life[..n];
+            self.runs.clear();
+            let mut i = 0usize;
+            while i < n {
+                while i < n && age[i] >= life[i] {
+                    i += 1;
+                }
+                let start = i;
+                while i < n && age[i] < life[i] {
+                    i += 1;
+                }
+                if start < i {
+                    self.runs.push((start, i));
+                }
             }
-            true
-        });
-        self.due += s.rate * dt;
+            if !(self.runs.len() == 1 && self.runs[0] == (0, n)) {
+                self.particles.compact(&self.runs);
+            }
+            let kept = self.particles.len();
+            let s = &self.spec;
+            let [gx, gy, gz] = s.gravity;
+            if kept > 0 && (s.gravity != [0.; 3] || !s.fields.is_empty()) {
+                let p = &mut self.particles;
+                let (px, py, pz) = (&p.px[..kept], &p.py[..kept], &p.pz[..kept]);
+                let (vx, vy, vz) = (&mut p.vx[..kept], &mut p.vy[..kept], &mut p.vz[..kept]);
+                if s.fields.is_empty() {
+                    let (dx, dy, dz) = (gx * dt, gy * dt, gz * dt);
+                    for k in 0..kept {
+                        vx[k] += dx;
+                        vy[k] += dy;
+                        vz[k] += dz;
+                    }
+                } else {
+                    if self.ax.len() < kept {
+                        self.ax.resize(kept, 0.0);
+                        self.ay.resize(kept, 0.0);
+                        self.az.resize(kept, 0.0);
+                    }
+                    let (ax, ay, az) = (&mut self.ax[..kept], &mut self.ay[..kept], &mut self.az[..kept]);
+                    for k in 0..kept {
+                        ax[k] = gx;
+                        ay[k] = gy;
+                        az[k] = gz;
+                    }
+                    for &field in &s.fields {
+                        field.accumulate_slice(px, py, pz, ax, ay, az);
+                    }
+                    for k in 0..kept {
+                        vx[k] += ax[k] * dt;
+                        vy[k] += ay[k] * dt;
+                        vz[k] += az[k] * dt;
+                    }
+                }
+            }
+        }
+        self.due += self.spec.rate * dt;
         let births = self.due as usize;
         self.due -= births as f32;
-        for k in 0..births.min(budget.saturating_sub(self.particles.len())) {
-            let mut p = self.born(world);
-            p.drift(((self.due + (births - 1 - k) as f32) / self.spec.rate.max(1e-3)).min(dt));
-            self.particles.push(p)
+        let count = births.min(budget.saturating_sub(self.particles.len()));
+        if count > 0 {
+            self.particles.reserve(count);
+            let inv_rate = self.spec.rate.max(1e-3);
+            for k in 0..count {
+                let mut p = self.born(world);
+                let d = ((self.due + (births - 1 - k) as f32) / inv_rate).min(dt);
+                p.position = add(p.position, scale(p.velocity, d));
+                p.age += d;
+                self.particles.push(p);
+            }
         }
     }
     fn born(&mut self, world: Matrix) -> Particle {
@@ -434,7 +932,7 @@ impl Emitter {
         let r = &mut self.random;
         let speed = r.range(s.velocity);
         let v = if let Some(d) = s.direction {
-            let rise = 1. - r.unit() * (1. - s.spread.cos());
+            let rise = 1. - r.unit() * self.spread_drop;
             let turn = r.unit() * 2. * PI;
             let [a, b] = self.axes;
             let out = (1. - rise * rise).max(0.).sqrt();

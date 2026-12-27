@@ -205,6 +205,10 @@ impl<'a> Environment<'a> {
         self
     }
 
+    pub(crate) fn local_translation(&self, op: u8) -> bool {
+        matches!(op, 13 | 61) && !self.supplied(op) && !self.facts.contains_key(&op)
+    }
+
     fn supplied(&self, op: u8) -> bool {
         self.provider
             .as_ref()

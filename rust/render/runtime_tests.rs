@@ -904,3 +904,71 @@ fn fractional_path_keeps_own_offset_after_transform() {
     });
     assert_eq!(top, Some(23.5));
 }
+
+#[test]
+fn fractional_and_radial_blended_fills_mix_in_a_layer() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Effect, GradientShape, Mixing, Scene, SceneGradient, Shell, Step};
+    use loom_render::runtime::PageLayout;
+    struct LayoutRef(PageLayout);
+    impl loom_render::runtime::Bindings for LayoutRef {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(&self.0)
+        }
+    }
+    let uses_layer = |fractional: bool, radial: bool| {
+        let mut layout = PageLayout::default();
+        let element = layout.layout.tree.create_default(loom_render::Kind::Rect);
+        if fractional {
+            let mut style = layout.layout.tree.style(element).clone();
+            style.set_flag(1 << 2, true);
+            layout.layout.tree.set_style(element, style);
+        }
+        let resources = LayoutRef(layout);
+        let mut scene = Scene::default();
+        scene.stops.extend_from_slice(&[(0., [1., 1., 1., 0.5]), (1., [1., 1., 1., 0.])]);
+        scene.gradients.push(SceneGradient {
+            shape: if radial {
+                GradientShape::Radial { center: [10., 10.], radius: [10., 10.] }
+            } else {
+                GradientShape::Linear { angle: 0. }
+            },
+            stops: TableRange { start: 0, count: 2 },
+        });
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Mix(Mixing::Mode { index: 2, linear: false }),
+                end: 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Shade {
+                shell: Shell { frame: Frame { x: 0., y: 0., width: 20., height: 20. }, radii: [0.; 4], smooth: false },
+                gradient: 0,
+            },
+        });
+        let display = Display::default();
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 40., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &resources },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built.items().iter().any(|item| matches!(item.shape, Shape::Group(..)))
+    };
+    assert!(!uses_layer(false, false));
+    assert!(uses_layer(true, false));
+    assert!(uses_layer(false, true));
+}

@@ -173,10 +173,12 @@ mod tests {
 
     #[test]
     fn controller_reports_initial_state_then_falls_and_detaches() {
-        use super::super::{Body, Config};
+        use super::super::{Body, Config, Sides};
         let config = Config {
             gravity: V2::new(0., 1000.),
             seed: 1,
+            pairs: Default::default(),
+            layers: Default::default(),
             scale: 50.,
             bounds: false,
             paused: false,
@@ -206,9 +208,10 @@ mod tests {
             rolling: 0.,
             bullet: false,
             sensor: false,
+            events: true,
             one_way: false,
             collide: true,
-            sides: (1, u32::MAX),
+            sides: Sides::all(),
         };
         let frame = Frame {
             x: 0.,
@@ -220,9 +223,9 @@ mod tests {
         let hero = InstanceId(2);
         let mut sims = Simulations::default();
         let sample = |sims: &mut Simulations, time| {
-            sims.begin(world, frame, config, Trust::App, time);
+            sims.begin(world, frame, config.clone(), Trust::App, time);
             let item = super::super::Item {
-                body,
+                body: body.clone(),
                 links: None,
                 name: crate::layout::tree::NIL,
                 label: None,

@@ -1,0 +1,130 @@
+use super::Node;
+use loom_runtime::hashing::Map;
+use std::collections::HashSet;
+
+pub(super) type Key = (u64, u32, u32);
+pub(super) type Place = (Key, Option<usize>);
+
+#[derive(Default)]
+pub(super) struct Tree {
+    pub(super) nodes: Vec<(u64, Node)>,
+    pub(super) places: Vec<Place>,
+    pub(super) underlays: HashSet<(u64, u64)>,
+}
+
+impl Tree {
+    pub(super) fn root(&self) -> Place {
+        ((u64::MAX, u32::MAX, u32::MAX), (!self.nodes.is_empty()).then_some(0))
+    }
+
+    pub(super) fn add(&mut self, id: u64, node: Node, place: Place) {
+        self.places.push(place);
+        self.nodes.push((id, node));
+    }
+
+    pub(super) fn before(&self, next: &Self, at: usize) -> Option<&Node> {
+        Some(&self.nodes.get(next.places.get(at)?.1?)?.1)
+    }
+
+    pub(super) fn find(&self, key: Key, near: usize, all: &mut Option<Map<Key, usize>>) -> Option<usize> {
+        let start = near.saturating_sub(1);
+        let mut close = self.places.iter().enumerate().skip(start).take(3);
+        if let Some((at, _)) = close.find(|(_, place)| place.0 == key) {
+            return Some(at);
+        }
+        let all = all.get_or_insert_with(|| {
+            self.places.iter().enumerate().map(|(at, place)| (place.0, at)).collect()
+        });
+        all.get(&key).copied()
+    }
+
+    pub(super) fn emptied(mut self) -> Self {
+        self.nodes.clear();
+        self.places.clear();
+        self.underlays.clear();
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Presenter, card_tests::config};
+    use super::*;
+
+    fn tree(keys: &[Key]) -> Tree {
+        let mut tree = Tree::default();
+        for (id, key) in keys.iter().enumerate() {
+            tree.add(id as u64, Node::default(), (*key, None));
+        }
+        tree
+    }
+
+    #[test]
+    fn a_layer_is_found_wherever_it_moved() {
+        let mut seed = 5u64;
+        let mut random = |below: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        for _ in 0..300 {
+            let old: Vec<Key> = (0..random(40)).map(|at| (at as u64 / 3, 9, at as u32 % 3)).collect();
+            let mut new = old.clone();
+            for _ in 0..random(4) {
+                let at = random(new.len() + 1);
+                if random(2) == 0 && at < new.len() {
+                    let key = new.remove(at);
+                    new.insert(random(new.len() + 1), key);
+                } else {
+                    new.insert(at, (100 + random(50) as u64, 4, 0));
+                }
+            }
+            let known = tree(&old);
+            let (mut near, mut all) = (1, None);
+            for key in new {
+                let found = known.find(key, near, &mut all);
+                assert_eq!(found, old.iter().position(|other| *other == key));
+                near = found.map_or(near, |at| at + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn layers_in_the_same_order_need_no_table() {
+        let keys: Vec<Key> = (0..50).map(|at| (at, 9, 0)).collect();
+        let (old, mut all) = (tree(&keys), None);
+        for (at, key) in keys.iter().enumerate() {
+            assert_eq!(old.find(*key, at, &mut all), Some(at));
+        }
+        assert!(all.is_none());
+        assert_eq!(old.find((50, 9, 0), 50, &mut all), None);
+        assert!(all.is_some());
+    }
+
+    #[test]
+    fn the_root_has_a_past_only_after_the_first_frame() {
+        assert_eq!(Tree::default().root().1, None);
+        assert_eq!(tree(&[(1, 9, 0)]).root().1, Some(0));
+        assert_eq!(tree(&[(1, 9, 0)]).emptied().root().1, None);
+    }
+
+    #[test]
+    fn every_layer_of_the_next_frame_knows_its_last_place() {
+        let hex = include_str!("../../../runtime/tests/fixtures/uneven-cards.txt").trim();
+        let digits = (0..hex.len()).step_by(2);
+        let page: Vec<u8> = digits.map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let id = crate::page::open(Some(&page), 2, Some(&config())).id;
+        let mut presenter = Presenter::default();
+        for frame in 0..3 {
+            let next = crate::with_page_snapshot(id, |s| presenter.collect(s, 2., &mut None)).flatten();
+            let next = next.unwrap_or_else(|| panic!("{}", presenter.reason));
+            let kinds: Vec<u32> = next.nodes.iter().map(|(_, node)| node.style.kind).collect();
+            assert_eq!(kinds, [0, 1, 4, 15, 15, 4, 4, 15]);
+            for ((id, _), place) in next.nodes.iter().zip(&next.places) {
+                let before = presenter.previous.nodes.iter().position(|old| old.0 == *id);
+                assert_eq!((place.1, before.is_some()), (before, frame > 0));
+            }
+            presenter.previous = next;
+        }
+        assert!(crate::free(id));
+    }
+}

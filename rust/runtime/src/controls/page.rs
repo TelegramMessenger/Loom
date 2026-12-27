@@ -225,10 +225,17 @@ fn read_properties(
 
 impl ControlPage {
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
-        if self.keeps(session, page) && self.follow_scrolls(&page.layout.tree) {
-            return self.follow_sliders(session);
+        if (self.keeps(session, page) || self.is_untouched(session, page))
+            && self.follow_scrolls(&page.layout.tree)
+        {
+            self.follow_sliders(session)?;
+            self.revision = session.revision();
+            self.read = Some((self.revision, page.shape()));
+            self.ready = true;
+            return Ok(());
         }
         self.ready = false;
+        self.read = None;
         let instances = session.instances();
         self.by_element.clear();
         self.by_element.resize(page.layout.tree.nodes.len(), NIL);
@@ -436,6 +443,16 @@ impl ControlPage {
 
     pub(crate) fn keeps(&self, session: &Session<'_>, page: &PageLayout) -> bool {
         self.ready && self.read == Some((session.revision(), page.shape()))
+    }
+
+    pub(crate) fn is_untouched(&self, session: &Session<'_>, page: &PageLayout) -> bool {
+        self.read.is_some_and(|(read, [serial, laid, shape])| {
+            let now = session.revision();
+            laid == read
+                && now == read + 1
+                && page.shape() == [serial, now, shape]
+                && session.changed().is_some_and(<[u32]>::is_empty)
+        })
     }
 
     #[cfg(test)]

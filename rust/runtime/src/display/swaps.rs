@@ -2,7 +2,7 @@ use super::Stage;
 use crate::{
     hashing::Map,
     identity::InstanceId,
-    layout::{page::PageLayout, tree::bit},
+    layout::{page::PageLayout, tree::{NIL, bit}},
     model::TableRange,
 };
 use loom_motion::{Curve, digit, is_format};
@@ -172,6 +172,17 @@ pub struct Swap {
     pub size: [f64; 2],
     pub motion: Option<Motion>,
     pub snapshot: Option<(crate::model::Frame, bool)>,
+    pub live: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SwapPart {
+    pub swap: u32,
+    pub id: u64,
+    pub range: TableRange,
+    pub guarded: bool,
+    pub place: [f64; 2],
+    pub shown: [f64; 2],
 }
 
 pub(crate) struct Track {
@@ -233,12 +244,14 @@ impl Track {
 #[derive(Default)]
 pub(crate) struct Swaps {
     pub(super) table: Vec<Swap>,
+    pub(super) parts: Vec<SwapPart>,
     tracks: Map<InstanceId, Track>,
 }
 
 impl Swaps {
     pub(super) fn clear(&mut self) {
         self.table.clear();
+        self.parts.clear();
     }
 
     pub(super) fn begin(&mut self) {
@@ -292,6 +305,7 @@ impl Swaps {
             size: [size[0], height],
             motion,
             snapshot: None,
+            live: false,
         });
         Some((self.table.len() - 1, motion.is_some()))
     }
@@ -305,6 +319,55 @@ impl Swaps {
 }
 
 impl PageLayout {
+    fn swapped_owner(&self, mut at: u32, container: u32) -> Option<(u32, bool)> {
+        let (mut child, mut guarded) = (None, false);
+        while at != container {
+            if at == NIL {
+                return None;
+            }
+            guarded |= self.effects.get(&at).is_some_and(|fx| fx.guarded);
+            if !self.layout.tree.n(at).kind.transparent() {
+                child = Some(at);
+            }
+            at = self.layout.tree.n(at).parent;
+        }
+        child.map(|child| (child, guarded))
+    }
+
+    pub(super) fn part_swap(&self, container: u32, swap: usize, first: usize, commands: &[super::Command], into: &mut Swaps) {
+        if !matches!(self.watched.get(&container), Some(Watched::Children { .. })) {
+            return;
+        }
+        let mut last = [None::<(usize, u32)>; 2];
+        for (at, command) in commands.iter().enumerate().skip(first) {
+            let owner = self.swapped_owner(command.element, container);
+            for hidden in [false, true] {
+                let Some((child, _)) = owner.filter(|&(_, guarded)| guarded || !hidden) else {
+                    last[usize::from(hidden)] = None;
+                    continue;
+                };
+                if let Some((index, _)) = last[usize::from(hidden)].filter(|&(_, known)| known == child) {
+                    into.parts[index].range.count += 1;
+                    continue;
+                }
+                if into.parts.len() >= LIMIT {
+                    return;
+                }
+                let layer = self.layer(child, self.layout.tree.n(child).frame);
+                let shown = self.movers.shown(child).map_or(layer, |shown| shown.frame);
+                last[usize::from(hidden)] = Some((into.parts.len(), child));
+                into.parts.push(SwapPart {
+                    swap: swap as u32,
+                    id: self.identity(child).0,
+                    range: TableRange { start: at as u32, count: 1 },
+                    guarded: hidden,
+                    place: [layer.x, layer.y],
+                    shown: [shown.x, shown.y],
+                });
+            }
+        }
+    }
+
     pub(crate) fn watch(&mut self, element: u32, next: Option<Watched>) {
         match next {
             Some(next) => {

@@ -149,3 +149,82 @@ fn slice_edges_lie_on_whole_pixels_of_the_screen() {
     };
     assert_eq!(turn.snapped(3., 5., 2.), (3., 5.));
 }
+
+#[test]
+fn clipped_gradient_picture_intersects_rounded_clips_and_keeps_uv_mapping() {
+    use loom_render::{
+        TableRange,
+        clip::RoundedRect,
+        list::{BoxShape, Gradient, GradientPicture},
+    };
+    let picture = GradientPicture {
+        shape: BoxShape {
+            frame: Frame {
+                x: 50.,
+                y: -20.,
+                width: 100.,
+                height: 100.,
+            },
+            ..Default::default()
+        },
+        gradient: Gradient {
+            angle: 0.,
+            stops: TableRange { start: 0, count: 0 },
+        },
+        center: [0.5, 0.5],
+        radius: Some([0.5, 0.5]),
+    };
+    let clip = RoundedRect::pixels(
+        BoxShape {
+            frame: Frame {
+                x: 0.,
+                y: 0.,
+                width: 120.,
+                height: 120.,
+            },
+            radii: [19.; 4],
+            smooth: false,
+        },
+        2.,
+    );
+    let placed = picture
+        .clipped_placement(Affine::IDENTITY, 1., &[clip], 2.)
+        .unwrap();
+    assert_eq!(
+        placed.area,
+        Frame {
+            x: 50.,
+            y: 0.,
+            width: 70.,
+            height: 80.,
+        }
+    );
+    assert_eq!(placed.clip, [0., 19., 0., 0.]);
+    assert_eq!(placed.corners, [0.; 4]);
+    assert_eq!(placed.size, [100., 100.]);
+    let [a, b, c, d, tx, ty] = placed.local;
+    assert!((a - 0.7).abs() < 1e-5);
+    assert_eq!(b, 0.);
+    assert_eq!(c, 0.);
+    assert!((d - 0.8).abs() < 1e-5);
+    assert_eq!(tx, 0.);
+    assert!((ty - 0.2).abs() < 1e-5);
+    let outside = RoundedRect::pixels(
+        BoxShape {
+            frame: Frame {
+                x: 200.,
+                y: 0.,
+                width: 40.,
+                height: 40.,
+            },
+            radii: [8.; 4],
+            smooth: false,
+        },
+        1.,
+    );
+    assert!(
+        picture
+            .clipped_placement(Affine::IDENTITY, 1., &[outside], 1.)
+            .is_none()
+    );
+}

@@ -24,7 +24,6 @@ private enum StatelessOp {
     static let colliderProject: UInt8 = 0x01
     static let surfaceCreate: UInt8 = 0x03
     static let surfaceProject: UInt8 = 0x04
-    static let softStepGasCompliance: UInt8 = 0x0A
 }
 
 private struct DeformEncoder {
@@ -182,6 +181,14 @@ private struct DeformDecoder {
         return result
     }
 
+    mutating func edges() -> [ParticleEdge] {
+        let n = Int(u32())
+        var result: [ParticleEdge] = []
+        result.reserveCapacity(n)
+        for _ in 0..<n { result.append(ParticleEdge(a: Int(u32()), b: Int(u32()), length: f32(), intact: bool())) }
+        return result
+    }
+
     mutating func triangles() -> [SIMD3<Int>] {
         let n = Int(u32())
         var result: [SIMD3<Int>] = []
@@ -239,18 +246,6 @@ private enum DeformFFI {
 
 enum SoftStep {
     static let interval: Float = 1 / 240
-
-    static func gasCompliance(current: Float, rest: Float, floor: Float, compressibility: Float) -> Float {
-        var enc = DeformEncoder(capacity: 20)
-        enc.u8(StatelessOp.softStepGasCompliance)
-        enc.f32(current)
-        enc.f32(rest)
-        enc.f32(floor)
-        enc.f32(compressibility)
-        let res = DeformFFI.stateless(input: enc.bytes, initialCap: 8)
-        var dec = DeformDecoder(bytes: res.bytes, count: res.count)
-        return dec.f32()
-    }
 }
 
 public enum ParticleKind: String {
@@ -372,17 +367,7 @@ public struct ParticleBody {
         bounds = (lower, upper)
         positions = dec.points()
         previous = dec.points()
-        let edgeCount = Int(dec.u32())
-        var parsedEdges: [ParticleEdge] = []
-        parsedEdges.reserveCapacity(edgeCount)
-        for _ in 0..<edgeCount {
-            let a = Int(dec.u32())
-            let b = Int(dec.u32())
-            let length = dec.f32()
-            let intact = dec.bool()
-            parsedEdges.append(ParticleEdge(a: a, b: b, length: length, intact: intact))
-        }
-        edges = parsedEdges
+        edges = dec.edges()
         triangles = dec.triangles()
         activeTriangles = dec.triangles()
         paramsDirty = false
@@ -418,17 +403,7 @@ public struct ParticleBody {
         bounds = (lower, upper)
         positions = dec.points()
         previous = dec.points()
-        let edgeCount = Int(dec.u32())
-        var parsedEdges: [ParticleEdge] = []
-        parsedEdges.reserveCapacity(edgeCount)
-        for _ in 0..<edgeCount {
-            let a = Int(dec.u32())
-            let b = Int(dec.u32())
-            let length = dec.f32()
-            let intact = dec.bool()
-            parsedEdges.append(ParticleEdge(a: a, b: b, length: length, intact: intact))
-        }
-        edges = parsedEdges
+        edges = dec.edges()
         _ = dec.triangles()
         activeTriangles = dec.triangles()
     }

@@ -1609,6 +1609,60 @@ ZStack {{
 }
 
 #[test]
+fn a_swap_inside_a_rounded_clip_keeps_the_parts_of_its_old_side() {
+    use loom_runtime::page::{Page, Surface};
+    let surface = Surface {
+        viewport: Size {
+            width: 200.,
+            height: 200.,
+        },
+        ..Surface::default()
+    };
+    for (own, outer, live) in [
+        ("", "", false),
+        (".clip()", ".clip()", false),
+        (".cornerRadius(12).clip()", "", true),
+        ("", ".cornerRadius(12).clip()", true),
+        ("", ".opacity(0.5)", true),
+    ] {
+        let bytes = drawing_document(&format!(
+            r##"
+ZStack {{
+    ZStack {{
+        ZStack {{
+            Rect().fill("#4488cc").frame(width: 20, height: 25)
+            Rect().fill("#cc8844").frame(width: 10, height: 15).preventsCapture()
+        }}.frame(width: 100, height: 80){own}.contentTransition("flipOrFade")
+    }}.frame(width: 120, height: 100){outer}
+}}.fillWidth().fillHeight()
+"##
+        ));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert!(scene.guarded);
+        assert_eq!(scene.swaps().len(), 1);
+        let parts: Vec<_> = scene.swap_parts_of(0).map(|part| (part.guarded, part.range.count > 0)).collect();
+        assert_eq!(parts, [(false, true), (false, true), (true, true)]);
+        let bytes = drawing_document(&format!(
+            r##"
+ZStack {{
+    ZStack {{
+        ZStack {{
+            Rect().fill("#4488cc").frame(width: 20, height: 25)
+        }}.frame(width: 100, height: 80){own}.contentTransition("flipOrFade")
+    }}.frame(width: 120, height: 100){outer}
+}}.fillWidth().fillHeight()
+"##
+        ));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert_eq!((scene.swaps()[0].live, scene.swap_parts().len()), (live, usize::from(live)), "{own} {outer}");
+    }
+}
+
+#[test]
 fn changing_a_scaled_label_shapes_the_destination_text_before_the_move() {
     use loom_render::page_text::PageText;
     use loom_runtime::{
@@ -2108,6 +2162,70 @@ ZStack {{
     assert!(!clipped(r#"radius: 12, look: "baked""#));
     assert!(clipped(r#"radius: 12, forceBlur: true"#));
     assert!(clipped(r#"radius: 12, clip: true"#));
+}
+
+#[test]
+fn a_background_lies_under_real_glass_and_over_a_flat_panel() {
+    use loom_runtime::{
+        display::Step,
+        page::{Page, Surface},
+    };
+    let order = |glass: &str| {
+        let bytes = compiled(&format!(
+            r##"
+ZStack {{ Text("2") }}.frame(width: 40, height: 40).background("#3388cc").glass({glass})
+"##
+        ));
+        let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let scene = page.snapshot().unwrap().display.drawing().unwrap();
+        let blue = [51. / 255., 136. / 255., 204. / 255., 1.];
+        let own = scene.commands.iter().position(|c| {
+            matches!(c.step, Step::Fill { color, .. } if (0..4).all(|i| (color[i] - blue[i]).abs() < 1e-6))
+        });
+        let [(range, _)] = scene.glass[..] else { panic!("one glass panel") };
+        (own.unwrap(), range.start as usize, (range.start + range.count) as usize)
+    };
+    for glass in ["radius: 12, interactive: false", r#"radius: 12, look: "baked""#] {
+        let (own, start, _) = order(glass);
+        assert!(own < start, "{glass}");
+    }
+    let (own, _, end) = order("radius: 12, forceBlur: true");
+    assert!(own >= end);
+}
+
+#[test]
+fn a_physics_page_hears_ticks_sensors_collisions_and_rest() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = drawing_document(r#"
+state ticks = 0
+state entered = ""
+state hits = 0
+state settled = 0
+state left = 0
+on fixedTick(dt) { ticks += dt }
+on sensor(zone, other) { entered = entered + zone + ":" + other + " " }
+on physicsSensorExit(zone, other) { left += 1 }
+on collide(a, b, speed) { if speed > 0 && (a == "ball" || b == "ball") { hits += 1 } }
+on settle() { settled += 1 }
+Physics(gravity: [0, 900]) {
+    Rect().frame(width: 100, height: 10).offset(x: 0, y: 90).body(.static).id("floor")
+    Rect().frame(width: 100, height: 20).offset(x: 0, y: 30).body(.sensor).id("gate")
+    Rect().frame(width: 10, height: 10).offset(x: 40, y: 0).body(.dynamic).id("ball")
+}.frame(width: 100, height: 100)
+"#);
+    let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    for frame in 1..=240 {
+        page.step(&[], &[], Surface { now: f64::from(frame) / 60., ..surface }, &mut Lines).unwrap();
+    }
+    let shown = page.snapshot().unwrap();
+    let (state, values) = (shown.session.state(), shown.session.values());
+    assert!((values.double(state[0]).unwrap() - 4.).abs() < 0.02);
+    assert_eq!(values.text(state[1]).as_deref(), Ok("gate:ball "));
+    assert!(values.double(state[2]).unwrap() >= 1.);
+    assert_eq!(values.double(state[3]), Some(1.));
+    assert_eq!(values.double(state[4]), Some(1.));
 }
 
 #[test]

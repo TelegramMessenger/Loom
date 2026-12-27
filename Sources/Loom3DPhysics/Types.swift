@@ -416,21 +416,7 @@ public struct P3RayHit: Equatable {
     }
 }
 
-public struct P3ShapeCastHit: Equatable {
-    public var shape: Int32
-    public var body: Int32
-    public var point: V3
-    public var normal: V3
-    public var fraction: Float
-
-    public init(shape: Int32, body: Int32, point: V3, normal: V3, fraction: Float) {
-        self.shape = shape
-        self.body = body
-        self.point = point
-        self.normal = normal
-        self.fraction = fraction
-    }
-}
+public typealias P3ShapeCastHit = P3RayHit
 
 public struct P3Profile {
     public var pairs: Double = 0

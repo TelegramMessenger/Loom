@@ -432,11 +432,31 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         canvas: Canvas,
     ) -> Result<(), Error> {
+        if batch.hosted_depth > 0 || self.scene.swap_parts().is_empty() {
+            return self.walk_steps(batch, range, canvas);
+        }
+        batch.marks.depth += 1;
+        let end = range.end;
+        let result = self.walk_steps(batch, range, canvas);
+        batch.marks.note(end);
+        batch.marks.depth -= 1;
+        result
+    }
+
+    fn walk_steps(
+        &mut self,
+        batch: &mut Batch<'_>,
+        range: std::ops::Range<usize>,
+        canvas: Canvas,
+    ) -> Result<(), Error> {
         let mut at = range.start;
         let range_end = range.end;
         while at < range.end {
             batch.spend(1)?;
             let scene = self.scene;
+            if batch.marks.depth > 0 {
+                batch.marks.note(at);
+            }
             let command = scene.commands.get(at).ok_or(Error::Index)?;
             if batch.hosted_depth == 0 && !self.departing.is_empty() {
                 for (drawn, &(before, picture)) in self
@@ -550,6 +570,7 @@ impl Painter<'_> {
         let result = super::swap_groups::draw(
             batch,
             swap,
+            self.scene.swap_parts_of(index),
             [place.tx, place.ty],
             swap.snapshot.map(|(frame, _)| canvas.t.bounds(frame)).unwrap_or_default(),
             turn,
@@ -722,11 +743,23 @@ impl Painter<'_> {
         match look.mix {
             None => self.softened(batch, range, canvas, &look),
             Some(Mixing::Mode { index, linear }) => {
+                let mixes_fill = |step| match step {
+                    Step::Fill { .. } => true,
+                    Step::Shade { gradient, .. } => {
+                        self.scene.gradients.get(gradient as usize).is_some_and(|g| {
+                            matches!(g.shape, GradientShape::Linear { .. }) && g.stops.count <= 16
+                        })
+                    }
+                    _ => false,
+                };
                 if let [command] = self.scene.commands[range.clone()]
-                    && let Step::Fill { .. } | Step::Shade { .. } = command.step
+                    && mixes_fill(command.step)
                     && !look.fades
                     && look.blur == 0.
+                    && look.deep.is_none()
                     && even(canvas.t)
+                    && !canvas.shifted
+                    && !self.has_fractional(command.element)
                 {
                     host::loom_blend(index, linear);
                     return self.softened(batch, range, canvas, &look);
@@ -1668,14 +1701,14 @@ impl Painter<'_> {
             } => {
                 let data = scene.outline(path).ok_or(Error::Index)?;
                 let mut frame = self.anchors.frame(at, frame);
-                let canvas = if !canvas.shifted {
+                let mut canvas = if !canvas.shifted {
                     self.anchored(command.element, [frame.x, frame.y], canvas)
                 } else {
                     canvas
                 };
                 let kind = self.layout.and_then(|layout| layout.layout.tree.nodes.get(command.element as usize))
                     .map(|node| node.kind);
-                let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame);
+                let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame, &mut canvas.t);
                 let Some(trace) = parsed(data, offset) else {
                     return Ok(());
                 };

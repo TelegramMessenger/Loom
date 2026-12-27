@@ -657,6 +657,7 @@ pub struct StyleTable {
     buckets: Vec<u32>,
     free: Vec<u32>,
     default_id: Option<u32>,
+    fractional: bool,
 }
 
 impl StyleTable {
@@ -676,6 +677,11 @@ impl StyleTable {
     #[inline(always)]
     pub fn is_default(&self, id: u32) -> bool {
         self.default_id == Some(id)
+    }
+
+    #[inline(always)]
+    pub fn has_fractional(&self) -> bool {
+        self.fractional
     }
 
     pub fn retain(&mut self, id: u32) -> u32 {
@@ -715,6 +721,7 @@ impl StyleTable {
             }
             at = (at + 1) & mask;
         }
+        self.fractional |= style.has(flag::FRACTIONAL);
         let id = match self.free.pop() {
             Some(id) => {
                 self.styles[id as usize] = style;

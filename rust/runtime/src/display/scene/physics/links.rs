@@ -215,7 +215,7 @@ impl Simulation {
         for (_, owner) in order {
             let Some(member) = self.members.values().find(|m| m.id == owner) else { continue };
             let Some(links) = member.links.clone() else { continue };
-            let (broken, body, start) = (member.broken, member.body, member.start);
+            let (broken, body, start) = (member.broken, member.body.clone(), member.start);
             let round = member.circle;
             let mut whole = true;
             for (slot, link) in links.iter().enumerate() {
@@ -238,7 +238,7 @@ impl Simulation {
                 if self.joints >= self.joint_limit {
                     break;
                 }
-                self.build(owner, body, round, start, link, slot, target, anchor);
+                self.build(owner, &body, round, start, link, slot, target, anchor);
             }
             if let Some(member) = self.members.values_mut().find(|m| m.id == owner) {
                 member.tied = whole;
@@ -327,7 +327,7 @@ impl Simulation {
     fn build(
         &mut self,
         owner: i32,
-        body: Body,
+        body: &Body,
         round: bool,
         start: V2,
         link: &Link,

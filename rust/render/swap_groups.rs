@@ -5,7 +5,7 @@ use super::{
     layer, soft, stage,
 };
 use gpui::{Bounds, Pixels, Point, px};
-use loom_render::drawing::{Swap, SwapMove, SwapPose};
+use loom_render::drawing::{Swap, SwapMove, SwapPart, SwapPose};
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
 #[derive(Clone)]
@@ -16,6 +16,46 @@ struct Picture {
     bounds: super::Frame,
     background: bool,
     frozen: Option<Rc<super::resources::DecodedPicture>>,
+    parts: Option<Rc<[Part]>>,
+    live: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Part {
+    id: u64,
+    items: Range<usize>,
+    guarded: bool,
+    place: [f64; 2],
+    shown: [f64; 2],
+}
+
+#[derive(Default)]
+pub(super) struct Marks {
+    pub depth: usize,
+    found: Vec<(usize, usize, usize)>,
+}
+
+impl Marks {
+    pub(super) fn note(&mut self, at: usize) {
+        self.found.push((at, self.depth, count()));
+    }
+
+    fn parts<'a>(&self, from: usize, start: usize, parts: impl Iterator<Item = &'a SwapPart>) -> Option<Rc<[Part]>> {
+        let found = self.found.get(from..)?;
+        parts.map(|part| {
+            let first = part.range.start as usize;
+            let end = first + part.range.count as usize;
+            let &(_, depth, items) = found.iter().find(|mark| mark.0 == first)?;
+            let &(.., last) = found.iter().rev().find(|mark| mark.0 == end && mark.1 == depth)?;
+            Some(Part {
+                id: part.id,
+                items: items.checked_sub(start)?..last.checked_sub(start)?,
+                guarded: part.guarded,
+                place: part.place,
+                shown: part.shown,
+            })
+        }).collect()
+    }
 }
 
 struct Kept {
@@ -37,6 +77,8 @@ pub(super) struct Drawn {
     background: bool,
     now: Side,
     old: Option<Picture>,
+    parts: Option<Rc<[Part]>>,
+    live: bool,
 }
 
 enum Side {
@@ -80,6 +122,10 @@ impl Groups {
         }
     }
 
+    fn is_new(&self, swap: &Swap) -> bool {
+        self.kept.get(&swap.id).is_some_and(|kept| kept.turn != swap.turn)
+    }
+
     pub(super) fn commit(&mut self, frame: Option<Rc<Recorded>>, drawn: Vec<Drawn>) {
         self.kept.clear();
         for swap in drawn {
@@ -91,6 +137,8 @@ impl Groups {
                     bounds: swap.bounds,
                     background: swap.background,
                     frozen: None,
+                    parts: swap.parts,
+                    live: swap.live,
                 },
                 Side::Items(items) => {
                     let Some(record) = frame.clone() else {
@@ -103,6 +151,8 @@ impl Groups {
                         bounds: swap.bounds,
                         background: swap.background,
                         frozen: None,
+                        parts: swap.parts,
+                        live: swap.live,
                     }
                 }
             };
@@ -129,6 +179,52 @@ impl Groups {
 }
 
 impl Picture {
+    fn redrawn(&self, now: &Rc<Recorded>, parts: &[Part], origin: [f64; 2], turn: impl Fn([f64; 2]) -> [f64; 2]) -> Result<Self, Error> {
+        let old = self.parts.as_deref().ok_or(Error::Effect)?;
+        let mut record = Recorded::default();
+        let mut add = |from: &Recorded, items: Range<usize>, base: usize, hidden: &[Part], by: [f64; 2]| {
+            let by = Point { x: px(by[0] as f32), y: px(by[1] as f32) };
+            for at in items {
+                if hidden.iter().any(|part| part.guarded && part.items.contains(&at)) {
+                    continue;
+                }
+                let item = from.items.get(base + at).ok_or(Error::Index)?;
+                let shape = copy_shape(&item.shape, from, &mut record, 0, by)?;
+                record.items.push(Item { clip: item.clip + by, shape, curve: item.curve });
+            }
+            Ok::<_, Error>(())
+        };
+        let first = parts.iter().map(|part| part.items.start).min().unwrap_or(now.items.len());
+        let last = parts.iter().map(|part| part.items.end).max().unwrap_or(now.items.len());
+        add(now, 0..first, 0, &[], [0.; 2])?;
+        let mut drawn = Vec::new();
+        for part in old.iter().filter(|part| !part.guarded) {
+            let shift = |shown: [f64; 2]| turn([part.place[0] - shown[0], part.place[1] - shown[1]]);
+            let mut live = parts.iter().filter(|next| next.id == part.id && !next.guarded).peekable();
+            if live.peek().is_none() {
+                let by = shift(part.shown);
+                let moved = [0, 1].map(|axis| origin[axis] - self.origin[axis] + by[axis]);
+                add(&self.record, part.items.clone(), self.items.start, old, moved)?;
+            } else if !drawn.contains(&part.id) {
+                drawn.push(part.id);
+                for next in live {
+                    add(now, next.items.clone(), 0, parts, shift(next.shown))?;
+                }
+            }
+        }
+        add(now, last..now.items.len(), 0, &[], [0.; 2])?;
+        Ok(Self {
+            items: 0..record.items.len(),
+            record: Rc::new(record),
+            origin,
+            bounds: self.bounds,
+            background: self.background,
+            frozen: None,
+            parts: None,
+            live: false,
+        })
+    }
+
     fn freeze(&mut self, batch: &mut Batch<'_>) -> Result<(), Error> {
         if self.frozen.is_some() {
             return Ok(());
@@ -217,7 +313,7 @@ impl Picture {
                 else {
                     return false;
                 };
-                if alpha < 1. && !adjust_opacity(&mut shape, alpha as f32) {
+                if alpha < 1. && !adjust_opacity(&mut shape, &mut s.frame.stops, alpha as f32) {
                     return false;
                 }
                 let clip = (item.clip + by).intersect(&outer);
@@ -264,9 +360,10 @@ fn faded(
     draw(batch, pose.offset, pose.opacity)
 }
 
-pub(super) fn draw(
+pub(super) fn draw<'a>(
     batch: &mut Batch<'_>,
     swap: &Swap,
+    pieces: impl Iterator<Item = &'a SwapPart> + Clone,
     origin: [f64; 2],
     bounds: super::Frame,
     turn: impl Fn([f64; 2]) -> [f64; 2],
@@ -277,7 +374,8 @@ pub(super) fn draw(
         .motion
         .and_then(|_| batch.former.and_then(|groups| groups.old(swap)).cloned());
     let start = count();
-    let keep = |now: Side, old: Option<Picture>, batch: &mut Batch<'_>| {
+    let marked = batch.marks.found.len();
+    let keep = |now: Side, old: Option<Picture>, parts: Option<Rc<[Part]>>, batch: &mut Batch<'_>| {
         batch.swapped.push(Drawn {
             id: swap.id,
             turn: swap.turn,
@@ -286,15 +384,18 @@ pub(super) fn draw(
             background: swap.snapshot.is_some_and(|(_, background)| background),
             now,
             old,
+            parts,
+            live: swap.live,
         })
     };
     let (Some(motion), Some(mut old)) = (swap.motion, old) else {
         body(batch, [0.; 2], 1., 1.)?;
         let items = start.min(count())..count();
+        let parts = batch.marks.parts(marked, start, pieces);
         if !stage(|s| s.is_layered()) {
-            keep(Side::Items(items), None, batch);
+            keep(Side::Items(items), None, parts, batch);
         } else if let Some(now) = copied(items) {
-            keep(Side::Copied(now), None, batch);
+            keep(Side::Copied(now), None, parts, batch);
         }
         return Ok(());
     };
@@ -303,9 +404,15 @@ pub(super) fn draw(
     let Some(now) = copied(start.min(count())..count()) else {
         return Ok(());
     };
+    let parts = batch.marks.parts(marked, start, pieces);
+    let settled = batch.marks.found.len();
+    let is_new = batch.former.is_some_and(|groups| groups.is_new(swap));
     let progress = motion.progress;
     let result = (|| {
         rewind(start);
+        if is_new && old.live && let Some(parts) = &parts && let Ok(live) = old.redrawn(&now, parts, origin, &turn) {
+            old = live;
+        }
         if card.is_none() && swap.snapshot.is_some() {
             old.freeze(batch)?;
         }
@@ -376,7 +483,8 @@ pub(super) fn draw(
         body(batch, [0.; 2], 1., 1.)?;
     }
     batch.swapped.truncate(inner);
-    keep(Side::Copied(now), result.is_ok().then_some(old), batch);
+    batch.marks.found.truncate(settled);
+    keep(Side::Copied(now), result.is_ok().then_some(old), parts, batch);
     Ok(())
 }
 
@@ -442,4 +550,47 @@ fn flip(
     );
     drawn?;
     done.then_some(()).ok_or(Error::Effect)
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod tests {
+    use super::*;
+    use super::super::super::Fill;
+    use gpui::{point, size};
+
+    #[test]
+    fn a_live_old_side_shows_kept_children_as_they_are_now_without_protected_ones() {
+        let area = |x: f32| Bounds { origin: point(px(x), px(0.)), size: size(px(4.), px(4.)) };
+        let record = |places: &[f32]| {
+            let mut frame = Recorded::default();
+            frame.items.extend(places.iter().map(|&x| Item {
+                clip: area(x),
+                shape: Shape::Quad(area(x), Default::default(), Fill::Solid(gpui::black()), Default::default(), gpui::black()),
+                curve: Default::default(),
+            }));
+            Rc::new(frame)
+        };
+        let part = |id, items, guarded, place: f64, shown: f64| Part { id, items, guarded, place: [place, 0.], shown: [shown, 0.] };
+        let old = Picture {
+            record: record(&[900., 10., 20., 30.]),
+            items: 1..4,
+            origin: [5., 0.],
+            bounds: Default::default(),
+            background: false,
+            frozen: None,
+            parts: Some(Rc::new([part(1, 0..1, false, 10., 10.), part(2, 1..3, false, 20., 23.), part(2, 2..3, true, 20., 23.)])),
+            live: true,
+        };
+        let now = record(&[50., 60.]);
+        let parts = [part(1, 0..1, false, 11., 9.), part(3, 1..2, false, 60., 60.)];
+        let live = old.redrawn(&now, &parts, [105., 0.], |by| by).unwrap();
+        let shown: Vec<f32> = live.record.items.iter().map(|item| {
+            let Shape::Quad(bounds, ..) = item.shape else { panic!() };
+            assert_eq!(bounds, item.clip);
+            f32::from(bounds.origin.x)
+        }).collect();
+        assert_eq!(shown, [51., 117.]);
+        assert_eq!((live.items, live.origin, live.live), (0..2, [105., 0.], false));
+        assert!(Picture { parts: None, ..old }.redrawn(&now, &parts, [105., 0.], |by| by).is_err());
+    }
 }

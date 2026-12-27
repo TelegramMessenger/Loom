@@ -359,6 +359,7 @@ pub fn path_offset(
     data: Outline<'_>,
     fits: bool,
     frame: &mut Frame,
+    transform: &mut crate::geometry::Affine,
 ) -> [f64; 2] {
     use crate::Kind;
     if !fits
@@ -374,7 +375,12 @@ pub fn path_offset(
                 )
             ))
     {
-        [std::mem::take(&mut frame.x), std::mem::take(&mut frame.y)]
+        let mut offset = [std::mem::take(&mut frame.x), std::mem::take(&mut frame.y)];
+        if (transform.a, transform.b, transform.c, transform.d) == (1., 0., 0., 1.) {
+            offset[0] += std::mem::take(&mut transform.tx);
+            offset[1] += std::mem::take(&mut transform.ty);
+        }
+        offset
     } else {
         [0.; 2]
     }
@@ -382,17 +388,23 @@ pub fn path_offset(
 
 #[test]
 fn authored_contours_are_trimmed_before_their_layer_translation() {
+    use crate::geometry::Affine;
     let mut frame = Frame { x: 18., y: 18., width: 264., height: 264. };
-    assert_eq!(path_offset(Some(crate::Kind::Rect), Outline::Text("M0 0"), false, &mut frame), [0.; 2]);
+    let mut shifted = Affine { a: 1., b: 0., c: 0., d: 1., tx: 10., ty: 12. };
+    assert_eq!(path_offset(Some(crate::Kind::Rect), Outline::Text("M0 0"), false, &mut frame, &mut shifted), [0.; 2]);
     assert_eq!([frame.x, frame.y], [18.; 2]);
-    assert_eq!(path_offset(Some(crate::Kind::InfiniteProgress), Outline::Text("M0 0"), false, &mut frame), [18.; 2]);
+    assert_eq!([shifted.tx, shifted.ty], [10., 12.]);
+    assert_eq!(path_offset(Some(crate::Kind::InfiniteProgress), Outline::Text("M0 0"), false, &mut frame, &mut shifted), [28., 30.]);
     assert_eq!([frame.x, frame.y], [0.; 2]);
+    assert_eq!([shifted.tx, shifted.ty], [0.; 2]);
+    let mut scaled = Affine { a: 2., b: 0., c: 0., d: 2., tx: 10., ty: 12. };
     let mut drawn = Frame { x: 16., y: 124., width: 400., height: 310. };
     assert_eq!(
-        path_offset(Some(crate::Kind::ZStack), Outline::Drawn { verbs: &[], points: &[], whole: true }, false, &mut drawn),
+        path_offset(Some(crate::Kind::ZStack), Outline::Drawn { verbs: &[], points: &[], whole: true }, false, &mut drawn, &mut scaled),
         [16., 124.]
     );
     assert_eq!([drawn.x, drawn.y], [0.; 2]);
+    assert_eq!([scaled.tx, scaled.ty], [10., 12.]);
 }
 
 pub fn placed_points(points: &[[f64; 2]], [dx, dy]: [f64; 2]) -> Vec<f32> {

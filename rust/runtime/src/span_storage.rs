@@ -160,6 +160,33 @@ impl SpanStorage {
     pub(crate) fn mark(&self) -> (usize, usize) {
         (self.entries.len(), self.runs.len())
     }
+    pub(crate) fn count(&self) -> usize {
+        self.entries.len()
+    }
+    pub(crate) fn after(&self, mark: (usize, usize)) -> Self {
+        Self {
+            entries: self.entries[mark.0..].to_vec(),
+            runs: self.runs[mark.1..].to_vec(),
+        }
+    }
+    pub(crate) fn taken(&self, at: usize, before: usize) -> (StringId, Vec<SpanRun>, bool) {
+        let stored = self.entries[at];
+        let runs = TableRange {
+            start: stored.runs.start - if stored.runs.count == 0 { stored.runs.start } else { before as u32 },
+            ..stored.runs
+        };
+        let runs = runs.slice(&self.runs).unwrap_or_default().to_vec();
+        (stored.text, runs, stored.plain)
+    }
+    pub(crate) fn keep(&mut self, text: StringId, runs: &[SpanRun], plain: bool) -> (u32, usize) {
+        let range = TableRange {
+            start: self.runs.len() as u32,
+            count: runs.len() as u32,
+        };
+        self.runs.extend_from_slice(runs);
+        self.entries.push(Stored { text, runs: range, plain });
+        (self.entries.len() as u32 - 1, size_of_val(runs) + size_of::<Stored>())
+    }
     pub(crate) fn rewind(&mut self, mark: (usize, usize)) {
         self.entries.truncate(mark.0);
         self.runs.truncate(mark.1);

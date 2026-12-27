@@ -77,6 +77,15 @@ impl Pending {
         })
     }
 
+    pub(super) fn sweep(&mut self, sweep: &mut crate::values::Sweep<'_>) {
+        for call in self.calls.values_mut() {
+            sweep.values(&mut call.captured);
+            for value in call.replies.iter_mut().flatten() {
+                *value = sweep.value(*value);
+            }
+        }
+    }
+
     pub(super) fn is_active(&self, key: (ActionId, Option<crate::identity::InstanceId>)) -> bool {
         self.calls.values().any(|c| c.exclusive == Some(key))
     }

@@ -8,6 +8,13 @@ pub(super) struct Order {
     pub seen: bool,
 }
 
+impl Order {
+    pub(super) fn sweep(&mut self, sweep: &mut crate::values::Sweep<'_>) {
+        self.raw = sweep.value(self.raw);
+        self.keys = sweep.value(self.keys);
+    }
+}
+
 impl Turn<'_, '_> {
     fn import_old(&mut self, value: Value) -> Result<Value> {
         match self.prior {

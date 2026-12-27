@@ -12,7 +12,7 @@ use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
     cell::{OnceCell, RefCell},
-    collections::{HashMap, hash_map::DefaultHasher},
+    collections::{HashMap, VecDeque, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     ops::Range,
     rc::Rc,
@@ -326,6 +326,27 @@ impl Part {
     }
 }
 
+const RECENT_BLOCKS: usize = 128;
+const RECENT_BREAKS: usize = 256;
+const RECENT_CLUSTERS: usize = 256;
+const MAX_CACHED_TEXT: usize = 4096;
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ClusterSpanKey {
+    pub(super) family: SharedString,
+    pub(super) end: u32,
+    pub(super) size: u32,
+    pub(super) weight: u32,
+    pub(super) flags: u32,
+    pub(super) kern: u32,
+}
+
+pub(super) struct CachedClusters {
+    pub(super) text: Box<str>,
+    pub(super) spans: Box<[ClusterSpanKey]>,
+    pub(super) clusters: Rc<[LoomTextCluster]>,
+}
+
 #[derive(Default)]
 struct State {
     system: Option<Rc<WindowTextSystem>>,
@@ -339,6 +360,13 @@ struct State {
     broken: String,
     order: Option<Rc<ReadingOrder>>,
     breaks: Vec<(usize, u32)>,
+    break_cache: HashMap<Box<str>, Box<[u32]>>,
+    break_order: VecDeque<Box<str>>,
+    face_metrics: HashMap<(SharedString, u32, u32, u32), LoomTextFace>,
+    cluster_cache: HashMap<u64, CachedClusters>,
+    cluster_order: VecDeque<u64>,
+    recent: HashMap<u64, Rc<Block>>,
+    recent_order: VecDeque<u64>,
     features: HashMap<u32, Vec<String>>,
     blocks: HashMap<u32, Rc<Block>>,
     #[cfg(feature = "desktop")]
@@ -358,7 +386,16 @@ static SHARED: Mutex<Option<Arc<dyn PlatformTextSystem>>> = Mutex::new(None);
 mod registered;
 
 pub fn install(system: Rc<WindowTextSystem>) {
-    STATE.with_borrow_mut(|s| s.system = Some(system));
+    STATE.with_borrow_mut(|s| {
+        if s.system.as_ref().is_none_or(|old| !Rc::ptr_eq(old, &system)) {
+            s.face_metrics.clear();
+            s.cluster_cache.clear();
+            s.cluster_order.clear();
+            s.recent.clear();
+            s.recent_order.clear();
+        }
+        s.system = Some(system);
+    });
 }
 
 pub fn system() -> Option<Rc<WindowTextSystem>> {
@@ -524,7 +561,9 @@ fn line_breaks(text: &str, start: usize, mut found: impl FnMut(usize, u32)) {
     use LineBreak as Class;
     let is_syllable = |class| matches!(class, Class::Ideographic | Class::H2 | Class::H3);
     let is_letter = |class| is_syllable(class) || matches!(class, Class::Alphabetic | Class::Numeric | Class::HebrewLetter);
-    let segmenter = LineSegmenter::new_dictionary(Default::default());
+    static SEGMENTER: LazyLock<icu_segmenter::LineSegmenterBorrowed<'static>> =
+        LazyLock::new(|| LineSegmenter::new_dictionary(Default::default()));
+    let segmenter = *SEGMENTER;
     let (mut standard, mut next) = (None, None);
     let (mut from, mut units) = (start, 0);
     let (mut last, mut before_blank, mut before) = (Class::Space, Class::Space, Class::Space);
@@ -583,7 +622,15 @@ fn breaks_between(text: &str, index: usize, before: LineBreak, after: LineBreak,
 }
 
 fn line_class(c: char) -> LineBreak {
-    CodePointMapData::<LineBreak>::new().get(c)
+    static ASCII: LazyLock<[LineBreak; 128]> = LazyLock::new(|| {
+        let map = CodePointMapData::<LineBreak>::new();
+        std::array::from_fn(|i| map.get32(i as u32))
+    });
+    if (c as u32) < 128 {
+        ASCII[c as usize]
+    } else {
+        CodePointMapData::<LineBreak>::new().get(c)
+    }
 }
 
 fn joins_the_letter_before(class: LineBreak) -> bool {
@@ -2094,10 +2141,20 @@ fn push(text: &str, mut style: Style) {
     });
 }
 
+pub(super) fn shared_family(family: &str) -> SharedString {
+    match family {
+        ".SystemUIFont" => SharedString::new_static(".SystemUIFont"),
+        ".AppleSystemUIFontMonospaced" => SharedString::new_static(".AppleSystemUIFontMonospaced"),
+        ".AppleSystemUIFontRounded" => SharedString::new_static(".AppleSystemUIFontRounded"),
+        ".AppleSystemUIFontSerif" => SharedString::new_static(".AppleSystemUIFontSerif"),
+        _ => SharedString::from(family.to_owned()),
+    }
+}
+
 fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap: f32, kern: f32) -> Style {
     let kern = finite(kern);
     Style {
-        font: text_font(SharedString::from(family), weight, flags, kern),
+        font: text_font(shared_family(family), weight, flags, kern),
         size: finite(size).clamp(1., 400.),
         color: rgba(color).into(),
         gap: finite(gap).max(0.),
@@ -2116,12 +2173,14 @@ pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32
     if flags & 1 != 0 {
         face.style = FontStyle::Italic;
     }
-    face.features = STATE.with_borrow(|s| {
-        let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
-        let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
-        let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
-        FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
-    });
+    if flags & 8 != 0 || (flags >> 16) != 0 || kern != 0. {
+        face.features = STATE.with_borrow(|s| {
+            let features = [("tnum", 1, flags & 8 != 0), ("liga", 0, kern != 0.), ("clig", 0, kern != 0.)];
+            let chosen = features.into_iter().filter(|(_, _, chosen)| *chosen).map(|(tag, value, _)| (tag, value));
+            let named = s.features.get(&(flags >> 16)).into_iter().flatten().map(|tag| (tag.as_str(), 1));
+            FontFeatures::new(chosen.chain(named).filter_map(|(tag, value)| Some((tag.parse().ok()?, value))))
+        });
+    }
     face
 }
 
@@ -2191,7 +2250,7 @@ pub fn loom_text_end() -> u32 {
         let Some(system) = s.system.clone() else { return 0 };
         let Some(base) = s.base.take().or_else(|| s.spans.first().map(|span| span.style.clone())) else { return 0 };
         let key = text_key(&s.text, &s.spans, &base);
-        let newest = s.texts.get(&key).and_then(|id| s.blocks.get(id));
+        let newest = s.texts.get(&key).and_then(|id| s.blocks.get(id)).or_else(|| s.recent.get(&key));
         let same = newest.and_then(|block| match &block.source {
             Storage::Saved(source) if source.text == s.text && source.spans == s.spans && source.base == base => Some((block.clone(), source.clone())),
             _ => None,
@@ -2424,7 +2483,14 @@ pub fn loom_text_level(index: u32) -> LoomTextLevel {
 #[ffi_export]
 pub fn loom_text_features(set: u32, tags: char_p::Ref<'_>) {
     let tags = tags.to_str().split(',').map(str::to_owned).collect();
-    STATE.with_borrow_mut(|s| s.features.insert(set, tags));
+    STATE.with_borrow_mut(|s| {
+        s.features.insert(set, tags);
+        s.face_metrics.clear();
+        s.cluster_cache.clear();
+        s.cluster_order.clear();
+        s.recent.clear();
+        s.recent_order.clear();
+    });
 }
 
 #[ffi_export]
@@ -2433,15 +2499,31 @@ pub fn loom_text_face(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u3
 }
 
 fn measure_face(family: &str, size: f32, weight: f32, flags: u32) -> LoomTextFace {
-    let Some(system) = system() else { return LoomTextFace::default() };
-    let style = text_style(family, size, weight, flags, 0, 0., 0.);
-    let id = system.resolve_font(&style.font);
-    LoomTextFace {
-        ascent: system.ascent(id, px(style.size)).into(),
-        descent: f32::from(system.descent(id, px(style.size))).abs(),
-        cap_height: system.cap_height(id, px(style.size)).into(),
-        x_height: system.x_height(id, px(style.size)).into(),
+    let clamped_size = finite(size).clamp(1., 400.);
+    let clamped_weight = finite(weight).clamp(100., 900.);
+    let key_flags = flags & !6;
+    let family_shared = shared_family(family);
+    let cache_key = (family_shared.clone(), f32_key(clamped_size), f32_key(clamped_weight), key_flags);
+    let cached = STATE.with_borrow(|s| s.system.as_ref().and_then(|_| s.face_metrics.get(&cache_key).copied()));
+    if let Some(metrics) = cached {
+        return metrics;
     }
+    let Some(system) = system() else { return LoomTextFace::default() };
+    let font = text_font(family_shared, clamped_weight, key_flags, 0.);
+    let id = system.resolve_font(&font);
+    let metrics = LoomTextFace {
+        ascent: system.ascent(id, px(clamped_size)).into(),
+        descent: f32::from(system.descent(id, px(clamped_size))).abs(),
+        cap_height: system.cap_height(id, px(clamped_size)).into(),
+        x_height: system.x_height(id, px(clamped_size)).into(),
+    };
+    STATE.with_borrow_mut(|s| {
+        if s.face_metrics.len() >= 256 {
+            s.face_metrics.clear();
+        }
+        s.face_metrics.insert(cache_key, metrics);
+    });
+    metrics
 }
 
 #[derive_ReprC]

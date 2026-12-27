@@ -4,7 +4,7 @@ import LoomBenchScenes
 import LoomFuzz
 import LoomGalleryDemos
 import LoomCompiler
-@_spi(LoomTools) import LoomCore
+@_spi(LoomTools) @_spi(PixelProof) import LoomCore
 import LoomNavigation
 @_spi(LoomDesktop) import LoomTools
 import LoomUI
@@ -153,9 +153,9 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         document.symbols = symbols
         let queries = LoomStandardLibrary.environmentQueries
         var extraCalls: [Value] = [], overlayReplies: [String: [[Value]]] = [:]
-        if project {
+        if hosts != nil {
             for name in document.functions {
-                if ["effects.fly", "effects.play"].contains(name), scenario.libraries[name] == nil {
+                if project, ["effects.fly", "effects.play"].contains(name), scenario.libraries[name] == nil {
                     registry.implementAction(name) { args, call in
                         let i = overlayReplies[name, default: []].count
                         overlayReplies[name, default: []].append([])
@@ -176,7 +176,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                         return reply
                     }
                 }
-                if ["theme.scale", "theme.components"].contains(name), registry.function(name, kind: .source) != nil {
+                if project, ["theme.scale", "theme.components"].contains(name), registry.function(name, kind: .source) != nil {
                     registry.implementSource(name) { args, call, emit in
                         let theme = call.renderer as? LoomThemeReader
                         let reply = name == "theme.scale" ? theme?.loomBackingScale : theme?.loomColorComponents(args.first ?? .null) ?? .null
@@ -187,7 +187,13 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 }
             }
         }
-        defer { LoomStandardLibrary.environmentQueries = queries }
+        if pixels, hosts != nil {
+            LoomTextMeasure.measured = { name, args, reply in
+                let call = Value.list([.string(name), .string("pure"), .list(args), .bool(true), reply])
+                if !extraCalls.contains(call) { extraCalls.append(call) }
+            }
+        }
+        defer { (LoomStandardLibrary.environmentQueries, LoomTextMeasure.measured) = (queries, nil) }
         let screen = try tools.openFixture(document, scenario: scenario, registry: registry)
         if pixels, hosts != nil, let live = screen.runtime.libraries {
             let traced = LoomLibraries().merged(with: live)

@@ -24,15 +24,13 @@ pub(in crate::display) struct Spec {
     damping: f32,
     pinned: bool,
     gravity: f32,
-    category: u32,
-    mask: u32,
+    sides: super::Sides,
     name: Arc<str>,
 }
 
 impl Spec {
     pub(in crate::display) fn read(f: &Fields<'_>, name: &str) -> Result<Option<Self>> {
         let Some(kind) = f.input("type")?.text().and_then(ParticleKind::from_raw) else { return Ok(None) };
-        let (category, mask) = super::sides(f)?;
         Ok(Some(Self {
             kind,
             particles: f.input("particles")?.double().filter(|v| v.is_finite()).map(|v| v as f32),
@@ -45,8 +43,7 @@ impl Spec {
             damping: number(f, "linearDamping", 4., 0., 60.)?,
             pinned: flag(f, "pinned", false)?,
             gravity: number(f, "gravityScale", 1., -10., 10.)?,
-            category,
-            mask,
+            sides: super::Sides::read(f)?,
             name: name.into(),
         }))
     }
@@ -65,8 +62,7 @@ impl Spec {
             damping: 4.,
             pinned: false,
             gravity: 1.,
-            category: 1,
-            mask: u32::MAX,
+            sides: super::Sides::all(),
             name: "".into(),
         }
     }
@@ -181,7 +177,8 @@ impl Simulation {
                 if let Some(at) = known {
                     self.softs.remove(at);
                 }
-                self.softs.push(self.soften(id, spec, size, start)?);
+                let soft = self.soften(id, spec, size, start)?;
+                self.softs.push(soft);
                 self.softs.len() - 1
             }
         };
@@ -203,7 +200,7 @@ impl Simulation {
         Some(Placed { shift, outline })
     }
 
-    fn soften(&self, id: InstanceId, spec: &Arc<Spec>, size: [f64; 2], start: V2) -> Option<Soft> {
+    fn soften(&mut self, id: InstanceId, spec: &Arc<Spec>, size: [f64; 2], start: V2) -> Option<Soft> {
         let used: usize = self.softs.iter().map(|soft| soft.body.positions.len()).sum();
         if used + 8 > self.soft_limit || size[0] <= 0. || size[1] <= 0. {
             return None;
@@ -230,7 +227,8 @@ impl Simulation {
                 count,
             )
         });
-        (body.gravity_scale, body.category, body.mask) = (spec.gravity, spec.category, spec.mask);
+        body.gravity_scale = spec.gravity;
+        (body.category, body.mask) = spec.sides.bits(&mut self.names);
         Some(Soft { id, drawn: true, spec: spec.clone(), size, body, center: V3::ZERO, shown: Vec::new() })
     }
 

@@ -37,6 +37,14 @@ pub(crate) fn open(affixes: Option<&[u8]>, words: Option<&[u8]>) -> LoomBridgeAn
     })
 }
 
+pub(crate) fn flags(dictionary: u64, _: &[u8], output: &mut [u8]) -> bool {
+    let (Some(dictionary), [dots]) = (find::<Dictionary>(dictionary), output) else {
+        return false;
+    };
+    *dots = u8::from(dictionary.uses_middle_dot());
+    true
+}
+
 pub(crate) fn accepts_one(dictionary: u64, word: Option<&[c_char]>) -> bool {
     let Some((dictionary, word)) = find::<Dictionary>(dictionary).zip(word) else {
         return true;
@@ -101,33 +109,27 @@ pub(crate) fn misspellings(
         let mut known: HashMap<&[u16], bool> = HashMap::with_capacity(found.len().min(2048));
         let mut ranges = Vec::new();
         for word in &found {
-            let code = script_code(word.script);
-            if seen_mask & (1 << code) == 0 {
-                seen_mask |= 1 << code;
-                seen.push(code);
-            }
-            let checkers = &mut by_script[usize::from(code)];
-            if checkers.is_empty() || accepts_cached(&word.letters, checkers, &mut known) {
-                continue;
-            }
-            let mut wrong_parts = 0usize;
-            for part in &word.parts {
-                if part.letters.len() > 1 && !accepts_cached(&part.letters, checkers, &mut known) {
-                    ranges.push(part.range.start as u32);
-                    ranges.push(part.range.end as u32);
-                    wrong_parts += 1;
+            let dotted = || {
+                kept.iter().any(|(script, dictionary)| {
+                    *script == word.script && dictionary.uses_middle_dot()
+                })
+            };
+            word.misspellings(&mut ranges, dotted, |piece| {
+                let code = script_code(piece.script);
+                if seen_mask & (1 << code) == 0 {
+                    seen_mask |= 1 << code;
+                    seen.push(code);
                 }
-            }
-            if wrong_parts == 0 {
-                ranges.push(word.range.start as u32);
-                ranges.push(word.range.end as u32);
-            }
+                let checkers = &mut by_script[usize::from(code)];
+                checkers.is_empty() || accepts_cached(&piece.letters, checkers, &mut known)
+            });
         }
-        let mut out = Vec::with_capacity(1 + seen.len() + ranges.len() * 4);
+        let mut out = Vec::with_capacity(1 + seen.len() + ranges.len() * 8);
         out.push(seen.len() as u8);
         out.extend_from_slice(&seen);
-        for end in ranges {
-            out.extend_from_slice(&end.to_le_bytes());
+        for range in ranges {
+            out.extend_from_slice(&(range.start as u32).to_le_bytes());
+            out.extend_from_slice(&(range.end as u32).to_le_bytes());
         }
         Some(out)
     })
@@ -271,16 +273,23 @@ fn push_utf8_u32(units: &[u16], out: &mut Vec<u8>) {
 }
 
 fn push_word(word: &Word, out: &mut Vec<u8>) {
+    let joined = word.joined();
+    push_header(word, word.parts.len(), joined.len(), out);
+    for part in &word.parts {
+        push_word(part, out);
+    }
+    for whole in joined {
+        push_header(whole, 0, 0, out);
+    }
+}
+
+fn push_header(word: &Word, parts: usize, joined: usize, out: &mut Vec<u8>) {
     out.extend_from_slice(&(word.range.start as u32).to_le_bytes());
     out.extend_from_slice(&(word.range.end as u32).to_le_bytes());
     out.push(script_code(word.script));
-    out.push(word.parts.len() as u8);
+    out.push(parts as u8);
+    out.push(joined as u8);
     push_utf8_u16(&word.letters, out);
-    for part in &word.parts {
-        out.extend_from_slice(&(part.range.start as u32).to_le_bytes());
-        out.extend_from_slice(&(part.range.end as u32).to_le_bytes());
-        push_utf8_u16(&part.letters, out);
-    }
 }
 
 fn script_code(script: Script) -> u8 {
@@ -435,6 +444,36 @@ mod tests {
         assert!(free(big.id));
         at_limit.push(b' ');
         assert_eq!(open(Some(aff), Some(&at_limit)).state, REFUSED);
+    }
+
+    #[test]
+    fn dots_follow_any_dictionary_of_the_same_script() {
+        let plain = open(Some(b"SET UTF-8\n"), Some(b"1\npel\n"));
+        let ca = open(
+            Some("SET UTF-8\nTRY ·\n".as_bytes()),
+            Some("1\npel·lícula\n".as_bytes()),
+        );
+        let mut flag = [0];
+        assert!(!flags(ca.id, &[], &mut []));
+        assert!(flags(ca.id, &[], &mut flag));
+        assert_eq!(flag, [1]);
+        let text = units("pel·lícula xpel·licula2 pel·licula-pelk");
+        let check = |other| {
+            let raw = take_bytes(misspellings(
+                Some(&[plain.id, ca.id]),
+                Some(&[0, script_code(other)]),
+                Some(&text),
+            ));
+            let (ends, rest) = raw[2..].as_chunks::<4>();
+            assert!(rest.is_empty());
+            ends.iter()
+                .copied()
+                .map(u32::from_le_bytes)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(check(Script::Hebrew), [4, 10, 11, 15, 28, 34, 35, 39]);
+        assert_eq!(check(Script::Latin), [11, 22, 24, 34, 35, 39]);
+        assert!(free(plain.id) && free(ca.id));
     }
 
     #[test]

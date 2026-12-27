@@ -3,8 +3,18 @@ use loom_terrain_particles::rig_math::{
     IDENTITY, Quat, Vec3, dot4, fused, inverse_quat, mul_quat, slerp as arc, unit_quat,
 };
 
+#[inline(always)]
 pub(crate) fn mix<const N: usize>(a: [f32; N], b: [f32; N], u: f32) -> [f32; N] {
     std::array::from_fn(|i| fused(u, b[i] - a[i], a[i]))
+}
+
+#[inline(always)]
+pub(crate) fn mix3(a: Vec3, b: Vec3, u: f32) -> Vec3 {
+    [
+        fused(u, b[0] - a[0], a[0]),
+        fused(u, b[1] - a[1], a[1]),
+        fused(u, b[2] - a[2], a[2]),
+    ]
 }
 
 #[inline]
@@ -64,7 +74,7 @@ pub(crate) fn offset(clip: &LocalPose, first: &LocalPose, w: f32) -> LocalPose {
             1.0
         }
     });
-    let scale = mix([1.0; 3], ratio, w);
+    let scale = mix3([1.0, 1.0, 1.0], ratio, w);
     LocalPose {
         translation: std::array::from_fn(|i| (clip.translation[i] - first.translation[i]) * w),
         rotation: turn,

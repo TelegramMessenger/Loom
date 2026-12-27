@@ -19,19 +19,22 @@ pub(crate) const UP: Vec3 = [0.0, 1.0, 0.0];
 pub(crate) const DOWN: Vec3 = [0.0, -1.0, 0.0];
 pub(crate) const FORWARD: Vec3 = [0.0, 0.0, 1.0];
 
+#[inline(always)]
 pub fn add<const N: usize>(a: [f32; N], b: [f32; N]) -> [f32; N] {
     std::array::from_fn(|i| a[i] + b[i])
 }
 
+#[inline(always)]
 pub fn sub<const N: usize>(a: [f32; N], b: [f32; N]) -> [f32; N] {
     std::array::from_fn(|i| a[i] - b[i])
 }
 
+#[inline(always)]
 pub fn scale<const N: usize>(a: [f32; N], k: f32) -> [f32; N] {
     a.map(|x| x * k)
 }
 
-#[inline]
+#[inline(always)]
 pub fn fused(a: f32, b: f32, c: f32) -> f32 {
     if APPLE_SIMD {
         a.mul_add(b, c)
@@ -261,7 +264,7 @@ pub fn approach(dt: f32, rate: f32) -> f32 {
     }
 }
 
-#[inline]
+#[inline(always)]
 pub fn compose(translation: Vec3, [x, y, z, w]: Quat, [sx, sy, sz]: Vec3) -> Mat4 {
     let (xx, yy, zz) = (x * x, y * y, z * z);
     let (xy, xz, yz) = (x * y, x * z, y * z);
@@ -311,20 +314,25 @@ pub fn compose(translation: Vec3, [x, y, z, w]: Quat, [sx, sy, sz]: Vec3) -> Mat
     ]
 }
 
-#[inline]
+#[inline(always)]
 pub fn transform(m: Mat4, [x, y, z, w]: Quat) -> Quat {
-    std::array::from_fn(|i| {
-        fused(
-            m[3][i],
-            w,
-            fused(m[2][i], z, fused(m[1][i], y, m[0][i] * x)),
-        )
-    })
+    let [c0, c1, c2, c3] = m;
+    [
+        fused(c3[0], w, fused(c2[0], z, fused(c1[0], y, c0[0] * x))),
+        fused(c3[1], w, fused(c2[1], z, fused(c1[1], y, c0[1] * x))),
+        fused(c3[2], w, fused(c2[2], z, fused(c1[2], y, c0[2] * x))),
+        fused(c3[3], w, fused(c2[3], z, fused(c1[3], y, c0[3] * x))),
+    ]
 }
 
-#[inline]
+#[inline(always)]
 pub fn multiply(left: Mat4, right: Mat4) -> Mat4 {
-    right.map(|column| transform(left, column))
+    [
+        transform(left, right[0]),
+        transform(left, right[1]),
+        transform(left, right[2]),
+        transform(left, right[3]),
+    ]
 }
 
 pub fn translation(m: Mat4) -> Vec3 {

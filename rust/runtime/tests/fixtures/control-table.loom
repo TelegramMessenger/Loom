@@ -10,6 +10,7 @@ state name = "Ann"
 state query = ""
 state lifted = -1
 state side = "leftToRight"
+state down = 0
 
 on flip() { on = !on }
 on lock() { locked = !locked }
@@ -39,7 +40,13 @@ VStack(spacing: 0) {
             VStack { Button("page \(p)") { withAnimation(0.3) { page = (p + 1) % 4 } }; Slider(value: $level) }.padding(4)
         }
     }.frame(height: 60)
-    ScrollView { VStack(spacing: 0) {
+    HStack(spacing: 4) {
+        Slider(level).onChange {}
+        Slider(level).onChange { level = 1 - newValue }
+        Toggle(on).onChange {}
+        Toggle(on).onChange { on = false }
+    }.frame(height: 60)
+    ScrollView(offset: $down) { VStack(spacing: 0) {
         if on { StepSlider(value: steps, steps: ["S", "M", "L"]).onChange { steps = newValue } }
         List(spacing: 2) { for i in items key i {
             HStack(spacing: 6) {

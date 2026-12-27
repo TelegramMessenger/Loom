@@ -1,11 +1,13 @@
 use super::{Error, Face, Span, text, valid_face};
 use std::collections::HashMap;
+use std::fmt::Write;
 use std::rc::Rc;
 pub use text::LoomTextCluster as Cluster;
 
 const CAPACITY: usize = 1024;
 const BYTE_LIMIT: usize = 4 << 20;
 const SWIFT_CLUSTER_STRIDE: usize = 32;
+const MAX_FAMILY_KEY: usize = 8192;
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
 struct Style {
@@ -65,6 +67,7 @@ pub struct Paragraphs {
     known: Generation,
     kept: Generation,
     limit: usize,
+    scratch: String,
 }
 
 impl Default for Paragraphs {
@@ -73,6 +76,7 @@ impl Default for Paragraphs {
             known: Generation::default(),
             kept: Generation::default(),
             limit: BYTE_LIMIT,
+            scratch: String::new(),
         }
     }
 }
@@ -93,7 +97,7 @@ impl Paragraphs {
         let kept = self.kept.get(face.family, style, source);
         let made = kept.map_or_else(make, |(_, hit)| hit.clone());
         let cost = source.len() + made.len() * SWIFT_CLUSTER_STRIDE;
-        if !remember || cost > self.limit || face.family.len() > 1024 {
+        if !remember || cost > self.limit || face.family.len() > MAX_FAMILY_KEY {
             return made;
         }
         let key = kept.map_or_else(|| Rc::from(source), |(key, _)| key.clone());
@@ -125,13 +129,24 @@ impl Paragraphs {
         if source.len() > 1 << 20 {
             return Err(Error::Limit);
         }
-        let mut family = String::new();
+        let mut family = std::mem::take(&mut self.scratch);
+        family.clear();
         for span in spans {
             let (face, end) = (span.face, span.bytes.start + span.bytes.count - first.bytes.start);
-            family.push_str(&format!("{}\0{end} {:x} {:x}\0", face.family, face.weight.to_bits(), face.flags));
+            let _ = write!(
+                &mut family,
+                "{}\0{end} {:x} {:x}\0",
+                face.family,
+                face.weight.to_bits(),
+                face.flags
+            );
         }
         let face = Face { family: &family, ..first.face };
-        Ok(self.lookup(source, face, first.kern, true, || text::batch::shape_joined(source, spans)))
+        let result = self.lookup(source, face, first.kern, true, || {
+            text::batch::shape_joined(source, spans)
+        });
+        self.scratch = family;
+        Ok(result)
     }
 
     pub fn clusters(

@@ -60,7 +60,9 @@ impl Entrances {
     }
 
     pub(crate) fn edited(&mut self, list: InstanceId, rows: std::ops::Range<usize>) {
-        self.edits.insert(list, rows);
+        if !rows.is_empty() {
+            self.edits.insert(list, rows);
+        }
     }
 
     pub(crate) fn row(&mut self, element: u32, list: InstanceId, index: usize) {
@@ -362,4 +364,17 @@ fn exit_style_membership_follows_reused_elements() {
         assert_eq!(entrances.has_style(e), matches!(e, 63 | 127));
         assert_eq!(entrances.has_style(e), entrances.styles.contains_key(&e));
     }
+}
+
+#[test]
+fn a_second_look_at_a_list_keeps_the_rows_it_gained() {
+    let mut entrances = Entrances::default();
+    let list = InstanceId(4);
+    entrances.edited(list, 1..3);
+    entrances.edited(list, 2..2);
+    entrances.row(7, list, 0);
+    entrances.row(8, list, 1);
+    entrances.row(9, list, 2);
+    assert!(entrances.realized.contains(&7));
+    assert!(!entrances.realized.contains(&8) && !entrances.realized.contains(&9));
 }

@@ -161,7 +161,15 @@ public enum LoomTextMeasure {
         return name != "text.drawingSize"
     }
 
+    @_spi(PixelProof) public static var measured: ((String, [Value], Value) -> Void)?
+
     public static func hostMeasurement(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
+        let answer = hostAnswer(name, args, layout: layout)
+        if let measured, let answer { measured(name, args, answer) }
+        return answer
+    }
+
+    private static func hostAnswer(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
         guard let texts = layout.loomMeasuredTexts, let question = LoomMeasuredTexts.Question(name, args) else { return laidOut(name, args, layout: layout) }
         return texts.answer(to: question) { laidOut(name, args, layout: layout) }
     }

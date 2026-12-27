@@ -716,6 +716,40 @@ fn anchor(fields: &Fields<'_>, value: Input<'_>) -> Result<Anchor> {
 }
 
 impl Effects {
+    pub(super) fn paints_self(&self) -> bool {
+        self.pie.is_some()
+            || self.loading_chart.is_some()
+            || self.wave.is_some()
+            || self.voice.is_some()
+            || self.timer.is_some()
+            || self.radial.is_some()
+            || self.picker.is_some()
+            || self.emitter.is_some()
+            || self.dust.is_some()
+            || self.checkmark.is_some()
+            || self.sprite.is_some()
+            || self.game_art.is_some()
+            || self.camera.is_some()
+            || self.segments.is_some()
+            || self.ring.is_some()
+            || self.toggle.is_some()
+            || self.slider.is_some()
+            || self.shadow.is_some()
+            || self.plain_shadow > 0.0
+            || self.gradient.is_some()
+            || self.wallpaper.is_some()
+            || self.spaced.is_some()
+            || self.shader.is_some()
+            || self.shimmer.is_some()
+            || self.is_mask
+            || self.sides.is_some()
+            || self.path.is_some()
+            || self.backdrop.is_some()
+            || self.tilt.is_some()
+            || self.glass.is_some()
+            || self.missing != 0
+    }
+
     pub(crate) fn blend_paths(tree: &crate::model::NodeTable) -> Vec<bool> {
         if !tree.properties.iter().any(|p| p.key == key::BLEND) {
             return Vec::new();

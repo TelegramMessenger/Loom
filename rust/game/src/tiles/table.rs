@@ -80,7 +80,9 @@ impl CodeTable {
             let first = gids[0];
             if gids.iter().fold(0, |different, gid| different | (gid ^ first)) == 0 {
                 let code = self.code(first);
-                *codes = [code; BLOCK];
+                *codes = [
+                    code, code, code, code, code, code, code, code, code, code, code, code, code, code, code, code,
+                ];
                 any |= code;
             } else {
                 any |= self.gather_each(codes, gids);

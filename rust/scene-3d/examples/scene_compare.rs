@@ -319,9 +319,10 @@ fn more(header: &str) {
                 ..Default::default()
             });
             e.advance(0.25, IDENTITY, 100);
-            println!("{}", e.particles().len());
-            for &p in e.particles() {
-                let i = e.spec().instance(p);
+            let mut instances = Vec::new();
+            e.instances_into(&mut instances);
+            println!("{}", instances.len());
+            for i in instances {
                 dump(
                     [i.place, i.motion, i.color, i.extra]
                         .into_iter()

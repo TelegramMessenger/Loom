@@ -1,7 +1,10 @@
 mod commands;
+pub(crate) mod events;
+mod layers;
 pub(in crate::display) mod links;
 mod platformer;
 pub(in crate::display) mod soft;
+use self::layers::{LayerNames, Layers, Sides};
 use super::{Frame, InstanceId, Map};
 use crate::display::effects::Fields;
 use crate::model::Trust;
@@ -36,20 +39,14 @@ fn flag(f: &Fields<'_>, name: &str, fallback: bool) -> Result<bool> {
     f.find(name)?.map_or(Ok(fallback), |v| f.values.truth(v))
 }
 
-fn sides(f: &Fields<'_>) -> Result<(u32, u32)> {
-    let bits = |name: &str, fallback: u32| -> Result<u32> {
-        Ok(f.input(name)?.double().filter(|v| v.is_finite()).map_or(fallback, |v| v as u32))
-    };
-    let mask = if flag(f, "collide", true)? { bits("mask", u32::MAX)? } else { 0 };
-    Ok((bits("category", 1)?, mask))
-}
-
 fn body_type(members: &Map<InstanceId, Member>, id: i32) -> Option<BodyType> {
     members.values().find(|m| m.id == id).map(|m| m.body.kind)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::display) struct Config {
+    pairs: events::Pairs,
+    layers: Layers,
     pub scale: f32,
     seed: u64,
     gravity: V2,
@@ -74,6 +71,8 @@ impl Config {
                 .map_or(1, |v| v.abs().clamp(1., 9_007_199_254_740_991.) as u64),
             bounds: flag(f, "bounds", true)?,
             paused: flag(f, "paused", false)?,
+            pairs: events::Pairs::read(f)?,
+            layers: Layers::read(f.find("layers")?, f.values)?,
             hz: number(f, "hz", 120., 30., 240.)?.round() as i64,
             substeps: number(f, "substeps", 4., 1., 8.)? as i32,
             tick_hz: f.input("tickHz")?.double().unwrap_or(60.),
@@ -96,7 +95,7 @@ enum Shape {
     Box,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::display) struct Body {
     kind: BodyType,
     platformer: Option<platformer::Spec>,
@@ -114,9 +113,10 @@ pub(in crate::display) struct Body {
     rolling: f32,
     bullet: bool,
     sensor: bool,
+    events: bool,
     one_way: bool,
     collide: bool,
-    sides: (u32, u32),
+    sides: Sides,
 }
 
 impl Body {
@@ -156,11 +156,12 @@ impl Body {
             friction: number(f, "friction", friction, 0., 10.)?,
             restitution: number(f, "restitution", restitution, 0., 1.5)?,
             sensor: name.text() == Some("sensor") || flag(f, "sensor", false)?,
+            events: flag(f, "events", true)?,
             rolling: number(f, "rolling", 0., 0., 10.)?,
             bullet: flag(f, "bullet", false)?,
             one_way: kind == BodyType::Static && flag(f, "oneWay", false)?,
             collide: flag(f, "collide", true)?,
-            sides: sides(f)?,
+            sides: Sides::read(f)?,
         })
     }
 }
@@ -212,11 +213,12 @@ pub(super) struct Item {
 }
 
 #[derive(Default)]
-pub(super) struct Simulations {
+pub(crate) struct Simulations {
     worlds: Map<InstanceId, Box<Simulation>>,
     order: Vec<InstanceId>,
     first: Option<InstanceId>,
     primary: Option<InstanceId>,
+    pub heard: events::Heard,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -227,6 +229,11 @@ pub struct PhysicsTicks {
 }
 
 impl super::Scene {
+    pub(crate) fn physics_worlds(&self) -> Option<Arc<std::sync::Mutex<Simulations>>> {
+        let held = self.simulations.lock().is_ok_and(|sims| !sims.worlds.is_empty());
+        held.then(|| self.simulations.clone())
+    }
+
     pub fn physics_ticks(&self, now: f64) -> Option<PhysicsTicks> {
         let sims = self.simulations.lock().ok()?;
         let sim = sims.worlds.get(&sims.primary?)?;
@@ -237,6 +244,7 @@ impl super::Scene {
 struct Simulation {
     config: Config,
     size: [f64; 2],
+    names: LayerNames,
     world: World,
     controllers: loom_scene_2d::Controllers,
     clock: FixedClock,
@@ -256,6 +264,9 @@ struct Simulation {
     soft_limit: usize,
     soft_time: f64,
     soft_alpha: f32,
+    heard: events::Heard,
+    was_awake: bool,
+    last_tick: f64,
     shown_alpha: f32,
     started: bool,
 }
@@ -276,6 +287,7 @@ struct Member {
     broken: u16,
     start: V2,
     layout: [f64; 2],
+    awake: bool,
 }
 
 impl Simulations {
@@ -298,36 +310,21 @@ impl Simulations {
         let sim = self
             .worlds
             .entry(id)
-            .or_insert_with(|| Box::new(Simulation::new(config, size, trust, time)));
+            .or_insert_with(|| Box::new(Simulation::new(config.clone(), size, trust, time)));
         if sim.reset_pending || sim.config != config || sim.size != size || time < sim.time {
             **sim = Simulation::new(config, size, trust, time);
         }
         sim.drawn = true;
-        if !config.paused {
-            if time > sim.time {
-                let elapsed = (time - sim.time).min(0.25) * sim.clock.time_scale();
-                let due = sim.clock.advance(time - sim.time);
-                for _ in 0..due {
-                    sim.step_controllers();
-                    sim.couple(sim.clock.dt() as f32);
-                    sim.world.step(sim.clock.dt() as f32, config.substeps);
-                    sim.break_ties();
-                }
-                sim.step_softs(elapsed);
-                let sleeping = sim.world.is_sleeping() && !sim.softs_move();
-                sim.shown_alpha = if sleeping { 1. } else { sim.clock.alpha() };
-                if sleeping {
-                    sim.started = false;
-                }
-            } else if sim.started {
-                let sleeping = sim.world.is_sleeping() && !sim.softs_move();
-                sim.shown_alpha = if sleeping { 1. } else { sim.clock.alpha() };
-                if sleeping {
-                    sim.started = false;
-                }
+        sim.heard = self.heard;
+        if let Some((due, elapsed)) = sim.wind(time) {
+            for _ in 0..due {
+                sim.step();
             }
+            sim.step_softs(elapsed);
+            sim.show();
+        } else if sim.started && !sim.config.paused {
+            sim.show();
         }
-        sim.time = time;
     }
 
     pub(super) fn place(
@@ -421,7 +418,7 @@ impl Simulations {
                 soft.drawn = false;
             }
             let active = !sim.config.paused
-                && (sim.world.awake_body_count() > 0 || sim.softs_move());
+                && (sim.world.awake_body_count() > 0 || sim.softs_move() || sim.heard.keeps_time());
             if active {
                 sim.started = true;
             }
@@ -434,6 +431,28 @@ impl Simulations {
 }
 
 impl Simulation {
+    fn wind(&mut self, time: f64) -> Option<(i64, f64)> {
+        let past = time - std::mem::replace(&mut self.time, time);
+        if self.config.paused || past <= 0. {
+            return None;
+        }
+        let elapsed = past.min(0.25) * self.clock.time_scale();
+        Some((self.clock.advance(past), elapsed))
+    }
+
+    fn step(&mut self) {
+        self.step_controllers();
+        self.couple(self.clock.dt() as f32);
+        self.world.step(self.clock.dt() as f32, self.config.substeps);
+        self.break_ties();
+    }
+
+    fn show(&mut self) {
+        let sleeping = self.world.is_sleeping() && !self.softs_move();
+        self.shown_alpha = if sleeping { 1. } else { self.clock.alpha() };
+        self.started &= !sleeping;
+    }
+
     fn ticks(&self, now: f64) -> PhysicsTicks {
         let mut clock = self.clock.clone();
         let due = if self.config.paused || !now.is_finite() || now <= self.time {
@@ -494,7 +513,7 @@ impl Simulation {
             }
         }
         Self {
-            config,
+            names: LayerNames::declared(&config.layers),
             size,
             world,
             controllers: Default::default(),
@@ -524,6 +543,10 @@ impl Simulation {
             soft_alpha: 1.,
             shown_alpha: 1.,
             started: false,
+            heard: Default::default(),
+            was_awake: false,
+            last_tick: time,
+            config,
         }
     }
 
@@ -564,7 +587,7 @@ impl Simulation {
         if !self.world.is_valid(id) {
             return None;
         }
-        let sides = if body.collide { body.sides } else { (0x40000000, 0) };
+        let sides = if body.collide { body.sides.bits(&mut self.names) } else { (0x40000000, 0) };
         let shape = ShapeDef {
             density: body.density,
             friction: body.friction,
@@ -572,7 +595,7 @@ impl Simulation {
             rolling_resistance: body.rolling,
             sensor: body.sensor,
             one_way: body.one_way,
-            events: false,
+            events: body.events && self.heard.contacts(),
             category: sides.0,
             mask: sides.1,
             ..ShapeDef::default()
@@ -590,18 +613,19 @@ impl Simulation {
             id,
             order: self.order,
             drawn: true,
-            body,
             size,
             geometry,
             sides,
             name: name(item.name),
             label,
             circle: body.shape.map_or(circle, |shape| shape == Shape::Circle),
+            body,
             tied: links.is_none(),
             links,
             broken: 0,
             start: position * s,
             layout,
+            awake: self.world.is_awake(id),
         });
         Some(id)
     }
@@ -628,6 +652,8 @@ mod tests {
         Config {
             gravity: V2::ZERO,
             seed: 1,
+            pairs: Default::default(),
+            layers: Default::default(),
             scale: 50.,
             bounds: false,
             paused: false,
@@ -657,9 +683,10 @@ mod tests {
             rolling: 0.,
             bullet: false,
             sensor: false,
+            events: true,
             one_way: false,
             collide: true,
-            sides: (1, u32::MAX),
+            sides: Sides::all(),
         }
     }
 
@@ -722,7 +749,7 @@ mod tests {
             paused: true,
             ..config()
         };
-        assert_eq!(first, sample(&mut worlds, paused, 0.));
+        assert_eq!(first, sample(&mut worlds, paused.clone(), 0.));
         assert!(!worlds.finish());
         assert_eq!(first, sample(&mut worlds, paused, 4.));
     }

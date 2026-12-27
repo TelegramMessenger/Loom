@@ -56,5 +56,6 @@ fn named(
         grayscale: false,
         inline_emoji: false,
         original_colors: false,
+        asked: None,
     })
 }

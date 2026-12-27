@@ -78,17 +78,6 @@ public enum GLTFImporter {
         data.count >= 12 && data.prefix(4).elementsEqual([0x67, 0x6C, 0x54, 0x46])
     }
 
-    public static func looksLikeJSON(_ data: Data) -> Bool {
-        var i = data.startIndex
-        if data.count >= 3, data[i] == 0xEF, data[i + 1] == 0xBB, data[i + 2] == 0xBF { i += 3 }
-        while i < data.endIndex {
-            let b = data[i]
-            if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D { i += 1; continue }
-            return b == 0x7B
-        }
-        return false
-    }
-
     public static func payload(from data: Data, options: GLTFImportOptions = .standard) throws -> ModelPreviewPayload {
         var buffer = GLTFReadBuffer.shared.take()
         defer { GLTFReadBuffer.shared.give(buffer) }

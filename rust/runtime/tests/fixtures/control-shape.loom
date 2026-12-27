@@ -1,7 +1,9 @@
 state level = 0.4
 state other = 0.7
+state tilt = 0
+state idle = 0
 
 VStack(spacing: 0) {
     Slider(value: $level).fillWidth()
-    Slider(value: $other).fillWidth()
+    Slider(value: $other).fillWidth().rotation(tilt)
 }

@@ -1,4 +1,4 @@
-use crate::blend::{mix, slerp};
+use crate::blend::{mix3, slerp};
 use crate::bounds::{higher, lower};
 use loom_model_payload as payload;
 use loom_terrain_particles::rig::LocalPose;
@@ -55,33 +55,34 @@ impl<const N: usize> Channel<N> {
         &block[start..start + width]
     }
 
-    fn row(&self, key: usize) -> impl Iterator<Item = (usize, [f32; N])> {
-        let row = self.values(key);
-        self.joints
-            .iter()
-            .map(|&joint| usize::from(joint))
-            .zip(row.iter().copied())
-    }
-
-    fn sample(
+    fn apply(
         &self,
         at: Segment,
         includes: impl Fn(usize) -> bool,
         joined: impl Fn([f32; N], [f32; N], f32) -> [f32; N],
-    ) -> impl Iterator<Item = (usize, [f32; N])> {
-        self.row(at.from)
-            .zip(self.row(at.to))
-            .filter(move |((joint, _), _)| includes(*joint))
-            .map(move |((joint, a), (_, b))| {
-                (
-                    joint,
-                    if at.from == at.to {
-                        a
-                    } else {
-                        joined(a, b, at.share)
-                    },
-                )
-            })
+        mut write: impl FnMut(usize, [f32; N]),
+    ) {
+        if self.joints.is_empty() {
+            return;
+        }
+        let a = self.values(at.from);
+        if at.from == at.to {
+            for (&joint, &v) in self.joints.iter().zip(a) {
+                let joint = usize::from(joint);
+                if includes(joint) {
+                    write(joint, v);
+                }
+            }
+        } else {
+            let b = self.values(at.to);
+            let share = at.share;
+            for ((&joint, &va), &vb) in self.joints.iter().zip(a).zip(b) {
+                let joint = usize::from(joint);
+                if includes(joint) {
+                    write(joint, joined(va, vb, share));
+                }
+            }
+        }
     }
 }
 
@@ -244,15 +245,15 @@ impl Clip {
     ) {
         for group in &self.groups {
             let at = at(group);
-            for (joint, rotation) in group.rotations.sample(at, &includes, slerp) {
+            group.rotations.apply(at, &includes, slerp, |joint, rotation| {
                 pose[joint].rotation = rotation;
-            }
-            for (joint, translation) in group.translations.sample(at, &includes, mix) {
+            });
+            group.translations.apply(at, &includes, mix3, |joint, translation| {
                 pose[joint].translation = translation;
-            }
-            for (joint, scale) in group.scales.sample(at, &includes, mix) {
+            });
+            group.scales.apply(at, &includes, mix3, |joint, scale| {
                 pose[joint].scale = scale;
-            }
+            });
         }
     }
 }

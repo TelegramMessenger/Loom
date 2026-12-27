@@ -742,9 +742,10 @@ impl Report {
             if *n <= 0 || *n as usize > expected - self.index {
                 return Err("invalid script length".into());
             }
+            let window = |points: f64| if capture.is_some() { (points * scale).round() / scale } else { points };
             let size = Size {
-                width: *w,
-                height: *h,
+                width: window(*w),
+                height: window(*h),
             };
             let mut answers = BTreeMap::new();
             let mut host = Host { scrolls_pages: capture.is_some(), ..Host::default() };
@@ -894,14 +895,8 @@ impl Report {
                                     let prior = s.effects().len();
                                     if let Some(ticks) = display.drawing().and_then(|scene| scene.physics_ticks(end)) {
                                         pure.physics.store(ticks.time.to_bits(), std::sync::atomic::Ordering::Relaxed);
-                                        let doc = s.document();
-                                        if doc.handlers.iter().any(|h| doc.constants.string(h.name) == Some("fixedTick")) {
-                                            for _ in 0..ticks.count {
-                                                s.step(&[Event::Handler("fixedTick", &[Input::Double(ticks.interval)])])
-                                                    .map_err(|e| format!("physics tick: {e:?}"))?;
-                                            }
-                                        }
                                     }
+                                    s.advance_physics(display.drawing(), end).map_err(|e| format!("physics: {e:?}"))?;
                                     s.advance_scene(end).map_err(|e| format!("scene clock: {e:?}"))?;
                                     host.collect_from(s, &reader, prior)?;
                                 }

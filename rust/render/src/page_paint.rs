@@ -39,6 +39,7 @@ pub struct ImageRequest<'a> {
     pub grayscale: bool,
     pub inline_emoji: bool,
     pub original_colors: bool,
+    pub asked: Option<[f64; 2]>,
 }
 
 pub struct PagePaint<'a> {
@@ -170,6 +171,7 @@ impl<'a> PagePaint<'a> {
                 .map_err(|_| Error::Index)?,
             inline_emoji: false,
             original_colors: self.text(last(props, 282))? == "original",
+            asked: layout.asked_size(layer.element),
         })
     }
 

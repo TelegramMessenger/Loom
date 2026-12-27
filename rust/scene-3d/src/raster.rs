@@ -176,13 +176,15 @@ impl Picture {
     }
     pub fn sync(&mut self, snapshot: &Snapshot<'_>) {
         self.scene.detail.emitters.clear();
+        let mut instances = Vec::new();
         for (_, emitter) in snapshot.emitters() {
             let spec = emitter.spec();
             let Some(texture) = self.textures.get(&spec.image) else {
                 continue;
             };
-            for &particle in emitter.particles() {
-                let i = spec.instance(particle);
+            emitter.instances_into(&mut instances);
+            self.scene.detail.emitters.reserve(instances.len());
+            for &i in &instances {
                 self.scene.detail.emitters.push(raster::Emitter {
                     sprite: texture.clone(),
                     place: i.place,

@@ -1,12 +1,17 @@
 use crate::binary::DecodeProfile;
-use crate::display::{Command, Effect, Grid, Scene, Stage, Step, Theme};
+use crate::display::effects::Replicas;
+use crate::display::list::EVERYWHERE;
+use crate::display::motion::Motions;
+use crate::display::paint::Pose;
+use crate::display::{Command, Effect, Effects, Grid, Scene, Stage, Step, Theme};
 use crate::document::decode;
 use crate::layout::box_model::Size;
 use crate::layout::engine::TextAnswer;
 use crate::layout::page::{PageLayout, TextHost, TextItem};
-use crate::layout::tree::Kind;
+use crate::layout::tree::{Kind, bit};
 use crate::model::{Frame, Trust};
 use crate::session::{Event, Input, Session};
+use std::collections::BTreeSet;
 
 const PAGE: &str = include_str!("../../tests/fixtures/scene-naps.txt");
 const LENT: &str = include_str!("../../tests/fixtures/scene-naps-lent.txt");
@@ -347,8 +352,86 @@ fn culled_non_leaf_container_does_not_wake_for_repeats_outside_the_window() {
     assert_eq!(scene.wake, None);
 }
 
+#[test]
+fn empty_or_invisible_leaf_does_not_wake_forever_for_repeats() {
+    let mut page = repeaters(3);
+    let root = page.root();
+    let kids: Vec<u32> = page.layout.tree.children(root).to_vec();
+    let (empty_box, clear_dot, zero_box) = (kids[0], kids[1], kids[2]);
+    page.effects.remove(&empty_box);
+    page.effects.remove(&clear_dot);
+    page.effects.remove(&zero_box);
+    page.layout.tree.set_children(root, &[empty_box, clear_dot, zero_box]);
+    let pulse = Input::List(&[Input::Double(1.0), Input::Double(0.3)]);
+    page.layout.tree.m(empty_box).kind = Kind::ZStack;
+    page.paints[empty_box as usize].background = crate::display::theme::Ink::NONE;
+    page.paints[empty_box as usize].foreground = crate::display::theme::Ink::NONE;
+    page.paints[empty_box as usize].border = 0.0;
+    page.layout.tree.put(empty_box, Frame { x: 10., y: 10., width: 14., height: 14. });
+    animate(&mut page, empty_box, &[("opacity", pulse), ("duration", Input::Double(1.5)), ("repeat", Input::Bool(true))]);
+
+    let clear = page.theme.ink("#00000000", true);
+    page.paints[clear_dot as usize].background = clear;
+    page.paints[clear_dot as usize].foreground = clear;
+    page.paints[clear_dot as usize].border = 0.0;
+    page.layout.tree.put(clear_dot, Frame { x: 30., y: 10., width: 14., height: 14. });
+    animate(&mut page, clear_dot, &[("opacity", pulse), ("duration", Input::Double(1.5)), ("repeat", Input::Bool(true))]);
+
+    page.layout.tree.put(zero_box, Frame { x: 50., y: 10., width: 0., height: 0. });
+    let slide = Input::List(&[Input::Int(0), Input::Int(20)]);
+    animate(&mut page, zero_box, &[("x", slide), ("duration", Input::Double(1.0)), ("repeat", Input::Bool(true))]);
+
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.), Size { width: 420., height: 100. }, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+}
+
+#[test]
+fn empty_repeating_container_with_offset_offscreen_scene3d_child_does_not_wake() {
+    let mut page = repeaters(3);
+    let root = page.root();
+    let kids: Vec<u32> = page.layout.tree.children(root).to_vec();
+    let (holder, scene3d, mesh) = (kids[0], kids[1], kids[2]);
+    page.effects.remove(&holder);
+    page.effects.remove(&scene3d);
+    page.effects.remove(&mesh);
+    page.layout.tree.set_children(root, &[holder]);
+    page.layout.tree.set_children(holder, &[scene3d]);
+    page.layout.tree.set_children(scene3d, &[mesh]);
+    page.layout.tree.m(holder).kind = Kind::ZStack;
+    page.paints[holder as usize].background = crate::display::theme::Ink::NONE;
+    page.paints[holder as usize].foreground = crate::display::theme::Ink::NONE;
+    page.paints[holder as usize].border = 0.0;
+    page.layout.tree.put(holder, Frame { x: 0., y: 0., width: 0., height: 0. });
+    let bob = Input::List(&[Input::Double(0.0), Input::Double(1.5), Input::Double(-1.5), Input::Double(0.0)]);
+    animate(&mut page, holder, &[("y", bob), ("duration", Input::Double(3.2)), ("repeat", Input::Bool(true))]);
+
+    page.layout.tree.m(scene3d).kind = Kind::Scene3D;
+    page.layout.tree.m(scene3d).bits &= !(crate::layout::tree::bit::RTL | crate::layout::tree::bit::MIRRORED);
+    page.layout.right_to_left = false;
+    page.layout.tree.put(scene3d, Frame { x: 0., y: 0., width: 64., height: 64. });
+    page.poses.insert(
+        scene3d,
+        crate::display::paint::Pose {
+            offset: [76., 3.],
+            scale: [1., 1., 1.],
+            rotation: 0.,
+            flips: false,
+        },
+    );
+    page.layout.tree.put(mesh, Frame { x: 0., y: 0., width: 0., height: 0. });
+    animate(&mut page, mesh, &[("rotation", Input::List(&[Input::Int(0), Input::Int(360)])), ("repeat", Input::Bool(true))]);
+    page.layout.tree.forget_reach(root);
+
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.), Size { width: 60., height: 80. }, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+    page.scene_at(Stage::at(0.1), Size { width: 200., height: 80. }, Grid::default(), &mut scene);
+    assert!(scene.wake.is_some());
+}
+
 fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
-    use crate::display::{Effects, keyframes::Keyframes, motion::Motions};
+    use crate::display::keyframes::Keyframes;
     use crate::values::{Arena, Values};
 
     let constants = crate::binary::Constants::default();
@@ -450,7 +533,7 @@ fn random_windows_match_a_scene_that_always_wakes() {
         page.scene_at(stage, size, Grid::default(), &mut scene);
         reference.scene_at(stage, size, Grid::default(), &mut always);
         for reach in &mut reference.reaches {
-            reach.spill = f32::INFINITY;
+            reach.still = EVERYWHERE;
         }
         assert_eq!(scene.commands, always.commands, "tick {tick}");
         rested += usize::from(scene.wake.is_none() && always.wake.is_some());
@@ -562,9 +645,257 @@ fn a_moving_path_of_its_own_size_stays_awake() {
         page.effects.insert(dot, fx);
         page.layout.tree.forget_reach(dot);
         page.scene_at(Stage::at(0.), size, Grid::default(), &mut Scene::default());
-        let spill = page.reaches[dot as usize].spill;
-        assert_eq!(spill.is_finite(), !own);
+        assert_eq!(page.reaches[dot as usize].still == EVERYWHERE, own);
     }
+}
+
+struct Rows {
+    pages: [PageLayout; 2],
+    scenes: [Scene; 2],
+    root: u32,
+    dots: Vec<u32>,
+    time: f64,
+}
+
+impl Rows {
+    fn new(count: usize) -> Self {
+        let mut pages = [repeaters(count), repeaters(count)];
+        let root = pages[0].root();
+        let dots = pages[0].layout.tree.children(root).to_vec();
+        for page in &mut pages {
+            page.layout.right_to_left = false;
+            for &dot in &dots {
+                page.layout.tree.m(dot).bits &= !(bit::MIRRORED | bit::RTL);
+                page.effects.insert(dot, eased(0.4).into());
+            }
+        }
+        Self { pages, scenes: Default::default(), root, dots, time: 0. }
+    }
+
+    fn edit(&mut self, e: u32, change: impl Fn(&mut PageLayout)) {
+        for page in &mut self.pages {
+            change(page);
+            page.layout.tree.forget_reach(e);
+            page.repaint(e);
+        }
+    }
+
+    fn pose(&mut self, e: u32, pose: Pose) {
+        self.edit(e, |page| _ = page.poses.insert(e, pose));
+    }
+
+    fn scroll(&mut self, [x, y]: [f64; 2]) {
+        for page in &mut self.pages {
+            let frame = page.layout.n(self.root).frame;
+            page.layout.tree.put(self.root, Frame { x, y, ..frame });
+        }
+    }
+
+    fn draws(&self, e: u32) -> bool {
+        self.scenes[0].commands.iter().any(|command| command.element == e)
+    }
+
+    fn show(&mut self, story: &str) -> usize {
+        self.time += FRAME;
+        let size = Size { width: 420., height: 300. };
+        self.pages[1].movers.naps.key = None;
+        for (page, scene) in self.pages.iter_mut().zip(&mut self.scenes) {
+            page.layout.tree.own_scroll(self.root).lead = self.time;
+            page.scene_at(Stage::at(self.time), size, Grid::default(), scene);
+        }
+        let [skips, never] = &self.scenes;
+        assert_eq!(skips.commands, never.commands, "at {} after {story}", self.time);
+        assert_eq!(skips.wake, never.wake, "at {} after {story}", self.time);
+        let [skips, never] = self.pages.each_ref().map(|page| page.movers.motions.keys().collect::<BTreeSet<_>>());
+        assert_eq!(skips, never, "at {} after {story}", self.time);
+        self.pages[0].movers.naps.skipped
+    }
+}
+
+fn eased(duration: f64) -> Effects {
+    Effects { motions: Some(Motions { duration, ..Default::default() }), ..Default::default() }
+}
+
+fn aside(offset: [f64; 2]) -> Pose {
+    Pose { offset, ..Default::default() }
+}
+
+#[test]
+fn an_offset_row_sleeps_on_both_sides_of_the_window_and_is_seen_between_them() {
+    for (x, y, away) in [(200., 380., [0., 200.]), (200., -90., [0., -200.]), (500., 150., [200., 0.]), (-90., 150., [-200., 0.])] {
+        for nested in [false, true] {
+            let place = format!("{away:?} nested {nested}");
+            let mut rows = Rows::new(2);
+            let (root, dots) = (rows.root, rows.dots.clone());
+            let [outer, dot] = dots[..] else { panic!() };
+            for page in &mut rows.pages {
+                page.layout.tree.set_children(root, &[if nested { outer } else { dot }]);
+                if nested {
+                    page.layout.tree.set_children(outer, &[dot]);
+                    page.layout.tree.put(outer, Frame { x, y, width: 12., height: 12. });
+                }
+                let [x, y] = if nested { [0.; 2] } else { [x, y] };
+                page.layout.tree.put(dot, Frame { x, y, width: 12., height: 12. });
+            }
+            rows.pose(dot, aside(away));
+            (0..2).for_each(|_| _ = rows.show(&place));
+            assert_eq!(rows.show(&place), 1, "{place}");
+
+            for (from, to) in [(0, 40), (40, 0)] {
+                let mut seen = 0;
+                for step in 0..=40 {
+                    let share = (from + (to - from) * step / 40) as f64 / 40.;
+                    rows.scroll(away.map(|v| -v * 6. * share));
+                    rows.show(&place);
+                    seen += usize::from(rows.draws(dot));
+                }
+                assert!(seen > 8, "{place} from {from}: {seen}");
+                assert!(!rows.draws(dot));
+                assert_eq!(rows.show(&place), 1, "{place} at {to}");
+            }
+
+            rows.pose(dot, aside(away.map(|v| -v * 0.75)));
+            let seen = (0..40).filter(|_| {
+                rows.show(&place);
+                rows.scenes[0].wake.is_some() && rows.draws(dot)
+            });
+            assert!(seen.count() > 5, "{place} moved in");
+        }
+    }
+}
+
+#[test]
+fn a_dot_that_wakes_its_row_lets_the_others_sleep_on() {
+    let mut rows = Rows::new(8);
+    let (root, dots) = (rows.root, rows.dots.clone());
+    let [before, row, a, b, group, c, d, e] = dots[..] else { panic!() };
+    for page in &mut rows.pages {
+        let tree = &mut page.layout.tree;
+        tree.set_children(root, &[before, row]);
+        tree.set_children(row, &[a, b, group, e]);
+        tree.set_children(group, &[c, d]);
+        for e in [before, row] {
+            tree.put(e, Frame { x: 200., y: 900., width: 12., height: 12. });
+        }
+    }
+    (0..3).for_each(|_| _ = rows.show("the start"));
+    for (step, (dot, others)) in [(a, 3), (b, 3), (c, 4), (d, 4), (e, 3), (group, 5)].into_iter().enumerate() {
+        let story = format!("{dot} moves");
+        assert_eq!(rows.show(&story), 2);
+        rows.pose(before, aside([0., 50. * (step % 2) as f64 + 50.]));
+        (0..3).for_each(|_| assert_eq!(rows.show(&story), 1, "{story}"));
+        rows.pose(dot, aside([0., 40.]));
+        (0..5).for_each(|_| assert_eq!(rows.show(&story), others, "{story}"));
+        (0..30).for_each(|_| _ = rows.show(&story));
+    }
+}
+
+#[test]
+fn what_has_no_sure_bounds_counts_as_near() {
+    let still = |change: &dyn Fn(&mut PageLayout, u32)| {
+        let mut rows = Rows::new(1);
+        let dot = rows.dots[0];
+        rows.pose(dot, aside([0., 200.]));
+        rows.edit(dot, |page| change(page, dot));
+        rows.show("");
+        rows.pages[0].reaches[dot as usize].still
+    };
+    let sure = still(&|_, _| {});
+    for (side, expected) in sure.into_iter().zip([10. - 61., 200. - 61., 22. + 61., 412. + 61.]) {
+        assert!((side - expected).abs() < 0.1, "{sure:?}");
+    }
+    let posed = |pose: Pose| still(&|page, dot| _ = page.poses.insert(dot, pose));
+    assert_eq!(posed(Pose { rotation: 35., ..Default::default() }), EVERYWHERE);
+    assert_eq!(posed(aside([0., 1e300])), EVERYWHERE);
+    let copied = still(&|page, dot| {
+        let copies = Replicas { count: 3, offset: [0.; 2], rotation: 12., scale: 1., delay: 0., opacity_step: 0. };
+        page.effects.insert(dot, Effects { replicas: Some(copies), ..eased(0.4) }.into());
+    });
+    assert_eq!(copied, EVERYWHERE);
+    for (offset, near) in [([0., 200.], false), ([200., 0.], true)] {
+        let mirrored = still(&|page, dot| {
+            page.layout.right_to_left = true;
+            page.poses.insert(dot, aside(offset));
+        });
+        assert_eq!(mirrored == EVERYWHERE, near);
+    }
+}
+
+#[test]
+fn random_offsets_never_hide_what_can_be_seen() {
+    let mut seed = 5_u64;
+    let mut next = |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % n
+    };
+    let mut asleep_beside_drawn = 0;
+    for round in 0..150 {
+        let mut rows = Rows::new(6);
+        let (root, dots) = (rows.root, rows.dots.clone());
+        let mut story = format!("round {round}\n");
+        let mut inside = vec![Vec::new(); dots.len() + 1];
+        for (index, &dot) in dots.iter().enumerate() {
+            let parent = next(index as u64 + 1) as usize;
+            inside[parent].push(dot);
+            let span = if parent == 0 { 1200 } else { 60 };
+            let [x, y] = [0, 1].map(|_| next(span) as f64 - span as f64 / 3.);
+            let frame = Frame { x, y, width: 4. + next(60) as f64, height: 4. + next(60) as f64 };
+            story += &format!("{dot} in {parent} at {frame:?}\n");
+            rows.pages.iter_mut().for_each(|page| page.layout.tree.put(dot, frame));
+        }
+        for (parent, children) in std::iter::once(&root).chain(&dots).zip(&inside) {
+            rows.pages.iter_mut().for_each(|page| page.layout.tree.set_children(*parent, children));
+        }
+        let mut at = [0.; 2];
+        for _ in 0..40 {
+            let e = dots[next(6) as usize];
+            match next(9) {
+                0..=2 => {
+                    let pose = Pose {
+                        offset: [next(900) as f64 - 450., next(900) as f64 - 450.].map(|v| if v.abs() < 100. { 0. } else { v }),
+                        scale: if next(3) == 0 { [next(30) as f64 / 10., 0.5 + next(20) as f64 / 10., next(40) as f64 / 10. - 2.] } else { [1.; 3] },
+                        rotation: [0., 0., 0., 180., 35.][next(5) as usize],
+                        flips: false,
+                    };
+                    story += &format!("{e} {pose:?}\n");
+                    rows.pose(e, pose);
+                }
+                3 => {
+                    let mut fx = eased([0., 0.1, 0.6][next(3) as usize]);
+                    fx.blur = [0., 0., 12.][next(3) as usize];
+                    if next(2) == 0 {
+                        let offset = [next(60) as f64 - 30., next(60) as f64 - 30.];
+                        fx.shadow = Some(crate::display::effects::Shadow { ink: crate::display::theme::Ink::UNKNOWN, radius: next(9) as f64, opacity: 0.8, offset, follows_content: false });
+                    }
+                    story += &format!("{e} blur {} shadow {:?}\n", fx.blur, fx.shadow);
+                    rows.edit(e, |page| _ = page.effects.insert(e, fx.clone().into()));
+                }
+                4 => {
+                    let far = Input::List(&[Input::Int(0), Input::Int(next(600) as i64 - 300), Input::Int(0)]);
+                    let name = ["x", "y"][next(2) as usize];
+                    story += &format!("{e} {name} {far:?}\n");
+                    rows.edit(e, |page| animate(page, e, &[(name, far)]));
+                }
+                _ => {
+                    at = [at[0] + next(600) as f64 - 300., at[1] + next(600) as f64 - 300.];
+                    if next(4) == 0 {
+                        at = [0.; 2];
+                    }
+                    story += &format!("scroll to {at:?}\n");
+                    rows.scroll(at);
+                }
+            }
+            for _ in 0..1 + next(3) * next(30) {
+                if next(3) == 0 {
+                    at[next(2) as usize] += [7.5, -7.5][next(2) as usize];
+                    rows.scroll(at);
+                }
+                let slept = rows.show(&story);
+                asleep_beside_drawn += usize::from(slept > 0 && !rows.scenes[0].commands.is_empty());
+            }
+        }
+    }
+    assert!(asleep_beside_drawn > 10_000, "{asleep_beside_drawn}");
 }
 
 #[test]
@@ -601,7 +932,7 @@ fn random_cycles_never_hide_what_can_be_seen() {
             if next(3) == 0 { fields.push(("curve", Input::List(&curve))); }
             let own: Vec<Input<'_>> = (0..4).map(|i| Input::Double(if i % 2 == 0 { next(100) as f64 / 100. } else { next(500) as f64 / 100. - 2. })).collect();
             if next(3) == 0 { fields.push(("yCurve", Input::List(&own))); }
-            let pose = (next(3) == 0).then(|| crate::display::paint::Pose {
+            let pose = (next(3) == 0).then(|| Pose {
                 offset: [next(200) as f64 - 100., next(300) as f64 - 150.],
                 scale: [next(30) as f64 / 10., 0.5 + next(20) as f64 / 10., 0.5 + next(20) as f64 / 10.],
                 rotation: if next(2) == 0 { next(360) as f64 } else { 0. },
@@ -629,7 +960,7 @@ fn random_cycles_never_hide_what_can_be_seen() {
         for tick in 0..260 {
             let time = tick as f64 * FRAME;
             if next(40) == 0 { size.height = 60. + next(400) as f64; fresh = true; }
-            for reach in &mut reference.reaches { reach.spill = f32::INFINITY; }
+            for reach in &mut reference.reaches { reach.still = EVERYWHERE; }
             reference.scene_at(Stage::at(time), size, Grid::default(), &mut always);
             if fresh || due <= time + 1e-9 {
                 page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);

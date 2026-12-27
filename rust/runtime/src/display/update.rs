@@ -193,6 +193,12 @@ impl PageLayout {
         if self.paints[e as usize].insets { inset(frame, self.insets(e)) } else { frame }
     }
 
+    pub fn asked_size(&self, e: u32) -> Option<[f64; 2]> {
+        let shown = self.movers.shown(e)?.frame;
+        let rest = self.layer(e, self.layout.tree.n(e).frame);
+        (shown.width != rest.width || shown.height != rest.height).then_some([rest.width, rest.height])
+    }
+
     fn was_hidden(&self, e: u32) -> bool {
         let known = self.movers.updates.hidden.iter().find(|known| known.0 == e);
         known.map_or_else(|| self.layout.tree.style(e).has(flag::HIDDEN), |known| known.1)

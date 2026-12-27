@@ -287,6 +287,7 @@ impl NamedPictures {
             return Ok(None);
         }
         let frame = request.shape.frame;
+        let [width, height] = request.asked.unwrap_or([frame.width, frame.height]);
         let name = char_p::Box::try_from(request.name.to_string()).ok();
         let mode = char_p::Box::try_from(request.mode.to_string()).ok();
         let mut image = RESOLVE
@@ -297,8 +298,8 @@ impl NamedPictures {
                 resolve(
                     name.as_ref().into(),
                     mode.as_ref().into(),
-                    frame.width,
-                    frame.height,
+                    width,
+                    height,
                     scale,
                     request.current_rgba,
                 )
@@ -322,12 +323,12 @@ impl NamedPictures {
             if let Some((page, _)) = source {
                 image = hosted_frames::fixture(
                     request.name.as_ref(),
-                    frame.width.max(frame.height) * scale,
+                    width.max(height) * scale,
                     page.seconds,
                 );
             }
             if image.id == 0 {
-                (image, hosted) = self.proof_frame(request.name.as_ref(), dark, frame.width, frame.height);
+                (image, hosted) = self.proof_frame(request.name.as_ref(), dark, width, height);
             } else {
                 hosted = true;
             }
@@ -456,6 +457,7 @@ mod tests {
             grayscale: false,
             inline_emoji: false,
             original_colors: false,
+            asked: None,
         }
     }
 

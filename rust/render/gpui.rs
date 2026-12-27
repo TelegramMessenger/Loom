@@ -292,6 +292,7 @@ struct Batch<'a> {
     joined: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
     former: Option<&'a swap_groups::Groups>,
     swapped: Vec<swap_groups::Drawn>,
+    marks: swap_groups::Marks,
     #[cfg(feature = "capture")]
     retrying: bool,
     #[cfg(feature = "capture")]
@@ -317,6 +318,7 @@ impl<'a> Batch<'a> {
             joined: Vec::new(),
             former: None,
             swapped: Vec::new(),
+            marks: Default::default(),
             #[cfg(feature = "capture")]
             retried_media: Vec::new(),
             runtime: None,

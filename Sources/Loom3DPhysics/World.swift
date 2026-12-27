@@ -200,23 +200,7 @@ public final class P3World {
         parseSnapshotHeader(len: len)
     }
 
-    private func parseSnapshotHeader(len: Int) {
-        snapDirty = false
-        totalsStale = false
-        awakeStale = false
-        snapshotCount += 1
-        eventsDecoded = false
-        touchingDecoded = false
-        guard len >= 4 else {
-            snapFlags = 0
-            snapBodySlots = 0
-            snapShapeSlots = 0
-            snapJointSlots = 0
-            return
-        }
-        var r = P3WireReader(snapBuf, start: 4, end: len)
-        snapFlags = r.u32()
-        snapBodySlots = Int(r.u32())
+    private func readCounts(_ r: inout P3WireReader) {
         snapBodyCount = Int(r.u32())
         snapAwakeBodyCount = Int(r.u32())
         snapJointCount = Int(r.u32())
@@ -235,6 +219,26 @@ public final class P3World {
         profile.sleep = r.f64()
         profile.total = r.f64()
         snapLastAdmissionError = r.optionalString()
+    }
+
+    private func parseSnapshotHeader(len: Int) {
+        snapDirty = false
+        totalsStale = false
+        awakeStale = false
+        snapshotCount += 1
+        eventsDecoded = false
+        touchingDecoded = false
+        guard len >= 4 else {
+            snapFlags = 0
+            snapBodySlots = 0
+            snapShapeSlots = 0
+            snapJointSlots = 0
+            return
+        }
+        var r = P3WireReader(snapBuf, start: 4, end: len)
+        snapFlags = r.u32()
+        snapBodySlots = Int(r.u32())
+        readCounts(&r)
 
         snapBodiesOffset = r.pos
         if (snapFlags & P3WireOp.snapBodies) != 0 {
@@ -843,24 +847,7 @@ public final class P3World {
                 var r = P3WireReader(scratchOut, start: 4, end: len)
                 _ = r.u32()
                 _ = r.u32()
-                snapBodyCount = Int(r.u32())
-                snapAwakeBodyCount = Int(r.u32())
-                snapJointCount = Int(r.u32())
-                snapContactCount = Int(r.u32())
-                snapTouchingContactCount = Int(r.u32())
-                snapStepCount = Int(r.u64())
-                let worldFlags = r.u8()
-                snapIsSleeping = (worldFlags & 1) != 0
-                snapListsContacts = (worldFlags & 16) != 0
-                _ = r.u64()
-                profile.pairs = r.f64()
-                profile.collide = r.f64()
-                profile.solve = r.f64()
-                profile.finalize = r.f64()
-                profile.continuous = r.f64()
-                profile.sleep = r.f64()
-                profile.total = r.f64()
-                snapLastAdmissionError = r.optionalString()
+                readCounts(&r)
                 cachedBeginEvents.removeAll(keepingCapacity: true)
                 cachedBeginImpulses.removeAll(keepingCapacity: true)
                 cachedEndEvents.removeAll(keepingCapacity: true)

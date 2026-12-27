@@ -56,6 +56,7 @@ struct Region {
     words: usize,
 }
 
+#[derive(Clone, Copy)]
 struct Used<'a> {
     gids: &'a [u32],
     width: usize,
@@ -97,6 +98,36 @@ impl Region {
     }
 
     fn solids(&self, bits: &mut [u64], solids: &mut Vec<TileRect>) {
+        if self.words == 1 {
+            let mut count = 0usize;
+            let mut prev = 0u64;
+            for &word in bits.iter() {
+                let starts = word & !(word << 1);
+                count += (starts & !prev).count_ones() as usize;
+                prev = starts;
+            }
+            solids.reserve(count);
+            for y in 0..self.height {
+                let mut row = bits[y];
+                if row == 0 {
+                    continue;
+                }
+                bits[y] = 0;
+                while row != 0 {
+                    let x = row.trailing_zeros() as usize;
+                    let run = (!(row >> x)).trailing_zeros() as usize;
+                    let mask = (u64::MAX >> (WORD - run)) << x;
+                    row &= !mask;
+                    let mut bottom = y + 1;
+                    while bottom < self.height && bits[bottom] & mask == mask {
+                        bits[bottom] &= !mask;
+                        bottom += 1;
+                    }
+                    solids.push(self.rect(x, y, run, bottom - y));
+                }
+            }
+            return;
+        }
         let starts = |word: usize| bits[word] & !(bits[word] << 1);
         let fresh = |word: usize| starts(word) & !word.checked_sub(self.words).map_or(0, starts);
         solids.reserve((0..bits.len()).map(|word| fresh(word).count_ones() as usize).sum());
@@ -214,18 +245,38 @@ impl Tilemap {
         if table.is_empty() {
             return result;
         }
-        let layers = self.layers.iter().filter(|layer| layer.has_valid_extent()).map(|layer| {
-            let (width, height) = (layer.width as usize, layer.height as usize);
-            Used {
-                gids: &layer.gids,
-                width,
-                right: width.min(right),
-                bottom: height.min(bottom),
-                collides: layer.collides,
+        let mut stack_layers = [Used { gids: &[], width: 0, right: 0, bottom: 0, collides: false }; 4];
+        let mut heap_layers = Vec::new();
+        let mut layer_count = 0;
+        let use_stack_layers = self.layers.len() <= stack_layers.len();
+        for layer in &self.layers {
+            if !layer.has_valid_extent() {
+                continue;
             }
-        });
-        let layers: Vec<Used> = layers.filter(|layer| layer.right > left && layer.bottom > top).collect();
-        let mut solid = vec![0; region.words * height];
+            let (lw, lh) = (layer.width as usize, layer.height as usize);
+            let lr = lw.min(right);
+            let lb = lh.min(bottom);
+            if lr > left && lb > top {
+                let used = Used { gids: &layer.gids, width: lw, right: lr, bottom: lb, collides: layer.collides };
+                if use_stack_layers {
+                    stack_layers[layer_count] = used;
+                    layer_count += 1;
+                } else {
+                    heap_layers.push(used);
+                }
+            }
+        }
+        let layers: &[Used<'_>] = if use_stack_layers { &stack_layers[..layer_count] } else { &heap_layers };
+        let solid_len = region.words * height;
+        let mut stack_solid = [0u64; 16];
+        let mut heap_solid = Vec::new();
+        let solid: &mut [u64] = if solid_len <= stack_solid.len() {
+            &mut stack_solid[..solid_len]
+        } else {
+            heap_solid.resize(solid_len, 0);
+            &mut heap_solid
+        };
+        let mut any_solid = false;
         let mut labels: Option<Labels> = None;
         let mut merged = [0u8; WORD];
         let mut codes = [0; WORD];
@@ -235,14 +286,19 @@ impl Tilemap {
                 let start = left + word * WORD;
                 let size = (right - start).min(WORD).next_multiple_of(BLOCK);
                 let mut filled = false;
-                merged[..size].fill(0);
                 for layer in layers.iter().filter(|layer| layer.bottom > top + y && layer.right > start) {
                     let row = (top + y) * layer.width;
                     let gids = &layer.gids[row + start..row + layer.right.min(start + WORD)];
                     let any = table.gather(&mut codes[..size], gids);
                     if layer.collides && any as u8 != 0 {
-                        filled = true;
-                        merge(&mut merged[..size], &codes[..size]);
+                        if !filled {
+                            filled = true;
+                            for (dst, &code) in merged[..size].iter_mut().zip(&codes[..size]) {
+                                *dst = code as u8;
+                            }
+                        } else {
+                            merge(&mut merged[..size], &codes[..size]);
+                        }
                     }
                     if any >> 8 != 0 {
                         let empty = || Labels { ids: vec![0; width * height], bits: vec![0; region.words * height] };
@@ -259,6 +315,7 @@ impl Tilemap {
                 let [weak, mut shaped, solids] = planes(merged, 4);
                 let one_ways = weak & !shaped;
                 solid[y * region.words + word] = solids;
+                any_solid |= solids != 0;
                 result.tile_count += (weak | shaped | solids).count_ones() as usize;
                 region.one_ways(y, word, one_ways, &mut open, &mut result.one_ways);
                 while shaped != 0 {
@@ -275,7 +332,9 @@ impl Tilemap {
                 result.one_ways.push(region.rect(from, y, width - from, 1));
             }
         }
-        region.solids(&mut solid, &mut result.solids);
+        if any_solid {
+            region.solids(solid, &mut result.solids);
+        }
         if let Some(mut labels) = labels {
             region.triggers(&mut labels, &table.names, &mut result.triggers);
         }

@@ -5,7 +5,7 @@ use loom_model_payload::{self as payload, Error, clip_key};
 use loom_scene_3d::{ModelAsset, Trust};
 use loom_terrain_particles::rig::LocalPose;
 use loom_terrain_particles::rig_math::{
-    Mat4, Vec3, dot, length, multiply, point, sub, translation,
+    Mat4, Vec3, dot, length, multiply, point, sub, transform, translation,
 };
 use loom_terrain_particles::skeleton::Skeleton;
 use std::collections::{HashMap, HashSet};
@@ -14,6 +14,12 @@ use std::ops::Range;
 const FARTHEST_POSITION: f32 = 1e9;
 const BOUND_SAMPLES: usize = 8;
 
+struct BoundPart {
+    joint: u16,
+    center: Vec3,
+    extent: Vec3,
+}
+
 pub struct Model<'a> {
     asset: ModelAsset<'a>,
     morphs: Vec<Option<Morph>>,
@@ -21,6 +27,7 @@ pub struct Model<'a> {
     clip_names: HashMap<String, usize>,
     bind: Vec<LocalPose>,
     inverse_bind: Vec<Mat4>,
+    bound_parts: Vec<Vec<BoundPart>>,
     pub(crate) layout: Layout,
     bind_bounds: Bounds,
     bounds: Bounds,
@@ -61,6 +68,37 @@ impl<'a> Model<'a> {
                 .as_ref()
                 .map_or(Bounds { lo: p, hi: p }, |reach| reach.around(i, p))
         })?;
+        let bound_parts = asset
+            .meshes
+            .iter()
+            .map(|submesh| {
+                let mut parts = Vec::new();
+                if !submesh.joints.is_empty() {
+                    let ranks = submesh.rank_bounds();
+                    for joint in 0..joints.len() {
+                        let rank = asset.skeleton().subtree(joint).start;
+                        if let Some(Some(part)) = ranks.get(rank) {
+                            let center = [
+                                (part.lo[0] + part.hi[0]) * 0.5,
+                                (part.lo[1] + part.hi[1]) * 0.5,
+                                (part.lo[2] + part.hi[2]) * 0.5,
+                            ];
+                            let extent = [
+                                (part.hi[0] - part.lo[0]) * 0.5,
+                                (part.hi[1] - part.lo[1]) * 0.5,
+                                (part.hi[2] - part.lo[2]) * 0.5,
+                            ];
+                            parts.push(BoundPart {
+                                joint: joint as u16,
+                                center,
+                                extent,
+                            });
+                        }
+                    }
+                }
+                parts
+            })
+            .collect();
         let bind_bounds = asset.bounds.unwrap_or(Bounds::EMPTY);
         let mut result = Self {
             asset,
@@ -69,6 +107,7 @@ impl<'a> Model<'a> {
             clip_names: HashMap::new(),
             bind,
             inverse_bind,
+            bound_parts,
             layout: Layout::new(model.meshes(), joints.len()),
             bind_bounds,
             bounds: bind_bounds,
@@ -170,25 +209,30 @@ impl<'a> Model<'a> {
         if skin.len() != self.bind.len() {
             return None;
         }
-        let mut bounds = Bounds::EMPTY;
-        for (_, submesh) in self
-            .asset
-            .meshes
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !hidden(*i))
-        {
-            if submesh.joints.is_empty() {
-                bounds.add(submesh.bounds);
+        let mut lo = [f32::MAX, f32::MAX, f32::MAX];
+        let mut hi = [-f32::MAX, -f32::MAX, -f32::MAX];
+        for (i, (submesh, parts)) in self.asset.meshes.iter().zip(&self.bound_parts).enumerate() {
+            if hidden(i) {
                 continue;
             }
-            for (joint, matrix) in skin.iter().enumerate() {
-                if let Some(Some(part)) = submesh.rank_bounds().get(self.rank(joint)) {
-                    bounds.add(part.placed(*matrix));
-                }
+            if submesh.joints.is_empty() {
+                lo = low(lo, submesh.bounds.lo);
+                hi = high(hi, submesh.bounds.hi);
+                continue;
+            }
+            for part in parts {
+                let m = skin[usize::from(part.joint)];
+                let [x, y, z] = part.center;
+                let [cx, cy, cz, _] = transform(m, [x, y, z, 1.0]);
+                let [ex, ey, ez] = part.extent;
+                let dx = m[0][0].abs() * ex + m[1][0].abs() * ey + m[2][0].abs() * ez;
+                let dy = m[0][1].abs() * ex + m[1][1].abs() * ey + m[2][1].abs() * ez;
+                let dz = m[0][2].abs() * ex + m[1][2].abs() * ey + m[2][2].abs() * ez;
+                lo = low(lo, [cx - dx, cy - dy, cz - dz]);
+                hi = high(hi, [cx + dx, cy + dy, cz + dz]);
             }
         }
-        (bounds.lo[0] <= bounds.hi[0]).then_some(bounds)
+        (lo[0] <= hi[0]).then_some(Bounds { lo, hi })
     }
 
     fn animated_bounds(&self, reaches: &[Option<Reach>]) -> Bounds {

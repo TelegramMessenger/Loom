@@ -235,7 +235,9 @@ def page(row, swift, rust, timeout, corpus, store=None):
     try:
         desktop_ink = projection_hosts.is_file() and b"text.ink\x05\x04\0\0\0pure" in projection_hosts.read_bytes()
         document = bundle / "page.loomb"
-        view_size = document.is_file() and any(key in document.read_bytes() for key in (b"widthState", b"heightState"))
+        code = document.read_bytes() if document.is_file() else b""
+        view_size = any(key in code for key in (b"widthState", b"heightState"))
+        measured = any(key in code for key in (b"text.measure", b"text.size", b"text.drawingSize"))
     except OSError as exc:
         return dict(result, error=str(exc))
 
@@ -278,15 +280,16 @@ def page(row, swift, rust, timeout, corpus, store=None):
                 return dict(status="unavailable", error=f"drawing-hosts: {exc}")
         else:
             original = compare_hosts(scale, sizes, environment, projection_hosts, source)
-        if original["status"] == "different" and view_size and not desktop_ink:
+        if original["status"] == "different" and (view_size or measured) and not desktop_ink:
             del sizes[start:]
+            mode = "drawing-hosts" if view_size else "pixels"
             try:
                 with tempfile.TemporaryDirectory() as folder:
                     hosts = Path(folder) / "hosts"
-                    drawing_replies(scale, environment, hosts, "drawing-hosts")
-                    return compare_hosts(scale, sizes, environment, hosts, source)
+                    drawing_replies(scale, environment, hosts, mode)
+                    return compare_hosts(scale, sizes, environment, hosts, source, not view_size)
             except (OSError, EOFError, ValueError) as exc:
-                return dict(status="unavailable", error=f"drawing-hosts: {exc}")
+                return dict(status="unavailable", error=f"{mode}: {exc}")
         if original["status"] != "unavailable":
             return original
         stale_move = "unsupported event move with coordinates" in original["error"]

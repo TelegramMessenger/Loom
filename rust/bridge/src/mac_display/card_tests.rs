@@ -1,6 +1,6 @@
 use super::{Presenter, Style};
 
-fn config() -> Vec<u8> {
+pub(super) fn config() -> Vec<u8> {
     let list = |out: &mut Vec<u8>, count: u32| {
         out.push(6);
         out.extend(count.to_le_bytes());

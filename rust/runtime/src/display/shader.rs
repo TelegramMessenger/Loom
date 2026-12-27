@@ -309,14 +309,14 @@ impl ShaderClock {
         running: bool,
         start: f64,
         end: f64,
-    ) -> (f64, bool) {
+    ) -> (f64, bool, Option<f64>) {
         if !running {
             self.last = None;
-            return (self.seconds, false);
+            return (self.seconds, false, None);
         }
         let Some(now) = frame.time else {
             self.last = None;
-            return (self.seconds, false);
+            return (self.seconds, false, None);
         };
         let Some(spec) = spec else {
             if self.spec.is_some() {
@@ -326,15 +326,24 @@ impl ShaderClock {
             }
             self.seconds += (now - self.last.unwrap_or(now)).max(0.0);
             self.last = Some(now);
-            return (self.seconds, self.seconds < end);
+            let moving = self.seconds < end;
+            return (self.seconds, moving, moving.then_some(FRAME));
         };
         if let Some(anchor) = spec.anchor {
             self.last = None;
             self.spec = Some(spec.clone());
             let media = now + frame.media_offset;
             self.seconds = anchor.time(media);
-            let moving = self.seconds < end || anchor.has_pending_transition(media);
-            return (self.seconds, moving);
+            let wants = self.seconds < end || anchor.has_pending_transition(media);
+            if !wants {
+                return (self.seconds, false, None);
+            }
+            let wait = anchor.since - media;
+            if wait > 0.0 {
+                let wake = (wait <= 86_400.0).then_some(wait);
+                return (self.seconds, false, wake);
+            }
+            return (self.seconds, true, Some(FRAME));
         }
         let reset = self.spec.as_ref().is_none_or(|old| old.name != spec.name || old.anchor.is_some());
         if reset {
@@ -363,14 +372,14 @@ impl ShaderClock {
         }
         self.seconds = self.phase;
         if spec.speed == 0.0 {
-            return (self.seconds, false);
+            return (self.seconds, false, None);
         }
         let moving = if spec.speed < 0.0 {
             self.seconds >= start
         } else {
             self.seconds < end
         } || self.is_boosting(spec, now);
-        (self.seconds, moving)
+        (self.seconds, moving, moving.then_some(FRAME))
     }
 }
 
@@ -1149,11 +1158,13 @@ impl Shader {
         }
         let running = self.animated && !frame.reduces_motion && frame.time.is_some();
         let clock_name = self.clock.as_ref().and_then(|c| c.name.as_deref());
-        let (elapsed, moving) = pen
+        let (elapsed, moving, wake) = pen
             .shader_clock(id, clock_name)
             .sample(self.clock.as_ref(), frame, running, f64::NEG_INFINITY, f64::INFINITY);
         if moving {
             pen.endless(FRAME);
+        } else if let Some(wait) = wake {
+            pen.again(wait);
         }
         let seconds = if self.still && !moving {
             0.0
@@ -1224,17 +1235,19 @@ impl Shader {
         };
         let running = moves && self.animated && !frame.reduces_motion && frame.time.is_some();
         let clock_name = self.clock.as_ref().and_then(|c| c.name.as_deref());
-        let (elapsed, moving) = if moves {
+        let (elapsed, moving, wake) = if moves {
             if let Some(clock) = pen.shader_clock_if(id, clock_name, running) {
                 clock.sample(self.clock.as_ref(), frame, running, start, end)
             } else {
-                (0.0, false)
+                (0.0, false, None)
             }
         } else {
-            (0.0, false)
+            (0.0, false, None)
         };
         if moving {
             pen.endless(FRAME);
+        } else if let Some(wait) = wake {
+            pen.again(wait);
         }
         let seconds = (elapsed.min(end) % LOOP) as f32;
         let shader = pen.shader(SceneShader {
@@ -1287,6 +1300,36 @@ mod tests {
         assert!(anchor.has_pending_transition(11.0));
         assert!((anchor.time(13.5) - 4.5).abs() < 1e-9);
         assert!(!anchor.has_pending_transition(13.5));
+    }
+
+    #[test]
+    fn future_anchor_clock_does_not_mark_shader_moving_before_since() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let held = Input::Record(&[("since", Input::Double(1_000_000_000_000.0))])
+            .value(&constants, &mut arena)
+            .unwrap();
+        let held_spec = ClockSpec::read(Values { constants: &constants, arena: &arena }, held)
+            .unwrap()
+            .unwrap();
+        let soon = Input::Record(&[("since", Input::Double(12.5))])
+            .value(&constants, &mut arena)
+            .unwrap();
+        let soon_spec = ClockSpec::read(Values { constants: &constants, arena: &arena }, soon)
+            .unwrap()
+            .unwrap();
+        let frame = ShaderFrame { time: Some(10.0), media_offset: 0.0, reduces_motion: false, turn: 1 };
+        let mut clock = ShaderClock::default();
+        let (sec, moving, wake) = clock.sample(Some(&held_spec), frame, true, f64::NEG_INFINITY, 1.0);
+        assert_eq!((sec, moving, wake), (0.0, false, None));
+        let (sec, moving, wake) = clock.sample(Some(&soon_spec), frame, true, f64::NEG_INFINITY, 1.0);
+        assert_eq!((sec, moving, wake), (0.0, false, Some(2.5)));
+        let started = ShaderFrame { time: Some(13.0), ..frame };
+        let (sec, moving, wake) = clock.sample(Some(&soon_spec), started, true, f64::NEG_INFINITY, 1.0);
+        assert!((sec - 0.5).abs() < 1e-9 && moving && wake == Some(FRAME));
+        let done = ShaderFrame { time: Some(14.0), ..frame };
+        let (sec, moving, wake) = clock.sample(Some(&soon_spec), done, true, f64::NEG_INFINITY, 1.0);
+        assert!((sec - 1.5).abs() < 1e-9 && !moving && wake.is_none());
     }
 
     #[test]

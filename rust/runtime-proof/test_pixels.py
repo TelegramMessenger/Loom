@@ -115,6 +115,12 @@ class PixelComparison(unittest.TestCase):
                 self.assertIn("MissingReply(9)", result[scale]["error"])
 
     def test_view_size_mismatch_retries_with_drawing_replies(self):
+        self.check_repeated_replies(b"widthState", "drawing-hosts")
+
+    def test_a_page_that_measures_text_is_repeated_with_the_sizes_of_its_drawing(self):
+        self.check_repeated_replies(b"text.measure", "pixels")
+
+    def check_repeated_replies(self, code, mode):
         from contextlib import contextmanager
         from unittest.mock import patch
         from pixels import page
@@ -123,15 +129,15 @@ class PixelComparison(unittest.TestCase):
             bundle = Path(folder)
             (bundle / "steps").write_text("2")
             (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
-            (bundle / "page.loomb").write_bytes(b"widthState")
+            (bundle / "page.loomb").write_bytes(code)
             row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
             recordings = []
 
             @contextmanager
             def replay(command, timeout, env, source=None):
-                if command[1] == "drawing-hosts":
+                if command[1] == mode and len(command) == (5 if mode == "pixels" else 4):
                     recordings.append(command[2])
-                    command[3].write_bytes(b"measured")
+                    command[-1].write_bytes(b"measured")
                     yield io.BytesIO()
                     return
                 scale = int(command[-1])

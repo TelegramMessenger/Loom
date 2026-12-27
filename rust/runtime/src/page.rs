@@ -513,6 +513,7 @@ impl<'doc> Page<'doc> {
         self.session.step_with_more(&mut self.layout, events)?;
         if surface.now > self.surface.now {
             self.session.advance_scene(surface.now)?;
+            self.session.advance_physics(self.display.drawing(), surface.now)?;
         }
         self.pager_turns.clear();
         let mut changed = std::mem::take(&mut self.inset)

@@ -109,9 +109,9 @@ impl PageLayout {
                     } else {
                         let built = dst..dst + len;
                         let new = instances.get(built.clone()).ok_or(Error::InvalidReference)?;
+                        self.reserve_dirty(len);
                         for (offset, instance) in new.iter().enumerate() {
-                            let e = self.create(instance);
-                            self.bound[e as usize].instance = (dst + offset) as u32;
+                            let e = self.create_at(instance, (dst + offset) as u32);
                             self.elements[dst + offset] = e;
                         }
                         fresh.push(built);
@@ -137,9 +137,9 @@ impl PageLayout {
                     } else {
                         let built = dst..dst + len;
                         let new = instances.get(built.clone()).ok_or(Error::InvalidReference)?;
+                        self.reserve_dirty(len);
                         for (offset, instance) in new.iter().enumerate() {
-                            let e = self.create(instance);
-                            self.bound[e as usize].instance = (dst + offset) as u32;
+                            let e = self.create_at(instance, (dst + offset) as u32);
                             splice_buf.push(e);
                         }
                         fresh.push(built);
@@ -161,15 +161,23 @@ impl PageLayout {
             return Err(error);
         }
 
-        for &e in &self.removed {
-            let bound = &mut self.bound[e as usize];
-            bound.instance = u32::MAX;
-            self.by_identity.remove(&bound.identity);
+        if self.by_identity_synced {
+            for &e in &self.removed {
+                let bound = &mut self.bound[e as usize];
+                bound.instance = u32::MAX;
+                self.by_identity.remove(&bound.identity);
+            }
+        } else {
+            for &e in &self.removed {
+                self.bound[e as usize].instance = u32::MAX;
+            }
         }
         self.scratch.joined_fresh = fresh;
         self.scratch.joined_lists.clear();
         for &id in &news.lists {
-            if let Some(&e) = self.by_identity.get(&id) {
+            if let Some(&e) = self.lists.iter().find(|&&e| self.bound[e as usize].identity == id) {
+                self.scratch.joined_lists.push(e);
+            } else if let Some(e) = self.live(id) {
                 self.scratch.joined_lists.push(e);
             }
         }
@@ -192,13 +200,14 @@ impl PageLayout {
             for &list in lists {
                 let index = self.instance_of(list);
                 while fresh_at < fresh.len() && fresh[fresh_at].start < index as usize {
-                    self.connect(session, fresh[fresh_at].clone())?;
+                    self.connect_fresh(session, fresh[fresh_at].clone())?;
                     fresh_at += 1;
                 }
                 kept_rows.clear();
                 fresh_rows.clear();
                 removed_rows.clear();
                 let mut sorted = true;
+                let mut rows_aligned = true;
                 let mut prev_inst = 0u32;
                 let mut has_prev = false;
                 for &child in self.layout.tree.children(list) {
@@ -209,6 +218,8 @@ impl PageLayout {
                         }
                         prev_inst = inst;
                         has_prev = true;
+                        rows_aligned &=
+                            instances[inst as usize].row_index.unwrap_or(NIL) == self.layout.tree.n(child).row;
                         kept_rows.push(child);
                     } else {
                         removed_rows.push(child);
@@ -231,42 +242,44 @@ impl PageLayout {
                         }
                     }
                 }
-                self.children.clear();
-                if fresh_rows.is_empty() {
-                    self.children.extend_from_slice(&kept_rows);
-                } else if kept_rows.is_empty() {
-                    self.children.extend_from_slice(&fresh_rows);
-                } else {
-                    self.children.reserve(kept_rows.len() + fresh_rows.len());
-                    let (mut k, mut f) = (0usize, 0usize);
-                    while k < kept_rows.len() && f < fresh_rows.len() {
-                        let ke = kept_rows[k];
-                        let fe = fresh_rows[f];
-                        if self.bound[ke as usize].instance <= self.bound[fe as usize].instance {
-                            self.children.push(ke);
-                            k += 1;
-                        } else {
-                            self.children.push(fe);
-                            f += 1;
+                if !removed_rows.is_empty() || !fresh_rows.is_empty() || !sorted {
+                    self.children.clear();
+                    if fresh_rows.is_empty() {
+                        self.children.extend_from_slice(&kept_rows);
+                    } else if kept_rows.is_empty() {
+                        self.children.extend_from_slice(&fresh_rows);
+                    } else {
+                        self.children.reserve(kept_rows.len() + fresh_rows.len());
+                        let (mut k, mut f) = (0usize, 0usize);
+                        while k < kept_rows.len() && f < fresh_rows.len() {
+                            let ke = kept_rows[k];
+                            let fe = fresh_rows[f];
+                            if self.bound[ke as usize].instance <= self.bound[fe as usize].instance {
+                                self.children.push(ke);
+                                k += 1;
+                            } else {
+                                self.children.push(fe);
+                                f += 1;
+                            }
                         }
+                        self.children.extend_from_slice(&kept_rows[k..]);
+                        self.children.extend_from_slice(&fresh_rows[f..]);
                     }
-                    self.children.extend_from_slice(&kept_rows[k..]);
-                    self.children.extend_from_slice(&fresh_rows[f..]);
+                    self.layout.tree.replace_list_children(list, &self.children, &fresh_rows);
                 }
-                self.adopt_children(list);
                 if let Some((count, _)) = session.lazy_rows(self.identity(list)) {
                     self.fill_rows_incremental(
                         session,
                         index as usize,
                         count as usize,
-                        &kept_rows,
+                        rows_aligned,
                         &removed_rows,
                         &fresh_rows,
                     )?;
                 }
             }
             while fresh_at < fresh.len() {
-                self.connect(session, fresh[fresh_at].clone())?;
+                self.connect_fresh(session, fresh[fresh_at].clone())?;
                 fresh_at += 1;
             }
             Ok(())
@@ -282,6 +295,52 @@ impl PageLayout {
         }
         if lists != known {
             self.lists.sort_unstable_by_key(|&e| bound[e as usize].instance);
+        }
+        Ok(())
+    }
+
+    pub(super) fn connect_fresh(&mut self, session: &Session<'_>, range: Range<usize>) -> Result<()> {
+        let instances = &session.instances()[range.clone()];
+        let start = range.start;
+        for list in [&mut self.first_child, &mut self.last_child, &mut self.next_sibling] {
+            list.clear();
+            list.resize(range.len(), NIL);
+        }
+        for (at, instance) in instances.iter().enumerate() {
+            let Some(parent) = instance.parent else {
+                self.root = self.elements[start + at];
+                continue;
+            };
+            let Some(parent) = (parent as usize).checked_sub(start) else {
+                continue;
+            };
+            match self.last_child[parent] {
+                NIL => self.first_child[parent] = at as u32,
+                before => self.next_sibling[before as usize] = at as u32,
+            }
+            self.last_child[parent] = at as u32;
+        }
+        let mut shaped = false;
+        for (at, instance) in instances.iter().enumerate() {
+            let mut child = self.first_child[at];
+            if child != NIL {
+                self.children.clear();
+                while child != NIL {
+                    self.children.push(self.elements[start + child as usize]);
+                    child = self.next_sibling[child as usize];
+                }
+                self.layout.tree.attach_fresh_children(self.elements[start + at], &self.children);
+                shaped = true;
+            }
+            if instance.kind == Kind::ForEach as u8
+                && let Some((count, _)) = session.lazy_rows(instance.identity)
+            {
+                self.lists.push(self.elements[start + at]);
+                self.fill_rows(session, start + at, count as usize)?;
+            }
+        }
+        if shaped {
+            self.layout.tree.reshape();
         }
         Ok(())
     }
@@ -308,17 +367,23 @@ impl PageLayout {
             self.last_child[parent] = at as u32;
         }
         for (at, instance) in instances.iter().enumerate() {
-            self.children.clear();
+            let e = self.elements[start + at];
             let mut child = self.first_child[at];
-            while child != NIL {
-                self.children.push(self.elements[start + child as usize]);
-                child = self.next_sibling[child as usize];
+            if child != NIL {
+                self.children.clear();
+                while child != NIL {
+                    self.children.push(self.elements[start + child as usize]);
+                    child = self.next_sibling[child as usize];
+                }
+                self.adopt_children(e);
+            } else if !self.layout.tree.n(e).kids.is_empty() {
+                self.children.clear();
+                self.adopt_children(e);
             }
-            self.adopt_children(self.elements[start + at]);
             if instance.kind == Kind::ForEach as u8
                 && let Some((count, _)) = session.lazy_rows(instance.identity)
             {
-                self.lists.push(self.elements[start + at]);
+                self.lists.push(e);
                 self.fill_rows(session, start + at, count as usize)?;
             }
         }

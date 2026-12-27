@@ -32,6 +32,11 @@ impl Timers {
             sequence: self.sequence,
         })
     }
+    pub(super) fn sweep(&mut self, sweep: &mut crate::values::Sweep<'_>) {
+        for timer in self.entries.values_mut() {
+            sweep.values(&mut timer.locals);
+        }
+    }
     pub(super) fn next(&self) -> Option<(u64, f64)> {
         self.entries
             .iter()

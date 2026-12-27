@@ -258,11 +258,9 @@ impl Groups {
                                 }
                             } else {
                                 let masks_only = masks.iter().any(|part| part.contains(&(index - source.items.start)));
-                                if fade != 1. && !masks_only {
-                                    adjust_opacity(&mut shape, fade as f32);
-                                }
-                                if opacity != 1. && !masks_only {
-                                    adjust_opacity(&mut shape, opacity as f32);
+                                let factor = fade * opacity;
+                                if factor != 1. && !masks_only {
+                                    adjust_opacity(&mut shape, &mut s.frame.stops, factor as f32);
                                 }
                             }
                             let mut clip = item.clip;
@@ -418,20 +416,36 @@ fn placed_step(step: Step, place: &dyn Fn(f32, usize) -> f32) -> Step {
     }
 }
 
-pub(super) fn adjust_opacity(shape: &mut Shape, factor: f32) -> bool {
+pub(super) fn adjust_opacity(
+    shape: &mut Shape,
+    stops: &mut [(f32, gpui::Hsla)],
+    factor: f32,
+) -> bool {
     use super::super::Fill;
     let adjust = |a: &mut f32| *a = (*a * factor).clamp(0., 1.);
-    match shape {
-        Shape::Quad(_, _, Fill::Solid(color), _, border) => {
-            adjust(&mut color.a);
-            adjust(&mut border.a);
+    let packed = |a: &mut f32| *a = ((*a * factor).clamp(0., 1.) * 255.).round() / 255.;
+    let adjust_fill = |fill: &mut Fill, stops: &mut [(f32, gpui::Hsla)]| match fill {
+        Fill::Solid(color) => packed(&mut color.a),
+        Fill::Gradient { start, len, .. } => {
+            let range = *start as usize..(*start as usize).saturating_add(usize::from(*len));
+            if let Some(slice) = stops.get_mut(range) {
+                for (_, color) in slice {
+                    packed(&mut color.a);
+                }
+            }
         }
-        Shape::Path(_, Fill::Solid(color)) => adjust(&mut color.a),
-        Shape::Shadow(_, _, shadow) => adjust(&mut shadow.color.a),
+    };
+    match shape {
+        Shape::Quad(_, _, fill, _, border) => {
+            adjust_fill(fill, stops);
+            packed(&mut border.a);
+        }
+        Shape::Path(_, fill) => adjust_fill(fill, stops),
+        Shape::Shadow(_, _, shadow) => packed(&mut shadow.color.a),
         Shape::Text(_, _, _, _, _, _, opacity, _) => adjust(opacity),
         Shape::Image(draw) => adjust(&mut draw.opacity),
         Shape::Backdrop(drop) => drop.place(drop.bounds, 1., factor),
-        Shape::Masked(inner, _) => return adjust_opacity(inner, factor),
+        Shape::Masked(inner, _) => return adjust_opacity(inner, stops, factor),
         _ => return false,
     }
     true
@@ -538,5 +552,26 @@ mod tests {
         let nested = [Some(keep), Some(keep), None, Some(Group::Over(1.)), Some(keep), None, Some(Group::Mask)];
         assert_eq!(mask_parts(&items(&nested)), [4..6]);
         assert!(mask_parts(&items(&[Some(Group::Mask)])).is_empty());
+    }
+
+    #[test]
+    fn adjust_opacity_scales_gradient_stops_for_quads_and_paths() {
+        use super::super::super::Fill;
+        let mut stops = vec![
+            (0., gpui::Hsla { h: 0., s: 1., l: 0.5, a: 1. }),
+            (1., gpui::Hsla { h: 0.5, s: 1., l: 0.5, a: 0.5 }),
+        ];
+        let mut quad = Shape::Quad(
+            Default::default(),
+            Default::default(),
+            Fill::Gradient { angle: 0., start: 0, len: 2 },
+            Default::default(),
+            gpui::Hsla { h: 0., s: 0., l: 0., a: 0.8 },
+        );
+        assert!(adjust_opacity(&mut quad, &mut stops, 0.5));
+        assert_eq!(stops[0].1.a, 128. / 255.);
+        assert_eq!(stops[1].1.a, 64. / 255.);
+        let Shape::Quad(_, _, _, _, border) = quad else { panic!() };
+        assert_eq!(border.a, 102. / 255.);
     }
 }

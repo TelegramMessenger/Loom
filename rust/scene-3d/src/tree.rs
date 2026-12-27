@@ -482,7 +482,7 @@ impl Scene {
             let p = &d.placed[id.index as usize];
             if p.shown {
                 e.advance(dt, p.world, left);
-                left = left.saturating_sub(e.particles().len())
+                left = left.saturating_sub(e.len())
             }
         }
         d.snapshot(rejected)

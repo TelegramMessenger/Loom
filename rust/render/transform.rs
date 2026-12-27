@@ -84,12 +84,15 @@ impl Batch<'_> {
         opacity: f64,
     ) -> Result<(), Error> {
         let p = self.list.gradients[i as usize];
-        let Some(placed) = p.placement(transform, opacity) else {
+        let scale = stage(|s| f64::from(s.scale));
+        let Some(placed) =
+            p.clipped_placement(transform, opacity, &self.clips[..self.depth], scale)
+        else {
             return Ok(());
         };
         if placed.transformed && p.radius.is_some() {
-            let scale = stage(|s| f64::from(s.scale));
-            if placed.area.width * placed.area.height * scale * scale > 65_536.
+            let unclipped = transform.bounds(p.shape.frame);
+            if unclipped.width * unclipped.height * scale * scale > 65_536.
                 && p.contained_ellipse()
             {
                 return self.rings(p, transform, opacity);

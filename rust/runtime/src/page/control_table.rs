@@ -7,6 +7,8 @@ use crate::{
 const PAGE: &str = include_str!("../../tests/fixtures/control-table.txt");
 const SHAPE: &str = include_str!("../../tests/fixtures/control-shape.txt");
 const STEPS: usize = 250;
+const TILT: SlotId = SlotId(2);
+const IDLE: SlotId = SlotId(3);
 
 struct Host;
 
@@ -159,6 +161,16 @@ impl<'a> Shown<'a> {
         self.page.step(&[], &[], self.surface, &mut Host).unwrap();
     }
 
+    fn set(&mut self, slot: SlotId, value: i64) {
+        let event = Event::Set(slot, crate::session::Input::Int(value));
+        let page = &mut self.page;
+        page.step(&[event], &[], self.surface, &mut Host).unwrap();
+    }
+
+    fn is_untouched(&self) -> bool {
+        self.view.is_untouched(&self.page.session, &self.page.layout)
+    }
+
     fn table(&mut self) -> String {
         let page = &mut self.page;
         let [kept, fresh] = tables(&mut self.view, &page.session, &mut page.layout);
@@ -220,6 +232,79 @@ fn a_slider_that_moved_without_a_new_state_is_read_again() {
 }
 
 #[test]
+fn a_state_that_no_control_reads_keeps_the_table() {
+    let bytes = bytes(SHAPE);
+    let mut shown = Shown::open(&bytes);
+    shown.table();
+    for value in 1..4 {
+        shown.set(IDLE, value);
+        assert!(shown.is_untouched());
+        shown.table();
+    }
+    shown.set(TILT, 20);
+    assert!(!shown.is_untouched());
+    shown.table();
+}
+
+#[test]
+fn a_direction_that_turns_with_an_empty_change_is_read_again() {
+    let bytes = bytes(SHAPE);
+    let mut shown = Shown::open(&bytes);
+    let last = shown.table();
+    shown.surface.right_to_left = true;
+    shown.set(IDLE, 1);
+    assert_eq!(shown.page.session.changed(), Some(&[][..]));
+    assert_ne!(last, shown.table());
+}
+
+#[test]
+fn a_change_before_an_empty_one_is_read() {
+    let bytes = bytes(SHAPE);
+    let mut shown = Shown::open(&bytes);
+    shown.table();
+    shown.set(TILT, 20);
+    shown.set(IDLE, 1);
+    assert_eq!(shown.page.session.changed(), Some(&[][..]));
+    shown.table();
+}
+
+#[test]
+fn a_table_read_before_the_layout_followed_is_not_kept() {
+    let bytes = bytes(SHAPE);
+    let mut shown = Shown::open(&bytes);
+    shown.table();
+    let page = &mut shown.page;
+    let tilt = Event::Set(TILT, crate::session::Input::Int(20));
+    page.session.step(&[tilt]).unwrap();
+    shown.view.sync(&page.session, &mut page.layout).unwrap();
+    shown.set(IDLE, 1);
+    shown.table();
+}
+
+#[test]
+fn a_pinned_row_is_let_go_when_no_control_changed() {
+    let bytes = bytes(SHAPE);
+    let mut shown = Shown::open(&bytes);
+    shown.table();
+    shown.view.pin_row(1, 4.).unwrap();
+    shown.set(IDLE, 1);
+    shown.table();
+}
+
+#[test]
+fn a_table_whose_read_failed_is_not_kept() {
+    let (small, large) = (bytes(SHAPE), bytes(PAGE));
+    let mut shown = Shown::open(&small);
+    shown.table();
+    let mut other = Shown::open(&large);
+    other.set(SlotId(3), 1);
+    let layout = &mut shown.page.layout;
+    assert!(shown.view.sync(&other.page.session, layout).is_err());
+    shown.set(IDLE, 1);
+    shown.table();
+}
+
+#[test]
 fn a_new_theme_is_read_again_and_changes_no_control() {
     let bytes = bytes(SHAPE);
     let mut shown = Shown::open(&bytes);
@@ -235,7 +320,7 @@ fn a_new_theme_is_read_again_and_changes_no_control() {
 fn a_kept_table_of_controls_equals_a_fresh_one() {
     let bytes = bytes(PAGE);
     let actions = ["flip", "lock", "fold", "turn", "next", "drop", "fill"];
-    let (mut kept, mut focused) = (0, 0);
+    let (mut kept, mut focused, mut untouched) = (0, 0, 0);
     for seed in 1..=6u64 {
         let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let mut surface = surface();
@@ -253,7 +338,13 @@ fn a_kept_table_of_controls_equals_a_fresh_one() {
                 9 => vec![Event::Handler("slide", &level)],
                 _ => Vec::new(),
             };
-            let event = input(&mut random, surface.viewport);
+            let event = match input(&mut random, surface.viewport) {
+                Control::Traverse { .. } if seed % 2 == 0 => {
+                    let point = random.point(surface.viewport);
+                    wheel(&mut random, point)
+                }
+                event => event,
+            };
             let timed = TimedInput {
                 time: surface.now,
                 event,
@@ -266,14 +357,18 @@ fn a_kept_table_of_controls_equals_a_fresh_one() {
             page.step_inputs(&events, &[timed], surface, &mut Host, tap)
                 .unwrap();
             let state = page.interaction.as_mut().unwrap();
-            if !state.view.keeps(&page.session, &page.layout) {
+            if state.view.is_untouched(&page.session, &page.layout) {
+                untouched += 1;
+            } else if state.view.keeps(&page.session, &page.layout) {
+                kept += 1;
+                focused += usize::from(state.controls.focus.is_some());
+            } else {
                 continue;
             }
-            kept += 1;
-            focused += usize::from(state.controls.focus.is_some());
             let [left, right] = tables(&mut state.view, &page.session, &mut page.layout);
             assert_eq!(left, right, "seed {seed}, step {step}, {event:?}");
         }
     }
     assert!(kept > STEPS && focused > STEPS, "{kept} kept, {focused} focused");
+    assert!(untouched > STEPS / 2, "{untouched} untouched");
 }

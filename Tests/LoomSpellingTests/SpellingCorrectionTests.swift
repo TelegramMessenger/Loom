@@ -51,17 +51,8 @@ final class SpellingCorrectionTests: XCTestCase {
     }
 
     func testTheCheckerAsksItsDictionariesAndItsService() throws {
-        final class Service: LoomSpellingService {
-            var onNews: ((LoomSpellingNews) -> Void)?
-            var asked: [String] = []
-            func check(_ word: String, _ script: LoomSpellingScript) {}
-            func suggestions(for word: String, _ script: LoomSpellingScript, limit: Int, isWanted: @escaping @Sendable () -> Bool, done: @escaping ([String]) -> Void) {
-                asked.append(word)
-                done(["world"])
-            }
-            func learn(_ word: String, _ script: LoomSpellingScript, done: @escaping (Bool) -> Void) { done(true) }
-        }
         let english = try SpellingSamples.english(), service = Service()
+        service.guesses = ["world"]
         let own = LoomSpellingChecker { _, done in done([english]) }, served = LoomSpellingChecker(service: service) { _, done in done([]) }
         let word = try XCTUnwrap(LoomSpellingWord.words(in: "wrold").first), name = try XCTUnwrap(LoomSpellingWord.words(in: "Wrold").first)
         for checker in [own, served] {
@@ -72,6 +63,6 @@ final class SpellingCorrectionTests: XCTestCase {
             checker.correction(for: name, startsSentence: false) { answers.append($0) }
             XCTAssertEqual(answers, ["world", "World", nil])
         }
-        XCTAssertEqual(service.asked, ["wrold", "Wrold"])
+        XCTAssertEqual(service.searched, ["wrold", "Wrold"])
     }
 }

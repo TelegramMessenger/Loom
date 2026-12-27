@@ -215,18 +215,7 @@ extension LoomPhysicsSimulation {
             }.map { $0.1 }
             let filteredColliders = colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }
             let id = Value.string(model.element?.style.id ?? "")
-            if fields.isEmpty {
-                let wasSleeping = model.body.sleeping
-                let sensorEvents = model.body.stepBatch(
-                    substeps: steps,
-                    gravity: g,
-                    obstacles: filteredColliders,
-                    surfaces: neighborSurfaces,
-                    filterMasks: false,
-                    rectClamp: rectClamp,
-                    trackSensors: tracksSensors,
-                    sensors: sensors
-                )
+            func report(_ sensorEvents: [(String, Bool)], _ wasSleeping: Bool) {
                 for (sensor, entered) in sensorEvents {
                     let event = entered ? "physicsSensorEnter" : "physicsSensorExit"
                     if handlers.contains(event) && events.count < Self.maxEventsPerFrame {
@@ -239,6 +228,20 @@ extension LoomPhysicsSimulation {
                 if model.body.sleeping && !wasSleeping && handlers.contains("physicsSleep") && events.count < Self.maxEventsPerFrame {
                     events.append(("physicsSleep", [id]))
                 }
+            }
+            if fields.isEmpty {
+                let wasSleeping = model.body.sleeping
+                let sensorEvents = model.body.stepBatch(
+                    substeps: steps,
+                    gravity: g,
+                    obstacles: filteredColliders,
+                    surfaces: neighborSurfaces,
+                    filterMasks: false,
+                    rectClamp: rectClamp,
+                    trackSensors: tracksSensors,
+                    sensors: sensors
+                )
+                report(sensorEvents, wasSleeping)
             } else {
                 let fg = g * scale
                 for _ in 0..<steps {
@@ -260,18 +263,7 @@ extension LoomPhysicsSimulation {
                         trackSensors: tracksSensors,
                         sensors: sensors
                     )
-                    for (sensor, entered) in sensorEvents {
-                        let event = entered ? "physicsSensorEnter" : "physicsSensorExit"
-                        if handlers.contains(event) && events.count < Self.maxEventsPerFrame {
-                            events.append((event, [.string(sensor), id]))
-                        }
-                    }
-                    if model.body.torn > 0 && handlers.contains("physicsBreak") && events.count < Self.maxEventsPerFrame {
-                        events.append(("physicsBreak", [id, .string("edge"), .double(Double(model.body.torn))]))
-                    }
-                    if model.body.sleeping && !wasSleeping && handlers.contains("physicsSleep") && events.count < Self.maxEventsPerFrame {
-                        events.append(("physicsSleep", [id]))
-                    }
+                    report(sensorEvents, wasSleeping)
                     if model.body.sleeping { break }
                 }
             }

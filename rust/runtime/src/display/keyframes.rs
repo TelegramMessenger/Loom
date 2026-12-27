@@ -135,6 +135,27 @@ impl Keyframes {
         self.numbers.iter().map(|n| (n.channel, n.peak))
     }
 
+    pub(super) fn animates_size(&self) -> bool {
+        self.numbers
+            .iter()
+            .any(|n| matches!(n.channel, Channel::Width | Channel::Height))
+    }
+
+    pub(super) fn animates_opacity(&self) -> bool {
+        self.numbers.iter().any(|n| n.channel == Channel::Opacity)
+    }
+
+    pub(super) fn paints(&self) -> bool {
+        !self.colors.is_empty()
+            || self.path.is_some()
+            || self.numbers.iter().any(|n| {
+                matches!(
+                    n.channel,
+                    Channel::LineWidth | Channel::ShadowOpacity | Channel::Blur
+                )
+            })
+    }
+
     pub(crate) fn read(values: Values<'_>, theme: &mut Theme, value: Value, limits: &MotionLimits) -> Option<Self> {
         let found = fields(values, value)?;
         let list = |name: &str| match field(&found, name) {

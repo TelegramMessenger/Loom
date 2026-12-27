@@ -80,6 +80,7 @@ public struct LoomSpellingWord: Equatable, Sendable {
     public let text: String
     public let script: LoomSpellingScript
     let parts: [LoomSpellingWord]
+    let joined: [LoomSpellingWord]
 
     public static func typed(at caret: Int, in words: [LoomSpellingWord]) -> LoomSpellingWord? {
         words.first { $0.range.lowerBound <= caret && caret <= $0.range.upperBound }
@@ -105,24 +106,23 @@ public struct LoomSpellingWord: Equatable, Sendable {
     }
 
     static func decode(_ bytes: [UInt8], _ at: inout Int) -> LoomSpellingWord? {
-        guard at + 11 < bytes.count, let script = LoomSpellingScript(code: bytes[at + 8]) else { return nil }
+        guard at + 12 < bytes.count, let script = LoomSpellingScript(code: bytes[at + 8]) else { return nil }
         let start = Int(LoomSpellingDictionary.u32(bytes, at)), end = Int(LoomSpellingDictionary.u32(bytes, at + 4))
-        let partCount = Int(bytes[at + 9]), textCount = Int(LoomSpellingDictionary.u16(bytes, at + 10))
-        at += 12
+        let partCount = Int(bytes[at + 9]), joinedCount = Int(bytes[at + 10])
+        let textCount = Int(LoomSpellingDictionary.u16(bytes, at + 11))
+        at += 13
         guard at + textCount <= bytes.count else { return nil }
         let text = LoomSpellingDictionary.decodeUTF8(bytes, at, textCount)
         at += textCount
-        var parts: [LoomSpellingWord] = []
-        if partCount > 0 { parts.reserveCapacity(partCount) }
-        for _ in 0 ..< partCount {
-            guard at + 9 < bytes.count else { return nil }
-            let pStart = Int(LoomSpellingDictionary.u32(bytes, at)), pEnd = Int(LoomSpellingDictionary.u32(bytes, at + 4))
-            let pCount = Int(LoomSpellingDictionary.u16(bytes, at + 8))
-            at += 10
-            guard at + pCount <= bytes.count else { return nil }
-            parts.append(LoomSpellingWord(range: pStart ..< pEnd, text: LoomSpellingDictionary.decodeUTF8(bytes, at, pCount), script: script, parts: []))
-            at += pCount
+        func children(_ count: Int) -> [LoomSpellingWord]? {
+            var result: [LoomSpellingWord] = []
+            for _ in 0 ..< count {
+                guard let word = decode(bytes, &at) else { return nil }
+                result.append(word)
+            }
+            return result
         }
-        return LoomSpellingWord(range: start ..< end, text: text, script: script, parts: parts)
+        guard let parts = children(partCount), let joined = children(joinedCount) else { return nil }
+        return LoomSpellingWord(range: start ..< end, text: text, script: script, parts: parts, joined: joined)
     }
 }

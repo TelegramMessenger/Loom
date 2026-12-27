@@ -120,6 +120,7 @@ impl SearchField {
             grayscale: false,
             inline_emoji: false,
             original_colors: true,
+            asked: None,
         }
     }
 

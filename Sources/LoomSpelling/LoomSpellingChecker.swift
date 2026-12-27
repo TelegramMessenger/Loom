@@ -52,7 +52,7 @@ public final class LoomSpellingChecker {
             guard known[text] == nil, !isListed(text), seen[script, default: []].insert(text).inserted else { return }
             needed[script, default: []].append(text)
         }
-        for word in words where !served.contains(word.script) {
+        for word in words where word.joined.isEmpty && !served.contains(word.script) {
             guard let list = dictionaries[word.script], !list.isEmpty else { continue }
             gather(word.text, word.script)
             for part in word.parts where part.text.utf16.count > 1 { gather(part.text, word.script) }
@@ -166,6 +166,23 @@ public final class LoomSpellingChecker {
     }
 
     private func misspellings(of word: LoomSpellingWord, _ batch: [String: Bool]) -> [Range<Int>] {
+        guard !word.joined.isEmpty else { return wrong(in: word, batch) }
+        var found = word.parts.flatMap { wrong(in: $0, batch) }
+        guard !found.isEmpty else { return [] }
+        let hasDot = word.text.utf16.contains(0xB7)
+        let dotted = hasDot && dictionaries[word.script]?.contains(where: \.usesMiddleDot) == true
+        if hasDot, !dotted, !served.contains(word.script) { return found }
+        guard !accepts(word, batch) else { return [] }
+        for whole in word.joined where found.contains(where: whole.range.overlaps) {
+            let right = accepts(whole, batch)
+            guard right || dotted else { continue }
+            found.removeAll(where: whole.range.overlaps)
+            if !right { found.append(whole.range) }
+        }
+        return found.sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    private func wrong(in word: LoomSpellingWord, _ batch: [String: Bool]) -> [Range<Int>] {
         let parts = word.parts.filter { $0.text.utf16.count > 1 }
         if served.contains(word.script) { parts.forEach { _ = accepts($0, batch) } }
         guard !accepts(word, batch) else { return [] }

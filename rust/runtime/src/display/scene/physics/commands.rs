@@ -1,4 +1,4 @@
-use super::{InstanceId, Simulation, Simulations};
+use super::{Layers, InstanceId, Simulation, Simulations};
 use crate::host::LibraryCall;
 use crate::model::Value;
 use crate::session::Input;
@@ -34,21 +34,12 @@ fn text<'a>(values: Values<'a>, args: &[Value], index: usize) -> Option<&'a str>
     }
 }
 
-fn layer_mask(values: Values<'_>, args: &[Value], index: usize) -> u32 {
-    let Some(&value) = args.get(index) else {
-        return !0x4000_0000;
-    };
-    if value == Value::Null {
-        return !0x4000_0000;
-    }
-    let bits = values
-        .double(value)
-        .filter(|v| v.is_finite())
-        .map_or(u32::MAX, |n| n.clamp(0., f64::from(u32::MAX)) as u32);
-    bits & !0x4000_0000
-}
-
 impl Simulation {
+    fn layer_mask(&mut self, values: Values<'_>, args: &[Value], index: usize) -> Result<u32> {
+        let wanted = Layers::read(args.get(index).copied(), values)?;
+        Ok(self.names.bits(&wanted).unwrap_or(u32::MAX) & !0x4000_0000)
+    }
+
     fn body_named(&self, name: &str) -> Option<i32> {
         let mut best: Option<(u64, i32)> = None;
         for m in self.members.values() {
@@ -145,7 +136,7 @@ impl Simulation {
                 if !(length(b - a) > 0.) {
                     return Ok(false);
                 }
-                let mask = layer_mask(values, args, 4);
+                let mask = self.layer_mask(values, args, 4)?;
                 let rigid = self.world.ray_cast_closest(a, b, mask);
                 let mut nearest = rigid.map_or(1., |hit| hit.fraction);
                 let mut normal = rigid.map_or(V2::ZERO, |hit| hit.normal);
@@ -190,7 +181,7 @@ impl Simulation {
                 if !(dist > 0. && dist < 100_000. / s) {
                     return Ok(false);
                 }
-                let mask = layer_mask(values, args, 5);
+                let mask = self.layer_mask(values, args, 5)?;
                 let Some((body, fraction)) = self.world.shape_cast(
                     &Geometry::Circle { center: V2::ZERO, radius },
                     Transform { p: a, q: V2::new(1., 0.) },
@@ -235,6 +226,7 @@ impl Simulation {
                     .get(8)
                     .and_then(|&v| values.truth(v).ok())
                     .unwrap_or(false);
+                let mask = self.layer_mask(values, args, 6)?;
                 let Some(hit) = self.world.cast_box(&BoxCast {
                     half_size: half,
                     radius: 0.,
@@ -242,7 +234,7 @@ impl Simulation {
                     translation: delta,
                     ignore,
                     category: u32::MAX,
-                    mask: layer_mask(values, args, 6),
+                    mask,
                     one_way,
                     skips_separating: false,
                 }) else {
@@ -510,7 +502,7 @@ impl Simulations {
 mod tests {
     use super::*;
     use crate::binary::Constants;
-    use crate::display::scene::physics::{Body, Config, Item};
+    use crate::display::scene::physics::{Body, Config, Item, Sides};
     use crate::model::{Frame, Trust};
     use crate::values::Arena;
     use std::sync::Arc;
@@ -520,6 +512,8 @@ mod tests {
             gravity: V2::new(0., 0.),
             scale: 100.,
             seed: 1,
+            pairs: Default::default(),
+            layers: Default::default(),
             bounds: false,
             paused: false,
             hz: 60,
@@ -548,9 +542,10 @@ mod tests {
             rolling: 0.,
             bullet: false,
             sensor: false,
+            events: true,
             one_way: false,
             collide: true,
-            sides: (1, u32::MAX),
+            sides: Sides::all(),
         }
     }
 
