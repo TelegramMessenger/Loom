@@ -1,6 +1,6 @@
 # Runtime proof v1
 
-From the checkout on macOS, build one tool at a time.
+From the checkout on macOS or Linux, build one tool at a time.
 
 ```sh
 CARGO_TARGET_DIR=../out/rust cargo build --offline --release -j 6 --manifest-path rust/Cargo.toml -p loom-bridge

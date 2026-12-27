@@ -256,10 +256,15 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 }
             } else if bench {
                 let elapsed = DispatchTime.now().uptimeNanoseconds - start
+                #if os(macOS)
                 var usage = proc_taskinfo()
                 let size = Int32(MemoryLayout.size(ofValue: usage))
                 guard proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &usage, size) == size else { fatalError("resident memory unavailable") }
-                print("\(step)\t\(name)\t\(elapsed)\t\(usage.pti_resident_size)")
+                let resident = usage.pti_resident_size
+                #else
+                let resident = UInt64(ProcessMemory.megabytes * 1_048_576)
+                #endif
+                print("\(step)\t\(name)\t\(elapsed)\t\(resident)")
             } else {
                 snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: frame.pixels)
             }
@@ -401,7 +406,7 @@ do {
         for scene in Scenario.all {
             var seed = SeededData(seed: scene.seed)
             let state = scene.state(&seed)
-            var mock: [String: Any] = ["state": state.mapValues(\.json), "width": min(2048, scene.size.width), "height": min(2048, scene.size.height)]
+            var mock: [String: Any] = ["state": state.mapValues(\.json), "width": Double(min(2048, scene.size.width)), "height": Double(min(2048, scene.size.height))]
             if scene.name == "chatlist-live" { mock["update"] = ["connection": "Connecting"] }
             try JSONSerialization.data(withJSONObject: mock, options: [.sortedKeys]).write(to: folder.appendingPathComponent(scene.name + ".mock.json"))
         }

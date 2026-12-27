@@ -187,7 +187,7 @@ if Context.environment["LOOM_OPTIMIZED_DEBUG"] == "1" {
     }
 }
 if portableOnly && Context.environment["LOOM_RUNTIME_PROOF"] == "1" {
-    package.targets.append(.target(name: "LoomGalleryDemos", dependencies: ["LoomCore", "LoomTools", "LoomUI"], resources: [.copy("Resources/message-finder.loom"), .copy("Resources/message-finder-mask.png")]))
+    package.targets.append(.target(name: "LoomGalleryDemos", dependencies: ["LoomCore", "LoomGLTF", "LoomTools", "LoomUI"], resources: [.copy("Resources/message-finder.loom"), .copy("Resources/message-finder-mask.png")]))
     let pixelProof = Context.environment["LOOM_PIXEL_PROOF"] == "1"
     let recorderTargets: [Target.Dependency] = ["LoomTools", "LoomUI", "LoomCore", "LoomNavigation", "LoomCompiler", "LoomGeometry", "Loom3D", "LoomBenchScenes", "LoomFuzz", "LoomGalleryDemos"]
     package.targets.append(.executableTarget(name: "loom-runtime-record", dependencies: recorderTargets + (pixelProof ? ["LoomRenderer", "CLoomHost"] : []), path: "rust/runtime-proof/swift", swiftSettings: pixelProof ? [.define("LOOM_PIXEL_PROOF")] : []))

@@ -1,5 +1,8 @@
 import Foundation
 import LoomCore
+#if !canImport(CoreGraphics)
+import LoomGLTF
+#endif
 import LoomTools
 import LoomUI
 
@@ -36,11 +39,25 @@ extension LoomGallery {
         images: messageFinderMask.map { [messageFinderMaskName: $0] } ?? [:]
     )
 
-    private static let messageFinderMask: CGImage? = {
+    private static let messageFinderMask: LoomPixelImage? = {
         let url = messageFinderResource("message-finder-mask", "png")
+        #if canImport(CoreGraphics)
         return CGDataProvider(url: url as CFURL).flatMap {
             CGImage(pngDataProviderSource: $0, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         }
+        #else
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let model = """
+        {"asset":{"version":"2.0"},"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+        "accessors":[{"componentType":5126,"count":3,"type":"VEC3"}],
+        "materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],
+        "textures":[{"source":0}],"images":[{"uri":"data:image/png;base64,\(data.base64EncodedString())"}]}
+        """
+        guard let image = try? GLTFImporter.payload(from: Data(model.utf8)).textures.first else { return nil }
+        var pixels = [UInt8](image.pixels)
+        for i in stride(from: 0, to: pixels.count, by: 4) { pixels.swapAt(i, i + 2) }
+        return LoomPixelImage(width: image.width, height: image.height, bytesPerRow: image.width * 4, pixels: pixels)
+        #endif
     }()
 
     private static func messageFinderResource(_ name: String, _ ext: String) -> URL {
