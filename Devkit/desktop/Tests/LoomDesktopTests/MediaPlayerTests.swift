@@ -200,16 +200,18 @@ final class MediaPlayerTests: XCTestCase {
     }
 
     func testTheTintFlagPaintsAPictureOfTheHost() throws {
-        func picture(_ media: String) throws -> Data {
+        func picture(_ media: String, mounted: Bool = false) throws -> Data {
             let stage = try PaintStage(media + ".frame(width: 20, height: 20)"), id = loom_image_create()
             defer { loom_image_close(id) }
             XCTAssertTrue(loom_image_show(id, 1, 1, [0, 0, 255, 255], 4))
             stage.painter.images.host = { _, _ in HostPicture(id: id) }
+            stage.painter.hostsContent = { _ in mounted }
             return try stage.shot()
         }
         let red = try picture("Media(\"app:badge\").tint(\"#FF0000\")")
         XCTAssertEqual(try picture("Media(\"app:badge:tint\").color(\"#FF0000\")"), red)
         XCTAssertNotEqual(try picture("Media(\"app:badge\").color(\"#FF0000\")"), red)
+        XCTAssertEqual(try picture("Media(\"app:badge\")", mounted: true), try picture("ZStack { }"))
     }
 
     func testATintChangesWhileItsPicturePlays() throws {
