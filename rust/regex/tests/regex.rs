@@ -23,6 +23,8 @@ fn matches_anywhere_in_the_text() {
         ("catalog", r"\bcat\b", false),
         ("a cat.", r"\bcat\b", true),
         ("catalog", r"\Bal\B", true),
+        ("ba", "b+a$", true),
+        ("bab", "b+a$", false),
     ] {
         assert_eq!(matches(text, pattern), Some(expected), "{pattern} on {text}");
     }
@@ -110,6 +112,9 @@ fn stops_when_the_work_is_used_up() {
         assert_eq!(all(text, pattern).len(), count, "{pattern}");
     }
     assert_eq!(all(&(long[..4000].to_string() + "b"), "(a*)*b").len(), 1);
+    let wide = "中".repeat(200) + &"ab".repeat(300);
+    assert_eq!(all(&wide, "([\0-Ж]*x中)|[\0-Ж]").len(), 36);
+    assert_eq!(all(&"é".repeat(150), &"^".repeat(128)), [""]);
     let entered = ["(b?)*".repeat(6), "()+".repeat(20), "c|a".to_string()].concat();
     assert_eq!(all(&long[..696], &entered).len(), 37);
 }
@@ -198,6 +203,52 @@ fn a_kept_pattern_with_too_many_states_stays_right() {
             .collect();
         let expected = text.as_bytes()[length - 10] == b'a';
         assert_eq!(cache.matches(&text, "(a|x)[ab]{9}$"), Some(expected), "{length}");
+    }
+}
+
+#[test]
+fn a_needed_letter_is_found_anywhere_in_the_text() {
+    let cache = Cache::default();
+    for (pattern, part) in [
+        ("(.+)@(.+)", "@"),
+        ("^(.+)@(.+)$", "@"),
+        ("((a|b)*x{2,}|c)?(.+)(@|@)[0-9](.*)", "@7"),
+        ("(.+)[0-9](.+)", "5"),
+        ("(.+)[Жa](.+)", "Ж"),
+        ("(.+)((.|x)*y)*#+(.+)", "#"),
+    ] {
+        for length in [20, 23, 24, 63, 64, 65, 127, 128, 200] {
+            let none = "é".repeat(length / 2) + &"-".repeat(length % 2);
+            assert_eq!(cache.matches(&none, pattern), Some(false), "{pattern} in {length}");
+            assert_eq!(cache.find_all(&none, pattern, 64, 0), Some(vec![]), "{pattern} in {length}");
+            assert_eq!(cache.extract(&none, pattern, 0), None, "{pattern} in {length}");
+            for at in 1..length / 2 {
+                let text = format!("{}{part}{}", "é".repeat(at), "é".repeat(length / 2 - at));
+                assert_eq!(cache.matches(&text, pattern), Some(true), "{pattern} at {at} of {length}");
+                assert_eq!(cache.find_all(&text, pattern, 64, 0), Some(vec![&text[..]]), "{pattern} at {at}");
+            }
+        }
+    }
+    let long = "-".repeat(100);
+    for pattern in ["(@|-)+", "(@)?(-|x)+", "(@*-|x)+", "(@{0,3}-)+", "(@{0}-)+"] {
+        assert_eq!(all(&long, pattern), [&long[..]], "{pattern}");
+    }
+}
+
+#[test]
+fn a_word_of_any_alphabet_is_found_anywhere() {
+    let pattern = "(ёж|߿|ࠀ|中文|\u{ffff}|😀|[\u{e000}-\u{e0ff}]|zoo)+";
+    for word in ["ёж", "߿", "ࠀ", "中文", "\u{ffff}", "😀", "\u{e000}", "\u{e0ff}", "zoo"] {
+        for other in ["жо", "ߏ", "ࡀ", "文字", "\u{fffe}", "😁", "\u{d7ff}\u{e100}", "oz", "\u{80}\u{10ffff}"] {
+            let text = format!("{}{word}{other}", other.repeat(9));
+            assert_eq!(all(&text, pattern), [word], "{word} after {other}");
+            assert_eq!(matches(&text, pattern), Some(true), "{word} after {other}");
+            assert_eq!(matches(&other.repeat(9), pattern), Some(false), "{other}");
+        }
+    }
+    for (pattern, word) in [(r"(\p{N}я|Ж2|zoo)+", "٣я"), ("([^Ж]2|Ж1|zoo)+", "中2"), ("([а-яa]+Z|Ж1)", "ёяaZ")]
+    {
+        assert_eq!(all(&format!("ЖЖ {word}"), pattern), [word.trim_start_matches('ё')], "{pattern}");
     }
 }
 

@@ -4,7 +4,7 @@ use crate::category;
 pub(crate) struct Class {
     bytes: [u64; 4],
     wide: Wide,
-    spans: Option<[(u8, u8); SPANS]>,
+    pub(crate) spans: Option<Spans>,
     pub(crate) literal: Option<u8>,
 }
 
@@ -25,6 +25,8 @@ pub(crate) struct Set {
 }
 
 const SPANS: usize = 3;
+
+pub(crate) type Spans = [(u8, u8); SPANS];
 
 pub(crate) const DIGIT: &[(u32, u32)] = &[(48, 57)];
 pub(crate) const WORD: &[(u32, u32)] = &[(48, 57), (65, 90), (95, 95), (97, 122)];
@@ -65,6 +67,14 @@ pub(crate) fn scalars(text: &[u8]) -> usize {
     text.iter().filter(|&&byte| byte & 0xC0 != 0x80).count()
 }
 
+pub(crate) fn has_any(text: &[u8], spans: &Spans) -> bool {
+    text.chunks(64).any(|chunk| {
+        chunk.iter().fold(false, |any, byte| {
+            spans.iter().fold(any, |any, &(low, width)| any | (byte.wrapping_sub(low) <= width))
+        })
+    })
+}
+
 pub(crate) fn find(text: &[u8], from: usize, word: &[u8]) -> Option<usize> {
     let (&first, &last) = (word.first()?, word.last()?);
     let (starts, ends) = (text.get(from..)?, text.get(from + word.len() - 1..)?);
@@ -86,7 +96,7 @@ pub(crate) fn find(text: &[u8], from: usize, word: &[u8]) -> Option<usize> {
     (at..at + rest.len()).find(|&at| text[at] == first && text[at..].starts_with(word))
 }
 
-fn spans(ascii: u128, wide: &Wide) -> Option<[(u8, u8); SPANS]> {
+fn spans(ascii: u128, wide: &Wide) -> Option<Spans> {
     let mut starts = ascii & !(ascii << 1);
     if starts == 0 || starts.count_ones() as usize > SPANS {
         return None;
@@ -120,6 +130,23 @@ impl Set {
             self.ranges.push((low, high));
         }
     }
+
+    fn is_listed(&self) -> bool {
+        self.categories == 0 && !self.inverted
+    }
+
+    fn leads(&self) -> [u64; 2] {
+        let lead = |scalar: u32| match scalar {
+            0..0x800 => 0xC0 | scalar >> 6,
+            0x800..0x1_0000 => 0xE0 | scalar >> 12,
+            _ => 0xF0 | scalar >> 18,
+        };
+        let mut leads = 0u128;
+        for &(low, high) in &self.ranges {
+            leads |= u128::MAX << (lead(low.max(128)) - 128) & u128::MAX >> (255 - lead(high));
+        }
+        [leads as u64, (leads >> 64) as u64]
+    }
 }
 
 impl Class {
@@ -147,8 +174,17 @@ impl Class {
         self.bytes[usize::from(byte >> 6)] >> (byte & 63) & 1 != 0
     }
 
+    pub(crate) fn frequency(&self) -> u32 {
+        let is_mark = self.literal.is_some_and(|byte| byte.is_ascii_punctuation());
+        self.bytes.iter().map(|word| word.count_ones()).sum::<u32>() - u32::from(is_mark)
+    }
+
     pub(crate) fn is_wide(&self) -> bool {
         self.wide != Wide::None
+    }
+
+    pub(crate) fn has_list(&self) -> bool {
+        matches!(&self.wide, Wide::Set(set) if set.is_listed())
     }
 
     pub(crate) fn has_set(&self) -> bool {
@@ -173,6 +209,16 @@ impl Class {
     pub(crate) fn starts(&self) -> [u64; 4] {
         let wide = if self.is_wide() { !0 } else { 0 };
         [self.bytes[0], self.bytes[1], wide, wide]
+    }
+
+    pub(crate) fn leads(&self) -> [u64; 4] {
+        match &self.wide {
+            Wide::Set(set) if set.is_listed() => {
+                let [low, high] = set.leads();
+                [self.bytes[0], self.bytes[1], low, high]
+            }
+            _ => self.starts(),
+        }
     }
 
     pub(crate) fn union(&self, other: &Class) -> Option<Class> {

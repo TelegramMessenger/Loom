@@ -1,4 +1,4 @@
-use crate::class::{Class, after, before, find, scalars};
+use crate::class::{Class, after, before, decode, find, scalars};
 use crate::pattern::{Assertion, Node, Pattern};
 use crate::sequence::Exhausted;
 use crate::table::Reader;
@@ -28,6 +28,7 @@ pub(crate) struct Search {
     lead: Option<Place>,
     group: usize,
     starts: [u64; 4],
+    listed: Option<Class>,
     can_be_empty: bool,
     prefix: Vec<u8>,
     joins: Place,
@@ -58,6 +59,7 @@ pub(crate) struct Scratch {
 
 struct First {
     starts: [u64; 4],
+    wide: Vec<Place>,
     accepts: bool,
     ends: bool,
     asserts: bool,
@@ -135,6 +137,7 @@ impl Search {
             group,
             start: 0,
             starts: [0; 4],
+            listed: None,
             anchored: false,
             has_boundary: false,
             reader: Mutex::default(),
@@ -159,6 +162,12 @@ impl Search {
         search.lead = search.leading_run();
         let first = search.first(search.start);
         (search.starts, search.can_be_empty) = (first.starts, first.accepts || first.ends);
+        let mut wide = first.wide.iter().map(|&index| &search.classes[usize::from(index)]);
+        search.listed = wide
+            .next()
+            .cloned()
+            .and_then(|first| wide.try_fold(first, |all, class| all.union(class)))
+            .filter(Class::has_list);
         search
     }
 
@@ -231,7 +240,7 @@ impl Search {
     }
 
     fn first(&self, start: Place) -> First {
-        let mut first = First { starts: [0; 4], accepts: false, ends: false, asserts: false };
+        let mut first = First { starts: [0; 4], wide: Vec::new(), accepts: false, ends: false, asserts: false };
         let mut seen = vec![false; self.steps.len()];
         let mut stack = vec![start];
         while let Some(place) = stack.pop() {
@@ -239,8 +248,11 @@ impl Search {
                 continue;
             }
             let mut add = |index: Place| {
-                let more = self.classes[usize::from(index)].starts();
+                let more = self.classes[usize::from(index)].leads();
                 first.starts.iter_mut().zip(more).for_each(|(word, more)| *word |= more);
+                if self.classes[usize::from(index)].is_wide() {
+                    first.wide.push(index);
+                }
             };
             match self.steps[usize::from(place)] {
                 Step::Accept => first.accepts = true,
@@ -263,7 +275,7 @@ impl Search {
 
     fn is_sure(&self, class: Place, next: Place) -> bool {
         let (first, class) = (self.first(next), &self.classes[usize::from(class)]);
-        !(first.accepts && first.asserts) && class.starts().iter().zip(first.starts).all(|(a, b)| a & b == 0)
+        !(first.accepts && first.asserts) && class.leads().iter().zip(first.starts).all(|(a, b)| a & b == 0)
     }
 
     fn leading_run(&self) -> Option<Place> {
@@ -304,11 +316,31 @@ impl Search {
         if !self.prefix.is_empty() {
             return find(text, from, &self.prefix);
         }
+        if let Some(class) = &self.listed {
+            return self.next_listed(text, from, class);
+        }
+        self.next_byte(text, from)
+    }
+
+    fn next_byte(&self, text: &[u8], from: usize) -> Option<usize> {
         let starts = &self.starts;
         text.get(from..)?
             .iter()
             .position(|&byte| starts[usize::from(byte >> 6)] >> (byte & 63) & 1 != 0)
             .map(|index| from + index)
+    }
+
+    #[inline(never)]
+    fn next_listed(&self, text: &[u8], from: usize, class: &Class) -> Option<usize> {
+        let mut at = self.next_byte(text, from)?;
+        while text[at] >= 128 {
+            let (scalar, next) = decode(text, at);
+            if class.accepts_wide(scalar) {
+                break;
+            }
+            at = self.next_byte(text, next)?;
+        }
+        Some(at)
     }
 
     fn find(&self, text: &[u8], from: usize, scratch: &mut Scratch) -> Option<Match> {

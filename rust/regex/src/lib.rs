@@ -9,7 +9,7 @@ mod search;
 mod sequence;
 mod table;
 
-use class::after;
+use class::{Spans, after, has_any};
 use exact::Exact;
 use pattern::{Assertion, Node, Pattern};
 use search::{Scratch, Search};
@@ -25,6 +25,7 @@ pub const MAX_GROUPS: usize = 8;
 pub const MAX_MATCHES: usize = 64;
 
 const SLOTS: usize = 64;
+const ENOUGH_TEXT: usize = 24;
 const UNSET: usize = usize::MAX;
 
 #[derive(Clone, Copy)]
@@ -64,21 +65,23 @@ struct Program {
     group: Option<usize>,
     groups: usize,
     expanded: usize,
+    needed: Option<Spans>,
     engine: Engine,
 }
 
 impl Program {
     fn new(pattern: &str, group: Option<usize>) -> Program {
-        let mut program = Program { pattern: pattern.into(), group, groups: 0, expanded: 0, engine: Engine::Invalid };
+        let mut program =
+            Program { pattern: pattern.into(), group, groups: 0, expanded: 0, needed: None, engine: Engine::Invalid };
         if let Some(parsed) = Pattern::parse(pattern) {
             (program.groups, program.expanded) = (parsed.groups, parsed.expanded);
             let has_empty_loop = parsed.tree.has_empty_loop();
-            program.engine = match group {
-                Some(group) if has_empty_loop => Engine::Exact(Exact::new(parsed, group)),
-                _ => match (!has_empty_loop).then(|| Sequence::new(&parsed, group)).flatten() {
-                    Some(sequence) => Engine::Sequence(sequence),
-                    None => Engine::Search(Search::new(parsed, group.unwrap_or(0))),
-                },
+            let sequence = if has_empty_loop { None } else { Sequence::new(&parsed, group) };
+            program.needed = if sequence.is_none() { parsed.needed() } else { None };
+            program.engine = match (sequence, group) {
+                (Some(sequence), _) => Engine::Sequence(sequence),
+                (None, Some(group)) if has_empty_loop => Engine::Exact(Exact::new(parsed, group)),
+                _ => Engine::Search(Search::new(parsed, group.unwrap_or(0))),
             };
         }
         program
@@ -88,7 +91,14 @@ impl Program {
         !matches!(self.engine, Engine::Invalid) && (text.len() + 1) * (self.expanded + 1) <= WORK_LIMIT
     }
 
+    fn lacks(&self, text: &[u8]) -> bool {
+        text.len() >= ENOUGH_TEXT && self.needed.is_some_and(|spans| !has_any(text, &spans))
+    }
+
     fn matches(&self, text: &[u8]) -> bool {
+        if self.lacks(text) {
+            return false;
+        }
         match &self.engine {
             Engine::Sequence(sequence) => match sequence.find(text, 0, &mut WORK_LIMIT.max(text.len() * 8)) {
                 Ok(found) => found.is_some(),
@@ -102,6 +112,9 @@ impl Program {
     }
 
     fn read<T>(&self, text: &[u8], group: usize, read: impl Fn(Finder) -> T) -> Option<T> {
+        if self.lacks(text) {
+            return Some(read(&mut |_| None));
+        }
         let mut is_over = false;
         let mut check = |found: Result<Option<Match>, Exhausted>| {
             is_over |= found.is_err();

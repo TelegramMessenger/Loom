@@ -145,6 +145,10 @@ if args.time:
         "word before a digit, 4,000 letters, matches": line("m", "[a-z]+[0-9]", "abcdefghij" * 400, cache="kept"),
         "mail address, 1,200 bytes with @ signs, matches": line("m", mail, ("some.name@ and other@host then " * 40)[:1200], cache="kept"),
         "mail address, 1,200 bytes with @ signs, find": line("f", mail, ("some.name@ and other@host then " * 40)[:1200], cache="kept"),
+        "no mail address, 60 bytes, find": line("f", mail, (chat * 2)[:60], cache="kept"),
+        "no mail address, 1,200 bytes, find": line("f", mail, (chat * 40)[:1200], cache="kept"),
+        "no @ sign, 4,000 bytes of Russian, find": line("f", "(.+)@(.+)", (russian * 60)[:2200], cache="kept"),
+        "one of four Russian words, 1,500 bytes, matches": line("m", "(один|два|три|четыре)[0-9]?", (russian * 20)[:820], cache="kept"),
         "one of four words, 1,700 bytes, matches": line("m", r"(alpha|beta|gamma|delta)[0-9]{2}", ("gamma delta alphabet x9 " * 100)[:1700], cache="kept"),
         "bounded word of a list, 2,000 bytes, matches": line("m", r"\b(cat|dog|bird)\b", ("category dogma birdie scatter " * 80)[:2000], cache="kept"),
         "two texts between brackets, 1,800 bytes, find": line("f", r"\{\{([a-z]+)\}\}|\[([a-z]+)\]", ("Hi {{name}}, see [this] now " * 90)[:1800], 64, 2, cache="kept"),
@@ -286,6 +290,30 @@ def groups():
                 yield line("f", source, sample, 64, group)
 
 
+def needed():
+    words = ["@", "[0-9]", "#", "[.!]", "x", "[^é]", "Ж", "[а-я]"]
+    letters = ["слово", "ёж", "é", "ß", "中文", "知らせ", "😀", "[а-я]", "[é-ё]", "[😀-😎]", r"\p{N}", "[^a]", "zoo", "x1"]
+    for _ in range(args.cases // 30):
+        source = rng.choice(["", "", "^", r"\b"]) + rng.choice(["(.+)", "(.*)", r"(\w|\s)+", r"(\p{L}+\s)*", "(a|b*)*", pattern()])
+        source += rng.choice(words) + rng.choice(["", "", "+", "?", "{2}", "{0,2}"]) + rng.choice(["", "(.+)", pattern()])
+        if rng.random() < 0.5:
+            source = "(" + "|".join(rng.sample(letters, rng.randint(1, 5))) + ")" + rng.choice(["", "+", "x", r"\b"])
+        for _ in range(4):
+            filler = rng.choice(["a", "Привет, мир ", "é", "知らせが届き", "plain chat ", "😀😎", text(12)])
+            sample = (filler * 400)[:rng.choice([5, 20, 23, 24, 25, 62, 64, 66, 130, 400])]
+            at = rng.randrange(len(sample) + 1)
+            sample = sample[:at] + rng.choice(["", "@", "7", "#", "x", "Ж", "слово", "中文", text(3)]) + sample[at:]
+            group, cache = rng.randrange(3), rng.choice(["new", "kept"])
+            yield line("m", source, sample, cache=cache)
+            yield line("e", source, sample, group=group, cache=cache)
+            yield line("f", source, sample, rng.choice([1, 3, 64]), group, cache)
+    for source in ("([\0-Ж]*x中)|[\0-Ж]", "([\0-Ж]a?)+中|a", "([\0-Ж]*)*中x|[\0-Ж]", "^" * 128, "b+a$"):
+        for sample in ("ba", "bab", "é" * 150, "中" * 200 + "ab" * 300, "中😀" * 150 + "b" * 600, "中a" * 400):
+            sample = sample.encode()[:65536 // (len(source.encode()) + 1) - 1].decode(errors="ignore")
+            for mode in "mef":
+                yield line(mode, source, sample, 64)
+
+
 def loops():
     sources = ["(b?)*" * 6 + "()+" * 20 + "c|a", "(b?)*" * 5 + "(b?)+" * 10 + "c|a"]
     for _ in range(200):
@@ -336,7 +364,7 @@ def show(case, answers):
 
 failures = 0
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
-    for name, cases in (("written", written()), ("limits", limits()), ("random", generated(args.cases)), ("heavy", heavy()), ("groups", groups()), ("loops", loops()), ("long", long()), ("categories", categories())):
+    for name, cases in (("written", written()), ("limits", limits()), ("random", generated(args.cases)), ("heavy", heavy()), ("groups", groups()), ("needed", needed()), ("loops", loops()), ("long", long()), ("categories", categories())):
         cases = list(cases)
         parts = [cases[at:at + 2000] for at in range(0, len(cases), 2000)]
         answers = [[answer for part in pool.map(lambda part: ask(program, part), parts) for answer in part] for program in programs]

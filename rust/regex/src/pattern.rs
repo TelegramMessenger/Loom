@@ -1,6 +1,6 @@
 use crate::PATTERN_LIMIT;
 use crate::category::{LETTER, MARK, NUMBER};
-use crate::class::{Class, DIGIT, SPACE, Set, WORD, is_word};
+use crate::class::{Class, DIGIT, SPACE, Set, Spans, WORD, is_word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Assertion {
@@ -43,6 +43,17 @@ impl Node {
         }
     }
 
+    fn rarest<'a>(&self, classes: &'a [Class]) -> Option<&'a Class> {
+        match self {
+            Node::Class(index) => Some(&classes[*index]).filter(|class| !class.is_wide()),
+            Node::Sequence(nodes) => {
+                nodes.iter().filter_map(|node| node.rarest(classes)).min_by_key(|class| class.frequency())
+            }
+            Node::Repeat(body, 1.., _) | Node::Group(_, body) => body.rarest(classes),
+            _ => None,
+        }
+    }
+
     pub(crate) fn has_empty_loop(&self) -> bool {
         match self {
             Node::Class(_) | Node::Assert(_) => false,
@@ -73,6 +84,10 @@ impl Pattern {
             groups: parser.groups,
             expanded: parser.expanded,
         })
+    }
+
+    pub(crate) fn needed(&self) -> Option<Spans> {
+        self.tree.rarest(&self.classes)?.spans
     }
 }
 
