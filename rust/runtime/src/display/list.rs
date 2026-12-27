@@ -138,14 +138,71 @@ impl Display {
 }
 
 pub(super) fn crossing(a: Frame, b: Frame) -> Frame {
-    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
-    let right = (a.x + a.width).min(b.x + b.width);
-    let bottom = (a.y + a.height).min(b.y + b.height);
-    Frame {
-        x,
-        y,
-        width: (right - x).max(0.0),
-        height: (bottom - y).max(0.0),
+    let (x, width) = crossing_axis(a.x, a.width, b.x, b.width);
+    let (y, height) = crossing_axis(a.y, a.height, b.y, b.height);
+    Frame { x, y, width, height }
+}
+
+fn crossing_axis(a: f64, a_size: f64, b: f64, b_size: f64) -> (f64, f64) {
+    let a_end = a + a_size;
+    let b_end = b + b_size;
+    let start = a.max(b);
+    let end = a_end.min(b_end);
+    const SMALLEST_POSITIVE: f64 = f64::from_bits(1);
+    let keep_a = (a >= b) & (a_end <= b_end);
+    let keep_b = (b >= a) & (b_end <= a_end);
+    let size = if keep_b { b_size } else { end - start };
+    let size = if keep_a { a_size } else { size };
+    let size = if end > start { size.max(SMALLEST_POSITIVE) } else { 0.0 };
+    (start, size)
+}
+
+#[cfg(test)]
+mod crossing_tests {
+    use super::{crossing, empty};
+    use crate::model::Frame;
+
+    #[test]
+    fn crossing_preserves_the_smallest_positive_width() {
+        let a = Frame { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+        let b = Frame { width: f64::from_bits(1), ..a };
+        assert_eq!(crossing(a, b).width.to_bits(), b.width.to_bits());
+    }
+
+    #[test]
+    fn crossing_preserves_a_contained_size_on_each_axis() {
+        let a = Frame { x: 10.2, y: 0.0, width: 3.4, height: 12.0 };
+        let b = Frame { x: 0.0, y: 6.1, width: 20.0, height: 2.3 };
+
+        for result in [crossing(a, b), crossing(b, a)] {
+            assert_eq!(result.x.to_bits(), a.x.to_bits());
+            assert_eq!(result.y.to_bits(), b.y.to_bits());
+            assert_eq!(result.width.to_bits(), a.width.to_bits());
+            assert_eq!(result.height.to_bits(), b.height.to_bits());
+        }
+    }
+
+    #[test]
+    fn crossing_subtracts_only_a_partially_clipped_size() {
+        let a = Frame { x: 0.0, y: 0.0, width: 12.0, height: 12.0 };
+        let b = Frame { x: 10.2, y: 6.1, width: 3.4, height: 2.3 };
+        let result = crossing(a, b);
+
+        assert_eq!(result.width.to_bits(), (12.0_f64 - b.x).to_bits());
+        assert_eq!(result.height.to_bits(), b.height.to_bits());
+    }
+
+    #[test]
+    fn crossing_keeps_empty_intervals_empty() {
+        let a = Frame { x: 0.0, y: 0.0, width: 12.0, height: 12.0 };
+        for x in [12.0, 13.0] {
+            let b = Frame { x, y: 6.1, width: 3.4, height: 2.3 };
+            assert!(empty(crossing(a, b)));
+        }
+
+        let a = Frame { x: 9_007_199_254_740_992.0, y: 0.0, width: 4.0, height: 12.0 };
+        let b = Frame { x: a.x, y: 0.0, width: 0.5, height: 12.0 };
+        assert!(empty(crossing(a, b)));
     }
 }
 
