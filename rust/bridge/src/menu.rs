@@ -444,6 +444,7 @@ mod keyboard_tests {
                 }
             })
         };
+        assert_eq!(found(["\u{200b}Copy", "Cut"], &["c"]), Some(0));
         let split = ["E\u{301}cole", "Echo"];
         assert_eq!(found(split, &["é"]), Some(0));
         assert_eq!(found(split, &["e"]), Some(1));
