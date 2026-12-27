@@ -154,7 +154,7 @@ impl PageLayout {
             if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
                 return shifts.get(&e).map_or([0.; 2], |shift| shift.carried);
             }
-            if tree.is_lazy(e) || node.kind != Kind::List && self.needs_layer(e, node.kind, node.frame) {
+            if tree.is_lazy(e) || node.kind != Kind::List && self.owns_layer(e) {
                 break;
             }
             e = node.parent;
