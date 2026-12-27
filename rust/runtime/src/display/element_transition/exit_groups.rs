@@ -164,11 +164,18 @@ struct Active {
     motion: Option<ExitMotion>,
     parent: Host,
     origin: [f64; 2],
-    followers: Followers,
 }
 
 struct OrderedExit {
     exit: HostedExit<Active>,
+    followers: Followers,
+    place: (usize, bool),
+    order: Order,
+}
+
+#[derive(Clone, Copy)]
+struct Order {
+    painted: usize,
     parent: Host,
     rank: usize,
 }
@@ -180,7 +187,7 @@ pub struct ExitGroups {
     pub skipped: Vec<(u64, u32)>,
     active: Vec<OrderedExit>,
     places: Vec<Place>,
-    trails: Vec<Followers>,
+    orders: Vec<Order>,
     taken: Vec<(u64, u32)>,
     taken_parts: Vec<(u64, u32, Option<u32>)>,
     screen: Option<(InstanceId, Size, Grid)>,
@@ -464,7 +471,7 @@ impl ExitGroups {
     ) {
         self.samples.clear();
         self.skipped.clear();
-        self.trails.clear();
+        self.orders.clear();
         let Some(stage) =
             stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
         else {
@@ -495,6 +502,7 @@ impl ExitGroups {
         for (_, _, arrival) in &mut self.taken_parts {
             *arrival = None;
         }
+        let known = self.active.len();
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             if self.active.len() >= LIMIT
                 || page.present(source.element, source.id)
@@ -520,20 +528,16 @@ impl ExitGroups {
                 motion: source.motion.take(),
                 parent: source.parent,
                 origin,
-                followers: followers(&places, source),
             };
             if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(page), data, now) {
                 let parent = source.parent.filter(|_| !source.departure.sinks && !source.departure.lifts);
-                let mut next = OrderedExit { exit, parent, rank: 0 };
-                if let Some((owner, _)) = parent {
-                    let rank = places.iter().take_while(|place| place.start < source.start)
-                        .filter(|place| place.scope == source.scope && place.parent == owner).count();
-                    next.rank = rank;
-                    for slot in self.active.iter_mut().filter(|entry| entry.parent == parent && entry.rank > rank) {
-                        std::mem::swap(slot, &mut next);
-                    }
-                }
-                self.active.push(next);
+                let rank = parent.map_or(0, |(owner, _)| {
+                    let earlier = places.iter().take_while(|place| place.start < source.start);
+                    earlier.filter(|place| place.scope == source.scope && place.parent == owner).count()
+                });
+                let start = if source.departure.lifts { usize::MAX } else { source.start };
+                let order = Order { painted: self.active.len(), parent, rank };
+                self.active.push(OrderedExit { exit, followers: followers(&places, source), place: (start, true), order });
                 self.taken.extend(page.matching.taker(source.element).map(|new| (source.id, new)));
                 for &(_, matched) in &source.matched {
                     if let Some(new) = page.matching.taker(matched)
@@ -542,6 +546,13 @@ impl ExitGroups {
                         self.taken_parts.push((source.id, matched, Some(new)));
                     }
                 }
+            }
+        }
+        if self.active.len() > known {
+            let mut painted: Vec<_> = self.active.iter().enumerate().map(|(at, entry)| (entry.place, entry.order.painted, at)).collect();
+            painted.sort_unstable();
+            for (painted, (_, _, at)) in painted.into_iter().enumerate() {
+                self.active[at].order.painted = painted;
             }
         }
         self.active.retain_mut(|entry| {
@@ -582,7 +593,6 @@ impl ExitGroups {
                             before: None,
                             scope: None,
                         });
-                        self.trails.push(active.followers.clone());
                     }
                 },
             ) && gone
@@ -685,11 +695,21 @@ impl ExitGroups {
             scope = next;
         }
         self.places.sort_by_key(|place| place.start);
-        for (sample, trail) in self.samples.iter_mut().zip(&self.trails).filter(|(sample, _)| !sample.sinks) {
-            let place = trail.iter().find_map(|&(element, id)| {
+        let mut active = self.active.iter_mut();
+        for sample in &mut self.samples {
+            let Some(entry) = active.find(|entry| entry.exit.id() == sample.id) else { break };
+            self.orders.push(entry.order);
+            if sample.sinks {
+                continue;
+            }
+            let place = entry.followers.iter().find_map(|&(element, id)| {
                 self.places.iter().find(|place| place.host == sample.host && place.element == element && place.id == id)
             });
             (sample.before, sample.scope) = place.map(|place| (place.start, place.scope)).unzip();
+            entry.place = (sample.before.unwrap_or(usize::MAX), false);
+        }
+        if self.samples.len() > 1 {
+            arrange(&mut self.samples, &self.orders);
         }
         for &(id, new) in &self.taken {
             let arrival = commands.iter().position(|command| command.element == new).unwrap_or(commands.len());
@@ -787,6 +807,28 @@ fn only_shifts(steps: &[Command]) -> bool {
     let [Command { step: Step::Group { effect: Effect::Transform(by), .. }, element, .. }, next, ..] = steps else { return false };
     let dresses = matches!(next.step, Step::Group { effect: Effect::Project { .. } | Effect::Mix(_) | Effect::Opacity(_) | Effect::Blur(_), .. });
     (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) && (next.element != *element || !dresses)
+}
+
+fn arrange(samples: &mut [Sample], orders: &[Order]) {
+    let place = |sample: &Sample| (sample.host, sample.scope, sample.before);
+    let mut order: Vec<_> = (0..samples.len()).filter(|&at| !samples[at].sinks).collect();
+    order.sort_by_key(|&at| (place(&samples[at]), orders[at].painted));
+    for siblings in order.chunk_by_mut(|&a, &b| place(&samples[a]) == place(&samples[b]) && orders[a].parent == orders[b].parent) {
+        siblings.sort_by_key(|&at| orders[at].rank);
+    }
+    let mut slots = order.clone();
+    slots.sort_by_key(|&at| (place(&samples[at]), at));
+    let mut from: Vec<_> = (0..samples.len()).collect();
+    for (slot, at) in slots.into_iter().zip(order) {
+        from[slot] = at;
+    }
+    for slot in 0..samples.len() {
+        let mut at = from[slot];
+        while at < slot {
+            at = from[at];
+        }
+        samples.swap(slot, at);
+    }
 }
 
 fn followers(places: &[Place], source: &Source) -> Followers {
