@@ -31,7 +31,7 @@ type Followers = Arc<[(u32, u64)]>;
 
 struct Place {
     scope: usize,
-    parent: Option<u32>,
+    parent: u32,
     host: Option<u32>,
     start: usize,
     element: u32,
@@ -469,7 +469,7 @@ impl ExitGroups {
             stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
         else {
             self.sources.clear();
-            self.places.clear();
+            self.places = Vec::new();
             self.active.clear();
             self.taken.clear();
             self.taken_parts.clear();
@@ -481,13 +481,14 @@ impl ExitGroups {
         if self.screen != screen || now < self.time {
             self.active.clear();
             self.sources.clear();
+            self.places = Vec::new();
             self.taken.clear();
             self.taken_parts.clear();
         }
         self.time = now;
         self.screen = screen;
         let changed = self.memory.begin(page, &mut self.sources);
-        let places = std::mem::take(&mut self.places);
+        let mut places = std::mem::take(&mut self.places);
         for (id, _) in self.taken.drain(..) {
             self.active.retain(|entry| entry.exit.id() != id);
         }
@@ -526,7 +527,7 @@ impl ExitGroups {
                 let mut next = OrderedExit { exit, parent, rank: 0 };
                 if let Some((owner, _)) = parent {
                     let rank = places.iter().take_while(|place| place.start < source.start)
-                        .filter(|place| place.scope == source.scope && place.parent == Some(owner)).count();
+                        .filter(|place| place.scope == source.scope && place.parent == owner).count();
                     next.rank = rank;
                     for slot in self.active.iter_mut().filter(|entry| entry.parent == parent && entry.rank > rank) {
                         std::mem::swap(slot, &mut next);
@@ -594,6 +595,8 @@ impl ExitGroups {
         if !tracks && self.samples.is_empty() && self.taken.is_empty() && self.taken_parts.is_empty() {
             return;
         }
+        places.clear();
+        self.places = places;
         let mut pending = Vec::new();
         let (mut chain, mut open) = (Vec::new(), Vec::<(u32, Option<usize>)>::new());
         let mut scope = (0, commands.len(), None, None);
@@ -632,7 +635,7 @@ impl ExitGroups {
                 }
                 if self.places.last().is_none_or(|last| last.scope != first || last.element != command.element) {
                     let (element, id) = (command.element, page.identity(command.element).0);
-                    let parent = page.layout.tree.host(element);
+                    let parent = page.layout.tree.host(element).unwrap_or(NIL);
                     self.places.push(Place { scope: first, parent, host: host.map(|(e, _)| e), start, element, id });
                 }
                 if !tracks {
