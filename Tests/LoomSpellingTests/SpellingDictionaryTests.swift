@@ -130,8 +130,8 @@ final class SpellingDictionaryTests: XCTestCase {
     }
 
     func testCapitalsAndTripleLettersInACompoundAndHyphensAtItsEdges() throws {
-        let dictionary = try SpellingSamples.dictionary("SET UTF-8\nCOMPOUNDFLAG c\nCHECKCOMPOUNDCASE\nCHECKCOMPOUNDTRIPLE\nSIMPLIFIEDTRIPLE\nBREAK 2\nBREAK ^-\nBREAK -$\n", "4\nball/c\nlauf/c\nNet/c\nstop-/c\n")
-        check(dictionary, right: "ballauf Netlauf stop-Net -ball ball-", wrong: "balllauf laufNet ball-lauf")
+        let dictionary = try SpellingSamples.dictionary("SET UTF-8\nCOMPOUNDFLAG c\nCHECKCOMPOUNDCASE\nCHECKCOMPOUNDTRIPLE\nSIMPLIFIEDTRIPLE\nFORCEUCASE u\nBREAK 2\nBREAK ^-\nBREAK -$\n", "6\nball/c\nlauf/c\nNet/c\nstop-/c\nlau/c\nhut/cu\n")
+        check(dictionary, right: "ballauf ballau Netlauf Ballhut stop-Net -ball ball-", wrong: "balllauf laufNet ballhut ball-lauf")
     }
 
     func testTheLastPartOfACompoundTakesTwoSuffixes() throws {
