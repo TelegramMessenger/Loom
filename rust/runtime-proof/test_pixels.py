@@ -217,6 +217,9 @@ class PixelComparison(unittest.TestCase):
     def test_missing_text_measurement_retries_with_drawing_hosts(self):
         self.check_drawing_hosts(r'Error: "open: Unsupported(\"standard library function\")"', b"text.measure")
 
+    def test_missing_text_measurements_while_scrolling_retry_with_the_drawing(self):
+        self.check_drawing_hosts("scroll motion: MissingReply(1)", b"text.measure")
+
     def check_drawing_hosts(self, error, code=b""):
         from contextlib import contextmanager
         from unittest.mock import patch
