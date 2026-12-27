@@ -15,7 +15,7 @@ use crate::{
         flights::{Moment, Turn},
         page::{PageLayout, TextHost},
     },
-    model::{SlotId, Trust},
+    model::{Frame, SlotId, Trust},
     session::{Event, HostRows, Input, OpenError, Session},
     values::{Error, Result},
 };
@@ -69,6 +69,7 @@ pub enum AccessAction {
     Decrement,
     Named(u32),
     Swipe(u32),
+    Link(u32),
     MoveBack,
     MoveForward,
 }
@@ -92,6 +93,7 @@ struct Interaction {
     actions: Actions,
     view: ControlPage,
     drops: DropTargets,
+    text_action_hover: crate::controls::text_actions::TextActionHover,
     revision: u64,
 }
 
@@ -660,12 +662,22 @@ impl<'doc> Page<'doc> {
         let Some(node) = self.access.get(row as usize) else {
             return Ok(false);
         };
-        let on_control = matches!(action, AccessAction::Press | AccessAction::Increment | AccessAction::Decrement);
+        let on_control = matches!(action, AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::Link(_));
         if revision != self.revision || on_control && !node.enabled {
             return Ok(false);
         }
         let instance = node.instance;
         let result = catch_unwind(AssertUnwindSafe(|| {
+            let node = &self.access[row as usize];
+            let link = match action {
+                AccessAction::Press => node.link.clone(),
+                AccessAction::Link(index) => {
+                    let links = access::text_links(&self.session, &self.layout, node)?;
+                    let Some(link) = links.into_iter().nth(index as usize) else { return Ok(false) };
+                    Some(link.target)
+                }
+                _ => None,
+            };
             let state = self.interaction.get_or_insert_with(Box::default);
             if state.revision != self.revision {
                 state.view.sync(&self.session, &mut self.layout)?;
@@ -690,6 +702,7 @@ impl<'doc> Page<'doc> {
                 )
             };
             let performed = match action {
+                _ if let Some(target) = link => state.actions.follow_link(&mut self.session, instance, target).map(|()| true),
                 AccessAction::Press => dispatch(Change::Activate {
                     instance,
                     local: Some(tap.local),
@@ -702,6 +715,7 @@ impl<'doc> Page<'doc> {
                     instance,
                     direction: -1,
                 }),
+                AccessAction::Link(_) => Ok(false),
                 AccessAction::Named(_)
                 | AccessAction::Swipe(_)
                 | AccessAction::MoveBack
@@ -876,6 +890,135 @@ impl<'doc> Page<'doc> {
             .unwrap_or_default())
     }
 
+    pub fn has_text_action(&mut self) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.has_text_actions()))
+    }
+
+    pub fn text_action_handler(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<crate::controls::text_actions::TextActionHandler>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.text_action_handler(id)))
+    }
+
+    pub fn text_action_target_at(
+        &mut self,
+        point: Point,
+    ) -> Result<Option<crate::controls::text_actions::TextActionTarget>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.view.text_action_target_at(point)))
+    }
+
+    pub fn hovered_text_action(&self) -> Option<&crate::controls::text_actions::TextActionHit> {
+        self.interaction
+            .as_ref()
+            .and_then(|state| state.text_action_hover.current())
+    }
+
+    pub fn perform_text_action(
+        &mut self,
+        hit: &crate::controls::text_actions::TextActionHit,
+        phase: &str,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        if self.failed {
+            return Err(Error::PageFault);
+        }
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
+            self.sync_controls()?;
+            let Some((disabled, busy, handler)) = self
+                .interaction
+                .as_ref()
+                .and_then(|state| state.view.text_action_target_state(hit.target))
+            else {
+                return Ok(false);
+            };
+            if phase != "exit" && (disabled || busy) {
+                return Ok(false);
+            }
+            let captured = self
+                .interaction
+                .as_ref()
+                .map(|state| state.controls.capture_instances(self.session.instances()));
+            let before = self.session.revision();
+            hit.payload.with_input(|payload| {
+                let args = [
+                    Input::Text(phase),
+                    Input::Text(hit.id.as_str()),
+                    payload,
+                    Input::Double(hit.frame.x),
+                    Input::Double(hit.frame.y),
+                    Input::Double(hit.frame.width),
+                    Input::Double(hit.frame.height),
+                ];
+                self.session.step(&[Event::ActivateWith {
+                    instance: handler.owner_instance,
+                    property: crate::controls::text_actions::ON_TEXT_ACTION,
+                    arguments: &args,
+                }])
+            })?;
+            if self.session.revision() != before {
+                self.pager_turns.clear();
+                self.present_with_field(self.surface, host, false, None, captured)?;
+            }
+            Ok(true)
+        }))
+        .unwrap_or(Err(Error::PageFault));
+        self.failed = result.is_err();
+        if matches!(result, Ok(true)) {
+            self.leave_unseen_focus(host)?;
+        }
+        result
+    }
+
+    pub fn reveal_spoiler(
+        &mut self,
+        target: crate::identity::InstanceId,
+        frame: crate::model::Frame,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        let hit = crate::controls::text_actions::TextActionHit::new(target, 0, "spoiler")
+            .with_frame(frame);
+        self.perform_text_action(&hit, "reveal", host)
+    }
+
+    pub fn update_text_action_hover(
+        &mut self,
+        next: Option<crate::controls::text_actions::TextActionHit>,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<bool> {
+        if self.failed {
+            return Err(Error::PageFault);
+        }
+        self.sync_controls()?;
+        let Some(transition) = self
+            .interaction
+            .as_mut()
+            .and_then(|state| state.text_action_hover.update(next))
+        else {
+            return Ok(false);
+        };
+        let mut dispatched = false;
+        if let Some(old) = transition.exit {
+            dispatched |= self.perform_text_action(&old, "exit", host)?;
+        }
+        if let Some(now) = transition.enter {
+            dispatched |= self.perform_text_action(&now, "enter", host)?;
+        }
+        Ok(dispatched)
+    }
+
     pub fn take_unhandled_link(&mut self) -> Option<String> {
         self.interaction.as_mut()?.actions.unhandled_link.take()
     }
@@ -993,6 +1136,18 @@ impl<'doc> Page<'doc> {
         Ok(!change.is_empty())
     }
 
+    pub fn link_frames(&mut self, row: u32, host: &mut impl TextHost) -> Result<Vec<Option<Frame>>> {
+        let Some(node) = self.access.get(row as usize) else { return Ok(Vec::new()) };
+        let links = access::text_links(&self.session, &self.layout, node)?;
+        if links.is_empty() {
+            return Ok(Vec::new());
+        }
+        match self.layout.text_spot(&self.session, node.instance, Point::default())? {
+            Some(spot) => Ok(host.link_frames(spot, &links, &self.session)),
+            None => Ok(vec![None; links.len()]),
+        }
+    }
+
     fn sync_controls(&mut self) -> Result<()> {
         let interaction = self.interaction.get_or_insert_with(Box::default);
         if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
@@ -1090,6 +1245,15 @@ impl<'doc> Page<'doc> {
                     redraws |= scene.let_titles_go(held, time);
                 }
                 redraws |= self.display.show_thumbs(interaction.controls.thumbs(surface.now));
+                for input in inputs {
+                    if let crate::controls::batch::Input::Key(key @ ("left" | "right")) = input.event
+                        && let Some(focus) = interaction.controls.focus
+                        && let Some(target) = interaction.view.targets().get(focus as usize)
+                    {
+                        let control = target.control;
+                        redraws |= self.layout.move_time_field(key, control.busy, !control.disabled);
+                    }
+                }
                 if redraws {
                     self.layout.redraw();
                 }

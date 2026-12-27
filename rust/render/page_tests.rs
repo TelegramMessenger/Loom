@@ -968,6 +968,42 @@ fn a_view_leaves_inside_a_see_through_or_blurred_container() {
     }
 }
 
+#[test]
+fn a_view_that_shrinks_beside_a_rounded_corner_is_cut_where_it_is() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d040007000573686f776e0261740723666630303030147c736872696e6b40302e322f312f6c696e6561720a746f704c65",
+        "6164696e670723303066663030000201020204000000000000154000020101010101000004110006110005030a0003300b000330",
+        "2c01002d0100330005040013000001000f00012601010101020006020005050a0003500b00035011000506130003202a00020102",
+        "0300000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let half_gone = |at| {
+        let mut capture = Capture::open(40., 40., 1.).unwrap();
+        let mut surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..Default::default() };
+        let mut host = NativeHost::default();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let mut native = NativePage::default();
+        let mut row = |is_shown, now| {
+            surface.now = now;
+            let events = [PageEvent::Set(SlotId(0), StateInput::Bool(is_shown)), PageEvent::Set(SlotId(1), StateInput::Double(at))];
+            let snapshot = page.step(&events, &[], surface, &mut host).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            let picture = capture.expose().unwrap();
+            (0..40).map(|x| picture.get_pixel(x, 14).0[0]).collect::<Vec<_>>()
+        };
+        row(true, 1.);
+        row(false, 2.);
+        row(false, 2.5)
+    };
+    let covered = |span: std::ops::Range<usize>| (0..40).map(|x| if span.contains(&x) { 128 } else { 0 }).collect::<Vec<_>>();
+    assert_eq!(half_gone(5.25), covered(10..24));
+    assert_eq!(half_gone(-4.), covered(1..15));
+}
+
 fn clicked_link(page: &mut Page<'_>, surface: PageSurface, measure: &mut DesktopMeasurer, x: f64, y: f64) -> Option<String> {
     use loom_render::runtime::{PageInput, Point, Tap, TimedInput};
     let point = Point { x, y };
@@ -1086,4 +1122,67 @@ fn a_text_longer_than_its_field_moves_with_its_caret_and_marks() {
     assert!((right - 1..=right).contains(line.last().unwrap()), "{line:?} {right}");
 
     assert_eq!(ink(&shown(None))[..3], ink(&start)[..].iter().copied().filter(|x| *x > 10).take(3).collect::<Vec<_>>()[..]);
+}
+
+#[test]
+fn the_links_of_a_text_are_told_where_swift_finds_them() {
+    use loom_render::Frame;
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let joined = |all: &mut Vec<(String, [f64; 4])>, target: &str, [left, top, right, bottom]: [f64; 4]| {
+        match all.iter_mut().find(|(name, _)| name == target) {
+            Some((_, edges)) => {
+                *edges = [edges[0].min(left), edges[1].min(top), edges[2].max(right), edges[3].max(bottom)];
+            }
+            None => all.push((target.to_owned(), [left, top, right, bottom])),
+        }
+    };
+    let mut compared = 0;
+    for part in include_str!("tests/link_areas.txt").split("page ").skip(1) {
+        let mut lines = part.lines();
+        let [name, direction, hex] = lines.next().unwrap().split(' ').collect::<Vec<_>>()[..] else { panic!("{part}") };
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let mut measure = DesktopMeasurer::new(1.);
+        let viewport = Size { width: 200., height: 120. };
+        let surface = PageSurface { viewport, right_to_left: direction == "rtl", accessibility: true, ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut areas = Vec::new();
+        for line in lines {
+            let words: Vec<_> = line.split(' ').collect();
+            let [top, bottom] = [words[0], words[1]].map(|row| row.parse::<f64>().unwrap());
+            for word in &words[2..] {
+                let (range, target) = word.split_once('=').unwrap();
+                let (left, right) = range.split_once('-').unwrap();
+                let [left, right] = [left, right].map(|half| half.parse::<f64>().unwrap());
+                joined(&mut areas, target, [left / 2., top / 2., right / 2., (bottom + 1.) / 2.]);
+            }
+        }
+        let view = page.snapshot().unwrap();
+        let place = |instance| view.display.layers.iter().find(|layer| layer.instance == instance).unwrap().frame;
+        let links = |node| loom_render::text::text_links(view.session, view.layout, node).unwrap();
+        let rows: Vec<_> = view.access.iter().map(|node| (place(node.instance), links(node))).collect();
+        let mut told = Vec::new();
+        for (row, (at, links)) in rows.iter().enumerate() {
+            let frames = page.link_frames(row as u32, &mut measure).unwrap();
+            assert_eq!(frames.len(), links.len());
+            for (link, frame) in links.iter().zip(frames) {
+                let Some(Frame { x, y, width, height }) = frame else { continue };
+                joined(&mut told, &link.target, [at.x + x, at.y + y, at.x + x + width, at.y + y + height]);
+            }
+        }
+        if ["trailing", "turned"].contains(&name) {
+            continue;
+        }
+        let sized = ["sizes", "over-links", "cut-big-base-tail", "cut-big-base-middle"].contains(&name);
+        told.retain(|(target, _)| name != "spoiler" || target == "a");
+        areas.retain(|(target, _)| name != "spoiler" || target == "a");
+        assert_eq!(told.len(), areas.len(), "{name} {told:?}");
+        for (target, [left, top, right, bottom]) in &areas {
+            let [x, y, end, under] = told.iter().find(|(name, _)| name == target).unwrap().1;
+            assert!((x.max(0.) - left).abs() <= 0.5 && (end - right).abs() <= 0.5, "{name} {target}");
+            assert!(sized || (y - top).abs() < 1.5 && (under.min(viewport.height) - bottom).abs() < 1.5, "{name} {target}");
+        }
+        compared += areas.len();
+    }
+    assert!(compared > 30, "{compared}");
 }
