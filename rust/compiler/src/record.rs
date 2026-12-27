@@ -1,5 +1,7 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -14,6 +16,7 @@ pub struct Shape {
     id: u32,
     keys: Box<[Rc<str>]>,
     lookup: Option<HashMap<Rc<str>, usize>>,
+    is_plain: bool,
 }
 
 struct Interner {
@@ -26,14 +29,19 @@ thread_local! {
     static INTERNER: RefCell<Interner> = RefCell::new(Interner {
         table: HashMap::new(),
         next: 2,
-        empty: Rc::new(Shape { id: 1, keys: Box::new([]), lookup: None }),
+        empty: Rc::new(Shape { id: 1, keys: Box::new([]), lookup: None, is_plain: true }),
     });
+}
+
+fn is_plain(key: &str) -> bool {
+    matches!(loom_strings::canonical(key), Cow::Borrowed(_))
 }
 
 impl Shape {
     fn new(id: u32, keys: Box<[Rc<str>]>) -> Self {
         let lookup = (keys.len() > LINEAR_LIMIT).then(|| keys.iter().cloned().zip(0..).collect());
-        Shape { id, keys, lookup }
+        let is_plain = keys.iter().all(|key| is_plain(key));
+        Shape { id, keys, lookup, is_plain }
     }
 
     pub fn empty() -> Rc<Shape> {
@@ -60,12 +68,6 @@ impl Shape {
         })
     }
 
-    pub fn of(mut keys: Vec<Rc<str>>) -> Rc<Shape> {
-        keys.sort();
-        keys.dedup();
-        Shape::of_sorted(keys)
-    }
-
     pub fn id(&self) -> u32 {
         self.id
     }
@@ -83,10 +85,14 @@ impl Shape {
     }
 
     pub fn index_of(&self, key: &str) -> Option<usize> {
-        match &self.lookup {
+        let found = match &self.lookup {
             Some(lookup) => lookup.get(key).copied(),
             None => self.keys.iter().position(|k| &**k == key),
+        };
+        if found.is_some() || self.is_plain && is_plain(key) {
+            return found;
         }
+        self.keys.iter().position(|k| loom_strings::equal(k, key))
     }
 
     fn same(a: &Rc<Shape>, b: &Rc<Shape>) -> bool {
@@ -117,6 +123,9 @@ impl Record {
 
     pub fn from_pairs(pairs: impl IntoIterator<Item = (Rc<str>, Value)>) -> Self {
         let mut pairs: Vec<(Rc<str>, Value)> = pairs.into_iter().collect();
+        if !pairs.iter().all(|(key, _)| is_plain(key)) {
+            return Record::from_canonical_pairs(pairs);
+        }
         pairs.sort_by(|a, b| a.0.cmp(&b.0));
         let mut unique: Vec<(Rc<str>, Value)> = Vec::with_capacity(pairs.len());
         for pair in pairs {
@@ -126,6 +135,24 @@ impl Record {
             }
         }
         let (keys, values): (Vec<_>, Vec<_>) = unique.into_iter().unzip();
+        Record::new(Shape::of_sorted(keys), values)
+    }
+
+    fn from_canonical_pairs(pairs: Vec<(Rc<str>, Value)>) -> Self {
+        let mut found: HashMap<String, usize> = HashMap::with_capacity(pairs.len());
+        let mut unique: Vec<(Rc<str>, Value)> = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            match found.entry(loom_strings::canonical(&key).into_owned()) {
+                Entry::Occupied(place) => unique[*place.get()].1 = value,
+                Entry::Vacant(place) => {
+                    place.insert(unique.len());
+                    unique.push((key, value));
+                }
+            }
+        }
+        let mut places: Vec<usize> = (0..unique.len()).collect();
+        loom_sorting::sort(&mut places, |a, b| loom_strings::less(&unique[a].0, &unique[b].0));
+        let (keys, values): (Vec<_>, Vec<_>) = places.into_iter().map(|place| unique[place].clone()).unzip();
         Record::new(Shape::of_sorted(keys), values)
     }
 
@@ -139,6 +166,10 @@ impl Record {
 
     pub fn len(&self) -> usize {
         self.inner.values.len()
+    }
+
+    pub(crate) fn is_shared_with(&self, other: &Record) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
     }
 
     pub fn same_keys(&self, other: &Record) -> bool {
@@ -163,7 +194,7 @@ impl Record {
             return;
         }
         let shape = &self.inner.shape;
-        let at = shape.keys.partition_point(|k| &**k < key);
+        let at = shape.keys.partition_point(|k| loom_strings::less(k, key));
         let mut keys = shape.keys.to_vec();
         keys.insert(at, key.into());
         let mut values = self.inner.values.to_vec();
@@ -196,7 +227,7 @@ impl Record {
 
 impl PartialEq for Record {
     fn eq(&self, other: &Self) -> bool {
-        if Rc::ptr_eq(&self.inner, &other.inner) {
+        if self.is_shared_with(other) {
             return true;
         }
         Shape::same(&self.inner.shape, &other.inner.shape) && self.inner.values == other.inner.values

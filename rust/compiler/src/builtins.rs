@@ -4,7 +4,9 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use crate::host::Host;
-use crate::vm::{self, COLLECTION_LIMIT, STRING_LIMIT, binary, compare, equal, field, sort_order, string};
+use crate::vm::{
+    self, COLLECTION_LIMIT, STRING_LIMIT, binary, compare, equal, field, sort_order, sorted_places, string,
+};
 use crate::{BinaryOp, Builtin, ColorRef, Value, standard, text};
 
 pub fn cost(f: Builtin, args: &[Value]) -> i64 {
@@ -312,13 +314,17 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
         Ceil => loom_numbers::ceil(a0.as_number()).into(),
         Fixed => {
             let digits = a1.as_int().unwrap_or(0).clamp(0, 10) as usize;
-            Value::string(&fixed(a0.as_double().unwrap_or(0.0), digits))
+            match a0 {
+                Value::Int(n) if digits > 0 => Value::string(&format!("{n}.{:0<digits$}", "")),
+                Value::Int(n) => Value::string(&n.to_string()),
+                _ => Value::string(&fixed(a0.as_double().unwrap_or(0.0), digits)),
+            }
         }
         Contains => Value::Bool(match a0 {
             Value::List(l) => l.iter().any(|v| equal(v, a1)),
             Value::String(s) => {
                 let part = a1.as_text();
-                text::holds(s, &part)
+                standard::has_part(s, &part)
             }
             Value::Record(r) => r.get(&a1.as_text()).is_some(),
             _ => false,
@@ -364,7 +370,7 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
                 } else {
                     2
                 }
-            } else if n == 1 {
+            } else if n.unsigned_abs() == 1 {
                 0
             } else {
                 forms.len() - 1
@@ -438,9 +444,9 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
         Compact => {
             let n = a0.as_double().unwrap_or(0.0);
             let magnitude = n.abs();
-            if magnitude >= 1_000_000_000.0 {
+            if magnitude >= 999_950_000.0 {
                 Value::string(&format!("{}B", fixed(n / 1_000_000_000.0, 1)))
-            } else if magnitude >= 1_000_000.0 {
+            } else if magnitude >= 999_950.0 {
                 Value::string(&format!("{}M", fixed(n / 1_000_000.0, 1)))
             } else if magnitude >= 10_000.0 {
                 Value::string(&format!("{}K", fixed(n / 1000.0, 1)))
@@ -602,11 +608,13 @@ fn color(args: &[Value]) -> Value {
 }
 
 fn sum(args: &[Value], a0: &Value, a1: &Value) -> Value {
-    let Some(list) = a0.as_list() else { return Value::Int(0) };
     if args.len() > 1 {
+        let entries = strings::entries(a0);
         let name = a1.text();
-        return list.iter().fold(Value::Int(0), |total, v| binary(BinaryOp::Add, &total, &field(v, &name)));
+        let fields = entries.as_list().unwrap_or(&[]).iter().map(|v| field(v, &name));
+        return fields.fold(Value::Int(0), |total, value| binary(BinaryOp::Add, &total, &value));
     }
+    let Some(list) = a0.as_list() else { return Value::Int(0) };
     let mut total: i64 = 0;
     for (index, item) in list.iter().enumerate() {
         if let Value::Int(integer) = item
@@ -638,8 +646,15 @@ fn sum(args: &[Value], a0: &Value, a1: &Value) -> Value {
 
 fn sort(args: &[Value], a0: &Value, a1: &Value) -> Value {
     let Some(l) = a0.as_list() else { return Value::Null };
-    let mut out = l.to_vec();
+    let by_keys = |keys: &[Value]| {
+        let places = sorted_places(keys, |a, b| sort_order(&keys[a], &keys[b]).is_lt());
+        Value::list(places.into_iter().map(|i| l[i].clone()).collect())
+    };
     if args.len() <= 1 {
+        if !vm::has_total_order(l) {
+            return by_keys(l);
+        }
+        let mut out = l.to_vec();
         out.sort_by(sort_order);
         return Value::list(out);
     }
@@ -651,6 +666,7 @@ fn sort(args: &[Value], a0: &Value, a1: &Value) -> Value {
         });
         if plain {
             let upper_case = name == "upper";
+            let mut out = l.to_vec();
             out.sort_by(|a, b| match (a, b) {
                 (Value::String(x), Value::String(y)) => {
                     if precedes_ascii(x, y, upper_case) {
@@ -665,13 +681,9 @@ fn sort(args: &[Value], a0: &Value, a1: &Value) -> Value {
             });
             return Value::list(out);
         }
-        out.sort_by(|a, b| sort_order(&field(a, &name), &field(b, &name)));
-        return Value::list(out);
     }
     let keys: Vec<Value> = l.iter().map(|v| field(v, &name)).collect();
-    let mut order: Vec<usize> = (0..l.len()).collect();
-    order.sort_by(|&a, &b| sort_order(&keys[a], &keys[b]));
-    Value::list(order.into_iter().map(|i| l[i].clone()).collect())
+    by_keys(&keys)
 }
 
 fn components(value: &Value) -> Option<[f64; 3]> {
@@ -754,5 +766,105 @@ fn color_operation(f: Builtin, args: &[Value]) -> Option<ColorRef> {
             a.blend(operand(1)?, args[2].as_double()?, mode)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Record;
+    use Builtin::*;
+    use Value::{Double, Int, Null};
+
+    fn s(text: &str) -> Value {
+        Value::string(text)
+    }
+
+    fn list(items: &[Value]) -> Value {
+        Value::list(items.to_vec())
+    }
+
+    fn record(pairs: &[(&str, Value)]) -> Value {
+        Value::Record(Record::from_pairs(pairs.iter().map(|(key, value)| (Rc::from(*key), value.clone()))))
+    }
+
+    #[test]
+    fn answers_are_those_of_swift() {
+        let texts = |items: &[&str]| list(&items.iter().map(|text| s(text)).collect::<Vec<_>>());
+        let nan = Double(f64::NAN);
+        for (f, args, expected) in [
+            (Str, vec![Double(2e15)], s("2000000000000000")),
+            (Join, vec![list(&[Double(1e15), Double(9.2e18)]), s(" ")], s("1000000000000000 9.2e+18")),
+            (Fixed, vec![Int((1 << 53) + 1), Int(2)], s("9007199254740993.00")),
+            (Fixed, vec![Int(i64::MIN)], s("-9223372036854775808")),
+            (Compact, vec![Int(999_949)], s("999.9K")),
+            (Compact, vec![Int(999_950)], s("1.0M")),
+            (Compact, vec![Int(-999_950_000)], s("-1.0B")),
+            (Plural, vec![Int(-1), s("# day"), s("# days")], s("-1 day")),
+            (Plural, vec![Int(-2), s("# day"), s("# days")], s("-2 days")),
+            (Sum, vec![record(&[("a", Int(2)), ("b", Double(0.5))]), s("value")], Double(2.5)),
+            (Sum, vec![record(&[("a", Int(2))]), s("a")], Null),
+            (Sum, vec![Null, s("a")], Int(0)),
+            (ParseInt, vec![Double(9.2e18)], Int(9_200_000_000_000_000_000)),
+            (ParseInt, vec![Double(-9223372036854775808.0)], Int(i64::MIN)),
+            (ParseInt, vec![Double(9223372036854775808.0)], Null),
+            (Capitalize, vec![s("ǆep ǅEP ſtraße ﬁn")], s("ǅep ǅep Straße Fin")),
+            (Capitalize, vec![s("თბილისი ᾳδω ⓐb ⅳc 🄰b ŉa")], s("თბილისი ᾼδω ⓐB ⅳC 🄰B ʼNa")),
+            (Capitalize, vec![s("co\u{ad}op a^b a-b обʼєкт")], s("Co\u{ad}op A^b A-B Обʼєкт")),
+            (Min, vec![s("e\u{301}"), s("\u{e9}")], s("e\u{301}")),
+            (Max, vec![s("f"), s("e\u{301}")], s("e\u{301}")),
+            (Contains, vec![texts(&["e\u{301}"]), s("\u{e9}")], Value::Bool(true)),
+            (Contains, vec![list(&[list(&[Int(1)])]), list(&[Double(1.0)])], Value::Bool(false)),
+            (Contains, vec![s("cafe\u{301} \u{212a}"), s("\u{e9} K")], Value::Bool(true)),
+            (Contains, vec![s("cafe\u{301}"), s("e")], Value::Bool(false)),
+            (Contains, vec![s("a\r\nb"), s("\n")], Value::Bool(false)),
+            (Contains, vec![s("\u{1100}\u{1161}\u{11a8}"), s("\u{1100}\u{1161}")], Value::Bool(false)),
+            (Contains, vec![s("\u{304b}\u{3099}"), s("\u{304b}")], Value::Bool(false)),
+            (Contains, vec![s("\u{304b}\u{3099}"), s("\u{304c}")], Value::Bool(true)),
+            (StartsWith, vec![s("e\u{301}x"), s("\u{e9}")], Value::Bool(true)),
+            (EndsWith, vec![s("xe\u{301}"), s("\u{e9}")], Value::Bool(true)),
+            (EndsWith, vec![s("xe\u{301}"), s("\u{301}")], Value::Bool(false)),
+            (IndexOf, vec![s("cafe\u{301} e\u{301}"), s("\u{e9}"), Int(4)], Int(5)),
+            (Unique, vec![texts(&["\u{e9}", "e", "e\u{301}"])], texts(&["\u{e9}", "e"])),
+            (Unique, vec![list(&[Int(1), Double(1.0), list(&[Int(1)]), list(&[Double(1.0)])])], {
+                list(&[Int(1), list(&[Int(1)]), list(&[Double(1.0)])])
+            }),
+            (Keys, vec![record(&[("e\u{301}x", Int(1)), ("\u{e9}", Int(2)), ("a", Int(3))])], {
+                texts(&["a", "\u{e9}", "e\u{301}x"])
+            }),
+            (Contains, vec![record(&[("\u{e9}", Int(2))]), s("e\u{301}")], Value::Bool(true)),
+            (Sort, vec![list(&[Int(3), s("a"), Int(1), Null, Int(2)])], list(&[Int(3), s("a"), Int(1), Int(2), Null])),
+            (Sort, vec![list(&[Int(3), Double(0.5), Null, Int(-1)])], list(&[Int(-1), Double(0.5), Int(3), Null])),
+            (Sort, vec![list(&[Int(2), list(&[]), Int(1)])], list(&[Int(2), list(&[]), Int(1)])),
+        ] {
+            assert_eq!(call(f, &args), expected, "{f:?} {args:?}");
+        }
+        assert!(matches!(call(Sort, &[list(&[Int(2), nan, Int(1)])]).as_list(), Some([Int(2), Double(_), Int(1)])));
+    }
+
+    #[test]
+    fn texts_that_swift_orders_in_a_circle_are_sorted() {
+        let circle = ["\u{3b1}", "\u{3b1}\u{301}x\u{344}", "\u{3ad}"];
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            assert!(loom_strings::less(circle[a], circle[b]));
+        }
+        let texts: Vec<Value> = (0..300).map(|i| s(circle[i * i % 7 % 3])).collect();
+        assert!(!vm::has_total_order(&texts));
+        let sorted = call(Sort, &[list(&texts)]);
+        for text in circle {
+            let count = |items: &[Value]| items.iter().filter(|item| item.as_str() == Some(text)).count();
+            assert_eq!(count(sorted.as_list().unwrap()), count(&texts));
+        }
+    }
+
+    #[test]
+    fn one_key_in_two_spellings_keeps_the_first_spelling_and_the_last_value() {
+        let Value::Record(mut found) = record(&[("\u{e9}", Int(1)), ("a", Int(2)), ("e\u{301}", Int(3))]) else {
+            unreachable!()
+        };
+        assert_eq!(found.shape().keys().iter().map(|key| &**key).collect::<Vec<_>>(), ["a", "\u{e9}"]);
+        assert_eq!(found.get("e\u{301}"), Some(&Int(3)));
+        found.set("e\u{301}", Int(4));
+        assert_eq!((found.len(), found.get("\u{e9}")), (2, Some(&Int(4))));
     }
 }

@@ -1,6 +1,8 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
+use loom_strings::canonical;
 use loom_wire_bytes::{decode_base64, sha256::digest};
 
 use crate::builtins::fill;
@@ -22,16 +24,19 @@ impl Eq for ByNumber<'_> {}
 
 impl Hash for ByNumber<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let mut each = |values: &[Value]| values.iter().for_each(|v| ByNumber(v).hash(state));
-        match self.0 {
-            Value::List(items) => each(items),
-            Value::Record(record) => each(record.values()),
-            Value::Double(number) => match loom_numbers::exact(*number) {
-                Some(integer) => Value::Int(integer).hash(state),
-                None => self.0.hash(state),
-            },
-            value => value.hash(state),
+        match exact_integer(self.0) {
+            Some(integer) => Value::Int(integer).hash(state),
+            None => hash_canonical(self.0, state),
         }
+    }
+}
+
+fn hash_canonical<H: Hasher>(value: &Value, state: &mut H) {
+    match value {
+        Value::String(text) => canonical(text).hash(state),
+        Value::List(items) => items.iter().for_each(|item| hash_canonical(item, state)),
+        Value::Record(record) => record.values().iter().for_each(|item| hash_canonical(item, state)),
+        value => value.hash(state),
     }
 }
 
@@ -184,7 +189,7 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
         }
         ParseInt => match first {
             Value::Int(n) => Value::Int(*n),
-            Value::Double(d) if d.is_finite() && d.abs() < 9.2e18 => Value::Int(*d as i64),
+            Value::Double(d) => loom_numbers::exact(d.trunc()).map(Value::Int).unwrap_or_default(),
             Value::String(s) => {
                 numeric_text(s, 32).and_then(|t| t.parse::<i64>().ok()).map(Value::Int).unwrap_or_default()
             }
@@ -328,11 +333,28 @@ fn boundaries(text: &str) -> Vec<usize> {
     text::clusters(text).into_iter().map(|(start, _)| start as usize).chain([text.len()]).collect()
 }
 
+pub(crate) fn has_part(text: &str, part: &str) -> bool {
+    let found = text::find(text, part);
+    if let Some(at) = found
+        && text::surely_splits(text, at)
+        && text::surely_splits(text, at + part.len())
+    {
+        return true;
+    }
+    let (text, part) = (canonical(text), canonical(part));
+    if found.is_none() && matches!((&text, &part), (Cow::Borrowed(_), Cow::Borrowed(_))) {
+        return false;
+    }
+    text.contains(&*part) && character_index(&part, &text, 0) >= 0
+}
+
 fn has_prefix(text: &str, part: &str) -> bool {
+    let (text, part) = (&*canonical(text), &*canonical(part));
     text.starts_with(part) && boundaries(text).contains(&part.len())
 }
 
 fn has_suffix(text: &str, part: &str) -> bool {
+    let (text, part) = (&*canonical(text), &*canonical(part));
     text.ends_with(part) && (part.is_empty() || boundaries(text).contains(&(text.len() - part.len())))
 }
 
@@ -356,6 +378,7 @@ fn character_index(part: &str, text: &str, start: usize) -> i64 {
         }
         return pattern_index(part.as_bytes(), &text.as_bytes()[start..], start);
     }
+    let (text, part) = (&*canonical(text), &*canonical(part));
     let clusters: Vec<&str> = text::clusters(text).into_iter().map(|(s, e)| &text[s as usize..e as usize]).collect();
     if start > clusters.len() {
         return -1;
@@ -420,7 +443,7 @@ fn merge_record(args: &[Value], first: &Value, second: &Value) -> Value {
             Value::Null => continue,
             Value::Record(r) => {
                 for (k, v) in r.iter() {
-                    if let Some(entry) = merged.iter_mut().find(|(key, _)| key == k) {
+                    if let Some(entry) = merged.iter_mut().find(|(key, _)| loom_strings::equal(key, k)) {
                         entry.1 = v.clone();
                     } else {
                         if merged.len() >= FIELD_LIMIT {

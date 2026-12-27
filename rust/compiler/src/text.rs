@@ -66,23 +66,35 @@ pub fn count(text: &str) -> usize {
     if simple(text) { text.len() } else { clusters(text).len() }
 }
 
-pub(crate) fn holds(text: &str, part: &str) -> bool {
+pub(crate) fn surely_splits(text: &str, at: usize) -> bool {
+    match (text[..at].chars().next_back(), text[at..].chars().next()) {
+        (Some(before), Some(after)) => {
+            !matches!(before, '\r' | '\u{200D}')
+                && !extends(after)
+                && !is_regional(after)
+                && loom_strings::stands_alone(after)
+        }
+        _ => true,
+    }
+}
+
+pub(crate) fn find(text: &str, part: &str) -> Option<usize> {
     const SHORT: usize = 64;
     if text.len() > SHORT {
-        return text.contains(part);
+        return text.find(part);
     }
     let (text, part) = (text.as_bytes(), part.as_bytes());
-    let Some((&first, rest)) = part.split_first() else { return true };
+    let Some((&first, rest)) = part.split_first() else { return Some(0) };
     let mut from = 0;
     while let Some(p) = text[from..].iter().position(|&b| b == first) {
         from += p + 1;
         match text.get(from..from + rest.len()) {
-            Some(next) if next == rest => return true,
+            Some(next) if next == rest => return Some(from - 1),
             Some(_) => {}
-            None => return false,
+            None => return None,
         }
     }
-    false
+    None
 }
 
 pub(crate) fn scratch<R>(build: impl FnOnce(&mut String) -> R) -> R {
@@ -107,17 +119,29 @@ mod tests {
     }
 
     #[test]
-    fn holds_finds_what_contains_finds() {
+    fn a_short_text_is_searched_like_a_long_one() {
         let texts = ["", "a", "aab", "abcabd", "chen 12", "e\u{301}é", "ééé", &"ab".repeat(40), &"é".repeat(30)];
         let parts = ["", "a", "b", "ab", "abd", "aab", "n 1", "12", "é", "\u{301}é", "éé", "bab", "ba", "c"];
         for text in texts {
             for part in parts {
-                assert_eq!(holds(text, part), text.contains(part), "{text:?} {part:?}");
+                assert_eq!(find(text, part), text.find(part), "{text:?} {part:?}");
             }
             for end in (0..=text.len()).filter(|&e| text.is_char_boundary(e)) {
-                assert!(holds(text, &text[..end]) && holds(text, &text[end..]));
+                assert!(find(text, &text[..end]).is_some() && find(text, &text[end..]).is_some());
             }
         }
+    }
+
+    #[test]
+    fn a_sure_split_is_the_edge_of_a_character() {
+        for text in ["e\u{301}x", "a\r\nb\r\r\n", "\n\u{301}", "🇮🇹🇫🇷", "👩\u{200D}💻!", "мир й", "กำ"] {
+            let edges: Vec<usize> = clusters(text).iter().map(|&(start, _)| start as usize).chain([text.len()]).collect();
+            for at in (0..=text.len()).filter(|&at| text.is_char_boundary(at)) {
+                assert!(!surely_splits(text, at) || edges.contains(&at), "{text:?} {at}");
+            }
+        }
+        assert!(surely_splits("мир", 2));
+        assert!(!surely_splits("\u{1100}\u{1161}", 3) && !surely_splits("\u{304b}\u{3099}", 3));
     }
 
     #[test]

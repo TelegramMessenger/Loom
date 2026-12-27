@@ -1,4 +1,6 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use loom_numbers::Number;
@@ -599,8 +601,9 @@ struct Walk<'a> {
     acc: Value,
     best: Value,
     hits: i64,
-    keyed: Vec<(Value, usize)>,
+    keyed: Vec<Value>,
     grouped: Vec<(Rc<str>, Vec<Value>)>,
+    groups: HashMap<String, usize>,
 }
 
 impl<'a> Walk<'a> {
@@ -646,6 +649,7 @@ impl<'a> Walk<'a> {
             hits: 0,
             keyed: Vec::new(),
             grouped: Vec::new(),
+            groups: HashMap::new(),
         }
     }
 
@@ -666,7 +670,7 @@ impl<'a> Walk<'a> {
                 }
             }
             EachOp::Sum => self.acc = binary(BinaryOp::Add, &self.acc, &r),
-            EachOp::SortBy => self.keyed.push((r, i)),
+            EachOp::SortBy => self.keyed.push(r),
             EachOp::Any => {
                 if r.is_truthy() {
                     return Some(Some(Value::Bool(true)));
@@ -693,9 +697,10 @@ impl<'a> Walk<'a> {
                 }
             }
             EachOp::MinBy | EachOp::MaxBy => {
-                let better = self.best == Value::Null
-                    || compare(&r, &self.best)
-                        == Some(if self.op == EachOp::MinBy { Ordering::Less } else { Ordering::Greater });
+                let better = !r.is_null()
+                    && (self.best.is_null()
+                        || compare(&r, &self.best)
+                            == Some(if self.op == EachOp::MinBy { Ordering::Less } else { Ordering::Greater }));
                 if better {
                     self.best = r;
                     self.acc = item.clone();
@@ -708,9 +713,12 @@ impl<'a> Walk<'a> {
                     return None;
                 }
                 let key: Rc<str> = r.text().into();
-                match self.grouped.iter_mut().find(|(k, _)| *k == key) {
-                    Some((_, members)) => members.push(item.clone()),
-                    None => self.grouped.push((key, vec![item.clone()])),
+                match self.groups.entry(loom_strings::canonical(&key).into_owned()) {
+                    Entry::Occupied(place) => self.grouped[*place.get()].1.push(item.clone()),
+                    Entry::Vacant(place) => {
+                        place.insert(self.grouped.len());
+                        self.grouped.push((key, vec![item.clone()]));
+                    }
                 }
             }
         }
@@ -722,9 +730,9 @@ impl<'a> Walk<'a> {
             EachOp::Map | EachOp::Filter => Value::list(std::mem::take(&mut self.out)),
             EachOp::Sum | EachOp::MinBy | EachOp::MaxBy => std::mem::take(&mut self.acc),
             EachOp::SortBy => {
-                let mut keyed = std::mem::take(&mut self.keyed);
-                keyed.sort_by(|a, b| sort_order(&a.0, &b.0).then(a.1.cmp(&b.1)));
-                Value::list(keyed.into_iter().map(|(_, i)| self.items[i].clone()).collect())
+                let keys = std::mem::take(&mut self.keyed);
+                let precedes = |a: usize, b: usize| sort_order(&keys[a], &keys[b]).then(a.cmp(&b)).is_lt();
+                Value::list(sorted_places(&keys, precedes).into_iter().map(|i| self.items[i].clone()).collect())
             }
             EachOp::Any => Value::Bool(false),
             EachOp::All => Value::Bool(true),
@@ -741,7 +749,7 @@ impl<'a> Walk<'a> {
 
 pub(crate) fn entry(key: &Rc<str>, value: &Value) -> Value {
     Value::Record(Record::new(
-        Shape::of(vec![Rc::from("key"), Rc::from("value")]),
+        Shape::of_sorted(vec![Rc::from("key"), Rc::from("value")]),
         vec![Value::String(key.clone()), value.clone()],
     ))
 }
@@ -850,7 +858,7 @@ pub fn subscript(base: &Value, i: &Value) -> Value {
 
 pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
-        (Value::String(x), Value::String(y)) => Some(x.cmp(y)),
+        (Value::String(x), Value::String(y)) => Some(loom_strings::precedence(x, y)),
         (Value::Int(x), Value::Int(y)) => Some(x.cmp(y)),
         (Value::Int(x), Value::Double(y)) => loom_numbers::order(Number::Int(*x), Number::Double(*y)),
         (Value::Double(x), Value::Int(y)) => loom_numbers::order(Number::Double(*x), Number::Int(*y)),
@@ -862,34 +870,59 @@ pub fn sort_order(a: &Value, b: &Value) -> Ordering {
     if let (Value::Int(x), Value::Int(y)) = (a, b) {
         return x.cmp(y);
     }
-    fn class(v: &Value) -> u8 {
-        match v {
-            Value::String(_) => 1,
-            Value::Int(_) | Value::Bool(_) => 0,
-            Value::Double(d) if !d.is_nan() => 0,
-            _ => 2,
+    compare(a, b).unwrap_or_else(|| a.is_null().cmp(&b.is_null()))
+}
+
+pub fn has_total_order(keys: &[Value]) -> bool {
+    let (mut texts, mut numbers) = (false, false);
+    keys.iter().all(|key| match key {
+        Value::Null => true,
+        Value::String(text) => {
+            texts = true;
+            *loom_strings::canonical(text) == **text
         }
+        Value::Double(number) if number.is_nan() => false,
+        Value::Int(_) | Value::Bool(_) | Value::Double(_) => {
+            numbers = true;
+            true
+        }
+        _ => false,
+    }) && !(texts && numbers)
+}
+
+pub fn sorted_places(keys: &[Value], precedes: impl Fn(usize, usize) -> bool) -> Vec<usize> {
+    let mut places: Vec<usize> = (0..keys.len()).collect();
+    if has_total_order(keys) {
+        places.sort_by(|&a, &b| sort_order(&keys[a], &keys[b]));
+    } else {
+        loom_sorting::sort(&mut places, precedes);
     }
-    let (x, y) = (class(a), class(b));
-    if x != y || x == 2 {
-        return x.cmp(&y);
-    }
-    compare(a, b).unwrap_or(Ordering::Equal)
+    places
 }
 
 pub fn equal(a: &Value, b: &Value) -> bool {
-    if a == b {
-        return true;
-    }
     match (a, b) {
         (Value::Int(integer), Value::Double(number)) | (Value::Double(number), Value::Int(integer)) => {
             loom_numbers::equal(Number::Int(*integer), Number::Double(*number))
         }
-        (Value::List(x), Value::List(y)) => x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| equal(p, q)),
-        (Value::Record(x), Value::Record(y)) => {
-            x.same_keys(y) && x.values().iter().zip(y.values()).all(|(p, q)| equal(p, q))
+        _ => same(a, b),
+    }
+}
+
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::String(x), Value::String(y)) => loom_strings::equal(x, y),
+        (Value::List(x), Value::List(y)) => {
+            Rc::ptr_eq(x, y) || x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| same(p, q))
         }
-        _ => false,
+        (Value::Record(x), Value::Record(y)) => {
+            let keys = || x.iter().zip(y.iter()).all(|((p, _), (q, _))| loom_strings::equal(p, q));
+            x.is_shared_with(y)
+                || x.len() == y.len()
+                    && (x.same_keys(y) || keys())
+                    && x.values().iter().zip(y.values()).all(|(p, q)| same(p, q))
+        }
+        _ => a == b,
     }
 }
 
@@ -1021,31 +1054,6 @@ mod tests {
     }
 
     #[test]
-    fn values_of_every_kind_sort_in_a_total_order() {
-        let values = [
-            Value::String("10".into()),
-            Value::String("9".into()),
-            Value::String("a".into()),
-            Value::Double(9.5),
-            Value::Double(f64::NAN),
-            Value::Int(9),
-            Value::Int(10),
-            Value::Bool(true),
-            Value::Null,
-        ];
-        for a in &values {
-            for b in &values {
-                assert_eq!(sort_order(a, b), sort_order(b, a).reverse());
-                for c in &values {
-                    if sort_order(a, b).is_le() && sort_order(b, c).is_le() {
-                        assert!(sort_order(a, c).is_le(), "{a:?} {b:?} {c:?}");
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
     fn strings_join() {
         let (value, _) = run_code(vec![
             Instr::Push(Value::String("a".into())),
@@ -1056,9 +1064,10 @@ mod tests {
     }
 
     #[test]
-    fn lists_and_records_are_equal_when_their_numbers_are() {
+    fn lists_are_equal_when_their_items_are_of_one_kind() {
         let list = |items: Vec<Value>| Value::list(items);
-        assert!(equal(&list(vec![Value::Int(2)]), &list(vec![Value::Double(2.0)])));
+        assert!(equal(&Value::Int(2), &Value::Double(2.0)));
+        assert!(!equal(&list(vec![Value::Int(2)]), &list(vec![Value::Double(2.0)])));
         assert!(!equal(&list(vec![Value::Int(2)]), &list(vec![Value::Double(2.5)])));
         assert!(!equal(&list(vec![Value::Int(2)]), &list(vec![Value::Int(2), Value::Int(2)])));
         assert!(!equal(&list(vec![Value::Double(f64::NAN)]), &list(vec![Value::Double(f64::NAN)])));

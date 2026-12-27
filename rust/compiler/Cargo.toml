@@ -11,6 +11,7 @@ loom-game = { path = "../game" }
 loom-numbers = { path = "../numbers" }
 loom-regex = { path = "../regex" }
 loom-shader-program = { path = "../shader-program" }
+loom-sorting = { path = "../sorting" }
 loom-svg = { path = "../svg" }
 loom-tiled-import = { path = "../tiled-import" }
 loom-aseprite-import = { path = "../aseprite-import" }

@@ -35,12 +35,16 @@ pub fn equal(a: &str, b: &str) -> bool {
 }
 
 pub fn less(a: &str, b: &str) -> bool {
-    let Some(place) = difference(a, b) else { return a.len() < b.len() };
+    precedence(a, b).is_lt()
+}
+
+pub fn precedence(a: &str, b: &str) -> Ordering {
+    let Some(place) = difference(a, b) else { return a.len().cmp(&b.len()) };
     if let Some(order) = plain_order(a, b, place) {
-        return order.is_lt();
+        return order;
     }
     let (order, is_start) = composed_order(a, b, place);
-    if is_start { a.len() < b.len() } else { order.is_lt() }
+    if is_start { a.len().cmp(&b.len()) } else { order }
 }
 
 pub fn order(a: &str, b: &str) -> Ordering {
@@ -136,7 +140,7 @@ fn pieces_order<'a>(a: &mut &'a str, b: &mut &'a str, [x, y]: &mut [Composer; 2]
     }
 }
 
-fn stands_alone(c: char) -> bool {
+pub fn stands_alone(c: char) -> bool {
     match u32::from(c) {
         ..0x300 => true,
         c @ ..0x10000 => CHANGES[c as usize / 64] >> (c % 64) & 1 == 0,

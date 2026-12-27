@@ -1,7 +1,7 @@
 const EXACT_INTEGERS: f64 = 9_007_199_254_740_992.0;
 
 pub fn double_text(d: f64) -> String {
-    if d.round() == d && d.abs() < 1e15 {
+    if d.round() == d && d.abs() < 9.2e18 {
         return (d as i64).to_string();
     }
     description(d)
@@ -125,7 +125,7 @@ mod tests {
             (4599676419421066581, "0.3333333333333333"),
             (1, "5e-324"),
             (9218868437227405311, "1.7976931348623157e+308"),
-            (9223372036854775808, "0"),
+            (9223372036854775808, "-0.0"),
             (9218868437227405312, "inf"),
             (18442240474082181120, "-inf"),
             (9221120237041090560, "nan"),
@@ -136,8 +136,12 @@ mod tests {
             (6103021453049119613, "1e+100"),
         ];
         for (bits, text) in cases {
-            assert_eq!(double_text(f64::from_bits(*bits)), *text, "{}", f64::from_bits(*bits));
+            assert_eq!(description(f64::from_bits(*bits)), *text, "{}", f64::from_bits(*bits));
         }
+        assert_eq!(double_text(-0.0), "0");
+        assert_eq!(double_text(1e15), "1000000000000000");
+        assert_eq!(double_text(9.1e18), "9100000000000000000");
+        assert_eq!(double_text(9.2e18), "9.2e+18");
         assert_eq!(description(9_007_199_254_740_994.0), "9.007199254740994e+15");
         assert_eq!(description(0.00009999), "9.999e-05");
         assert_eq!(description(-1e16), "-1e+16");

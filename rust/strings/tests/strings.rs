@@ -1,4 +1,4 @@
-use loom_strings::{canonical, equal, less, order};
+use loom_strings::{canonical, equal, less, order, precedence};
 use std::cmp::Ordering;
 
 const NEW_IN_SWIFT_6_4: [u32; 34] = [
@@ -10,6 +10,9 @@ const NEW_IN_SWIFT_6_4: [u32; 34] = [
 fn check(a: &str, b: &str, same: bool, before: bool, after: bool) {
     assert_eq!((equal(a, b), less(a, b), less(b, a)), (same, before, after), "{a:?} {b:?}");
     assert_eq!(canonical(a) == canonical(b), same, "{a:?} {b:?}");
+    let expected = (before, after);
+    let found = precedence(a, b);
+    assert_eq!((found.is_lt(), found.is_gt()), expected, "{a:?} {b:?}");
 }
 
 #[test]
