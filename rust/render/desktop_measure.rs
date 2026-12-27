@@ -139,11 +139,21 @@ fn symbol(values: Values<'_>, props: &[EvaluatedProperty]) -> Option<(f64, Optio
     loom_render::page_font::symbol(values, value)
 }
 
-impl TextHost for DesktopMeasurer {
-    fn segment_width(&mut self, label: &str, size: f32) -> Option<f64> {
-        let face = resources::Face { family: ".SystemUIFont", size, weight: 500., flags: 0, color: 255 };
+impl DesktopMeasurer {
+    fn label_width(&mut self, label: &str, size: f32, weight: f32) -> Option<f64> {
+        let face = resources::Face { family: ".SystemUIFont", size, weight, flags: 0, color: 255 };
         let clusters = self.paragraphs.clusters(label, face, 0., true).ok()?;
         Some(clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>().ceil())
+    }
+}
+
+impl TextHost for DesktopMeasurer {
+    fn marker_width(&mut self, size: f32) -> Option<f64> {
+        self.label_width("A", size, 400.)
+    }
+
+    fn segment_width(&mut self, label: &str, size: f32) -> Option<f64> {
+        self.label_width(label, size, 500.)
     }
 
     fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {

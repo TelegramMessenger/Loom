@@ -53,7 +53,7 @@ fn phase(value: Phase) -> Input<'static> {
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Tap {
     pub local: Point,
     pub window: Point,
@@ -302,7 +302,8 @@ impl Actions {
                         continue;
                     };
                     let count = steps.count as usize;
-                    if index >= count || t.control.busy || t.control.disabled {
+                    let waits = t.control.busy && t.control.kind != Kind::StepSlider;
+                    if index >= count || waits || t.control.disabled {
                         continue;
                     }
                     let value = Input::Int(index as i64);
@@ -384,6 +385,7 @@ impl Actions {
                     &[Input::Text(phase.name()), value.map_or(Input::Null, Double)],
                 )?,
                 Change::EndSwitchPreview { .. }
+                | Change::ScrollTitles { .. }
                 | Change::Preview { .. }
                 | Change::SwitchPreview { .. } => (),
                 Change::Pinch {

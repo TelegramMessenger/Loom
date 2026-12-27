@@ -33,7 +33,8 @@ const LINE_LIMIT: u16 = 27;
 const IMAGE: u16 = 29;
 pub(super) const ELASTIC: u16 = 225;
 pub(super) const BINDING: u16 = 37;
-pub(super) const STEPS: u16 = 65;
+pub(crate) const STEPS: u16 = 65;
+pub(crate) const MARKERS: u16 = 66;
 pub(super) const CONTENT_INSETS: u16 = 245;
 const SERIES: u16 = 207;
 const CHART_OPTIONS: u16 = 211;
@@ -153,6 +154,7 @@ pub struct TextItem<'a> {
 
 pub trait TextHost {
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
+    fn marker_width(&mut self, _size: f32) -> Option<f64> { None }
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer;
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, _: Values<'_>, _: &[EvaluatedProperty]) -> TextAnswer {
         self.text(item, width)
@@ -1346,7 +1348,7 @@ impl PageLayout {
                 self.effects.remove(&e);
                 self.text_paths.update(e, None);
             }
-            if has_segment_widths && self.layout.tree.n(e).kind == Kind::Segments {
+            if has_segment_widths {
                 self.segment_widths.remove(&e);
             }
             self.movers.forget(e);
@@ -1945,8 +1947,18 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
                 self.session, instance, props, max_width, tree.style(e).padding, self.host,
             );
         }
-        if tree.n(e).kind != Kind::Segments { return None; }
         let (_, props) = self.properties(e);
+        if tree.n(e).kind == Kind::StepSlider {
+            let sizes = last(props, &[MARKERS]).and_then(|v| crate::controls::step_slider::markers(self.session.values(), v).ok()?);
+            let widths = self.segment_widths.as_mut()?;
+            widths.remove(&e);
+            if let Some(sizes) = sizes {
+                let all = sizes.map(|size| self.host.marker_width(size as f32));
+                widths.insert(e, all.into_iter().collect::<Option<_>>()?);
+            }
+            return None;
+        }
+        if tree.n(e).kind != Kind::Segments { return None; }
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
         let widths = self.segment_widths.as_mut()?.entry(e).or_default();
         widths.clear();

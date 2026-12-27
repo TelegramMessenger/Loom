@@ -190,6 +190,12 @@ impl Display {
         self.drawing.as_deref()
     }
 
+    pub(crate) fn scroll_titles(&mut self, id: crate::identity::InstanceId, offset: f64) {
+        if let Some(scene) = &mut self.drawing {
+            scene.scroll_titles(id, offset);
+        }
+    }
+
     pub fn ops(&self, layer: usize) -> &[Op] {
         let first = self.layers[layer].ops as usize;
         let end = self.layers.get(layer + 1).map_or(self.ops.len(), |next| next.ops as usize);
