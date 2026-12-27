@@ -17,7 +17,6 @@ mod patterns;
 mod shapes;
 mod style;
 mod stylesheet;
-mod tables;
 mod text;
 mod transform;
 pub mod vector;

@@ -1,71 +1,30 @@
 use std::cell::RefCell;
 
 pub fn clusters(source: &str) -> Vec<(u32, u32)> {
-    boundaries(source, false)
+    let mut start = 0;
+    loom_strings::characters(source)
+        .map(|character| {
+            let from = start;
+            start += character.len() as u32;
+            (from, start)
+        })
+        .collect()
 }
 
 pub(crate) fn source_columns(source: &str) -> Vec<(u32, u32)> {
-    boundaries(source, true)
-}
-
-#[derive(Default)]
-struct Joining {
-    previous: Option<char>,
-    regional: usize,
-}
-
-impl Joining {
-    fn joins(&mut self, c: char, length: usize, split_delimiters: bool) -> bool {
-        let joins = match self.previous {
-            Some('"' | ')') if split_delimiters => false,
-            Some('\r') => c == '\n' && length == 1,
-            Some(p) if is_control(p) => false,
-            Some('\u{200D}') => !is_control(c),
-            Some(_) => extends(c) || (is_regional(c) && self.regional % 2 == 1),
-            None => false,
-        };
-        if !joins {
-            self.regional = 0;
-        }
-        if is_regional(c) {
-            self.regional += 1;
-        }
-        self.previous = Some(c);
-        joins
+    let mut columns = Vec::with_capacity(source.len());
+    let mut start = 0;
+    while start < source.len() {
+        let end = start + first_column(&source[start..]).len();
+        columns.push((start as u32, end as u32));
+        start = end;
     }
-}
-
-fn boundaries(source: &str, split_delimiters: bool) -> Vec<(u32, u32)> {
-    let mut out: Vec<(u32, u32)> = Vec::with_capacity(source.len());
-    let mut joining = Joining::default();
-    for (start, c) in source.char_indices() {
-        let end = (start + c.len_utf8()) as u32;
-        let length = out.last().map_or(0, |(s, e)| (e - s) as usize);
-        if joining.joins(c, length, split_delimiters) {
-            out.last_mut().unwrap().1 = end;
-        } else {
-            out.push((start as u32, end));
-        }
-    }
-    out
+    columns
 }
 
 pub(crate) fn first_column(source: &str) -> &str {
-    let mut joining = Joining::default();
-    for (at, c) in source.char_indices() {
-        if !joining.joins(c, at, true) && at > 0 {
-            return &source[..at];
-        }
-    }
-    source
-}
-
-fn is_control(c: char) -> bool {
-    c < ' ' || ('\u{7F}'..='\u{9F}').contains(&c)
-}
-
-fn is_regional(c: char) -> bool {
-    ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
+    let length = if source.starts_with(['"', ')']) { 1 } else { loom_strings::character_length(source) };
+    &source[..length]
 }
 
 pub(crate) fn extends(c: char) -> bool {
@@ -87,17 +46,12 @@ pub fn simple(text: &str) -> bool {
 }
 
 pub fn count(text: &str) -> usize {
-    if simple(text) { text.len() } else { clusters(text).len() }
+    if simple(text) { text.len() } else { loom_strings::characters(text).count() }
 }
 
 pub(crate) fn surely_splits(text: &str, at: usize) -> bool {
     match (text[..at].chars().next_back(), text[at..].chars().next()) {
-        (Some(before), Some(after)) => {
-            !matches!(before, '\r' | '\u{200D}')
-                && !extends(after)
-                && !is_regional(after)
-                && loom_strings::stands_alone(after)
-        }
+        (Some(before), Some(after)) => loom_strings::splits_between(before, after),
         _ => true,
     }
 }
@@ -143,41 +97,10 @@ mod tests {
     }
 
     #[test]
-    fn columns_found_one_by_one_match_the_table() {
-        const CHARS: [char; 16] = [
-            'a',
-            '"',
-            ')',
-            '\r',
-            '\n',
-            '\0',
-            '\u{85}',
-            '\u{301}',
-            '\u{200d}',
-            '\u{1f469}',
-            '\u{1f3fb}',
-            '\u{1f1e6}',
-            '\u{1f1e7}',
-            '\u{fe0f}',
-            '\u{e9}',
-            ' ',
-        ];
-        let mut state = 1u64;
-        let mut next = |limit: usize| {
-            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            (state >> 33) as usize % limit
-        };
-        for _ in 0..20_000 {
-            let source: String = (0..next(12)).map(|_| CHARS[next(CHARS.len())]).collect();
-            let mut found = Vec::new();
-            let mut at = 0;
-            while at < source.len() {
-                let end = at + first_column(&source[at..]).len();
-                found.push((at as u32, end as u32));
-                at = end;
-            }
-            assert_eq!(found, source_columns(&source), "{source:?}");
-        }
+    fn quotes_and_brackets_are_columns_of_their_own() {
+        let source = "\"\u{301}\u{302}x)\u{200d}👩e\u{301}\r\n\u{600}\"";
+        let columns: Vec<_> = source_columns(source).into_iter().map(|(s, e)| &source[s as usize..e as usize]).collect();
+        assert_eq!(columns, ["\"", "\u{301}\u{302}", "x", ")", "\u{200d}", "👩", "e\u{301}", "\r\n", "\u{600}\""]);
     }
 
     #[test]
@@ -196,7 +119,19 @@ mod tests {
 
     #[test]
     fn a_sure_split_is_the_edge_of_a_character() {
-        for text in ["e\u{301}x", "a\r\nb\r\r\n", "\n\u{301}", "🇮🇹🇫🇷", "👩\u{200D}💻!", "мир й", "กำ"] {
+        let texts = [
+            "e\u{301}x",
+            "a\r\nb\r\r\n",
+            "\n\u{301}",
+            "🇮🇹🇫🇷",
+            "👩\u{200D}💻!",
+            "мир й",
+            "กำ",
+            "क्षत्रिय",
+            "\u{1100}가\u{11a8}",
+            "\u{600}1",
+        ];
+        for text in texts {
             let edges: Vec<usize> = clusters(text).iter().map(|&(start, _)| start as usize).chain([text.len()]).collect();
             for at in (0..=text.len()).filter(|&at| text.is_char_boundary(at)) {
                 assert!(!surely_splits(text, at) || edges.contains(&at), "{text:?} {at}");

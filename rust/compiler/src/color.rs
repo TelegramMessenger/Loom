@@ -105,9 +105,7 @@ impl ColorRef {
         if base.is_empty() {
             return None;
         }
-        let Some(hex) =
-            base.strip_prefix('#').filter(|digits| !digits.chars().next().is_some_and(crate::text::extends))
-        else {
+        let Some(hex) = base.strip_prefix('#').filter(|_| loom_strings::character_length(base) == 1) else {
             return Some(ColorRef::Token(base.to_owned()));
         };
         let mut n = u32::from_str_radix(hex, 16).ok()?;
@@ -331,6 +329,7 @@ mod tests {
         assert_eq!(ColorRef::parse("#12345"), None);
         assert_eq!(ColorRef::parse("a|b|c"), None);
         assert_eq!(ColorRef::parse("clear"), None);
+        assert_eq!(ColorRef::parse("#\u{e33}fff"), Some(ColorRef::Token("#\u{e33}fff".into())));
         assert_eq!(ColorRef::hsl(0.0, 100.0, 50.0, 1.0), 0xff0000ff);
     }
 }

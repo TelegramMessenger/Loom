@@ -410,41 +410,6 @@ fn write_double(d: f64, out: &mut String) {
     }
 }
 
-fn key_order(a: &str, b: &str) -> std::cmp::Ordering {
-    let (x, y) = (a.as_bytes(), b.as_bytes());
-    let (mut i, mut j) = (0, 0);
-    while i < x.len() && j < y.len() {
-        if x[i].is_ascii_digit() && y[j].is_ascii_digit() {
-            let (si, sj) = (i, j);
-            while i < x.len() && x[i].is_ascii_digit() {
-                i += 1;
-            }
-            while j < y.len() && y[j].is_ascii_digit() {
-                j += 1;
-            }
-            let (p, q) = (a[si..i].trim_start_matches('0'), b[sj..j].trim_start_matches('0'));
-            let order = p.len().cmp(&q.len()).then_with(|| p.cmp(q));
-            if order.is_ne() {
-                return order;
-            }
-            continue;
-        }
-        let order = x[i].to_ascii_lowercase().cmp(&y[j].to_ascii_lowercase());
-        if order.is_ne() {
-            return order;
-        }
-        i += 1;
-        j += 1;
-    }
-    let letters =
-        |t: &str| t.bytes().filter(u8::is_ascii_alphabetic).map(|c| c.is_ascii_uppercase()).collect::<Vec<_>>();
-    (x.len() - i)
-        .cmp(&(y.len() - j))
-        .then_with(|| letters(a).cmp(&letters(b)))
-        .then_with(|| a.len().cmp(&b.len()))
-        .then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
-}
-
 pub(crate) fn write_value(value: &Value, out: &mut String) {
     match value {
         Value::Null | Value::LongList(_) => out.push_str("null"),
@@ -464,7 +429,7 @@ pub(crate) fn write_value(value: &Value, out: &mut String) {
         }
         Value::Record(record) => {
             let mut fields: Vec<(&Rc<str>, &Value)> = record.iter().collect();
-            fields.sort_by(|a, b| key_order(a.0, b.0));
+            fields.sort_by(|a, b| loom_strings::key_order(a.0, b.0));
             out.push('{');
             for (index, (key, item)) in fields.into_iter().enumerate() {
                 if index > 0 {

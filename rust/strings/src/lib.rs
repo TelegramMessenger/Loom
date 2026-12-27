@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod characters;
+mod keys;
+
+pub use characters::{character_length, characters, splits_between};
+pub use keys::key_order;
+
 use std::borrow::Cow;
 use std::cmp::Ordering;
 

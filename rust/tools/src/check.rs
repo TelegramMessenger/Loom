@@ -86,58 +86,7 @@ pub struct Report {
 }
 
 fn path_order(a: &Path, b: &Path) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    const PUNCTUATION: &[u8] = br##" _-,;:!?.'"()[]{}@*/\&#%`^+<=>|~$"##;
-    const WEIGHTS: [u16; 256] = {
-        let mut weights = [0; 256];
-        let mut i = 0;
-        while i < weights.len() {
-            weights[i] = 128 + (i as u8).to_ascii_lowercase() as u16;
-            i += 1;
-        }
-        i = 0;
-        while i < PUNCTUATION.len() {
-            weights[PUNCTUATION[i] as usize] = i as u16 + 1;
-            i += 1;
-        }
-        weights
-    };
-    let (a, b) = (a.to_string_lossy(), b.to_string_lossy());
-    let (mut left, mut right) = (a.as_bytes(), b.as_bytes());
-    let mut zeros = Ordering::Equal;
-    while let (Some(&x), Some(&y)) = (left.first(), right.first()) {
-        if x.is_ascii_digit() && y.is_ascii_digit() {
-            let nx = left
-                .iter()
-                .position(|v| !v.is_ascii_digit())
-                .unwrap_or(left.len());
-            let ny = right
-                .iter()
-                .position(|v| !v.is_ascii_digit())
-                .unwrap_or(right.len());
-            let digits = |s: &[u8]| s.iter().take_while(|&&d| d == b'0').count();
-            let x = &left[digits(&left[..nx])..nx];
-            let y = &right[digits(&right[..ny])..ny];
-            let order = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
-            if order != Ordering::Equal {
-                return order;
-            }
-            zeros = zeros.then_with(|| nx.cmp(&ny));
-            left = &left[nx..];
-            right = &right[ny..];
-        } else {
-            let order = WEIGHTS[x as usize].cmp(&WEIGHTS[y as usize]);
-            if order != Ordering::Equal {
-                return order;
-            }
-            left = &left[1..];
-            right = &right[1..];
-        }
-    }
-    left.len()
-        .cmp(&right.len())
-        .then(zeros)
-        .then_with(|| a.cmp(&b))
+    loom_strings::key_order(&a.to_string_lossy(), &b.to_string_lossy())
 }
 
 impl Report {
