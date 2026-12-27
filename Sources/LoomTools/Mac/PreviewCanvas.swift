@@ -167,66 +167,24 @@ final class EditorTree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate
 }
 
 final class PreviewCanvas: NSView {
-    var performanceLabel: NSTextField? {
+    let host = LoomChromeHostView(source: EditorChromeDocuments.previewStage)
+    var onHover: ((CGPoint?) -> Void)?
+    var onPick: ((CGPoint) -> Void)?
+    var stage = PreviewStageState() {
         didSet {
-            if let performanceLabel {
-                performanceLabel.wantsLayer = true
-                performanceLabel.layer?.cornerRadius = 6
-                performanceLabel.layer?.masksToBounds = true
-                addSubview(performanceLabel)
-            }
+            guard stage != oldValue else { return }
+            needsLayout = true
+            if oldValue.picking, !stage.picking { onHover?(nil) }
         }
     }
-
-    private let stageContainer = FlippedStageView()
-    private let chromeHeader = PreviewDeviceChromeView()
-    private let zoomLayerHost = FlippedStageView()
-    private let hudLabel = NSTextField(labelWithString: "")
+    private let zoomHost = FlippedStageView()
+    private var eventMonitor: Any?
 
     var preview: LoomView? {
         didSet {
             oldValue?.removeFromSuperview()
-            if let p = preview {
-                zoomLayerHost.addSubview(p, positioned: .below, relativeTo: overlay)
-            }
+            if let preview { zoomHost.addSubview(preview) }
             needsLayout = true
-        }
-    }
-
-    var overlay: InspectOverlay? {
-        didSet {
-            oldValue?.removeFromSuperview()
-            if let o = overlay {
-                zoomLayerHost.addSubview(o)
-            }
-            needsLayout = true
-        }
-    }
-
-    var previewWidth: CGFloat? {
-        didSet {
-            if let next = PreviewStageLayout.preset(forWidth: previewWidth, current: preset) { preset = next }
-            needsLayout = true
-        }
-    }
-
-    var preset: LoomPreviewDevicePreset = .fit {
-        didSet {
-            needsLayout = true
-            needsDisplay = true
-        }
-    }
-
-    var zoom: CGFloat = 1.0 {
-        didSet {
-            zoom = PreviewStageLayout.zoom(zoom)
-            needsLayout = true
-        }
-    }
-
-    var deviceTitle: String = "Preview" {
-        didSet {
-            chromeHeader.titleText = deviceTitle
         }
     }
 
@@ -234,73 +192,43 @@ final class PreviewCanvas: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        stageContainer.wantsLayer = true
-        zoomLayerHost.wantsLayer = true
-        addSubview(stageContainer)
-        stageContainer.addSubview(chromeHeader)
-        stageContainer.addSubview(zoomLayerHost)
-
-        hudLabel.font = (LoomFont.loomMonospaced(ofSize: 10.5, weight: .semibold) as NSFont)
-        hudLabel.textColor = .white
-        hudLabel.drawsBackground = true
-        hudLabel.backgroundColor = NSColor(srgbRed: 0.11, green: 0.13, blue: 0.17, alpha: 0.92)
-        hudLabel.wantsLayer = true
-        hudLabel.layer?.cornerRadius = 5
-        hudLabel.layer?.masksToBounds = true
-        hudLabel.isHidden = true
-        addSubview(hudLabel)
+        zoomHost.wantsLayer = true
+        host.loomView.acceptsFocus = false
+        host.loomView.media = { [zoomHost] _, _ in LoomHostedControl(zoomHost) }
+        host.onEmit = { [weak self] name, args in self?.receive(name, args) }
+        addSubview(host)
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .mouseMoved, .leftMouseDown]) { [weak self] event in
+            self?.stage.optionHeld = event.modifierFlags.contains(.option)
+            self?.layoutSubtreeIfNeeded()
+            return event
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var isDark: Bool { effectiveAppearance.loomIsDark }
+    deinit { eventMonitor.map(NSEvent.removeMonitor) }
 
-    func showInspectorHUD(_ text: String?, targetRectInPreview: CGRect?) {
-        guard let text, !text.isEmpty, let targetRectInPreview, let preview else {
-            hudLabel.isHidden = true
-            return
-        }
-        hudLabel.stringValue = "  \(text)  "
-        hudLabel.sizeToFit()
-        let converted = preview.convert(targetRectInPreview, to: self)
-        hudLabel.frame = PreviewStageLayout.inspectorLabel(size: hudLabel.frame.size, target: converted, in: bounds.size)
-        hudLabel.isHidden = false
+    @available(macOS 10.14, *)
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        let dark = isDark
-        let style = preset.frameStyle
-        let layout = PreviewStageLayout(bounds: bounds.size, preset: preset, previewWidth: previewWidth, zoom: zoom)
+        stage.size = bounds.size
+        host.frame = bounds
+        for (name, value) in stage.values(dark: effectiveAppearance.loomIsDark) { host.set(name, value) }
+        host.flush()
+        zoomHost.bounds = stage.layout.bodyBounds
+        preview?.frame = stage.layout.preview
+    }
 
-        stageContainer.frame = layout.stage
-        chromeHeader.isHidden = layout.header.height == 0
-        chromeHeader.style = style
-        chromeHeader.isDarkAppearance = dark
-        chromeHeader.frame = layout.header
-
-        LoomLayerTransaction.begin(animated: false)
-        zoomLayerHost.frame = layout.body
-        zoomLayerHost.bounds = layout.bodyBounds
-        preview?.frame = layout.preview
-        overlay?.frame = layout.preview
-
-        stageContainer.layer?.cornerRadius = layout.corner
-        stageContainer.layer?.masksToBounds = false
-        stageContainer.layer?.borderWidth = style == .none ? 0 : 1
-        stageContainer.layer?.borderColor = EditorDesignPalette.separator(dark: dark).color.withAlphaComponent(dark ? 0.9 : 0.95).cgColor
-        stageContainer.layer?.shadowColor = NSColor.black.cgColor
-        stageContainer.layer?.shadowOpacity = style == .none ? 0 : (dark ? 0.45 : 0.16)
-        stageContainer.layer?.shadowRadius = style == .floatingPanel || style == .widget ? 18 : 10
-        stageContainer.layer?.shadowOffset = CGSize(width: 0, height: -4)
-
-        zoomLayerHost.layer?.cornerRadius = layout.bodyCorner
-        zoomLayerHost.layer?.masksToBounds = style != .none
-        LoomLayerTransaction.commit()
-
-        if let label = performanceLabel, !label.isHidden {
-            label.frame = PreviewStageLayout.performanceLabel(width: label.intrinsicContentSize.width, in: bounds.size)
+    private func receive(_ name: String, _ args: [Value]) {
+        switch stage.handle(name, args) {
+        case let .hover(point): onHover?(point)
+        case let .pick(point): onPick?(point)
+        case .none: break
         }
     }
 
@@ -311,108 +239,12 @@ final class PreviewCanvas: NSView {
     }
 
     func windowRect(fromPreviewRect rect: CGRect) -> NSRect {
-        zoomLayerHost.convert(rect, to: nil)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = isDark
-        EditorDesignPalette.canvasBackground(dark: dark).color.setFill()
-        dirtyRect.fill()
-        guard preset.frameStyle != .none else { return }
-        let dotColor = EditorDesignPalette.muted(dark: dark).color.withAlphaComponent(dark ? 0.16 : 0.22)
-        dotColor.setFill()
-        let step: CGFloat = 18
-        let startX = floor(dirtyRect.minX / step) * step
-        let startY = floor(dirtyRect.minY / step) * step
-        var y = startY
-        while y <= dirtyRect.maxY {
-            var x = startX
-            while x <= dirtyRect.maxX {
-                NSRect(x: x, y: y, width: 1, height: 1).fill()
-                x += step
-            }
-            y += step
-        }
+        zoomHost.convert(rect, to: nil)
     }
 }
 
 private final class FlippedStageView: NSView {
     override var isFlipped: Bool { true }
-}
-
-private final class PreviewDeviceChromeView: NSView {
-    var style: LoomPreviewFrameStyle = .floatingPanel { didSet { needsDisplay = true } }
-    var titleText: String = "Preview" { didSet { needsDisplay = true } }
-    var isDarkAppearance: Bool = false { didSet { needsDisplay = true } }
-
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = isDarkAppearance
-        let radius: CGFloat = style == .floatingPanel ? 14 : 10
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: 0, y: bounds.height))
-        path.line(to: NSPoint(x: 0, y: radius))
-        path.appendArc(withCenter: NSPoint(x: radius, y: radius), radius: radius, startAngle: 180, endAngle: 270, clockwise: false)
-        path.line(to: NSPoint(x: bounds.width - radius, y: 0))
-        path.appendArc(withCenter: NSPoint(x: bounds.width - radius, y: radius), radius: radius, startAngle: 270, endAngle: 0, clockwise: false)
-        path.line(to: NSPoint(x: bounds.width, y: bounds.height))
-        path.close()
-        EditorDesignPalette.chromeBackground(dark: dark).color.setFill()
-        path.fill()
-
-        EditorDesignPalette.separator(dark: dark).color.setFill()
-        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
-
-        if style == .floatingPanel {
-            let colors: [NSColor] = [EditorDesign.color(0xFF5F57), EditorDesign.color(0xFEBC2E), EditorDesign.color(0x28C840)]
-            for (i, c) in colors.enumerated() {
-                c.setFill()
-                NSBezierPath(ovalIn: NSRect(x: 11 + CGFloat(i) * 14, y: bounds.midY - 4.5, width: 9, height: 9)).fill()
-            }
-        }
-        let title = LoomCoreTextBackend.Label(titleText, font: .systemFont(ofSize: 11, weight: .semibold),
-                                               color: EditorDesignPalette.secondary(dark: dark).color.cgColor, alignment: .center, lineBreak: .byTruncatingMiddle)
-        let insetX: CGFloat = style == .floatingPanel ? 58 : 12
-        title.draw(in: NSRect(x: insetX, y: bounds.midY - 7, width: max(20, bounds.width - insetX * 2), height: 15))
-    }
-}
-
-final class InspectOverlay: NSView {
-    var inspecting = false {
-        didSet { window?.invalidateCursorRects(for: self) }
-    }
-    var onHover: ((CGPoint?) -> Void)?
-    var onPick: ((CGPoint) -> Void)?
-    private var tracking: NSTrackingArea?
-
-    override var isFlipped: Bool { true }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard inspecting || NSEvent.modifierFlags.contains(.option) else { return nil }
-        return super.hitTest(point)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let t = tracking { removeTrackingArea(t) }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(t)
-        tracking = t
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        guard inspecting || event.modifierFlags.contains(.option) else { return onHover?(nil) ?? () }
-        onHover?(event.locationInWindow)
-    }
-
-    override func mouseExited(with event: NSEvent) { onHover?(nil) }
-
-    override func mouseDown(with event: NSEvent) { onPick?(event.locationInWindow) }
-
-    override func resetCursorRects() {
-        if inspecting { addCursorRect(bounds, cursor: .crosshair) }
-    }
 }
 
 extension LoomPreviewSheet {

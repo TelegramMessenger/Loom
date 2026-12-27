@@ -257,11 +257,10 @@ extension LoomEditorView {
     }
 
     func refreshPerformanceOverlay() {
-        performanceLabel.isHidden = !performanceOverlay
-        guard performanceOverlay, let metrics = preview?.metrics else { return }
-        performanceLabel.stringValue = DemoToolReport.performance(frameMs: displayFrameMs, updateMs: metrics.lastFlush + metrics.lastLayout + metrics.lastRender,
-                                                                  instructions: sampledInstructions, layers: metrics.liveLayers)
-        canvas.needsLayout = true
+        guard performanceOverlay else { return canvas.stage.performance = nil }
+        guard let metrics = preview?.metrics else { return }
+        canvas.stage.performance = DemoToolReport.performance(frameMs: displayFrameMs, updateMs: metrics.lastFlush + metrics.lastLayout + metrics.lastRender,
+                                                        instructions: sampledInstructions, layers: metrics.liveLayers)
     }
 
     public func writeDemoStore(_ key: String, json: String?) throws {

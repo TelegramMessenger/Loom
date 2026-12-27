@@ -829,4 +829,54 @@ enum EditorChromeDocuments {
         }.padding(left: 10, right: 10, top: 6, bottom: 6).frame(height: 34).fillWidth()
     }.fillWidth().fillHeight().background(plate)
     """#
+
+    static let previewStage = #"""
+    state dots = ""
+    state look = ["plate": "#F4F4F4", "dotInk": "#00000000", "chrome": "#FFFFFF", "rule": "#EAEAEA", "titleInk": "#707579", "edge": "#00000000", "shade": 0, "blur": 10, "title": "Preview", "framed": false, "lights": false, "pointer": "arrow"]
+    state frame = ["x": 0, "y": 0, "width": 0, "height": 0, "header": 0, "bodyWidth": 0, "bodyHeight": 0, "radius": 0, "bodyRadius": 0, "headerRadius": 10, "inset": 12]
+    state picking = false
+    state note = nil
+    state measure = nil
+
+    component Tag(box, size, weight, plate, corner) {
+        Text(box.text).font(size: size, weight: weight).monospaced().color("#FFFFFF").lineLimit(1).textAlign(.center)
+            .frame(width: box.width, height: box.height).background(plate).cornerRadius(corner).aboveNatives()
+    }
+
+    ZStack(alignment: .topLeading) {
+        Rect().fill(look.plate).fillWidth().fillHeight()
+        if dots != "" { Path(dots).contentMode("original").fill(look.dotInk).fillWidth().fillHeight() }
+        VStack(spacing: 0, alignment: .leading) {
+            if frame.header > 0 {
+                ZStack(alignment: .leading) {
+                    Rect().fill(look.chrome).cornerRadius(topLeading: frame.headerRadius, topTrailing: frame.headerRadius)
+                    if look.lights {
+                        HStack(spacing: 5) {
+                            for ink in ["#FF5F57", "#FEBC2E", "#28C840"] key ink { Circle().fill(ink).frame(width: 9, height: 9) }
+                        }.margin(left: 11).id("stage.lights")
+                    }
+                    Text(look.title).font(size: 11, weight: .semibold).color(look.titleInk).lineLimit(1).lineBreak(.middle).textAlign(.center)
+                        .padding(h: frame.inset).frame(width: frame.width).id("stage.title")
+                    Rect().fill(look.rule).frame(height: 1).fillWidth().margin(top: frame.header - 1)
+                }.frame(width: frame.width, height: frame.header)
+            }
+            VStack(spacing: 0) {
+                Media("preview").frame(width: frame.bodyWidth, height: frame.bodyHeight).id("stage.preview")
+            }.cornerRadius(frame.bodyRadius).clip()
+        }.frame(width: frame.width, height: frame.height).background(look.framed ? look.plate : "#00000000").cornerRadius(frame.radius)
+            .shadow(color: "#000000", radius: look.blur, y: -4, opacity: look.shade).margin(left: frame.x, top: frame.y).id("stage.frame")
+        if look.framed {
+            Rect().fill(.clear).frame(width: frame.width, height: frame.height).cornerRadius(frame.radius).border(look.edge, 1)
+                .aboveNatives().hitThrough().margin(left: frame.x, top: frame.y).id("stage.edge")
+        }
+        if picking {
+            Rect().fill(.clear).frame(width: frame.bodyWidth, height: frame.bodyHeight).aboveNatives().cursor(look.pointer)
+                .onTap { emit("pick", x, y) }
+                .onHover { if hovering { emit("hover", x, y) } else { emit("leave") } }
+                .margin(left: frame.x, top: frame.y + frame.header).id("stage.pick")
+        }
+        if note != nil { Tag(box: note, size: 10.5, weight: .semibold, plate: "#1C212BEB", corner: 5).margin(left: note.x, top: note.y).id("stage.note") }
+        if measure != nil { Tag(box: measure, size: 10, weight: .medium, plate: "#1A1F29E0", corner: 6).margin(left: measure.x, top: measure.y).id("stage.measure") }
+    }
+    """#
 }

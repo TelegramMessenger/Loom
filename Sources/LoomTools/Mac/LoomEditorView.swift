@@ -114,7 +114,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     let codeUndoManager = UndoManager()
     private var ruler: LineNumberRuler!
     let canvas = PreviewCanvas()
-    let overlay = InspectOverlay()
 
     private let toolbarHost = LoomChromeHostView(source: EditorChromeDocuments.toolbar)
     private let previewBarHost = LoomChromeHostView(source: EditorChromeDocuments.previewBar)
@@ -264,7 +263,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     var stopPerformanceClock: (() -> Void)?
     var displayFrameMs: Double?
     var lastPerformanceRefresh: CFTimeInterval = 0
-    let performanceLabel = NSTextField(labelWithString: "")
     var snapshot: CGImage?
     var golden: CGImage?
     var goldenLoad: LoomImageRequest?
@@ -308,9 +306,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         isBottomPanelVisible = !layoutStore.bottomPanelCollapsed
         isMinimapVisible = layoutStore.minimapVisible
         selectedBottomTab = layoutStore.selectedBottomTab
-        canvas.preset = layoutStore.previewPreset
-        canvas.zoom = layoutStore.previewZoom
-        canvas.deviceTitle = config.title
+        canvas.stage.preset = layoutStore.previewPreset
+        canvas.stage.zoom = layoutStore.previewZoom
+        canvas.stage.title = config.title
 
         journal.diagnostics.actionDebugger = debugger
         debugger.onPause = { [weak self] action in
@@ -464,16 +462,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             }
         }
 
-        if config.demoTools != nil {
-            performanceLabel.font = LoomFont.loomMonospaced(ofSize: 10, weight: .medium) as NSFont
-            performanceLabel.textColor = .white
-            performanceLabel.backgroundColor = NSColor(srgbRed: 0.1, green: 0.12, blue: 0.16, alpha: 0.88)
-            performanceLabel.drawsBackground = true
-            performanceLabel.alignment = .center
-            performanceLabel.isHidden = true
-            canvas.performanceLabel = performanceLabel
-        }
-
         breakpointPopup.controlSize = .small
         breakpointPopup.target = self
         breakpointPopup.action = #selector(breakpointChanged)
@@ -486,9 +474,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         debugBar.edgeInsets = NSEdgeInsets(top: 3, left: 10, bottom: 3, right: 10)
         debugBar.isHidden = true
 
-        canvas.overlay = overlay
-        overlay.onHover = { [weak self] p in self?.hover(p) }
-        overlay.onPick = { [weak self] p in self?.pick(p) }
+        canvas.onHover = { [weak self] p in self?.hover(p) }
+        canvas.onPick = { [weak self] p in self?.pick(previewPoint: p) }
 
         let previewColumn = NSView(frame: NSRect(x: 0, y: 0, width: max(360, bounds.width / 2), height: max(320, bounds.height - 260)))
         previewColumnView = previewColumn
@@ -857,11 +844,11 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             return true
         }
         if flags == .command && (key == "=" || key == "+") {
-            setPreviewZoom(canvas.zoom + 0.25)
+            setPreviewZoom(canvas.stage.zoom + 0.25)
             return true
         }
         if flags == .command && key == "-" {
-            setPreviewZoom(canvas.zoom - 0.25)
+            setPreviewZoom(canvas.stage.zoom - 0.25)
             return true
         }
         if flags == .command && key == "0" {
@@ -991,20 +978,20 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         invokeAssistant(target: nil)
     }
 
-    public var previewPreset: LoomPreviewDevicePreset { canvas.preset }
-    public var previewZoom: CGFloat { canvas.zoom }
+    public var previewPreset: LoomPreviewDevicePreset { canvas.stage.preset }
+    public var previewZoom: CGFloat { canvas.stage.zoom }
 
     public func selectPreviewPreset(_ preset: LoomPreviewDevicePreset) {
-        canvas.preset = preset
-        if case .fit = preset { canvas.previewWidth = nil }
-        else if preset.frameStyle == .sheet, let w = preset.size?.width { canvas.previewWidth = w }
+        canvas.stage.preset = preset
+        if case .fit = preset { canvas.stage.previewWidth = nil }
+        else if preset.frameStyle == .sheet, let w = preset.size?.width { canvas.stage.previewWidth = w }
         layoutStore.previewPreset = preset
         syncChromeBars()
     }
 
     public func setPreviewZoom(_ zoom: CGFloat) {
         let clamped = (min(2.0, max(0.5, zoom)) * 20).rounded() / 20
-        canvas.zoom = clamped
+        canvas.stage.zoom = clamped
         layoutStore.previewZoom = clamped
         syncChromeBars()
     }
@@ -1065,8 +1052,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         case "action.comment": codeView.toggleComment(); return true
         case "preview.reset": resetState(); return true
         case "preview.rtl": toggleDemoDirection(); return true
-        case "preview.zoom.in": setPreviewZoom(canvas.zoom + 0.25); return true
-        case "preview.zoom.out": setPreviewZoom(canvas.zoom - 0.25); return true
+        case "preview.zoom.in": setPreviewZoom(canvas.stage.zoom + 0.25); return true
+        case "preview.zoom.out": setPreviewZoom(canvas.stage.zoom - 0.25); return true
         case "preview.zoom.reset": setPreviewZoom(1.0); return true
         default:
             if id.hasPrefix("preset."), let preset = LoomPreviewDevicePreset(rawValue: String(id.dropFirst(7))) {
@@ -1120,9 +1107,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         switch action {
         case "inspect": setInspecting(!inspecting)
         case "presetMenu": showPresetMenu()
-        case "zoomOut": setPreviewZoom(canvas.zoom - 0.25)
+        case "zoomOut": setPreviewZoom(canvas.stage.zoom - 0.25)
         case "zoomReset": setPreviewZoom(1.0)
-        case "zoomIn": setPreviewZoom(canvas.zoom + 0.25)
+        case "zoomIn": setPreviewZoom(canvas.stage.zoom + 0.25)
         case "scenarioMenu": showScenarioMenu()
         case "rtl": toggleDemoDirection()
         case "scale":
@@ -1157,7 +1144,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             let item = NSMenuItem(title: preset.title + suffix, action: #selector(pickPresetItem(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = preset.rawValue
-            item.state = canvas.preset == preset ? .on : .off
+            item.state = canvas.stage.preset == preset ? .on : .off
             menu.addItem(item)
             if preset == .wide640 { menu.addItem(.separator()) }
         }
@@ -1417,9 +1404,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         toolbarHost.flush()
 
         previewBarHost.set("inspecting", .bool(inspecting))
-        previewBarHost.set("presetTitle", .string(canvas.preset.shortTitle))
-        previewBarHost.set("presetIcon", .string(canvas.preset.symbolName))
-        previewBarHost.set("zoomLabel", .string("\(Int(round(canvas.zoom * 100)))%"))
+        previewBarHost.set("presetTitle", .string(canvas.stage.preset.shortTitle))
+        previewBarHost.set("presetIcon", .string(canvas.stage.preset.symbolName))
+        previewBarHost.set("zoomLabel", .string("\(Int(round(canvas.stage.zoom * 100)))%"))
         previewBarHost.set("themes", .list(config.themes.map { .string($0.name) }))
         previewBarHost.set("selectedTheme", .int(selectedThemeIndex))
         previewBarHost.set("rtl", .bool(rtl))
@@ -2197,8 +2184,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         selectedScenarioName = name
         do {
             editedScenario = name == "Live state" ? nil : try config.scenarioFile?.resolve(name)
-            if let width = editedScenario?.width { canvas.previewWidth = width }
-            else { canvas.previewWidth = nil }
+            canvas.stage.previewWidth = (editedScenario?.width).map { CGFloat($0) }
             rebuildScenario()
         } catch {
             journal.diagnostics.record("error", String(describing: error))
@@ -2283,20 +2269,13 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         return preview.deepestRenderedElement(at: point) { self.sourceMap[$0.node] != nil }
     }
 
-    func element(at windowPoint: CGPoint) -> Element? {
-        guard let p = canvas.previewPoint(fromWindowPoint: windowPoint) else { return nil }
-        return element(atPreviewPoint: p)
-    }
-
-    func hover(_ windowPoint: CGPoint?) {
-        let e = windowPoint.flatMap { element(at: $0) }
+    func hover(_ point: CGPoint?) {
+        let e = point.flatMap { element(atPreviewPoint: $0) }
         guard e !== hoverNode else { return }
         hoverNode = e
         refreshOutlines()
         if let e = e, let preview {
-            let frame = preview.renderedFrame(e)
-            let hud = String(format: "%@ · %.0f × %.0f", tree.label(e), frame.width, frame.height)
-            canvas.showInspectorHUD(hud, targetRectInPreview: frame)
+            canvas.stage.note = PreviewStageState.Note(label: tree.label(e), target: preview.renderedFrame(e))
             if let r = sourceMap[e.node] {
                 let ns = codeView.string as NSString
                 if r.upperBound <= ns.length {
@@ -2307,21 +2286,13 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
                 }
             }
         } else {
-            canvas.showInspectorHUD(nil, targetRectInPreview: nil)
+            canvas.stage.note = nil
         }
-    }
-
-    func pick(_ windowPoint: CGPoint) {
-        guard let e = element(at: windowPoint) else { return }
-        pickElement(e)
     }
 
     func pickElement(_ e: Element) {
         tree.reveal(e)
-        if let preview {
-            let frame = preview.renderedFrame(e)
-            canvas.showInspectorHUD(String(format: "%@ · %.0f × %.0f", tree.label(e), frame.width, frame.height), targetRectInPreview: frame)
-        }
+        canvas.stage.note = preview.map { PreviewStageState.Note(label: tree.label(e), target: $0.renderedFrame(e)) }
         if config.demoTools != nil { showTool(.properties) }
         jump(to: e, focus: true)
     }
