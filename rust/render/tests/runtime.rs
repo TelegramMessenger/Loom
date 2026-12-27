@@ -1363,6 +1363,15 @@ Scene3D(gravity: [0,-10,0]) {
         let values = next.session.values();
         let state = next.session.state();
         assert_eq!(values.double(state[1]), Some(expected));
+        let velocity = next.session.scene_call("g3d.body", &[Input::Text("ball")], false, |v, body| {
+            let loom_runtime::model::Value::Record(id) = body else { return None };
+            let (keys, fields) = v.record(id).ok()?;
+            let index = keys.iter().position(|&k| v.string(k).ok() == Some("velocity"))?;
+            let loom_runtime::model::Value::List(items) = fields[index] else { return None };
+            v.double(v.list(items).ok()?[1])
+        }).unwrap();
+        assert_eq!(velocity, Some(expected));
+        assert!(next.session.scene_call("other.body", &[], false, |_, _| ()).is_err());
         if down {
             assert!(values.double(state[0]).unwrap() > 2.);
         } else {
@@ -1443,6 +1452,33 @@ ZStack {
         _ => None,
     }).collect::<Vec<_>>();
     assert_eq!(fills, widths);
+}
+
+#[test]
+fn a_vertical_list_that_bends_also_draws_the_rows_just_below_its_edge() {
+    use loom_runtime::{display::{Scene, Step}, layout::tree::Kind};
+    for (axis, modifier, bends, last) in [("", ".bendsBottom()", true, 78.), ("", ".bendsBottom(false)", false, 70.), ("(.horizontal)", ".bendsBottom()", false, 70.)] {
+        let bytes = drawing_document(&format!(r#"
+ScrollView{axis} {{
+    VStack(spacing: 0) {{
+        for i in range(40) key i {{ Rect().background(.white).frame(width: 60, height: 2) }}
+    }}
+}}.frame(width: 60, height: 72){modifier}
+"#));
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let size = Size { width: 60., height: 72. };
+        let mut page = PageLayout::default();
+        page.show(&mut session, &mut Lines, size).unwrap();
+        let scroll = page.layout.tree.nodes.iter().position(|n| matches!(n.kind, Kind::Scroll | Kind::HScroll)).unwrap() as u32;
+        assert_eq!(page.bends_bottom(scroll), bends);
+        let mut scene = Scene::default();
+        page.scene(size, Grid::default(), &mut scene);
+        let rows = scene.commands.iter().filter_map(|command| match command.step {
+            Step::Fill { shell, .. } => Some(shell.frame.y),
+            _ => None,
+        });
+        assert_eq!(rows.fold(0., f64::max), last, "{axis} {modifier}");
+    }
 }
 
 #[test]
@@ -2262,6 +2298,43 @@ fn a_radial_progress_wakes_the_page_only_when_the_display_does_not_turn_it() {
 }
 
 #[test]
+fn a_radial_progress_cuts_its_glyph_and_its_badge_out_of_its_own_group() {
+    use loom_runtime::display::{Effect, Mixing, Scene, Step};
+    let drawn = |options: &str, is_native: bool| {
+        let bytes = drawing_document(&format!(
+            "VStack {{ RadialProgress(\"play\", progress: 0{options}).background(\"#ffffff\").color(\"#22aa44\").frame(width: 44, height: 44) }}"
+        ));
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        page.set_native_loops(is_native);
+        let size = Size { width: 100., height: 100. };
+        page.show(&mut session, &mut Lines, size).unwrap();
+        let mut scene = Scene::default();
+        page.scene(size, Grid::default(), &mut scene);
+        let steps = scene.commands.iter().enumerate().filter_map(|(at, command)| {
+            Some(match command.step {
+                Step::Group { effect: Effect::Composite(frame), end } => {
+                    assert_eq!((frame.width, frame.height), (44., 44.));
+                    format!("group {}", end as usize - at - 1)
+                }
+                Step::Group { effect: Effect::Mix(Mixing::DestinationOut), end } => format!("erase {}", end as usize - at - 1),
+                Step::Fill { .. } => "disc".into(),
+                Step::Path { fill: Some([0., 0., 0., 1.]), .. } => "black".into(),
+                Step::Path { fill: Some(_), .. } => "ink".into(),
+                _ => return None,
+            })
+        });
+        steps.collect::<Vec<_>>().join(", ")
+    };
+    assert_eq!(drawn("", false), "disc, ink");
+    assert_eq!(drawn(", cutout: true", false), "group 3, disc, erase 1, black");
+    assert_eq!(drawn(", badge: [24, 19, 22, 22]", false), "group 4, disc, ink, erase 1, black");
+    assert_eq!(drawn(", cutout: true, badge: [24, 19, 22, 22]", false), "group 4, disc, erase 2, black, black");
+    assert_eq!(drawn(", badge: [24, 19, 0, 22]", false), "group 2, disc, ink");
+    assert_eq!(drawn(", cutout: true, badge: [24, 19, 22, 22]", true), "disc, ink");
+}
+
+#[test]
 fn delayed_keyframe_wake_reports_its_deadline_instead_of_immediate_motion() {
     use loom_runtime::page::{Page, Surface};
     let bytes = compiled("VStack { Text(\"A\").keyframes(scale: [1, 1.5, 1], duration: 0.45) }");
@@ -2761,6 +2834,46 @@ ZStack(alignment: .topLeading) {{
         assert!(sample.pose.scale < 1., "{look}");
         assert_eq!([frame.x + frame.width / 2., frame.y + frame.height / 2.], center, "{look}");
         assert_eq!(sample.zoom, look.contains("keyframes").then_some((1.5, center)), "{look}");
+    }
+}
+
+#[test]
+fn a_growing_view_keeps_its_center_inside_moved_stacks_when_it_or_its_parent_leaves() {
+    use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
+    for (inner, outer, center) in [
+        ("", "", [50., 40.]),
+        (".offset(x: 6, y: -4)", "", [56., 36.]),
+        (".offset(x: 6, y: -4)", ".offset(x: 8, y: 8)", [64., 44.]),
+    ] {
+        let source = format!(r##"
+meta structuralAnimation = 0
+state shown = true
+ZStack(alignment: .topLeading) {{
+    ZStack(alignment: .topLeading) {{
+        if shown {{
+            Rect().fill("#ff0000").frame(width: 20, height: 20).keyframes(scale: [0, 1], duration: 1).transition("|fade/1/linear")
+        }}
+    }}.frame(width: 40, height: 40){inner}.margin(leading: 40, top: 30)
+    ZStack(alignment: .topLeading) {{
+        ZStack(alignment: .topLeading) {{
+            Rect().fill("#00ff00").frame(width: 20, height: 20).keyframes(scale: [0, 1], duration: 1)
+        }}.frame(width: 40, height: 40).transition("|fade/1/linear")
+    }}.frame(width: 40, height: 40){inner}.margin(leading: 40, top: 30)
+}}.frame(width: 100, height: 100){outer}
+"##);
+        let bytes = compiled(&source);
+        let mut surface = Surface { viewport: Size { width: 100., height: 100. }, now: 1., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 1.5;
+        let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+        let sources = &shown.display.drawing().unwrap().exits.sources;
+        let children: Vec<_> = sources.iter().flat_map(|source| &source.scales).map(|(_, scale)| scale.sample(1.75)).collect();
+        assert_eq!(children, [Some((1.5, center))], "{inner} {outer}");
+        page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room).unwrap();
+        surface.now = 1.75;
+        let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+        let [sample] = &shown.display.drawing().unwrap().exits.samples[..] else { panic!("{inner} {outer}") };
+        assert_eq!(sample.zoom, Some((1.5, center)), "{inner} {outer}");
     }
 }
 
@@ -3515,6 +3628,34 @@ HStack(spacing: 0) {
         .expect("search field control");
     assert!((control.x - 40.).abs() < 1e-6, "control={control:?}");
     assert!((control.width - 400.).abs() < 1e-6, "control={control:?}");
+}
+
+#[test]
+fn a_view_that_its_keyframes_still_hide_is_kept_for_its_exit_and_asks_for_no_pictures() {
+    use loom_runtime::page::{Page, Surface};
+    for (transition, kept) in [(".transition(\"|fade/1\")", true), ("", false)] {
+        let source = format!(r##"
+meta structuralAnimation = 0
+ZStack {{
+    ZStack {{
+        Rect().fill("#ff0000").frame(width: 10, height: 10)
+        Media("inside").frame(width: 10, height: 10)
+    }}.keyframes(opacity: [0, 1], duration: 1){transition}
+}}.frame(width: 64, height: 64)
+"##);
+        let bytes = compiled(&source);
+        let mut surface = Surface { viewport: Size { width: 64., height: 64. }, now: 1., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        for (now, hidden, expected) in [(1., kept, 0), (1.5, false, 1)] {
+            surface.now = now;
+            let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+            let drawing = shown.display.drawing().unwrap();
+            assert_eq!(drawing.exits.unseen.len(), usize::from(hidden), "{transition} at {now}");
+            assert_eq!(drawing.exits.sources.iter().filter(|source| source.is_unseen).count(), usize::from(hidden));
+            let places = loom_render::page_paint::PagePaint::new(shown.session).presented_media_places(shown.layout, shown.display).unwrap();
+            assert_eq!(places.len(), expected, "{transition} at {now}");
+        }
+    }
 }
 
 #[test]
@@ -4593,4 +4734,30 @@ fn area_chart_fades_to_the_plot_floor_before_stroking_the_series() {
     assert_eq!(stops[1].color & 255, 0);
     assert_eq!(stops[1].color >> 8, list.paths[1].color >> 8);
     assert!(chart.stroke_preview(bounds, 2., false).unwrap().is_some());
+}
+
+#[test]
+fn a_scene_without_handlers_requests_only_its_moving_frames() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    for paused in [false, true] {
+        let bytes = compiled(&format!(r#"
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), paused: {paused}) {{
+    Emitter3D(image: "spark", rate: 20, life: 3, velocity: 1, size: 0.5, warmUp: 0.6)
+}}.frame(width: 64, height: 64)
+"#));
+        let surface = Surface { viewport: Size { width: 64., height: 64. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let mut pictures = ScenePictures::default();
+        let start = page.snapshot().unwrap();
+        let revision = start.revision;
+        pictures.prepare_with_sprites(&start, 1., true, |_, _| Ok(None), |name| {
+            assert_eq!(name, "spark");
+            loom_render::scene_pictures::PanelTexture::sprite(2, 2, vec![255; 16]).ok()
+        }, |_| Ok(None)).unwrap();
+        assert_eq!(pictures.images().len(), 1);
+        assert_eq!(page.motion_schedule().0, !paused);
+        let next = page.step(&[], &[], Surface { now: 0.1, ..surface }, &mut Room).unwrap();
+        assert_eq!(next.revision != revision, !paused);
+    }
 }

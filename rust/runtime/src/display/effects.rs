@@ -61,6 +61,7 @@ pub(crate) mod key {
     pub const BACKFACE: u16 = 182;
     pub const CUBE: u16 = 183;
     pub const GAME: u16 = 219;
+    pub const BENDS_BOTTOM: u16 = 248;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
     pub const SCROLL_PATH: u16 = 293;
 }
@@ -214,6 +215,7 @@ pub struct Effects {
     pub mask: Option<MaskOperand>,
     pub is_mask: bool,
     pub bends_below: bool,
+    pub(super) bends_bottom: bool,
     pub line: Line,
     pub sides: Option<[f64; 4]>,
     pub path: Option<std::sync::Arc<str>>,
@@ -234,6 +236,7 @@ pub struct Effects {
     pub(super) cube: Option<Box<super::cube::Cube>>,
     pub(super) hides_turned_back: bool,
     pub(crate) scroll_path: Option<Arc<super::scroll_path::ScrollPath>>,
+    pub time_offset: f64,
     pub missing: u16,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
@@ -832,6 +835,7 @@ impl Effects {
                 | key::ROLL
                 | key::BACKFACE
                 | key::CUBE
+                | key::BENDS_BOTTOM
                 | key::ALPHA_MORPHOLOGY
                 | key::SCROLL_PATH
         )
@@ -854,8 +858,10 @@ impl Effects {
             key::SCRUB => false,
             key::SHADOW => or(value.finite(), 0.0) != 0.0,
             key::BLUR => or(value.finite(), 0.0) > 0.0,
+            key::TIME_OFFSET => or(value.finite(), 0.0) != 0.0,
             key::MASK_CONTENT | key::PREVENTS_CAPTURE => value.truthy(),
             key::LOADING => kind == Kind::SearchField && value.truthy(),
+            key::BENDS_BOTTOM => kind == Kind::Scroll && value.truthy(),
             key::BACKFACE => !value.truthy(),
             key::CONTENT_MODE => value.text() == Some("original"),
             key::FILL_RULE => value.text() == Some("evenOdd"),
@@ -1104,6 +1110,7 @@ impl Effects {
                 }
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::LOADING => found.loading = kind == Kind::SearchField && value.truthy(),
+                key::BENDS_BOTTOM => found.bends_bottom = kind == Kind::Scroll && value.truthy(),
                 key::BACKFACE => found.one_sided = !value.truthy(),
                 key::CUBE if matches!(prop.value, Value::Record(_)) => {
                     found.cube = Some(Box::new(super::cube::Cube::read(&fields)?));
@@ -1125,10 +1132,8 @@ impl Effects {
                         found.dust = super::media_dust::MediaDust::read(&fields, (*limits == MotionLimits::UNTRUSTED).then_some(300.))?;
                     }
                 }
-                key::TRANSFORM
-                | key::SPEED
-                | key::TIME_OFFSET
-                | key::BEGIN_TIME => found.missing = prop.key,
+                key::TIME_OFFSET => found.time_offset = or(value.finite(), 0.0),
+                key::TRANSFORM | key::SPEED | key::BEGIN_TIME => found.missing = prop.key,
                 key::ALPHA_MORPHOLOGY if matches!(prop.value, Value::Record(_)) => {
                     let limit = limits.morphology.min(limits.blur);
                     let number = |key| -> Result<Option<f64>> { Ok(fields.find(key)?.and_then(|v| values.double(v))) };
@@ -1225,6 +1230,9 @@ mod tests {
         assert!(!Effects::triggers(Kind::Rect, key::GRADIENT, Value::Null, Input::Null));
         assert!(!Effects::triggers(Kind::Scroll, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
         assert!(Effects::triggers(Kind::Rect, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
+        assert!(Effects::triggers(Kind::Scroll, key::BENDS_BOTTOM, Value::Bool(true), Input::Bool(true)));
+        assert!(!Effects::triggers(Kind::Scroll, key::BENDS_BOTTOM, Value::Bool(false), Input::Bool(false)));
+        assert!(!Effects::triggers(Kind::HScroll, key::BENDS_BOTTOM, Value::Bool(true), Input::Bool(true)));
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Null, Input::Null));
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(true), Input::Bool(true)));
         assert!(Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(false), Input::Bool(false)));

@@ -47,6 +47,7 @@ pub struct TextRequest<'a> {
     pub suffix: Option<(usize, Rgba)>,
     pub alignment: Align,
     pub natural: bool,
+    pub indents_from_right: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -56,6 +57,7 @@ pub struct TextPlace {
     pub suffix: Option<(usize, Rgba)>,
     pub alignment: Align,
     pub natural: bool,
+    pub indents_from_right: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -72,6 +74,7 @@ pub struct TextFastKey {
     pub color: Rgba,
     pub alignment: Align,
     pub natural: bool,
+    pub indents_from_right: bool,
 }
 
 pub struct TextLayerKey<'a> {
@@ -133,6 +136,7 @@ fn requested_with_font<T>(
                 suffix: place.suffix,
                 alignment: place.alignment,
                 natural: place.natural,
+                indents_from_right: place.indents_from_right,
             })
         })
         .map_err(|_| Error::Resource)
@@ -148,10 +152,13 @@ fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
 }
 
 impl TextRequest<'_> {
+    pub fn block_shift(&self, width: f64) -> f64 {
+        block_shift((self.inner.width - width).max(0.), self.alignment, self.smooth_fonts)
+    }
+
     pub fn block_origin(&self, size: crate::runtime::Size) -> [f64; 2] {
         let mut origin = self.origin(size.height);
-        let free = (self.inner.width - size.width).max(0.);
-        origin[0] += block_shift(free, self.alignment, self.smooth_fonts);
+        origin[0] += self.block_shift(size.width);
         origin
     }
 
@@ -537,6 +544,7 @@ impl PageText {
             let mut clip = None;
             let mut shift = 0.;
             let natural = s.layout.paint(layer.element).natural;
+            let indents_from_right = s.layout.indents_from_right(layer.element);
             let is_field = matches!(
                 node.kind,
                 loom_runtime::layout::tree::Kind::TextField
@@ -576,6 +584,7 @@ impl PageText {
                     color,
                     alignment: align,
                     natural,
+                    indents_from_right,
                 };
                 let mut output = TextOutput {
                     first_line: lines,
@@ -649,6 +658,7 @@ impl PageText {
                     suffix: None,
                     alignment: align,
                     natural,
+                    indents_from_right,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
                     shape(cache, layer, None, request, Some(&key), &mut output)
@@ -695,6 +705,7 @@ impl PageText {
                     suffix,
                     alignment: align,
                     natural,
+                    indents_from_right,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
                     shape(

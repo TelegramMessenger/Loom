@@ -478,6 +478,7 @@ pub(super) fn draw(
         let [x, y, w, h] = placement(t.bounds(layer.frame));
         host::loom_clip_push(x, y, w, h);
         batch.hosted_depth += 1;
+        let bending = batch.bending.take();
         let answer = if let Some(scene) = page.display.drawing() {
             super::scene_batch::page(batch, page, scene, origin, opacity)
                 .and_then(|()| super::scene_batch::front(batch, page, scene, origin, opacity))
@@ -493,6 +494,7 @@ pub(super) fn draw(
                 Some(origin),
             )
         };
+        batch.bending = bending;
         batch.hosted_depth -= 1;
         host::loom_clip_pop();
         answer?;

@@ -141,6 +141,7 @@ fn place(width: f64) -> TextPlace {
         suffix: None,
         alignment: Align::Start,
         natural: false,
+        indents_from_right: false,
     }
 }
 
@@ -168,6 +169,10 @@ impl TextHost for DesktopMeasurer {
 
     fn segment_width(&mut self, label: &str, size: f32) -> Option<f64> {
         self.label_width(label, size, 500.)
+    }
+
+    fn weighted_width(&mut self, label: &str, size: f32, weight: &str) -> Option<f64> {
+        self.label_width(label, size, if weight == "semibold" { 600. } else { 400. })
     }
 
     fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
@@ -301,6 +306,7 @@ impl TextHost for DesktopMeasurer {
             suffix: None,
             alignment: spot.align,
             natural: spot.natural,
+            indents_from_right: spot.indents_from_right,
         };
         let props = item.properties.slice(session.properties())?;
         requested(session, spot.instance, props, spot.text, spot.spans, place, |request| {

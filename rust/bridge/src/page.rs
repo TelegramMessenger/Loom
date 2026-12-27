@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub(crate) mod audio;
 mod frame;
 pub(crate) mod host;
 mod input;
@@ -34,6 +35,7 @@ struct ScrollPlaces {
 }
 
 struct LivePage {
+    audio: audio::Audio,
     scrolls: ScrollPlaces,
     element_scratch: Vec<u8>,
     metrics: Measurements,
@@ -742,6 +744,10 @@ impl TextHost for Measurements {
         self.hosted.as_mut()?.title(title, size, Some("medium"))
     }
 
+    fn weighted_width(&mut self, title: &str, size: f32, weight: &str) -> Option<f64> {
+        self.hosted.as_mut()?.title(title, size, Some(weight))
+    }
+
     fn marker_width(&mut self, size: f32) -> Option<f64> {
         self.hosted.as_mut()?.title("A", size, None)
     }
@@ -966,6 +972,7 @@ fn configured(
                 let missing = host.missing;
                 (
                     LivePage {
+                        audio: audio::Audio::default(),
                         scrolls: ScrollPlaces::default(),
                         element_scratch: Vec::new(),
                         page,
@@ -1047,9 +1054,15 @@ pub(crate) fn open_hosted(
                     .collect::<Option<Vec<_>>>()?;
                 let mut initial = Vec::new();
                 let mut streamed = Vec::new();
+                let mut snapshots = Vec::new();
                 for &slot in list(slots)? {
                     match list(slot)? {
                         &[id, value] => initial.push((SlotId(integer(id)?), value)),
+                        &[id, Input::Null, total, Input::Bool(true)] => {
+                            let slot = SlotId(integer(id)?);
+                            snapshots.push(slot);
+                            streamed.push((slot, integer(total)?));
+                        }
                         &[id, Input::Null, total] => {
                             streamed.push((SlotId(integer(id)?), integer(total)?))
                         }
@@ -1090,21 +1103,32 @@ pub(crate) fn open_hosted(
                     }),
                     ..Default::default()
                 };
-                let env = library.environment().with_palette(colors).ok()?;
-                let mut req = Vec::with_capacity(12);
-                let mut fetch =
-                    |slot: SlotId, start: usize, count: usize, buf: &mut Vec<u8>| -> bool {
-                        let (Ok(start), Ok(count)) =
-                            (u32::try_from(start), u32::try_from(count))
-                        else {
-                            return false;
-                        };
-                        req.clear();
-                        req.extend_from_slice(&u32::from(slot.0).to_le_bytes());
-                        req.extend_from_slice(&start.to_le_bytes());
-                        req.extend_from_slice(&count.to_le_bytes());
-                        asker.ask_into(host::SLOT_CHUNK, &mut req, buf)
+                let request = move |kind, slot: SlotId, start, count, req: &mut Vec<u8>, buf: &mut Vec<u8>| {
+                    let (Ok(start), Ok(count)) = (u32::try_from(start), u32::try_from(count)) else {
+                        return false;
                     };
+                    req.clear();
+                    req.extend_from_slice(&u32::from(slot.0).to_le_bytes());
+                    req.extend_from_slice(&start.to_le_bytes());
+                    req.extend_from_slice(&count.to_le_bytes());
+                    asker.ask_into(kind, req, buf)
+                };
+                let mut env = library.environment().with_palette(colors).ok()?;
+                if !snapshots.is_empty() {
+                    env = env.with_snapshot(std::sync::Arc::new(move |slot, start, count| {
+                        if !snapshots.contains(&slot) {
+                            return None;
+                        }
+                        let mut req = Vec::with_capacity(12);
+                        let mut buf = Vec::new();
+                        request(host::SLOT_SNAPSHOT, slot, start, count, &mut req, &mut buf)
+                            .then_some(buf)
+                    }));
+                }
+                let mut req = Vec::with_capacity(12);
+                let mut fetch = |slot, start, count, buf: &mut Vec<u8>| {
+                    request(host::SLOT_CHUNK, slot, start, count, &mut req, buf)
+                };
                 let chunks = (!streamed.is_empty()).then_some(loom_runtime::session::StreamedSlots {
                     slots: &streamed,
                     fetch: &mut fetch,
@@ -1123,6 +1147,7 @@ pub(crate) fn open_hosted(
                     &mut metrics,
                 );
                 Some(page.map(|page| LivePage {
+                    audio: audio::Audio::default(),
                     scrolls: ScrollPlaces::default(),
                     element_scratch: Vec::new(),
                     page,
@@ -1222,7 +1247,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
             w.floats(&[x, offset.y, content.width, content.height, frame.width, frame.height])?;
-            if let Some((node, row, place)) = snapshot.layout.first_whole_row(e) {
+            if let Some((node, row, place)) = snapshot.layout.row_in_view(e) {
                 w.u32(u32::MAX)?;
                 w.u32(node)?;
                 w.u32(u32::try_from(row).ok()?)?;
@@ -1395,6 +1420,19 @@ pub fn with_page_snapshot<T>(
     let guard = handle.try_lock().ok()?;
     let snapshot = guard.as_ref()?.page.snapshot().ok()?;
     Some(work(snapshot))
+}
+
+pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
+    bytes(|| packet(data?, |request| {
+        let [Input::Text(name), Input::List(args), Input::Bool(action)] = list(request)? else { return None };
+        with_page_snapshot(id, |snapshot| {
+            snapshot.session.scene_call(name, args, *action, |values, value| {
+                let mut out = frame::Writer(Vec::new());
+                out.value(values, value, 0)?;
+                Some(out.0)
+            }).ok().flatten()
+        }).flatten()
+    }))
 }
 
 pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
@@ -1646,6 +1684,25 @@ fn perform(
 #[cfg(test)]
 pub(crate) mod motion_tests {
     use super::*;
+
+    pub(crate) fn test_page(source: &str) -> u64 {
+        use loom_compiler::{Options, libraries::Libraries};
+        let bytes = loom_compiler::compile(
+            source,
+            &Options {
+                trust: loom_compiler::Trust::App,
+                prelude: None,
+                libraries: &Libraries::standard(),
+                resolver: None,
+                source_id: None,
+                lints: false,
+                pixels: false,
+            },
+        ).unwrap().document.encoded().unwrap();
+        let answer = super::open(Some(&bytes), 2, Some(&packet(None, None)));
+        assert_eq!(answer.state, crate::DONE);
+        answer.id
+    }
 
     pub(crate) fn packet(shown: Option<bool>, scroll: Option<u32>) -> Vec<u8> {
         let mut bytes = b"LPI1".to_vec();

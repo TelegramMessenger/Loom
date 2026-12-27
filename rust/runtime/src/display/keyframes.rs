@@ -442,6 +442,10 @@ impl Playing {
         Self { source: source.clone(), clock, media_offset, is_over: false }
     }
 
+    pub fn move_on(&mut self, by: f64) {
+        self.clock.move_on(by);
+    }
+
     pub fn progress(&self, now: f64) -> Option<f64> {
         self.clock.progress(now)
     }
@@ -658,6 +662,10 @@ impl ExitOpacity {
     pub(super) fn capture(track: Playing, time: f64) -> Option<Self> {
         let initial = Self::value(&track, time)?;
         (initial > 0.001).then_some(Self { track, initial })
+    }
+
+    pub(super) fn unseen(track: Playing) -> Self {
+        Self { track, initial: 1. }
     }
 
     fn value(track: &Playing, time: f64) -> Option<f64> {

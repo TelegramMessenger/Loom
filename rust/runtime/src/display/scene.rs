@@ -27,6 +27,7 @@ use crate::layout::box_model::Size;
 use crate::layout::page::PageLayout;
 use crate::layout::style::{Align, flag};
 use crate::layout::tree::{Kind, NIL, bit};
+use loom_motion::scroll_bend::{BAND, profile};
 use loom_motion::transforms::Matrix;
 use crate::model::{Frame, TableRange};
 use std::sync::Arc;
@@ -41,6 +42,14 @@ fn widened_clip(frame: Frame, margin: f64) -> Frame {
         width: frame.width + 2.0 * margin,
         height: frame.height + 2.0 * margin,
     }
+}
+
+fn seen_in_bend(clip: Frame, view: Frame) -> Frame {
+    let edge = view.y + view.height - BAND;
+    if empty(clip) || clip.y + clip.height <= edge {
+        return clip;
+    }
+    Frame { height: edge + profile().length - clip.y, ..clip }
 }
 
 fn touches_margin(a: Frame, b: Frame, margin: f64) -> bool {
@@ -153,6 +162,7 @@ pub struct Scene {
     simulations: Arc<std::sync::Mutex<physics::Simulations>>,
     game: game_art::GameQueries,
     turn_origins: Vec<(usize, [f64; 2])>,
+    bends: bool,
     pub(super) scrubbers: Map<u32, super::linear_bar::Scrubber>,
     pub(super) icons: Map<u32, Vec<super::PlacedIcon>>,
     pub paths: Vec<super::PathSource>,
@@ -321,8 +331,10 @@ impl Scene {
         self.sprite_notes.clear();
         self.game.clear();
         self.turn_origins.clear();
+        self.bends = false;
         self.commands.clear();
         self.entering_media.clear();
+        self.exits.unseen.clear();
         self.front = 0;
         self.scrubbers.clear();
         self.icons.clear();
@@ -1039,6 +1051,10 @@ impl PageLayout {
         self.effects.get(&element)?.mask.as_ref()
     }
 
+    pub fn draws_particles(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.emitter.is_some() || fx.dust.is_some())
+    }
+
     pub fn is_bare_fill(&self, element: u32) -> bool {
         self.layout.tree.nodes.get(element as usize).is_some_and(|node| node.kids.count == 0)
             && self.paints.get(element as usize).is_some_and(|paint| paint.border <= 0.)
@@ -1052,6 +1068,10 @@ impl PageLayout {
     pub fn is_bare_stroke_fill(&self, element: u32) -> bool {
         self.is_bare_fill(element)
             && self.movers.shown(element).is_none_or(|shown| shown.border <= 0. && shown.shadow.is_none())
+    }
+
+    pub fn bends_bottom(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.bends_bottom)
     }
 
     pub fn has_wallpaper(&self, element: u32) -> bool {
@@ -1844,6 +1864,11 @@ impl Traversal<'_> {
         into.breaks += usize::from(impure);
         let displacement = effects.is_some_and(|fx| fx.bends_below);
         let leaf = leaf || displacement && !into.native_loops;
+        let is_matchable = entrance.is_some() && self.matching.matches_views;
+        let returns = unseen && !is_matchable && scope.stage.is_some() && self.returns_while_leaving(e);
+        if returns {
+            paint.opacity = entrance.map_or(1., |p| p.opacity);
+        }
         let held = !unseen && entrance.is_some() && paint.opacity == 0. && self.nested_entrance(e).is_some();
         if !transparent && (paint.opacity <= UNSEEN && !held || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
             let enters = !unseen && entrance.is_some();
@@ -1876,6 +1901,10 @@ impl Traversal<'_> {
         }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), unseen: false, into };
+        if returns {
+            pen.into.exits.unseen.push(pen.into.commands.len());
+            pen.open(Effect::Opacity(0.));
+        }
         let swap = self.open_swap(e, scope, frame, &mut pen);
         let row_flight = if transforms && !self.row_flights.is_empty() {
             self.row_flight(e)
@@ -2123,7 +2152,7 @@ impl Traversal<'_> {
                     pen.into.emissions.insert(id, emission);
                     if let Some(wake) = wake && runs && self.movers.loops().is_some() { pen.again(wake); }
                 }
-                if let Some(dust) = effects.dust && !pen.into.native_loops {
+                if let Some(dust) = effects.dust {
                     self.put_dust(e, dust, frame, clip, scope.stage, &mut pen);
                 }
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
@@ -2153,6 +2182,10 @@ impl Traversal<'_> {
         }
         let emits_particles = seen && is_plain(kind) && effects.is_some_and(|fx| fx.missing == key::PARTICLES || fx.emitter.as_ref().is_some_and(|emitter| !emitter.is_plain()));
         let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
+        if effects.is_some_and(|fx| fx.bends_bottom) {
+            next = seen_in_bend(next, frame);
+            pen.into.bends = true;
+        }
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
             && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN) && self.stirs(e)
@@ -3025,7 +3058,12 @@ impl PageLayout {
         }
         let base = effects.map_or(0., |effects| effects.blur);
         let blur = entrance.map_or(base, |p| p.blur(base, self.limits.blur));
-        if blur > 0. { pen.open(Effect::Blur(blur)); }
+        if blur > 0. {
+            if pen.into.bends {
+                pen.into.turn_origins.push((pen.into.commands.len(), [shell.frame.x, shell.frame.y]));
+            }
+            pen.open(Effect::Blur(blur));
+        }
         let effects = effects?;
         if let Some(shadow) = effects.shadow.filter(|shadow| shadow.follows_content) {
             let color = faded(self.color(shadow.ink, Named::Black), shadow.opacity);
@@ -3364,8 +3402,8 @@ impl PageLayout {
                 let now = self.movers.loops();
                 let motion = pen.into.meters.entry(self.identity(e)).or_default();
                 let model = motion.sample(meter, frame.width, grid, now);
-                let icons = motion.icons();
-                return super::radial::draw(model, &icons, frame, paint, &self.theme, now, pen);
+                let (icons, holes) = (motion.icons(), motion.holes());
+                return super::radial::draw(model, &icons, holes, frame, paint, &self.theme, now, pen);
             }
             if let Some(text) = effects.picker {
                 let color = pen.into.pickers.entry(self.identity(e)).or_default().show(text);

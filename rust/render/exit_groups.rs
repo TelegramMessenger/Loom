@@ -109,6 +109,7 @@ pub(super) struct Source {
     lenses: Vec<(usize, Rc<Lens>)>,
     joined: Vec<Rc<Lens>>,
     id: u64,
+    stops: Vec<(Frame, f64)>,
     items: Range<usize>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
     shadow_alphas: std::collections::BTreeMap<usize, f64>,
@@ -120,6 +121,56 @@ pub(super) struct Source {
 }
 
 impl Source {
+    fn place(&mut self, start: usize) {
+        let delta = start as isize - self.items.start as isize;
+        let shift = |at: usize| (at as isize + delta) as usize;
+        let span = |span: &Range<usize>| shift(span.start)..shift(span.end);
+        self.items = span(&self.items);
+        for (scale, _) in &mut self.scales {
+            *scale = span(scale);
+        }
+        for (fade, _) in &mut self.fades {
+            *fade = span(fade);
+        }
+        for (color, _) in &mut self.colors {
+            *color = span(color);
+        }
+        for (part, _) in &mut self.matched {
+            *part = span(part);
+        }
+        for (at, _) in &mut self.lenses {
+            *at = shift(*at);
+        }
+        for (at, _) in &mut self.waves {
+            *at = shift(*at);
+        }
+    }
+
+    fn join(&mut self, mut below: Source) {
+        let (Some(first), Some(second)) = (&self.saved, &below.saved) else { return };
+        let mut whole = Recorded::default();
+        for (record, items) in [(first, &self.items), (second, &below.items)] {
+            for item in &record.items[items.clone()] {
+                let Ok(shape) = copy_shape(&item.shape, record, &mut whole, 0, Default::default()) else { return };
+                whole.items.push(Item { clip: item.clip, shape, curve: item.curve });
+            }
+        }
+        let count = self.items.len();
+        self.place(0);
+        below.place(count);
+        self.items = 0..below.items.end;
+        self.saved = Some(Rc::new(whole));
+        self.waves.extend(below.waves);
+        self.lenses.extend(below.lenses);
+        self.scales.extend(below.scales);
+        self.fades.extend(below.fades);
+        self.colors.extend(below.colors);
+        self.matched.extend(below.matched);
+        self.arrivals.extend(below.arrivals.into_iter().map(|(at, child)| (at + count, child)));
+        self.drops.extend(below.drops.into_iter().map(|(at, drop)| (at + count, drop)));
+        self.shadow_alphas.extend(below.shadow_alphas.into_iter().map(|(at, alpha)| (at + count, alpha)));
+    }
+
     fn fade(&self, local: usize, mut shape: &mut Shape, stops: &mut [(f32, gpui::Hsla)], factor: f64) {
         while let Shape::Masked(inner, _) = shape {
             shape = inner;
@@ -236,15 +287,61 @@ pub(super) fn walk(
             (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
         };
         let waves = batch.waves.iter().filter(is_drawn).copied().collect();
+        let stops = batch.stops.iter().filter(|(at, ..)| (start..end).contains(at)).map(|&(_, area, reach)| (area, reach)).collect();
         let drops = batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect();
         let shadow_alphas = batch.exit_shadows.range(start..end)
             .map(|(&at, &alpha)| (at - start, alpha))
             .collect();
         batch.sources.push(Source {
-            waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end,
+            waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, stops, items: start..end,
             arrivals, drops, shadow_alphas, scales, fades, colors, matched, saved: None,
         });
     }
+    for source in sources().filter(|source| source.is_unseen) {
+        hold_unseen(batch, source, &mut draw)?;
+    }
+    Ok(())
+}
+
+fn hold_unseen(
+    batch: &mut Batch<'_>,
+    source: &drawing::ExitSource,
+    draw: &mut impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let marks = || stage(|s| (s.frame.items.len(), s.frame.stops.len()));
+    let ((start, colors), held) = (marks(), batch.sources.len());
+    let (lenses, joined, stops) = (batch.lenses.len(), batch.joined.len(), batch.stops.len());
+    let (waves, arrivals, whole) = (batch.waves.len(), batch.arrivals.len(), source.start..source.end);
+    draw(batch, source.start + 1..source.end)?;
+    let items = start..marks().0;
+    batch.sources.push(Source {
+        waves: batch.waves.split_off(waves),
+        arrivals: batch.arrivals.split_off(arrivals).into_iter().map(|(_, at, child)| (at - start, child)).collect(),
+        scroll_snap: batch.scroll_snap,
+        drops: batch.exit_drops.split_off(&start).into_iter().map(|(at, drop)| (at - start, drop)).collect(),
+        shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
+        lenses: batch.lenses.split_off(lenses),
+        joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
+        id: source.id,
+        stops: batch.stops.split_off(stops).into_iter().map(|(_, area, reach)| (area, reach)).collect(),
+        scales: Vec::new(),
+        fades: source.fades.iter().take(1).map(|(_, track)| (items.clone(), track.clone())).collect(),
+        colors: source.colors.iter().filter(|(span, _)| *span == whole).map(|(_, track)| (items.clone(), track.clone())).collect(),
+        matched: source.matched.iter().take(1).map(|&(_, element)| (items.clone(), element)).collect(),
+        items,
+        saved: None,
+    });
+    preserve(&mut batch.sources[held..]);
+    let mut index = 0;
+    batch.sources.retain(|source| {
+        index += 1;
+        index <= held || source.saved.is_some()
+    });
+    stage(|s| {
+        s.frame.items.truncate(start);
+        s.frame.stops.truncate(colors);
+        s.layers.forget(start);
+    });
     Ok(())
 }
 
@@ -281,7 +378,7 @@ pub(super) fn preserve(sources: &mut [Source]) {
                 }
             }
             if ok {
-                saved.push((slot, start..local.items.len(), source.items.start));
+                saved.push((slot, start..local.items.len()));
             }
         }
     });
@@ -289,30 +386,24 @@ pub(super) fn preserve(sources: &mut [Source]) {
         return;
     }
     let frame = Rc::new(local);
-    for (slot, range, old_start) in saved {
+    for (slot, range) in saved {
         let source = &mut sources[slot];
-        let delta = range.start as isize - old_start as isize;
-        let shift = |at: usize| (at as isize + delta) as usize;
-        source.items = range;
-        for (span, _) in &mut source.scales {
-            *span = shift(span.start)..shift(span.end);
-        }
-        for (fade, _) in &mut source.fades {
-            *fade = shift(fade.start)..shift(fade.end);
-        }
-        for (span, _) in &mut source.colors {
-            *span = shift(span.start)..shift(span.end);
-        }
-        for (span, _) in &mut source.matched {
-            *span = shift(span.start)..shift(span.end);
-        }
-        for (at, _) in &mut source.lenses {
-            *at = shift(*at);
-        }
-        for (at, _) in &mut source.waves {
-            *at = shift(*at);
-        }
+        source.place(range.start);
         source.saved = Some(frame.clone());
+    }
+}
+
+pub(super) fn join(sources: &mut Vec<Source>, first: usize, second: usize) {
+    if first == second {
+        return;
+    }
+    preserve(&mut sources[second..]);
+    let below: Vec<_> = sources.drain(first..second).collect();
+    for part in below.into_iter().filter(|part| part.saved.is_some()) {
+        match sources[first..].iter_mut().find(|source| source.id == part.id) {
+            Some(source) => source.join(part),
+            None => sources.push(part),
+        }
     }
 }
 
@@ -349,12 +440,10 @@ impl Groups {
         {
             self.previous
                 .retain(|(src, _)| scene.exits.samples.iter().any(|s| s.id == src.id));
-            if let Some(recorded) = &next.frame {
-                self.previous.extend(sources.into_iter().map(|mut src| {
-                    let frame = src.saved.take().unwrap_or_else(|| recorded.clone());
-                    (src, frame)
-                }));
-            }
+            self.previous.extend(sources.into_iter().filter_map(|mut src| {
+                let frame = src.saved.take().or_else(|| next.frame.clone())?;
+                Some((src, frame))
+            }));
         } else {
             self.previous.clear();
         }
@@ -400,6 +489,23 @@ impl Groups {
             .filter(|s| s.sinks == sinks && s.before == before && belongs(s))
         {
             let pose = sample.pose;
+            if let Some(bending) = &mut batch.bending {
+                let rect = sample.frame;
+                let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5);
+                let y = pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5);
+                let place = |area: Frame| Frame {
+                    x: area.x * pose.scale + x,
+                    y: area.y * pose.scale + y,
+                    width: area.width * pose.scale,
+                    height: area.height * pose.scale,
+                };
+                let sources = || self.previous.iter().map(|(source, _)| source).filter(|source| source.id == sample.id);
+                if pose.blur_radius > 0. && bending.stop(place(rect), 3. * pose.blur_radius)
+                    || sources().flat_map(|source| &source.stops).any(|&(area, reach)| bending.stop(place(area), reach * pose.scale))
+                {
+                    return Ok(());
+                }
+            }
             for (source, record) in self
                 .previous
                 .iter()
@@ -475,7 +581,7 @@ impl Groups {
                         crate::desktop::glass::loom_glass(bytes.as_slice().into());
                     }
                     let repositions = scales || geometry.is_some();
-                    let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions);
+                    let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || batch.has_edge);
                     if repositions && seen.is_none() {
                         return Ok(());
                     }
@@ -578,8 +684,8 @@ impl Groups {
                                     *zooms = s.zooms(*scale);
                                 }
                                 clip = if geometry.is_some() || covers(&item.clip, &item.shape) { *seen } else { stretched(&clip, pose.scale, place).intersect(seen) };
-                            } else if let Some(seen) = seen {
-                                clip = seen;
+                            } else if let Some(seen) = &seen {
+                                clip = if geometry.is_some() { *seen } else { clip.intersect(seen) };
                             }
                             s.frame.items.push(Item {
                                 clip,
@@ -1054,6 +1160,7 @@ mod tests {
             lenses: Vec::new(),
             joined: Vec::new(),
             id: 7,
+            stops: Vec::new(),
             items: 1..2,
             arrivals: Vec::new(),
             drops: Default::default(),
@@ -1101,6 +1208,7 @@ mod tests {
             shadow_alphas: Default::default(),
             joined: Vec::new(),
             id: 42,
+            stops: Vec::new(),
             items: 0..1,
             scales: Vec::new(),
             fades: Vec::new(),
@@ -1182,6 +1290,7 @@ mod tests {
         let own = BoxShape { frame, radii: [0.; 4], smooth: false };
         let source = Source {
             id: 42,
+            stops: Vec::new(),
             items: 0..1,
             drops: [(0, Frost { own, look, blur, edge: 0. })].into(),
             waves: Vec::new(),
@@ -1326,6 +1435,7 @@ mod tests {
                     lenses: Vec::new(),
                     joined: Vec::new(),
                     id: 42,
+                    stops: Vec::new(),
                     items: 0..1,
                     arrivals: Vec::new(),
                     drops: Default::default(),

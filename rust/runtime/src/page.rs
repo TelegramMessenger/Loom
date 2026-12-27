@@ -448,7 +448,8 @@ impl<'doc> Page<'doc> {
 
     pub fn motion_schedule(&self) -> (bool, f64) {
         let wake = self.display.drawing().and_then(|s| s.wake);
-        let immediate = self.layout.content_moving()
+        let immediate = self.layout.charts.waits()
+            || self.layout.content_moving()
             || self.slides.moving()
             || self.layout.is_moving()
             || self.layout.awaits_rows()
@@ -458,11 +459,7 @@ impl<'doc> Page<'doc> {
                 .interaction
                 .as_ref()
                 .is_some_and(|i| i.controls.steps_move(self.surface.now))
-            || self
-                .display
-                .drawing()
-                .is_some_and(|s| s.physics_worlds().is_some())
-            || self.session.has_scene()
+            || self.session.scene_moving()
             || wake.is_some_and(|delay| delay <= 0.0);
         let due = [
             self.session.next_deadline(),
@@ -482,7 +479,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now)) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.charts.waits() || self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now)) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -512,7 +509,7 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
         }
-        if self.interaction.as_ref().is_some_and(|i| i.controls.follows_frames()) {
+        if self.layout.charts.waits() || self.interaction.as_ref().is_some_and(|i| i.controls.follows_frames()) {
             let report = TimedInput {
                 time: surface.now,
                 event: crate::controls::batch::Input::ReportSteps,
@@ -894,12 +891,14 @@ impl<'doc> Page<'doc> {
             .map(|state| state.controls.capture_instances(self.session.instances()));
         let prior = self.session.revision();
         self.session.step_with_more(&mut self.layout, events)?;
+        let scene_frame = surface.now > self.surface.now && self.session.scene_moving();
         if surface.now > self.surface.now {
             self.session.advance_scene(surface.now)?;
             self.session.advance_physics(self.display.drawing(), surface.now)?;
         }
         self.pager_turns.clear();
         let mut changed = std::mem::take(&mut self.host_changed)
+            || scene_frame
             || prior != self.session.revision()
             || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
             || self.slides.moving() && self.surface.now != surface.now
