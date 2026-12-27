@@ -109,6 +109,12 @@ final class JSONReaderRandomTests: XCTestCase {
         check(list((0..<400).map { _ in record(Array(names.shuffled(using: &random).prefix(6)), depth: 1, &random) }))
     }
 
+    func testDenseNumbersAreReadWhole() {
+        for count in [1, 63, 64, 65, 200, 60_000] {
+            check(list(Array(repeating: Sample(text: "0.5", value: 0.5), count: count)))
+        }
+    }
+
     func testFractionsAndExponentsRoundLikeTheStandardLibrary() throws {
         var random = Random(state: 13)
         var tokens = ["-0.0", "0e5", "9007199254740992.0", "9007199254740993.0", "9007199254740993e22", "1e22", "1e23", "123e-22", "123e-23",

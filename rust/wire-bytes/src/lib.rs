@@ -3,6 +3,7 @@
 mod base64;
 mod checksum;
 mod copy;
+pub mod document;
 mod inflate;
 pub mod json;
 pub mod sha256;

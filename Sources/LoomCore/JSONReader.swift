@@ -1,118 +1,117 @@
-import LoomWireBytes
+import CLoomBridge
 
 struct LoomJSONReader {
-    private enum Failure: Error { case invalid }
+    private enum Failure: Error { case repeatedKey }
 
     private struct Layout {
-        var key = 0..<0
-        var names: [String] = []
-        var literal: LoomRecordLiteral?
-        var firstLonger: Int?
-        var nextSibling: Int?
+        let shape: LoomShape
+        let slots: [Int?]
     }
 
-    private static let maxLayouts = 1024
-    private static let maxLayoutWidth = 64
-    private static let maxSiblings = 16
+    private static let layoutBits = 12
+    private static let lastLayout = 1 << layoutBits - 1
+    private static let layoutWords = 3
 
-    private var scanner: LoomJSONScanner
-    private var nodes: Int
-    private var layouts = [Layout()]
+    private var bytes: [UInt8]
+    private var words: [UInt64]
+    private var next = 1
+    private var layouts: [Int: Layout] = [:]
+    private let nodes: Int
     private let uniqueKeys: Bool
     private let strict: Bool
 
     init(_ bytes: [UInt8], nodes: Int, uniqueKeys: Bool = false, strict: Bool = false) {
-        scanner = LoomJSONScanner(bytes, skipBOM: true)
+        self.bytes = bytes
+        words = Self.empty(min(bytes.count / 2, 2_048) + 32)
         self.nodes = nodes
         self.uniqueKeys = uniqueKeys
         self.strict = strict
     }
 
     mutating func read(depth: Int) -> Value? {
-        scanner.skipWhitespace()
-        guard let value = try? value(depth: depth) else { return nil }
-        scanner.skipWhitespace()
-        return scanner.isAtEnd ? value : nil
+        var count = scan(depth: depth)
+        while count > words.count {
+            words = Self.empty(count)
+            count = scan(depth: depth)
+        }
+        return count > 0 ? try? value() : nil
     }
 
-    private mutating func value(depth: Int) throws -> Value {
-        guard nodes > 0 else { throw Failure.invalid }
-        nodes -= 1
-        switch scanner.readValueStart(allowContainers: depth > 0, numbers: strict ? .exact : .exactIntegers) {
-        case .null: return .null
-        case let .bool(flag): return .bool(flag)
-        case let .string(text): return .string(text)
-        case let .number(.int(integer)): return .int(integer)
-        case let .number(.double(scalar)): return .double(scalar)
-        case .array: return .list(try array(depth: depth))
-        case .object: return .record(try record(depth: depth))
-        case .invalid: throw Failure.invalid
+    private static func empty(_ count: Int) -> [UInt64] { [UInt64](repeating: 0, count: count) }
+
+    private mutating func scan(depth: Int) -> Int {
+        loom_wire_bytes_json(&bytes, bytes.count, nodes, depth, strict, &words, words.count)
+    }
+
+    private mutating func word() -> UInt64 {
+        next += 1
+        return words[next - 1]
+    }
+
+    private func text(at index: Int) -> String {
+        let start = Int(words[index + 1])
+        return String(decoding: bytes[start..<start + Int(words[index] >> 4)], as: UTF8.self)
+    }
+
+    private mutating func value() throws -> Value {
+        let word = word()
+        let rest = Int(word >> 4)
+        switch UInt32(word & 15) {
+        case LOOM_WIRE_BYTES_JSON_NULL: return .null
+        case LOOM_WIRE_BYTES_JSON_FALSE: return .bool(false)
+        case LOOM_WIRE_BYTES_JSON_TRUE: return .bool(true)
+        case LOOM_WIRE_BYTES_JSON_INT: return .int(Int(Int64(bitPattern: word) >> 4))
+        case LOOM_WIRE_BYTES_JSON_LONG_INT: return .int(Int(Int64(bitPattern: self.word())))
+        case LOOM_WIRE_BYTES_JSON_DOUBLE: return .double(Double(bitPattern: self.word()))
+        case LOOM_WIRE_BYTES_JSON_STRING:
+            next += 1
+            return .string(text(at: next - 2))
+        case LOOM_WIRE_BYTES_JSON_LIST: return .list(try list(rest))
+        default: return .record(try record(layout(rest & Self.lastLayout), others: rest >> Self.layoutBits))
         }
     }
 
-    private mutating func ended(_ close: UInt8) throws -> Bool {
-        guard let ended = scanner.consumeContainerEnd(close, allowTrailingComma: !strict) else { throw Failure.invalid }
-        return ended
-    }
-
-    private mutating func array(depth: Int) throws -> [Value] {
-        if scanner.take(93) { return [] }
+    private mutating func list(_ count: Int) throws -> [Value] {
         var values: [Value] = []
-        repeat {
-            values.append(try value(depth: depth - 1))
-        } while try !ended(93)
+        values.reserveCapacity(count)
+        for _ in 0..<count { values.append(try value()) }
         return values
     }
 
-    private mutating func record(depth: Int) throws -> LoomRecord {
-        if scanner.take(125) { return LoomRecord() }
-        var layout = 0
-        var values: [Value] = []
-        repeat {
-            guard let longer = try layoutWithNextKey(after: layout) else {
-                return try unusualRecord(depth: depth, names: layouts[layout].names, values: values)
-            }
-            let value = try member(depth: depth)
-            if layouts[longer].names.count > values.count { values.append(value) }
-            layout = longer
-        } while try !ended(125)
-        let literal = layouts[layout].literal ?? LoomRecordLiteral(layouts[layout].names)
-        layouts[layout].literal = literal
-        return literal.make(values, from: 0)
-    }
-
-    private mutating func layoutWithNextKey(after layout: Int) throws -> Int? {
-        var previous: Int?
-        var candidate = layouts[layout].firstLonger
-        var siblings = 0
-        while let index = candidate {
-            if scanner.skipBytes(layouts[index].key) { return index }
-            previous = index
-            candidate = layouts[index].nextSibling
-            siblings += 1
+    private mutating func record(_ layout: Layout, others: Int) throws -> LoomRecord {
+        var values = [Value](repeating: .null, count: layout.shape.count)
+        for slot in layout.slots {
+            let value = try value()
+            if let slot { values[slot] = value } else if uniqueKeys { throw Failure.repeatedKey }
         }
-        guard siblings < Self.maxSiblings, layouts.count < Self.maxLayouts, layouts[layout].names.count < Self.maxLayoutWidth else { return nil }
-        let start = scanner.cursor
-        guard let name = scanner.readString() else { throw Failure.invalid }
-        var longer = Layout(key: start..<scanner.cursor, names: layouts[layout].names)
-        if !longer.names.contains(name) { longer.names.append(name) } else if uniqueKeys { throw Failure.invalid }
-        if let previous { layouts[previous].nextSibling = layouts.count } else { layouts[layout].firstLonger = layouts.count }
-        layouts.append(longer)
-        return layouts.count - 1
-    }
-
-    private mutating func member(depth: Int) throws -> Value {
-        guard scanner.consumeMemberSeparator() else { throw Failure.invalid }
-        return try value(depth: depth - 1)
-    }
-
-    private mutating func unusualRecord(depth: Int, names: [String], values: [Value]) throws -> LoomRecord {
-        var fields = Dictionary(uniqueKeysWithValues: zip(names, values))
-        repeat {
-            guard let key = scanner.readString() else { throw Failure.invalid }
-            let value = try member(depth: depth)
-            if fields[key] == nil { fields[key] = value } else if uniqueKeys { throw Failure.invalid }
-        } while try !ended(125)
+        guard others > 0 else { return LoomRecord(shape: layout.shape, values: values) }
+        var fields = Dictionary(uniqueKeysWithValues: zip(layout.shape.keys, values))
+        for _ in 0..<others {
+            next += 2
+            let name = text(at: next - 2)
+            let value = try value()
+            if fields[name] == nil { fields[name] = value } else if uniqueKeys { throw Failure.repeatedKey }
+        }
         return LoomRecord(fields)
+    }
+
+    private mutating func layout(_ index: Int) -> Layout {
+        if let layout = layouts[index] { return layout }
+        func place(_ index: Int) -> Int { Int(words[0]) + (index - 1) * Self.layoutWords }
+        let width = index > 0 ? Int(words[place(index)] >> Self.layoutBits) : 0
+        var names = [String](repeating: "", count: width)
+        var longest = index
+        for key in names.indices.reversed() {
+            names[key] = text(at: place(longest) + 1)
+            longest = Int(words[place(longest)]) & Self.lastLayout
+        }
+        let isUnique = names.indices.allSatisfy { !names[..<$0].contains(names[$0]) }
+        let keys = isUnique ? names : names.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        let shape = LoomShape.of(keys)
+        var rest = keys[...]
+        let slots = names.map { rest.first == $0 ? shape.index(of: rest.removeFirst()) : nil }
+        let layout = Layout(shape: shape, slots: slots)
+        layouts[index] = layout
+        return layout
     }
 }

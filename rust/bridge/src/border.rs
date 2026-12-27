@@ -16,6 +16,7 @@ use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
     LOOM_PHYSICS_ERR_PANIC, LOOM_PHYSICS_OK, protocol,
 };
+use loom_wire_bytes::document::{Limits, read as read_json};
 use std::{
     mem::forget,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -382,6 +383,35 @@ extern "C" fn loom_wire_bytes_checksum(
 ) -> u32 {
     fill(bytes, count, sum, 1, |bytes, sum| {
         wire_bytes::checksum(kind, &bytes[start..end], sum)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_bytes_json(
+    bytes: *mut u8,
+    count: usize,
+    nodes: usize,
+    depth: usize,
+    is_strict: bool,
+    words: *mut u64,
+    length: usize,
+) -> usize {
+    guard(0, || {
+        if overlaps(bytes, count, words, length) {
+            return 0;
+        }
+        let limits = Limits {
+            nodes,
+            depth,
+            is_strict,
+        };
+        lend_written(bytes, count, |bytes| {
+            lend_written(words, length, |words| {
+                let (bytes, words) = bytes.zip(words)?;
+                read_json(bytes, limits, words)
+            })
+        })
+        .unwrap_or(0)
     })
 }
 
@@ -2448,6 +2478,25 @@ mod tests {
             DONE
         );
         assert_eq!(*unsafe { buffer.assume_init() }, [1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_document_is_read_in_place_only_from_two_whole_buffers() {
+        let (mut bytes, mut words) = (*b"[\"\\n\"]", [7u64; 5]);
+        let (text, place) = (bytes.as_mut_ptr(), words.as_mut_ptr());
+        let read = |text, count, place, length| {
+            loom_wire_bytes_json(text, count, 9, 9, false, place, length)
+        };
+        assert_eq!(read(null_mut(), 6, place, 5), 0);
+        assert_eq!(read(text, 6, null_mut(), 5), 0);
+        assert_eq!(read(text, 6, place.wrapping_byte_add(1), 4), 0);
+        assert_eq!(read(place.cast(), 6, place, 5), 0);
+        assert_eq!(read(text, 5, place, 5), 0);
+        assert_eq!(read(text, 6, place, 3), 4);
+        assert_eq!(bytes, *b"[\"\\n\"]");
+        assert_eq!(read(bytes.as_mut_ptr(), 6, words.as_mut_ptr(), 5), 4);
+        assert_eq!(bytes, *b"[\"\nn\"]");
+        assert_eq!(words, [4, 23, 22, 2, 7]);
     }
 
     #[test]
