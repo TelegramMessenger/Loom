@@ -447,7 +447,9 @@ impl Movers {
     }
 
     fn drop(&mut self, e: u32) {
-        if self.motions.remove(&e).is_some_and(|motion| motion.paint == self.paint) {
+        if !self.motions.is_empty()
+            && self.motions.remove(&e).is_some_and(|motion| motion.paint == self.paint)
+        {
             self.painted -= 1;
         }
     }

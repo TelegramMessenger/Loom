@@ -31,8 +31,16 @@ impl Entrances {
     }
 
     pub(crate) fn style(&mut self, e: u32, text: &str) {
+        if text.is_empty() {
+            if !self.styles.is_empty() {
+                self.styles.remove(&e);
+            }
+            return;
+        }
         if !matches!(text, "fade" | "opacity") && sides(text).1.is_none() {
-            self.styles.remove(&e);
+            if !self.styles.is_empty() {
+                self.styles.remove(&e);
+            }
         } else if self.styles.get(&e).is_none_or(|old| old.as_ref() != text) {
             self.styles.insert(e, text.into());
         }
@@ -49,6 +57,9 @@ impl Entrances {
     }
 
     pub(crate) fn inserted(&mut self, e: u32, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         let side = sides(text).0;
         if !side.is_empty() && side != "none" {
             self.pending.insert(e, side.into());
@@ -56,10 +67,18 @@ impl Entrances {
     }
 
     pub(crate) fn forget(&mut self, e: u32) {
-        self.styles.remove(&e);
-        self.realized.remove(&e);
-        self.active.remove(&e);
-        self.pending.remove(&e);
+        if !self.styles.is_empty() {
+            self.styles.remove(&e);
+        }
+        if !self.realized.is_empty() {
+            self.realized.remove(&e);
+        }
+        if !self.active.is_empty() {
+            self.active.remove(&e);
+        }
+        if !self.pending.is_empty() {
+            self.pending.remove(&e);
+        }
     }
 
     pub(crate) fn pose(&self, e: u32) -> Option<Pose> {

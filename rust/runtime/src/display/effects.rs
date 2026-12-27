@@ -694,6 +694,35 @@ impl Effects {
         )
     }
 
+    pub(crate) fn triggers(kind: Kind, key: u16, raw: Value, value: Input<'_>) -> bool {
+        if !Self::has(key) {
+            return false;
+        }
+        if matches!(
+            key,
+            key::ANIMATION | key::COLOR_ANIMATION | key::KEYFRAMES | key::MATCHED_GEOMETRY
+        ) {
+            return true;
+        }
+        if raw == Value::Null {
+            return false;
+        }
+        match key {
+            key::SCRUB => false,
+            key::SHADOW => or(value.finite(), 0.0) != 0.0,
+            key::BLUR => or(value.finite(), 0.0) > 0.0,
+            key::MASK_CONTENT | key::PREVENTS_CAPTURE => value.truthy(),
+            key::CONTENT_MODE => value.text() == Some("original"),
+            key::FILL_RULE => value.text() == Some("evenOdd"),
+            key::LINE_CAP => matches!(value.text(), Some("round" | "square")),
+            key::LINE_JOIN => matches!(value.text(), Some("round" | "bevel")),
+            key::ANCHOR => !matches!(kind, Kind::Scroll | Kind::HScroll),
+            key::PATH_DATA => value.text().is_some_and(|s| !s.is_empty()),
+            key::BLEND => value.text().is_some_and(|s| !s.is_empty() && s != "normal"),
+            _ => true,
+        }
+    }
+
     pub(crate) fn follow(&mut self, shown: &Shown) {
         self.blur = shown.blur.unwrap_or(self.blur);
         self.shadow = shown.shadow.map(|shadow| Shadow {
@@ -931,5 +960,26 @@ impl Effects {
 
     pub(crate) fn roams(&self) -> bool {
         self.motions.is_some() || self.matrix.is_some() || self.replicas.is_some_and(|r| r.count > 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triggers_skips_null_and_default_effect_values_but_keeps_motion_keys() {
+        for motion in [key::ANIMATION, key::COLOR_ANIMATION, key::KEYFRAMES, key::MATCHED_GEOMETRY] {
+            assert!(Effects::triggers(Kind::VStack, motion, Value::Null, Input::Null));
+        }
+        assert!(!Effects::triggers(Kind::Image, key::CONTENT_MODE, Value::Int(1), Input::Text("fill")));
+        assert!(Effects::triggers(Kind::Image, key::CONTENT_MODE, Value::Int(1), Input::Text("original")));
+        assert!(!Effects::triggers(Kind::Rect, key::SHADOW, Value::Double(0.0), Input::Double(0.0)));
+        assert!(Effects::triggers(Kind::Rect, key::SHADOW, Value::Double(4.0), Input::Double(4.0)));
+        assert!(!Effects::triggers(Kind::Rect, key::BLUR, Value::Double(0.0), Input::Double(0.0)));
+        assert!(Effects::triggers(Kind::Rect, key::BLUR, Value::Double(2.0), Input::Double(2.0)));
+        assert!(!Effects::triggers(Kind::Rect, key::GRADIENT, Value::Null, Input::Null));
+        assert!(!Effects::triggers(Kind::Scroll, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
+        assert!(Effects::triggers(Kind::Rect, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
     }
 }

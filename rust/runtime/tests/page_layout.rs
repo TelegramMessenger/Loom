@@ -206,3 +206,128 @@ fn calm_scroll_without_new_rows_skips_relayout_and_still_fetches_across_window_e
     assert!(page.layout.measure_count > counts.0);
     assert!(page.layout.offset(list).y < start_y);
 }
+
+#[test]
+fn incremental_join_and_row_slots_match_full_sync_across_window_slides() {
+    let scroll_pages = include_str!("fixtures/scroll-requests.txt");
+    let nested = include_str!("fixtures/nested-lists.txt");
+    let fixtures: Vec<Vec<u8>> = scroll_pages
+        .lines()
+        .filter_map(|line| line.strip_prefix("page ").filter(|h| h.starts_with("4c4f")))
+        .chain([nested.trim_end()])
+        .map(bytes)
+        .collect();
+    let snapshot = |page: &PageLayout, session: &Session<'_>| {
+        let tree = &page.layout.tree;
+        let instances = session.instances();
+        let mut out = Vec::with_capacity(instances.len());
+        for i in 0..instances.len() {
+            let e = page.element(i).unwrap();
+            let children: Vec<u32> = tree
+                .children(e)
+                .iter()
+                .map(|&c| page.instance(c).unwrap())
+                .collect();
+            let row = tree.n(e).row;
+            let lazy = if tree.is_lazy(e) {
+                Some(
+                    tree.rows(e)
+                        .elements
+                        .iter()
+                        .map(|&r| if r == loom_runtime::layout::tree::NIL { None } else { page.instance(r) })
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                None
+            };
+            out.push((children, row, lazy, *tree.style(e)));
+        }
+        out
+    };
+    for (number, data) in fixtures.iter().enumerate() {
+        let mut session = Session::open(decode(data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        page.sync(&session).unwrap();
+        let lists: Vec<_> = session
+            .instances()
+            .iter()
+            .filter_map(|i| Some((i.identity, session.lazy_rows(i.identity)?.0)))
+            .collect();
+        let Some(&(id, count)) = lists.iter().max_by_key(|&&(_, c)| c) else {
+            continue;
+        };
+        if count < 10 {
+            continue;
+        }
+        let width = 5u32.min(count / 2);
+        let mut slides: Vec<(std::ops::Range<u32>, Vec<u32>)> = Vec::new();
+        let mut start = 0;
+        while start + width <= count.min(24) {
+            let kept = if start >= 2 { vec![0] } else { vec![] };
+            slides.push((start..start + width, kept));
+            start += 2;
+        }
+        while start >= 2 {
+            start -= 2;
+            let kept = if start >= 2 { vec![0] } else { vec![] };
+            slides.push((start..start + width, kept));
+        }
+        slides.push((0..0, vec![]));
+        slides.push((3..3 + width, vec![0, count - 1]));
+        for (step, (range, kept)) in slides.into_iter().enumerate() {
+            session.step(&[Event::RowsWith(id, range, &kept)]).unwrap();
+            page.sync(&session).unwrap();
+            let mut oracle = PageLayout::default();
+            oracle.sync(&session).unwrap();
+            assert_eq!(
+                snapshot(&page, &session),
+                snapshot(&oracle, &session),
+                "page {number} step {step}"
+            );
+        }
+    }
+}
+
+#[test]
+fn constant_ink_cache_invalidates_on_wear_and_theme_reset() {
+    use loom_runtime::display::{Display, Grid, Theme};
+    let document = decode(PAGE, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let viewport = Size { width: 320.0, height: 240.0 };
+    let mut page = PageLayout::default();
+    page.layout.scale = 1.0;
+    page.theme = Theme::standard(false);
+    page.layout(&session, &mut Cells::default(), viewport).unwrap();
+    let mut got = Display::default();
+    page.display(viewport, Grid::default(), &mut got);
+
+    page.wear(Theme::standard(true), &session).unwrap();
+    page.layout(&session, &mut Cells::default(), viewport).unwrap();
+    page.display(viewport, Grid::default(), &mut got);
+
+    let mut fresh_dark = PageLayout::default();
+    fresh_dark.layout.scale = 1.0;
+    fresh_dark.theme = Theme::standard(true);
+    fresh_dark.layout(&session, &mut Cells::default(), viewport).unwrap();
+    let mut want = Display::default();
+    fresh_dark.display(viewport, Grid::default(), &mut want);
+    assert_eq!(got.ops, want.ops);
+
+    page.theme = Theme::standard(false);
+    session.step(&[Event::Refresh]).unwrap();
+    page.layout(&session, &mut Cells::default(), viewport).unwrap();
+    page.display(viewport, Grid::default(), &mut got);
+
+    let mut fresh_light = PageLayout::default();
+    fresh_light.layout.scale = 1.0;
+    fresh_light.theme = Theme::standard(false);
+    fresh_light.layout(&session, &mut Cells::default(), viewport).unwrap();
+    fresh_light.display(viewport, Grid::default(), &mut want);
+    assert_eq!(got.ops, want.ops);
+
+    page.theme.forget_inks();
+    session.step(&[Event::Refresh]).unwrap();
+    page.layout(&session, &mut Cells::default(), viewport).unwrap();
+    page.display(viewport, Grid::default(), &mut got);
+    assert_eq!(got.ops, want.ops);
+}

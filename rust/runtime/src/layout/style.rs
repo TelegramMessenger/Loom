@@ -597,6 +597,7 @@ const VACANT: u32 = u32::MAX;
 #[derive(Default)]
 pub struct StyleTable {
     styles: Vec<LayoutStyle>,
+    words: Vec<[u64; WORDS]>,
     uses: Vec<u32>,
     hashes: Vec<u64>,
     buckets: Vec<u32>,
@@ -618,6 +619,11 @@ impl StyleTable {
         self.len() == 0
     }
 
+    #[inline(always)]
+    pub fn is_default(&self, id: u32) -> bool {
+        self.default_id == Some(id)
+    }
+
     pub fn retain(&mut self, id: u32) -> u32 {
         self.uses[id as usize] += 1;
         id
@@ -627,13 +633,16 @@ impl StyleTable {
         if let Some(id) = self.default_id {
             return self.retain(id);
         }
-        let id = self.intern(LayoutStyle::default());
+        let id = self.intern_derived(LayoutStyle::default());
         self.default_id = Some(id);
         id
     }
 
     pub fn intern(&mut self, style: LayoutStyle) -> u32 {
-        let style = style.derived();
+        self.intern_derived(style.derived())
+    }
+
+    pub fn intern_derived(&mut self, style: LayoutStyle) -> u32 {
         let words = style.words();
         let mut hasher = WordHasher::default();
         for word in words {
@@ -647,7 +656,7 @@ impl StyleTable {
         let mut at = hash as usize & mask;
         while self.buckets[at] != VACANT {
             let id = self.buckets[at];
-            if self.hashes[id as usize] == hash && self.styles[id as usize].words() == words {
+            if self.hashes[id as usize] == hash && self.words[id as usize] == words {
                 return self.retain(id);
             }
             at = (at + 1) & mask;
@@ -655,12 +664,14 @@ impl StyleTable {
         let id = match self.free.pop() {
             Some(id) => {
                 self.styles[id as usize] = style;
+                self.words[id as usize] = words;
                 self.uses[id as usize] = 1;
                 self.hashes[id as usize] = hash;
                 id
             }
             None => {
                 self.styles.push(style);
+                self.words.push(words);
                 self.uses.push(1);
                 self.hashes.push(hash);
                 self.styles.len() as u32 - 1

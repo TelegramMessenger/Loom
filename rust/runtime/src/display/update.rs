@@ -78,9 +78,15 @@ impl Updates {
     }
 
     pub fn forget(&mut self, e: u32) {
-        self.left.remove(&e);
-        self.shifts.remove(&e);
-        self.slides.remove(&e);
+        if !self.left.is_empty() {
+            self.left.remove(&e);
+        }
+        if !self.shifts.is_empty() {
+            self.shifts.remove(&e);
+        }
+        if !self.slides.is_empty() {
+            self.slides.remove(&e);
+        }
     }
 
     pub fn slide(&self, e: u32) -> [f64; 2] {
