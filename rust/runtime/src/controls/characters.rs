@@ -315,6 +315,21 @@ impl WordMap {
             .then_some(word)
     }
 
+    pub(super) fn deletion_edge(&self, from: usize, to: usize) -> usize {
+        let start = self.at(from.min(to));
+        let end = self.at(from.max(to));
+        let mut breaks = (start..end).filter(|&i| self.clusters[i].kind == WordKind::Newline);
+        if from < to {
+            breaks
+                .next()
+                .map_or(to, |i| self.unit(if i == start { i + 1 } else { i }))
+        } else {
+            breaks
+                .next_back()
+                .map_or(to, |i| self.unit(if i + 1 == end { i } else { i + 1 }))
+        }
+    }
+
     pub fn dictionary_step(
         &self,
         edit: &super::field::TextEdit,

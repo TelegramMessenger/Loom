@@ -421,8 +421,14 @@ impl Editing {
                     let edge = if selector.starts_with("deleteBackward") {
                         edit.erased_before(rules, at)?
                     } else {
-                        self.target(edit, rules, ctx.geometry, &base[6..], false)?
-                            .index
+                        let target = self
+                            .target(edit, rules, ctx.geometry, &base[6..], false)?
+                            .index;
+                        if selector.starts_with("deleteWord") {
+                            self.words.deletion_edge(at, target)
+                        } else {
+                            target
+                        }
                     };
                     if edge == at {
                         return Ok(Answer::Handled);
