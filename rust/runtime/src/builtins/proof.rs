@@ -1459,3 +1459,29 @@ fn all_unicode_scalars_match_swift_properties() {
     }
     assert_eq!(count, 1_112_064);
 }
+
+#[test]
+fn joining_numbers_keeps_their_text_and_the_byte_limit() {
+    let constants = Constants::default();
+    let arena = Arena::default();
+    let v = Values {
+        constants: &constants,
+        arena: &arena,
+    };
+    let args = [
+        Int(i64::MIN),
+        Double(-0.0),
+        Double(-0.0001),
+        Double(0.0001_f64.next_down()),
+        Double(1.0 / 3.0),
+        Double(1e15_f64.next_down()),
+        Double(1e19),
+        Double(f64::NAN),
+    ];
+    let parts: Vec<_> = args.iter().map(|&n| v.text(n).unwrap()).collect();
+    assert_eq!(join(v, &args, ", ").unwrap(), Some(parts.join(", ")));
+    let sep = " ".repeat(STRING_BYTES - 2);
+    let joined = join(v, &[Int(1), Double(2.0)], &sep).unwrap().unwrap();
+    assert_eq!(joined.len(), STRING_BYTES);
+    assert_eq!(join(v, &[Int(1), Double(2.5)], &sep).unwrap(), None);
+}

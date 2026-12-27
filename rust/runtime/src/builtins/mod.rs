@@ -84,10 +84,33 @@ pub(crate) fn join(
     args: &[Value],
     separator: &str,
 ) -> Result<Option<std::string::String>> {
+    use std::fmt::Write;
     let mut text = std::string::String::new();
     for (i, &arg) in args.iter().enumerate() {
-        let item = text::text(v, arg)?;
         let sep = if i == 0 { "" } else { separator };
+        // A sign, 0., up to three leading zeros and 17 significant digits fit
+        // in 24 bytes. Near the limit or in scientific notation use the usual path.
+        if text.len() + sep.len() + 24 <= STRING_BYTES {
+            match arg {
+                Int(n) => {
+                    text.push_str(sep);
+                    let _ = write!(text, "{n}");
+                    continue;
+                }
+                Double(d) if d.trunc() == d && d.abs() < 9.2e18 => {
+                    text.push_str(sep);
+                    let _ = write!(text, "{}", d as i64);
+                    continue;
+                }
+                Double(d) if (0.0001..1e15).contains(&d.abs()) => {
+                    text.push_str(sep);
+                    let _ = write!(text, "{d}");
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        let item = text::text(v, arg)?;
         if text.len() + sep.len() + item.len() > STRING_BYTES {
             return Ok(None);
         }
