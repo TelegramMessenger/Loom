@@ -36,6 +36,7 @@ pub fn handles(args: &[String]) -> bool {
                     | "survey"
                     | "test"
                     | "task"
+                    | "validate"
                     | "skin-check"
                     | "mcp"
                     | "lsp"
@@ -180,6 +181,9 @@ pub fn run(args: &[String]) -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        [cmd, args @ ..] if cmd == "validate" => {
+            command_result(args, crate::runner::drive::validate(args))
+        }
         [cmd, args @ ..] if cmd == "new" => command_result(args, crate::scaffold::command(args)),
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
             crate::runner::drive::command(args)
