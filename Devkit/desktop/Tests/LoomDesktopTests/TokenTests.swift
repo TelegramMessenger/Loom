@@ -118,6 +118,21 @@ final class TokenTests: DesktopTextTestCase {
         }
     }
 
+    func testTokensFollowTheWidthOfTheFieldWithoutMotion() throws {
+        let screen = try openTokens(Self.plain, people: 8, named: false), e = try element(screen, "t"), narrow = CGSize(width: 180, height: 200)
+        let wide = tokens(screen).map(\.frame)
+        screen.frame(narrow, scale: 1, time: 1)
+        XCTAssertNotEqual(tokens(screen).map(\.frame), wide)
+        XCTAssertNil(screen.painter.wake)
+        screen.send("drop", [.int(1)])
+        screen.frame(narrow, scale: 1, time: 1)
+        let list = screen.type.tokens(e), last = try XCTUnwrap(list.tokens.last)
+        XCTAssertNotNil(list.moving[last.part])
+        screen.frame(size, scale: 1, time: 1.07)
+        XCTAssertNil(screen.type.tokens(e).moving[last.part])
+        XCTAssertEqual(screen.type.tokens(e).leaving.map(\.id), [1])
+    }
+
     func testTokenMotionEndsWithItsWindow() throws {
         let other = try openTokens(Self.plain)
         weak var fading: TokenList?

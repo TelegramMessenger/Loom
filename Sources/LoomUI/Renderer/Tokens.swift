@@ -51,7 +51,7 @@ final class TokenList {
                 motion.scale = Track(LoomTokenMotion.small)
                 _ = motion.scale.aim(1, LoomTokenMotion.bounce, at: time)
             }
-            _ = motion.position.aim(token.frame.origin, plan.travel, at: time)
+            _ = motion.position.aim(token.frame.origin, width == old.width ? plan.travel : nil, at: time)
             moving[token.part] = motion
         }
         for token in old.tokens where previous[token.part] != nil {

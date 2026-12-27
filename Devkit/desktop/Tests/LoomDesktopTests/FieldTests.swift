@@ -297,7 +297,6 @@ final class FieldTests: DesktopTextTestCase {
     }
 
     func testTabSkipsOptedOutFieldsWithoutBlockingExplicitFocus() throws {
-        let size = CGSize(width: 300, height: 200)
         let screen = try open("""
         state include = false
         VStack {
@@ -305,19 +304,19 @@ final class FieldTests: DesktopTextTestCase {
             TextField("Middle").id("middle").focusable(false)
             VStack { TextField("Last").id("last") }.focusable(include)
         }
-        """, size: size)
+        """, size: CGSize(width: 300, height: 200))
         XCTAssertFalse(screen.hasMultipleFields)
         XCTAssertTrue(screen.focus(on: "last"))
         XCTAssertEqual(screen.tabFocus(back: true), "First")
         XCTAssertEqual(screen.tabFocus(), "First")
 
         screen.change(0) { $0.set("include", .bool(true)) }
-        screen.frame(size, scale: 1, time: 1)
+        screen.frame(screen.size, scale: 1, time: 1)
         XCTAssertTrue(screen.hasMultipleFields)
         XCTAssertEqual(screen.tabFocus(), "Last")
         XCTAssertEqual(screen.tabFocus(back: true), "First")
         XCTAssertTrue(screen.focus(on: "middle"))
-        screen.frame(size, scale: 1, time: 2)
+        screen.frame(screen.size, scale: 1, time: 2)
         XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Middle")
     }
 
@@ -352,13 +351,12 @@ final class FieldTests: DesktopTextTestCase {
     }
 
     func testFocusLeavesAnInactiveAlternative() throws {
-        let size = CGSize(width: 300, height: 100)
         let screen = try open("""
         ViewThatFits {
             VStack { TextField("Wide").id("wide") }.frame(minWidth: 500)
             TextField("Narrow").id("narrow")
         }
-        """, size: size)
+        """, size: CGSize(width: 300, height: 100))
         XCTAssertFalse(screen.focus(on: "wide"))
         XCTAssertTrue(screen.focus(on: "narrow"))
         screen.frame(CGSize(width: 600, height: 100), scale: 1, time: 1)
@@ -463,22 +461,19 @@ final class FieldTests: DesktopTextTestCase {
     func testReturnOfAKeyboardOnTheScreenAddsALineOnlyWhereNothingIsSubmitted() throws {
         for (options, text, submits) in [(".lineLimit(4)", "one\n", 0), (".lineLimit(4).onTap { emit(\"sent\", note) }", "one", 1), ("", "one", 0), (".lineLimit(4).secure()", "one", 0)] {
             let (screen, field) = try noteScreen("one", options)
-            var sent = 0
-            screen.hear { name, _ in if name == "sent" { sent += 1 } }
             field.edit.place(3)
             XCTAssertTrue(screen.imePerformAction(100, session: field.editor.sessionID), options)
             XCTAssertEqual(field.edit.text, text, options)
-            XCTAssertEqual(sent, submits, options)
+            XCTAssertEqual(events, Array(repeating: "sent one", count: submits), options)
         }
     }
 
     private func noteScreen(_ note: String, _ options: String = "", kind: String = "TextField") throws -> (Screen, Field) {
-        let size = CGSize(width: 300, height: 400)
-        let screen = try make("""
+        let screen = try open("""
         state note = "\(note)"
         VStack { \(kind)("Note", text: $note)\(options).id("note").fillWidth() }
-        """, size: size)
-        return (screen, try focusedField(screen, "note", size: size))
+        """, size: CGSize(width: 300, height: 400))
+        return (screen, try focusedField(screen, "note"))
     }
 
     private func point(_ screen: Screen, _ field: Field, on letter: Int, _ part: CGFloat = 0.5) throws -> CGPoint {
@@ -487,13 +482,12 @@ final class FieldTests: DesktopTextTestCase {
     }
 
     func testAGrowingFieldIsAsTallAsTheLinesItDraws() throws {
-        let size = CGSize(width: 300, height: 200)
         for padding in ["", ".padding(leading: 30)", ".padding(h: 16)"] {
             for width in stride(from: 120, through: 200, by: 2) {
                 let screen = try open("""
                 state note = "hello wonderful world of things"
                 VStack { TextField("Note", text: $note).lineLimit(4)\(padding).id("note").frame(width: \(width)) }
-                """, size: size)
+                """, size: CGSize(width: 300, height: 200))
                 let field = try XCTUnwrap(screen.element(withId: "note")), layout = FieldLayout(field, screen.type, field: nil, texts: screen.painter.texts)
                 XCTAssertEqual(layout.overflow, 0, "\(width) \(padding)")
                 XCTAssertEqual(Double(field.frame.height), max(28, Double(layout.block.lines) * layout.block.height + 12), "\(width) \(padding)")
@@ -581,8 +575,7 @@ final class FieldTests: DesktopTextTestCase {
                                                    ("TextField", "שלום ", "", "", false), ("SearchField", "שלום ", "", "", false),
                                                    ("TextField", "שלום עולם שלום עולם שלום עולם", "", ".placeholderLines(3)", false)] {
             let screen = try open("state note = \"\(note)\"\nVStack { \(kind)(\"\(hint)\", text: $note)\(options).id(\"note\").frame(width: 160) }", size: CGSize(width: 200, height: 80))
-            XCTAssertTrue(screen.focus(on: "note"))
-            let field = try XCTUnwrap(screen.painter.field), layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+            let field = try focusedField(screen, "note"), layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
             XCTAssertEqual(layout.lead(0) > Double(layout.area.minX) + 1, moves, "\(kind) \(hint) \(note) \(options)")
             XCTAssertGreaterThanOrEqual(layout.caret(field.edit.caret).minX, layout.area.minX - 0.01, "\(kind) \(hint) \(note) \(options)")
         }
@@ -653,9 +646,8 @@ final class FieldTests: DesktopTextTestCase {
 
     func testARightToLeftFieldStartsAtTheRight() throws {
         for (options, start) in [("", 10.0), (".lineLimit(3)", 10), (".padding(leading: 30)", 30), (".padding(trailing: 30)", 10)] {
-            let size = CGSize(width: 200, height: 40)
-            let screen = try make("state note = \"one\"\nVStack { TextField(\"Note\", text: $note)\(options).background(.surface).id(\"note\").frame(width: 160) }", size: size, rightToLeft: true)
-            let field = try focusedField(screen, "note", size: size), element = try XCTUnwrap(field.element)
+            let screen = try open("state note = \"one\"\nVStack { TextField(\"Note\", text: $note)\(options).background(.surface).id(\"note\").frame(width: 160) }", size: CGSize(width: 200, height: 40), rightToLeft: true)
+            let field = try focusedField(screen, "note"), element = try XCTUnwrap(field.element)
             func caret() -> CGRect { FieldLayout(element, screen.type, field: field, texts: screen.painter.texts).caret(field.edit.caret) }
             XCTAssertEqual(caret().maxX, 160 - start, accuracy: 1, options)
             screen.key("home", modifiers: 0)
@@ -692,9 +684,7 @@ final class FieldTests: DesktopTextTestCase {
 
     private func directionScreen(_ text: String, _ kind: String = "TextField", _ modifiers: String = "", width: Double = 300, rightToLeft: Bool = false) throws -> (Screen, Field) {
         let screen = try open("state note = \"\"\nVStack { \(kind)(\"Note\", text: $note)\(modifiers).id(\"note\").frame(width: \(width)) }", ["note": .string(text)], size: CGSize(width: width + 40, height: 240), rightToLeft: rightToLeft)
-        XCTAssertTrue(screen.focus(on: "note"))
-        screen.frame(screen.size, scale: 1, time: 0.1)
-        return (screen, try XCTUnwrap(screen.painter.field))
+        return (screen, try focusedField(screen, "note") { screen.frame(screen.size, scale: 1, time: 0.1) })
     }
 
     private func caret(_ screen: Screen, _ field: Field) throws -> CGRect {
@@ -1151,7 +1141,6 @@ final class FieldTests: DesktopTextTestCase {
         let prefixed = ".prefix(\"שם: \").suffix(\" ok\")", suffixed = ".prefix(\"$ \").suffix(\" שח\")"
         for (modifiers, width, count) in [("", 300.0, 60), ("", 60, 30), (prefixed, 300, 30), (".lineLimit(8)", 300, 60), (".lineLimit(8)", 130, 90),
                                           (".lineLimit(8)", 45, 60), ("\(prefixed).lineLimit(6)", 150, 40), ("\(suffixed).lineLimit(3)", 90, 40)] {
-            let document = try LoomCompiler.compile("state note = \"\"\nVStack { TextField(\"Note\", text: $note)\(modifiers).id(\"note\").frame(width: \(width)) }")
             for _ in 0..<count {
                 var text = ""
                 for _ in 0..<1 + next(12) {
@@ -1159,11 +1148,7 @@ final class FieldTests: DesktopTextTestCase {
                     else if modifiers.contains("lineLimit"), next(7) == 0 { text += breaks[next(breaks.count)] }
                     else { text += letters[next(letters.count)] }
                 }
-                let size = CGSize(width: width + 40, height: 240), screen = try Screen(document: document, title: "", size: size, state: ["note": .string(text)])
-                screen.frame(size, scale: 1, time: 0)
-                XCTAssertTrue(screen.focus(on: "note"))
-                screen.frame(size, scale: 1, time: 0.1)
-                let field = try XCTUnwrap(screen.painter.field)
+                let (screen, field) = try directionScreen(text, "TextField", modifiers, width: width)
                 XCTAssertNil(try faultsOfWalks(screen, field, fromEveryPlace: text.count < 20, plain: !modifiers.contains("prefix"))?.prefix(300), "\(text.debugDescription) \(modifiers) \(width)")
             }
         }
