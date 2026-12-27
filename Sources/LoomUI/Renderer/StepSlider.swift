@@ -152,7 +152,7 @@ extension Painter {
                 }
                 let frames = track.titleRects(step, title: block.size, image: picture, room: room)
                 previous = frames.title
-                guard frames.title.width > 0 else { continue }
+                guard frames.title.width > 0 || (frames.image?.width ?? 0) > 0 else { continue }
                 if let frame = frames.image, !frame.isEmpty { image(e, self.face(e, option.image), c, place(frame), Radii()) }
                 write(block, frames.title, colors.secondary, on: c)
             }
