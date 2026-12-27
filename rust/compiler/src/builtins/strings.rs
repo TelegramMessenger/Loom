@@ -50,73 +50,7 @@ pub(super) fn percent(text: &str, mode: &Value) -> Value {
 }
 
 pub(super) fn capitalize(text: &str) -> Value {
-    let mut start = true;
-    let mut output = String::with_capacity(text.len().min(STRING_LIMIT));
-    for c in text.chars() {
-        if is_cased(c) {
-            if !start {
-                output.extend(c.to_lowercase());
-            } else if c.is_lowercase() {
-                push_title(c, &mut output);
-            } else {
-                output.push(c);
-            }
-            start = false;
-        } else {
-            output.push(c);
-            if !joins_words(c) {
-                start = true;
-            }
-        }
-        if output.len() > STRING_LIMIT {
-            return Value::Null;
-        }
-    }
-    string(output)
-}
-
-fn is_cased(c: char) -> bool {
-    if c.is_ascii() {
-        return c.is_ascii_alphabetic();
-    }
-    (c.is_lowercase() || c.is_uppercase() || !c.to_lowercase().eq([c]))
-        && !matches!(c, 'ª' | 'º' | 'Ⅰ'..='ⅿ' | 'Ⓐ'..='ⓩ' | '\u{1f130}'..='\u{1f189}')
-}
-
-fn joins_words(c: char) -> bool {
-    matches!(c, '\'' | '^' | '`' | '\u{a8}' | '\u{ad}' | '\u{af}' | '\u{b4}' | '\u{b8}')
-        || matches!(c, '\u{2bc}' | '\u{2019}' | '\u{200b}'..='\u{200f}')
-        || crate::text::is_mark(c)
-}
-
-fn push_title(c: char, output: &mut String) {
-    let single = match c {
-        'ǆ' => 'ǅ',
-        'ǉ' => 'ǈ',
-        'ǌ' => 'ǋ',
-        'ǳ' => 'ǲ',
-        'ა'..='ჿ' => c,
-        'ᾳ' => 'ᾼ',
-        'ῃ' => 'ῌ',
-        'ῳ' => 'ῼ',
-        '\u{1f80}'..='\u{1faf}' => char::from_u32(c as u32 | 8).unwrap_or(c),
-        'ŉ' => {
-            output.push_str("ʼN");
-            return;
-        }
-        _ => {
-            let mut upper = c.to_uppercase();
-            output.extend(upper.next());
-            for rest in upper {
-                match rest {
-                    'Ι' => output.push('\u{345}'),
-                    _ => output.extend(rest.to_lowercase()),
-                }
-            }
-            return;
-        }
-    };
-    output.push(single);
+    string(loom_strings::capitalized(text).into_owned())
 }
 
 fn split(text: &str) -> Value {

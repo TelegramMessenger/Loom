@@ -811,6 +811,7 @@ mod tests {
             (Capitalize, vec![s("ǆep ǅEP ſtraße ﬁn")], s("ǅep ǅep Straße Fin")),
             (Capitalize, vec![s("თბილისი ᾳδω ⓐb ⅳc 🄰b ŉa")], s("თბილისი ᾼδω ⓐB ⅳC 🄰B ʼNa")),
             (Capitalize, vec![s("co\u{ad}op a^b a-b обʼєкт")], s("Co\u{ad}op A^b A-B Обʼєкт")),
+            (Capitalize, vec![s(&"ŉ ".repeat(STRING_LIMIT / 3))], Null),
             (Min, vec![s("e\u{301}"), s("\u{e9}")], s("e\u{301}")),
             (Max, vec![s("f"), s("e\u{301}")], s("e\u{301}")),
             (Contains, vec![texts(&["e\u{301}"]), s("\u{e9}")], Value::Bool(true)),

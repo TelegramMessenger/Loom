@@ -448,50 +448,11 @@ pub(super) fn call(
                 v.integer(c).unwrap_or(0).max(0) as usize,
             )?));
         }
-        105 => {
-            let mut start = true;
-            let mut out = std::string::String::new();
-            let bytes = source.as_bytes();
-            for (i, &b) in bytes.iter().enumerate() {
-                let ch = match b {
-                    b' ' | b'\t'..=b'\r' | b'0'..=b'9' | b'_' => {
-                        start = true;
-                        b
-                    }
-                    b'A'..=b'Z' | b'a'..=b'z' => {
-                        let c = if start {
-                            b.to_ascii_uppercase()
-                        } else {
-                            b.to_ascii_lowercase()
-                        };
-                        start = false;
-                        c
-                    }
-                    b'!' | b',' | b'.' | b':' | b';' | b'?'
-                        if bytes.get(i + 1).is_none_or(|c| matches!(c, b' ' | b'\n')) =>
-                    {
-                        b
-                    }
-                    _ => return Err(Error::Unsupported("Foundation capitalization")),
-                };
-                if out.is_empty() {
-                    if ch == b {
-                        continue;
-                    }
-                    out.reserve(source.len());
-                    out.push_str(&source[..i]);
-                }
-                out.push(ch as char);
-            }
-            if out.is_empty() {
-                if matches!(a, String(_)) {
-                    return Ok(a);
-                }
-                source.into_owned()
-            } else {
-                out
-            }
-        }
+        105 => match loom_strings::capitalized(&source) {
+            Cow::Borrowed(_) if matches!(a, String(_)) => return Ok(a),
+            capitalized if capitalized.len() > STRING_BYTES => return Ok(Null),
+            capitalized => capitalized.into_owned(),
+        },
         108 => {
             let mode = match b {
                 Null => "path",
