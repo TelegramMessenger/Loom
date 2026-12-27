@@ -459,6 +459,8 @@ fn overwrite_same_shape_row(
     constants: &crate::binary::Constants<'_>,
     old_r: &Range<u32>,
     new_r: &Range<u32>,
+    kept_new: &[Range<u32>],
+    kept_cursor: &mut usize,
     remaining: &mut usize,
     out_dirty: &mut Vec<u32>,
 ) {
@@ -466,8 +468,9 @@ fn overwrite_same_shape_row(
         frame.instances[new_r.start as usize].row_key;
     let len = old_r.end - old_r.start;
     for off in 0..len {
+        let new_idx = new_r.start + off;
         let old_inst = frame.instances[(old_r.start + off) as usize];
-        let new_inst = frame.instances[(new_r.start + off) as usize];
+        let new_inst = frame.instances[new_idx as usize];
         if old_inst.locals.count > 0 {
             let old_l = old_inst.locals.start as usize;
             let new_l = new_inst.locals.start as usize;
@@ -475,6 +478,12 @@ fn overwrite_same_shape_row(
             for j in 0..cnt {
                 frame.locals[old_l + j] = frame.locals[new_l + j];
             }
+        }
+        while *kept_cursor < kept_new.len() && kept_new[*kept_cursor].end <= new_idx {
+            *kept_cursor += 1;
+        }
+        if *kept_cursor < kept_new.len() && kept_new[*kept_cursor].contains(&new_idx) {
+            continue;
         }
         if old_inst.properties.count > 0 {
             let old_p = old_inst.properties.start as usize;
@@ -897,6 +906,7 @@ impl Session<'_> {
                 prior: None,
                 target: None,
                 before: None,
+                patched: None,
                 doc: &self.document,
                 hosts: &self.hosts,
                 trust: self.trust,
@@ -1432,6 +1442,7 @@ impl Session<'_> {
                         prior: None,
                         target: None,
                         before: None,
+                        patched: None,
                         doc: &self.document,
                         hosts: &self.hosts,
                         trust: self.trust,
@@ -1631,6 +1642,7 @@ impl Session<'_> {
         let old_count = self.frame.instances.len();
         let old_next_identity = self.next_identity;
         let mut new_ranges: Vec<Range<u32>> = Vec::with_capacity(patched_indices.len());
+        let mut kept_new: Vec<Range<u32>> = Vec::new();
         let mut new_next_identity = self.next_identity;
         let mut recycled_ids = None;
 
@@ -1671,6 +1683,10 @@ impl Session<'_> {
             let mut build_budget = Budget::for_trust(self.trust);
             build_budget.swap_calls_with(&mut self.calls);
 
+            let row_reads = self.document.row_reads();
+            let written_slot_bit = patched_reads::slot_bit(slot);
+            let item_local = node.locals;
+
             let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut turn = Turn {
                     ids,
@@ -1683,6 +1699,7 @@ impl Session<'_> {
                     prior: None,
                     target: None,
                     before: None,
+                    patched: None,
                     doc: &self.document,
                     hosts: &self.hosts,
                     trust: self.trust,
@@ -1691,14 +1708,58 @@ impl Session<'_> {
                 let res = (|| -> Result<()> {
                     for &t_idx in &patched_indices {
                         let start = turn.state.instances.len() as u32;
-                        turn.add_rows(
+                        let row_meta = &tracked[t_idx];
+                        let before_item = turn.state.instances[row_meta.old_start as usize]
+                            .locals
+                            .slice(&turn.state.locals)
+                            .and_then(|s| s.get(item_local as usize).copied());
+                        let after_item = if let Value::List(new_range) = new_list {
+                            turn.values()
+                                .list(new_range)
+                                .ok()
+                                .and_then(|s| s.get(row_meta.cur_idx).copied())
+                        } else {
+                            None
+                        };
+                        let ord_shifted = row_meta.cur_idx != row_meta.old_idx;
+                        let can_patch = item_local < 64 && (!ord_shifted || item_local < 63);
+                        if can_patch
+                            && let (Some(before_item), Some(after_item)) = (before_item, after_item)
+                            && let Some(changed_fields) = patched_reads::diff_record_fields(
+                                turn.values(),
+                                before_item,
+                                after_item,
+                                row_reads,
+                            )?
+                        {
+                            turn.patched = Some(patched_reads::PatchedRow {
+                                reads: row_reads,
+                                old_start: row_meta.old_start,
+                                old_end: row_meta.old_end,
+                                written_slot_bit,
+                                alias_mask: 1u64 << item_local,
+                                changed_locals: if ord_shifted {
+                                    1u64 << (item_local + 1)
+                                } else {
+                                    0
+                                },
+                                changed_fields,
+                                after_item,
+                                kept_new: std::mem::take(&mut kept_new),
+                            });
+                        }
+                        let row_res = turn.add_rows(
                             list_instance,
                             node,
                             new_list,
                             &mut scope,
                             depth,
-                            std::iter::once(tracked[t_idx].cur_idx as u32),
-                        )?;
+                            std::iter::once(row_meta.cur_idx as u32),
+                        );
+                        if let Some(p) = turn.patched.take() {
+                            kept_new = p.kept_new;
+                        }
+                        row_res?;
                         new_ranges.push(start..turn.state.instances.len() as u32);
                     }
                     turn.budget.check_time()?;
@@ -1842,6 +1903,7 @@ impl Session<'_> {
                         }
                     });
                 }
+                let mut kept_cursor = 0usize;
                 for (&t_idx, new_r) in patched_indices.iter().zip(&new_ranges) {
                     let old_r = tracked[t_idx].old_start..tracked[t_idx].old_end;
                     self.frame.instances[old_r.start as usize].row_index =
@@ -1851,6 +1913,8 @@ impl Session<'_> {
                         &self.document.constants,
                         &old_r,
                         new_r,
+                        &kept_new,
+                        &mut kept_cursor,
                         &mut remaining,
                         &mut dirty,
                     );
@@ -1942,6 +2006,7 @@ impl Session<'_> {
         let mut rebuilt_map: Vec<Option<Range<u32>>> = vec![None; tracked.len()];
         let mut any_rebuilt_in_order = false;
 
+        let mut kept_cursor = 0usize;
         for (p_idx, (&t_idx, new_r)) in patched_indices.iter().zip(&new_ranges).enumerate() {
             let old_r = tracked[t_idx].old_start..tracked[t_idx].old_end;
             if same_shape[p_idx] {
@@ -1959,6 +2024,8 @@ impl Session<'_> {
                         &self.document.constants,
                         &old_r,
                         new_r,
+                        &kept_new,
+                        &mut kept_cursor,
                         &mut remaining,
                         &mut in_place_dirty,
                     );
@@ -1970,7 +2037,14 @@ impl Session<'_> {
             let new_len_r = (new_r.end - new_r.start) as usize;
             let values = self.values();
             for off in 0..new_len_r {
-                let new_i = &self.frame.instances[new_r.start as usize + off];
+                let new_idx = new_r.start + off as u32;
+                while kept_cursor < kept_new.len() && kept_new[kept_cursor].end <= new_idx {
+                    kept_cursor += 1;
+                }
+                if kept_cursor < kept_new.len() && kept_new[kept_cursor].contains(&new_idx) {
+                    continue;
+                }
+                let new_i = &self.frame.instances[new_idx as usize];
                 if new_i.identity.0 >= old_next_identity {
                     continue;
                 }

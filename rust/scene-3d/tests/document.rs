@@ -1175,3 +1175,124 @@ fn group_body_builds_shapes_from_descendant_meshes_and_answers_queries() {
     assert_eq!(body.rotation, [0., 0., 0., 1.]);
     assert!(body.mass > 0.);
 }
+
+#[test]
+fn document_fills_reuses_compiled_programs_and_invalidates_across_documents() {
+    use loom_runtime::display::SceneShader;
+    use loom_runtime::identity::InstanceId;
+    use loom_scene_3d::{DocumentFills, FillPictures};
+
+    let doc_a = compile(
+        r##"
+        shader glow """
+        LOOM_FILL(glow) {
+            float2 uv = position / max(u.targetSize, float2(1.0));
+            float wave = 0.5 + 0.5 * sin(uv.x * 6.28318 + u.time);
+            return half4(half(wave), 0.25h, 0.5h, 1.0h);
+        }
+        """
+        MetalView("glow").frame(width: 16, height: 16)
+        "##,
+    );
+    let doc_b = compile(
+        r##"
+        shader glow """
+        LOOM_FILL(glow) {
+            return half4(0.0h, 1.0h, 0.0h, 1.0h);
+        }
+        """
+        MetalView("glow").frame(width: 16, height: 16)
+        "##,
+    );
+    let session_a = Session::open(
+        decode(&doc_a, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let session_b = Session::open(
+        decode(&doc_b, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let make_shader = |seconds: f32, moving: bool| SceneShader {
+        name: "glow".into(),
+        arguments: Default::default(),
+        seconds,
+        moving,
+        blurs: Vec::new(),
+        starts: Vec::new(),
+        columns: 0,
+        textures: [None, None],
+        instances: None,
+        glyph_atlas: None,
+    };
+
+    let mut fills = DocumentFills::default();
+    let empty = FillPictures::default();
+    fills.begin(&session_a);
+    let first = fills
+        .render_with_pictures(
+            &session_a,
+            Some(InstanceId(1)),
+            &make_shader(0.0, false),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    fills.begin(&session_a);
+    let second = fills
+        .render_with_pictures(
+            &session_a,
+            Some(InstanceId(1)),
+            &make_shader(0.0, false),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first.pixels, &second.pixels));
+
+    fills.begin(&session_a);
+    let moved = fills
+        .render_with_pictures(
+            &session_a,
+            Some(InstanceId(1)),
+            &make_shader(1.0, true),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    let mut fresh = DocumentFills::default();
+    fresh.begin(&session_a);
+    let expected = fresh
+        .render_with_pictures(
+            &session_a,
+            Some(InstanceId(1)),
+            &make_shader(1.0, true),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    assert_eq!(moved.pixels.as_ref(), expected.pixels.as_ref());
+
+    fills.begin(&session_b);
+    let switched = fills
+        .render_with_pictures(
+            &session_b,
+            Some(InstanceId(2)),
+            &make_shader(0.0, false),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    assert_eq!(&switched.pixels[..4], &[0, 255, 0, 255]);
+}

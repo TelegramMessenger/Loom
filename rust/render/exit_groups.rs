@@ -111,7 +111,6 @@ pub(super) struct Source {
     alpha: f64,
     id: u64,
     items: Range<usize>,
-    skip: Vec<usize>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
     shadow_alphas: std::collections::BTreeMap<usize, f64>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
@@ -231,14 +230,13 @@ pub(super) fn walk(
             (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
         };
         let waves = batch.waves.iter().filter(is_drawn).copied().collect();
-        let skip = batch.exit_skips.iter().copied().filter(|at| (start..end).contains(at)).collect();
         let drops = batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect();
         let shadow_alphas = batch.exit_shadows.range(start..end)
             .map(|(&at, &alpha)| (at - start, alpha))
             .collect();
         batch.sources.push(Source {
             waves, scroll_snap: batch.scroll_snap, lenses, joined, alpha, id: source.id, items: start..end,
-            arrivals, skip, drops, shadow_alphas, fades, colors, matched, saved: None,
+            arrivals, drops, shadow_alphas, fades, colors, matched, saved: None,
         });
     }
     Ok(())
@@ -303,9 +301,6 @@ pub(super) fn preserve(sources: &mut [Source]) {
             *at = shift(*at);
         }
         for (at, _) in &mut source.waves {
-            *at = shift(*at);
-        }
-        for at in &mut source.skip {
             *at = shift(*at);
         }
         source.saved = Some(frame.clone());
@@ -420,7 +415,6 @@ impl Groups {
                     batch.spend(child.record.items.len())?;
                 }
                 if geometry.is_some()
-                    && source.skip.is_empty()
                     && source.matched.is_empty()
                     && source.fades.is_empty()
                     && source.colors.is_empty()
@@ -496,9 +490,6 @@ impl Groups {
                             }
                             let Some(item) = items.get(local) else { break };
                             let index = source.items.start + local;
-                            if source.skip.contains(&index) {
-                                continue;
-                            }
                             if has_skipped
                                 && source.matched.iter().any(|(span, element)| {
                                     span.contains(&index)
@@ -1049,7 +1040,6 @@ mod tests {
             alpha: 1.,
             id: 7,
             items: 1..2,
-            skip: Vec::new(),
             arrivals: Vec::new(),
             drops: Default::default(),
             shadow_alphas: Default::default(),
@@ -1097,7 +1087,6 @@ mod tests {
             alpha: 1.,
             id: 42,
             items: 0..1,
-            skip: Vec::new(),
             fades: Vec::new(),
             matched: Vec::new(),
             saved: None,
@@ -1184,7 +1173,6 @@ mod tests {
             lenses: Vec::new(),
             joined: Vec::new(),
             alpha: 1.,
-            skip: Vec::new(),
             arrivals: Vec::new(),
             shadow_alphas: Default::default(),
             fades: Vec::new(),
@@ -1227,11 +1215,6 @@ mod tests {
     }
 
     #[test]
-    fn skipped_hosted_media_items_are_not_replayed() {
-        replay_quad(0., 0., 1.);
-    }
-
-    #[test]
     fn a_leaving_quad_follows_the_difference_of_two_snapped_scroll_offsets() {
         assert_eq!(replay_quad(2.375, 1.625, 1.), gpui::px(0.));
         assert_eq!(replay_quad(2.375, 1.625, 2.), gpui::px(1.));
@@ -1256,15 +1239,8 @@ mod tests {
             Default::default(),
             Default::default(),
         );
-        let data = std::sync::Arc::new(gpui::RenderImage::from_frames(std::iter::empty()));
-        let image = Shape::Image(crate::desktop::media::Draw::fitted(
-            bounds,
-            Default::default(),
-            data,
-        ));
         host::stage(|s| {
             s.frame.items.push(Item { clip: bounds, curve: Default::default(), shape: quad });
-            s.frame.items.push(Item { clip: bounds, curve: Default::default(), shape: image });
         });
         let recorded = host::end().frame.clone().unwrap();
         let pic_frame = Frame { x: 0., y: 0., width: 24., height: 24. };
@@ -1277,8 +1253,7 @@ mod tests {
                     joined: Vec::new(),
                     alpha: 1.,
                     id: 42,
-                    items: 0..2,
-                    skip: vec![1],
+                    items: 0..1,
                     arrivals: Vec::new(),
                     drops: Default::default(),
                     shadow_alphas: Default::default(),

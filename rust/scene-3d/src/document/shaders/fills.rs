@@ -367,9 +367,46 @@ struct Kept {
     shown: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct SourceKey {
+    document: usize,
+    nodes: usize,
+    node_count: usize,
+    instructions: usize,
+    instruction_count: usize,
+    meta: Option<loom_runtime::model::Value>,
+}
+
+impl SourceKey {
+    fn of(session: &Session<'_>) -> Self {
+        let doc = session.document();
+        Self {
+            document: std::ptr::from_ref(doc) as usize,
+            nodes: doc.tree.nodes.as_ptr() as usize,
+            node_count: doc.tree.nodes.len(),
+            instructions: doc.program.instructions.as_ptr() as usize,
+            instruction_count: doc.program.instructions.len(),
+            meta: doc.meta,
+        }
+    }
+}
+
+struct CompiledFill {
+    cost: u64,
+    machine: Arc<Machine<16>>,
+}
+
+struct CompiledInstance {
+    work: f64,
+    machine: Arc<Machine<16>>,
+}
+
 #[derive(Default)]
 pub struct DocumentFills {
+    source: Option<SourceKey>,
     programs: Programs,
+    compiled_fills: HashMap<String, CompiledFill>,
+    compiled_instances: HashMap<String, CompiledInstance>,
     kept: HashMap<InstanceId, Kept>,
     remaining: usize,
     spent: f64,
@@ -492,8 +529,14 @@ fn sampled(shader: &SceneShader, pictures: &FillPictures, image: Image, uv: [f32
 
 impl DocumentFills {
     pub fn begin(&mut self, session: &Session<'_>) {
-        self.programs
-            .begin(session.values(), session.document().meta);
+        let key = SourceKey::of(session);
+        if self.source != Some(key) {
+            self.programs
+                .begin(session.values(), session.document().meta);
+            self.compiled_fills.clear();
+            self.compiled_instances.clear();
+            self.source = Some(key);
+        }
         self.kept.retain(|_, kept| std::mem::take(&mut kept.shown));
         self.spent = 0.;
         self.recorded = 0.;
@@ -524,11 +567,24 @@ impl DocumentFills {
         if let Some(instances) = shader.instances.as_deref() {
             return self.render_instances(session, shader, instances, size, scale, atlas, pictures);
         }
-        let program = self
-            .programs
-            .lookup(session.values(), &shader.name, Kind::Fill)?;
-        let cost = Coster::cost(&program);
-        self.keep(element, cost, shader, size, scale, pictures, || Machine::with_slopes(&program).ok())
+        let (cost, machine) = if let Some(entry) = self.compiled_fills.get(shader.name.as_ref()) {
+            (entry.cost, Arc::clone(&entry.machine))
+        } else {
+            let program = self
+                .programs
+                .lookup(session.values(), &shader.name, Kind::Fill)?;
+            let cost = Coster::cost(&program);
+            let machine = Arc::new(Machine::with_slopes(&program).ok()?);
+            self.compiled_fills.insert(
+                shader.name.as_ref().to_owned(),
+                CompiledFill {
+                    cost,
+                    machine: Arc::clone(&machine),
+                },
+            );
+            (cost, machine)
+        };
+        self.keep(element, cost, shader, size, scale, pictures, || Some((*machine).clone()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -587,20 +643,30 @@ impl DocumentFills {
         {
             return None;
         }
-        let program = self
+        let compiled = if let Some(entry) = self.compiled_instances.get(shader.name.as_ref()) {
+            Some(((*entry.machine).clone(), entry.work))
+        } else if let Some(p) = self
             .programs
-            .lookup(session.values(), &shader.name, Kind::Instance);
-        let machine = match &program {
-            Some(p) => {
-                let m = Machine::<16>::new(p).ok()?;
-                if !m.cost().is_finite() {
-                    return None;
-                }
-                Some(m)
+            .lookup(session.values(), &shader.name, Kind::Instance)
+        {
+            let m = Machine::<16>::new(&p).ok()?;
+            if !m.cost().is_finite() {
+                return None;
             }
-            None => None,
+            let work = m.cost().max(p.work().unwrap_or(1.));
+            let machine = Arc::new(m);
+            self.compiled_instances.insert(
+                shader.name.as_ref().to_owned(),
+                CompiledInstance {
+                    work,
+                    machine: Arc::clone(&machine),
+                },
+            );
+            Some(((*machine).clone(), work))
+        } else {
+            None
         };
-        if machine.is_none() && (shader.name.as_ref() != "atlas" || atlas.is_none()) {
+        if compiled.is_none() && (shader.name.as_ref() != "atlas" || atlas.is_none()) {
             return None;
         }
         const RECORD_SIDE: f64 = 512.;
@@ -621,11 +687,11 @@ impl DocumentFills {
         } else {
             MOVING_BUDGET.min((MOVING_BUDGET - self.recorded).max(MOVING_BUDGET / 16.))
         };
-        let weight = PIXEL_WORK
-            + match (&program, &machine) {
-                (Some(p), Some(m)) => m.cost().max(p.work().unwrap_or(1.)),
-                _ => 0.,
-            };
+        let (machine, weight_extra) = match compiled {
+            Some((m, work)) => (Some(m), work),
+            None => (None, 0.),
+        };
+        let weight = PIXEL_WORK + weight_extra;
         let (packed, quads) = pack_instances(instances, atlas);
         let mut fit = whole;
         let (mut width, mut height) = (side(size[0], fit), side(size[1], fit));
