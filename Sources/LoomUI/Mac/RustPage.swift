@@ -487,6 +487,20 @@ package struct LoomRustReader {
     }
 }
 
+private final class GrownText {
+    private let box: TextBox, key: TextRasterizer.Key
+    let streamed: StreamedText?
+    var bands: [CALayer]
+
+    init(_ box: TextBox, _ key: TextRasterizer.Key, after old: GrownText?) {
+        let old = old.flatMap { box.continues($0.box) ? $0 : nil }
+        (self.box, self.key) = (box, key)
+        streamed = old.map { $0.streamed ?? StreamedText() }
+        bands = old?.bands ?? []
+        if let old { TextRasterizer.shared.discard(old.key) }
+    }
+}
+
 final class LoomRustSession: LoomPageSession {
     private struct Host { weak var session: LoomRustSession? }
     private static var hosts: [UInt64: Host] = [:], next: UInt64 = 0
@@ -1002,7 +1016,21 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else { return paint(nil, .center) }
             let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: LoomRasterSpace.sRGB)
             let gravity = TextRasterizer.Plan.gravity(plan.mode)
-            if let cached = TextRasterizer.shared.hit(plan.key, box: box) { return paint(cached, gravity) }
+            let cached = TextRasterizer.shared.hit(plan.key, box: box)
+            if StreamedText.fillsBands(box, plan) {
+                return LoomMacPaintGrown(scale, gravity) { layer, kept in
+                    let grown = GrownText(box, plan.key, after: kept as? GrownText)
+                    if let cached { grown.bands = []; layer.contents = cached; return grown }
+                    let origin = grown.streamed == nil ? nil : StreamedText.origin(box, plan, in: size)
+                    TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: false, streamed: origin == nil ? nil : grown.streamed, banded: origin != nil, store: !TextLayer.storable(box)) { drawing in
+                        if case let .bands(bands) = drawing, let origin { StreamedText.show(bands, on: layer, layers: &grown.bands, at: origin, scale: scale); return }
+                        grown.bands = []
+                        if case let .image(image) = drawing { layer.contents = image } else { layer.contents = nil }
+                    }
+                    return grown
+                }
+            }
+            if let cached { return paint(cached, gravity) }
             if let entry, pendingTextRasters.count < Self.textAnswers.countLimit {
                 pendingTextRasters.append {
                     guard let image = TextRasterizer.shared.hit(plan.key, box: box) else { return }
@@ -1045,6 +1073,17 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         renderer.scale = view.renderer.scale; renderer.textSystem = view.textSystem; renderer.images = view.renderer.images; renderer.trust = view.trust
         renderer.isPiece = true; renderer.shaderLibrary = view.renderer.shaderLibrary; renderer.portableShaders = view.renderer.portableShaders; renderer.hostedLayers = view.renderer.hostedLayers
         return renderer
+    }
+
+    private func resizePicture(_ old: Drawn, id: UInt64, size: CGSize) -> CALayer? {
+        guard let element = old.elements.first, element.renderObject is ImageLayer, old.layer.superlayer != nil, old.renderer.images === view.renderer.images,
+              !view.nativeKinds.contains(.image) else { return nil }
+        element.place(size)
+        element.touched = true
+        element.dirty = [.layout, .paint]
+        old.renderer.render(element, removed: [], animation: 0, rootFrame: CGRect(origin: .zero, size: size))
+        drawn[id] = Drawn(request: old.request, size: size, theme: old.theme, scale: old.scale, elements: old.elements, renderer: old.renderer, layer: old.layer)
+        return old.layer
     }
 
     private func resource(_ kind: LoomMacResource, _ identity: UInt64, _ instance: UInt32, _ frame: CGRect) -> Any? {
@@ -1105,6 +1144,8 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
                 return paint
             }
         }
+        if kind == .picture, let old, old.theme == theme, old.scale == view.renderer.scale, old.request.count == count, old.request.elementsEqual(raw[..<count]),
+           let layer = resizePicture(old, id: id, size: frame.size) { return layer }
         guard let rows = reader.rows() else { return nil }
         let bytes = owned ?? Array(raw[0 ..< count])
         if kind == .glass || kind == .glassGroup { return surface(id, rows, bytes, frame, theme, group: kind == .glassGroup) }
@@ -1479,8 +1520,9 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         if selectionMark.superlayer === space { selectionMark.removeFromSuperlayer(); showSelection() }
     }
 
+    var isColored: Bool { !fills.isEmpty || !ripples.isEmpty }
     private func placeFills() {
-        guard !fills.isEmpty || !ripples.isEmpty else { return }
+        guard isColored else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         for (key, fill) in fills where fill.element == nil { fill.layer.removeFromSuperlayer(); fills[key] = nil }
         dropFadedRipples()
@@ -1564,8 +1606,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         layer.insertSublayer(root, above: view.content)
         display.lowerRoot.actions = root.actions
         display.upperRoot.actions = root.actions
-        display.upperRoot.masksToBounds = true
-        display.lowerRoot.masksToBounds = true
+        display.upperRoot.masksToBounds = true; display.lowerRoot.masksToBounds = true
         display.lowerRoot.zPosition = LoomView.belowPlaneZ
         layer.insertSublayer(display.lowerRoot, at: 0)
     }
@@ -1888,7 +1929,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         let origin = TextLayer.origin(box, bounds: CGRect(origin: .zero, size: letters.bounds.size), inset: Insets(), align: element.style.textAlign)
         LoomLayerTransaction.begin(animated: false)
         defer { LoomLayerTransaction.commit() }
-        let content = letters.sublayers?.last { $0 !== selectionMark }, plane = content == nil ? parent : letters
+        let content = letters.sublayers?.first { $0 !== selectionMark }, plane = content == nil ? parent : letters
         selectionMark.position = content == nil ? CGPoint(x: letters.position.x + origin.x, y: letters.position.y + origin.y) : origin
         selectionMark.contentsScale = view.renderer.scale
         selectionMark.path = path
