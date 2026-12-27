@@ -296,15 +296,24 @@ impl Machine<'_, '_> {
                 Local(id) => locals.get(id as usize).copied().unwrap_or(Value::Null),
                 Field(id) => {
                     let v = self.pop(base);
-                    if matches!(v, Value::String(_)) {
-                        self.budget.instruction(self.value_cost(v, false)?)?;
-                    }
-                    let field = doc.constants.string(id).ok_or(Error::InvalidReference)?;
-                    match (v, field) {
-                        (Value::String(_), "upper") => self.text_builtin(2, &[v])?,
-                        (Value::String(_), "lower") => self.text_builtin(3, &[v])?,
-                        (Value::String(_), "count") => self.text_builtin(0, &[v])?,
-                        _ => self.values().lookup(v, field)?,
+                    match v {
+                        Value::Record(rec_id) => {
+                            self.arena.lookup_record_field(&doc.constants, rec_id, id)?
+                        }
+                        Value::String(_) => {
+                            self.budget.instruction(self.value_cost(v, false)?)?;
+                            let field = doc.constants.string(id).ok_or(Error::InvalidReference)?;
+                            match field {
+                                "upper" => self.text_builtin(2, &[v])?,
+                                "lower" => self.text_builtin(3, &[v])?,
+                                "count" => self.text_builtin(0, &[v])?,
+                                _ => self.values().lookup(v, field)?,
+                            }
+                        }
+                        _ => {
+                            let field = doc.constants.string(id).ok_or(Error::InvalidReference)?;
+                            self.values().lookup(v, field)?
+                        }
                     }
                 }
                 Index => {

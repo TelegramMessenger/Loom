@@ -53,9 +53,23 @@ impl KnownOrders {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FieldSlot {
+    keys_start: u32,
+    pos: u32,
+}
+
+const EMPTY_FIELD_SLOT: FieldSlot = FieldSlot {
+    keys_start: u32::MAX,
+    pos: u32::MAX,
+};
+
+const FIELD_CACHE_WAYS: usize = 4;
+
 #[derive(Default)]
 pub(crate) struct Arena {
     orders: KnownOrders,
+    field_cache: Vec<[FieldSlot; FIELD_CACHE_WAYS]>,
     pub(crate) pending: Vec<Value>,
     moved: Vec<u32>,
     pub(crate) app: bool,
@@ -732,12 +746,117 @@ impl Arena {
             bytes: self.bytes,
         }
     }
+    #[inline]
+    pub(crate) fn lookup_record_field(
+        &mut self,
+        constants: &Constants<'_>,
+        rec_id: u32,
+        field_id: StringId,
+    ) -> Result<Value> {
+        if rec_id >= DYNAMIC && field_id.0 < DYNAMIC {
+            let &(keys_range, vals_range) = self
+                .records
+                .get((rec_id - DYNAMIC) as usize)
+                .ok_or(Error::InvalidReference)?;
+            if keys_range.count == 0 {
+                constants.string(field_id).ok_or(Error::InvalidReference)?;
+                return Ok(Value::Null);
+            }
+            let tag = keys_range.start;
+            let idx = field_id.0 as usize;
+            if let Some(slots) = self.field_cache.get_mut(idx) {
+                if slots[0].keys_start == tag {
+                    let pos = slots[0].pos;
+                    if pos == u32::MAX {
+                        return Ok(Value::Null);
+                    }
+                    return self
+                        .items
+                        .get(vals_range.start as usize + pos as usize)
+                        .copied()
+                        .ok_or(Error::InvalidReference);
+                }
+                for way in 1..FIELD_CACHE_WAYS {
+                    if slots[way].keys_start == tag {
+                        let hit = slots[way];
+                        slots.swap(0, way);
+                        let pos = hit.pos;
+                        if pos == u32::MAX {
+                            return Ok(Value::Null);
+                        }
+                        return self
+                            .items
+                            .get(vals_range.start as usize + pos as usize)
+                            .copied()
+                            .ok_or(Error::InvalidReference);
+                    }
+                }
+            }
+            return self.lookup_record_field_miss(constants, keys_range, vals_range, field_id);
+        }
+        self.lookup_record_field_fallback(constants, rec_id, field_id)
+    }
+
+    #[cold]
+    fn lookup_record_field_miss(
+        &mut self,
+        constants: &Constants<'_>,
+        keys_range: TableRange,
+        vals_range: TableRange,
+        field_id: StringId,
+    ) -> Result<Value> {
+        let field = constants.string(field_id).ok_or(Error::InvalidReference)?;
+        let keys = keys_range
+            .slice(&self.keys)
+            .ok_or(Error::InvalidReference)?;
+        let values = vals_range
+            .slice(&self.items)
+            .ok_or(Error::InvalidReference)?;
+        let pos = Values {
+            constants,
+            arena: self,
+        }
+        .field_position(keys, field)?;
+        let out = pos.map_or(Value::Null, |i| values[i]);
+        let stored_pos = pos.map_or(u32::MAX, |i| i as u32);
+        let idx = field_id.0 as usize;
+        if idx >= self.field_cache.len() {
+            self.field_cache
+                .resize(idx + 1, [EMPTY_FIELD_SLOT; FIELD_CACHE_WAYS]);
+        }
+        let slots = &mut self.field_cache[idx];
+        slots.copy_within(0..FIELD_CACHE_WAYS - 1, 1);
+        slots[0] = FieldSlot {
+            keys_start: keys_range.start,
+            pos: stored_pos,
+        };
+        Ok(out)
+    }
+
+    #[cold]
+    fn lookup_record_field_fallback(
+        &self,
+        constants: &Constants<'_>,
+        rec_id: u32,
+        field_id: StringId,
+    ) -> Result<Value> {
+        let field = constants.string(field_id).ok_or(Error::InvalidReference)?;
+        Values {
+            constants,
+            arena: self,
+        }
+        .lookup(Value::Record(rec_id), field)
+    }
+
     pub(crate) fn rewind(&mut self, m: ArenaMark) {
         self.string_field = None;
         self.ends.truncate(m.ends);
         self.text
             .truncate(self.ends.last().copied().unwrap_or(0) as usize);
         self.items.truncate(m.items);
+        if self.keys.len() > m.keys && !self.field_cache.is_empty() {
+            self.field_cache.clear();
+        }
         self.keys.truncate(m.keys);
         for known in &mut self.orders.known {
             known.shape = known
@@ -1118,6 +1237,128 @@ mod tests {
         assert_eq!(
             dest.string(StringId(u32::MAX)),
             Err(Error::InvalidReference)
+        );
+    }
+
+    #[test]
+    fn field_cache_hits_evicts_and_returns_null_for_missing_fields() {
+        let c = Constants::from_strings(vec!["a", "b", "c", "d", "missing"]);
+        let mut a = Arena::default();
+        let Value::Record(r0) = Input::Record(&[]).value(&c, &mut a).unwrap() else {
+            panic!()
+        };
+        let Value::Record(r1) = Input::Record(&[("a", Input::Int(10)), ("b", Input::Int(20))])
+            .value(&c, &mut a)
+            .unwrap()
+        else {
+            panic!()
+        };
+        let Value::Record(r2) = Input::Record(&[("b", Input::Int(30)), ("c", Input::Int(40))])
+            .value(&c, &mut a)
+            .unwrap()
+        else {
+            panic!()
+        };
+        let Value::Record(r3) = Input::Record(&[
+            ("a", Input::Int(50)),
+            ("b", Input::Int(60)),
+            ("c", Input::Int(70)),
+        ])
+        .value(&c, &mut a)
+        .unwrap() else {
+            panic!()
+        };
+        let Value::Record(r4) = Input::Record(&[("c", Input::Int(80)), ("d", Input::Int(90))])
+            .value(&c, &mut a)
+            .unwrap()
+        else {
+            panic!()
+        };
+        let Value::Record(r5) = Input::Record(&[("a", Input::Int(100)), ("d", Input::Int(110))])
+            .value(&c, &mut a)
+            .unwrap()
+        else {
+            panic!()
+        };
+        let (id_a, id_b, id_c, id_d, id_m) = (
+            StringId(0),
+            StringId(1),
+            StringId(2),
+            StringId(3),
+            StringId(4),
+        );
+        for _ in 0..3 {
+            assert_eq!(a.lookup_record_field(&c, r0, id_a).unwrap(), Value::Null);
+            assert_eq!(a.lookup_record_field(&c, r1, id_a).unwrap(), Value::Int(10));
+            assert_eq!(a.lookup_record_field(&c, r1, id_b).unwrap(), Value::Int(20));
+            assert_eq!(a.lookup_record_field(&c, r1, id_c).unwrap(), Value::Null);
+            assert_eq!(a.lookup_record_field(&c, r1, id_m).unwrap(), Value::Null);
+            assert_eq!(a.lookup_record_field(&c, r2, id_a).unwrap(), Value::Null);
+            assert_eq!(a.lookup_record_field(&c, r2, id_b).unwrap(), Value::Int(30));
+            assert_eq!(a.lookup_record_field(&c, r2, id_c).unwrap(), Value::Int(40));
+            assert_eq!(a.lookup_record_field(&c, r3, id_a).unwrap(), Value::Int(50));
+            assert_eq!(a.lookup_record_field(&c, r3, id_b).unwrap(), Value::Int(60));
+            assert_eq!(a.lookup_record_field(&c, r3, id_c).unwrap(), Value::Int(70));
+            assert_eq!(a.lookup_record_field(&c, r4, id_a).unwrap(), Value::Null);
+            assert_eq!(a.lookup_record_field(&c, r4, id_c).unwrap(), Value::Int(80));
+            assert_eq!(a.lookup_record_field(&c, r4, id_d).unwrap(), Value::Int(90));
+            assert_eq!(
+                a.lookup_record_field(&c, r5, id_a).unwrap(),
+                Value::Int(100)
+            );
+            assert_eq!(
+                a.lookup_record_field(&c, r5, id_d).unwrap(),
+                Value::Int(110)
+            );
+            assert_eq!(a.lookup_record_field(&c, r0, id_a).unwrap(), Value::Null);
+        }
+        assert_eq!(
+            a.lookup_record_field(&c, r0, StringId(99)),
+            Err(Error::InvalidReference)
+        );
+        assert_eq!(
+            a.lookup_record_field(&c, r1, StringId(99)),
+            Err(Error::InvalidReference)
+        );
+        assert_eq!(
+            a.lookup_record_field(&c, DYNAMIC | 999, id_a),
+            Err(Error::InvalidReference)
+        );
+    }
+
+    #[test]
+    fn field_cache_invalidates_when_rewind_truncates_keys() {
+        let c = Constants::from_strings(vec!["alpha", "beta", "gamma"]);
+        let mut a = Arena::default();
+        let mark = a.mark();
+        let Value::Record(first) =
+            Input::Record(&[("alpha", Input::Int(1)), ("beta", Input::Int(2))])
+                .value(&c, &mut a)
+                .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            a.lookup_record_field(&c, first, StringId(1)).unwrap(),
+            Value::Int(2)
+        );
+        assert!(!a.field_cache.is_empty());
+        a.rewind(mark);
+        assert!(a.field_cache.is_empty());
+        let Value::Record(second) =
+            Input::Record(&[("beta", Input::Int(99)), ("gamma", Input::Int(77))])
+                .value(&c, &mut a)
+                .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            a.lookup_record_field(&c, second, StringId(1)).unwrap(),
+            Value::Int(99)
+        );
+        assert_eq!(
+            a.lookup_record_field(&c, second, StringId(0)).unwrap(),
+            Value::Null
         );
     }
 }

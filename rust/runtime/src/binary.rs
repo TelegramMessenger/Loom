@@ -88,6 +88,14 @@ impl<'a> Constants<'a> {
         let (keys, values) = self.records.get(id as usize)?;
         Some((keys.slice(&self.keys)?, values.slice(&self.values)?))
     }
+
+    #[cfg(test)]
+    pub(crate) fn from_strings(strings: Vec<&'a str>) -> Self {
+        Self {
+            strings,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
