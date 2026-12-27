@@ -3156,6 +3156,7 @@ dependencies = [
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-svg",
  "loom-text-tools",
  "loom-vectors",
 ]
@@ -3308,8 +3309,14 @@ dependencies = [
  "loom-motion",
  "loom-raster-3d",
  "loom-runtime",
+ "loom-shader-program",
  "loom-terrain-particles",
+ "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-shader-program"
+version = "0.1.0"
 
 [[package]]
 name = "loom-spelling"
@@ -3317,6 +3324,10 @@ version = "0.1.0"
 
 [[package]]
 name = "loom-strings"
+version = "0.1.0"
+
+[[package]]
+name = "loom-svg"
 version = "0.1.0"
 
 [[package]]

@@ -2,7 +2,7 @@
 
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, charts, find, free,
-    radial, read, regex, spelling, text_tools,
+    radial, read, regex, spelling, svg, text_tools,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -435,6 +435,20 @@ extern "C" fn loom_text_has_complete_link_tail(
     guard(false, || {
         lend(text, length, |text| {
             text.is_some_and(|text| loom_text_tools::has_complete_tail(text, start..end))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_svg_compile(
+    source: *const u8,
+    length: usize,
+    limits: *const u64,
+    count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(source, length, |source| {
+            lend(limits, count, |limits| svg::compile(source, limits))
         })
     })
 }

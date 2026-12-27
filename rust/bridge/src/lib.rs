@@ -10,6 +10,7 @@ mod regex;
 mod spelling;
 mod vectors;
 mod text_tools;
+mod svg;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};
