@@ -183,6 +183,7 @@ pub struct PageLayout {
     pub(super) scratch: ScrollScratch,
     serial: u64,
     pub(crate) paints: Vec<Paint>,
+    pub(crate) raised: usize,
     pub(crate) reaches: Vec<Reach>,
     pub(crate) turn: u64,
     pub(crate) effects: EffectTable,
@@ -247,6 +248,7 @@ impl Default for PageLayout {
             scratch: ScrollScratch::default(),
             serial: PAGES.fetch_add(1, Ordering::Relaxed),
             paints: Vec::new(),
+            raised: 0,
             reaches: Vec::new(),
             effects: EffectTable::default(),
             chart_widths: [0.; 8],
@@ -1257,6 +1259,8 @@ impl PageLayout {
         let repaints = was_reached && *paint != next.paint;
         let clips = paint.clips != next.paint.clips;
         let lifts = paint.depth != next.paint.depth;
+        self.raised += usize::from(next.paint.depth != 0.0);
+        self.raised -= usize::from(paint.depth != 0.0);
         *paint = next.paint;
         let old = if next.pose_still {
             if self.poses.is_empty() { None } else { self.poses.remove(&e) }
