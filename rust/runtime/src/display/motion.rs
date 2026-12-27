@@ -467,6 +467,7 @@ pub(crate) struct Movers {
     pub(super) painted: usize,
     size: [f64; 2],
     pub is_still: bool,
+    pub is_settled: bool,
     pub lending: bool,
     pub time: Option<f64>,
     pub media_offset: f64,
@@ -502,6 +503,7 @@ impl Movers {
         self.painted = 0;
         self.paint = self.paint.wrapping_add(1);
         self.is_still = size != self.size;
+        self.is_settled = !self.lending && self.updates.is_quiet();
         self.size = size;
     }
 

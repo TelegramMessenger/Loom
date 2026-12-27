@@ -1,0 +1,15 @@
+state more = false
+state lit = true
+state red = false
+on add() { more = true }
+on fade() { lit = false }
+on blush() { withAnimation(0.5) { red = true } }
+ScrollView { VStack(spacing: 0) {
+  for i in range(30) key i {
+    HStack {
+      ZStack { Text("row"); if more { Rect().fill("green").frame(width: 9, height: 9).opacity(lit ? 1 : 0).animation(duration: 0.5, curve: "linear") } }.frame(width: 60, height: 40).clip()
+      ZStack { Rect().fill(red ? "#ff0000" : "#0000ff").frame(width: 8, height: 8) }.frame(width: 20, height: 40).clip()
+      ZStack { Rect().fill(red ? "#ff0000" : "#0000ff").frame(width: 7, height: 8) }.frame(width: 20, height: 40).clip().shadow(color: "#000000", radius: 20)
+    }.frame(height: 40)
+  }
+} }.fillWidth().fillHeight()

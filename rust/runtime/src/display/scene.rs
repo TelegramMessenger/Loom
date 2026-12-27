@@ -334,6 +334,11 @@ impl Scope<'_> {
         self.shift.is_some_and(|shift| shift.is_uneven)
     }
 
+    #[inline(always)]
+    fn reach(&self, grid: Grid) -> Frame {
+        if self.is_shifted() { widened_clip(self.clip, 1.0 / grid.backing.max(1.)) } else { self.clip }
+    }
+
     fn transform(&self) -> Affine {
         self.shift.unwrap_or(&Shift::NONE).t
     }
@@ -1132,6 +1137,18 @@ impl Traversal<'_> {
         is_near || self.layout.tree.n(e).has(bit::ROAMS)
     }
 
+    #[inline(always)]
+    fn may_stir(&self, e: u32) -> bool {
+        matches!(self, Self::Layout(page) if page.may_stir(e))
+    }
+
+    fn stirs(&mut self, e: u32) -> bool {
+        match self {
+            Self::Layout(page) => page.stirs(e),
+            Self::Displayed(_) => false,
+        }
+    }
+
     fn moved(&mut self, e: u32, kind: Kind, own: Frame, scope: &Scope, wake: &mut Option<f64>) -> Option<Shown> {
         match self {
             Self::Layout(page) => page.moved(e, kind, own, scope, wake),
@@ -1174,25 +1191,12 @@ impl Traversal<'_> {
             into.overflow = true;
             return;
         }
-        let reach_clip = if scope.is_shifted() {
-            let pad = 1.0 / grid.backing.max(1.);
-            Frame {
-                x: scope.clip.x - pad,
-                y: scope.clip.y - pad,
-                width: scope.clip.width + 2. * pad,
-                height: scope.clip.height + 2. * pad,
-            }
-        } else {
-            scope.clip
-        };
+        let reach_clip = scope.reach(grid);
         if (!scope.transforms || !self.entrances.affects_reach(e)) && !self.reaches_into(e, reach_clip, scope.origin)
             && !(empty(own) && !self.watched.is_empty() && self.watched.contains_key(&e))
         {
-            if scope.stage.is_some()
-                && !empty(reach_clip)
-                && self.reaches_into(e, widened_clip(reach_clip, CULL_MARGIN), scope.origin)
-            {
-                self.move_culled(e, scope, into.depth);
+            if scope.stage.is_some() && self.may_stir(e) {
+                self.move_near(e, scope, grid, into.depth);
             }
             return;
         }
@@ -1266,6 +1270,14 @@ impl Traversal<'_> {
                 self.moved(child, kind, self.layer(child, own), scope, wake);
             }
             self.move_panels(child, scope, depth + 1, wake);
+        }
+    }
+
+    #[inline(never)]
+    fn move_near(&mut self, e: u32, scope: &Scope<'_>, grid: Grid, depth: usize) {
+        let clip = scope.reach(grid);
+        if !empty(clip) && self.stirs(e) && self.reaches_into(e, widened_clip(clip, CULL_MARGIN), scope.origin) {
+            self.move_culled(e, scope, depth);
         }
     }
 
@@ -1690,7 +1702,7 @@ impl Traversal<'_> {
         let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
-            && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN)
+            && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN) && self.stirs(e)
         {
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };

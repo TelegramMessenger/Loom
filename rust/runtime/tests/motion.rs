@@ -6,7 +6,7 @@ use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
 use loom_runtime::layout::style::flag;
-use loom_runtime::layout::tree::NIL;
+use loom_runtime::layout::tree::{Kind, NIL};
 use loom_runtime::model::{Frame, SlotId, Trust};
 use loom_runtime::session::{Event, Input, Session};
 use std::collections::BTreeMap;
@@ -438,4 +438,51 @@ fn a_child_inside_an_offscreen_scroll_within_the_cull_margin_keeps_its_opacity_a
     assert!(scene.commands.iter().any(|command| matches!(command.step, Step::Fill { .. })));
     draw(&mut session, &mut scene, 0.25);
     assert!(!scene.commands.iter().any(|command| matches!(command.step, Step::Fill { .. })));
+}
+
+#[test]
+fn a_motion_that_begins_just_outside_the_window_is_in_its_middle_when_it_comes_into_sight() {
+    let data = bytes(include_str!("fixtures/strip-motion.txt").trim_end());
+    for (first, second) in [("add", "fade"), ("blush", "")] {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        let mut draw = |session: &mut Session<'_>, by: f64, time: f64| {
+            page.show(session, &mut Cells, VIEWPORT).unwrap();
+            let count = session.instances().len();
+            let scroll = (0..count).filter_map(|i| page.element(i)).find(|&e| page.layout.n(e).kind == Kind::Scroll);
+            page.scroll_by(scroll.unwrap(), by);
+            page.show(session, &mut Cells, VIEWPORT).unwrap();
+            page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+            let mut fades = Vec::new();
+            let mut tones = Vec::new();
+            for command in &scene.commands {
+                match command.step {
+                    Step::Group { effect: Effect::Opacity(value), .. } => fades.push(value),
+                    Step::Fill { shell, color } if shell.frame.height == 8.0 && shell.frame.y + 40.0 > VIEWPORT.height => {
+                        tones.push(color[0]);
+                    }
+                    _ => {}
+                }
+            }
+            (fades, tones)
+        };
+        for at in 0..4 {
+            draw(&mut session, if at == 0 { 30.0 } else { 0.0 }, f64::from(at) * 0.02);
+        }
+        for (name, time) in [(first, 0.1), (second, 0.2)] {
+            if !name.is_empty() {
+                session.step(&[Event::Handler(name, &[])]).unwrap();
+            }
+            draw(&mut session, 0.0, time);
+        }
+        for at in 0..10 {
+            draw(&mut session, 0.0, 0.22 + f64::from(at) * 0.02);
+        }
+        let (fades, tones) = draw(&mut session, 40.0, 0.42);
+        if first == "add" {
+            assert!(fades.len() == 11 && fades.iter().all(|&fade| (0.4..0.7).contains(&fade)), "{fades:?}");
+        } else {
+            assert!(tones.len() == 2 && tones.iter().all(|&tone| (0.1..0.95).contains(&tone)), "{tones:?}");
+        }
+    }
 }
