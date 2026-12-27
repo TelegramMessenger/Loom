@@ -104,7 +104,6 @@ struct P3PolyData {
     var polyIndex: Int32
 
     var centroid: V3 { V3(centerAndRadius.x, centerAndRadius.y, centerAndRadius.z) }
-    var interiorRadius: Float { centerAndRadius.w }
 }
 
 struct P3ManifoldPoint {

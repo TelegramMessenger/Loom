@@ -100,19 +100,8 @@ let p3MaxPolyVertices = 64
     return l < 1e-12 ? V3(0, 0, 0) : V3(v.x / l, v.y / l, v.z / l)
 }
 
-@inline(__always) func p3Rotation(_ rotation: Quat) -> Quat {
-    let length = simd_length(rotation.vector)
-    return length > 1e-6 ? Quat(vector: rotation.vector / length) : p3Identity
-}
-
 @inline(__always) func rotate(_ q: Quat, _ v: V3) -> V3 {
     let u = q.imag
-    let t = 2 * simd_cross(u, v)
-    return v + q.real * t + simd_cross(u, t)
-}
-
-@inline(__always) func invRotate(_ q: Quat, _ v: V3) -> V3 {
-    let u = -q.imag
     let t = 2 * simd_cross(u, v)
     return v + q.real * t + simd_cross(u, t)
 }
@@ -135,9 +124,7 @@ public struct P3Transform: Equatable {
         self.q = q
     }
     @inline(__always) func apply(_ v: V3) -> V3 { p + rotate(q, v) }
-    @inline(__always) func invApply(_ v: V3) -> V3 { invRotate(q, v - p) }
     @inline(__always) func mul(_ b: P3Transform) -> P3Transform { P3Transform(p: apply(b.p), q: q * b.q) }
-    @inline(__always) func invMul(_ b: P3Transform) -> P3Transform { P3Transform(p: invRotate(q, b.p - p), q: q.conjugate * b.q) }
 }
 
 public struct P3AABB: Equatable {
