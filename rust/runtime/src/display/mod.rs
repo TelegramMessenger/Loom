@@ -104,6 +104,7 @@ pub(crate) use naps::Naps;
 pub(crate) use defaults::Defaults;
 mod timing;
 mod update;
+mod view_clock;
 mod wallpaper;
 
 pub use affine::Affine;
