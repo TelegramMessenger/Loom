@@ -119,13 +119,17 @@ impl<'a> Writer<'a> {
         }
         self.push(&text[from..]) && self.push("\"")
     }
-    fn places(&mut self) -> Rc<[usize]> {
+    fn places(&mut self) -> Option<Rc<[usize]>> {
         if self.names != self.recent.0 {
+            let is_printable = |key: &&str| key.bytes().all(|b| matches!(b, b' '..=b'~'));
+            if !self.names.iter().all(is_printable) {
+                return None;
+            }
             let mut places: Vec<usize> = (0..self.names.len()).collect();
             places.sort_by(|&a, &b| key_order(self.names[a], self.names[b]));
             self.recent = (self.names.clone(), places.into());
         }
-        self.recent.1.clone()
+        Some(self.recent.1.clone())
     }
     fn value(
         &mut self,
@@ -149,9 +153,9 @@ impl<'a> Writer<'a> {
                     return Ok(false);
                 }
                 if cfg!(target_vendor = "apple") {
-                    if d.trunc() != d {
+                    if d.trunc() != d || d.abs() >= 1e17 {
                         self.slack += 24
-                    } else if d.abs() >= 9_007_199_254_740_992.0 && d.abs() < 1e17 {
+                    } else if d.abs() >= 9_007_199_254_740_992.0 {
                         return Ok(self.push(&(d as i64).to_string()));
                     }
                 }
@@ -183,24 +187,27 @@ impl<'a> Writer<'a> {
                 if depth == 0 || keys.len() > self.nodes || !self.push("{") {
                     return Ok(false);
                 }
-                self.names.clear();
                 let mut sorted = true;
-                let mut printable = true;
                 for &id in keys {
                     let key = v.string(id)?;
                     let Some(left) = self.remaining.checked_sub(key.len()) else {
                         return Ok(false);
                     };
                     self.remaining = left;
-                    self.names.push(key);
                     sorted &= key.bytes().all(|b| b.is_ascii_lowercase());
-                    printable &= key.bytes().all(|b| matches!(b, b' '..=b'~'));
+                }
+                let is_ordered = keys.len() <= 1 || sorted;
+                self.names.clear();
+                if !is_ordered {
+                    for &id in keys {
+                        self.names.push(v.string(id)?);
+                    }
                 }
                 let recent;
-                let order = if keys.len() <= 1 || sorted {
+                let order = if is_ordered {
                     None
-                } else if printable {
-                    recent = self.places();
+                } else if let Some(places) = self.places() {
+                    recent = places;
                     Some(&*recent)
                 } else if orders.is_empty() {
                     self.system = true;
@@ -293,6 +300,62 @@ fn records_are_written_in_the_order_of_swift_without_the_host() {
         v.text(text).unwrap(),
         r#"{"{0}":6,"a":1,"A":0,"chat_id":5,"chat2":3,"chat10":2,"chatId":4}"#
     );
+}
+
+#[test]
+fn records_of_different_keys_keep_their_own_order() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let mut key = |name| match a.push_text(name).unwrap() {
+        Value::String(id) => id,
+        _ => panic!(),
+    };
+    let (outer, inner) = (
+        [key("item"), key("userId")],
+        [key("chat_id"), key("x10"), key("x2")],
+    );
+    let item = a
+        .record(&c, &inner, &[Value::Int(1), Value::Int(2), Value::Int(3)])
+        .unwrap();
+    let row = a.record(&c, &outer, &[item, Value::Int(4)]).unwrap();
+    let rows = a.list(&[row, item, row]).unwrap();
+    let text = encode(&c, &mut a, rows).unwrap();
+    let v = Values {
+        constants: &c,
+        arena: &a,
+    };
+    let item = r#"{"chat_id":1,"x2":3,"x10":2}"#;
+    let row = format!(r#"{{"item":{item},"userId":4}}"#);
+    assert_eq!(v.text(text).unwrap(), format!("[{row},{item},{row}]"));
+}
+
+#[cfg(target_vendor = "apple")]
+#[test]
+fn whole_numbers_are_written_as_foundation_does() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let numbers = [
+        9_007_199_254_740_992.0,
+        -9_007_199_254_740_992.0,
+        99_999_999_999_999_984.0,
+        1e17,
+        -0.0,
+    ];
+    let list = a.list(&numbers.map(Value::Double)).unwrap();
+    let text = encode(&c, &mut a, list).unwrap();
+    let v = Values {
+        constants: &c,
+        arena: &a,
+    };
+    assert_eq!(
+        v.text(text).unwrap(),
+        "[9007199254740992,-9007199254740992,99999999999999984,1e+17,-0]"
+    );
+    let long = a.list(&[Value::Double(1e23); 3000]).unwrap();
+    assert!(matches!(
+        encode(&c, &mut a, long),
+        Err(Error::Unsupported(_))
+    ));
 }
 
 #[test]

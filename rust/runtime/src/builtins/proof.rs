@@ -1500,3 +1500,22 @@ fn joining_numbers_keeps_their_text_and_the_byte_limit() {
     assert_eq!(joined.len(), STRING_BYTES);
     assert_eq!(join(v, &[Int(1), Double(2.5)], &sep).unwrap(), None);
 }
+
+#[test]
+fn percent_encode_answers_every_part_without_the_host() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let host = a.push_text("host").unwrap();
+    let address = a.push_text("[::1]").unwrap();
+    let path = a.push_text("a:b/c:d").unwrap();
+    let long = a.push_text(&" ".repeat(STRING_BYTES / 2)).unwrap();
+    assert_eq!(call(&c, &mut a, 108, &[address, host]), Ok(address));
+    assert_eq!(call(&c, &mut a, 108, &[address, Int(1)]), Ok(Null));
+    assert_eq!(call(&c, &mut a, 108, &[long]), Ok(Null));
+    let encoded = call(&c, &mut a, 108, &[path]).unwrap();
+    let v = Values {
+        constants: &c,
+        arena: &a,
+    };
+    assert_eq!(v.text(encoded).unwrap(), "a%3Ab/c:d");
+}
