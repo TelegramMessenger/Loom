@@ -39,7 +39,7 @@ pub(crate) fn open(affixes: Option<&[u8]>, words: Option<&[u8]>) -> LoomBridgeAn
 
 pub(crate) fn accepts_one(dictionary: u64, word: Option<&[c_char]>) -> bool {
     let Some((dictionary, word)) = find::<Dictionary>(dictionary).zip(word) else {
-        return false;
+        return true;
     };
     if word.len() <= 64 {
         let mut bytes = [0u8; 64];
@@ -379,8 +379,8 @@ mod tests {
         assert!(accepts_one(opened.id, Some(&chars("worlds"))));
         assert!(!accepts_one(opened.id, Some(&chars("wrold"))));
         assert!(accepts_one(opened.id, Some(&[])));
-        assert!(!accepts_one(999_999, Some(&chars("hello"))));
-        assert!(!accepts_one(opened.id, None));
+        assert!(accepts_one(999_999, Some(&chars("wrold"))));
+        assert!(accepts_one(opened.id, None));
 
         let batch = pack(&["hello", "worlds", "wrold", ""]);
         let mut out = vec![0u8; 4];

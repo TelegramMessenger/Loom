@@ -40,7 +40,7 @@ public final class LoomSpellingDictionary: Sendable {
         let state = withExtendedLifetime(dictionaries) {
             loom_spelling_accepts(ids, ids.count, packed, packed.count, &output, output.count)
         }
-        guard state == LOOM_BRIDGE_DONE else { return Array(repeating: false, count: words.count) }
+        guard state == LOOM_BRIDGE_DONE else { return Array(repeating: true, count: words.count) }
         return output.map { $0 != 0 }
     }
 

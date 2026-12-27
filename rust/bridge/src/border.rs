@@ -286,7 +286,7 @@ extern "C" fn loom_spelling_accepts_one(
     word: *const std::ffi::c_char,
     length: usize,
 ) -> bool {
-    guard(false, || {
+    guard(true, || {
         lend(word, length, |word| spelling::accepts_one(dictionary, word))
     })
 }
@@ -2242,7 +2242,7 @@ mod spelling_tests {
             wrold.as_ptr(),
             wrold.len()
         ));
-        assert!(!loom_spelling_accepts_one(opened.id, null(), 1));
+        assert!(loom_spelling_accepts_one(opened.id, null(), 1));
 
         let word: Vec<u16> = "wrold".encode_utf16().collect();
         let ids = [opened.id];
