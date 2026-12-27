@@ -2125,6 +2125,10 @@ impl Controls {
                 .targets
                 .get(id as usize)
                 .is_none_or(|t| t.control.busy || t.scroll.is_none_or(|s| s.furthest <= 0.))
+                || std::iter::successors(Some(id), |&child| {
+                    scene.tree.nodes.get(child as usize)?.parent.filter(|&p| p < child)
+                })
+                .any(|at| scene.tree.nodes.get(at as usize).is_none_or(|node| node.hidden))
         }) {
             self.wheel_owner = None;
             self.wheel_router.reset();
