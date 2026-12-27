@@ -811,21 +811,30 @@ final class DesktopStageTests: LayerWindowTestCase {
         func modalFirstResponder() -> LoomFocusTarget? { document }
     }
 
-    private static let chrome = """
-    state requested = nil
-    state bw = 0
-    state bh = 0
-    state moves = nil
-    on present(steps, layer) { moves = ["done": "chrome", "chrome": ["duration": 0.2, "opacity": [0, 1]]] }
-    on dismiss(kind, layer) { moves = ["done": "chrome", "chrome": ["duration": 0.2, "opacity": [1, 0]]] }
-    ZStack {
-        Rect().fill("#00000050").fillWidth().fillHeight().onTap { emit("background", x, y) }.id("dim")
-        ZStack(alignment: .topLeading) {
-            Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
-            Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
-        }.id("modal.container")
-    }.frame(width: bw, height: bh)
-    """
+    private static let chrome = modalChrome(
+        present: "[\"done\": \"chrome\", \"chrome\": [\"duration\": 0.2, \"opacity\": [0, 1]]]", dismiss: "[\"done\": \"chrome\", \"chrome\": [\"duration\": 0.2, \"opacity\": [1, 0]]]",
+        back: "Rect().fill(\"#00000050\").fillWidth().fillHeight().onTap { emit(\"background\", x, y) }.id(\"dim\")")
+    private static let growing = modalChrome(front: "Rect().fill(\"#ffff00\").frame(width: requested[0], height: 30).aboveNatives().id(\"header\")")
+
+    private static func modalChrome(present: String = "nil", dismiss: String = "nil", back: String = "", front: String = "") -> String {
+        """
+        state requested = nil
+        state bw = 0
+        state bh = 0
+        state moves = nil
+        state morphing = false
+        on present(steps, layer) { moves = \(present) }
+        on dismiss(kind, layer) { moves = \(dismiss) }
+        ZStack {
+            \(back)
+            ZStack(alignment: .topLeading) {
+                Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
+                Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
+                \(front)
+            }.id("modal.container")
+        }.frame(width: bw, height: bh)
+        """
+    }
 
     func testAModalCoversThePageTakesClicksAndClosesWithEscape() throws {
         let root = try startList()
@@ -887,23 +896,6 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(modal.size, window.root.bounds.size)
         modal.dismiss(.noneDelayed(duration: 0))
     }
-
-    private static let growing = """
-    state requested = nil
-    state bw = 0
-    state bh = 0
-    state moves = nil
-    state morphing = false
-    on present(steps, layer) { moves = nil }
-    on dismiss(kind, layer) { moves = nil }
-    ZStack {
-        ZStack(alignment: .topLeading) {
-            Spacer().frame(width: requested[0], height: requested[1]).id("modal.page")
-            Media("modal:content").frame(width: requested[0], height: requested[1]).id("modal.content")
-            Rect().fill("#ffff00").frame(width: requested[0], height: 30).aboveNatives().id("header")
-        }.id("modal.container")
-    }.frame(width: bw, height: bh)
-    """
 
     private func grow(protected: Bool = false) throws -> (modal: LoomDocumentModal, control: LoomView, pixel: (CGFloat, CGFloat) throws -> [UInt8]) {
         func solid(_ color: String, _ frame: CGRect) throws -> LoomView {
@@ -2578,24 +2570,27 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual([heard.first, heard.last], ["content", "content"])
     }
 
-    private func showDrops(_ source: String, over hosted: String, _ inner: String = "Rect()") throws -> (view: LoomView, drag: (CGFloat, CGFloat) -> [String], drop: (CGFloat, CGFloat) -> [String], leave: () -> [String]) {
-        var heard: [String] = []
-        func load(_ name: String, _ source: String, _ media: LoomView?) throws -> LoomView {
-            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
-            view.onEmit = { heard.append(([name, $0] + $1.map(\.text)).joined(separator: " ")) }
-            view.media = { _, _ in media.map { LoomViewSlot($0) } }
-            return view
+    private func showPages(_ pages: (name: String, source: String)...) throws -> (view: LoomView, hear: (() -> Void) -> [String]) {
+        var heard: [String] = [], shown: LoomView?
+        for page in pages {
+            let hosted = shown, view = LoomView(document: try LoomCompiler.compile(page.source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+            view.onEmit = { heard.append(([page.name, $0] + $1.map(\.text)).joined(separator: " ")) }
+            view.media = { _, _ in hosted.map { LoomViewSlot($0) } }
+            shown = view
         }
-        let view = try load("page", source, try load("hosted", hosted, try load("inner", inner, nil)))
+        let view = try XCTUnwrap(shown)
         try show(view)
         settle()
-        let screen = stage.screen
-        func hear(_ body: () -> Void) -> [String] {
+        return (view, { body in
             heard = []
             body()
-            settle()
+            self.settle()
             return heard
-        }
+        })
+    }
+
+    private func showDrops(_ source: String, over hosted: String, _ inner: String = "Rect()") throws -> (view: LoomView, drag: (CGFloat, CGFloat) -> [String], drop: (CGFloat, CGFloat) -> [String], leave: () -> [String]) {
+        let (view, hear) = try showPages(("inner", inner), ("hosted", hosted), ("page", source)), screen = stage.screen
         func at(_ x: CGFloat, _ y: CGFloat, _ body: (CGPoint) -> Void) -> [String] {
             hear {
                 if screen.files.isEmpty { screen.files = ["/tmp/a", "/tmp/b"] }
@@ -2737,23 +2732,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         func place(_ name: String) -> String {
             "Rect().frame(width: 80, height: 20).dropKinds(\"\(name)\").onDropHover { emit(\"\(name)\", hovering, kinds, text) }.onDrop { emit(\"\(name) drop\", kinds, files, text, pasteboard) }"
         }
-        var heard: [String] = []
-        func load(_ name: String, _ source: String, _ hosted: LoomView?) throws -> LoomView {
-            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
-            view.onEmit = { heard.append(([name, $0] + $1.map(\.text)).joined(separator: " ")) }
-            view.media = { _, _ in hosted.map { LoomViewSlot($0) } }
-            return view
-        }
-        let hosted = try load("hosted", "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }", nil)
-        try show(try load("page", "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }", hosted))
-        settle()
+        let (_, hear) = try showPages(("hosted", "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }"),
+                                      ("page", "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }"))
         let screen = stage.screen
-        func hear(_ body: () -> Void) -> [String] {
-            heard = []
-            body()
-            settle()
-            return heard
-        }
         func drag(_ content: DraggedContent, _ y: CGFloat) -> [String] {
             hear {
                 screen.carry(content)
@@ -4491,6 +4472,22 @@ final class DesktopStageTests: LayerWindowTestCase {
         window.makeFirstResponder(view)
         settle()
         return (editor, Screen.nextSession() - 1)
+    }
+
+    func testLettersTypedBeforeTheNextFrameGoWhereTheFocusWent() throws {
+        let editor = try typedEditor().editor, page = try XCTUnwrap(window.focusTarget)
+        defer { editor.detach() }
+        let view = LoomView(document: try LoomCompiler.compile("state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"), frame: CGRect(x: 20, y: 60, width: 200, height: 100), trust: .app)
+        window.root.addSubview(view)
+        settle()
+        XCTAssertTrue(view.focusField(id: "field"))
+        settle()
+        let session = Screen.nextSession() - 1
+        typeText(0, session: session, text: "a")
+        window.makeFirstResponder(page)
+        typeText(0, session: session, text: "b")
+        typeText(0, session: Screen.nextSession() - 1, text: "c")
+        XCTAssertEqual([view.runtime.value(of: "name")?.asString, editor.string], ["a", "bc"])
     }
 
     func testACompositionThatTheProgramEndsStartsANewInputSession() throws {
