@@ -1782,6 +1782,11 @@ impl Arena {
     }
 
     #[inline]
+    pub(crate) fn lazy_chunk_rows(&self, chunk_idx: usize) -> usize {
+        self.chunks[chunk_idx].row_count as usize
+    }
+
+    #[inline]
     pub(crate) fn dynamic_record_parts(&self, rec_id: u32) -> Option<(TableRange, TableRange)> {
         (rec_id >= DYNAMIC && rec_id < LAZY_BASE)
             .then(|| self.records.get((rec_id - DYNAMIC) as usize).copied())

@@ -115,6 +115,17 @@ pub enum Step {
     Group { effect: Effect, end: u32 },
 }
 
+impl Step {
+    pub(super) fn is_layer(&self) -> bool {
+        match self {
+            Self::Group { effect: Effect::Clip(shell), .. } => shell.radii != [0.; 4],
+            Self::Group { effect: Effect::Transform(t), .. } => t.b != 0. || t.c != 0. || t.a != t.d || t.a <= 0.,
+            Self::Group { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Command {
     pub element: u32,
@@ -161,6 +172,8 @@ pub struct Scene {
     waves: Map<InstanceId, Box<super::glass_wave::Motion>>,
     voices: Map<InstanceId, Box<super::voice_blob::Motion>>,
     voice_serial: u64,
+    waves_shown: Vec<(u32, u64)>,
+    pub waves_leaving: Vec<super::LeavingWave>,
     timer_wall: Option<f64>,
     timers: Map<InstanceId, super::fire_timer::Motion>,
     meters: Map<InstanceId, super::radial::Motion>,
@@ -206,15 +219,18 @@ impl Scene {
         &self.swaps.table
     }
 
+    fn follow_leaving_waves(&mut self, now: f64) {
+        for id in self.exits.waves.drain(..) {
+            if let Some(voice) = self.voices.get_mut(&InstanceId(id)).filter(|voice| !voice.drawn) {
+                let paths = voice.leave(now, &mut self.traces, &mut self.paths);
+                self.waves_leaving.push(super::LeavingWave { id, paths });
+            }
+        }
+    }
+
     fn is_layered(&self, element: u32, first: usize) -> bool {
-        let is_layer = |step: &Step| match step {
-            Step::Group { effect: Effect::Clip(shell), .. } => shell.radii != [0.; 4],
-            Step::Group { effect: Effect::Transform(t), .. } => t.b != 0. || t.c != 0. || t.a != t.d || t.a <= 0.,
-            Step::Group { .. } => true,
-            _ => false,
-        };
-        self.open.iter().filter_map(|&at| self.commands.get(at as usize)).any(|command| is_layer(&command.step))
-            || self.commands[first..].iter().any(|command| command.element == element && is_layer(&command.step))
+        self.open.iter().filter_map(|&at| self.commands.get(at as usize)).any(|command| command.step.is_layer())
+            || self.commands[first..].iter().any(|command| command.element == element && command.step.is_layer())
     }
 
     pub fn swap_parts(&self) -> &[super::SwapPart] {
@@ -302,6 +318,8 @@ impl Scene {
         self.specks.clear();
         self.paths.clear();
         self.traces.clear();
+        self.waves_shown.clear();
+        self.waves_leaving.clear();
         self.glass_groups.clear();
         self.glass.clear();
         self.tabs.clear();
@@ -678,14 +696,15 @@ fn intervals(pattern: &[f64]) -> Option<Vec<f64>> {
 
 impl PageLayout {
     pub fn scene(&mut self, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
-        self.stage_scene(None, viewport, grid, into, None, false)
+        self.stage_scene(None, viewport, grid, into, None, false, true)
     }
 
     pub fn scene_at(&mut self, stage: Stage, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
-        self.stage_scene(Some(stage), viewport, grid, into, None, false)
+        self.stage_scene(Some(stage), viewport, grid, into, None, false, true)
     }
 
-    pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool, track_exits: bool) -> bool {
         let rules = stage.map(|stage| [stage.reduces_motion, stage.is_tracking, stage.active]);
         let shown = Some((self.stamp(), viewport, grid, rules));
         let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
@@ -760,8 +779,13 @@ impl PageLayout {
             target.clone_from(&into.game);
             target.attach_physics(&into.simulations);
         }
-        let body = into.body();
-        into.exits.update(self, stage, viewport, grid, &into.commands[..body], &mut into.wake);
+        if track_exits {
+            let body = into.body();
+            into.exits.update(self, stage, viewport, grid, &into.commands[..body], &into.waves_shown, &mut into.wake);
+            into.follow_leaving_waves(now);
+        } else if into.exits.holds_items() {
+            into.exits.clear();
+        }
         self.movers.updates.end();
         self.movers.naps.close();
         into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });
@@ -2851,7 +2875,10 @@ impl PageLayout {
                     pen.into.voice_serial = pen.into.voice_serial.wrapping_add(1);
                     Box::new(super::voice_blob::Motion::new(pen.into.voice_serial))
                 });
-                let sample = model.sample(*voice, frame, self.movers.time.unwrap_or_default(), self.movers.is_calm);
+                let sample = model.show(*voice, frame, self.movers.time.unwrap_or_default(), self.movers.is_calm);
+                if sample.has_paths() {
+                    pen.into.waves_shown.push((pen.into.commands.len() as u32, self.identity(e).0));
+                }
                 return sample.draw(frame, self.theme.color(paint.foreground.or(paint.tint), "accent"), pen);
             }
             if kind == Kind::FireTimer && let Some(timer) = effects.timer.as_deref() {

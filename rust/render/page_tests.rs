@@ -1,7 +1,7 @@
 use super::*;
 use loom_render::{
     bindings::{PageResources, Prepared},
-    runtime::{AccessHost, Page, PageSurface, Size},
+    runtime::{AccessHost, Page, PageSurface, Scroll, Size},
     text::{FirstLineIndent, LineGrid, TextAnswer, TextHost, TextItem},
 };
 use std::collections::HashMap;
@@ -391,4 +391,46 @@ fn exiting_shadow_fades_before_alpha_is_packed() {
         draw(page.step(&[], &[], tick, &mut host).unwrap()),
         Some(58)
     );
+}
+
+#[test]
+fn symbols_keep_their_picture_while_a_page_scrolls() {
+    let _guard = media::tests::exclusive();
+    let hex = include_str!("../runtime/tests/fixtures/kept-symbols.txt").trim();
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 100., height: 100. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let (mut native, mut presenter) = (NativePage::default(), Presenter::default());
+    let mut show = |surface: PageSurface, distance: f64| {
+        let instance = {
+            let s = page.snapshot().unwrap();
+            let scrolls = |&i: &usize| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll);
+            (0..s.session.instances().len()).find(scrolls).unwrap() as u32
+        };
+        let snapshot = page.step(&[], &[Scroll { instance, distance }], surface, &mut host).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        let screen = Surface { width: 100., height: 100., scale: surface.grid.backing as f32, effects: false };
+        presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+        let shown: std::collections::HashSet<_> = presenter.scene.as_ref().unwrap().items().iter().filter_map(|item| match &item.shape {
+            Shape::Image(draw) => Some(draw.data.id),
+            _ => None,
+        }).collect();
+        shown
+    };
+    let first = show(surface, 0.);
+    assert_eq!(first.len(), 2);
+    for _ in 0..4 {
+        assert_eq!(show(surface, 5.), first);
+    }
+    surface.dark = true;
+    let dark = show(surface, 1.);
+    assert_eq!((dark.len(), dark.is_disjoint(&first)), (2, true));
+    surface.grid.backing = 2.;
+    let sharp = show(surface, 1.);
+    assert_eq!((sharp.len(), sharp.is_disjoint(&dark)), (2, true));
+    let away = show(surface, 200.);
+    assert!(away.len() == 1 && away.is_subset(&sharp));
+    let back = show(surface, -200.);
+    assert_eq!((back.len(), back.intersection(&sharp).count()), (2, 1));
 }

@@ -2741,6 +2741,141 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn voice_waves_go_on_while_their_element_leaves() {
+    use loom_runtime::{
+        display::{Outline, Step},
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state shown = true
+ZStack {
+    if shown {
+        VoiceBlob(level: 0.5, max: 1, animated: true).color("#cc6633").frame(width: 60, height: 60).transition("fade/0.4|fade/0.4")
+    }
+}.frame(width: 100, height: 100)
+"##;
+    let bytes = compiled(source);
+    let start = Surface { viewport: Size { width: 100., height: 100. }, now: 0., ..Surface::default() };
+    let points = |scene: &loom_runtime::display::Scene, path: u32| match scene.outline(path).unwrap() {
+        Outline::Drawn { points, .. } => points.to_vec(),
+        Outline::Text(_) => panic!("a wave is drawn"),
+    };
+    let stays = |times: &[f64]| {
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], start, &mut Room).unwrap();
+        let mut last = Vec::new();
+        for &now in times {
+            let snap = page.step(&[], &[], Surface { now, ..start }, &mut Room).unwrap();
+            let scene = snap.display.drawing().unwrap();
+            assert!(scene.waves_leaving.is_empty());
+            let paths = scene.commands.iter().filter_map(|c| match c.step {
+                Step::Path { path, .. } => Some(points(scene, path)),
+                _ => None,
+            });
+            last = paths.collect();
+        }
+        last
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], start, &mut Room).unwrap();
+    let _ = page.step(&[], &[], Surface { now: 1., ..start }, &mut Room).unwrap();
+    let before = stays(&[1.]);
+    assert_eq!(before.len(), 2);
+    let mut times = vec![1.];
+    for (now, leaves) in [(1.05, true), (1.2, false), (1.35, false)] {
+        times.push(now);
+        let events = [Event::Set(SlotId(0), Input::Bool(false))];
+        let events = if leaves { &events[..] } else { &[] };
+        let snap = page.step(events, &[], Surface { now, ..start }, &mut Room).unwrap();
+        let scene = snap.display.drawing().unwrap();
+        assert!(!scene.commands.iter().any(|c| matches!(c.step, Step::Path { .. })));
+        assert_eq!(scene.waves_leaving.len(), 1);
+        let shown: Vec<_> = scene.waves_leaving[0].paths.iter().map(|path| points(scene, path.unwrap())).collect();
+        assert_ne!(shown, before);
+        assert_eq!(shown, stays(&times));
+    }
+    for now in [1.6, 1.7] {
+        let snap = page.step(&[], &[], Surface { now, ..start }, &mut Room).unwrap();
+        assert!(snap.display.drawing().unwrap().waves_leaving.is_empty());
+    }
+}
+
+#[test]
+fn a_wave_goes_on_only_with_its_own_exit_and_outside_of_layers() {
+    use loom_runtime::{
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let leaving = |wave: &str| {
+        let source = format!(r##"
+meta structuralAnimation = 0
+state shown = true
+ZStack {{
+    if shown {{
+        Rect().fill("#111111").frame(width: 40, height: 40).transition("fade/0.4|fade/0.4")
+    }}
+    if shown {{
+        {wave}
+    }}
+}}.frame(width: 100, height: 100)
+"##);
+        let bytes = compiled(&source);
+        let start = Surface { viewport: Size { width: 100., height: 100. }, now: 0., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], start, &mut Room).unwrap();
+        let _ = page.step(&[], &[], Surface { now: 1., ..start }, &mut Room).unwrap();
+        let events = [Event::Set(SlotId(0), Input::Bool(false))];
+        let snap = page.step(&events, &[], Surface { now: 1.1, ..start }, &mut Room).unwrap();
+        let scene = snap.display.drawing().unwrap();
+        (scene.exits.samples.len(), scene.waves_leaving.len())
+    };
+    let blob = "VoiceBlob(level: 0.5, max: 1, animated: true).frame(width: 60, height: 60)";
+    assert_eq!(leaving(blob), (1, 0));
+    let inside = |changes: &str| leaving(&format!(r#"ZStack {{ {blob}{changes} }}.transition("fade/0.4|fade/0.4")"#));
+    assert_eq!(inside(""), (2, 1));
+    assert_eq!(inside(".opacity(0.8)"), (2, 0));
+    let clipped = format!(r#"ZStack {{ ZStack {{ {blob} }}.cornerRadius(20).clip() }}.transition("fade/0.4|fade/0.4")"#);
+    assert_eq!(leaving(&clipped), (2, 0));
+}
+
+#[test]
+fn a_recorded_color_follows_the_fill_that_goes_on_changing() {
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+meta structuralAnimation = 0
+state shown = true
+state ink = "#cc6633"
+ZStack {
+    if shown {
+        ZStack { Rect().fill(ink).frame(width: 40, height: 40).colorAnimation(duration: 0.4) }.transition("fade/0.4|fade/0.4")
+    }
+}.frame(width: 100, height: 100)
+"##;
+    let bytes = compiled(source);
+    let start = Surface { viewport: Size { width: 100., height: 100. }, now: 0., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], start, &mut Room).unwrap();
+    let _ = page.step(&[], &[], Surface { now: 1., ..start }, &mut Room).unwrap();
+    let blue = [Event::Set(SlotId(1), Input::Text("#3366cc"))];
+    let _ = page.step(&blue, &[], Surface { now: 1.1, ..start }, &mut Room).unwrap();
+    let snap = page.step(&[], &[], Surface { now: 1.2, ..start }, &mut Room).unwrap();
+    let color = snap.display.drawing().unwrap().exits.sources[0].colors[0].1.clone();
+    for now in [1.25, 1.4, 1.6] {
+        let snap = page.step(&[], &[], Surface { now, ..start }, &mut Room).unwrap();
+        let drawn = snap.display.drawing().unwrap().commands.iter().find_map(|c| match c.step {
+            Step::Fill { color, .. } => Some(color),
+            _ => None,
+        });
+        assert_eq!(packed(color.at(now, 1.), 1.), packed(drawn.unwrap(), 1.));
+        assert_eq!(color.at(now, 0.5)[3], 0.5);
+    }
+}
+
+#[test]
 fn instanced_metal_view_renders_with_glyph_atlas() {
     use loom_render::scene_pictures::{AtlasCell, GlyphAtlas, ScenePictures, ShaderGlyphAtlas};
     use loom_runtime::page::{Page, Surface};
@@ -3686,4 +3821,173 @@ ZStack(alignment: .topLeading) {
     assert_eq!(scene.exits.samples.len(), 1);
     assert_eq!(scene.body() + 1, scene.commands.len());
     assert!(matches!(scene.commands[scene.body()].step, Step::Border { .. }));
+}
+
+#[test]
+fn hit_through_routes_clicks_and_native_cover_without_blocking_loom_taps() {
+    use loom_runtime::{
+        controls::{Point, actions::Tap, batch::{Input, TimedInput}},
+        page::{Page, Surface},
+    };
+    let source = r##"
+state pass = true
+state text = ""
+state taps = 0
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ff0000").frame(width: 80, height: 80)
+        Button("Hit") { taps = taps + 1 }.frame(width: 40, height: 40)
+    }.frame(width: 80, height: 80).aboveNatives().hitThrough(pass)
+    TextField("Name", text: $text).frame(width: 80, height: 30)
+}.frame(width: 100, height: 100)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size { width: 100., height: 100. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let field = page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .position(|item| item.kind == loom_runtime::layout::tree::Kind::TextField as u8)
+        .unwrap() as u32;
+    let point = Point { x: 20., y: 20. };
+    let below_field = Point { x: 20., y: 50. };
+
+    assert!(!page.takes_click(below_field, false).unwrap());
+    assert!(page.takes_click(point, false).unwrap());
+    assert!(!page.foreground_hit(point).unwrap());
+    assert!(!page.foreground_hit(below_field).unwrap());
+    assert!(!page.hides_native(field).unwrap());
+
+    let inputs = [
+        TimedInput { time: 0.01, event: Input::Press { point } },
+        TimedInput {
+            time: 0.02,
+            event: Input::Release { point, window_local: None, cancelled: false },
+        },
+    ];
+    let changes = page
+        .step_inputs(&[], &inputs, surface, &mut Room, |_, local, _| Tap {
+            local: local.unwrap_or_default(),
+            window: point,
+            modifiers: 0,
+        })
+        .unwrap()
+        .1
+        .to_vec();
+    assert!(!changes.is_empty(), "hitThrough must not block Loom onTap");
+
+    let solid = r##"
+state text = ""
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ff0000").frame(width: 80, height: 80)
+    }.frame(width: 80, height: 80).aboveNatives()
+    TextField("Name", text: $text).frame(width: 80, height: 30)
+}.frame(width: 100, height: 100)
+"##;
+    let bytes = compiled(solid);
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let field = page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .position(|item| item.kind == loom_runtime::layout::tree::Kind::TextField as u8)
+        .unwrap() as u32;
+    assert!(page.takes_click(below_field, false).unwrap());
+    assert!(page.foreground_hit(point).unwrap());
+    assert!(page.hides_native(field).unwrap());
+}
+
+#[test]
+fn hit_through_dynamic_toggle_updates_click_and_foreground_routing() {
+    use loom_runtime::{
+        controls::{Point, actions::Tap, batch::{Input, TimedInput}},
+        page::{Page, Surface},
+    };
+    let source = r##"
+state pass = true
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#00ff00").frame(width: 60, height: 60)
+    }.frame(width: 60, height: 60).aboveNatives().hitThrough(pass)
+    Button("Toggle") { pass = !pass }.frame(width: 40, height: 20).offset(y: 70)
+}.frame(width: 100, height: 100)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size { width: 100., height: 100. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let overlay = Point { x: 20., y: 20. };
+    let toggle = Point { x: 20., y: 80. };
+
+    assert!(!page.takes_click(overlay, false).unwrap());
+    assert!(!page.foreground_hit(overlay).unwrap());
+
+    let inputs = [
+        TimedInput { time: 0.01, event: Input::Press { point: toggle } },
+        TimedInput {
+            time: 0.02,
+            event: Input::Release { point: toggle, window_local: None, cancelled: false },
+        },
+    ];
+    let _ = page
+        .step_inputs(&[], &inputs, surface, &mut Room, |_, local, _| Tap {
+            local: local.unwrap_or_default(),
+            window: toggle,
+            modifiers: 0,
+        })
+        .unwrap();
+
+    assert!(page.takes_click(overlay, false).unwrap());
+    assert!(page.foreground_hit(overlay).unwrap());
+}
+
+#[test]
+fn unpainted_raised_stack_and_spacer_do_not_block_or_hide_natives() {
+    use loom_runtime::{
+        controls::Point,
+        page::{Page, Surface},
+    };
+    let source = r##"
+state text = ""
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        Spacer().frame(width: 80, height: 80)
+    }.frame(width: 80, height: 80).aboveNatives()
+    TextField("Name", text: $text).frame(width: 80, height: 30)
+}.frame(width: 100, height: 100)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size { width: 100., height: 100. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let field = page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .position(|item| item.kind == loom_runtime::layout::tree::Kind::TextField as u8)
+        .unwrap() as u32;
+    let point = Point { x: 20., y: 20. };
+    let below_field = Point { x: 20., y: 50. };
+
+    assert!(!page.takes_click(below_field, false).unwrap());
+    assert!(!page.foreground_hit(point).unwrap());
+    assert!(!page.hides_native(field).unwrap());
 }

@@ -387,6 +387,48 @@ fn a_branch_replaced_inside_a_row_is_shown_at_once_and_one_outside_the_list_fade
 }
 
 #[test]
+fn rows_animate_in_by_their_keys_and_only_among_the_rows_that_were_shown() {
+    use loom_runtime::model::SlotId;
+
+    let bytes = page(include_str!("fixtures/row-keys.txt"));
+    let animates = |before: std::ops::Range<i64>, wheel: f64, step: &dyn Fn(&mut Session<'_>)| {
+        let rows: Vec<_> = before.map(Input::Int).collect();
+        let mut shown = Shown::open(&bytes);
+        shown.present(1.0);
+        shown.session.step(&[Event::Set(SlotId(0), Input::List(&rows))]).unwrap();
+        shown.present(1.1);
+        shown.act(Act::Wheel(0, wheel));
+        shown.present(2.0);
+        shown.present(2.1);
+        assert!(!shown.page.has_entrances());
+        step(&mut shown.session);
+        shown.present(2.2);
+        shown.page.has_entrances()
+    };
+    let set = |rows: std::ops::Range<i64>| {
+        move |session: &mut Session<'_>| {
+            let rows: Vec<_> = rows.clone().map(Input::Int).collect();
+            session.step(&[Event::Set(SlotId(0), Input::List(&rows))]).unwrap();
+        }
+    };
+    let rekey = |session: &mut Session<'_>| {
+        session.step(&[Event::Set(SlotId(1), Input::Int(1))]).unwrap();
+    };
+    let fill = |session: &mut Session<'_>| {
+        session.step(&[Event::Handler("fill", &[])]).unwrap();
+    };
+    assert!(animates(0..3, 0.0, &rekey));
+    assert!(animates(0..3, 0.0, &set(10..13)));
+    assert!(animates(0..2, 0.0, &set(0..3)));
+    assert!(!animates(0..60, 0.0, &rekey));
+    assert!(!animates(0..60, 400.0, &rekey));
+    assert!(!animates(0..60, 400.0, &set(100..160)));
+    assert!(!animates(0..60, 400.0, &set(0..80)));
+    assert!(!animates(0..0, 0.0, &set(0..3)));
+    assert!(!animates(0..0, 0.0, &fill));
+}
+
+#[test]
 fn live_host_attachments_do_not_share_the_static_layer_cache() {
     let bytes = page(PAGE);
     let mut shown = Shown::open(&bytes);

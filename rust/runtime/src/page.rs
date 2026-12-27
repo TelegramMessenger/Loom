@@ -129,6 +129,15 @@ impl MediaTime {
     }
 }
 
+#[derive(Default)]
+struct OpenConfig {
+    scene_only: bool,
+    skip_exits: bool,
+    native_loops: bool,
+    host_insets: Option<[f64; 2]>,
+    wallpaper: Option<(crate::display::HostWallpaper, i64)>,
+}
+
 impl<'doc> Page<'doc> {
     pub fn open_bytes(
         bytes: &'doc [u8],
@@ -186,7 +195,7 @@ impl<'doc> Page<'doc> {
             bindings,
             environment,
             surface,
-            false,
+            OpenConfig::default(),
             host,
         )
     }
@@ -207,7 +216,40 @@ impl<'doc> Page<'doc> {
             bindings,
             environment,
             surface,
-            true,
+            OpenConfig {
+                scene_only: true,
+                ..OpenConfig::default()
+            },
+            host,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_hosted_with_environment(
+        bytes: &[u8],
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[crate::host::NamedBinding<'_, 'doc>],
+        environment: crate::environment::Environment<'doc>,
+        surface: Surface,
+        host_insets: Option<[f64; 2]>,
+        wallpaper: (crate::display::HostWallpaper, i64),
+        host: &mut (impl TextHost + AccessHost),
+    ) -> std::result::Result<Self, OpenError> {
+        Self::open_owned_configured(
+            bytes,
+            trust,
+            initial,
+            bindings,
+            environment,
+            surface,
+            OpenConfig {
+                scene_only: true,
+                skip_exits: true,
+                native_loops: true,
+                host_insets,
+                wallpaper: Some(wallpaper),
+            },
             host,
         )
     }
@@ -220,7 +262,7 @@ impl<'doc> Page<'doc> {
         bindings: &[crate::host::NamedBinding<'_, 'doc>],
         environment: crate::environment::Environment<'doc>,
         surface: Surface,
-        scene_only: bool,
+        config: OpenConfig,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
         use crate::document::shared;
@@ -245,7 +287,7 @@ impl<'doc> Page<'doc> {
                     environment,
                 )?
             };
-            Self::open_configured(session, surface, scene_only, host).map_err(OpenError::Runtime)
+            Self::open_configured(session, surface, config, host).map_err(OpenError::Runtime)
         }))
         .unwrap_or(Err(OpenError::Runtime(Error::PageFault)))
     }
@@ -255,31 +297,45 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Self> {
-        Self::open_configured(session, surface, false, host)
+        Self::open_configured(session, surface, OpenConfig::default(), host)
     }
 
     fn open_configured(
         session: Session<'doc>,
         surface: Surface,
-        scene_only: bool,
+        config: OpenConfig,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Self> {
         surface.validate()?;
+        if config.host_insets.is_some_and(|all| all.iter().any(|n| !(0.0..=1e7).contains(n))) {
+            return Err(Error::InvalidReference);
+        }
         let mut display = Display::default();
-        display.scene_only = scene_only;
+        display.scene_only = config.scene_only;
+        display.skip_exits = config.skip_exits;
         display.skip_field_labels = !session.document().tree.nodes.iter().any(|node| {
             matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
         });
         let document = session.document();
         let reads_media = document.functions.iter().any(|&id| document.constants.string(id) == Some("time.media"))
             || document.constants.has_string("since");
+        let mut layout = PageLayout::default();
+        if config.native_loops {
+            layout.set_native_loops(true);
+        }
+        if config.host_insets.is_some() {
+            layout.set_host_insets(config.host_insets);
+        }
+        if let Some((backdrop, phase)) = config.wallpaper {
+            layout.set_wallpaper(backdrop, phase);
+        }
         let mut page = Self {
             media: reads_media.then(MediaTime::default),
             interaction: None,
             pager_turns: Vec::new(),
             slides: Default::default(),
             session,
-            layout: PageLayout::default(),
+            layout,
             display,
             access: Vec::new(),
             surface,
@@ -303,6 +359,13 @@ impl<'doc> Page<'doc> {
 
     pub fn set_scene_only(&mut self, on: bool) {
         self.display.scene_only = on;
+    }
+
+    pub fn set_skip_exits(&mut self, on: bool) {
+        self.display.skip_exits = on;
+        if on && let Some(scene) = self.display.drawing_mut() {
+            scene.exits.clear();
+        }
     }
 
     pub fn ensure_display(&mut self) -> Result<()> {
@@ -557,6 +620,39 @@ impl<'doc> Page<'doc> {
         Ok((self.snapshot()?, changes))
     }
 
+    pub fn takes_click(&mut self, point: Point, paints_background: bool) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .is_some_and(|state| state.view.takes_click(point, paints_background)))
+    }
+
+    pub fn foreground_hit(&mut self, point: Point) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .is_some_and(|state| state.view.foreground_hit(point)))
+    }
+
+    pub fn hides_native(&mut self, instance: u32) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.hides_native(instance, |_| true)))
+    }
+
+    fn sync_controls(&mut self) -> Result<()> {
+        let interaction = self.interaction.get_or_insert_with(Box::default);
+        if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
+            interaction.view.sync(&self.session, &mut self.layout)?;
+            interaction.revision = self.revision;
+        }
+        Ok(())
+    }
+
     fn control(
         &mut self,
         inputs: &[TimedInput<'_>],
@@ -566,11 +662,8 @@ impl<'doc> Page<'doc> {
     ) -> Result<()> {
         self.failed = true;
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-            let interaction = self.interaction.get_or_insert_with(Box::default);
-            if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
-                interaction.view.sync(&self.session, &mut self.layout)?;
-                interaction.revision = self.revision;
-            }
+            self.sync_controls()?;
+            let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
             for choice in &mut interaction.view.choices {
                 choice.scroll(|instance| {
                     let element = self.layout.element(instance as usize).unwrap_or_default();
@@ -711,7 +804,13 @@ impl<'doc> Page<'doc> {
                 .ok_or(Error::InvalidReference)?;
             self.layout.cancel_scroll(e);
             let mut distance = scroll.distance;
-            if let Some((_, target)) = self.slides.targets(&mut self.layout).into_iter().find(|(strip, _)| *strip == e) {
+            if self.slides.moving()
+                && let Some((_, target)) = self
+                    .slides
+                    .targets(&mut self.layout)
+                    .into_iter()
+                    .find(|(strip, _)| *strip == e)
+            {
                 self.slides.stop(self.layout.identity(e));
                 distance += target - self.layout.layout.tree.offset(e).x;
             }

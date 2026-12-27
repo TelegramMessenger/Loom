@@ -11,17 +11,20 @@ package struct LoomElementRow {
 }
 
 extension Element {
-    private static let boxKeys: Set<PropKey> = [
-        .padding, .paddingH, .paddingV, .paddingTop, .paddingBottom, .paddingLeading, .paddingTrailing, .minWidth, .maxWidth, .minHeight, .maxHeight, .grow,
-        .background, .cornerRadius, .mask, .borderColor, .borderWidth, .opacity, .shadow, .offsetX, .offsetY, .scale, .scaleX, .scaleY, .rotation,
-    ]
+    package static func isBoxKey(_ key: PropKey) -> Bool {
+        switch key {
+        case .padding, .paddingH, .paddingV, .paddingTop, .paddingBottom, .paddingLeading, .paddingTrailing, .minWidth, .maxWidth, .minHeight, .maxHeight, .grow,
+             .background, .cornerRadius, .mask, .borderColor, .borderWidth, .opacity, .shadow, .offsetX, .offsetY, .scale, .scaleX, .scaleY, .rotation: true
+        default: false
+        }
+    }
 
     package static func detached(_ rows: [LoomElementRow], vectors: [LoomVector], contentOnly: Bool) -> (element: Element, ancestors: [Element])? {
         var chain: [Element] = []
         for (index, row) in rows.enumerated() {
             let element = Element(node: 0, kind: row.kind, scope: LocalScope.make(capacity: 0))
             element.updateStyle { style in
-                for (key, value) in row.properties where !(contentOnly && index == 0 && boxKeys.contains(key) && !(row.kind == .radialProgress && key == .background)) {
+                for (key, value) in row.properties where !(contentOnly && index == 0 && isBoxKey(key) && !(row.kind == .radialProgress && key == .background)) {
                     switch key {
                     case .binding:
                         style.apply(.value, value)

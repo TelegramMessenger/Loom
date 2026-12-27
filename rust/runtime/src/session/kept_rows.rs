@@ -5,8 +5,8 @@ use std::cell::RefCell;
 
 const ALWAYS: u8 = 1;
 const ORDINAL: u8 = 2;
-const SLOTS: u8 = 4;
-const HOST: u8 = 8;
+pub(super) const SLOTS: u8 = 4;
+pub(super) const HOST: u8 = 8;
 const KNOWN: u8 = 16;
 const UNSET: u32 = u32::MAX;
 const EAGER_LIMIT: usize = 512;
@@ -38,6 +38,7 @@ pub(super) struct Plans {
     rows: RefCell<HashMap<NodeId, RowPlan>>,
     pub elements: RefCell<kept_elements::Elements>,
     pub slot_uses: RefCell<HashMap<(NodeId, SlotId), patch_rows::SlotUse>>,
+    pub locals: RefCell<Vec<kept_elements::Locals>>,
     compared: RefCell<Vec<(Value, Value, bool)>>,
 }
 
@@ -50,6 +51,7 @@ pub(super) struct Before<'a> {
 impl Plans {
     pub(super) fn before<'a>(&'a self, doc: &Document<'_>, frame: &'a FrameState, written: &[SlotId]) -> Before<'a> {
         self.compared.borrow_mut().clear();
+        self.locals.borrow_mut().clear();
         let mut elements = self.elements.borrow_mut();
         if elements.look(doc, frame, written).is_none() {
             elements.needs.clear();
@@ -58,7 +60,7 @@ impl Plans {
     }
 }
 
-struct Uses {
+pub(super) struct Uses {
     ordinal: usize,
     known: Vec<u8>,
     seen: Vec<u32>,
@@ -67,7 +69,7 @@ struct Uses {
 }
 
 impl Uses {
-    fn new(ordinal: usize) -> Self {
+    pub(super) fn new(ordinal: usize) -> Self {
         Self {
             ordinal,
             known: Vec::new(),
@@ -77,7 +79,7 @@ impl Uses {
         }
     }
 
-    fn code<'a>(doc: &'a Document<'_>, expression: ExprId) -> Result<&'a [Instruction]> {
+    pub(super) fn code<'a>(doc: &'a Document<'_>, expression: ExprId) -> Result<&'a [Instruction]> {
         let program = &doc.program;
         let range = program.expressions.get(expression.0 as usize);
         range.and_then(|range| range.slice(&program.instructions)).ok_or(Error::InvalidReference)
@@ -111,7 +113,7 @@ impl Uses {
         Ok(uses)
     }
 
-    fn function(&mut self, doc: &Document<'_>, function: ExprId) -> Result<u8> {
+    pub(super) fn function(&mut self, doc: &Document<'_>, function: ExprId) -> Result<u8> {
         let at = function.0 as usize;
         if self.known.is_empty() {
             let count = doc.program.expressions.len();
@@ -249,7 +251,7 @@ impl RowPlan {
     }
 }
 
-fn is_strict(kind: u8, key: u16) -> bool {
+pub(super) fn is_strict(kind: u8, key: u16) -> bool {
     kind == 28 || matches!(key, 39 | 40 | 276 | 290)
 }
 

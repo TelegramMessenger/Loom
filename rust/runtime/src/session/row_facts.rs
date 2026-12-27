@@ -901,15 +901,27 @@ impl Turn<'_, '_> {
         {
             prev_slice = Some((bytes, bytes.is_ascii()));
         }
+        let mut last_chunk_idx = usize::MAX;
+        let mut last_first_row = 0usize;
+        let mut last_row_count = 0usize;
         for index in rows {
             let item = self.state.arena.item_direct(base + index as usize);
             let row_index = match item {
-                Value::Record(rec_id) => self
-                    .state
-                    .arena
-                    .lazy_row(rec_id)
-                    .filter(|(b, _)| std::sync::Arc::ptr_eq(b, &backing))
-                    .map(|(_, r)| r),
+                Value::Record(rec_id) if crate::values::is_lazy(rec_id) => {
+                    let (chunk_idx, local) = crate::values::lazy_parts(rec_id);
+                    if chunk_idx == last_chunk_idx {
+                        (local < last_row_count).then_some(last_first_row + local)
+                    } else if let Some((b, row_idx)) = self.state.arena.lazy_row(rec_id)
+                        && std::sync::Arc::ptr_eq(b, &backing)
+                    {
+                        last_chunk_idx = chunk_idx;
+                        last_first_row = row_idx - local;
+                        last_row_count = self.state.arena.lazy_chunk_rows(chunk_idx);
+                        Some(row_idx)
+                    } else {
+                        None
+                    }
+                }
                 _ => None,
             };
             let Some(row_index) = row_index else {
