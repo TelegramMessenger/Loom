@@ -42,8 +42,7 @@ impl MaterialProgram {
     ) -> Option<Arc<dyn MaterialShader>> {
         let eye = view.eye;
         let [x, y, z] = view.light.towards_sun;
-        let back = inverse(model).unwrap_or(IDENTITY);
-        let local_eye = xyz(transform(back, [eye[0], eye[1], eye[2], 1.]));
+        let local_eye = local_camera(model, eye);
         Some(Arc::new(BoundMaterial {
             executor: self.executor.clone(),
             light: [
@@ -66,6 +65,18 @@ impl MaterialProgram {
         }))
     }
 }
+fn local_camera(model: Matrix, eye: V) -> V {
+    let [a, b, c, position] = model.map(xyz);
+    let rows = [cross(b, c), cross(c, a), cross(a, b)];
+    let determinant = dot(a, rows[0]);
+    if determinant.abs() <= 1e-12 {
+        return [0.; 3];
+    }
+    let offset = sub(eye, position);
+    let scale = 1. / determinant;
+    rows.map(|r| dot(r.map(|n| n * scale), offset))
+}
+
 struct BoundMaterial {
     executor: Arc<Executor>,
     light: V4,
@@ -117,4 +128,18 @@ impl MaterialShader for BoundMaterial {
         machine.set(Input::SurfaceLocalView, &unit(sub(self.local_eye, p.local)));
         machine.run(1).map(|c| c[0])
     }
+}
+
+#[test]
+fn local_camera_removes_translation_before_inverting_the_axes() {
+    let model = [
+        [0., 2., 0., 0.],
+        [-3., 0., 0., 0.],
+        [0., 0., 4., 0.],
+        [5., 6., 7., 1.],
+    ];
+    assert_eq!(local_camera(model, [2., 10., 19.]), [2., 1., 3.]);
+    let mut singular = model;
+    singular[2] = singular[1];
+    assert_eq!(local_camera(singular, [2., 10., 19.]), [0.; 3]);
 }

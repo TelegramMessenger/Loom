@@ -8,6 +8,7 @@ mod grid;
 mod image;
 
 pub use cells::{Analyzer, Table};
+pub use color::display_byte;
 use color::{Rgb, UNIT};
 pub use config::{Config, Glyphs};
 pub use grid::Grid;
@@ -101,6 +102,17 @@ impl Frame<'_> {
         Rgb(UNIT[self.pixels[p] as usize], UNIT[self.pixels[p + 1] as usize], UNIT[self.pixels[p + 2] as usize])
     }
 
+    pub fn sample_rgb(&self, u: f32, v: f32) -> Result<[f32; 3], Error> {
+        if !(1..=MAX_SIZE).contains(&self.width)
+            || !(1..=MAX_SIZE).contains(&self.height)
+            || self.pixels.len() != self.width * self.height * 4
+        {
+            return Err(Error::Dimensions);
+        }
+        let Rgb(r, g, b) = self.sample(u, v);
+        Ok([r, g, b])
+    }
+
     fn sample(&self, u: f32, v: f32) -> Rgb {
         let x = (u * self.width as f32 - 0.5).max(0.).min((self.width - 1) as f32);
         let y = (v * self.height as f32 - 0.5).max(0.).min((self.height - 1) as f32);
@@ -127,6 +139,37 @@ fn resize<T: Clone>(out: &mut Vec<T>, len: usize, fill: T) -> Result<(), Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiny_crisp_vignettes_clamp_glyph_and_picture_corners_to_black() {
+        let mut composer = Composer::default();
+        for mode in [0, 2] {
+            for (width, height) in [(1, 2), (2, 1), (2, 2)] {
+                let mut frame = Frame {
+                    width: 2,
+                    height: 2,
+                    cols: 1,
+                    rows: 1,
+                    pixels: &[255, 192, 128, 255].repeat(4),
+                    info: &[[0; 4]; 4],
+                    config: Config { crisp: true, vignette: 1., edges: false, ..Config::default() },
+                    ..Frame::default()
+                };
+                let cells = [Cell { ink: [255; 3], paper: [160; 3], mode, ..Cell::default() }];
+                let atlas = Masks { slot: frame.cell, alpha: &[128; 60] };
+                let mut pixels = vec![0xAA; width * height * 4];
+
+                let image = Image { frame: &frame, atlas, coarse: &cells, fine: None, detail: &[] };
+                composer.compose(&image, width, height, &mut pixels).unwrap();
+                assert!(pixels.as_chunks::<4>().0.iter().all(|p| *p == [0, 0, 0, 255]));
+
+                frame.config.vignette = 0.;
+                let image = Image { frame: &frame, atlas, coarse: &cells, fine: None, detail: &[] };
+                composer.compose(&image, width, height, &mut pixels).unwrap();
+                assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[0] > 0 && p[3] == 255));
+            }
+        }
+    }
 
     #[test]
     fn bilinear_sampling_clamps_and_preserves_raster_channel_order() {

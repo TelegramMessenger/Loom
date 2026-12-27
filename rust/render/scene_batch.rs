@@ -824,6 +824,25 @@ impl Painter<'_> {
                 let Some(found) = parsed(data) else {
                     return Ok(());
                 };
+                if batch.depth == 0
+                    && canvas.alpha == 1.
+                    && even(canvas.t)
+                    && let [command] = self.scene.commands[body.clone()]
+                    && let Some(brush) = loom_render::scene_strokes::mask_gradient(
+                        self.scene,
+                        command.step,
+                        operand,
+                        bounds,
+                        found.bounds,
+                        &found.verbs,
+                        &found.points,
+                    )
+                    && let Step::Shade { shell, .. } = command.step
+                {
+                    return clipped(batch, canvas, shape(shell), |batch| {
+                        Self::path_mask(batch, canvas, bounds, operand, &found, Some(brush))
+                    });
+                }
                 let reach = outline.iter().copied().fold(*stroke, f64::max);
                 let reach = if *join == Join::Miter {
                     5. * reach
@@ -871,7 +890,7 @@ impl Painter<'_> {
         let cut = unclipped(batch, |batch| match (kind, operand, &trace) {
             (MaskKind::Content, ..) => self.walk(batch, stencil, ink),
             (_, MaskOperand::Path { .. }, Some(trace)) => {
-                self.path_mask(batch, ink, bounds, operand, trace)
+                Self::path_mask(batch, ink, bounds, operand, trace, None)
             }
             _ => match kind.shell(bounds) {
                 Some(shell) => fill(batch, ink, shape(shell), BLACK),
@@ -885,12 +904,12 @@ impl Painter<'_> {
     }
 
     fn path_mask(
-        &mut self,
         batch: &mut Batch<'_>,
         canvas: Canvas,
         bounds: Frame,
         operand: &MaskOperand,
         trace: &Trace,
+        brush: Option<(Gradient, [ColorStop; 2])>,
     ) -> Result<(), Error> {
         let MaskOperand::Path {
             outline,
@@ -909,6 +928,7 @@ impl Painter<'_> {
         } else {
             outline.clone()
         };
+        let stops: &[ColorStop] = brush.as_ref().map_or(&[], |(_, stops)| stops);
         let mut paint = |style: PathStyle| {
             let path = Path {
                 verbs: TableRange {
@@ -921,8 +941,8 @@ impl Painter<'_> {
                 },
                 transform: place,
                 style,
-                color: 255,
-                gradient: None,
+                color: stops.first().map_or(255, |s| s.color),
+                gradient: brush.as_ref().map(|(gradient, _)| *gradient),
             };
             list(
                 batch,
@@ -932,6 +952,7 @@ impl Painter<'_> {
                     paths: &[path],
                     verbs: &trace.verbs,
                     coordinates: &trace.points,
+                    stops,
                     ..Default::default()
                 },
                 1.,

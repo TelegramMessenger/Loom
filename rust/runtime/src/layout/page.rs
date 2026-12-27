@@ -1221,6 +1221,12 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
 
 impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
     fn control(&mut self, tree: &Tree, e: u32, max_width: f64) -> Option<Size> {
+        if tree.n(e).kind == Kind::TextField {
+            let (instance, props) = self.properties(e);
+            return crate::controls::field_label::measure_field(
+                self.session, instance, props, max_width, tree.style(e).padding, self.host,
+            );
+        }
         if tree.n(e).kind != Kind::Segments { return None; }
         let (_, props) = self.properties(e);
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;

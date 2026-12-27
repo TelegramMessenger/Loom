@@ -1,6 +1,78 @@
-use crate::{Noise, Scene, assert_close, power, side, tone};
-use loom_audio_mixer::{Bearing, Clip, Kind, Listener, Player};
+use crate::{EIGHTH, Noise, Ramp, Scene, assert_close, power, side, tone};
+use loom_audio_mixer::{BLOCK_FRAMES, Bearing, Clip, Ear, Kind, Listener, Player};
 use std::sync::Arc;
+
+const GLIDE_FRAMES: usize = 2_048;
+
+fn follow(low: &mut f32, sample: f32, slope: f32) -> f32 {
+    let change = (sample - *low) * (slope / (1.0 + slope));
+    let bass = *low + change;
+    *low = bass + change;
+    bass
+}
+
+#[derive(Clone, Copy)]
+struct Glide {
+    now: f32,
+    step: f32,
+    goal: f32,
+}
+
+impl Glide {
+    fn new(now: f32) -> Self {
+        let (step, goal) = (0.0, now);
+        Self { now, step, goal }
+    }
+
+    fn aim(&mut self, goal: f32) {
+        let step = (goal - self.now) * (1.0 / GLIDE_FRAMES as f32);
+        (self.goal, self.step) = (goal, step);
+    }
+
+    fn next(&mut self, left: usize) -> f32 {
+        if left > 0 {
+            self.now = if left == 1 {
+                self.goal
+            } else {
+                self.now + self.step
+            };
+        }
+        self.now
+    }
+}
+
+struct PlainEar {
+    past: Vec<f32>,
+    low: f32,
+    delay: Glide,
+    shade: Glide,
+}
+
+impl PlainEar {
+    fn new(ear: Ear) -> Self {
+        Self {
+            past: vec![0.0; 64],
+            low: 0.0,
+            delay: Glide::new(ear.delay),
+            shade: Glide::new(ear.shade),
+        }
+    }
+
+    fn hear(&mut self, sample: f32, left: usize) -> f32 {
+        let (delay, shade) = (self.delay.next(left), self.shade.next(left));
+        self.past.push(sample);
+        let whole = delay.ceil();
+        let t = whole - delay;
+        let place = self.past.len() - 2 - whole as usize;
+        let first = self.past[place] * (((2.0 - t) * t - 1.0) * t * 0.5);
+        let second = self.past[place + 1] * (((3.0 * t - 5.0) * t * t + 2.0) * 0.5);
+        let third = self.past[place + 2] * (((4.0 - 3.0 * t) * t + 1.0) * t * 0.5);
+        let fourth = self.past[place + 3] * ((t - 1.0) * t * t * 0.5);
+        let heard = (first + second) + (third + fourth);
+        let bass = follow(&mut self.low, heard, 343.0 / 0.0875 / 48_000.0);
+        bass + (heard - bass) * shade
+    }
+}
 
 fn place(degrees: f32, distance: f32) -> [f32; 3] {
     let angle = degrees.to_radians();
@@ -165,4 +237,54 @@ fn broken_positions_stay_finite_and_recover() {
         clean.render(19_200);
     }
     assert_close(&hurt.render(4_800), &clean.render(4_800), 1e-4);
+}
+
+#[test]
+fn both_ears_give_the_samples_of_the_formulas() {
+    let mut noise = Noise(11);
+    for round in 0..20 {
+        let clip = Noise::clip(round, 1 + noise.pick(9_000), 1, 48_000);
+        let mut spot = || [(); 3].map(|()| noise.next() * 10.0);
+        let bearing = |spot| Bearing::new(spot, &Listener::default());
+        let start = spot();
+        let (mut scene, player) = scene(true, start, &clip, false);
+        scene.control.set_distance(scene.graph, 1.0, 1.0);
+        let gain = EIGHTH.cos();
+        let mut level = Ramp::new(gain);
+        let start = bearing(start);
+        let (mut left, mut right) = (PlainEar::new(start.left), PlainEar::new(start.right));
+        let (mut rear, mut low, mut gliding, mut place) = (Glide::new(start.rear), 0.0, 0, 0);
+        for block in 0..30 {
+            if block % 2 == 1 {
+                let next = spot();
+                scene.control.set_position(player, next);
+                let next = bearing(next);
+                for (ear, goal) in [(&mut left, next.left), (&mut right, next.right)] {
+                    ear.delay.aim(goal.delay);
+                    ear.shade.aim(goal.shade);
+                }
+                rear.aim(next.rear);
+                gliding = GLIDE_FRAMES;
+            }
+            if block > 0 {
+                let volume = spot()[0].abs() / 2.0;
+                scene.control.set_volume(player, volume);
+                level.aim(gain * volume);
+            }
+            let count = 1 + (spot()[0].abs() * 1_000.0) as usize % BLOCK_FRAMES;
+            for (index, heard) in scene.render(count).into_iter().enumerate() {
+                let sample = clip.channel(0).get(place).copied().unwrap_or(0.0) + 1e-15;
+                let bass = follow(&mut low, sample, (EIGHTH * 4.0 * 4_000.0 / 48_000.0).tan());
+                let shelved = bass + (sample - bass) * rear.next(gliding);
+                let level = level.next();
+                let wanted = [&mut left, &mut right].map(|ear| ear.hear(shelved, gliding) * level);
+                assert_eq!(heard, wanted, "round {round}, block {block}, frame {index}");
+                gliding = gliding.saturating_sub(1);
+                place += 1;
+            }
+            if place > clip.frames() {
+                break;
+            }
+        }
+    }
 }

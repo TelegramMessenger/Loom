@@ -1,14 +1,14 @@
 use super::field_style::{FieldHost, FieldStyle};
 use crate::display::{Display, DisplayLayer, Op, Rgba};
 use crate::layout::{
-    box_model::Size,
-    page::PageLayout,
+    box_model::{Insets, Size},
+    page::{PageLayout, TextHost, TextItem},
     style::{Align, flag},
     text::LineGrid,
     tree::{Kind, NIL, bit},
 };
 use crate::model::{Frame, Value};
-use crate::session::Session;
+use crate::session::{EvaluatedProperty, Session};
 use crate::values::{Error, Result};
 
 const TEXT: u16 = 0;
@@ -78,7 +78,65 @@ fn strong_direction(paragraph: &str) -> Option<bool> {
     None
 }
 
+fn field_height(text_height: f64) -> f64 {
+    (text_height.ceil() + 12.).max(28.)
+}
+
+pub(crate) fn measure_field(
+    session: &Session<'_>,
+    instance: u32,
+    props: &[EvaluatedProperty],
+    max_width: f64,
+    padding: Insets,
+    host: &mut impl TextHost,
+) -> Option<Size> {
+    let values = session.values();
+    let get = |key| {
+        props
+            .iter()
+            .rev()
+            .find(|p| p.key == key && p.action.is_none())
+            .map(|p| p.value)
+    };
+    let limit = values.integer(get(PLACEHOLDER_LINES)?)?.max(0);
+    if limit == 1 || get(LINE_LIMIT).and_then(|v| values.integer(v)).unwrap_or(1) > 1 {
+        return None;
+    }
+    let Value::String(id) = get(PLACEHOLDER)? else {
+        return None;
+    };
+    let text = values.string(id).ok()?;
+    if text.is_empty() {
+        return None;
+    }
+    let width = if max_width.is_finite() {
+        max_width
+    } else {
+        200.
+    };
+    let inner = width + padding.horizontal() - padding.leading.max(10.) - 10.;
+    let item = TextItem {
+        text,
+        line_limit: limit,
+        instance,
+    };
+    let block = host.page_text(item, inner.max(1.), session, props, Value::Null);
+    Some(Size {
+        width,
+        height: field_height(block.size.height),
+    })
+}
+
 impl FieldLines {
+    pub fn measured_placeholder(kind: u8, limit: i64) -> Option<Self> {
+        (Kind::from_code(kind) == Some(Kind::TextField)).then_some(Self {
+            masked: false,
+            kind: Kind::TextField,
+            multiline: false,
+            placeholder_limit: Some(limit),
+        })
+    }
+
     pub fn editing(self) -> bool {
         self.multiline && self.placeholder_limit.is_none()
     }
@@ -535,6 +593,19 @@ mod tests {
         lines.placeholder_limit = None;
         lines.multiline = true;
         assert_eq!(lines.width(0.), 1.);
+    }
+
+    #[test]
+    fn field_height_counts_whole_lines() {
+        assert_eq!(
+            [1., 2., 3., 4.].map(|n| field_height(n * 16.)),
+            [28., 44., 60., 76.]
+        );
+        assert_eq!(field_height(13.), 28.);
+        assert_eq!(field_height(32.25), 45.);
+        let lines = FieldLines::measured_placeholder(Kind::TextField as u8, 0).unwrap();
+        assert_eq!(lines.limit(), usize::MAX);
+        assert!(FieldLines::measured_placeholder(Kind::Text as u8, 2).is_none());
     }
 
     #[test]

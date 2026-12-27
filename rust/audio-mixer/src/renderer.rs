@@ -11,6 +11,7 @@ pub struct Renderer {
     stage: Box<Stage>,
     old: Option<Box<Stage>>,
     blocks: Box<Blocks>,
+    has_endings: bool,
 }
 
 impl Renderer {
@@ -21,6 +22,7 @@ impl Renderer {
             stage,
             old: None,
             blocks: Box::default(),
+            has_endings: false,
         }
     }
 
@@ -31,14 +33,14 @@ impl Renderer {
         for part in output[..frames * 2].chunks_mut(BLOCK_FRAMES * 2) {
             self.stage.mix(&mut self.blocks, part);
         }
-        self.stage.sweep(false);
-        self.hand_back();
+        let has_endings = self.stage.sweep(false);
+        self.hand_back(has_endings);
     }
 
     pub fn settle(&mut self) {
         self.receive();
-        self.stage.sweep(true);
-        self.hand_back();
+        let has_endings = self.stage.sweep(true);
+        self.hand_back(has_endings);
     }
 
     fn receive(&mut self) {
@@ -55,6 +57,7 @@ impl Renderer {
         if !mailbox.commands.is_empty() {
             swap(&mut mailbox.commands, &mut self.commands);
             mailbox.turn += 1;
+            (mailbox.has_endings, self.has_endings) = (true, true);
         }
         drop(mailbox);
         if let Some(mut stage) = next {
@@ -66,14 +69,15 @@ impl Renderer {
         }
     }
 
-    fn hand_back(&mut self) {
+    fn hand_back(&mut self, has_endings: bool) {
         let returned = self.stage.returned();
-        if returned.is_empty() && self.old.is_none() {
+        if returned.is_empty() && self.old.is_none() && self.has_endings == has_endings {
             return;
         }
         let Ok(mut mailbox) = self.mailbox.try_lock() else {
             return;
         };
+        (mailbox.has_endings, self.has_endings) = (has_endings, has_endings);
         if mailbox.returned.capacity() - mailbox.returned.len() >= returned.len() {
             mailbox.returned.append(returned);
         }

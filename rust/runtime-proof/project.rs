@@ -791,6 +791,7 @@ impl Report {
             let mut session = None;
             let mut environment = Some(facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources));
             let mut display = Display::default();
+            let mut slides = loom_runtime::layout::slides::Slides::default();
             for at in 0..*n {
                 let command = packet(stream)?;
                 let text = packet(stream)?;
@@ -878,7 +879,9 @@ impl Report {
                     self.record(0, state.err());
                     let s = session.as_ref().ok_or("missing session")?;
                     if let Some(capture) = capture {
-                        if page.display_at(loom_runtime::display::Stage::at(host.now / 1000.0), size, loom_runtime::display::Grid { factor: 1., backing: scale }, &mut display) {
+                        let stage = loom_runtime::display::Stage::at(host.now / 1000.0);
+                        let grid = loom_runtime::display::Grid { factor: 1., backing: scale };
+                        if slides.display(&mut page, stage, size, grid, &mut display) {
                             display.append_field_labels(&page, s).map_err(|e| format!("field labels: {e:?}"))?;
                         }
                         if !display.is_complete() {
@@ -889,7 +892,7 @@ impl Report {
                             session_id: (self.index - at as usize) as u64 + 1,
                             revision: self.index as u64 + 1,
                             resources: 1,
-                            moves_on: page.is_moving(),
+                            moves_on: page.is_moving() || slides.moving(),
                             pager_turns: &pager_turns,
                             session: s,
                             layout: &page,

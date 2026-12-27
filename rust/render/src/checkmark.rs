@@ -40,8 +40,18 @@ impl ImageDrawing {
         &mut self,
         mut request: ImageRequest<'_>,
         asset: ImageAsset,
+        opacity: f64,
+        scale: f64,
     ) -> Result<(), Error> {
         self.center_checkmark(&mut request, &asset, false);
+        let frame = request.shape.frame;
+        request.shape.frame = centered(
+            frame,
+            Size {
+                width: frame.width * scale,
+                height: frame.height * scale,
+            },
+        );
         let index = u32::try_from(self.pictures.len()).map_err(|_| Error::Limit)?;
         self.commands.push(Command::Picture(index));
         self.pictures.push(Picture {
@@ -50,7 +60,7 @@ impl ImageDrawing {
             shape: request.shape,
             image: request.shape.frame,
             tint: asset.tint,
-            opacity: 1.,
+            opacity: opacity as f32,
             grows: asset.grows,
         });
         self.list().validate()

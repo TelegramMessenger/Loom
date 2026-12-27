@@ -112,11 +112,13 @@ impl Rgb {
         if strength.is_nan() || strength <= 0. || t == 0. {
             return self;
         }
-        let chroma = (self.1 * self.1 + self.2 * self.2).sqrt() + t.abs() * strength * 0.025;
+        let own = (self.1 * self.1 + self.2 * self.2).sqrt();
+        let gray = (1. - own * 500.).max(0.);
+        let chroma = own + t.abs() * strength * 0.025;
         let mut hue = self.2.atan2(self.1);
         let mut delta = (if t > 0. { 1.4835 } else { 4.6251 }) - hue;
         delta -= TAU * ((delta + PI) / TAU).floor();
-        hue += delta * t.abs() * strength * 0.55;
+        hue += delta * gray.max(t.abs() * strength * 0.55);
         Self(self.0, chroma * hue.cos(), chroma * hue.sin())
     }
 }
@@ -173,6 +175,10 @@ pub(crate) static DISPLAY: LazyLock<Display> = LazyLock::new(|| {
     Display { buckets }
 });
 
+pub fn display_byte(x: f32) -> u8 {
+    DISPLAY.lookup(x)
+}
+
 impl Display {
     fn lookup(&self, x: f32) -> u8 {
         let bits = x.max(f32::from_bits(FIRST)).min(1.).to_bits();
@@ -187,6 +193,19 @@ impl Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn near_neutral_gray_takes_the_hue_of_its_lightness() {
+        for (lightness, target) in [(0.2, 4.6251f32), (0.8, 1.4835f32)] {
+            for [a, b] in [[0., 0.], [1e-7, 0.], [0., -1e-7], [-1e-7, 1e-7]] {
+                let Rgb(light, a, b) = Rgb(lightness, a, b).shifted(1.);
+                assert_eq!(light, lightness);
+                let chroma = a.hypot(b);
+                assert!((a / chroma - target.cos()).abs() < 0.0004);
+                assert!((b / chroma - target.sin()).abs() < 0.0004);
+            }
+        }
+    }
 
     #[test]
     fn cube_root_is_the_nearest_number_on_every_system() {

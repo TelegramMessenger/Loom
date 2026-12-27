@@ -286,8 +286,16 @@ impl std::ops::Deref for Pass<'_> {
     }
 }
 
+struct Refinement {
+    scene: Scene,
+    bands: std::ops::Range<usize>,
+    per_draw: usize,
+    raw: Vec<u8>,
+}
+
 #[derive(Default)]
 pub struct Renderer {
+    refinement: Option<Refinement>,
     frame: Arc<Frame>,
     pool: pool::Pool,
     vignette: vignette::Vignette,
@@ -321,6 +329,7 @@ impl Renderer {
     }
     pub fn bytes(&self) -> usize {
         self.pixels.capacity()
+            + self.refinement.as_ref().map_or(0, |r| r.raw.capacity())
             + 4 * (self.depth.capacity() + self.info.capacity())
             + self.vignette.bytes()
             + self.pool.bytes()
@@ -332,18 +341,49 @@ impl Renderer {
     }
 
     pub fn draw(&mut self, scene: &Scene, width: usize, height: usize) -> Result<Image<'_>, Error> {
-        self.draw_inner(scene, None, width, height)
+        self.draw_inner(scene, None, width, height, false)
     }
     pub fn draw_shared(&mut self, scene: &Arc<Scene>, width: usize, height: usize) -> Result<Image<'_>, Error> {
-        self.draw_inner(scene, Some(scene), width, height)
+        self.draw_inner(scene, Some(scene), width, height, false)
     }
+    pub fn draw_progressive(&mut self, scene: &Scene, width: usize, height: usize) -> Result<Image<'_>, Error> {
+        self.draw_inner(scene, None, width, height, true)
+    }
+
+    pub fn refining(&self) -> bool {
+        self.refinement.is_some()
+    }
+
+    pub fn refine(&mut self) -> Result<Image<'_>, Error> {
+        let Some(mut rest) = self.refinement.take() else { return Ok(self.image()) };
+        let frame = &self.frame;
+        let next = (rest.bands.start + rest.per_draw).min(rest.bands.end);
+        let top = rest.bands.start * BAND;
+        let bottom = (next * BAND).min(frame.height);
+        let pass = Pass { frame, scene: &rest.scene };
+        if !rest.raw.is_empty() {
+            self.pixels.copy_from_slice(&rest.raw);
+        }
+        let rows = top * frame.width * 4..bottom * frame.width * 4;
+        self.lanes[0].draw(&pass, top, &mut self.pixels[rows.clone()], &mut [], &mut []);
+        if !rest.raw.is_empty() {
+            rest.raw[rows.clone()].copy_from_slice(&self.pixels[rows]);
+        }
+        self.finish(&rest.scene)?;
+        rest.bands.start = next;
+        self.refinement = (!rest.bands.is_empty()).then_some(rest);
+        Ok(self.image())
+    }
+
     fn draw_inner(
         &mut self,
         scene: &Scene,
         shared: Option<&Arc<Scene>>,
         width: usize,
         height: usize,
+        progressive: bool,
     ) -> Result<Image<'_>, Error> {
+        self.refinement = None;
         if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
             return Err(Error::InvalidSize);
         }
@@ -427,6 +467,24 @@ impl Renderer {
                 })?;
             }
         }
+        if progressive && !ascii {
+            let frame = Arc::get_mut(&mut self.frame).ok_or(Error::Worker)?;
+            if let Some((bands, per_draw)) = frame.finer_bands() {
+                self.refinement = Some(Refinement {
+                    scene: Scene { view: scene.view.clone(), detail: scene.detail.clone(), ..Scene::default() },
+                    bands,
+                    per_draw,
+                    raw: if unfiltered { Vec::new() } else { self.pixels.clone() },
+                });
+            }
+        }
+        self.finish(scene)?;
+        self.unfiltered = unfiltered.then_some(mode);
+        Ok(self.image())
+    }
+
+    fn finish(&mut self, scene: &Scene) -> Result<(), Error> {
+        let (width, height, ascii) = (self.frame.width, self.frame.height, self.frame.ascii);
         if !ascii {
             if let Some(layer) = &scene.detail.sprites_behind {
                 layer.composite(&mut self.pixels, false)?;
@@ -442,8 +500,7 @@ impl Renderer {
         } else {
             self.vignette = Default::default();
         }
-        self.unfiltered = unfiltered.then_some(mode);
-        Ok(self.image())
+        Ok(())
     }
 
     fn image(&self) -> Image<'_> {

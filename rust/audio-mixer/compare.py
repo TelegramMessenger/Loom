@@ -12,7 +12,6 @@ import swift_bridge
 
 parser = argparse.ArgumentParser(description="Compare the samples of the Rust and the Swift sound mixer bit by bit.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
-parser.add_argument("--swift-tree", type=Path, help="independent Loom checkout containing the reference Sources")
 parser.add_argument("--scripts", type=int, default=400, help="random scripts of commands to play")
 parser.add_argument("--seed", type=int, default=3963, help="seed of the first random script")
 parser.add_argument("--built", action="store_true", help="use the programs that an earlier run left in the directory")
@@ -20,7 +19,7 @@ args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-sources = (args.swift_tree or crate.parents[1]).resolve() / "Sources"
+LAST_SWIFT = "e60160bcf1af3fe880f5838c24444ab6b7b8f9ec"
 
 STUBS = {
     "LoomCore": "public enum LoomTrust: Hashable { case untrusted, user, app }\n",
@@ -173,17 +172,23 @@ while let line = readLine() {
             seen.append(Float(head.cursor))
         }
         write(seen)
-    case "inputs":
-        var inputs = LoomAudioInputs(count: fields.number()), seen: [Float] = []
-        while !fields.isEmpty {
-            seen.append(inputs.isFull ? 1 : 0)
-            if fields.text() == "take" { seen.append(Float(inputs.takeHighest())) } else { inputs.giveBack(fields.number()) }
-        }
-        write(seen)
     default: fatalError(command)
     }
 }
 """
+
+
+def git(*arguments):
+    return subprocess.run(["git", *arguments], cwd=crate, encoding="utf-8", capture_output=True, check=True).stdout
+
+
+def last_swift(folder, names=None):
+    tree, copies = f"{LAST_SWIFT}:Sources/{folder}", []
+    for name in names or git("ls-tree", "--full-tree", "--name-only", tree).splitlines():
+        copies.append(out / "swift" / folder / name)
+        copies[-1].parent.mkdir(parents=True, exist_ok=True)
+        copies[-1].write_text(git("show", f"{tree}/{name}"), encoding="utf-8")
+    return copies
 
 
 def build():
@@ -205,16 +210,15 @@ def build():
     exported = out / "LoomSIMD.swift"
     exported.write_text("@_exported import LoomPortableSIMD\n")
     for name in ("LoomWireBytes", "LoomPortableSIMD", "LoomSIMD", "LoomAudioPayload"):
-        files = [exported if path.name == exported.name else path for path in sorted((sources / name).glob("*.swift"))]
-        module(name, files, "-package-name", "Loom")
+        module(name, [exported if path.name == exported.name else path for path in last_swift(name)], "-package-name", "Loom")
     for name, text in STUBS.items():
         stub = out / (name + ".swift")
         stub.write_text(text)
         module(name, [stub])
     main = out / "main.swift"
     main.write_text(DRIVER)
-    audio = [sources / "LoomAudio" / "Portable" / f"Audio{name}.swift"
-             for name in ("Mixer", "Resampler", "Binaural", "Synth", "Placement", "StreamPlan", "Clip", "Playback", "Timers")]
+    parts = ("Mixer", "Resampler", "Binaural", "Synth", "Placement", "StreamPlan", "Clip", "Playback", "Timers")
+    audio = last_swift("LoomAudio/Portable", [f"Audio{name}.swift" for name in parts])
     subprocess.run([swiftc, *flags, "-module-name", "LoomAudio", *audio, main, *objects, "-o", programs[0]], check=True, cwd=out)
     subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                    env=dict(os.environ, CARGO_TARGET_DIR=str(target)), check=True)
@@ -416,7 +420,6 @@ def computing(pick):
         steps += [f"pass {pick.randrange(3000)}" for _ in range(3) if loops]
         pick.shuffle(steps)
         yield f"head {frames} {rate} {loops} {double(pick.uniform(-1, 2) * frames / rate)} {' '.join(steps)}"
-        yield f"inputs {pick.randrange(1, 9)} {' '.join(pick.choice(('take', 'take', f'back {pick.randrange(9)}')) for _ in range(30))}"
 
 
 def pauses():
@@ -441,7 +444,7 @@ def answers(program, lines):
 def compare(name, lines):
     old, new = answers(reference, lines), answers(crated, lines)
     asked = [index for index, line in enumerate(lines)
-             if line.split(" ", 1)[0] in ("render", "synth", "filter", "bearing", "placement", "head", "inputs")]
+             if line.split(" ", 1)[0] in ("render", "synth", "filter", "bearing", "placement", "head")]
     if not len(old) == len(new) == len(asked):
         raise SystemExit(f"{name}: {len(asked)} answers expected, Swift gave {len(old)}, Rust {len(new)}")
     for index, first, second in zip(asked, old, new):

@@ -1,5 +1,7 @@
+import CLoomBridge
 import Foundation
 import LoomAudioPayload
+import LoomBridge
 import LoomCore
 
 public final class LoomAudioClip {
@@ -8,27 +10,30 @@ public final class LoomAudioClip {
     enum Storage {
         case floats([Float])
         case pcm(LoomAudioPCM)
+        case kept(LoomBridgeObject)
     }
 
     public let name: String
     public let channels: Int
     public let sourceFrames: Int
     public let sourceRate: Int
-    let storage: Storage
+    private(set) var storage: Storage
+    private weak var copy: LoomBridgeObject?
+    private var smallCopy: LoomBridgeObject?
 
     public var frames: Int { Int((Double(sourceFrames) * Self.outputRate / Double(sourceRate)).rounded()) }
     public var duration: Double { Double(sourceFrames) / Double(sourceRate) }
 
     public var byteCost: Int {
         switch storage {
-        case let .floats(samples): return samples.count * 4
         case let .pcm(pcm): return pcm.byteCount
+        case .floats, .kept: return sourceFrames * channels * 4
         }
     }
 
     public var ownedByteCost: Int {
-        if case let .floats(samples) = storage { return samples.count * 4 }
-        return 0
+        if case .pcm = storage { return 0 }
+        return byteCost
     }
 
     public var referencedByteCost: Int { byteCost - ownedByteCost }
@@ -47,6 +52,14 @@ public final class LoomAudioClip {
         self.sourceFrames = pcm.frames
         self.sourceRate = pcm.sampleRate
         self.storage = .pcm(pcm)
+    }
+
+    init(name: String, kept: LoomBridgeObject, channels: Int, frames: Int) {
+        self.name = name
+        self.channels = channels
+        self.sourceFrames = frames
+        self.sourceRate = Int(Self.outputRate)
+        self.storage = .kept(kept)
     }
 
     public convenience init(name: String, payload: LoomAudioPayload) throws {
@@ -84,15 +97,38 @@ public final class LoomAudioClip {
     }
 
     func read(channel: Int, from frame: Int, count: Int, into output: inout [Float], at offset: Int) {
+        guard channel >= 0, channel < channels, frame >= 0, count > 0, frame <= sourceFrames - count,
+              offset >= 0, offset <= output.count - count else { return }
         switch storage {
         case let .floats(samples):
-            guard channel >= 0, channel < channels, frame >= 0, count > 0, frame <= sourceFrames - count,
-                  offset >= 0, offset <= output.count - count else { return }
             let base = channel * sourceFrames + frame
             output.replaceSubrange(offset..<(offset + count), with: samples[base..<(base + count)])
         case let .pcm(pcm):
             pcm.read(channel: channel, from: frame, count: count, into: &output, at: offset)
+        case let .kept(clip):
+            var part = [Float](repeating: 0, count: count)
+            withExtendedLifetime(clip) { _ = loom_mixer_clip_read(clip.id, UInt32(channel), frame, &part, count) }
+            output.replaceSubrange(offset..<(offset + count), with: part)
         }
+    }
+
+    func mixed() -> LoomBridgeObject? {
+        if case let .kept(clip) = storage { return clip }
+        if let copy { return copy }
+        let answer = loom_mixer_clip(UInt32(channels), UInt32(clamping: sourceRate), sourceFrames)
+        guard let made = try? LoomBridgeObject(answer) else { return nil }
+        var part = [Float](repeating: 0, count: min(sourceFrames, 1 << 14))
+        for channel in 0..<channels {
+            for start in stride(from: 0, to: sourceFrames, by: part.count) {
+                let count = min(part.count, sourceFrames - start)
+                read(channel: channel, from: start, count: count, into: &part, at: 0)
+                _ = loom_mixer_clip_add(made.id, part, count)
+            }
+        }
+        if case .floats = storage { storage = .kept(made) }
+        if byteCost <= LoomAudioLibrary.syncBuildBytes { smallCopy = made }
+        copy = made
+        return made
     }
 
     public func samples(channel: Int) -> [Float] {
@@ -234,10 +270,15 @@ public enum LoomAudioLibrary {
         pending[key] = [completion]
         buildQueue.async {
             let clip = make()
+            #if LOOM_PORTABLE
+            let mixed = clip?.mixed()
+            #else
+            let mixed: LoomBridgeObject? = nil
+            #endif
             LoomAudioTimers.shared.main {
                 if let clip { store(key, clip) }
                 let waiting = pending.removeValue(forKey: key) ?? []
-                for w in waiting { w(clip) }
+                withExtendedLifetime(mixed) { for w in waiting { w(clip) } }
             }
         }
     }

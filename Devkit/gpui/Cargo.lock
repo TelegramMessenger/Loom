@@ -3244,9 +3244,19 @@ name = "loom-animation-clock"
 version = "0.1.0"
 
 [[package]]
+name = "loom-ascii-3d"
+version = "0.1.0"
+
+[[package]]
+name = "loom-audio-mixer"
+version = "0.1.0"
+
+[[package]]
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-ascii-3d",
+ "loom-audio-mixer",
  "loom-charts",
  "loom-game",
  "loom-motion",

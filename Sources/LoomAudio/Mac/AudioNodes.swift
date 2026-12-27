@@ -19,6 +19,30 @@ final class LoomAudioOutputWaker {
     }
 }
 
+struct LoomAudioInputs {
+    private var free: [Int]
+    private var count: Int
+
+    init(count: Int) {
+        free = Array(0..<count)
+        self.count = count
+    }
+
+    var isFull: Bool { free.isEmpty }
+
+    mutating func takeHighest() -> Int {
+        if free.isEmpty {
+            free = Array(count..<count * 2)
+            count *= 2
+        }
+        return free.removeLast()
+    }
+
+    mutating func giveBack(_ input: Int) {
+        free.append(input)
+    }
+}
+
 final class LoomAudioNodeDriver: LoomAudioDriver {
     static let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: LoomAudioEngine.sampleRate, channels: 2)!
     static let monoFormat = AVAudioFormat(standardFormatWithSampleRate: LoomAudioEngine.sampleRate, channels: 1)!

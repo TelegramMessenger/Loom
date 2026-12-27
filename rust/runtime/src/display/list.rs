@@ -743,7 +743,8 @@ impl PageLayout {
         let paint = &self.paints[e as usize];
         let foreground = paint.foreground.or(scope.ink);
         let transparent = kind.transparent();
-        if !transparent && !empty(frame) && !empty(crossing(frame, clip)) {
+        if !transparent && !empty(frame)
+            && (!empty(crossing(frame, clip)) || self.layout.tree.near_pager_media(e, frame, clip)) {
             into.layers.push(DisplayLayer {
                 element: e,
                 instance: self.instance_of(e),
@@ -821,16 +822,30 @@ impl PageLayout {
         } else {
             (self.is_layered(e), false)
         };
+        let pages = self.layout.tree.attached_slides(e);
         let first = into.order.len();
+        if let Some((ids, len)) = pages {
+            into.order.extend_from_slice(&ids[..len]);
+        } else if layered {
+            into.order.extend_from_slice(self.layout.tree.children(e));
+        }
         if layered {
             let depth = |e: u32| self.paints[e as usize].depth;
-            into.order.extend_from_slice(self.layout.tree.children(e));
             into.order[first..].sort_by(|&a, &b| depth(a).total_cmp(&depth(b)));
         }
-        let seen = if ordered { self.in_view(e, inner.view) } else { 0..count };
+        let seen = if let Some((_, len)) = pages {
+            0..len
+        } else if ordered {
+            self.in_view(e, inner.view)
+        } else {
+            0..count
+        };
         for at in seen {
-            let child =
-                if layered { into.order[first + at] } else { self.layout.tree.children(e)[at] };
+            let child = if layered || pages.is_some() {
+                into.order[first + at]
+            } else {
+                self.layout.tree.children(e)[at]
+            };
             if inner.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
                 self.show_element(child, &inner, grid, into);
             }

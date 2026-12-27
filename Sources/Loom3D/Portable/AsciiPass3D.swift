@@ -43,13 +43,13 @@ struct AsciiMasks3D {
 final class AsciiPass3D {
     private var atlas: AsciiMasks3D?
     private var fine: AsciiMasks3D?
-    private var cells = AsciiCells3D()
+    private var bridge = AsciiBridge3D()
     private(set) var pixels: [UInt8] = []
     private(set) var width = 0
     private(set) var height = 0
 
     var bytes: Int {
-        pixels.capacity + (atlas?.bytes ?? 0) + (fine?.bytes ?? 0) + cells.bytes
+        pixels.capacity + (atlas?.bytes ?? 0) + (fine?.bytes ?? 0) + bridge.bytes
     }
 
     func draw(_ scene: Scene3DModel, _ view: SceneView3D, _ raster: SceneRaster3D, config: Ascii3DConfig, fogColor: UInt32,
@@ -84,13 +84,9 @@ final class AsciiPass3D {
                                  cellWidth: slot.x, cellHeight: slot.y, time: config.animate ? Float(scene.time) : 0,
                                  background: view.background, fogColor: fogColor, sets: raster.asciiSets,
                                  tints: raster.asciiTints, fineLevel: factor, fineRects: rects)
-        let coarse = cells.analyze(input, glyphs: atlas.glyphs)
-        guard coarse.count == grid.grid.x * grid.grid.y else { return false }
-        let detailCells = fine.map { cells.refine(input, glyphs: $0.glyphs, parent: coarse) } ?? []
+        guard bridge.draw(input, width: width, height: height, atlas: atlas, fine: fine, pixels: &pixels) else { return false }
         self.width = width
         self.height = height
-        let image = AsciiImage3D(frame: input, atlas: atlas, coarse: coarse, fine: fine, detail: detailCells)
-        image.compose(width: width, height: height, pixels: &pixels)
         return true
     }
 }

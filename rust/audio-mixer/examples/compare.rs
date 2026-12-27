@@ -1,7 +1,7 @@
 use loom_audio_mixer::resampler::Pace;
 use loom_audio_mixer::{
-    Bearing, Clip, Control, Graph, Inputs, Kind, Listener, Placement, Player, ReadHead, Renderer,
-    Volumes, synth,
+    Bearing, Clip, Control, Graph, Kind, Listener, Placement, Player, ReadHead, Renderer, Volumes,
+    synth,
 };
 use std::collections::HashMap;
 use std::error::Error;
@@ -221,19 +221,6 @@ fn compute(command: &str, fields: &mut Fields, output: &mut impl Write) -> Outco
                     _ => head.back(count),
                 }
                 seen.push(head.cursor() as f32);
-            }
-            write(output, seen)?;
-        }
-        "inputs" => {
-            let mut inputs = Inputs::new(fields.number()?);
-            let mut seen = Vec::new();
-            while let Ok(step) = fields.text().map(str::to_owned) {
-                seen.push(f32::from(inputs.is_full()));
-                if step == "take" {
-                    seen.push(inputs.take_highest() as f32);
-                } else {
-                    inputs.give_back(fields.number()?);
-                }
             }
             write(output, seen)?;
         }

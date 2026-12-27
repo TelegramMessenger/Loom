@@ -177,11 +177,16 @@ impl PageImages {
                     snapshot.layout.layout.scale,
                     asset.viewport,
                 )?;
-                if let Some((name, true, _)) = mark {
+                if let Some((name, selected, _)) = mark
+                    && let [opacity, scale] = snapshot.display.drawing()
+                        .and_then(|scene| scene.checkmark_pose(request.identity))
+                        .unwrap_or([if selected { 1. } else { 0. }, 1.])
+                    && opacity > 0.
+                {
                     request.name = name.into();
                     request.shape = crate::list::BoxShape { frame, ..Default::default() };
                     if let Some(overlay) = resolve(&mut request, Some(layer.instance))? {
-                        drawing.push_checkmark(request, overlay)?;
+                        drawing.push_checkmark(request, overlay, opacity, scale)?;
                     }
                 }
                 total += drawing.list().commands.len();

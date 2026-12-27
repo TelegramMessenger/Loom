@@ -1,7 +1,7 @@
 use crate::bearing::Bearing;
 use crate::block::{Block, Gains};
 use crate::clip::Clip;
-use crate::command::Command;
+use crate::command::{Command, Returned};
 use crate::math::{PI, cross, difference, dot, least, length, most};
 use crate::ramp::Ramp;
 use crate::reader::Place;
@@ -74,7 +74,7 @@ pub(crate) struct Stage {
     players: Vec<Player>,
     slots: Vec<Slot>,
     free: Option<u32>,
-    returned: Vec<Arc<Clip>>,
+    returned: Vec<Returned>,
 }
 
 #[derive(Debug, Default)]
@@ -228,7 +228,7 @@ impl Stage {
         self.free = old.free.take();
     }
 
-    pub(crate) fn returned(&mut self) -> &mut Vec<Arc<Clip>> {
+    pub(crate) fn returned(&mut self) -> &mut Vec<Returned> {
         &mut self.returned
     }
 
@@ -346,7 +346,7 @@ impl Stage {
     fn replace(&mut self, player: u32, sound: Option<Sound>) {
         let slot = sound.map(|sound| self.keep(sound));
         if let Some(old) = std::mem::replace(&mut self.player(player).current, slot) {
-            self.release(old);
+            self.release(player, old);
         }
     }
 
@@ -369,12 +369,12 @@ impl Stage {
         }
     }
 
-    fn release(&mut self, slot: u32) {
+    fn release(&mut self, player: u32, slot: u32) {
         let free = self.free.replace(slot);
         let place = &mut self.slots[slot as usize];
         place.next = free;
         if let Some(sound) = place.sound.take() {
-            self.returned.push(sound.into_clip());
+            self.returned.push((player, sound.into_clip()));
         }
     }
 
@@ -386,7 +386,7 @@ impl Stage {
             Some((place, pace)) => {
                 self.replace(index, Some(Sound::new(clip, place, pace, mono, true)));
             }
-            None => self.returned.push(clip),
+            None => self.returned.push((index, clip)),
         }
     }
 
@@ -422,14 +422,18 @@ impl Stage {
         }
     }
 
-    pub(crate) fn sweep(&mut self, all: bool) {
+    pub(crate) fn sweep(&mut self, all: bool) -> bool {
+        let mut has_endings = false;
         for graph in 0..self.graphs.len() {
             let mut next = self.graphs[graph].first;
             while let Some(index) = next {
                 self.sweep_player(index, all);
-                next = self.player(index).next;
+                let player = self.player(index);
+                has_endings |= player.endings.is_some();
+                next = player.next;
             }
         }
+        has_endings
     }
 
     fn sweep_player(&mut self, index: u32, all: bool) {
@@ -440,7 +444,7 @@ impl Stage {
             let place = &mut self.slots[slot as usize];
             next = place.next.take();
             if all || place.sound.as_ref().is_none_or(Sound::is_over) {
-                self.release(slot);
+                self.release(index, slot);
             } else {
                 link(&mut self.slots, &mut kept, slot);
             }

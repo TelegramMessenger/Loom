@@ -22,7 +22,7 @@ pub use clip::{BadFormat, Clip};
 pub use control::{Control, Graph, Player};
 pub use placement::Placement;
 pub use renderer::Renderer;
-pub use stream::{Inputs, ReadHead};
+pub use stream::ReadHead;
 
 pub const SAMPLE_RATE: f64 = 48_000.0;
 pub const RAMP_FRAMES: usize = 256;

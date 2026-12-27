@@ -1,4 +1,6 @@
 import argparse
+import filecmp
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -9,15 +11,23 @@ repo = crate.parents[1]
 sources = repo / "Sources"
 portable = sources / "Loom3D/Portable"
 tests = repo / "Tests/Loom3DPortableTests"
+swift_base = "d39f8946b03dd0a544263b80e981093441acbe01"
+jobs = os.environ.get("CARGO_BUILD_JOBS", "4")
 
 
-def section(path, start, end=None):
-    text = path.read_text(encoding="utf-8")
-    left = text.index(start)
-    return text[left:text.index(end, left) if end else None]
+def reference(out, bridge=False):
+    @lru_cache(maxsize=None)
+    def swift_source(path):
+        if bridge or path.parent != portable or not path.name.startswith("Ascii"):
+            return path.read_text(encoding="utf-8")
+        name = path.relative_to(repo).as_posix()
+        return subprocess.check_output(["git", "show", f"{swift_base}:{name}"], cwd=repo, encoding="utf-8")
 
+    def section(path, start, end=None):
+        text = swift_source(path)
+        left = text.index(start)
+        return text[left:text.index(end, left) if end else None]
 
-def reference(out):
     def ascii_file(name):
         return portable / f"Ascii{name}3D.swift"
 
@@ -56,8 +66,10 @@ def reference(out):
         section(ascii_file("Pass"), "struct AsciiMasks3D", "final class AsciiPass3D"),
         section(tests / "SceneStage.swift", "struct AsciiRandom", "extension LoomRuntime"),
     ]
-    for name in ["Input", "Cells", "Edges", "Image"]:
-        source.append(ascii_file(name).read_text(encoding="utf-8"))
+    if bridge:
+        source.append(swift_source(sources / "LoomBridge/LoomBridge.swift"))
+    for name in (["Input", "Bridge"] if bridge else ["Input", "Cells", "Edges", "Image"]):
+        source.append(swift_source(ascii_file(name)))
     suites = []
     for name in ["AsciiCells3DTests", "AsciiFastPathTests", "AsciiReferenceTests"]:
         text = (tests / f"{name}.swift").read_text(encoding="utf-8")
@@ -69,26 +81,46 @@ def reference(out):
     swift = out / "main.swift"
     contents = re.sub(r"(?m)^(?:@testable )?import (?:Loom\w+|XCTest)\n", "", "\n".join(source))
     binary = out / ("reference.exe" if os.name == "nt" else "reference")
-    if not binary.exists() or not swift.exists() or swift.stat().st_mtime_ns > binary.stat().st_mtime_ns or swift.read_text(encoding="utf-8") != contents:
+    flags = []
+    if bridge:
+        env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
+        subprocess.run(["cargo", "build", "--locked", "--release", "-p", "loom-bridge", "-j", jobs], cwd=crate, env=env, check=True)
+        flags = ["-D", "ASCII_BRIDGE", "-I", str(crate.parent / "bridge/include"),
+                 "-L", str(out / "target/release"), "-lloom_bridge"]
+        if os.name == "nt":
+            flags += ["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"]
+    if bridge or not binary.exists() or not swift.exists() or swift.stat().st_mtime_ns > binary.stat().st_mtime_ns or swift.read_text(encoding="utf-8") != contents:
         swift.write_text(contents, encoding="utf-8")
-        subprocess.run(["swiftc", "-O", "-wmo", "-num-threads", "4", str(swift), "-o", str(binary)], check=True)
+        subprocess.run(["swiftc", "-O", "-wmo", "-num-threads", jobs, *flags, str(swift), "-o", str(binary)], check=True)
     return binary
 
 
 def main():
     parser = argparse.ArgumentParser(description="Compare portable Swift ASCII tables with Rust")
     parser.add_argument("out", type=Path)
+    parser.add_argument("--bridge", action="store_true", help="also run the Swift callers through loom-bridge")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(exist_ok=True, parents=True)
     swift = reference(out)
     env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
-    subprocess.run(["cargo", "build", "--release", "--example", "compare", "-j", "4"], cwd=crate, env=env, check=True)
+    subprocess.run(["cargo", "build", "--locked", "--release", "--example", "compare", "-j", jobs], cwd=crate, env=env, check=True)
     rust = out / "target/release/examples" / ("compare.exe" if os.name == "nt" else "compare")
     corpus = out / "tables.bin"
+    if args.bridge:
+        work = out / "bridge"
+        work.mkdir(exist_ok=True)
+        current = reference(work, bridge=True)
+        actual = work / "tables.bin"
+        actual.write_bytes(b"")
+        subprocess.run([current, actual], check=True)
     for mode in [], ["--system-root"]:
         corpus.write_bytes(b"")
         subprocess.run([swift, corpus, *mode], check=True)
+        if args.bridge and not mode:
+            if not filecmp.cmp(corpus, actual, shallow=False):
+                raise RuntimeError("Swift through the bridge differs from the Swift reference")
+            print("Swift through the bridge matched the reference byte for byte", flush=True)
         with corpus.open("rb") as stream:
             subprocess.run([rust, *mode], stdin=stream, check=True)
 

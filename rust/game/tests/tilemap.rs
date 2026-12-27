@@ -178,6 +178,7 @@ fn broken_texts_are_refused() {
     let text = encode_gids(&gids);
     assert_eq!(text, "AgEBAgMD");
     assert_eq!(decode_gids(&text, 6).as_deref(), Some(&gids[..]));
+    assert_eq!(decode_gids("AQc=", 1), Some(vec![7]));
     let long = "A".repeat(1 << 20);
     let refused = [
         (&*text, 5),
@@ -192,6 +193,26 @@ fn broken_texts_are_refused() {
         (&long, 1),
         ("AQ==", 0),
         ("AgEBAgM=", 6),
+        ("AgEBAg", 6),
+        ("AgEBAgM", 6),
+        ("AgEBAgMDAA==", 6),
+        ("AgEBAgMDAAA=", 6),
+        (" AgEBAgMD", 6),
+        ("AgEBAgMD\n", 6),
+        ("AgEB\nAgMD", 6),
+        ("AgEB\r\nAgMD", 6),
+        ("AgEBAgMD====", 6),
+        ("AgEBAg-_", 6),
+        ("AgEB\0gMD", 6),
+        ("AgEBAgM\u{e9}", 6),
+        ("AQ", 1),
+        ("AQc", 1),
+        ("AQc==", 1),
+        ("AQd=", 1),
+        ("AY8=", 1),
+        ("", 1),
+        ("====", 1),
+        (" ", 0),
     ];
     for (text, count) in refused {
         assert_eq!(decode_gids(text, count), None, "{count}");

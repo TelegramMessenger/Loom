@@ -1,15 +1,4 @@
-use loom_audio_mixer::{BadFormat, Clip, Inputs, Listener, Placement, ReadHead, synth};
-
-#[test]
-fn inputs_hand_out_the_highest_of_each_block_first() {
-    let mut inputs = Inputs::new(2);
-    assert_eq!([inputs.take_highest(), inputs.take_highest()], [1, 0]);
-    assert!(inputs.is_full());
-    assert_eq!([inputs.take_highest(), inputs.take_highest()], [3, 2]);
-    inputs.give_back(1);
-    assert!(!inputs.is_full());
-    assert_eq!(inputs.take_highest(), 1);
-}
+use loom_audio_mixer::{BadFormat, Clip, Listener, Placement, ReadHead, synth};
 
 #[test]
 fn a_sound_is_read_to_its_end_once() {

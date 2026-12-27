@@ -347,6 +347,22 @@ fn unit_blend(vignette: f32, steps: f32) -> bool {
 }
 
 impl Composer {
+    pub fn bytes(&self) -> usize {
+        let line = |l: &Line| l.r.capacity() + l.g.capacity() + l.b.capacity();
+        self.columns.capacity() * size_of::<Place>()
+            + self.taps.capacity() * size_of::<Tap>()
+            + self.tiles.capacity() * size_of::<Tile>()
+            + self.papers.capacity() * size_of::<Rgb>()
+            + (line(&self.upper)
+                + line(&self.lower)
+                + line(&self.ink)
+                + self.coverage.capacity()
+                + self.mask.capacity())
+                * size_of::<f32>()
+            + self.plain.capacity() * size_of::<std::ops::Range<usize>>()
+            + self.active.capacity() * size_of::<u64>()
+    }
+
     fn prepare_masks(
         &mut self,
         atlas: Masks<'_>,
