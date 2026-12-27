@@ -1,4 +1,4 @@
-#[cfg(feature = "runtime-render")]
+#[cfg(feature = "desktop")]
 #[path = "../../../../rust/render/gpui.rs"]
 pub mod runtime_render;
 mod conic;
@@ -250,6 +250,8 @@ struct Item {
 
 #[derive(Default)]
 struct Frame {
+    #[cfg(feature = "desktop")]
+    page_text: Vec<Rc<text::batch::Retained>>,
     viewport: Bounds<Pixels>,
     items: Vec<Item>,
     stops: Vec<Stop>,
@@ -261,6 +263,8 @@ struct Frame {
 
 impl Frame {
     fn clear(&mut self) {
+        #[cfg(feature = "desktop")]
+        self.page_text.clear();
         self.items.clear();
         self.stops.clear();
         self.colors.clear();

@@ -37,7 +37,8 @@
       "parameters": [
         "ms"
       ],
-      "kind": "async"
+      "kind": "async",
+      "returnType": "bool"
     },
     {
       "name": "time.cancelAwaits",

@@ -169,3 +169,27 @@ fn distinct_sources_targeting_the_same_slot_cannot_revive_a_retired_generation()
         ]
     ));
 }
+
+#[test]
+fn source_host_answers_each_subscription_before_open_or_step_returns() {
+    struct Host(std::sync::atomic::AtomicU32);
+    impl loom_runtime::host::SourceHost for Host {
+        fn initial(&self, name: &str, values: loom_runtime::values::Values<'_>, args: &[loom_runtime::model::Value])
+            -> loom_runtime::values::Result<Option<Input<'_>>> {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(name, "time.now");
+            assert_eq!(values.text(args[0])?, if n == 0 { "drafts" } else { "published" });
+            Ok(Some(Input::Int(i64::from(n + 1))))
+        }
+    }
+    let bytes = data();
+    let host = Host(0.into());
+    let mut page = Session::open_with_environment(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App, &[],
+        &[Binding {name: "time.now", kind: Kind::Source, access: Trust::App, min_arguments: 1, max_arguments: 1, replies: &[]}],
+        Environment::default().with_source_host(&host),
+    ).unwrap();
+    assert_eq!(value(&page, 1), "1");
+    page.step(&[Event::Set(SlotId(0), Input::Text("published"))]).unwrap();
+    assert_eq!(value(&page, 1), "2");
+}

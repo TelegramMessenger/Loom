@@ -22,6 +22,7 @@ name = "loom-proof-pixels"
 path = "{Path(__file__).with_name('main.rs').resolve().as_posix()}"
 [dependencies]
 loom-gpui = {{ path = "{gpui.as_posix()}", features = ["capture","runtime-render"] }}
+loom-render = {{ path = "{(root/'rust/render').as_posix()}" }}
 loom-runtime = {{ path = "{(root/'rust/runtime').as_posix()}" }}
 loom-wire-bytes = {{ path = "{(root/'rust/wire-bytes').as_posix()}" }}
 """)

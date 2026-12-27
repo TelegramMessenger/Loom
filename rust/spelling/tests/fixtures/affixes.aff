@@ -1,0 +1,39 @@
+﻿SET UTF-8
+# synthetic affix table
+TRY esianrtolcdugmphbyfvkwz'
+FULLSTRIP
+NEEDAFFIX N
+CIRCUMFIX X
+KEEPCASE K
+FORBIDDENWORD F
+NOSUGGEST !
+SUBSTANDARD Z
+IGNORE ()
+
+PFX U Y 2
+PFX U 0 pre . # prefix
+PFX U 0 re [aeiou]
+
+PFX G Y 1
+PFX G 0 ge/X .
+
+SFX S Y 4
+SFX S y ies [^aeiou]y
+SFX S 0 s [aeiou]y
+SFX S 0 es [sxzh]
+SFX S 0 s [^sxzhy]
+
+SFX D Y 3
+SFX D 0 d e
+SFX D y ied [^aeiou]y
+SFX D 0 ed/S [^ey]
+
+SFX M N 1
+SFX M 0 'm .
+
+SFX C Y 2
+SFX C 0 en/X .
+SFX C 0 et .
+
+SFX Q Y 1
+SFX Q br full .

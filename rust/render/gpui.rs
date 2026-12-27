@@ -23,6 +23,8 @@ use loom_render::clip::RoundedRect;
 #[path = "desktop_page.rs"]
 mod desktop_page;
 pub(crate) use desktop_page::DesktopPage;
+#[cfg(feature = "capture")]
+pub use desktop_page::NativePage;
 
 #[path = "cut.rs"]
 mod cut;
@@ -65,7 +67,7 @@ pub fn with_page_scene<'a, T>(
 pub struct Presenter {
     stage: Stage,
     scene: Option<Scene>,
-    blocks: text::batch::Retained,
+    blocks: std::rc::Rc<text::batch::Retained>,
     last: Option<(Surface, Revision)>,
 }
 
@@ -148,11 +150,14 @@ impl Presenter {
                 .as_ref()
                 .filter(|_| same_environment)
                 .map_or(Damage::Full, |old| damage::changed(old, &next, surface));
-            self.blocks
-                .replace(next.items().iter().filter_map(|item| match item.shape {
-                    Shape::Text(handle, ..) => Some(handle),
-                    _ => None,
-                }));
+            if std::rc::Rc::strong_count(&self.blocks) != 1 {
+                self.blocks = Default::default();
+            }
+            let blocks = std::rc::Rc::get_mut(&mut self.blocks).unwrap();
+            blocks.replace(next.items().iter().filter_map(|item| match item.shape {
+                Shape::Text(handle, ..) => Some(handle),
+                _ => None,
+            }));
             self.scene = Some(next);
             self.last = Some((surface, revision));
             changed
@@ -228,6 +233,7 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 }
 
 struct Batch<'a> {
+    scene_content: bool,
     runtime: Option<RuntimeFrame<'a>>,
     list: DisplayList<'a>,
     effects: bool,
@@ -240,6 +246,7 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn new(list: DisplayList<'a>, effects: bool) -> Self {
         Self {
+            scene_content: false,
             runtime: None,
             list,
             effects,

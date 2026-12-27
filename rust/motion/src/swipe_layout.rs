@@ -1,6 +1,6 @@
 use crate::geometry::{Rect, Size};
 use crate::number::{max, min, unit};
-use crate::swipe::{SwipeButton, SwipeGeometry, SwipeMotion, SwipeParameters};
+use crate::swipe::{Reveal, SwipeButton, SwipeMotion, SwipeParameters};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SwipeIcon {
@@ -165,14 +165,28 @@ impl SwipeLayout {
     }
 
     pub fn button_frame(&self, motion: &SwipeMotion, index: usize, distance: f64) -> ButtonFrame {
-        let is_left = self.direction > 0.0;
-        let parameters = motion.parameters();
-        let Some((order, button)) = self.shown_button(motion, index).filter(|(order, _)| *order < parameters.count)
+        let reveal = Reveal::new(motion.body().value, motion.expansion().value, motion.parameters());
+        self.frame_in(motion, index, distance, &reveal)
+    }
+
+    pub(crate) fn button_frames<'a>(
+        &'a self,
+        motion: &'a SwipeMotion,
+        distance: f64,
+    ) -> impl Iterator<Item = ButtonFrame> + 'a {
+        let reveal = Reveal::new(motion.body().value, motion.expansion().value, motion.parameters());
+        (0..self.buttons.len()).map(move |index| self.frame_in(motion, index, distance, &reveal))
+    }
+
+    fn frame_in(&self, motion: &SwipeMotion, index: usize, distance: f64, reveal: &Reveal<'_>) -> ButtonFrame {
+        let is_left = self.direction > 0.;
+        let Some((order, button)) =
+            self.shown_button(motion, index).filter(|(order, _)| *order < motion.parameters().count)
         else {
             return ButtonFrame::default();
         };
         let expansion = motion.expansion().value;
-        let geometry = SwipeGeometry::at(order, motion.body().value, expansion, parameters);
+        let geometry = reveal.button(order);
         let is_primary = order == 0;
         let is_stretched = is_primary && geometry.width > self.metrics.shape.width + 0.001;
         let center = if is_left { geometry.center } else { distance - geometry.center };
@@ -191,7 +205,7 @@ impl SwipeLayout {
     pub fn frame(&self, motion: &SwipeMotion, frames: &mut Vec<ButtonFrame>) -> SwipeHeader {
         let header = self.header(motion);
         frames.clear();
-        frames.extend((0..self.buttons.len()).map(|index| self.button_frame(motion, index, header.distance)));
+        frames.extend(self.button_frames(motion, header.distance));
         header
     }
 

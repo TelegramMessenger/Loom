@@ -32,7 +32,7 @@ fn number(n: f32) -> Value {
     Value::Double(n as f64)
 }
 
-fn encode(map: Tilemap) -> Value {
+fn encode(map: Tilemap, pixels: &HashMap<String, Value>) -> Value {
     let tilesets = map
         .tilesets
         .into_iter()
@@ -54,7 +54,7 @@ fn encode(map: Tilemap) -> Value {
                     ])
                 })
                 .collect();
-            record([
+            let mut fields = vec![
                 ("first", int(t.first_gid as usize)),
                 ("image", Value::string(&t.image)),
                 ("iw", int(t.image_width)),
@@ -66,7 +66,11 @@ fn encode(map: Tilemap) -> Value {
                 ("margin", int(t.margin)),
                 ("spacing", int(t.spacing)),
                 ("tiles", Value::list(tiles)),
-            ])
+            ];
+            if let Some(art) = pixels.get(&t.image) {
+                fields.push(("pixels", art.clone()));
+            }
+            Value::Record(Record::from_pairs(fields.into_iter().map(|(k, v)| (Rc::from(k), v))))
         })
         .collect();
     let layers = map
@@ -146,7 +150,7 @@ fn limits(map: &Tilemap) -> std::result::Result<(), String> {
 }
 
 impl Codegen<'_> {
-    fn tiled(&self, name: &str, source: &str, loc: Location) -> Result<Value> {
+    fn tiled(&mut self, name: &str, source: &str, loc: Location) -> Result<Value> {
         let text;
         let trimmed = source.trim();
         let data = if trimmed.starts_with('{') {
@@ -176,9 +180,15 @@ impl Codegen<'_> {
         let failure = |e: String| error(format!("tilemap {name}: {e}"), Some(loc));
         let map = loom_tiled_import::parse(data.as_bytes()).map_err(failure)?;
         limits(&map).map_err(failure)?;
-        Ok(encode(map))
+        let mut pixels = HashMap::new();
+        for tileset in &map.tilesets {
+            if let Some(art) = self.pixels_for_image(&tileset.image, loc)? {
+                pixels.insert(tileset.image.clone(), art);
+            }
+        }
+        Ok(encode(map, &pixels))
     }
-    pub(super) fn tilemap(&self, name: &str, v: &Values, order: Option<&[&str]>, at: Location) -> Result<Value> {
+    pub(super) fn tilemap(&mut self, name: &str, v: &Values, order: Option<&[&str]>, at: Location) -> Result<Value> {
         let loc = Some(at);
         if let Some(tiled) = v.get("tiled") {
             let source = tiled
@@ -194,7 +204,10 @@ impl Codegen<'_> {
             .ok_or_else(|| error("tilemap tileset: names a pixels declaration or an image", loc))?;
         let (tw, th) = size(v.get("tile"), 16, 1024)
             .ok_or_else(|| error("tilemap tile: is a size or [width, height] in pixels", loc))?;
-        let (columns, margin, spacing) = atlas_layout(v, "tilemap", None, tw, at)?;
+        let art = self.pixels_for_image(image, at)?;
+        let width_in_art = super::art_dimension(art.as_ref(), "w");
+        let height_in_art = super::art_dimension(art.as_ref(), "h");
+        let (columns, margin, spacing) = atlas_layout(v, "tilemap", width_in_art, tw, at)?;
         let mut legend = HashMap::new();
         let field = |key: &str| v.get(key).and_then(Value::as_record);
         let entries = field("legend")
@@ -384,12 +397,13 @@ impl Codegen<'_> {
             layer.height = height;
             layer.gids = padded;
         }
-        let tile_count = legend.values().copied().max().unwrap_or(1) as usize;
+        let highest = legend.values().copied().max().unwrap_or(1) as usize;
+        let tile_count = highest.max(height_in_art.map_or(0, |h| super::grid_count(h, th, margin, spacing) * columns));
         let tileset = Tileset {
             first_gid: 1,
             image: image.to_owned(),
-            image_width: 0,
-            image_height: 0,
+            image_width: width_in_art.unwrap_or(0),
+            image_height: height_in_art.unwrap_or(0),
             tile_width: tw,
             tile_height: th,
             columns,
@@ -398,6 +412,10 @@ impl Codegen<'_> {
             spacing,
             tiles,
         };
-        Ok(encode(Tilemap { width, height, tile_width: tw, tile_height: th, tilesets: vec![tileset], layers, objects }))
+        let pixels = art.map(|art| (image.to_owned(), art)).into_iter().collect();
+        Ok(encode(
+            Tilemap { width, height, tile_width: tw, tile_height: th, tilesets: vec![tileset], layers, objects },
+            &pixels,
+        ))
     }
 }

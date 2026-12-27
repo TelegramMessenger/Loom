@@ -82,7 +82,7 @@ pub enum Stmt {
     Toggle(String, Location),
     Append(String, Expr, Location),
     Remove(String, Expr, Location),
-    SetField(String, Expr, String, Expr, Location),
+    SetField(String, Option<Expr>, String, Expr, Location),
     SetIndex(String, Expr, Expr, Location),
     Emit(String, Vec<Expr>, Location),
     Animate(f64, Vec<Stmt>),
@@ -341,6 +341,19 @@ pub struct FileAst {
     pub voxels: Vec<Asset>,
     pub game_assets: Vec<Asset>,
     pub roots: Vec<View>,
+}
+
+pub(crate) fn contains_await(e: &Expr) -> bool {
+    match e {
+        Expr::Await { .. } => true,
+        Expr::Literal(_) | Expr::Ident(..) | Expr::Binding(..) | Expr::EnumCase(_) => false,
+        Expr::Interpolation(parts) | Expr::List(parts) => parts.iter().any(contains_await),
+        Expr::Record(fields) => fields.iter().any(|f| contains_await(&f.1)),
+        Expr::Unary(_, x) | Expr::Field(x, _, _) | Expr::Lambda(_, x, _) => contains_await(x),
+        Expr::Binary(_, a, b) | Expr::Index(a, b) => contains_await(a) || contains_await(b),
+        Expr::Ternary(c, a, b) => contains_await(c) || contains_await(a) || contains_await(b),
+        Expr::Call(_, args, _) => args.iter().any(contains_await),
+    }
 }
 
 impl Expr {

@@ -8,6 +8,7 @@ use loom_runtime::{
     layout::{box_model::Size, page::PageLayout, style::flag, tree::Kind as Element},
     session::Event,
 };
+use loom_runtime::page::Snapshot;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -69,6 +70,45 @@ pub(super) fn control(session: &mut Session<'_>, op: &str, input: Input<'_>) -> 
         return Err("missing target".into());
     };
     let index = instance(session, id)?;
+    if op == "tap" {
+        let mut target = Some(index);
+        while let Some(at) = target {
+            let node = &session.instances()[at as usize];
+            let props = node.properties.slice(session.properties()).ok_or("tap properties")?;
+            for prop in props {
+                if (prop.key == 259 || (at == index && node.kind == 7 && prop.key == 58))
+                    && session.values().truth(prop.value).map_err(|e| format!("tap #{id}: {e:?}"))?
+                {
+                    return session.step(&[]).map_err(|e| format!("tap #{id}: {e:?}"));
+                }
+            }
+            target = node.parent;
+        }
+    }
+    if op == "move" {
+        let to = match args.get(1) {
+            Some(Input::Int(n)) => u32::try_from(*n).ok(),
+            Some(Input::Double(n)) if n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n) => Some(*n as u32),
+            _ => None,
+        }.ok_or("invalid move index")?;
+        let mut row = index;
+        while let Some(parent) = session.instances()[row as usize].parent {
+            let owner = &session.instances()[parent as usize];
+            if owner.kind == 16
+                && let Some(from) = session.instances()[row as usize].row_index
+                && owner.properties.slice(session.properties()).ok_or("move properties")?
+                    .iter().any(|p| p.key == 114 && p.action.is_some())
+            {
+                if from == to {
+                    return session.step(&[]).map_err(|e| format!("move #{id}: {e:?}"));
+                }
+                return session.step(&[Event::Move { instance: parent, from, to }])
+                    .map_err(|e| format!("move #{id}: {e:?}"));
+            }
+            row = parent;
+        }
+        return Err(format!("missing reorderable row #{id}"));
+    }
     if op == "focus" {
         let blurred = [Input::Bool(false), Input::Bool(false), Input::Bool(true)];
         let focused = [Input::Bool(true), Input::Bool(true), Input::Bool(true)];
@@ -200,7 +240,7 @@ pub(super) fn control(session: &mut Session<'_>, op: &str, input: Input<'_>) -> 
         .map_err(|e| format!("{op} #{id}: {e:?}"))
 }
 
-fn scrollable(page: &PageLayout, e: u32, size: Size, x: f64, y: f64) -> Option<u32> {
+fn scrollable(page: &PageLayout, e: u32, size: Size, x: f64, y: f64, optional: bool) -> Option<u32> {
     let tree = &page.layout;
     let node = tree.n(e);
     if tree.style(e).has(flag::HIDDEN) {
@@ -216,13 +256,13 @@ fn scrollable(page: &PageLayout, e: u32, size: Size, x: f64, y: f64) -> Option<u
         Element::HScroll => tree.content(e).width - node.frame.width,
         _ => 0.0,
     };
-    if visible && distance > 0.0 {
+    if matches!(node.kind, Element::Scroll | Element::HScroll) && (!optional || (visible && distance > 0.0)) {
         return Some(e);
     }
     let offset = tree.offset(e);
     tree.children(e)
         .iter()
-        .find_map(|&child| scrollable(page, child, size, x - offset.x, y - offset.y))
+        .find_map(|&child| scrollable(page, child, size, x - offset.x, y - offset.y, optional))
 }
 
 fn scroll(frame: &[u8], page: &mut PageLayout, session: &Session<'_>, size: Size) -> Result<()> {
@@ -254,9 +294,10 @@ fn scroll(frame: &[u8], page: &mut PageLayout, session: &Session<'_>, size: Size
             _ => return Err("invalid distance".into()),
         };
     }
-    let e = target
-        .or_else(|| scrollable(page, page.root(), size, 0.0, 0.0))
-        .ok_or("missing scrollable element")?;
+    let optional = op == "scrollIfPresent";
+    let Some(e) = target.or_else(|| scrollable(page, page.root(), size, 0.0, 0.0, optional)) else {
+        return if optional { Ok(()) } else { Err("missing scrollable element".into()) };
+    };
     if absolute {
         let point = page.layout.offset(e);
         distance -= if page.layout.n(e).kind == Element::HScroll {
@@ -365,24 +406,53 @@ impl Reference {
     }
 }
 
-#[derive(Default)]
-struct MediaReplies<'a>(std::sync::Mutex<std::collections::VecDeque<Input<'a>>>);
+struct PureReplies<'a> {
+    reader: &'a Reader<'a>,
+    scripts: std::sync::Mutex<BTreeMap<&'a str, std::collections::VecDeque<(usize, Input<'a>)>>>,
+    clock: std::sync::atomic::AtomicU64,
+}
 
-impl loom_runtime::host::PureHost for MediaReplies<'_> {
-    fn reply(
-        &self,
-        name: &str,
-        _: loom_runtime::values::Values<'_>,
-        args: &[Value],
-    ) -> loom_runtime::values::Result<Option<Input<'_>>> {
+impl PureReplies<'_> {
+    fn set_time(&self, seconds: f64) {
+        self.clock.store(seconds.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl loom_runtime::host::PureHost for PureReplies<'_> {
+    fn reply(&self, name: &str, values: loom_runtime::values::Values<'_>, args: &[Value])
+        -> loom_runtime::values::Result<Option<Input<'_>>>
+    {
+        use loom_runtime::values::Error;
+        let mut scripts = self.scripts.lock().map_err(|_| Error::PageFault)?;
+        if let Some(script) = scripts.get_mut(name) {
+            let (arguments, answer) = script.pop_front().ok_or(Error::InvalidReference)?;
+            let Item::List(ids) = &self.reader.nodes[arguments].item else { return Err(Error::InvalidReference) };
+            if ids.len() != args.len() {
+                return Err(Error::InvalidReference);
+            }
+            for (&id, &value) in ids.iter().zip(args) {
+                compare_value(self.reader, id, values, value).map_err(|_| Error::InvalidReference)?;
+            }
+            return Ok(Some(answer));
+        }
         if name == "time.media" && args.is_empty() {
-            return Ok(self
-                .0
-                .lock()
-                .map_err(|_| loom_runtime::values::Error::PageFault)?
-                .pop_front());
+            let time = self.clock.load(std::sync::atomic::Ordering::Relaxed);
+            return Ok(Some(Input::Double(f64::from_bits(time))));
         }
         Ok(None)
+    }
+}
+
+#[derive(Default)]
+struct Sources<'a>(std::sync::Mutex<BTreeMap<&'a str, std::collections::VecDeque<Option<Input<'a>>>>>);
+
+impl loom_runtime::host::SourceHost for Sources<'_> {
+    fn initial(&self, name: &str, _: loom_runtime::values::Values<'_>, _: &[Value])
+        -> loom_runtime::values::Result<Option<Input<'_>>>
+    {
+        self.0.lock().map_err(|_| loom_runtime::values::Error::PageFault)?
+            .get_mut(name).and_then(|queue| queue.pop_front())
+            .ok_or(loom_runtime::values::Error::InvalidReference)
     }
 }
 
@@ -399,14 +469,13 @@ fn field<'a>(record: Input<'a>, key: &str) -> Option<Input<'a>> {
     fields.iter().find(|item| item.0 == key).map(|item| item.1)
 }
 
-fn delay(value: Input<'_>) -> f64 {
+fn milliseconds(value: Input<'_>) -> f64 {
     match value {
         Input::Double(n) => n,
         Input::Int(n) => n as f64,
         _ => 0.0,
     }
     .clamp(0.0, 3_600_000.0)
-        / 1000.0
 }
 
 #[derive(Default)]
@@ -418,13 +487,17 @@ struct Host<'a> {
 
 impl<'a> Host<'a> {
     fn schedule(&mut self, response: Input<'a>, event: Event<'a>) {
-        let due = self.now + field(response, "delayMs").map(delay).unwrap_or(0.0);
+        let due = self.now + field(response, "delayMs").map(milliseconds).unwrap_or(0.0);
         let at = self.pending.partition_point(|entry| entry.0 <= due);
         self.pending.insert(at, (due, event));
     }
 
     fn collect(&mut self, session: &Session<'_>, reader: &Reader<'a>) -> Result<()> {
-        for effect in session.effects() {
+        self.collect_from(session, reader, 0)
+    }
+
+    fn collect_from(&mut self, session: &Session<'_>, reader: &Reader<'a>, start: usize) -> Result<()> {
+        for effect in &session.effects()[start..] {
             let (function, args) = match effect {
                 Effect::Subscribe { function, args, .. }
                 | Effect::Await { function, args, .. }
@@ -458,9 +531,6 @@ impl<'a> Host<'a> {
                         generation,
                         value,
                     };
-                    if let Some(value) = call.answer {
-                        self.schedule(Input::Null, send(value));
-                    }
                     if let Some(Input::List(items)) = field(call.raw, "publish") {
                         for &item in items {
                             if let Some(value) = field(item, "value") {
@@ -481,7 +551,7 @@ impl<'a> Host<'a> {
                             .first()
                             .and_then(|v| session.values().double(*v))
                             .unwrap_or(0.0);
-                        let due = self.now + delay(Input::Double(duration));
+                        let due = self.now + milliseconds(Input::Double(duration));
                         let at = self.pending.partition_point(|entry| entry.0 <= due);
                         self.pending.insert(
                             at,
@@ -544,21 +614,23 @@ impl<'a> Host<'a> {
         Ok(())
     }
 
-    fn advance(&mut self, session: &mut Session<'_>, reader: &Reader<'a>, end: f64) -> Result<()> {
+    fn advance(&mut self, session: &mut Session<'_>, reader: &Reader<'a>, end: f64, pure: &PureReplies<'_>) -> Result<()> {
         for _ in 0..10_000 {
-            let Some((due, _)) = self.pending.first() else {
+            let next_reply = self.pending.first().map(|entry| entry.0);
+            let timer = session.next_deadline().filter(|&seconds| seconds <= end / 1000.0
+                && next_reply.is_none_or(|due| seconds <= due / 1000.0));
+            if let Some(seconds) = timer {
+                self.now = seconds * 1000.0;
+                pure.set_time(seconds);
+                session.step(&[Event::Clock(seconds)]).map_err(|e| format!("clock: {e:?}"))?;
+            } else if next_reply.is_none_or(|due| due > end) {
                 self.now = end;
+                pure.set_time(end / 1000.0);
                 return Ok(());
-            };
-            if *due > end {
-                self.now = end;
-                return Ok(());
-            }
-            if *due > self.now {
-                self.now = *due;
-                session
-                    .step(&[Event::Clock(*due)])
-                    .map_err(|e| format!("clock: {e:?}"))?;
+            } else if let Some(due) = next_reply.filter(|&due| due > self.now) {
+                self.now = due;
+                pure.set_time(due / 1000.0);
+                session.step(&[Event::Clock(due / 1000.0)]).map_err(|e| format!("clock: {e:?}"))?;
             } else {
                 let (_, event) = self.pending.remove(0);
                 session
@@ -571,7 +643,7 @@ impl<'a> Host<'a> {
     }
 }
 
-type Capture<'a> = dyn FnMut(usize, Size, &PageLayout, &Display) -> Result<()> + 'a;
+type Capture<'a> = dyn FnMut(usize, Size, &Snapshot<'_, '_>) -> Result<()> + 'a;
 
 #[derive(Default)]
 struct Report {
@@ -627,6 +699,7 @@ impl Report {
                     Input::Bool(dark),
                     _,
                     Input::Bool(rtl),
+                    extra @ ..,
                 ],
             ) = items[root]
             else {
@@ -641,7 +714,8 @@ impl Report {
             };
             let mut answers = BTreeMap::new();
             let mut host = Host::default();
-            let mut media = MediaReplies::default();
+            let mut sources = Sources::default();
+            let mut pure = PureReplies { reader: &reader, scripts: Default::default(), clock: Default::default() };
             for &id in calls {
                 let Input::List(
                     [
@@ -664,6 +738,10 @@ impl Report {
                     _ => continue,
                 };
                 let (_, replies) = answers.entry(*name).or_insert((kind, Vec::new()));
+                if kind == Kind::Source {
+                    sources.0.get_mut().map_err(|_| "source host unavailable")?
+                        .entry(*name).or_default().push_back(present.then_some(*value));
+                }
                 if kind != Kind::Pure {
                     let Item::List(call) = &nodes[id].item else {
                         unreachable!()
@@ -674,13 +752,13 @@ impl Report {
                         raw: tail.first().copied().unwrap_or(Input::Null),
                     });
                 }
-                if *name == "time.media" && args.is_empty() {
-                    media
-                        .0
-                        .get_mut()
-                        .map_err(|_| "media clock unavailable")?
-                        .push_back(*value);
-                } else if kind == Kind::Pure {
+                let policy = tail.first();
+                if kind == Kind::Pure && (matches!(policy, Some(Input::Text("sequence"))) ||
+                    (*name == "time.media" && matches!(policy, None | Some(Input::Null)))) {
+                    let Item::List(call) = &nodes[id].item else { unreachable!() };
+                    pure.scripts.get_mut().map_err(|_| "pure host unavailable")?.entry(*name)
+                        .or_default().push_back((call[2], *value));
+                } else if kind == Kind::Pure && !matches!(policy, Some(Input::Text("clock"))) {
                     replies.push(Reply {
                         arguments: args,
                         value: *value,
@@ -698,13 +776,18 @@ impl Report {
                     replies,
                 })
                 .collect();
+            let strings = match extra {
+                [] => &[][..],
+                [Input::Record(fields)] => fields,
+                _ => return Err("invalid scenario strings".into()),
+            };
             let mut page = PageLayout::default();
             page.layout.scale = if capture.is_some() { scale } else { 2.0 };
             page.layout.right_to_left = *rtl;
             page.row_keep = Some(4.0);
             page.theme = Theme::standard(*dark);
             let mut session = None;
-            let mut environment = Some(facts.environment()?.with_pure_host(&media));
+            let mut environment = Some(facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources));
             let mut display = Display::default();
             for at in 0..*n {
                 let command = packet(stream)?;
@@ -726,13 +809,14 @@ impl Report {
                                 let Item::Scalar(Input::Double(end)) = input.nodes[id].item else {
                                     return Err("invalid time".into());
                                 };
-                                host.advance(s, &reader, end)?;
+                                host.advance(s, &reader, end * 1000.0, &pure)?;
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,
                             _ => {}
                         }
                     }
                     let mut shown = false;
+                    let mut pager_turns = Vec::new();
                     let state = run_step(
                         &mut session,
                         bytes,
@@ -755,10 +839,28 @@ impl Report {
                                     host.collect(s, &reader)?;
                                 }
                             }
-                            host.advance(s, &reader, host.now)?;
-                            for _ in 0..if at == 0 { 2 } else { 1 } {
-                                page.show(s, &mut page_layout::Cells, size)
+                            host.advance(s, &reader, host.now, &pure)?;
+                            for pass in 0..16 {
+                                let prior = s.effects().len();
+                                s.show(&mut page, &mut page_layout::Cells, size)
                                     .map_err(|e| format!("layout: {e:?}"))?;
+                                host.collect_from(s, &reader, prior)?;
+                                if host.pending.first().is_some_and(|(due, _)| *due <= host.now) {
+                                    host.advance(s, &reader, host.now, &pure)?;
+                                } else if pass > 0 || at > 0 {
+                                    break;
+                                }
+                                if pass == 15 {
+                                    return Err("layout delivery limit".into());
+                                }
+                            }
+                            if capture.is_some() {
+                                let moment = loom_runtime::layout::flights::Moment {
+                                    now: host.now / 1000.0,
+                                    reduces_motion: false,
+                                };
+                                pager_turns = page.move_scrolls(s, &mut page_layout::Cells, size, moment)
+                                    .map_err(|e| format!("scroll motion: {e:?}"))?.turns;
                             }
                             shown = true;
                             Ok(())
@@ -770,8 +872,21 @@ impl Report {
                     self.record(0, state.err());
                     let s = session.as_ref().ok_or("missing session")?;
                     if let Some(capture) = capture {
-                        page.display(size, loom_runtime::display::Grid { factor: 1., backing: scale }, &mut display);
-                        return capture(self.index, size, &page, &display);
+                        page.display_at(loom_runtime::display::Stage::at(host.now / 1000.0), size, loom_runtime::display::Grid { factor: 1., backing: scale }, &mut display);
+                        if !display.is_complete() {
+                            return Err("incomplete runtime display".into());
+                        }
+                        return capture(self.index, size, &Snapshot {
+                            session_id: (self.index - at as usize) as u64 + 1,
+                            revision: self.index as u64 + 1,
+                            resources: 1,
+                            moves_on: page.is_moving(),
+                            pager_turns: &pager_turns,
+                            session: s,
+                            layout: &page,
+                            display: &display,
+                            access: &[],
+                        });
                     }
                     let want = Reference::parse(&text, self.index)?;
                     let mut got = vec![];
@@ -868,7 +983,7 @@ pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, mut ca
 
 struct Resources<'a> {
     locale: Option<locale::LocaleHost>,
-    strings: Vec<(&'a str, &'a str)>,
+    strings: std::sync::Arc<loom_runtime::environment::Translations>,
     initials: Vec<([Input<'a>; 3], Vec<(u32, u32, bool)>)>,
 }
 
@@ -921,10 +1036,12 @@ impl<'a> Resources<'a> {
                 boundaries,
             ));
         }
-        Ok(Self { strings, initials, locale: locale::LocaleHost::configured() })
+        let strings = loom_runtime::environment::Translations::new(strings)
+            .map_err(|e| format!("translations: {e:?}"))?;
+        Ok(Self { strings: std::sync::Arc::new(strings), initials, locale: locale::LocaleHost::configured() })
     }
 
-    fn environment(&self) -> Result<Environment<'_>> {
+    fn environment<'b>(&'b self, overrides: &[(&'b str, Input<'b>)]) -> Result<Environment<'b>> {
         let facts = self
             .initials
             .iter()
@@ -934,7 +1051,12 @@ impl<'a> Resources<'a> {
                 answer: Answer::Graphemes(clusters, &[]),
             })
             .collect::<Vec<_>>();
-        let env = Environment::new(&self.strings, &facts).map_err(|e| format!("environment: {e:?}"))?;
+        let strings = overrides.iter().map(|&(key, value)| match value {
+            Input::Text(text) => Ok((key, text)),
+            _ => Err("invalid translation"),
+        }).collect::<std::result::Result<Vec<_>, _>>()?;
+        let env = Environment::new(&strings, &facts).map_err(|e| format!("environment: {e:?}"))?
+            .with_translations(self.strings.clone());
         Ok(match &self.locale {
             Some(host) => env.with_fact_host(locale::OPCODES, host),
             None => env,

@@ -1,8 +1,16 @@
 use super::{Rgba, Theme};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GlassTints {
+    pub system: Option<Rgba>,
+    pub light: Option<Rgba>,
+    pub dark: Option<Rgba>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassStyle {
     pub dark: bool,
+    pub follows_system: bool,
     pub radius: Option<f64>,
     pub tint: Option<Rgba>,
     pub strength: f64,
@@ -15,6 +23,18 @@ pub struct GlassStyle {
 }
 
 impl GlassStyle {
+    pub fn shown_tint(self, tints: GlassTints) -> Option<Rgba> {
+        let base = if self.follows_system {
+            tints.system
+        } else if self.dark {
+            tints.dark
+        } else {
+            tints.light
+        };
+        self.tint
+            .or_else(|| base.map(|[r, g, b, _]| [r, g, b, self.strength]))
+    }
+
     pub(crate) fn shell(self, mut shell: super::Shell) -> super::Shell {
         if self.radius.is_some() || shell.radii == [0.; 4] {
             let limit = 0.5 * shell.frame.width.min(shell.frame.height).max(0.);
@@ -25,7 +45,13 @@ impl GlassStyle {
     }
 }
 
-pub fn glass_fill(theme: &Theme, dark: bool, shown: Option<Rgba>, alpha: f64, reduce_transparency: bool) -> Rgba {
+pub fn glass_fill(
+    theme: &Theme,
+    dark: bool,
+    shown: Option<Rgba>,
+    alpha: f64,
+    reduce_transparency: bool,
+) -> Rgba {
     let color = shown.unwrap_or_else(|| theme.token("card"));
     let share = shown.map_or(alpha, |t| t[3]);
     let base = if dark { [0.17, 0.17, 0.18] } else { [1.; 3] };

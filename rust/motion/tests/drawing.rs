@@ -52,6 +52,18 @@ fn testALeftViewPairsOnceWithItsID() {
     assert_eq!(v.take("m", |_| false), None);
 }
 #[test]
+fn canonically_equivalent_matched_ids_share_one_source() {
+    let mut views = MatchedViews::default();
+    views.note("caf\u{e9}", 1, place(1.));
+    views.note("cafe\u{301}", 2, place(2.));
+    views.begin(false);
+    assert_eq!(views.take("caf\u{e9}", |_| false), Some(place(2.)));
+    assert_eq!(views.take("cafe\u{301}", |_| false), None);
+    views.clear();
+    views.add_left("cafe\u{301}", 3, place(3.));
+    assert_eq!(views.take("caf\u{e9}", |_| false), Some(place(3.)));
+}
+#[test]
 fn testAnAttachedViewIsNotALeftSource() {
     let mut v = MatchedViews::default();
     v.note("m", 7, place(1.));
@@ -88,9 +100,12 @@ fn testCollectedLeftViewsSkipEmptyIDsAndClear() {
     v.add_left("m", 1, place(1.));
     v.add_left("", 3, place(3.));
     v.add_left("m", 2, place(2.));
+    assert!(!v.is_empty());
     assert_eq!(v.take("m", |_| false), Some(place(2.)));
     assert_eq!(v.take("", |_| false), None);
+    assert!(v.take("m", |_| false).is_none());
     v.clear();
+    assert!(v.is_empty());
     assert!(!v.is_taken(2));
     assert!(v.take("m", |_| false).is_none());
 }
@@ -120,6 +135,7 @@ fn track(values: &[f64]) -> Track {
 fn testAStraightTrackKeepsOnlyItsEnds() {
     let t = track(&(0..=50).map(|i| i as f64 * 0.02).collect::<Vec<_>>());
     assert!(t.animates());
+    assert_eq!(t.key_times(50).collect::<Vec<_>>(), [0., 1.]);
     assert_eq!(t.keyframes().map(|p| p.0).collect::<Vec<_>>(), [0, 50]);
 }
 #[test]
@@ -151,6 +167,13 @@ fn testATrackThatMovesOnOneAxisUsesTheScalarKeyPath() {
     assert_eq!(t.key_path(), "position.x");
     t.feed(Value::new(Kind::Point, 3., 9.));
     assert_eq!(t.key_path(), "position");
+    for (kind, key, path) in [
+        (Kind::Size, Property::Bounds, "bounds.size.width"),
+        (Kind::Translation, Property::Transform, "transform.translation.x"),
+        (Kind::Scale, Property::ContentScale, "sublayerTransform.scale"),
+    ] {
+        assert_eq!(Track::new(Part::Strip, key, Value::new(kind, 1., 1.)).key_path(), path);
+    }
 }
 
 #[test]
@@ -208,4 +231,162 @@ fn a_constant_track_retains_the_last_signed_zero() {
     let t = track(&[0., -0.]);
     assert!(!t.animates());
     assert_eq!(t.final_value().components[0].to_bits(), (-0.0_f64).to_bits());
+}
+
+fn swipe_layout(direction: f64) -> loom_motion::SwipeLayout {
+    use loom_motion::{ButtonLabel, Size, SwipeIcon, SwipeLayout, SwipeMetrics};
+    let buttons = vec![
+        ButtonLabel {
+            title: Size { width: 30., height: 13. },
+            icon: Some(SwipeIcon { size: Size { width: 24., height: 24. }, offset: 0., fits: true })
+        };
+        2
+    ];
+    SwipeLayout {
+        metrics: SwipeMetrics::fitting(70., &buttons, false, 14.),
+        buttons,
+        direction,
+        size: Size { width: 400., height: 70. },
+        scale: 2.,
+    }
+}
+fn opening(layout: &loom_motion::SwipeLayout) -> loom_motion::SwipeMotion {
+    let mut motion = loom_motion::SwipeMotion::default();
+    motion.configure(layout.parameters(false));
+    motion.settle(motion.parameters().open_distance(), 0., true, false);
+    motion
+}
+fn scene(layout: &loom_motion::SwipeLayout, surface: bool, follows: bool) -> Scene<'_> {
+    Scene {
+        layout,
+        row: true,
+        surface,
+        strip_follows: follows,
+        surface_follows: follows,
+        origin: Point { x: 5., y: 7. },
+    }
+}
+#[test]
+fn testTheStripIsPlacedInTheRowOrBesideIt() {
+    let layout = swipe_layout(-1.);
+    for follows in [true, false] {
+        let scene = scene(&layout, true, follows);
+        let mut motion = opening(&layout);
+        motion.snap_to_targets();
+        let open = motion.parameters().open_distance();
+        let mut values = Vec::new();
+        scene.emit(&motion, |p, k, v| values.push((p, k, v)));
+        let value = |p, k| values.iter().find(|(part, key, _)| (*part, *key) == (p, k)).map(|v| v.2.components);
+        assert_eq!(value(Part::Row, Property::Transform).unwrap()[0], -open);
+        let xy = value(Part::Strip, Property::Position).unwrap();
+        assert!((xy[0] - if follows { 400. } else { 405. - open }).abs() <= 0.001);
+        assert_eq!(xy[1], if follows { 0. } else { 7. });
+        assert_eq!(value(Part::Strip, Property::Bounds).unwrap()[0], open);
+        assert_eq!(value(Part::Surface, Property::Transform).is_none(), follows);
+    }
+}
+#[test]
+fn testASimulationRunsToRestAndHasATrackForEveryValue() {
+    let layout = swipe_layout(-1.);
+    let scene = scene(&layout, true, false);
+    let motion = opening(&layout);
+    let mut emitted = 0;
+    scene.emit(&motion, |_, _, _| emitted += 1);
+    let result = scene.simulate(motion.clone(), 600, &[], &[false; 2]);
+    assert_eq!(result.tracks.len(), emitted);
+    assert_eq!(result.motion.state(), loom_motion::SwipeState::Open);
+    assert!(result.motion.is_at_rest());
+    assert!(result.tracks.iter().all(|t| t.samples() == result.steps + 1));
+    assert!((result.tracks[0].final_value().components[0] + motion.parameters().open_distance()).abs() <= 0.01);
+    assert_eq!(scene.simulate(motion, 10, &[], &[false; 2]).steps, 10);
+}
+#[test]
+fn testIconsStartWhenShownAndStopWhenHidden() {
+    for direction in [1., -1.] {
+        let layout = swipe_layout(direction);
+        let scene = scene(&layout, false, true);
+        let shown = scene.simulate(opening(&layout), 600, &[0, 1], &[false; 2]);
+        assert_eq!(shown.changes.iter().map(|v| v.2).collect::<Vec<_>>(), [true, true]);
+        let mut ids = shown.changes.iter().map(|v| v.1).collect::<Vec<_>>();
+        ids.sort_unstable();
+        assert_eq!(ids, [0, 1]);
+        let mut motion = shown.motion;
+        motion.settle(0., 0., true, false);
+        let hidden = scene.simulate(motion, 600, &[0], &[true; 2]);
+        assert_eq!(hidden.changes.last().map(|v| v.2), Some(false));
+        assert!(hidden.changes.iter().all(|v| v.1 == 0));
+    }
+    assert!(loom_motion::icon_plays(0.05, 1., true));
+    assert!(!loom_motion::icon_plays(0.05, 1., false));
+}
+
+#[test]
+fn testTheStyleCurveWinsBeforeEverythingElse() {
+    let update = Some(Curve::named("easeIn", 0.4, 0.));
+    for duration in [0.2, 0.] {
+        let style = Curve::named("linear", duration, 0.);
+        assert_eq!(matched_curve(Some(style), duration, 0.1, update, 0.4), style);
+    }
+    assert_eq!(matched_curve(None, 0.2, f64::INFINITY, update, 0.4), Curve::named("default", 0.2, 0.));
+}
+#[test]
+fn testTheStyleDurationIsLimitedForTheDefaultTiming() {
+    assert_eq!(matched_curve(None, 0.3, f64::INFINITY, None, 0.4), Curve::named("default", 0.3, 0.));
+    assert_eq!(matched_curve(None, 0.3, 0.1, None, 0.4), Curve::named("default", 0.1, 0.));
+}
+#[test]
+fn testTheUpdateCurveThenEaseOutTakeOverWithoutAStyleDuration() {
+    let update = Curve::named("easeIn", 0.4, 0.);
+    assert_eq!(matched_curve(None, 0., f64::INFINITY, Some(update), 0.7), update);
+    assert_eq!(matched_curve(None, 0., f64::INFINITY, None, 0.7), Curve::named("easeOut", 0.7, 0.));
+}
+
+#[test]
+fn plain_origins_require_an_untransformed_chain_reaching_the_ancestor() {
+    let bounds = Rect::new(0., 0., 20., 12.);
+    let node = LayerGeometry {
+        bounds,
+        transform: false,
+        children_transformed: false,
+        placement: Placement::Model { position: Point { x: 10., y: 20. }, anchor: Point { x: 0.25, y: 0.5 } },
+    };
+    let parent = LayerGeometry { placement: Placement::Native(Rect::new(3., 6., 40., 50.)), ..node };
+    assert_eq!(plain_origin(&[node, parent], Some(Point::default())), Some(Point { x: 8., y: 20. }));
+    assert!(plain_origin(&[LayerGeometry { transform: true, ..node }], Some(Point::default())).is_none());
+    assert!(plain_origin(&[], None).is_none());
+    assert!(plain_origin(&[node], Some(Point { x: 1., y: 0. })).is_none());
+}
+#[test]
+fn interrupted_reveal_uses_the_moving_position_and_masks_take_their_own_bounds_action() {
+    assert_eq!(RevealMove::new(10.25, 20., -20., 2., None, 1.).start, -10.5);
+    let motion = RevealMove::new(10.25, 20., -20., 2., Some(-14.), 2.);
+    assert_eq!((motion.start, motion.follow_shift), (-16., -4.));
+    assert_eq!(curved_action("bounds", false, false, true), LayerAction::MaskedBounds);
+    assert_eq!(curved_action("position", false, false, false), LayerAction::SharedPosition);
+    assert_eq!(curved_action("position", false, true, false), LayerAction::Interpolate);
+    assert_eq!(curved_action("transform", true, true, false), LayerAction::Transform);
+    assert_eq!(curved_action("hidden", false, false, false), LayerAction::None);
+    let base = Some(Curve::named("easeIn", 0.5, 0.));
+    assert_eq!(tint_curve(true, false, true, None, base), None);
+    assert_eq!(tint_curve(true, false, true, base, None), base);
+    assert_eq!(tint_curve(true, true, false, base, base), None);
+    assert_eq!(mirror_sign("scaleX", -1., 1., -1., 1.), 1.);
+    assert_eq!(mirror_sign("rotation", -1., 1., -1., 1.), -1.);
+    let candidate = ZoomCandidate {
+        animated: true,
+        created: false,
+        grouped: false,
+        lazy_grid_cell: true,
+        has_children: false,
+        has_sublayers: true,
+        pressed: false,
+        has_keyframes: false,
+        rotation_3d: false,
+        custom_transform: false,
+        rotation: 0.,
+        scale: [1.; 3],
+        offset: Point::default(),
+    };
+    assert!(candidate.eligible());
+    assert!(!ZoomCandidate { has_keyframes: true, ..candidate }.eligible());
 }

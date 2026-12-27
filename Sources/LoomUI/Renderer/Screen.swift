@@ -1,3 +1,7 @@
+#if DEBUG && (os(Linux) || os(Windows))
+import CLoomBridge
+import LoomBridge
+#endif
 import CLoomHost
 import Foundation
 @_spi(LoomDesktop) import LoomCompiler
@@ -15,6 +19,67 @@ import LoomSpelling
 #endif
 
 public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+    #if DEBUG && (os(Linux) || os(Windows))
+    public typealias DisplayPage = (handle: UInt64, children: [(String, UInt64)])
+    public static var rustPage: ((Screen, CGSize, Double, Double) throws -> DisplayPage)?
+    private static let rustDrawing = ProcessInfo.processInfo.environment["TG_RUST_UI"] == "1" &&
+        !(ProcessInfo.processInfo.environment["TG_ISOLATED_PROFILE"] ?? "").isEmpty
+    private var staticPage: (CGSize, Double, UInt64, LoomBridgeObject?)?
+    public private(set) var drawsRustPage = false
+    private var fallbackReason: String?
+
+    private func fallback(_ reason: String) -> Bool {
+        if fallbackReason != reason { loom_host_page_fallback(document.title, reason); fallbackReason = reason }
+        return false
+    }
+
+    private func drawRustPage(_ size: CGSize, scale: Double, time: Double, canvas: Canvas) -> Bool {
+        drawsRustPage = false
+        guard Self.rustDrawing else { return false }
+        guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
+              !document.uses(.secretField, .secretText, .secretFormat, .preventsCapture) else { return fallback("protected surface") }
+        guard canvas.t == .translation(canvas.t.tx, canvas.t.ty), canvas.alpha == 1, canvas.fade == 1,
+              canvas.blend == nil, !canvas.isInlineImage else { return fallback("canvas transform or blend") }
+        let page: DisplayPage
+        if let prepare = Self.rustPage {
+            do { page = try prepare(self, size, scale, time) }
+            catch { return fallback("host could not prepare page") }
+        } else {
+            guard !painter.isStage, state.isEmpty, updates.isEmpty, document.state.isEmpty, document.handlers.isEmpty,
+                  document.sources.isEmpty, document.actions.isEmpty, document.functions.isEmpty else {
+                return fallback("page needs state, input or host bindings")
+            }
+            let flags: UInt64 = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0)
+            if staticPage?.0 != size || staticPage?.1 != scale || staticPage?.2 != flags {
+                let documentBytes = Array(document.encoded())
+                var packet: [UInt8] = [76, 80, 73, 49, 6, 4, 0, 0, 0, 6, 8, 0, 0, 0]
+                func number(_ tag: UInt8, _ bits: UInt64) {
+                    packet.append(tag)
+                    for shift in stride(from: 0, to: 64, by: 8) { packet.append(UInt8(truncatingIfNeeded: bits >> shift)) }
+                }
+                for n in [Double(size.width), Double(size.height), time, scale, scale] { number(4, n.bitPattern) }
+                number(3, flags)
+                packet.append(0)
+                number(3, 0)
+                for _ in 0..<3 { packet += [6, 0, 0, 0, 0] }
+                let opened = loom_page_open(documentBytes, documentBytes.count, UInt32(trust.rawValue), packet, packet.count)
+                staticPage = (size, scale, flags, try? LoomBridgeObject(opened))
+            }
+            guard let owner = staticPage?.3 else { return fallback("runtime requires host measurements or refused document") }
+            page = (owner.id, [])
+        }
+        loom_host_page_begin()
+        for (slot, handle) in page.children {
+            guard loom_host_page_child(slot, handle) else { return fallback("invalid hosted page") }
+        }
+        guard loom_host_page_place(page.handle, Float(size.width), Float(size.height), Float(scale), Float(canvas.t.tx), Float(canvas.t.ty), paintsBackground ? background.packed : 0) else {
+            return fallback("display or native resource unavailable")
+        }
+        fallbackReason = nil
+        drawsRustPage = true
+        return true
+    }
+    #endif
     public let origin: AnyObject?
     #if !LOOM_ANDROID_DEMO
     let models: LoomModelAssetSource?
@@ -460,6 +525,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         shown = true
         drawing = true
         defer { drawing = false }
+        #if DEBUG && (os(Linux) || os(Windows))
+        if drawRustPage(size, scale: scale, time: time, canvas: canvas) { return }
+        #endif
         follow(scale: scale)
         painter.embed = embedded == nil && inLayers.isEmpty ? nil : { [weak self, weak rootScreen] name, element, canvas, rect, radii, visible in
             guard let self else { return false }

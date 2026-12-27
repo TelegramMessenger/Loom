@@ -8,8 +8,8 @@ from pathlib import Path
 
 GRAPHICS = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n"
 PARTS = ["swipe", "momentum", "band", "gesture", "glide", "keyframes", "radial", "linear", "press", "fire"]
-WHOLE = ["LoomGeometry/LoomGeometry", "LoomGeometry/Transform3D", "LoomGeometry/PixelPivot", "LoomGeometry/RippleGeometry",
-         "LoomGeometry/RadialProgressTrack", "LoomGeometry/RadialProgressRingMotion", "LoomGeometry/RadialProgressGeometry",
+WHOLE = ["LoomGeometry/LoomGeometry", "LoomGeometry/CoreGraphicsBridge", "LoomGeometry/Transform3D", "LoomGeometry/PixelPivot",
+         "LoomGeometry/RippleGeometry", "LoomGeometry/RadialProgressTrack", "LoomGeometry/RadialProgressRingMotion", "LoomGeometry/RadialProgressGeometry",
          "LoomCoreAnimation/ResidualCurve", "LoomCoreAnimation/Timing", "LoomCore/SegmentCurves", "LoomCore/SwipeMotion",
          "LoomCore/ScrollMomentumModel", "LoomCore/ScrollRubberBandModel", "LoomUI/Portable/ScrollGestureVelocityModel",
          "LoomCore/GlidePlan", "LoomCore/KeyframeSampler", "LoomCore/RadialProgressModel", "LoomCore/LinearProgress",

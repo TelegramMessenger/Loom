@@ -44,8 +44,8 @@ state "raw" (lit str "  raw \u{5c}(not) text\u{a}  \u{22}quoted\u{22} \u{22}\u{2
 state "ternary" (? (id "flag" 21:15@602) (lit int 1) (coalesce (lit int 2) (or (lit int 3) (and (lit int 4) (ne (eq (lit int 5) (lit int 6)) (ge (gt (le (lt (lit int 7) (lit int 8)) (lit int 9)) (lit int 1)) (sub (add (lit int 2) (lit int 3)) (mod (div (mul (lit int 4) (lit int 5)) (lit int 6)) (lit int 7))))))))) 21:5@592
 state "opt" (coalesce (field (field (id "items" 22:11@688) "first" 22:18@695) "x" 22:24@701) (index (index (id "items" 22:29@706) (lit int 0)) (lit str "y"))) 22:5@682
 state "lambda" (call "count" 23:74@793 [(call "sortBy" 23:58@777 [(call "filter" 23:34@753 [(call "map" 23:20@739 [(id "items" 23:14@733) (lambda ["p"] (field (id "p" 23:29@748) "x" 23:31@750) 23:24@743)]) (lambda ["a" "b"] (gt (id "a" 23:51@770) (id "b" 23:55@774)) 23:41@760)]) (lambda ["x"] (neg (id "x" 23:71@790)) 23:65@784)])]) 23:5@724
-state "spread" (call "mergeRecord" 24:14@814 [(index (id "items" 24:18@818) (lit int 0)) (rec [("z" (lit int 3))])]) 24:5@805
-state "spread2" (call "mergeRecord" 25:15@848 [(index (id "items" 25:19@852) (lit int 0)) (rec [("w" (lit int 4))]) (rec [("q" (lit int 1))])]) 25:5@838
+state "spread" (call "$mergeRecord" 24:14@814 [(index (id "items" 24:18@818) (lit int 0)) (rec [("z" (lit int 3))])]) 24:5@805
+state "spread2" (call "$mergeRecord" 25:15@848 [(index (id "items" 25:19@852) (lit int 0)) (rec [("w" (lit int 4))]) (rec [("q" (lit int 1))])]) 25:5@838
 state "shape" (rec [("case" (lit str "label")) ("_0" (lit str "hi"))]) 26:5@885
 state "shape2" (rec [("case" (lit str "circle")) ("radius" (lit int 2)) ("_0" (lit int 3))]) 27:5@910
 state "tint" (call "color" 28:12@952 [(lit str "#fff") (lit str "#000") (lit double 3fe0000000000000)]) 28:5@945
@@ -64,137 +64,137 @@ root (view "VStack" 82:1@2511 [] [(view "Card" 83:5@2524 [(arg "title" (lit str 
 half 0: 1:8 expected library name or relative module path
 drop 0: 53:16 unknown mutation .tap(): haptics takes = value, += value, -= value, *= value, .toggle(), .append(value) or .remove(at: index)
 half 1: 2:16 expected library name or relative module path
-drop 1: ok 84ce18400981b295
+drop 1: ok 3cd7318f77107d2b
 half 2: 3:7 unterminated string
-drop 2: ok c0fbe7aa98bf732b
+drop 2: ok 4006568a762cf1e7
 half 3: ok f2a73ae2a472f31a
-drop 3: ok 3224fb910599ab56
+drop 3: ok b891bcc353e6cd40
 half 4: 5:19 expected ',' or '}'
-drop 4: ok df9cf417b2bd4726
+drop 4: ok 82df941863152d0a
 half 5: 6:27 expected ')'
-drop 5: ok bda449509be65e3a
+drop 5: ok 7058786c52571e92
 half 6: 7:13 expected '='
-drop 6: ok 4b8cb07df706d7b0
+drop 6: ok 7b9f69415c3f0228
 half 7: 8:9 expected '='
-drop 7: ok 46ee6ec850e937be
+drop 7: ok 32d3e53e0642346c
 half 8: 9:17 expected ']'
-drop 8: ok 9656b284369afbcb
+drop 8: ok 540c49acc2f0ab35
 half 9: 10:30 expected an expression
-drop 9: ok adea9e2a917169ef
+drop 9: ok 72d60d65615face1
 half 10: 11:7 expected '='
-drop 10: ok 42f864e10c0356cb
+drop 10: ok 6c862c3a958f0fad
 half 11: 12:15 expected '='
-drop 11: ok 9b8d4b96dac1732d
+drop 11: ok 9e9a847ac4424fdb
 half 12: ok d8863dffb557672
-drop 12: ok fef7f660e85eba8d
+drop 12: ok 23b77ec4626b62af
 half 13: 14:8 expected '='
-drop 13: ok c3880ea80386f0af
+drop 13: ok 24e5f8b7bcc98447
 half 14: 15:12 unterminated string
-drop 14: ok f93b2143c7264ee8
+drop 14: ok 75e8a3fefb078a04
 half 15: 16:40 unterminated string
-drop 15: ok a27c4092e6a86ea8
+drop 15: ok 84e82be36564982
 half 16: 17:7 expected '='
 drop 16: 17:7 unexpected character '\'
 half 17: 17:11 unterminated """ string
-drop 17: ok e0a502d6310a0f03
+drop 17: ok c83791c1ef6e2bcf
 half 18: 17:11 unterminated """ string
-drop 18: ok 80dbbed1d9f30700
+drop 18: ok bf4ac489fecd579e
 half 19: 17:11 unterminated """ string
 drop 19: 67:3 unterminated """ string
 half 20: 21:45 expected an expression
-drop 20: ok 26faee25ca9eee3f
+drop 20: ok 578746417fdffc5d
 half 21: ok ff791342efe8f000
-drop 21: ok 3cf1e0a62fcec754
+drop 21: ok 2b42b21d90293c10
 half 22: 23:41 expected an expression
-drop 22: ok 69dd8ed52cb8a75
+drop 22: ok 61df501511fc7e23
 half 23: 24:14 expected an expression
-drop 23: ok 4cee3757ce3bf19d
+drop 23: ok 546c1c4baa6452f3
 half 24: 25:24 expected ',' or ']'
-drop 24: ok aca7589192207c24
+drop 24: ok 9741ec97f1efb0b0
 half 25: 26:13 expected an expression
-drop 25: ok b63322740ec79d30
-half 26: ok a443265d58eee3aa
-drop 26: ok b627e80643f76a06
+drop 25: ok 46e315a2c930e02c
+half 26: ok e2c4e7b8f8a2daae
+drop 26: ok ef944f17b3ba9dda
 half 27: 28:25 unterminated string
-drop 27: ok 3c73f721116702a1
-half 28: ok b1270da3793f6eea
-drop 28: ok e096c3aecec15cc4
+drop 27: ok b780a4e918918a1d
+half 28: ok 7a55cf9cbf439bf6
+drop 28: ok 36b9f5b8fce31d18
 half 29: 30:18 expected identifier
-drop 29: ok 8c7d8ff9bbc900d7
+drop 29: ok 2def89d924931f03
 half 30: 31:15 expected ',' or ')'
 drop 30: 33:1 unexpected '}': every { is already closed
 half 31: 32:9 expected an assignment
-drop 31: ok 5e77872aa7326b00
+drop 31: ok 6cb33a393b3b4434
 half 32: 33:9 expected an assignment
 drop 32: 34:1 type parameters need a pure function
 half 33: 31:29 expected '}': this { is never closed
 drop 33: 31:29 expected '}': this { is never closed
 half 34: 35:12 expected identifier
-drop 34: ok 1b65bb64a889493e
+drop 34: ok 41b6efd8c28021da
 half 35: 36:13 expected ',' or ')'
-drop 35: ok 369f5a3ac6893a71
-half 36: ok 60bd760f140521a5
+drop 35: ok f3045aa2376d5af5
+half 36: ok f5c502a004a1b589
 drop 36: 37:11 expected identifier
 half 37: 38:8 expected an assignment
-drop 37: ok f28663960861b85d
+drop 37: ok 4f9eab6b34b90d11
 half 38: 39:10 expected an assignment
-drop 38: ok a847c3b79fd23813
+drop 38: ok 236144793134ad47
 half 39: 40:11 expected an expression
-drop 39: ok ef8db13897f4aa4f
+drop 39: ok 288a49206145ea8b
 half 40: 41:9 expected an assignment
-drop 40: ok 265bc925de1cd83b
+drop 40: ok b93d1d5785013147
 half 41: 42:9 list cannot be extended here: an assignment target is name, name.field, name[i] or name[i].field; to change something deeper, assign the whole item (name[i] = [...name[i], "field": value])
-drop 41: ok bf65154f98b641b6
+drop 41: ok 3af6ea1001ab75a
 half 42: 43:12 expected =, +=, -=, *=, .toggle(), .append(value) or .remove(at: index) after list.re
-drop 42: ok 44267fcce995f633
+drop 42: ok aeb576c94d50be7f
 half 43: 44:10 panel cannot be extended here: an assignment target is name, name.field, name[i] or name[i].field; to change something deeper, assign the whole item (name[i] = [...name[i], "field": value])
-drop 43: ok 54d04effcde45a5b
+drop 43: ok 623c95fea9ecb977
 half 44: 45:17 expected ',' or ')'
-drop 44: ok bc243e484acb4709
+drop 44: ok 6a07f0c000841f2d
 half 45: 37:13 expected '}': this { is never closed
-drop 45: ok 62ea38f7179a1c74
+drop 45: ok 8b4ad35da0383318
 half 46: 47:8 expected =, +=, -=, *=, .toggle(), .append(value) or .remove(at: index) after t.c
-drop 46: ok 113671a0506fc90f
+drop 46: ok bf7dbce36a89ce73
 half 47: 48:12 expected ',' or ')'
-drop 47: ok d162ba792910c923
+drop 47: ok 43a479908a280fdf
 half 48: 37:13 expected '}': this { is never closed
-drop 48: ok 16feb27399486d4d
+drop 48: ok 9a7bf3fef92abfc9
 half 49: 50:30 expected a function call after await
-drop 49: ok aff8f84f6d93e8e8
+drop 49: ok ee271ea2bcaec9cc
 half 50: 51:46 expected '{'
-drop 50: ok 9a14e35ac2e9c98f
+drop 50: ok 27410e800a19eaa3
 half 51: 52:20 expected ')'
-drop 51: ok 7719b8e21d4da9da
+drop 51: ok 2f250f674d5745fe
 half 52: 53:13 expected '}': this { is never closed
-drop 52: ok b07df20d67144055
+drop 52: ok 5eebefc1c00f6af9
 half 53: 54:9 expected an assignment
-drop 53: ok d51ba5411154dde5
+drop 53: ok 3df5b913dc7da179
 half 54: 55:10 unterminated string
-drop 54: ok 601a8e9aa13cd2e5
+drop 54: ok 509be232401cc121
 half 55: 56:7 expected an assignment
-drop 55: ok 389cc4abc2718337
+drop 55: ok b1f5dffbe37f92f3
 half 56: 37:13 expected '}': this { is never closed
 drop 56: 57:7 expected an assignment
-half 57: ok 78b72810d7c88c2a
+half 57: ok 538db1d83e0839ae
 drop 57: 59:10 expected identifier
 half 58: 59:20 expected an expression
-drop 58: ok 4a20562ecbc4763e
+drop 58: ok 9631acb88fa372a2
 half 59: 60:7 expected an assignment
-drop 59: ok ea13100d519d5f36
+drop 59: ok 5a55a53b301eb832
 half 60: 58:19 expected '}': this { is never closed
 drop 60: 61:11 expected an assignment
 half 61: 62:22 expected identifier
-drop 61: ok b3dd6d90f1d42143
+drop 61: ok a0540eb85a9c3d07
 half 62: 63:11 expected '}': this { is never closed
-drop 62: ok 4a5032862576294
+drop 62: ok 36652ca9b2e36500
 half 63: 64:14 expected ',' or ')'
-drop 63: ok cc3ebb34a1cf03ce
-half 64: ok 9b7022f059e647fd
-drop 64: ok 619b80e904f0e2e2
-half 65: ok 6f2fec8790b901a5
+drop 63: ok 498307c8afe129ba
+half 64: ok 90487aa6751fedd9
+drop 64: ok 5da29113e7d9d60e
+half 65: ok 8b31de7b98a71be9
 drop 65: 67:3 unterminated """ string
 half 66: 66:13 unterminated """ string
-drop 66: ok 244c3abf5f08bd27
+drop 66: ok 5da26a8e8b42e893
 half 67: 66:13 unterminated """ string
 drop 67: 66:13 unterminated """ string
 half 68: 69:32 expected ',' or ')'
@@ -202,40 +202,40 @@ drop 68: 80:1 unexpected '}': every { is already closed
 half 69: 70:13 expected ',' or ')'
 drop 69: 79:6 expected identifier
 half 70: 71:18 expected ',' or ')'
-drop 70: ok 5291640c9698e847
+drop 70: ok 18ab5fe95d9654bb
 half 71: 72:24 expected ',' or ')'
-drop 71: ok ae8d68f341da48e3
+drop 71: ok 491ac4cd769c5b47
 half 72: 70:24 expected '}': this { is never closed
-drop 72: ok e32c57a88d106750
+drop 72: ok 3a1becd724b957c4
 half 73: 70:24 expected '}': this { is never closed
-drop 73: ok ecfe3e68d9240e79
+drop 73: ok 63be59213bda7625
 half 74: 70:24 expected '}': this { is never closed
-drop 74: ok c1eb8b5b13385fee
+drop 74: ok bb77ddfa6cc2e2b2
 half 75: 70:24 expected '}': this { is never closed
-drop 75: ok c94c973b82deae28
+drop 75: ok b25af44ec41f0adc
 half 76: 77:35 expected '{'
-drop 76: ok b5a19744aecb8e55
+drop 76: ok 7c1e906638560309
 half 77: 78:27 expected '{'
-drop 77: ok 1598a5febad395b9
+drop 77: ok 2f67fd80a8c1a405
 half 78: 79:40 expected an expression
-drop 78: ok 109008732ebadf94
+drop 78: ok a8e6427d322f3ca8
 half 79: 80:21 expected an expression
 drop 79: 70:24 expected '}': this { is never closed
 half 80: 69:62 expected '}': this { is never closed
 drop 80: 69:62 expected '}': this { is never closed
-half 81: ok cae0168668768a96
+half 81: ok 253692088c2b70e2
 drop 81: 87:1 unexpected '}': every { is already closed
 half 82: 83:23 expected ',' or ')'
-drop 82: ok 9aaa0803f431bf23
+drop 82: ok 27f3c9363d41cb77
 half 83: 84:22 expected an assignment
-drop 83: ok 8d2e9a4821498bd3
+drop 83: ok 1084306bb6f529bf
 half 84: 85:19 unterminated string
-drop 84: ok d57b93c6e94af499
+drop 84: ok 6154e826a7e0a75
 half 85: 82:8 expected '}': this { is never closed
-drop 85: ok 500c7295c294b003
+drop 85: ok 553ee52c0f98373f
 half 86: 87:19 expected ',' or ')'
-drop 86: ok 5d3c4010225551dc
+drop 86: ok 92b33269a0d30dd8
 half 87: 82:8 expected '}': this { is never closed
 drop 87: 82:8 expected '}': this { is never closed
-half 88: ok cb12c1982c35557e
-drop 88: ok cb12c1982c35557e
+half 88: ok 962e4933acf7071a
+drop 88: ok 962e4933acf7071a

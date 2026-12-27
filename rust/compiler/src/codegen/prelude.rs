@@ -42,7 +42,7 @@ impl Section {
         self.parsed
             .get_or_init(|| {
                 let tokens = Lexer::new(&self.source, PRELUDE_BASE + ((index as u64) << 32), 1).tokens()?;
-                let file = Parser::new(tokens, false).file(true)?;
+                let file = Parser::new(tokens, false).with_compact_lists(true).file(true)?;
                 if let Some(action) = file.action_functions.values().min_by_key(|a| a.loc.offset) {
                     return Err(error(
                         format!("a prelude func must be pure: {} runs actions", action.name),

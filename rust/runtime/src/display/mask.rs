@@ -75,7 +75,7 @@ impl MaskOperand {
                     .unwrap_or(if *thinking { width.max(80.) } else { 80. })
                     .max(1.);
                 let progress = phase(
-                    *period,
+                    period.clamp(0.05, 60.),
                     if *thinking {
                         Preset::EaseInOut
                     } else {
@@ -85,7 +85,7 @@ impl MaskOperand {
                 Some(MaskBand {
                     center: (width + band) * progress - band / 2.,
                     reach: band / 2.,
-                    middle: *alpha,
+                    middle: alpha.clamp(0., 1.),
                     rest: 1.,
                 })
             }

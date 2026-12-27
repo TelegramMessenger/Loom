@@ -2,6 +2,7 @@ use super::{
     caret_places::CaretPlaces,
     field::TextEdit,
     field_display::{FieldGeometry, FieldSpot},
+    swift_max, swift_min,
 };
 use crate::model::Frame;
 use std::ops::{Range, RangeInclusive};
@@ -56,15 +57,15 @@ impl FieldBox {
     pub fn place(&self, width: f64, height: f64, line_end_x: f64) -> Placement {
         let area = self.area;
         let end = if self.multiline { 0.0 } else { line_end_x };
-        let hang = if self.hint { 0.0 } else { (-end).max(0.0) };
-        let text_width = width.max(end) + hang;
+        let hang = if self.hint { 0.0 } else { swift_max(0.0, -end) };
+        let text_width = swift_max(width, end) + hang;
         let inset = if self.multiline {
-            self.margin.min(area.height / 2.0)
+            swift_min(self.margin, area.height / 2.0)
         } else {
             0.0
         };
         let overflow = if self.multiline {
-            (height - area.height + self.margin * 2.0).max(0.0)
+            swift_max(0.0, height - area.height + self.margin * 2.0)
         } else {
             0.0
         };
@@ -77,13 +78,13 @@ impl FieldBox {
             },
             left: area.x
                 + if self.mirrored {
-                    (area.width - text_width - 1.0).max(0.0)
+                    swift_max(0.0, area.width - text_width - 1.0)
                 } else {
                     0.0
                 }
                 - self.shift,
             top: if self.multiline {
-                self.margin - overflow.min(self.scroll)
+                self.margin - swift_min(overflow, self.scroll)
             } else {
                 area.y + (area.height - height - self.rounding) / 2.0
             },
@@ -164,7 +165,7 @@ impl<S: ShapedField> FieldGeometry for FieldLayout<'_, S> {
         };
         Frame {
             x: if self.wraps {
-                self.placement.left.max(x.min(right))
+                swift_max(self.placement.left, swift_min(x, right))
             } else {
                 x
             },
@@ -256,6 +257,7 @@ mod tests {
             ..box_in(area)
         };
         let p = field.place(12.0, 30.0, -5.0);
+        assert_eq!(p.hang.to_bits(), (-0.0f64).to_bits());
         assert_eq!(
             p.clip,
             Frame {

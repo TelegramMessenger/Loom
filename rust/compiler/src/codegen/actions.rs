@@ -36,6 +36,7 @@ impl Codegen<'_> {
     }
 
     pub(super) fn slot(&self, name: &str, l: Location, scope: &Scope) -> Result<i32> {
+        if scope.declares_let(name) { return Err(error(format!("{name} is a let; declare it with var to change it"), Some(l))); }
         if let Some(bound) = bound_state(name, scope) {
             return self.slots.get(&bound).copied().ok_or_else(|| error(format!("unknown state {bound}"), Some(l)));
         }
@@ -46,7 +47,7 @@ impl Codegen<'_> {
             ));
         }
         if scope.lookup_param(name).is_some() {
-            return Err(error(format!("{name} was given a value, and only a $state can be changed"), Some(l)));
+            return Err(error(format!("{name} was not given a $binding, so an action cannot change it; pass $slot"), Some(l)));
         }
         match self.slots.get(name) {
             Some(&s) if scope.module() == 0 => Ok(s),
@@ -107,6 +108,7 @@ impl Codegen<'_> {
                         }
                         let inner = scope.child();
                         inner.set_param(name, expression, closure_scope);
+                        inner.mark_let(name);
                         scope = inner;
                         continue;
                     }
@@ -116,9 +118,10 @@ impl Codegen<'_> {
                     ops.push(ActionOp::Bind { expr: self.expr_ref(value, &scope)? });
                     let inner = scope.child();
                     inner.bind_local(name, *mutable);
+                    if !mutable && loc.line > 0 { inner.mark_let(name); }
                     let ty = match declared {
                         Some(t) => Some(t.clone()),
-                        None if self.checks_types() => Some(self.type_of(value, &scope, 0)),
+                        None if self.checks_types() => Some(self.inferred_local_type(value, *mutable, &scope)),
                         None => None,
                     };
                     if ty.is_some() {
@@ -211,16 +214,30 @@ impl Codegen<'_> {
                 }
                 Stmt::SetField(name, i, f, e, l) => {
                     if let Some(ty) = file.state_types.get(&target(name, &scope)) {
-                        let target = ty.element().unwrap_or(ty);
-                        if let Some(TypeShape::Record(fields)) = self.declaration(target) {
-                            let Some(expected) = fields.get(f) else {
-                                return Err(error(format!("unknown field {f} on {target}"), Some(*l)));
-                            };
-                            self.require_type(e, expected, &scope, Some(*l), 0)?;
+                        let holder = if let Some(index) = i {
+                            if let Some(element) = ty.element() { Some(element.clone()) }
+                            else if let Some(TypeShape::Record(fields)) = self.declaration(ty) {
+                                let member = match index {
+                                    Ast::Literal(Value::String(k)) => fields.get(k.as_ref()),
+                                    _ => None,
+                                };
+                                Some(member.ok_or_else(|| error(format!("use a declared field to update {ty}"), Some(*l)))?.clone())
+                            } else { None }
+                        } else { Some(ty.clone()) };
+                        if let Some(holder) = holder {
+                            if let LoomType::Dictionary(_, element) = holder.unwrapped() {
+                                self.require_type(e, element, &scope, Some(*l), 0)?;
+                            } else {
+                                let item = holder.element().unwrap_or(&holder);
+                                if let Some(TypeShape::Record(fields)) = self.declaration(item) {
+                                    let expected = fields.get(f).ok_or_else(|| error(format!("unknown field {f} on {item}"), Some(*l)))?;
+                                    self.require_type(e, expected, &scope, Some(*l), 0)?;
+                                }
+                            }
                         }
                     }
                     let slot = self.slot(name, *l, &scope)?;
-                    let index = self.expr_ref(i, &scope)?;
+                    let index = self.field_index_ref(i.as_ref(), &scope)?;
                     ops.push(ActionOp::SetField {
                         slot,
                         index,

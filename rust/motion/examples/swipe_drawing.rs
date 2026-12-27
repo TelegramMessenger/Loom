@@ -1,6 +1,43 @@
 #![forbid(unsafe_code)]
 use loom_motion::{ButtonLabel, Point, Size, SwipeIcon, SwipeLayout, SwipeMetrics, SwipeMotion, swipe_scene::Scene};
+fn pixel_tracks() {
+    use loom_motion::layer_motion::PixelStepTrack;
+    use std::io::{self, BufRead, Write};
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    for text in io::stdin().lock().lines().map_while(Result::ok) {
+        let mut words = text.split_whitespace().map(|v| u64::from_str_radix(v, 16).ok().map(f64::from_bits));
+        let result = (|| {
+            let from = words.next()??;
+            let to = words.next()??;
+            let scale = words.next()??;
+            let control = [words.next()??, words.next()??, words.next()??, words.next()??];
+            if words.next().is_some() {
+                return None;
+            }
+            PixelStepTrack::new(from, to, scale, || control)
+        })();
+        if let Some(track) = result {
+            for (i, v) in track.values.iter().chain(&track.times).enumerate() {
+                if i != 0 && write!(out, " ").is_err() {
+                    return;
+                }
+                if write!(out, "{:x}", v.to_bits()).is_err() {
+                    return;
+                }
+            }
+            if writeln!(out).is_err() {
+                return;
+            }
+        } else if writeln!(out, "-").is_err() {
+            return;
+        }
+    }
+}
 fn main() {
+    if std::env::args().any(|s| s == "--pixels") {
+        pixel_tracks();
+        return;
+    }
     let bench = std::env::args().any(|s| s == "--bench");
     let mut digest = 0_u64;
     for _ in 0..if bench { 64 } else { 1 } {

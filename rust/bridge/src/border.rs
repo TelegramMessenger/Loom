@@ -410,6 +410,13 @@ extern "C" fn loom_page_accessibility_action(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_observe(id: u64, request: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(request, length, |data| crate::page::observe(id, data))
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_accessibility(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::accessibility(id))
 }
@@ -442,16 +449,32 @@ extern "C" fn loom_page_input(id: u64, commands: *const u8, length: usize) -> Lo
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_turn(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        if length == 0 {
+            return crate::page::step(id, Some(&[]), crate::page::Output::Host);
+        }
+        lend(commands, length, |data| {
+            crate::page::step(id, data, crate::page::Output::Host)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_step(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        lend(commands, length, |data| crate::page::step(id, data, true))
+        lend(commands, length, |data| {
+            crate::page::step(id, data, crate::page::Output::Display)
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_advance(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        lend(commands, length, |data| crate::page::step(id, data, false))
+        lend(commands, length, |data| {
+            crate::page::step(id, data, crate::page::Output::Advance)
+        })
     })
 }
 
@@ -1096,6 +1119,176 @@ mod page_tests {
     }
 
     #[test]
+    fn opening_source_answers_follow_arguments_and_notify_the_document() {
+        let doc = [
+            76, 79, 79, 77, 4, 0, 6, 0, 6, 112, 101, 114, 105, 111, 100, 5, 116, 105, 99, 107, 115,
+            4, 115, 101, 101, 110, 8, 116, 105, 109, 101, 46, 110, 111, 119, 6, 99, 104, 97, 110,
+            103, 101, 0, 3, 1, 3, 2, 2, 3, 0, 3, 3, 0, 1, 4, 3, 1, 1, 0, 3, 2, 0, 0, 5, 2, 6, 5, 1,
+            1, 1, 1, 1, 7, 1, 1, 0, 2, 2, 0, 1, 17, 0, 2, 10, 0, 3, 60, 11, 0, 3, 60, 0, 0, 1, 5,
+            1, 0, 1, 1, 0, 1, 0, 7, 0,
+        ];
+        let name = |s: &str| {
+            let mut bytes = vec![5];
+            bytes.extend((s.len() as u32).to_le_bytes());
+            bytes.extend(s.as_bytes());
+            bytes
+        };
+        let binding = list(&[name("time.now"), int(2), int(0), int(0), int(1)]);
+        let answer = |period, value| {
+            list(&[
+                name("source"),
+                name("time.now"),
+                list(&[int(period)]),
+                int(value),
+            ])
+        };
+        let cfg = packet(list(&[binding]), list(&[answer(2, 32), answer(1, 19)]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        assert_eq!(page.state, DONE);
+        let state = || crate::with_page_snapshot(page.id, |s| s.session.state().to_vec()).unwrap();
+        let turn = |event| {
+            let batch = packet(list(&[event]), list(&[]));
+            frame(loom_page_step(page.id, batch.as_ptr(), batch.len()));
+        };
+        use loom_runtime::model::Value::Int;
+        assert_eq!(state(), [Int(1), Int(19), Int(19)]);
+        turn(list(&[int(0), int(0), int(2)]));
+        assert_eq!(state(), [Int(2), Int(19), Int(19)]);
+        turn(list(&[int(4), int(1), int(2), int(42)]));
+        assert_eq!(state(), [Int(2), Int(42), Int(42)]);
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
+    fn list_deltas_and_source_handlers_cross_the_same_page_turn() {
+        let doc = [
+            76, 79, 79, 77, 6, 0, 6, 0, 4, 114, 111, 119, 115, 4, 114, 101, 115, 116, 4, 116, 105,
+            99, 107, 8, 116, 105, 109, 101, 46, 110, 111, 119, 8, 114, 101, 99, 101, 105, 118, 101,
+            100, 1, 1, 2, 0, 2, 1, 8, 0, 6, 0, 3, 3, 0, 1, 4, 1, 1, 2, 0, 1, 1, 4, 5, 1, 0, 1, 17,
+            0, 2, 10, 0, 3, 60, 11, 0, 3, 60, 0, 0, 1, 5, 1, 0, 1, 1, 0, 0, 7, 0, 0,
+        ];
+        let string = |s: &str| {
+            let mut v = vec![5];
+            v.extend((s.len() as u32).to_le_bytes());
+            v.extend(s.as_bytes());
+            v
+        };
+        let binding = list(&[string("time.now"), int(2), int(0), int(0), int(2)]);
+        let cfg = packet(list(&[binding]), list(&[]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        let generation = crate::with_page_snapshot(page.id, |s| match s.session.effects()[0] {
+            loom_runtime::host::Effect::Subscribe { generation, .. } => generation as i64,
+            _ => panic!("expected subscription"),
+        })
+        .unwrap();
+        let delta = |ops: &[Vec<u8>]| list(&[int(7), int(0), string("rest"), vec![0], list(ops)]);
+        let handler = |n| list(&[int(8), int(1), int(n), string("received"), list(&[int(42)])]);
+        let send = |events: &[Vec<u8>]| {
+            let commands = packet(list(events), list(&[]));
+            loom_page_step(page.id, commands.as_ptr(), commands.len())
+        };
+        let insert = list(&[int(0), int(0), string("row")]);
+        let invalid = list(&[int(2), string("row"), int(0), vec![0]]);
+        assert_eq!(send(&[delta(&[insert.clone(), invalid])]).state, REFUSED);
+        let result = frame(send(&[delta(&[insert]), handler(generation)]));
+        assert!(result.windows(8).any(|s| s == b"received"));
+        let state = crate::with_page_snapshot(page.id, |s| {
+            let values = s.session.values();
+            let loom_runtime::model::Value::Record(id) = s.session.state()[0] else {
+                panic!()
+            };
+            let (_, fields) = values.record(id).unwrap();
+            let loom_runtime::model::Value::List(rows) = fields[0] else {
+                panic!()
+            };
+            values
+                .list(rows)
+                .unwrap()
+                .iter()
+                .map(|&v| values.text(v).unwrap())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+        assert_eq!(state, ["row"]);
+        let stale = send(&[handler(generation + 1)]);
+        assert_eq!((stale.id, stale.state), (0, DONE));
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
+    fn a_host_turn_returns_only_scheduling_and_effects_and_reuses_an_idle_frame() {
+        let doc = [
+            76, 79, 79, 77, 4, 0, 4, 0, 5, 99, 111, 117, 110, 116, 12, 115, 99, 114, 101, 101, 110,
+            82, 101, 115, 117, 108, 116, 4, 115, 105, 122, 101, 0, 1, 1, 3, 40, 0, 2, 1, 1, 0, 1,
+            2, 0, 1, 2, 0, 0, 1, 4, 2, 1, 0, 1, 17, 0, 2, 10, 1, 0, 11, 0, 3, 40, 0, 0, 1, 3, 1, 0,
+            0, 7, 0,
+        ];
+        let cfg = packet(list(&[]), list(&[]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        let read = |answer: LoomBridgeAnswer| {
+            assert_eq!(answer.state, DONE);
+            let mut bytes = vec![0; answer.length];
+            assert!(loom_bridge_read(answer.id, bytes.as_mut_ptr(), bytes.len()));
+            assert!(loom_bridge_free(answer.id));
+            bytes
+        };
+        let initial = read(loom_page_turn(page.id, std::ptr::null(), 0));
+        assert!(initial.starts_with(b"LPH1"));
+        assert_eq!(&initial[28..], &[0; 6]);
+        let mut handler = vec![5, 4, 0, 0, 0];
+        handler.extend(b"size");
+        let turn = packet(
+            list(&[list(&[int(1), handler, list(&[int(52)])])]),
+            list(&[]),
+        );
+        let next = read(loom_page_turn(page.id, turn.as_ptr(), turn.len()));
+        let mut effects = vec![1, 0, 0, 0, 3, 12, 0, 0, 0];
+        effects.extend(b"screenResult");
+        effects.extend(1u32.to_le_bytes());
+        effects.extend(int(52));
+        assert_eq!(&next[30..], effects);
+        let display = frame(loom_page_frame(page.id));
+        assert_eq!(&display[4..30], &next[4..30]);
+        let mut idle = b"LPI0".to_vec();
+        idle.extend(0f64.to_le_bytes());
+        let idle = loom_page_turn(page.id, idle.as_ptr(), idle.len());
+        assert_eq!((idle.id, idle.length, idle.state), (0, 0, DONE));
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
+    fn host_observations_share_the_frame_revision_and_preserve_page_state() {
+        let doc = document();
+        let cfg = packet(list(&[]), list(&[list(&[int(0), int(40)])]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        let observe = |slots: &[Vec<u8>]| {
+            let mut request = b"LPI1".to_vec();
+            request.extend(list(&[vec![2], list(slots)]));
+            loom_page_observe(page.id, request.as_ptr(), request.len())
+        };
+        let read = || {
+            let ans = observe(&[int(0)]);
+            assert_eq!(ans.state, DONE);
+            let mut data = vec![0; ans.length];
+            assert!(loom_bridge_read(ans.id, data.as_mut_ptr(), data.len()));
+            assert!(loom_bridge_free(ans.id));
+            data
+        };
+        let first = read();
+        assert!(first.starts_with(b"LPO1"));
+        assert!(first.ends_with(&int(40)));
+        assert_eq!(observe(&[int(-1)]).state, REFUSED);
+        assert_eq!(read(), first);
+        let update = packet(list(&[list(&[int(0), int(0), int(51)])]), list(&[]));
+        frame(loom_page_step(page.id, update.as_ptr(), update.len()));
+        let next = read();
+        assert!(next.ends_with(&int(51)));
+        assert_ne!(first[4..12], next[4..12]);
+        assert!(loom_bridge_free(page.id));
+        assert_eq!(observe(&[]).state, REFUSED);
+    }
+
+    #[test]
     fn pages_share_a_language_table_and_can_switch_independently() {
         let doc = [
             76, 79, 79, 77, 4, 0, 3, 0, 4, 110, 97, 109, 101, 5, 84, 105, 116, 108, 101, 0, 1, 1,
@@ -1401,6 +1594,100 @@ extern "C" fn loom_picture_paint(
     })
 }
 
+fn readable_empty<T>(data: *const T, count: usize) -> *const T {
+    if count == 0 {
+        NonNull::dangling().as_ptr()
+    } else {
+        data
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_draw_into(
+    rows: crate::picture::Rows,
+    opaque: bool,
+    program: *const f64,
+    count: usize,
+    images: *const u64,
+    image_count: usize,
+    output: *mut u8,
+    length: usize,
+) -> bool {
+    guard(false, || {
+        rows.holds(length)
+            && fill_from_two(
+                (readable_empty(program, count), count),
+                (readable_empty(images, image_count), image_count),
+                (output, length),
+                |program, ids, cleared| {
+                    crate::picture::with_images(ids, |images| {
+                        rows.draw(opaque, program, images, cleared)
+                    })
+                    .unwrap_or(false)
+                },
+            ) == DONE
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_draw_one(
+    rows: crate::picture::Rows,
+    opaque: bool,
+    program: *const f64,
+    count: usize,
+    source: crate::picture::Rows,
+    pixels: *const u8,
+    pixel_count: usize,
+    output: *mut u8,
+    length: usize,
+) -> bool {
+    guard(false, || {
+        rows.holds(length)
+            && source.holds(pixel_count)
+            && fill_from_two(
+                (readable_empty(program, count), count),
+                (pixels, pixel_count),
+                (output, length),
+                |program, pixels, cleared| {
+                    loom_render::picture::PictureImage::new(
+                        pixels,
+                        source.width,
+                        source.height,
+                        source.stride,
+                    )
+                    .is_some_and(|image| rows.draw(opaque, program, &[image], cleared))
+                },
+            ) == DONE
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_coverage(
+    width: usize,
+    height: usize,
+    even_odd: bool,
+    program: *const f64,
+    count: usize,
+    output: *mut f32,
+    length: usize,
+) -> bool {
+    guard(false, || {
+        use loom_render::picture::PictureBitmap;
+        let size = [width, height];
+        if PictureBitmap::byte_count(size).map(|n| n / 4) != Ok(length) {
+            return false;
+        }
+        let program = readable_empty(program, count);
+        fill(program, count, output, length, |program, output| {
+            let Ok(values) = PictureBitmap::coverage(size, even_odd, program) else {
+                return false;
+            };
+            output.copy_from_slice(&values);
+            true
+        }) == DONE
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_picture_read(id: u64, output: *mut u8, length: usize) -> bool {
     guard(false, || {
@@ -1415,6 +1702,105 @@ extern "C" fn loom_picture_read(id: u64, output: *mut u8, length: usize) -> bool
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+
+    #[test]
+    fn immediate_pictures_write_padded_rows_and_refuse_aliases() {
+        use crate::picture::Rows;
+        let rows = Rows {
+            width: 1,
+            height: 2,
+            stride: 8,
+        };
+        let mut result = [9; 16];
+        assert!(loom_picture_draw_into(
+            rows,
+            true,
+            null(),
+            0,
+            null(),
+            0,
+            result.as_mut_ptr(),
+            16
+        ));
+        assert_eq!(
+            result,
+            [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]
+        );
+        assert!(!loom_picture_draw_one(
+            rows,
+            false,
+            null(),
+            0,
+            rows,
+            result.as_ptr(),
+            16,
+            result.as_mut_ptr(),
+            16
+        ));
+        assert!(!loom_picture_draw_into(
+            rows,
+            false,
+            null(),
+            0,
+            null(),
+            0,
+            result.as_mut_ptr(),
+            8
+        ));
+        let bgra = [5; 16];
+        assert!(loom_picture_draw_one(
+            rows,
+            false,
+            null(),
+            0,
+            rows,
+            bgra.as_ptr(),
+            16,
+            result.as_mut_ptr(),
+            16
+        ));
+        assert_eq!(result, [0; 16]);
+    }
+
+    #[test]
+    fn joined_picture_masks_preserve_fractional_edges_and_winding() {
+        let place = [1., 0., 0., 1., 0., 0.];
+        let bounds = [0.25, 0., 2., 1., 1.125, 0.5, 1.75, 1.];
+        let mut shape = Vec::from(place);
+        shape.extend(place);
+        shape.push(0.);
+        shape.extend(bounds);
+        shape.extend(&bounds[..4]);
+        let mut coverage = [0.; 2];
+        let draw = |program: &[f64], odd, values: &mut [f32]| {
+            loom_picture_coverage(
+                2,
+                1,
+                odd,
+                program.as_ptr(),
+                program.len(),
+                values.as_mut_ptr(),
+                values.len(),
+            )
+        };
+        assert!(draw(&shape, false, &mut coverage));
+        assert_eq!(coverage, [0.75, 1.]);
+        shape.extend_from_within(..);
+        assert!(draw(&shape, true, &mut coverage));
+        assert_eq!(coverage, [0., 0.]);
+        assert!(!draw(&shape, false, &mut coverage[..1]));
+        assert!(!draw(&shape[..5], false, &mut coverage));
+        assert!(loom_picture_coverage(
+            2,
+            1,
+            false,
+            null(),
+            0,
+            coverage.as_mut_ptr(),
+            2
+        ));
+        assert_eq!(coverage, [0., 0.]);
+    }
 
     #[test]
     fn incremental_paint_preserves_the_source_and_checks_mask_bounds() {
@@ -1495,4 +1881,111 @@ mod picture_tests {
             REFUSED
         );
     }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_open(frame: crate::picture_layer::Rect) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::picture_layer::open(frame))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_image(
+    id: u64,
+    image: u64,
+    frame: crate::picture_layer::Rect,
+    transform: crate::picture_layer::Transform,
+    flags: u32,
+    tint: u32,
+    clip: crate::picture_layer::Corners,
+) -> bool {
+    guard(false, || {
+        crate::picture_layer::image(id, image, frame, transform, flags, tint, clip)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_fill(
+    id: u64,
+    transform: crate::picture_layer::Transform,
+    outer: crate::picture_layer::Corners,
+    hole: bool,
+    inner: crate::picture_layer::Corners,
+    color: crate::picture_layer::Pixel,
+) -> bool {
+    guard(false, || {
+        crate::picture_layer::fill(id, transform, outer, hole, inner, color)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_image_color(
+    id: u64,
+    bitmap: u64,
+    frame: crate::picture_layer::Rect,
+    transform: crate::picture_layer::Transform,
+    flags: u32,
+    tint: crate::picture_layer::Pixel,
+    clip: crate::picture_layer::Corners,
+) -> bool {
+    guard(false, || {
+        crate::picture_layer::image_color(id, bitmap, frame, transform, flags, tint, clip)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_gradient(
+    id: u64,
+    transform: crate::picture_layer::Transform,
+    clip: crate::picture_layer::Corners,
+    line: crate::picture_layer::GradientLine,
+    rgba: *const f32,
+    components: usize,
+    places: *const f64,
+    stops: usize,
+) -> bool {
+    guard(false, || {
+        lend(readable_empty(rgba, components), components, |colors| {
+            lend(readable_empty(places, stops), stops, |places| {
+                colors.zip(places).is_some_and(|(colors, places)| {
+                    crate::picture_layer::gradient(id, transform, clip, line, colors, places)
+                })
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_path(
+    id: u64,
+    transform: crate::picture_layer::Transform,
+    style: crate::picture_layer::PathStyle,
+    program: *const f64,
+    count: usize,
+) -> bool {
+    guard(false, || {
+        lend(readable_empty(program, count), count, |program| {
+            program.is_some_and(|p| crate::picture_layer::path(id, transform, style, p))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_corners(
+    id: u64,
+    transform: crate::picture_layer::Transform,
+    clip: crate::picture_layer::Corners,
+) -> bool {
+    guard(false, || crate::picture_layer::corners(id, transform, clip))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_group(id: u64, operation: u32, opacity: f32) -> bool {
+    guard(false, || {
+        crate::picture_layer::group(id, operation, opacity)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_bitmap(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::picture_layer::bitmap(id))
 }

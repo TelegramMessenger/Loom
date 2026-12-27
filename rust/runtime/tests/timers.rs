@@ -8,11 +8,7 @@ use loom_runtime::{
 
 #[test]
 fn scheduled_actions_have_stable_handles_cancellation_and_keyed_replacement() {
-    let hex = "4c4f4f4d04000300017804646f6e650001010500000201010001000502010100000101030002000100230300000000000700";
-    let bytes: Vec<_> = (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-        .collect();
+    let bytes = fixture();
     for kind in 0..4 {
         let mut doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
         let p = &mut doc.program;
@@ -73,4 +69,55 @@ fn scheduled_actions_have_stable_handles_cancellation_and_keyed_replacement() {
         }
         assert!(page.step(&[Event::Clock(0.1)]).is_err());
     }
+}
+
+fn fixture() -> Vec<u8> {
+    let hex = "4c4f4f4d04000300017804646f6e650001010500000201010001000502010100000101030002000100230300000000000700";
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn millisecond_host_fires_at_the_sum_of_decimal_durations() {
+    let bytes = fixture();
+    let mut doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let p = &mut doc.program;
+    let delay = ExprId(p.expressions.len() as u32);
+    p.expressions.push(TableRange {
+        start: p.instructions.len() as u32,
+        count: 1,
+    });
+    p.instructions.push(Instruction::Push(Value::Double(0.05)));
+    let body = TableRange { start: 0, count: 1 };
+    p.operations = vec![
+        ActionOp::Set(SlotId(0), ExprId(1)),
+        ActionOp::Timer(0, delay, None, TimerTarget::State(SlotId(0)), body),
+    ];
+    p.actions = vec![Action {
+        ops: TableRange { start: 1, count: 1 },
+        exclusive: false,
+    }];
+    let mut page = Session::open_with_environment(
+        doc,
+        Trust::App,
+        &[],
+        &[],
+        loom_runtime::environment::Environment::default().with_millisecond_clock(),
+    )
+    .unwrap();
+    page.step(&[
+        Event::Clock(0.1),
+        Event::Activate {
+            instance: 0,
+            property: 35,
+        },
+    ])
+    .unwrap();
+    assert_eq!(page.next_deadline(), Some(0.15));
+    page.step(&[Event::Clock(0.149999)]).unwrap();
+    assert_eq!(page.values().text(page.state()[0]).unwrap(), "loom-timer:1");
+    page.step(&[Event::Clock(0.15)]).unwrap();
+    assert_eq!(page.values().text(page.state()[0]).unwrap(), "done");
 }

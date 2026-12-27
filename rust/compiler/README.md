@@ -18,6 +18,8 @@ This checks compilation and diagnostics only. The host module resolver in the co
 
 Add `--samples skins` to `--telegram` for one page per skin component using the corresponding host contract sample. Use `--samples mockups` for the example mockups and the mock library. Each sample set runs separately from the screens. Use a new output directory per invocation.
 
+Use `--swift-test-literals` to compare static Loom source strings from tracked Swift tests. The driver writes each distinct input once and records its Swift file and line in `swift-test-inputs/origins.json`. Use `--telegram` to run this corpus with the host prelude and libraries. Interpolated Swift strings require the enclosing test to run.
+
 ## Source CLI preview
 
 Build the engine-free `loomc-source` and batch compiler with `cargo build --release -j 6 -p loom-compiler` in `rust/`. Build the combined `loomc` with `cargo build --release -j 6 -p loom-cli`. It delegates source tools to `loom-tools` and looks for a sibling `loomc-runtime` for execution commands. The companion is pending the switch. Neither program is installed in the application.

@@ -4,7 +4,30 @@
 
 LoomBridgeAnswer loom_picture_bgra(size_t width, size_t height, size_t stride, const uint8_t *_Nonnull pixels, size_t length);
 LoomBridgeAnswer loom_picture_draw(size_t width, size_t height, bool opaque, const double *_Nullable program, size_t count, const uint64_t *_Nullable images, size_t image_count);
+typedef struct { size_t width, height, stride; } LoomPictureRows;
+bool loom_picture_draw_into(LoomPictureRows rows, bool opaque, const double *_Nullable program, size_t count, const uint64_t *_Nullable images, size_t image_count, uint8_t *_Nonnull output, size_t length);
+bool loom_picture_draw_one(LoomPictureRows rows, bool opaque, const double *_Nullable program, size_t count, LoomPictureRows source, const uint8_t *_Nonnull pixels, size_t pixel_count, uint8_t *_Nonnull output, size_t length);
 typedef struct { size_t first_column, end_column, first_row, end_row; bool crisp; } LoomPictureClip;
 LoomBridgeAnswer loom_picture_paint(uint64_t id, bool opaque, LoomPictureClip clip, const float *_Nullable mask, size_t mask_count, const double *_Nullable program, size_t count, const uint64_t *_Nullable images, size_t image_count);
+bool loom_picture_coverage(size_t width, size_t height, bool even_odd, const double *_Nullable program, size_t count, float *_Nonnull output, size_t length);
 bool loom_picture_read(uint64_t id, uint8_t *_Nonnull output, size_t length);
+
+typedef struct { double x, y, width, height; } LoomPictureRect;
+typedef struct { double a, b, c, d, tx, ty; } LoomPictureTransform;
+typedef struct { LoomPictureRect frame; double radius; uint32_t bits; } LoomPictureCorners;
+enum { LOOM_PICTURE_NEAREST = 1, LOOM_PICTURE_TINT = 2, LOOM_PICTURE_CLIP = 4 };
+typedef struct { float blue, green, red, alpha; } LoomPicturePixel;
+enum { LOOM_PICTURE_PUSH, LOOM_PICTURE_OVER, LOOM_PICTURE_KEEP_ALPHA, LOOM_PICTURE_CROSS };
+
+LoomBridgeAnswer loom_picture_layer_open(LoomPictureRect frame);
+bool loom_picture_layer_image(uint64_t layer, uint64_t image, LoomPictureRect frame, LoomPictureTransform transform, uint32_t flags, uint32_t tint_rgba, LoomPictureCorners clip);
+bool loom_picture_layer_image_color(uint64_t layer, uint64_t image, LoomPictureRect frame, LoomPictureTransform transform, uint32_t flags, LoomPicturePixel premultiplied_tint, LoomPictureCorners clip);
+bool loom_picture_layer_fill(uint64_t layer, LoomPictureTransform transform, LoomPictureCorners outer, bool has_hole, LoomPictureCorners inner, LoomPicturePixel premultiplied_color);
+typedef struct { uint32_t kind; double start_x, start_y, end_x, end_y; } LoomPictureGradient;
+typedef struct { LoomPicturePixel fill, stroke; double width, miter, start, end; uint32_t cap, join; bool even_odd; } LoomPicturePathStyle;
+bool loom_picture_layer_gradient(uint64_t layer, LoomPictureTransform transform, LoomPictureCorners clip, LoomPictureGradient line, const float *_Nullable bgra, size_t components, const double *_Nullable places, size_t stops);
+bool loom_picture_layer_path(uint64_t layer, LoomPictureTransform transform, LoomPicturePathStyle style, const double *_Nullable elements, size_t count);
+bool loom_picture_layer_corners(uint64_t layer, LoomPictureTransform transform, LoomPictureCorners clip);
+bool loom_picture_layer_group(uint64_t layer, uint32_t operation, float opacity);
+LoomBridgeAnswer loom_picture_layer_bitmap(uint64_t layer);
 #endif

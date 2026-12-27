@@ -4,7 +4,7 @@ use crate::{
 
 use super::{Codegen, CpsContext, CpsWorkItem, MAX_LOCALS, Result, Scope, error};
 use crate::libraries::FunctionKind;
-use crate::syntax::{Expr as Ast, Location, Stmt};
+use crate::syntax::{Expr as Ast, Location, LoomType, Stmt, contains_await};
 
 const MAX_GENERATED_ACTIONS: usize = 4096;
 
@@ -28,7 +28,8 @@ fn stmt_needs_cps(s: &Stmt) -> bool {
         | Stmt::Compound(_, _, e, _)
         | Stmt::Append(_, e, _)
         | Stmt::Remove(_, e, _) => contains_await(e),
-        Stmt::SetIndex(_, i, e, _) | Stmt::SetField(_, i, _, e, _) => contains_await(i) || contains_await(e),
+        Stmt::SetIndex(_, i, e, _) => contains_await(i) || contains_await(e),
+        Stmt::SetField(_, i, _, e, _) => i.as_ref().is_some_and(contains_await) || contains_await(e),
         Stmt::Emit(_, args, _) | Stmt::Host(_, args, _) => args.iter().any(contains_await),
         Stmt::Animate(_, inner) => needs_cps(inner),
         Stmt::IfElse(c, t, o) => contains_await(c) || needs_cps(t) || needs_cps(o),
@@ -36,19 +37,6 @@ fn stmt_needs_cps(s: &Stmt) -> bool {
             contains_await(delay) || key.as_ref().is_some_and(contains_await) || needs_cps(body)
         }
         Stmt::Toggle(..) | Stmt::CancelTimer(..) => false,
-    }
-}
-
-pub(super) fn contains_await(e: &Ast) -> bool {
-    match e {
-        Ast::Await { .. } => true,
-        Ast::Literal(_) | Ast::Ident(..) | Ast::Binding(..) | Ast::EnumCase(_) => false,
-        Ast::Interpolation(parts) | Ast::List(parts) => parts.iter().any(contains_await),
-        Ast::Record(fields) => fields.iter().any(|f| contains_await(&f.1)),
-        Ast::Unary(_, x) | Ast::Field(x, _, _) | Ast::Lambda(_, x, _) => contains_await(x),
-        Ast::Binary(_, a, b) | Ast::Index(a, b) => contains_await(a) || contains_await(b),
-        Ast::Ternary(c, a, b) => contains_await(c) || contains_await(a) || contains_await(b),
-        Ast::Call(_, args, _) => args.iter().any(contains_await),
     }
 }
 
@@ -111,6 +99,7 @@ impl Codegen<'_> {
                     Ast::Ident(name, _) if name.starts_with('$') => values.push(value),
                     _ => {
                         let temporary = self.next_temp("operand");
+                        self.lowered_expressions.insert(temporary.clone(), operand.clone());
                         steps.push(Stmt::Local {
                             name: temporary.clone(),
                             value,
@@ -161,6 +150,7 @@ impl Codegen<'_> {
             {
                 let (mut pre, a) = self.lower_expr(a)?;
                 let tmp = self.next_temp("sc");
+                self.lowered_expressions.insert(tmp.clone(), e.clone());
                 pre.push(Stmt::Local { name: tmp.clone(), value: a, mutable: true, loc: here(), declared: None });
                 let id = || Ast::Ident(tmp.clone(), here());
                 let cond = match op {
@@ -349,6 +339,7 @@ impl Codegen<'_> {
         &mut self,
         name: &str,
         mutable: bool,
+        declared: Option<&LoomType>,
         steps: Vec<Stmt>,
         value: Ast,
         scope: &Scope,
@@ -361,6 +352,8 @@ impl Codegen<'_> {
         }
         let after = scope.child();
         after.bind_local(name, mutable);
+        if !mutable { after.mark_let(name); }
+        if let Some(ty) = declared { after.set_type(name, Some(ty.clone())); }
         let mut inner = ctx;
         inner.next_action = self.compile_tail(tail, &after, ctx)?;
         let working = scope.child();
@@ -407,7 +400,7 @@ impl Codegen<'_> {
                         let (pre, args, timeout) = self.lower_await_arguments(args, timeout.as_deref())?;
                         let call =
                             Ast::Await { name: function.clone(), args, timeout: timeout.map(Box::new), loc: *call_loc };
-                        ops.extend(self.compile_lowered_local(name, *mutable, pre, call, &scope, tail, ctx, *loc)?);
+                        ops.extend(self.compile_lowered_local(name, *mutable, declared.as_ref(), pre, call, &scope, tail, ctx, *loc)?);
                         return Ok(ops);
                     }
                     if scope.local_count() >= MAX_LOCALS {
@@ -416,6 +409,7 @@ impl Codegen<'_> {
                     let inner = scope.child();
                     let result = inner.local_count();
                     inner.bind_local(name, *mutable);
+                    if !mutable { inner.mark_let(name); }
                     if let Some(declared) = declared {
                         inner.set_type(name, Some(declared.clone()));
                     }
@@ -514,12 +508,13 @@ impl Codegen<'_> {
                         }
                         let inner = scope.child();
                         inner.set_param(name, expression, closure_scope);
+                        inner.mark_let(name);
                         scope = inner;
                         continue;
                     }
                     if contains_await(value) {
                         let (pre, value) = self.lower_expr(value)?;
-                        ops.extend(self.compile_lowered_local(name, *mutable, pre, value, &scope, tail, ctx, *loc)?);
+                        ops.extend(self.compile_lowered_local(name, *mutable, declared.as_ref(), pre, value, &scope, tail, ctx, *loc)?);
                         return Ok(ops);
                     }
                     if scope.local_count() >= MAX_LOCALS {
@@ -528,9 +523,13 @@ impl Codegen<'_> {
                     ops.push(ActionOp::SetLocal { index: scope.local_count(), expr: self.expr_ref(value, &scope)? });
                     let inner = scope.child();
                     inner.bind_local(name, *mutable);
+                    if !mutable && loc.line > 0 { inner.mark_let(name); }
                     let ty = match declared {
                         Some(t) => Some(t.clone()),
-                        None if self.checks_types() => Some(self.type_of(value, &scope, 0)),
+                        None if self.checks_types() => {
+                            let original = self.lowered_expressions.get(name).unwrap_or(value);
+                            Some(self.inferred_local_type(original, *mutable, &scope))
+                        }
                         None => None,
                     };
                     if ty.is_some() {
@@ -635,16 +634,16 @@ impl Codegen<'_> {
                     ops.push(ActionOp::SetIndex { slot, index, expr: self.expr_ref(e, &scope)? });
                 }
                 Stmt::SetField(name, i, f, e, loc) => {
-                    if contains_await(i) || contains_await(e) {
-                        let (pre, mut v) = self.lower_operands(&[i.clone(), e.clone()])?;
-                        let e = v.pop().unwrap_or(Ast::Literal(Value::Null));
-                        let i = v.pop().unwrap_or(Ast::Literal(Value::Null));
-                        let set = Stmt::SetField(name.clone(), i, f.clone(), e, *loc);
+                    if i.as_ref().is_some_and(contains_await) || contains_await(e) {
+                        let operands: Vec<_> = i.iter().chain(std::iter::once(e)).cloned().collect();
+                        let (pre, mut values) = self.lower_operands(&operands)?;
+                        let e = values.pop().expect("field value");
+                        let set = Stmt::SetField(name.clone(), values.pop(), f.clone(), e, *loc);
                         ops.extend(self.compile_lowered(stmts(pre, set), &scope, tail, ctx)?);
                         return Ok(ops);
                     }
                     let slot = self.slot(name, *loc, &scope)?;
-                    let index = self.expr_ref(i, &scope)?;
+                    let index = self.field_index_ref(i.as_ref(), &scope)?;
                     ops.push(ActionOp::SetField {
                         slot,
                         index,
@@ -690,7 +689,16 @@ impl Codegen<'_> {
                         ops.extend(self.compile_lowered(stmts(pre, branch), &scope, tail, ctx)?);
                         return Ok(ops);
                     }
-                    if !needs_cps(then) && !needs_cps(otherwise) {
+                    if self.unrolling > 0 && let Some(value) = self.constant(cond, &scope)? {
+                        let selected = if value.is_truthy() { then } else { otherwise };
+                        let leaves = needs_cps(selected);
+                        let mut branch = ctx;
+                        branch.next_action = if leaves { self.compile_tail(tail, &scope, ctx)? } else { -1 };
+                        ops.extend(self.compile_cps_raw(selected, &scope.child(), branch)?);
+                        if leaves {
+                            return Ok(ops);
+                        }
+                    } else if !needs_cps(then) && !needs_cps(otherwise) {
                         let mut inline = ctx;
                         inline.next_action = -1;
                         let then = self.compile_cps_raw(then, &scope.child(), inline)?;
@@ -732,6 +740,7 @@ impl Codegen<'_> {
                         }
                         catch_local = catch_scope.local_count();
                         catch_scope.bind_local(name, false);
+            catch_scope.mark_let(name);
                     }
                     let mut catch_ctx = ctx;
                     catch_ctx.next_action = after;
@@ -793,7 +802,7 @@ impl Codegen<'_> {
     ) -> Result<ActionOp> {
         let waits = self.waits(function);
         self.note_call(function, args, FunctionKind::Async, None, scope, loc);
-        let function = self.host_function(function, args.len(), FunctionKind::Async, loc, 0)?;
+        let function = self.host_function(function, args.len(), FunctionKind::Async, loc, scope.module())?;
         let args = args.iter().map(|a| self.expr_ref(a, scope)).collect::<Result<Vec<_>>>()?;
         let timeout = match timeout {
             Some(t) => self.expr_ref(t, scope)?,
@@ -836,10 +845,12 @@ impl Codegen<'_> {
         loop_scope.bind_local(&idx_name, true);
         let item_slot = loop_scope.local_count();
         loop_scope.bind_local(item, false);
+            loop_scope.mark_let(item);
         let mut index_slot = -1;
         if let Some(index) = index {
             index_slot = loop_scope.local_count();
             loop_scope.bind_local(index, false);
+            loop_scope.mark_let(index);
         }
         let header = self.reserve_action()?;
         let ident = |name: &str| Box::new(Ast::Ident(name.to_owned(), loc));
@@ -928,6 +939,7 @@ impl Codegen<'_> {
         for (param, arg) in af.params.iter().zip(args) {
             ops.push(ActionOp::SetLocal { index: callee.local_count(), expr: self.expr_ref(arg, caller)? });
             callee.bind_local(param, false);
+            callee.mark_let(param);
         }
         let mut callee_ctx = ctx;
         callee_ctx.next_action = after;

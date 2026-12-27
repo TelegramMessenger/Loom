@@ -146,3 +146,10 @@ struct Record {
     mutating func add(_ value: CGRect) { add(value.origin); add(value.size.width); add(value.size.height) }
     mutating func add(_ value: CGRect?) { if let value { add(value) } else { add(-77.5) } }
 }
+
+#if !canImport(CoreGraphics)
+extension CGRect {
+    var midX: CGFloat { origin.x + size.width / 2 }
+    var midY: CGFloat { origin.y + size.height / 2 }
+}
+#endif

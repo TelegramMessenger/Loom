@@ -110,6 +110,9 @@ pub struct MatchedViews {
     taken: HashSet<u64>,
 }
 impl MatchedViews {
+    pub fn is_empty(&self) -> bool {
+        self.before.is_empty()
+    }
     pub fn begin(&mut self, leaving: bool) {
         if !leaving {
             self.taken.clear()
@@ -120,11 +123,11 @@ impl MatchedViews {
         self.indexed = false;
     }
     pub fn note(&mut self, id: &str, link: u64, place: MatchedPlace) {
-        self.shown.push((id.to_owned(), link, place))
+        self.shown.push((loom_strings::canonical(id).into_owned(), link, place))
     }
     pub fn add_left(&mut self, id: &str, link: u64, place: MatchedPlace) {
         if !id.is_empty() {
-            self.before.push((id.to_owned(), link, place))
+            self.before.push((loom_strings::canonical(id).into_owned(), link, place))
         }
     }
     pub fn take(&mut self, id: &str, attached: impl Fn(u64) -> bool) -> Option<MatchedPlace> {
@@ -139,7 +142,7 @@ impl MatchedViews {
             }
             self.indexed = true;
         }
-        let (link, place) = self.left.remove(id)?;
+        let (link, place) = self.left.remove(loom_strings::canonical(id).as_ref())?;
         self.taken.insert(link);
         Some(place)
     }
@@ -283,4 +286,93 @@ pub fn mirror_sign(track: &str, layer_scale: f64, scale: f64, x: f64, y: f64) ->
         _ => return 1.,
     };
     if (layer_scale < 0.) == (side < 0.) { 1. } else { -1. }
+}
+
+pub struct ZoomCandidate {
+    pub animated: bool,
+    pub created: bool,
+    pub grouped: bool,
+    pub lazy_grid_cell: bool,
+    pub has_children: bool,
+    pub has_sublayers: bool,
+    pub pressed: bool,
+    pub has_keyframes: bool,
+    pub rotation_3d: bool,
+    pub custom_transform: bool,
+    pub rotation: f64,
+    pub scale: [f64; 3],
+    pub offset: Point,
+}
+
+impl ZoomCandidate {
+    pub fn eligible(&self) -> bool {
+        self.animated
+            && !self.created
+            && !self.grouped
+            && self.lazy_grid_cell
+            && (self.has_children || self.has_sublayers)
+            && !self.pressed
+            && !self.has_keyframes
+            && !self.rotation_3d
+            && !self.custom_transform
+            && self.rotation == 0.
+            && self.scale == [1.; 3]
+            && self.offset == Point::default()
+    }
+}
+
+pub fn tint_curve(
+    animating: bool,
+    shader: bool,
+    geometry_only: bool,
+    tint: Option<Curve>,
+    base: Option<Curve>,
+) -> Option<Curve> {
+    if !animating || shader { None } else { tint.or(base.filter(|_| !geometry_only)) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerAction {
+    None,
+    Interpolate,
+    Transform,
+    SharedPosition,
+    SharedBounds,
+    MaskedBounds,
+}
+
+pub fn curved_action(key: &str, transform_value: bool, recording: bool, image_mask: bool) -> LayerAction {
+    match key {
+        "transform" if transform_value => LayerAction::Transform,
+        "bounds" if image_mask => LayerAction::MaskedBounds,
+        "position" if !recording && !image_mask => LayerAction::SharedPosition,
+        "bounds" if !recording => LayerAction::SharedBounds,
+        "position" | "bounds" | "opacity" | "transform" | "backgroundColor" | "cornerRadius" | "borderWidth"
+        | "borderColor" | "shadowOpacity" | "shadowRadius" | "shadowOffset" => LayerAction::Interpolate,
+        _ => LayerAction::None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RevealMove {
+    pub start: f64,
+    pub content_x: f64,
+    pub target: f64,
+    pub follow_shift: f64,
+}
+
+impl RevealMove {
+    pub fn new(
+        from: f64,
+        to: f64,
+        content_x: f64,
+        scale: f64,
+        interrupted_presentation: Option<f64>,
+        shift: f64,
+    ) -> Self {
+        let scale = max(1., scale);
+        let start =
+            interrupted_presentation.map_or_else(|| (-from * scale).round() / scale, |position| position - shift);
+        Self { start, content_x, target: to, follow_shift: -start - to }
+    }
 }

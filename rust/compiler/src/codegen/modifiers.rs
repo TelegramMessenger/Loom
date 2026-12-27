@@ -347,7 +347,11 @@ fn action_hint(name: &str) -> Option<&'static str> {
 
 fn unknown_action(what: &str, name: &str) -> String {
     if let Some(hint) = action_hint(name) {
-        return format!("unknown {what}: {hint}");
+        let docs = match name {
+            "onScrollGeometryChange" | "onScrollPhaseChange" | "task" | "contextMenu" | "onKeyPress" => format!("`loomc docs {name}`"),
+            _ => "`loomc docs start`, What a document cannot see".into(),
+        };
+        return format!("unknown {what}: {hint} ({docs})");
     }
     let lowered = name.to_lowercase();
     let limit = (crate::text::count(name) / 3).max(2);
@@ -770,6 +774,18 @@ impl Codegen<'_> {
                 props.push(Prop::new(PropKey::ChangeOf, PropValue::Expr(self.expr_ref(watched, scope)?)));
                 return self.action_prop(PropKey::OnChangeOf, stmts, scope, false, props);
             }
+            "italic" => return Ok(()),
+            "stroke" => {
+                let mut positional = m.args.iter().filter(|a| a.label.is_none());
+                let first = positional.next().map(|a| &a.value);
+                if m.args.iter().filter_map(|a| a.label.as_deref()).any(|k| !matches!(k, "start" | "end"))
+                    || positional.next().is_some()
+                    || matches!(first, Some(ArgValue::Expr(Ast::EnumCase(_) | Ast::Literal(Value::String(_)))))
+                    || matches!(first, Some(ArgValue::Expr(Ast::Call(name, _, _))) if name == "color")
+                {
+                    return Err(error("stroke(start:, end:) only trims a Path's stroke; draw the line with .border(color, width), and set caps and joins with .lineCap and .lineJoin", Some(m.loc)));
+                }
+            }
             "onMove" => return Err(error(".onMove applies to a for loop", Some(m.loc))),
             "geometry" => {
                 let usage = ".geometry takes one state binding: .geometry($size)";
@@ -848,7 +864,7 @@ impl Codegen<'_> {
                         ArgValue::Expr(e) => {
                             if a.label.as_deref() == Some("exclusive") {
                                 let Some(Value::Bool(b)) = self.constant(e, scope)? else {
-                                    return Err(error("exclusive: must be a constant Bool", Some(m.loc)));
+                                    return Err(error("exclusive: must be a constant Bool", a.loc.or(Some(m.loc))));
                                 };
                                 exclusive = b;
                                 continue;
@@ -991,6 +1007,13 @@ impl Codegen<'_> {
             return Ok(());
         }
         let mut m = m.clone();
+        if m.name == "tint" && let Some(index) = m.args.iter().position(|arg| arg.label.as_deref() == Some("grey")) {
+            let (2, ArgValue::Expr(grey)) = (m.args.len(), &m.args[index].value) else {
+                return Err(error("tint takes a colour, then opacity: and grey:", Some(m.loc)));
+            };
+            props.push(Prop::new(PropKey::GreyTint, self.prop_value(grey, scope)?));
+            m.args.remove(index);
+        }
         if m.name == "border" && m.args.iter().any(|a| a.label.as_deref().and_then(side_label).is_some()) {
             let mut fields = Vec::new();
             let mut rest = Vec::new();

@@ -42,7 +42,7 @@ pub struct LoomConic {
     opacity: f32,
 }
 
-#[cfg(feature = "runtime-render")]
+#[cfg(feature = "desktop")]
 pub(super) fn placed(p: loom_render::geometry::GradientPlacement) -> bool {
     let [cx, cy] = p.center;
     let [rx, ry] = p.radius;

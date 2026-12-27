@@ -21,6 +21,7 @@ pub(super) struct Margins {
     list: Option<f64>,
     grid: Option<f64>,
     pub fractional: bool,
+    pub structural: Option<f64>,
 }
 
 impl Margins {
@@ -36,6 +37,7 @@ impl Margins {
             match values.string(key)? {
                 "lazyMargin" => margins.list = margin,
                 "lazyGridMargin" => margins.grid = margin,
+                "structuralAnimation" => margins.structural = margin,
                 "pixelSnap" => margins.fractional = true,
                 _ => {}
             }
@@ -57,7 +59,8 @@ pub(super) struct Window {
     pub across: bool,
 }
 
-pub(super) struct PinnedRow {
+#[derive(Clone)]
+pub(crate) struct PinnedRow {
     row: u32,
     identity: InstanceId,
     list: u32,
@@ -381,6 +384,11 @@ impl PageLayout {
         }
     }
 
+    pub(crate) fn drift(&self, scroll: u32, rows: &[PinnedRow]) -> Option<f64> {
+        let shifts = rows.iter().filter_map(|row| self.row_top(row, scroll).map(|top| top - row.y));
+        shifts.min_by(|a, b| a.abs().total_cmp(&b.abs()))
+    }
+
     fn row_top(&self, pin: &PinnedRow, scroll: u32) -> Option<f64> {
         let tree = &self.layout.tree;
         if !tree.is_live(pin.list) || !tree.is_lazy(pin.list) {
@@ -679,6 +687,7 @@ impl PageLayout {
         }
         self.rested = None;
         self.keep_targets();
+        self.begin_update(session);
         self.show_rows(session, host, viewport)?;
         for _ in 0..PUBLISHING_ROUNDS {
             if self.targets.is_empty() || !self.publish(session)? {
@@ -686,6 +695,7 @@ impl PageLayout {
             }
             self.show_rows(session, host, viewport)?;
         }
+        self.announce_update(session);
         if self.rest(session, viewport) == before {
             self.rested = Some(before);
         } else {
@@ -719,16 +729,22 @@ impl PageLayout {
         let mut held = std::mem::take(&mut self.scratch.held);
         let mut pool = std::mem::take(&mut self.scratch.pin_pool);
         self.fill_pins(viewport, PINNED_ROWS, &[], &mut held, &mut pool);
+        if self.layout.left_places.is_some() && self.pinned.is_empty() {
+            self.pinned.extend(held.iter().map(|pin| (pin.scroll, pin.rows.clone())));
+        }
         let mut places = std::mem::take(&mut self.scratch.survivor_places);
         let mut starts = std::mem::take(&mut self.scratch.survivor_starts);
         let mut pins = std::mem::take(&mut self.scratch.pins);
         let result = (|| -> Result<()> {
             if !calm {
                 self.flights.built = false;
+                self.movers.updates.restructured = false;
+                self.layout.rows_resized = false;
                 self.learn(session)?;
                 self.sync(session)?;
                 self.build_revealed(session)?;
                 self.layout(session, host, viewport)?;
+                self.movers.updates.rearranged |= self.movers.updates.restructured || self.layout.rows_resized;
             }
             held.retain_mut(|pin| {
                 if self.restore_with(pin, &mut places, &mut starts) {

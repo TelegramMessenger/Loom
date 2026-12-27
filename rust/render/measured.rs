@@ -82,7 +82,14 @@ impl Measured<'_> {
         request: &loom_render::page_text::TextRequest<'_>,
         output: &mut loom_render::page_text::TextOutput<'_>,
     ) -> Result<(), Error> {
-        let origin = request.origin(self.flow.size().1);
+        let (width, height) = self.flow.size();
+        let mut origin = request.origin(height);
+        let free = (request.inner.width - width).max(0.);
+        origin[0] += match request.alignment {
+            Align::Center => (free / 2.).round(),
+            Align::End => free,
+            _ => 0.,
+        };
         for line in self
             .flow
             .place(alignment(request.alignment), request.natural)

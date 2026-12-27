@@ -58,7 +58,7 @@ fn testATransitionIsReadByItsSigns() {
     assert_eq!((s.scale, s.duration, s.blur, s.blur_duration), (Some(0.5), Some(0.2), Some(4.), Some(0.3)));
     assert_eq!(s.timing, Some(Timing::Preset(Preset::EaseIn)));
     assert!(s.sinks);
-    assert_eq!(s.offset, Point { x: 3., y: 0. });
+    assert_eq!(s.offset, Some(Point { x: 3., y: 0. }));
 }
 #[test]
 fn interruption_preserves_the_shown_pose_and_active_deadline() {
@@ -87,12 +87,53 @@ fn retiring_siblings_chain_and_lifted_views_follow_depth() {
         |id, at, moved| Leaving { element: id, followers: Followers::from(order.clone(), at), moved, lifted: vec![] };
     let mut leaving = vec![ghost(20, 2, false), ghost(30, 3, false), ghost(5, 1, true), ghost(90, 4, true)];
     leaving[0].lifted.push(5);
-    let out = ExitOrder::arrange(&[10, 40], &leaving, |id| id as i64);
+    let out = ExitOrder::arrange(&[10, 40], &leaving, |id| id as f64);
     assert_eq!(out.before[&40], [5, 20, 30]);
     assert_eq!(out.last, [90]);
     assert!(out.lifted.contains(&5));
     let stage = Restack { drawn: Arc::from([10, 40]), surviving: &[10, 40], former: &[10, 20, 30, 40] };
-    stage.apply([(&mut leaving[0], Some("row"))], |id| (id == 10).then_some("row-10"), |_| 0);
-    let out = ExitOrder::arrange(&[10, 40], &leaving, |_| 0);
+    stage.apply([(&mut leaving[0], Some("row"))], |id| (id == 10).then_some("row-10"), |_| 0.);
+    let out = ExitOrder::arrange(&[10, 40], &leaving, |_| 0.);
     assert_eq!(out.before[&10], [20]);
+}
+
+#[test]
+fn retired_content_keeps_its_original_resource_and_scroll_position_until_exit() {
+    use loom_motion::retiring::{Draw, Retired, Retiring};
+    let mut host = Retiring::default();
+    let c = Context {
+        frame: Rect::new(4., 6., 12., 15.),
+        container_width: Some(40.),
+        mirrored: false,
+        own: None,
+        animation: 0.4,
+        update_duration: 0.,
+        blur_limit: 16.,
+    };
+    let side = |s| Side::read(s, |v| v.parse().ok());
+    let entered = Moving::entering(side("grow@0.5/1/linear"), c, 0.);
+    let resource = Arc::new(String::from("old picture"));
+    let weak = Arc::downgrade(&resource);
+    let retained = Retired::departing(resource, entered, side("fade/1/linear"), c, 0.5).unwrap().in_scroll(
+        11,
+        Point { x: 0., y: 2. },
+        Point { x: 0., y: 7. },
+    );
+    let ghost = Leaving { element: 1, followers: Followers::from(Arc::from([1, 2]), 1), moved: false, lifted: vec![3] };
+    host.keep(ghost, retained);
+    assert!(host.begin(0.5, &[2], true, |_| 0.5, |_| (Point { x: 0., y: 5. }, Point { x: 0., y: 8. })));
+    let mut order = vec![];
+    host.draw(0.5, &[2], |draw| match draw {
+        Draw::Live(id) => order.push(id),
+        Draw::Retired { element, visual, pose } => {
+            assert_eq!(visual.as_str(), "old picture");
+            assert_eq!((pose.opacity, pose.scale, pose.offset.y), (0.5, 0.75, 2.));
+            order.push(element);
+        }
+    });
+    assert_eq!(order, [1, 2]);
+    assert!(host.lifts(3));
+    assert!(!host.begin(1.5, &[2], false, |_| 0.5, |_| panic!()));
+    assert!(weak.upgrade().is_none());
+    assert!(!host.lifts(3));
 }

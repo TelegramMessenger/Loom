@@ -90,7 +90,7 @@ thread_local! {
     static TEST_TIME: Cell<Option<f64>> = const { Cell::new(None) };
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static START: Instant = Instant::now();
-    #[cfg(feature = "runtime-render")]
+    #[cfg(feature = "desktop")]
     static RUST_PAGE: RefCell<stage::runtime_render::DesktopPage> = RefCell::default();
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
     static NEXT: RefCell<Option<Shown>> = const { RefCell::new(None) };
@@ -125,7 +125,7 @@ struct Shown {
 
 #[derive(Default)]
 pub struct Kept {
-    #[cfg(feature = "runtime-render")]
+    #[cfg(feature = "desktop")]
     rust_page: stage::runtime_render::DesktopPage,
     modifiers: u32,
     pending: Pending,
@@ -171,7 +171,7 @@ pub fn asks() -> bool {
 pub fn swap(kept: &mut Kept) {
     use std::mem::swap;
     PENDING.with_borrow_mut(|v| swap(v, &mut kept.pending));
-    #[cfg(feature = "runtime-render")]
+    #[cfg(feature = "desktop")]
     RUST_PAGE.with_borrow_mut(|v| swap(v, &mut kept.rust_page));
     SHOWN.with_borrow_mut(|v| swap(v, &mut kept.shown));
     NEXT.with_borrow_mut(|v| swap(v, &mut kept.next));
@@ -218,31 +218,55 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         stages::note(window, cx);
         access::begin(window, time);
         frame::begin(window);
+        #[cfg(feature = "desktop")]
+        RUST_PAGE.with_borrow_mut(|page| page.begin());
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), time));
         media::read_asked();
         stage::sweep(cx, window);
     }
     let scene = stage::end();
-    #[cfg(feature = "runtime-render")]
+    #[cfg(feature = "desktop")]
     let scene = RUST_PAGE.with_borrow_mut(|page| page.take()).unwrap_or(scene);
     drawn.then_some(scene)
 }
 
-#[cfg(feature = "runtime-render")]
+#[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_begin() { RUST_PAGE.with_borrow_mut(|page| page.begin()); }
 
-#[cfg(feature = "runtime-render")]
+#[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_child(name: char_p::Ref<'_>, handle: u64) -> bool {
     RUST_PAGE.with_borrow_mut(|page| page.child(name.to_str(),handle))
 }
 
-#[cfg(feature = "runtime-render")]
+#[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects:glass::loom_glass_supported() };
     RUST_PAGE.with_borrow_mut(|page| page.draw(handle, surface).is_ok())
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, background: u32) -> bool {
+    let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
+    RUST_PAGE.with_borrow_mut(|page| page.place(handle, surface, x, y, background).is_ok())
+}
+
+#[ffi_export]
+pub fn loom_host_page_fallback(page: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
+    use std::{ffi::OsString, fs::OpenOptions, io::Write, path::PathBuf};
+    let field = |s: &str| s.chars().filter(|c| !c.is_control()).take(256).collect::<String>();
+    let row = format!("{}\t{}\n", field(page.to_str()), field(reason.to_str()));
+    let home = || std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|dir| {
+        OsString::from(PathBuf::from(dir).join("farm/handover/rust-into-app/fallback.tsv"))
+    });
+    if let Some(path) = std::env::var_os("TG_RUST_UI_FALLBACK").or_else(home)
+        && OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| f.write_all(row.as_bytes())).is_ok() {
+        return;
+    }
+    eprint!("{row}");
 }
 
 fn await_frame(window: &mut Window, cx: &App) {

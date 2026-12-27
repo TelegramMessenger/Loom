@@ -1,0 +1,30 @@
+meta structuralAnimation = 0.2
+state open = 0
+state shown = 1
+state rows = [1, 2, 3, 4, 5, 6, 7, 8]
+state tone = 0
+VStack(spacing: 4) {
+    Rectangle().frame(width: 40 + open * 30, height: 10 + open * 4).background(tone == 1 ? .red : .accent).opacity(1 - tone * 0.2).id("box")
+    if shown % 2 == 1 { Rectangle().frame(width: 60, height: 12).background(.red).id("guest") }
+    VStack(alignment: open > 1 ? .leading : .trailing, spacing: open * 2) {
+        Rectangle().frame(width: 30, height: 8).background(.red).id("inner")
+        Rectangle().frame(width: 50 + tone * 10, height: 8).background(.card).cornerRadius(tone * 2).id("second")
+    }.frame(width: 100 + open * 10).id("hollow")
+    VStack { Rectangle().frame(width: 30, height: 8).background(.red).animation(0.3).id("own") }.background(.card).hidden(shown == 2).padding(tone).id("card")
+    Image("icon.chat").frame(width: 20, height: 20).padding(4).background(.accent).id("picture")
+    Rectangle().frame(width: 20 + open * 5, height: 8).background(.red).keyframes(["y": [0, 5], "duration": 0.5, "repeat": true]).id("keys")
+    ScrollView {
+        VStack {
+            Rectangle().frame(width: 100, height: 10 + open * 10).background(.red).id("head")
+            List(spacing: 2) {
+                for row in rows key row { HStack { Rectangle().frame(width: 40 + open * row, height: 14).background(.accent).id("mark" + row) }.background(.card).id("row" + row) }
+            }.id("list")
+        }.id("content")
+    }.frame(width: 200, height: 90).id("scroll")
+}
+on size(n) { animate(300) { open = n } }
+on jump(n) { open = n }
+on show(n) { animate(200) { shown = n } }
+on color(n) { animate(500) { tone = n } }
+on shuffle(n) { animate(250) { rows = n == 0 ? [1, 2, 3, 4, 5, 6, 7, 8] : n == 1 ? [8, 3, 2, 1] : n == 2 ? [2, 3, 4, 1, 9, 10] : [5, 6, 7, 8, 9, 10, 11] } }
+on swap(n) { rows = n % 2 == 0 ? [1, 2, 3, 4, 5, 6, 7, 8] : [4, 3, 2, 1] }

@@ -36,6 +36,8 @@ struct Node {
     identity: u64,
     instance: u32,
     children: Vec<u64>,
+    stops: Vec<[f64; 5]>,
+    path: Vec<[f64; 7]>,
 }
 
 type Key = (u64, u32, u32);
@@ -61,6 +63,13 @@ type Sink =
     extern "C" fn(usize, u32, u64, u64, u32, &Style, *const u8, usize, *const u64, usize) -> bool;
 
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
+    let (bytes, length) = if event == 2 && !node.stops.is_empty() {
+        (node.stops.as_ptr().cast(), node.stops.len() * size_of::<[f64; 5]>())
+    } else if event == 2 && matches!(node.style.kind, 20 | 21) {
+        (node.path.as_ptr().cast(), node.path.len() * size_of::<[f64; 7]>())
+    } else {
+        (node.name.as_ptr(), node.name.len())
+    };
     sink(
         context,
         event,
@@ -68,24 +77,51 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
         node.identity,
         node.instance,
         &node.style,
-        node.name.as_ptr(),
-        node.name.len(),
+        bytes,
+        length,
         node.children.as_ptr(),
         node.children.len(),
     )
 }
 
+fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
+    use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, Path, QUAD};
+    let path = Path::parse(data.as_bytes())?;
+    let mut rows = Vec::with_capacity(path.verbs.len());
+    let mut points = path.points.iter();
+    for verb in path.verbs {
+        let count = match verb { MOVE | LINE => 1, QUAD => 2, CUBIC => 3, CLOSE => 0, _ => return None };
+        let mut row = [0.; 7];
+        row[0] = f64::from(verb);
+        for point in row[1..1 + count * 2].chunks_exact_mut(2) {
+            let xy = points.next()?;
+            if !xy.iter().all(|x| x.is_finite()) { return None; }
+            point.copy_from_slice(xy);
+        }
+        rows.push(row);
+    }
+    Some(rows)
+}
+
 impl Presenter {
     fn collect(&mut self, s: Snapshot<'_, '_>, scale: f64) -> Option<Tree> {
-        if !s.layout.display_scene(s.display, &mut self.scene) {
+        let scene = if let Some(scene) = s.display.drawing() {
+            scene
+        } else if s.layout.display_scene(s.display, &mut self.scene) {
+            &self.scene
+        } else {
+            self.reason = "Incomplete display scene".into();
+            return None;
+        };
+        if !scene.is_complete() {
             self.reason = "Incomplete display scene".into();
             return None;
         }
-        if self.scene.guarded {
+        if scene.guarded {
             self.reason = "Scene requires capture protection".into();
             return None;
         }
-        if let Some((element, properties)) = self.scene.missing.first() {
+        if let Some((element, properties)) = scene.missing.first() {
             self.reason = format!("Missing display operands {properties:#x} at element {element}");
             return None;
         }
@@ -98,10 +134,11 @@ impl Presenter {
         };
         let mut tree = Tree::default();
         tree.nodes.push((0, Node::default()));
-        let mut groups = vec![(self.scene.commands.len(), 0usize)];
+        let mut groups = vec![(scene.commands.len(), 0usize)];
         let mut occurrences = HashMap::new();
+        let mut stencil_starts = HashMap::new();
         let page = PagePaint::new(s.session);
-        for (i, cmd) in self.scene.commands.iter().enumerate() {
+        for (i, cmd) in scene.commands.iter().enumerate() {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
@@ -116,6 +153,30 @@ impl Presenter {
             style.rect(canvas);
             let mut end = None;
             match cmd.step {
+                Step::Shade { shell, .. } => {
+                    use loom_runtime::display::Shape;
+                    let (gradient, theme) = s.layout.gradient_paint(cmd.element)?;
+                    let (kind, start, end) = match gradient.shape {
+                        Shape::Axial { start, end } => (15, start, end),
+                        Shape::Radial { start, end } => (16, start, end),
+                        Shape::Conic { center, angle } => (
+                            17,
+                            center,
+                            [center[0] + angle.cos() / 2., center[1] + angle.sin() / 2.],
+                        ),
+                    };
+                    style.kind = kind;
+                    style.shell(shell);
+                    style.args[..4].copy_from_slice(&[start[0], start[1], end[0], end[1]]);
+                    node.stops = gradient
+                        .stops
+                        .iter()
+                        .map(|&(location, ink)| {
+                            let [r, g, b, a] = theme.color(ink, "clear");
+                            [location, r, g, b, a]
+                        })
+                        .collect();
+                }
                 Step::Fill { shell, color } => {
                     style.kind = 1;
                     style.shell(shell);
@@ -173,10 +234,48 @@ impl Presenter {
                             style.kind = 8;
                             style.args[0] = r;
                         }
-                        Effect::Mask { kind, bounds, .. } => {
-                            if let Some(shell) = kind.shell(bounds) {
+                        Effect::Mask {
+                            kind,
+                            bounds,
+                            operand,
+                            stencil,
+                        } => {
+                            if kind == loom_runtime::display::MaskKind::Content {
+                                style.kind = 19;
+                                style.rect(bounds);
+                                stencil_starts.insert(tree.nodes.len(), stencil as usize);
+                            } else if let Some(loom_runtime::display::MaskOperand::Path {
+                                data, even_odd, outline, stroke, cap, join,
+                            }) = self.scene.masks.get(operand as usize) {
+                                if !outline.is_empty() {
+                                    self.reason = format!("Unsupported outlined path mask at element {}", cmd.element);
+                                    return None;
+                                }
+                                style.kind = 21;
+                                style.rect(bounds);
+                                style.flags = u32::from(*even_odd) << 1;
+                                if *stroke > 0. {
+                                    style.flags |= 8 | (*cap as u32) << 4 | (*join as u32) << 6;
+                                    style.radii = [1.; 4];
+                                    style.args = [*stroke, 0., 1., 0., 0., 0.];
+                                } else {
+                                    style.flags |= 4;
+                                    style.color = [1.; 4];
+                                }
+                                node.path = mac_path(data)?;
+                            } else if let Some(shell) = kind.shell(bounds) {
                                 style.kind = 14;
                                 style.shell(shell);
+                            } else if let Some(loom_runtime::display::MaskOperand::Image {
+                                name,
+                                ..
+                            }) = scene.masks.get(operand as usize)
+                            {
+                                style.kind = 18;
+                                style.rect(bounds);
+                                style.args[0] = f64::from(cmd.element);
+                                node.resource = s.resources;
+                                node.name = name.to_string();
                             } else {
                                 self.reason =
                                     format!("Unsupported {kind:?} mask at element {}", cmd.element);
@@ -184,18 +283,26 @@ impl Presenter {
                             }
                         }
                         Effect::Project { .. } | Effect::Replicate { .. } => {
-                            let kind = if matches!(effect, Effect::Project { .. }) { "projective transform" } else { "replica group" };
+                            let kind = if matches!(effect, Effect::Project { .. }) {
+                                "projective transform"
+                            } else {
+                                "replica group"
+                            };
                             self.reason = format!("Unsupported {kind} at element {}", cmd.element);
+                            return None;
+                        }
+                        Effect::AlphaFilter(_) => {
+                            self.reason =
+                                format!("Unsupported alpha filter at element {}", cmd.element);
+                            return None;
+                        }
+                        Effect::Shader { .. } => {
+                            self.reason = format!("Unsupported shader at element {}", cmd.element);
                             return None;
                         }
                         Effect::Mix(mode) => {
                             self.reason =
                                 format!("Unsupported {mode:?} blend at element {}", cmd.element);
-                            return None;
-                        }
-                        other => {
-                            self.reason =
-                                format!("Unsupported effect {other:?} at element {}", cmd.element);
                             return None;
                         }
                     }
@@ -241,6 +348,15 @@ impl Presenter {
                                 Value::String(i) => values.string(i).unwrap_or(""),
                                 _ => "",
                             };
+                            let single_line = values.integer(last(27)) == Some(1)
+                                && !node.name.contains(['\r', '\n'])
+                                && props.iter().all(|p| {
+                                    p.action.is_some()
+                                        || matches!(p.key, 0..=28 | 38..=48 | 57 | 111)
+                                        || p.key == 145
+                                            && matches!(p.value, Value::Null | Value::Bool(false))
+                                });
+                            style.args[2] = f64::from(single_line);
                             let (base, weight) = match text(24) {
                                 "largeTitle" => (26., 0.4),
                                 "title" => (20., 0.3),
@@ -332,11 +448,29 @@ impl Presenter {
                     style.flags = kind as u32;
                     node.resource = s.resources;
                 }
+                Step::Path { path, frame, fits, fill, even_odd, stroke } => {
+                    let data = self.scene.paths.get(path as usize)?;
+                    node.path = mac_path(data)?;
+                    style.kind = 20;
+                    style.rect(frame);
+                    style.flags = u32::from(fits) | u32::from(even_odd) << 1 | u32::from(fill.is_some()) << 2;
+                    style.color = fill.unwrap_or_default();
+                    if let Some(line) = stroke {
+                        style.flags |= 8 | (line.cap as u32) << 4 | (line.join as u32) << 6;
+                        style.radii = line.color;
+                        let [start, end] = line.trim.unwrap_or([0., 1.]);
+                        style.args = [line.width, start, end, line.phase, 0., 0.];
+                        for &dash in line.dash.slice(&self.scene.dashes)? {
+                            node.path.push([5., dash, 0., 0., 0., 0., 0.]);
+                        }
+                    }
+                }
                 step => {
                     let kind = match step {
-                        Step::Path { .. } => "path",
-                        Step::Shade { .. } => "gradient",
                         Step::Backdrop { .. } => "backdrop",
+                        Step::Pixels { .. } => "wallpaper gradient",
+                        Step::Pattern { .. } => "wallpaper pattern",
+                        Step::Shader { .. } => "shader",
                         _ => "drawing command",
                     };
                     self.reason = format!("Unsupported {kind} at element {}", cmd.element);
@@ -365,7 +499,11 @@ impl Presenter {
                 self.next = self.next.checked_add(1)?;
                 self.next
             };
-            tree.nodes.get_mut(parent)?.1.children.push(id);
+            let owner = &mut tree.nodes.get_mut(parent)?.1;
+            if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
+                owner.style.args[0] += 1.;
+            }
+            owner.children.push(id);
             if let Some(end) = end {
                 groups.push((end, tree.nodes.len()));
             }
@@ -414,6 +552,8 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         if *id != 0
             && before.is_none_or(|o| {
                 o.style != n.style
+                    || o.path != n.path
+                    || o.stops != n.stops
                     || o.name != n.name
                     || o.resource != n.resource
                     || o.instance != n.instance
@@ -421,7 +561,9 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         {
             changes.push((*id, n));
         }
-        if before.map_or(&[][..], |o| o.children.as_slice()) != n.children {
+        if before.map_or(&[][..], |o| o.children.as_slice()) != n.children
+            || n.style.kind == 19 && before.is_none_or(|o| o.style.args[0] != n.style.args[0])
+        {
             orders.push((*id, n));
         }
     }

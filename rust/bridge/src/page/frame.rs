@@ -177,22 +177,8 @@ pub(super) fn encode(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
     let mut w = Writer(Vec::new());
     let session = s.session;
     let values = session.values();
-    let name = |id: u32| {
-        session
-            .document()
-            .functions
-            .get(id as usize)
-            .and_then(|id| session.document().constants.string(*id))
-    };
     w.put(b"LPF1")?;
-    w.u64(s.session_id)?;
-    w.u64(s.revision)?;
-    w.u64(s.resources)?;
-    w.byte(s.moves_on as u8)?;
-    w.byte(session.next_deadline().is_some() as u8)?;
-    if let Some(due) = session.next_deadline() {
-        w.floats(&[due])?;
-    }
+    header(&mut w, &s)?;
     w.count(s.display.layers.len())?;
     for (i, layer) in s.display.layers.iter().enumerate() {
         let item = session.instances().get(layer.instance as usize)?;
@@ -220,6 +206,32 @@ pub(super) fn encode(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.op(op)?;
         }
     }
+    effects(&mut w, session)?;
+    access_rows(&mut w, &s)?;
+    Some(w.0)
+}
+
+fn header(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
+    w.u64(s.session_id)?;
+    w.u64(s.revision)?;
+    w.u64(s.resources)?;
+    w.byte(s.moves_on as u8)?;
+    w.byte(s.session.next_deadline().is_some() as u8)?;
+    if let Some(due) = s.session.next_deadline() {
+        w.floats(&[due])?;
+    }
+    Some(())
+}
+
+fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>) -> Option<()> {
+    let values = session.values();
+    let name = |id: u32| {
+        session
+            .document()
+            .functions
+            .get(id as usize)
+            .and_then(|id| session.document().constants.string(*id))
+    };
     w.count(session.effects().len())?;
     for effect in session.effects() {
         match effect {
@@ -266,7 +278,13 @@ pub(super) fn encode(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             }
         }
     }
-    access_rows(&mut w, &s)?;
+    Some(())
+}
+
+pub(super) fn host(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
+    let mut w = Writer(b"LPH1".to_vec());
+    header(&mut w, &s)?;
+    effects(&mut w, s.session)?;
     Some(w.0)
 }
 

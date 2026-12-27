@@ -9,7 +9,7 @@ use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
-use crate::display::{EffectTable, Effects, MotionLimits, Movers, Paint, Pose, Theme};
+use crate::display::{EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, MotionLimits, Movers, Paint, Pose, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
@@ -22,6 +22,8 @@ const TEXT: u16 = 0;
 const VALUE: u16 = 30;
 const ID: u16 = 48;
 const VERTICAL: u16 = 188;
+const LINE_WIDTH: u16 = 119;
+const LINEAR: u16 = 169;
 const LINE_LIMIT: u16 = 27;
 const IMAGE: u16 = 29;
 const ELASTIC: u16 = 225;
@@ -128,6 +130,8 @@ pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
     pub theme: Theme,
+    pub(crate) wallpaper: (HostWallpaper, i64),
+    pub(crate) spaces: GradientSpaces,
     worn: u64,
     pub(super) passes: u64,
     pub(super) rested: Option<Rest>,
@@ -138,7 +142,10 @@ pub struct PageLayout {
     pub(crate) reaches: Vec<[f32; 4]>,
     pub(crate) effects: EffectTable,
     pub(crate) movers: Movers,
+    pub(crate) matching: crate::display::Matches,
     pub(crate) entrances: crate::display::Entrances,
+    pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
+    pub structural_animation: f64,
     pub(crate) limits: MotionLimits,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
@@ -173,6 +180,8 @@ impl Default for PageLayout {
             layout: Layout::default(),
             row_keep: None,
             theme: Theme::standard(false),
+            wallpaper: Default::default(),
+            spaces: Default::default(),
             worn: 0,
             passes: 0,
             rested: None,
@@ -183,7 +192,10 @@ impl Default for PageLayout {
             reaches: Vec::new(),
             effects: EffectTable::default(),
             movers: Movers::default(),
+            matching: Default::default(),
             entrances: Default::default(),
+            pinned: Vec::new(),
+            structural_animation: 0.0,
             limits: MotionLimits::TRUSTED,
             poses: Map::default(),
             pictures: 0,
@@ -213,6 +225,7 @@ impl Default for PageLayout {
 }
 
 struct Described {
+    transition: Option<crate::model::StringId>,
     effects: Option<Effects>,
     style: LayoutStyle,
     content: u64,
@@ -255,6 +268,7 @@ fn describe(
     let mut pose = Pose::default();
     let mut style = LayoutStyle::default();
     let mut hasher = WordHasher::default();
+    let mut transition = None;
     let mut value = 0.0;
     let mut elastic = false;
     let mut edges = [0.0; 2];
@@ -262,17 +276,20 @@ fn describe(
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
     let mut has_effects = false;
-    let mut is_vertical = false;
+    let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
         has_effects |= Effects::has(prop.key);
         is_vertical |= prop.key == VERTICAL && v.truthy();
+        has_width |= prop.key == LINE_WIDTH && v.double().is_some();
+        is_line |= prop.key == LINEAR && v != Input::Null;
         if Pose::has(prop.key) {
             pose.apply(prop.key, v);
         } else {
             paint.apply(theme, prop.key, v);
         }
         match prop.key {
+            51 => transition = if let Value::String(id) = prop.value { Some(id) } else { None },
             VALUE => value = v.double().unwrap_or(0.0),
             BINDING => {
                 value = v.double().unwrap_or(0.0);
@@ -310,6 +327,19 @@ fn describe(
         }
     }
     pose.flips |= matches!(kind, Kind::Toggle | Kind::StepSlider) || kind == Kind::Slider && !is_vertical;
+    paint.insets = match kind {
+        Kind::Divider
+        | Kind::Image
+        | Kind::Spinner
+        | Kind::Svg
+        | Kind::Media
+        | Kind::Segments
+        | Kind::Toggle
+        | Kind::Progress
+        | Kind::ColorPicker => true,
+        Kind::Slider => !is_vertical && !(has_width && is_line),
+        _ => false,
+    };
     if kind == Kind::Svg {
         let picture = session.document().vectors().get(paint.vector as usize);
         style.leaf = picture.map_or_else(Size::default, |p| Size {
@@ -331,6 +361,7 @@ fn describe(
         None
     };
     Ok(Described {
+        transition,
         effects,
         style: style.derived(),
         content: hasher.finish(),
@@ -524,6 +555,33 @@ impl PageLayout {
         self.serial
     }
 
+    pub fn set_wallpaper(&mut self, wallpaper: HostWallpaper, phase: i64) {
+        if self.wallpaper != (wallpaper.clone(), phase) {
+            self.wallpaper = (wallpaper, phase);
+            self.worn += 1;
+        }
+    }
+
+    pub fn set_gradient_space(&mut self, name: &str, space: Option<GradientSpace>) {
+        let known = self.spaces.get(name);
+        if known != space.as_ref() {
+            match space {
+                Some(space) => self.spaces.insert(name.into(), space),
+                None => self.spaces.remove(name),
+            };
+            self.worn += 1;
+        }
+    }
+
+    pub fn move_gradient_space(&mut self, name: &str, offset: f64) {
+        if let Some(space) = self.spaces.get_mut(name)
+            && space.offset != offset
+        {
+            space.offset = offset;
+            self.worn += 1;
+        }
+    }
+
     pub(crate) fn stamp(&self) -> [u64; 5] {
         let edits = self.layout.tree.scroll_print();
         [self.serial, self.revision, self.worn, edits, self.passes]
@@ -700,6 +758,9 @@ impl PageLayout {
             }
             let edit = session.row_edit(id)?;
             let facts = session.row_facts(id)?;
+            if let Some(edit) = edit && known.is_some() && self.entrances.observes() {
+                self.entrances.edited(id, edit.start..edit.new_end);
+            }
             if let Some(known) = known
                 && known.facts == facts
                 && edit.is_none_or(Edit::is_nothing)
@@ -737,6 +798,9 @@ impl PageLayout {
         if self.revision == 0 {
             self.margins = Margins::read(session)?;
             self.layout.fractional_frames = self.margins.fractional;
+            if let Some(duration) = self.margins.structural {
+                self.structural_animation = duration;
+            }
             self.pictures = session.document().vectors().len();
         }
         let instances = session.instances();
@@ -752,6 +816,7 @@ impl PageLayout {
             Some(news) => Some(self.follow(session, news)?),
             None => None,
         };
+        self.movers.updates.restructured |= !same;
         if !same && joined.is_none() {
             self.adopt(instances);
         }
@@ -825,6 +890,7 @@ impl PageLayout {
             self.poses.remove(&e);
             self.effects.remove(&e);
             self.movers.forget(e);
+            self.matching.forget(e);
             self.entrances.forget(e);
             self.layout.legends.remove(&e);
             self.layout.tree.remove(e);
@@ -866,13 +932,23 @@ impl PageLayout {
         let tree = &mut self.layout.tree;
         let kind = tree.n(e).kind;
         let next = describe(session, &mut self.theme, kind, props, &self.limits)?;
-        if self.bound[e as usize].new_for_drawing {
-            self.bound[e as usize].new_for_drawing = false;
-            if let Some(prop) = props.iter().find(|p| p.key == 51)
-                && let Value::String(id) = prop.value
+        let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
+        let matched = props.iter().rev().find(|p| p.key == 73 && p.action.is_none());
+        let id = match matched.map(|p| p.value) { Some(Value::String(id)) => session.values().string(id)?, _ => "" };
+        self.matching.name(e, id);
+        self.entrances.style(e, transition);
+        if std::mem::take(&mut self.bound[e as usize].new_for_drawing) {
+            if let (Some(index), Some(parent)) = (instance.row_index, instance.parent)
+                && let Some(list) = session.instances().get(parent as usize)
+                && session.lazy_rows(list.identity).is_some()
             {
-                self.entrances.inserted(e, session.values().string(id)?);
+                self.entrances.row(e, list.identity, index as usize);
             }
+            self.entrances.inserted(e, transition);
+        }
+        if self.movers.updates.records {
+            let owns = next.effects.as_ref().is_some_and(|effects| effects.motions.is_some());
+            self.record(e, owns);
         }
         let clipped = std::mem::replace(&mut self.paints[e as usize], next.paint).clips;
         let still = next.pose.is_still();
@@ -895,7 +971,11 @@ impl PageLayout {
         tree.m(e).name = next.name;
         let old = tree.style(e);
         let restyled = *old != next.style;
-        let hides = old.has(flag::HIDDEN) != next.style.has(flag::HIDDEN);
+        let was_hidden = old.has(flag::HIDDEN);
+        let hides = was_hidden != next.style.has(flag::HIDDEN);
+        if hides && self.movers.updates.records {
+            self.movers.updates.hidden.push((e, was_hidden));
+        }
         let rewritten = self.bound[e as usize].content != next.content;
         let mut layout = restyled || rewritten;
         let mut change = ParentChange::None;

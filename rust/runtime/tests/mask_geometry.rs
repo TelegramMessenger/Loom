@@ -156,3 +156,121 @@ fn testACircleIsCenteredAndACapsuleFillsTheView() {
         assert_eq!(shell.radii, [radius; 4]);
     }
 }
+
+fn moving(input: loom_runtime::session::Input<'_>) -> Option<MaskOperand> {
+    use loom_runtime::{
+        binary::DecodeProfile,
+        document::decode,
+        model::{SlotId, Trust},
+        session::{Event, Session},
+    };
+    let bytes: Vec<_> = include_str!("fixtures/looks.txt")
+        .trim()
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|s| u8::from_str_radix(std::str::from_utf8(s).unwrap(), 16).unwrap())
+        .collect();
+    let mut session =
+        Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    session.step(&[Event::Set(SlotId(3), input)]).unwrap();
+    MaskOperand::resolve(session.values(), session.state()[3]).unwrap()
+}
+
+#[test]
+fn testPendingAndThinkingReadTheirOptions() {
+    use loom_runtime::session::Input::*;
+    for (name, width, half, alpha) in [
+        ("pending", 200., 40., 0.3),
+        ("thinking", 200., 100., 0.6),
+        ("thinking", 20., 40., 0.6),
+    ] {
+        let mask = moving(Text(name)).unwrap();
+        assert!(
+            matches!(mask,MaskOperand::Sweep{thinking,period:1.,..} if thinking==(name=="thinking"))
+        );
+        let sample = mask.at(width, 0.).unwrap();
+        assert_eq!((sample.reach, sample.middle), (half, alpha));
+    }
+    let pending = moving(Record(&[
+        ("value", Text("pending")),
+        ("period", Int(2)),
+        ("alpha", Double(1.5)),
+        ("band", Int(-4)),
+    ]))
+    .unwrap();
+    assert!(matches!(
+        pending,
+        MaskOperand::Sweep {
+            band: None,
+            alpha: 1.5,
+            period: 2.,
+            ..
+        }
+    ));
+    assert_eq!(pending.at(50., 0.).unwrap().middle, 1.);
+    let fast = moving(Record(&[("value", Text("pending")), ("period", Int(0))])).unwrap();
+    assert_eq!(fast.at(50., 0.), fast.at(50., 0.05));
+    for other in [
+        Text("shimmer"),
+        Text("circle"),
+        Null,
+        Record(&[("image", Text("star"))]),
+    ] {
+        assert!(!matches!(moving(other), Some(MaskOperand::Sweep { .. })));
+    }
+}
+
+#[test]
+fn testAShimmerIsFullInTheMiddleOfItsBand() {
+    let sample = |t| MaskOperand::Shimmer.at(100., t).unwrap();
+    let close = |a: f64, b: f64| assert!((a - b).abs() <= 1e-6);
+    close(sample(0.).center, -30.);
+    close(sample(0.).alpha(0.), 0.35);
+    close(sample(0.8).center, 50.);
+    for (x, alpha) in [
+        (50., 1.),
+        (65., 0.675),
+        (35., 0.675),
+        (80., 0.35),
+        (20., 0.35),
+        (90., 0.35),
+    ] {
+        close(sample(0.8).alpha(x), alpha);
+    }
+    close(sample(2.4).center, 50.);
+}
+
+#[test]
+fn testAShimmerIsAsWideAsTheGradientOnTheMac() {
+    for (time, stops) in [
+        (0., [-0.6, -0.3, 0.]),
+        (1.6_f64.next_down(), [1., 1.3, 1.6]),
+    ] {
+        let mask = MaskOperand::Shimmer.at(200., time).unwrap();
+        for (edge, stop) in [
+            mask.center - mask.reach,
+            mask.center,
+            mask.center + mask.reach,
+        ]
+        .into_iter()
+        .zip(stops)
+        {
+            assert!((edge - 200. * stop).abs() <= 1e-6);
+        }
+    }
+}
+
+#[test]
+fn testAPendingDipCrossesFromEdgeToEdge() {
+    use loom_runtime::session::Input::Text;
+    let start = moving(Text("pending")).unwrap().at(100., 3.).unwrap();
+    assert_eq!(
+        [start.center, start.reach, start.middle, start.rest],
+        [-40., 40., 0.3, 1.]
+    );
+    let half = moving(Text("thinking")).unwrap().at(100., 0.5).unwrap();
+    assert!((half.center - 50.).abs() <= 1e-6);
+    assert!((half.alpha(50.) - 0.6).abs() <= 1e-6);
+    assert!((half.alpha(0.) - 1.).abs() <= 1e-6);
+    assert!(moving(Text("circle")).unwrap().at(100., 0.).is_none());
+}

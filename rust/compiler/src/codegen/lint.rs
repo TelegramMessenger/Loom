@@ -18,7 +18,7 @@ const THEME_COLOR_KEYS: [PropKey; 12] = [
     PropKey::DisabledTint,
 ];
 
-const KEPT_ON_TRANSPARENT: [PropKey; 11] = [
+const KEPT_ON_TRANSPARENT: [PropKey; 14] = [
     PropKey::Foreground,
     PropKey::Font,
     PropKey::FontSize,
@@ -26,7 +26,10 @@ const KEPT_ON_TRANSPARENT: [PropKey; 11] = [
     PropKey::FontDesign,
     PropKey::FontFeatures,
     PropKey::Monospaced,
-    PropKey::Italic,
+    PropKey::OnAppear,
+    PropKey::OnDisappear,
+    PropKey::ChangeOf,
+    PropKey::OnChangeOf,
     PropKey::Hidden,
     PropKey::AboveNatives,
     PropKey::BelowNatives,
@@ -161,6 +164,7 @@ pub(super) fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 fn literal_color_token(m: &Modifier) -> Option<String> {
+    if m.args.len() != 1 { return None; }
     match m.args.first().map(|a| &a.value) {
         Some(ArgValue::Expr(Ast::EnumCase(s))) => Some(s.to_string()),
         Some(ArgValue::Expr(Ast::Literal(Value::String(s)))) => Some(s.to_string()),
@@ -239,8 +243,8 @@ impl Codegen<'_> {
         if loc.offset >= PRELUDE_BASE && imported.is_none() {
             return;
         }
-        let color_modifier = modifiers.iter().rev().find(|m| m.name == "color");
-        let background_modifier = modifiers.iter().rev().find(|m| m.name == "background");
+        let color_modifier = modifiers.iter().rev().find(|m| PropKey::named(&m.name) == Some(PropKey::Foreground));
+        let background_modifier = modifiers.iter().rev().find(|m| PropKey::named(&m.name) == Some(PropKey::Background));
         let ink = color_modifier.map_or(Some("accentText".to_owned()), literal_color_token);
         let fill = background_modifier.map_or(Some("accent".to_owned()), literal_color_token);
         let (Some(color), Some(background)) = (ink, fill) else { return };
@@ -366,7 +370,7 @@ impl Codegen<'_> {
         if !self.linted_transparent.insert(format!("{}:{}", scope.module(), loc.offset)) {
             return;
         }
-        let root = if kind == NodeKind::ForEach { "a for loop" } else { "an if" };
+        let root = match kind { NodeKind::ForEach => "a for loop", NodeKind::Group => "a Group", _ => "an if" };
         let list = names.iter().map(|n| format!(".{n}")).collect::<Vec<_>>().join(", ");
         let note = if names.contains(&"transition") { " (.transition keeps only its exit side)" } else { "" };
         let verb = if names.len() == 1 { "is" } else { "are" };

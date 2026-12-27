@@ -357,22 +357,24 @@ impl Turn<'_, '_> {
 
     fn sources(
         &mut self,
+        opening: Option<&dyn crate::host::LibraryHost>,
         floor: u64,
         previous: Option<(&[Subscription], Option<Values<'_>>)>,
     ) -> Result<()> {
-        let mut delivered = self.subscribe(floor, previous)?;
+        let mut delivered = self.subscribe(opening, floor, previous)?;
         for _ in 0..if previous.is_some() { 7 } else { 8 } {
             if !delivered {
                 break;
             }
             let prior = std::mem::take(&mut self.state.subscriptions);
-            delivered = self.subscribe(floor, Some((&prior, None)))?;
+            delivered = self.subscribe(opening, floor, Some((&prior, None)))?;
         }
         Ok(())
     }
 
     fn subscribe(
         &mut self,
+        opening: Option<&dyn crate::host::LibraryHost>,
         floor: u64,
         previous: Option<(&[Subscription], Option<Values<'_>>)>,
     ) -> Result<bool> {
@@ -445,16 +447,41 @@ impl Turn<'_, '_> {
                     args: args.clone(),
                     generation,
                 });
-                let replies = if self
-                    .hosts
-                    .environment
-                    .as_deref()
-                    .is_some_and(|e| e.synchronous_sources)
-                {
+                let before = self.state.written.len();
+                let env = self.hosts.environment.as_deref();
+                let source_host = env.and_then(|env| env.source_host);
+                let synchronous = env.is_some_and(|env| env.synchronous_sources);
+                let name = self
+                    .doc
+                    .constants
+                    .string(self.doc.functions[call.function as usize])
+                    .ok_or(Error::InvalidReference)?;
+                let initial = if let Some(host) = opening {
+                    crate::host::library_answer(
+                        host,
+                        name,
+                        &args,
+                        &self.doc.constants,
+                        &mut self.state.arena,
+                    )?
+                } else {
+                    None
+                };
+                let replies = if let Some(value) = initial {
+                    self.assign(source.slot, value)?;
+                    self.notify_change(source.slot, before)?;
+                    &[][..]
+                } else if let Some(host) = source_host {
+                    if let Some(value) = host.initial(name, self.values(), &args)? {
+                        self.deliver(source.slot, value)?;
+                    }
+                    &[]
+                } else if synchronous {
                     binding.replies
                 } else {
                     &[]
                 };
+                delivered |= self.state.written.len() != before;
                 for reply in replies {
                     self.budget.charge(1 + reply.arguments.len())?;
                     if crate::host::arguments_match(
@@ -919,8 +946,11 @@ impl<'a> Session<'a> {
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         live_sources: bool,
-        environment: Option<Box<Environment<'a>>>,
+        mut environment: Option<Box<Environment<'a>>>,
     ) -> Result<Self> {
+        let opening = environment
+            .as_deref_mut()
+            .and_then(|env| env.opening_sources.take());
         let mut hosts = Hosts::resolve(&document, bindings)?;
         hosts.environment = environment;
         if !live_sources
@@ -972,7 +1002,7 @@ impl<'a> Session<'a> {
             budget: Budget::frame(),
         };
         if live_sources {
-            turn.sources(0, None)?;
+            turn.sources(opening.as_deref(), 0, None)?;
         }
         turn.build(document.root, None, &[], 0)?;
         turn.budget.check_time()?;
@@ -1684,7 +1714,11 @@ impl<'a> Session<'a> {
             }
         }
         if self.live_sources {
-            turn.sources(self.source_floor, Some((&self.frame.subscriptions, prior)))?;
+            turn.sources(
+                None,
+                self.source_floor,
+                Some((&self.frame.subscriptions, prior)),
+            )?;
         }
         turn.state.reads.clear();
         turn.build(self.document.root, None, &[], 0)?;

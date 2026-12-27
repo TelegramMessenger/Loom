@@ -33,6 +33,10 @@ pub trait PureHost: Sync {
     fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
 }
 
+pub trait SourceHost: Sync {
+    fn initial(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
+}
+
 pub struct LibraryCall<'a, 'doc> {
     constants: &'a crate::binary::Constants<'doc>,
     arena: &'a mut Arena,
@@ -54,6 +58,22 @@ impl LibraryCall<'_, '_> {
         self.answer = Some(input.value(self.constants, self.arena)?);
         Ok(())
     }
+}
+
+pub(crate) fn library_answer(
+    host: &dyn LibraryHost,
+    name: &str,
+    args: &[Value],
+    constants: &crate::binary::Constants<'_>,
+    arena: &mut Arena,
+) -> Result<Option<Value>> {
+    let mut call = LibraryCall {
+        constants,
+        arena,
+        answer: None,
+    };
+    host.resolve(name, args, &mut call)?;
+    Ok(call.answer)
 }
 
 pub trait LibraryHost: Send + Sync {
@@ -125,6 +145,14 @@ pub(crate) struct Hosts<'a> {
 }
 
 impl<'a> Hosts<'a> {
+    pub(crate) fn deadline(&self, start: f64, seconds: f64) -> f64 {
+        if self.environment.as_deref().is_some_and(|e| e.millisecond_clock) {
+            (start * 1000.0 + seconds * 1000.0) / 1000.0
+        } else {
+            start + seconds
+        }
+    }
+
     pub(crate) fn resolve(
         document: &Document<'a>,
         bindings: &[NamedBinding<'_, 'a>],
@@ -259,13 +287,7 @@ impl<'a> Hosts<'a> {
             .as_ref()
             .and_then(|env| env.library_host.as_deref())
         {
-            let mut call = LibraryCall {
-                constants: &doc.constants,
-                arena,
-                answer: None,
-            };
-            host.resolve(name, args, &mut call)?;
-            if let Some(value) = call.answer {
+            if let Some(value) = library_answer(host, name, args, &doc.constants, arena)? {
                 return Ok(value);
             }
         }

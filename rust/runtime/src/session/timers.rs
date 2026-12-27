@@ -132,8 +132,8 @@ impl Turn<'_, '_> {
                     .checked_add(1)
                     .ok_or(Error::Limit("timer id"))?;
                 timers.sequence = id;
-                let deadline = self.state.pending.now + interval;
-                if deadline <= self.state.pending.now {
+                let deadline = self.hosts.deadline(self.state.pending.now, interval);
+                if !deadline.is_finite() || deadline <= self.state.pending.now {
                     return Err(Error::Limit("timer precision"));
                 }
                 timers.entries.insert(
@@ -175,8 +175,8 @@ impl Turn<'_, '_> {
             return Ok(());
         }
         if timer.kind == 1 {
-            let next = timer.deadline + timer.interval;
-            if next <= timer.deadline {
+            let next = self.hosts.deadline(timer.deadline, timer.interval);
+            if !next.is_finite() || next <= timer.deadline {
                 return Err(Error::Limit("timer precision"));
             }
             timer.deadline = next;

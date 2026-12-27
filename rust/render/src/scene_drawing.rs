@@ -1,0 +1,257 @@
+use crate::list::*;
+use crate::runtime::{Display, DisplayLayer, Op, RuntimeFrame, packed};
+use crate::{Frame, TableRange};
+use loom_runtime::display::{Effect, GradientShape, MaskKind, Mixing, Scene, Shell, Step};
+use loom_runtime::layout::tree::Kind;
+
+#[derive(Default)]
+pub struct SceneDrawing {
+    pub content: Display,
+    commands: Vec<Command>,
+    quads: Vec<Quad>,
+    layers: Vec<Layer>,
+    shadows: Vec<Shadow>,
+    gradients: Vec<GradientPicture>,
+    stops: Vec<ColorStop>,
+}
+
+fn shape(shell: Shell) -> BoxShape {
+    BoxShape {
+        frame: shell.frame,
+        radii: shell.radii.map(|r| r as f32),
+        smooth: shell.smooth,
+    }
+}
+
+fn clip(shell: Shell) -> Layer {
+    if shell.radii == [0.; 4] {
+        Layer::Clip(shell.frame)
+    } else {
+        Layer::RoundedClip(shape(shell))
+    }
+}
+
+fn group(effect: Effect, start: usize, viewport: Frame) -> Result<Layer, Error> {
+    Ok(match effect {
+        Effect::Clip(shell) => clip(shell),
+        Effect::Opacity(alpha) => Layer::Opacity(alpha as f32),
+        Effect::Blur(radius) => Layer::Blur(radius as f32),
+        Effect::Transform(t) => Layer::Transform(crate::geometry::Affine {
+            a: t.a,
+            b: t.b,
+            c: t.c,
+            d: t.d,
+            tx: t.tx,
+            ty: t.ty,
+        }),
+        Effect::Shadow {
+            offset,
+            radius,
+            color,
+        } => Layer::ContentShadow {
+            offset: offset.map(|v| v as f32),
+            sigma: radius as f32,
+            color: packed(color, 1.),
+        },
+        Effect::Mix(Mixing::Mode { index, linear }) => Layer::Blend {
+            mode: index,
+            linear,
+        },
+        Effect::Mix(mode) => Layer::Cut {
+            bounds: viewport,
+            mode: match mode {
+                Mixing::SourceOut => Cutout::SourceOut,
+                Mixing::DestinationOut => Cutout::DestinationOut,
+                Mixing::Copy => Cutout::Copy,
+                _ => return Err(Error::Effect),
+            },
+        },
+        Effect::Mask {
+            kind: MaskKind::Content,
+            bounds,
+            stencil,
+            ..
+        } => Layer::Mask {
+            bounds,
+            content: stencil.checked_sub(start as u32 + 1).ok_or(Error::Group)?,
+        },
+        Effect::Mask { kind, bounds, .. } => clip(kind.shell(bounds).ok_or(Error::Effect)?),
+        _ => return Err(Error::Effect),
+    })
+}
+
+impl SceneDrawing {
+    pub fn new(scene: &Scene, viewport: Frame) -> Result<Self, Error> {
+        if !scene.is_complete() || scene.commands.len() > MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        if scene.guarded || !scene.missing.is_empty() {
+            return Err(Error::Effect);
+        }
+        let mut drawing = Self::default();
+        for (at, item) in scene.commands.iter().enumerate() {
+            let cmd = match item.step {
+                Step::Group { effect, end } => {
+                    let layer = group(effect, at, viewport)?;
+                    let index = drawing.layers.len() as u32;
+                    drawing.layers.push(layer);
+                    Command::Group {
+                        layer: index,
+                        children: end.checked_sub(at as u32 + 1).ok_or(Error::Group)?,
+                    }
+                }
+                Step::Shadow {
+                    shell,
+                    offset,
+                    radius,
+                    color,
+                } => {
+                    let index = drawing.shadows.len() as u32;
+                    drawing.shadows.push(Shadow {
+                        shape: shape(shell),
+                        offset: offset.map(|p| p as f32),
+                        blur: radius as f32,
+                        spread: 0.,
+                        inset: false,
+                        color: packed(color, 1.),
+                    });
+                    Command::Shadow(index)
+                }
+                Step::Fill { shell, color } => drawing.quad(Quad {
+                    shape: shape(shell),
+                    color: packed(color, 1.),
+                    ..Default::default()
+                }),
+                Step::Border { shell, stroke }
+                    if stroke.dash.count == 0 && stroke.trim.is_none() =>
+                {
+                    drawing.quad(Quad {
+                        shape: shape(shell),
+                        border_color: packed(stroke.color, 1.),
+                        border: stroke.width as f32,
+                        ..Default::default()
+                    })
+                }
+                Step::Shade { shell, gradient } => {
+                    let entry = scene.gradients.get(gradient as usize).ok_or(Error::Index)?;
+                    let stops = entry.stops.slice(&scene.stops).ok_or(Error::Index)?;
+                    if stops.len() > 256 || drawing.stops.len() + stops.len() > 1 << 20 {
+                        return Err(Error::Limit);
+                    }
+                    let range = TableRange {
+                        start: drawing.stops.len() as u32,
+                        count: stops.len() as u32,
+                    };
+                    drawing
+                        .stops
+                        .extend(stops.iter().map(|&(at, color)| ColorStop {
+                            at: at as f32,
+                            color: packed(color, 1.),
+                        }));
+                    match entry.shape {
+                        GradientShape::Linear { angle } => drawing.quad(Quad {
+                            shape: shape(shell),
+                            gradient: Some(Gradient {
+                                angle: angle as f32,
+                                stops: range,
+                            }),
+                            ..Default::default()
+                        }),
+                        other => {
+                            let (angle, center, radius) = match other {
+                                GradientShape::Radial { center, radius } => {
+                                    let size = [shell.frame.width, shell.frame.height];
+                                    if size.iter().any(|&n| n <= 0.) {
+                                        return Err(Error::Geometry);
+                                    }
+                                    let unit = |v: [f64; 2]| [v[0] / size[0], v[1] / size[1]];
+                                    (0., unit(center), Some(unit(radius)))
+                                }
+                                GradientShape::Conic { center, angle } => (angle, center, None),
+                                _ => return Err(Error::Effect),
+                            };
+                            let index = drawing.gradients.len() as u32;
+                            drawing.gradients.push(GradientPicture {
+                                shape: shape(shell),
+                                gradient: Gradient {
+                                    angle: angle as f32,
+                                    stops: range,
+                                },
+                                center,
+                                radius,
+                            });
+                            Command::GradientPicture(index)
+                        }
+                    }
+                }
+                Step::Content(op) => {
+                    let frame = match op {
+                        Op::Fill { frame, .. }
+                        | Op::Stroke { frame, .. }
+                        | Op::Corners { frame, .. }
+                        | Op::Text { frame, .. }
+                        | Op::Picture { frame, .. }
+                        | Op::Vector { frame, .. } => frame,
+                    };
+                    drawing.content(item.instance, item.element, frame, viewport, Some(op))
+                }
+                Step::Control {
+                    kind: Kind::Media,
+                    frame,
+                } => drawing.content(item.instance, item.element, frame, viewport, None),
+                _ => return Err(Error::Effect),
+            };
+            drawing.commands.push(cmd);
+        }
+        drawing
+            .list()
+            .validate_layers(drawing.content.layers.len())?;
+        Ok(drawing)
+    }
+
+    fn quad(&mut self, quad: Quad) -> Command {
+        let at = self.quads.len() as u32;
+        self.quads.push(quad);
+        Command::Quad(at)
+    }
+
+    fn content(
+        &mut self,
+        instance: u32,
+        element: u32,
+        frame: Frame,
+        clip: Frame,
+        op: Option<Op>,
+    ) -> Command {
+        let start = self.content.layers.len() as u32;
+        self.content.layers.push(DisplayLayer {
+            instance,
+            element,
+            frame,
+            clip,
+            opacity: 1.,
+            ops: self.content.ops.len() as u32,
+        });
+        self.content.ops.extend(op);
+        Command::Layers(TableRange { start, count: 1 })
+    }
+
+    pub fn list(&self) -> DisplayList<'_> {
+        DisplayList {
+            commands: &self.commands,
+            layers: &self.layers,
+            quads: &self.quads,
+            shadows: &self.shadows,
+            gradients: &self.gradients,
+            stops: &self.stops,
+            ..Default::default()
+        }
+    }
+
+    pub fn frame<'a>(&'a self, frame: RuntimeFrame<'a>) -> RuntimeFrame<'a> {
+        RuntimeFrame {
+            display: &self.content,
+            resources: frame.resources,
+        }
+    }
+}

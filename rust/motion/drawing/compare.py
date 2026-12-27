@@ -1,5 +1,7 @@
 import os
 import re
+import random
+import struct
 import shutil
 import subprocess
 import sys
@@ -22,7 +24,7 @@ rate = next(line for line in source("LoomCore/SwipeRun.swift").splitlines() if "
 reference.write_text("import Foundation\nimport CoreGraphics\n" +
     declaration("LoomCore/MetalGlassControls.swift", "public struct MetalGlassSpring:") +
     source("LoomCore/SwipeMotion.swift") + "\nenum LoomSwipeRun {\n" + rate + "\n}\n" +
-    source("LoomUI/Portable/SwipeScene.swift") + (here / "swipe.swift.in").read_text())
+    source("LoomUI/Portable/PixelStepTrack.swift") + source("LoomUI/Portable/SwipeScene.swift") + (here / "swipe.swift.in").read_text())
 swift = out / "swift-drawing"
 command = ["swiftc", "-O", "-whole-module-optimization", reference, "-o", swift]
 if os.getenv("FW_LANE"):
@@ -38,3 +40,32 @@ for line, (a,b) in enumerate(zip_longest(swift_rows, rust_rows),1):
     if a != b:
         sys.exit(f"row {line}: Swift {a}, Rust {b}")
 print(f"{len(swift_rows)} identical rows for 96 swipe simulations")
+
+
+def bits(v):
+    return struct.pack(">d", v).hex()
+
+rng = random.Random(4044)
+controls = (0.2, 0.6, 0.45, 1.)
+cases = [[], [0., 4096., 1., *controls], [0., 4097., 1., *controls]]
+extremes = [-0., 0., float("inf"), float("-inf"), float("nan"), 2.**-1074,
+            float.fromhex("0x1.fffffffffffffp+1023"), float(-2**63), float(2**63-1)]
+for value in extremes:
+    for index in range(7):
+        case = [-1.5, 5.25, 2., *controls]
+        case[index] = value
+        cases.append(case)
+for _ in range(512):
+    start = rng.uniform(-1000, 1000)
+    cases.append([start, start + rng.uniform(-30, 30), rng.choice([1., 1.5, 2., 3.]), *[rng.random() for _ in range(4)]])
+data = ("\n".join(" ".join(map(bits,row)) for row in cases) + "\n").encode()
+rows = [subprocess.check_output([runner,"--pixels"],input=data).splitlines() for runner in (swift, out/"rust/release/examples/swipe_drawing")]
+for index,(expected,actual) in enumerate(zip_longest(*rows)):
+    if expected != actual:
+        for word,(a,b) in enumerate(zip_longest((expected or b"").split(),(actual or b"").split())):
+            if a != b:
+                sys.exit(f"pixel case {index} {cases[index]!r}, word {word}: Swift {a}, Rust {b}")
+        sys.exit(f"missing pixel case {index}")
+if len(rows[0]) != len(cases):
+    sys.exit(f"expected {len(cases)} pixel-step replies, received {len(rows[0])}")
+print(f"{len(rows[0])} pixel-step inputs identical")

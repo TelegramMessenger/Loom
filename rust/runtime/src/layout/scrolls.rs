@@ -282,6 +282,9 @@ impl<M: Measurer> Pass<'_, M> {
         let state = self.scroll(e).copied().unwrap_or_default();
         let (inset_top, inset_bottom) = (state.inset_top, state.inset_bottom);
         let proposal = size(inner.width, INF);
+        if place && self.left_places.is_some() {
+            self.left_offsets.push((e, state.offset));
+        }
         let mut y = inset_top;
         let mut w = 0.0;
         let bottom = place && finite && self.anchors_bottom(e);
@@ -372,6 +375,10 @@ impl<M: Measurer> Pass<'_, M> {
         let proposal = size(INF, inner.height);
         let mirrored = place && self.n(e).has(bit::RTL);
         let old_content = self.content(e).width;
+        if place && self.left_places.is_some() {
+            let offset = self.offset(e);
+            self.left_offsets.push((e, offset));
+        }
         let keep = if place && self.n(e).frame.width < previous_width {
             self.visible_reveal(e, previous_width)
         } else {

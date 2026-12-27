@@ -81,6 +81,8 @@ pub struct Layout {
     pub place_count: usize,
     pub arrange_count: usize,
     pub move_count: usize,
+    pub(crate) left_places: Option<Vec<(u32, Frame)>>,
+    pub(crate) left_offsets: Vec<(u32, Point)>,
     pub list_walks: usize,
     pub rows_resized: bool,
     pub settles_rows: bool,
@@ -126,6 +128,8 @@ impl Default for Layout {
             place_count: 0,
             arrange_count: 0,
             move_count: 0,
+            left_places: None,
+            left_offsets: Vec::new(),
             list_walks: 0,
             rows_resized: false,
             settles_rows: false,
@@ -501,6 +505,10 @@ impl Layout {
     #[inline(always)]
     pub(super) fn mark_moved(&mut self, e: u32, x: f64, y: f64) {
         self.move_count += 1;
+        let old = self.n(e).frame;
+        if let Some(places) = self.left_places.as_mut().filter(|_| !is_zero(old)) {
+            places.push((e, old));
+        }
         self.note_move(e, x, y);
         self.m(e).bits |= bit::MOVED;
         self.touch(e);

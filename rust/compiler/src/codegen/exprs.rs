@@ -65,19 +65,40 @@ fn conversion_hint(name: &str) -> &'static str {
 
 impl Codegen<'_> {
     pub(super) fn prop_value(&mut self, e: &Ast, scope: &Scope) -> Result<PropValue> {
-        self.check_pixel_value(e, scope)?;
-        let count = self.exprs.len();
-        let mut code = Vec::new();
-        if let Some(value) = self.constant_into(e, scope, &mut code)? {
-            return Ok(PropValue::Constant(value));
-        }
-        if !self.fold_exceeded && self.exprs.len() == count && code.len() <= CODE_LIMIT {
-            return Ok(PropValue::Expr(self.intern(code)));
+        if let Some(value) = self.folded_property(e, scope)? {
+            return Ok(value);
         }
         Ok(PropValue::Expr(self.expr_ref(e, scope)?))
     }
 
+    pub(super) fn folded_property(&mut self, e: &Ast, scope: &Scope) -> Result<Option<PropValue>> {
+        self.check_pixel_value(e, scope)?;
+        let count = self.exprs.len();
+        let mut code = Vec::new();
+        if let Some(value) = self.constant_into(e, scope, &mut code)? {
+            return Ok(Some(PropValue::Constant(value)));
+        }
+        if !self.fold_exceeded && self.exprs.len() == count && code.len() <= CODE_LIMIT {
+            return Ok(Some(PropValue::Expr(self.intern(code))));
+        }
+        Ok(None)
+    }
+
     pub(super) fn expr_ref(&mut self, e: &Ast, scope: &Scope) -> Result<i32> {
+        let code = self.expression_code(e, scope)?;
+        Ok(self.intern(code))
+    }
+
+    pub(super) fn field_index_ref(&mut self, index: Option<&Ast>, scope: &Scope) -> Result<i32> {
+        let Some(index) = index else { return Ok(self.intern(vec![Instr::Push(Value::Null)])); };
+        let mut code = self.expression_code(index, scope)?;
+        if matches!(code.as_slice(), [Instr::Push(Value::Null)]) {
+            code[0] = Instr::Push(Value::string(""));
+        }
+        Ok(self.intern(code))
+    }
+
+    fn expression_code(&mut self, e: &Ast, scope: &Scope) -> Result<Vec<Instr>> {
         let mut code = Vec::new();
         self.emit(e, scope, &mut code)?;
         if code.len() > CODE_LIMIT && self.inline_enabled {
@@ -90,7 +111,7 @@ impl Codegen<'_> {
         if code.len() > CODE_LIMIT {
             return Err(error("expression too long", None));
         }
-        Ok(self.intern(code))
+        Ok(code)
     }
 
     pub(super) fn intern(&mut self, mut code: Vec<Instr>) -> i32 {

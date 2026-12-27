@@ -17,6 +17,11 @@ impl PictureBitmap {
         bytes(size)
     }
 
+    pub fn coverage(size: [usize; 2], even_odd: bool, program: &[f64]) -> Result<Vec<f32>, Error> {
+        Self::byte_count(size)?;
+        loom_pixels::coverage(program, size[0], size[1], even_odd).map_err(|_| Error::Resource)
+    }
+
     pub fn from_bgra(
         width: usize,
         height: usize,
@@ -50,6 +55,35 @@ impl PictureBitmap {
     pub fn image(&self) -> Image<'_> {
         Image::new(&self.pixels, self.width, self.height, self.stride)
             .expect("validated picture dimensions")
+    }
+
+    pub fn draw_into(
+        size: [usize; 2],
+        stride: usize,
+        opaque: bool,
+        program: &[f64],
+        images: &[Image<'_>],
+        cleared: &mut [u8],
+    ) -> Result<(), Error> {
+        let [width, height] = size;
+        Self::byte_count(size)?;
+        if stride < width * 4 || height.checked_mul(stride) != Some(cleared.len()) {
+            return Err(Error::Index);
+        }
+        if opaque {
+            for row in cleared.chunks_exact_mut(stride) {
+                for alpha in row.iter_mut().skip(3).step_by(4) {
+                    *alpha = 255;
+                }
+            }
+        }
+        let page = Page {
+            width,
+            height,
+            bytes_per_row: stride,
+            is_opaque: opaque,
+        };
+        loom_pixels::draw(cleared, &page, program, images, None).map_err(|_| Error::Resource)
     }
 
     pub fn draw(

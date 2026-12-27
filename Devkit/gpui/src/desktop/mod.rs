@@ -178,5 +178,5 @@ pub fn surface_lifecycle() -> bool {
     lifecycle::check()
 }
 
-#[cfg(feature = "runtime-render")]
+#[cfg(feature = "desktop")]
 pub use stage::runtime_render;

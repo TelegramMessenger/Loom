@@ -1,8 +1,13 @@
+use super::backdrop::BackdropFilter;
 use super::keyframes::Keyframes;
 use super::motion::{Motions, Shown};
 use super::mask::MaskOperand;
+use super::shader::Shader;
+use super::shimmer::Shimmer;
+use super::space::Spaced;
 use super::theme::{Ink, Theme};
 use super::timing::{self, MotionLimits};
+use super::wallpaper::Wallpaper;
 use crate::layout::page::input;
 use crate::layout::style::{Input, or};
 use crate::layout::tree::Kind;
@@ -145,13 +150,6 @@ pub struct Line {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BackdropFilter {
-    pub blur: f64,
-    pub saturation: f64,
-    pub brightness: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Replicas {
     pub count: u16,
     pub offset: [f64; 2],
@@ -171,6 +169,10 @@ impl Replicas {
 pub struct Effects {
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
+    pub wallpaper: Option<Wallpaper>,
+    pub spaced: Option<Spaced>,
+    pub shader: Option<Shader>,
+    pub shimmer: Option<super::shimmer::Shimmer>,
     pub corners: Option<Corners>,
     pub blur: f64,
     pub mixing: Option<Mixing>,
@@ -184,6 +186,7 @@ pub struct Effects {
     pub anchor: Option<Anchor>,
     pub backdrop: Option<BackdropFilter>,
     pub replicas: Option<Replicas>,
+    pub morphology: Option<super::Morphology>,
     pub matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
     pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
@@ -210,13 +213,13 @@ impl Anchor {
     }
 }
 
-struct Fields<'a> {
-    values: Values<'a>,
-    record: Value,
+pub(super) struct Fields<'a> {
+    pub values: Values<'a>,
+    pub record: Value,
 }
 
 impl<'a> Fields<'a> {
-    fn find(&self, name: &str) -> Result<Option<Value>> {
+    pub fn find(&self, name: &str) -> Result<Option<Value>> {
         let Value::Record(id) = self.record else {
             return Ok(None);
         };
@@ -229,20 +232,29 @@ impl<'a> Fields<'a> {
         Ok(None)
     }
 
-    fn input(&self, name: &str) -> Result<Input<'a>> {
+    pub fn input(&self, name: &str) -> Result<Input<'a>> {
         self.find(name)?
             .map_or(Ok(Input::Null), |field| input(self.values, field))
     }
 
-    fn length(&self, name: &str) -> Result<Option<f64>> {
+    pub fn length(&self, name: &str) -> Result<Option<f64>> {
         Ok(coordinate(self.input(name)?))
     }
 
-    fn list(&self, name: &str) -> Result<Option<&'a [Value]>> {
+    pub fn coordinate(&self, value: Value) -> Result<f64> {
+        Ok(coordinate(input(self.values, value)?).unwrap_or(0.0))
+    }
+
+    pub fn list(&self, name: &str) -> Result<Option<&'a [Value]>> {
         match self.find(name)? {
             Some(Value::List(range)) => self.values.list(range).map(Some),
             _ => Ok(None),
         }
+    }
+
+    pub fn ink(&self, value: Value, theme: &mut Theme) -> Result<Ink> {
+        let name = input(self.values, value)?;
+        Ok(name.text().map_or(Ink::NONE, |name| theme.ink(name, true)))
     }
 
     fn point(&self, name: &str) -> Result<Option<[f64; 2]>> {
@@ -469,7 +481,8 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
             Some(v) => fields.values.truth(v),
         }
     };
-    let dark = match fields.input("appearance")?.text() {
+    let appearance = fields.input("appearance")?;
+    let dark = match appearance.text() {
         Some("dark") => true,
         Some("light") => false,
         Some("chrome") => {
@@ -506,6 +519,7 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
     }
     Ok(super::GlassStyle {
         dark,
+        follows_system: !matches!(appearance.text(), Some("dark" | "light" | "chrome")),
         radius: number("radius")?.or(number("cornerRadius")?),
         tint,
         strength: strength.unwrap_or(0.3),
@@ -546,10 +560,8 @@ fn mask(fields: &Fields<'_>) -> Result<Option<MaskOperand>> {
             MaskOperand::Sweep {
                 thinking,
                 band: number("band")?.filter(|n| *n > 0.),
-                alpha: number("alpha")?
-                    .unwrap_or(if thinking { 0.6 } else { 0.3 })
-                    .clamp(0., 1.),
-                period: number("period")?.unwrap_or(1.).clamp(0.05, 60.),
+                alpha: number("alpha")?.unwrap_or(if thinking { 0.6 } else { 0.3 }),
+                period: number("period")?.unwrap_or(1.),
             }
         }
         Some("shimmer") => MaskOperand::Shimmer,
@@ -744,12 +756,27 @@ impl Effects {
                 }),
                 key::SHADOW => plain = or(value.finite(), 0.0),
                 key::SHADOW_STYLE => found.shadow = shadow(&fields, theme)?,
+                key::SHADER => {
+                    found.shader = Shader::read(&fields, prop.value, kind, theme, limits.argument)?;
+                    if found.shader.as_ref().is_some_and(|shader| shader.is_partial) {
+                        found.missing = key::SHADER;
+                    }
+                }
                 key::GRADIENT => {
-                    let special = matches!(fields.input("type")?.text(), Some("wallpaper" | "shimmer"));
-                    let spaced = fields.input("space")?.text().is_some_and(|space| !space.is_empty());
-                    if special || spaced {
-                        found.missing = key::GRADIENT;
-                    } else {
+                    let kind = fields.input("type")?;
+                    if kind.text() == Some("shimmer") {
+                        found.shimmer = Shimmer::read(&fields, theme)?;
+                        if found.shimmer.is_some_and(|shimmer| shimmer.outside.is_some()) {
+                            found.missing = key::GRADIENT;
+                        }
+                        continue;
+                    }
+                    if kind.text() == Some("wallpaper") {
+                        found.wallpaper = Wallpaper::read(&fields, theme, limits.duration)?;
+                        continue;
+                    }
+                    found.spaced = Spaced::read(&fields)?;
+                    if found.spaced.is_none() {
                         found.gradient = gradient(&fields, theme)?;
                     }
                 }
@@ -764,22 +791,16 @@ impl Effects {
                 key::PATH_DATA => found.path = value.text().filter(|s| !s.is_empty()).map(Into::into),
                 key::BLEND => found.mixing = mixing(value.text().unwrap_or("")),
                 key::BACKDROP => {
-                    let material = fields.find("material")?;
                     found.glass = None;
                     found.backdrop = None;
-                    if fields.input("material")?.text() == Some("glass") || value.text() == Some("glass") {
+                    if fields.input("material")?.text() == Some("glass") || value.text() == Some("glass")
+                        || (fields.find("material")?.is_none() && fields.find("tint")?.is_some()) {
                         found.glass = Some(glass(&fields, theme)?);
-                    } else if material.is_some() {
-                        found.missing = key::BACKDROP;
                     } else if prop.value != Value::Null {
-                        let finite = |v| values.double(v).filter(|v| v.is_finite());
-                        let number = |key| -> Result<_> { Ok(fields.find(key)?.and_then(finite)) };
-                        let blur = number("blur")?.or(number("value")?).or_else(|| finite(prop.value)).unwrap_or(20.);
-                        found.backdrop = Some(BackdropFilter {
-                            blur: blur.clamp(0., limits.blur),
-                            saturation: number("saturation")?.unwrap_or(1.),
-                            brightness: number("brightness")?.unwrap_or(0.),
-                        });
+                        found.backdrop = BackdropFilter::read(&fields, prop.value, theme, limits.blur)?;
+                        if found.backdrop.is_none() {
+                            found.missing = key::BACKDROP;
+                        }
                     }
                 }
                 key::REPLICATE if prop.value != Value::Null => {
@@ -826,12 +847,26 @@ impl Effects {
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
                 key::TRANSFORM | key::PARTICLES
-                | key::SHADER
-                | key::MATCHED_GEOMETRY
                 | key::SPEED
                 | key::TIME_OFFSET
-                | key::BEGIN_TIME
-                | key::ALPHA_MORPHOLOGY => found.missing = prop.key,
+                | key::BEGIN_TIME => found.missing = prop.key,
+                key::ALPHA_MORPHOLOGY if matches!(prop.value, Value::Record(_)) => {
+                    let limit = limits.morphology.min(limits.blur);
+                    let number = |key| -> Result<Option<f64>> { Ok(fields.find(key)?.and_then(|v| values.double(v))) };
+                    let finite = |n: Option<f64>, fallback| n.filter(|x| x.is_finite()).unwrap_or(fallback);
+                    let threshold = if let Some(raw) = number("threshold")? {
+                        let cutoff = finite(Some(raw), 0.5).clamp(0., 1.);
+                        let width = finite(number("softness")?, 1./255.).clamp(1./255., 1.);
+                        Some([1./width, 0.5-cutoff/width])
+                    } else { None };
+                    let ink = fields.input("color")?.text().map_or(Ink::NONE, |s| theme.ink(s, true));
+                    found.morphology = Some(super::Morphology {
+                        radius: finite(number("radius")?, 0.).clamp(-limit, limit),
+                        blur: finite(number("blur")?, 0.).clamp(0., limit),
+                        threshold, invert: values.truth(fields.find("invert")?.unwrap_or(Value::Null))?,
+                        tint: theme.color(ink, "white"),
+                    });
+                }
                 _ => {}
             }
         }
@@ -862,6 +897,6 @@ impl Effects {
     }
 
     pub(crate) fn spread(&self) -> f64 {
-        60.0 + 3.0 * self.blur
+        60.0 + 3.0 * self.blur + self.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
     }
 }

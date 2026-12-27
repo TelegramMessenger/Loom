@@ -77,6 +77,7 @@ pub struct Parser {
     tokens: Vec<Token>,
     p: usize,
     records_view_spans: bool,
+    compact_lists: bool,
     spans: BTreeMap<u64, u64>,
     imports: BTreeSet<String>,
     module_aliases: BTreeSet<String>,
@@ -103,11 +104,24 @@ fn record_key(first: Expr, parser: &Parser) -> Result<String> {
 }
 
 impl Parser {
+    pub(crate) fn with_compact_lists(mut self, compact: bool) -> Self {
+        self.compact_lists = compact;
+        self
+    }
+
+    fn finished_list<T>(&self, mut list: Vec<T>) -> Vec<T> {
+        if self.compact_lists {
+            list.shrink_to_fit();
+        }
+        list
+    }
+
     pub fn new(tokens: Vec<Token>, records_view_spans: bool) -> Self {
         Parser {
             tokens,
             p: 0,
             records_view_spans,
+            compact_lists: false,
             spans: BTreeMap::new(),
             imports: BTreeSet::new(),
             module_aliases: BTreeSet::new(),
@@ -412,7 +426,7 @@ impl Parser {
                 }
                 if !self.is_ident("from") {
                     if self.module_aliases.contains(&name) {
-                        return Err(self.error(format!("duplicate import name {name}")));
+                        return Err(Self::error_at(format!("duplicate import name {name}"), l));
                     }
                     f.imports.insert(name.clone());
                     self.imports.insert(name);
@@ -420,7 +434,7 @@ impl Parser {
                 }
                 self.next();
                 if self.imports.contains(&name) || !self.module_aliases.insert(name.clone()) {
-                    return Err(self.error(format!("duplicate import name {name}")));
+                    return Err(Self::error_at(format!("duplicate import name {name}"), l));
                 }
                 alias = Some(name);
             }
@@ -435,6 +449,9 @@ impl Parser {
             let TokenKind::String(s) = &self.tok().kind else {
                 return Err(self.error("expected title string"));
             };
+            if !self.tok().interpolations.is_empty() {
+                return Err(self.error(r"title is plain text and cannot hold \(…)"));
+            }
             f.title = s.clone();
             self.next();
         } else if self.is_ident("state") || self.is_ident("let") || self.is_ident("var") {
@@ -625,6 +642,10 @@ impl Parser {
         let (saved_p, saved_depth) = (self.p, self.depth);
         let warnings = self.warnings.len();
         let pure_failure = match self.pure_function_block() {
+            Ok((bindings, body)) if crate::syntax::contains_await(&body)
+                || bindings.iter().any(|binding| crate::syntax::contains_await(&binding.value)) => {
+                Self::error_at("await is only allowed inside actions", l)
+            }
             Ok((bindings, body)) => {
                 if !bindings.is_empty() {
                     if generics.is_empty()
@@ -677,6 +698,7 @@ impl Parser {
             }
         }
         (self.p, self.depth) = (saved_p, saved_depth);
+        self.warnings.truncate(warnings);
         self.next();
         let attempt = self.expr().and_then(|body| self.expect("}").map(|_| body));
         match attempt {
@@ -827,7 +849,7 @@ impl Parser {
             }
         }
         self.next();
-        Ok(out)
+        Ok(self.finished_list(out))
     }
 
     fn view(&mut self) -> Result<View> {
@@ -989,7 +1011,7 @@ impl Parser {
             }
             modifiers.push(Modifier { name, args, loc: ml, views: None });
         }
-        Ok(modifiers)
+        Ok(self.finished_list(modifiers))
     }
 
     fn arg_list(&mut self) -> Result<Vec<Arg>> {
@@ -1004,7 +1026,7 @@ impl Parser {
             self.comma_or(")")?;
         }
         self.next();
-        Ok(args)
+        Ok(self.finished_list(args))
     }
 
     fn action_block(&mut self) -> Result<Vec<Stmt>> {
@@ -1019,7 +1041,7 @@ impl Parser {
             }
         }
         self.next();
-        Ok(out)
+        Ok(self.finished_list(out))
     }
 
     fn call_args(&mut self) -> Result<Vec<Expr>> {
@@ -1213,19 +1235,22 @@ impl Parser {
         let send = self.is_ident("send");
         self.next();
         self.expect("(")?;
-        let TokenKind::String(name) = &self.tok().kind else {
+        let name = match &self.tok().kind {
+            TokenKind::String(name) if self.tok().interpolations.is_empty() => name.clone(),
+            _ => {
             return Err(self.error(if send {
                 "send(…) is emit(…), which needs an event name as a string literal first: send(\"name\", …); name a function of your own something else"
             } else {
                 "emit needs an event name as a string literal first: emit(\"name\", value, …); the name cannot be a variable"
             }));
+            }
         };
-        let name = name.clone();
         let l = self.loc();
         self.next();
         let mut args = Vec::new();
         while self.is_symbol(",") {
             self.next();
+            if self.is_symbol(")") { break }
             args.push(self.expr()?);
         }
         self.expect(")")?;
@@ -1333,6 +1358,7 @@ impl Parser {
                 "append" => {
                     self.expect("(")?;
                     let e = self.expr()?;
+                    if self.is_symbol(",") { self.next(); }
                     self.expect(")")?;
                     if simple {
                         return Ok(Stmt::Append(name, e, l));
@@ -1347,17 +1373,18 @@ impl Parser {
                 }
                 "remove" => {
                     self.expect("(")?;
-                    if self.is_ident("at") {
+                    if self.is_ident("at") && self.is_symbol_at(":", 1) {
                         self.next();
                         self.expect(":")?;
                     }
                     let e = self.expr()?;
+                    if self.is_symbol(",") { self.next(); }
                     self.expect(")")?;
                     if simple {
                         return Ok(Stmt::Remove(name, e, l));
                     }
                     let current = read(&name, &index, &field, l, field_location);
-                    return Ok(store(name, index, field, Expr::Call("removeAt".into(), vec![current, e], l), l));
+                    return Ok(store(name, index, field, Expr::Call("$removeAt".into(), vec![current, e], l), l));
                 }
                 _ => {
                     return Err(self.error(format!(
@@ -1699,7 +1726,7 @@ impl Parser {
             self.comma_or(")")?;
         }
         self.next();
-        Ok(Expr::Record(fields))
+        Ok(Expr::Record(self.finished_list(fields)))
     }
 
     #[inline(never)]
@@ -1752,10 +1779,10 @@ impl Parser {
             if !fields.is_empty() {
                 spread_parts.push(Expr::Record(fields));
             }
-            return Ok(Expr::Call("mergeRecord".into(), spread_parts, l));
+            return Ok(Expr::Call("$mergeRecord".into(), spread_parts, l));
         }
         if !fields.is_empty() && items.is_empty() {
-            return Ok(Expr::Record(fields));
+            return Ok(Expr::Record(self.finished_list(fields)));
         }
         Ok(Expr::List(items))
     }
@@ -1786,7 +1813,7 @@ impl Parser {
         if parts.is_empty() || parts.len() > 16 {
             return Err(self.error("record spread needs 1…16 segments"));
         }
-        Ok(Expr::Call("mergeRecord".into(), parts, l))
+        Ok(Expr::Call("$mergeRecord".into(), parts, l))
     }
 
     fn is_method_call(&self) -> bool {
@@ -1908,9 +1935,10 @@ impl Parser {
         let mut payloads = BTreeMap::new();
         let what = if is_enum { "case" } else { "field" };
         while !self.is_symbol("}") {
+            let location = self.loc();
             let name = self.ident()?;
             if !cases.insert(name.clone()) {
-                return Err(self.error(format!("duplicate {what} {name}")));
+                return Err(Self::error_at(format!("duplicate {what} {name}"), location));
             }
             ordered.push(name.clone());
             if !is_enum {
@@ -1962,7 +1990,6 @@ fn store(name: String, index: Option<Expr>, field: Option<String>, value: Expr, 
     match (index, field) {
         (None, None) => Stmt::Assign(name, value, l),
         (Some(i), None) => Stmt::SetIndex(name, i, value, l),
-        (Some(i), Some(f)) => Stmt::SetField(name, i, f, value, l),
-        (None, Some(f)) => Stmt::SetField(name, Expr::Literal(Value::Null), f, value, l),
+        (index, Some(f)) => Stmt::SetField(name, index, f, value, l),
     }
 }

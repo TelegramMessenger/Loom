@@ -81,7 +81,7 @@ pub(super) fn run(bytes: &[u8], header: &[u8], facts: &Resources) -> Result<()> 
         let start = Instant::now();
         let doc = decode(bytes, DecodeProfile::Bundled).map_err(error)?;
         let session =
-            Session::open_with_environment(doc, Trust::App, initial, &[], facts.environment()?)
+            Session::open_with_environment(doc, Trust::App, initial, &[], facts.environment(&[])?)
                 .map_err(error)?;
         held = Some(Page::open(session, surface, &mut Cells).map_err(error)?);
         elapsed = start.elapsed().as_nanos();
@@ -118,7 +118,7 @@ pub(super) fn run(bytes: &[u8], header: &[u8], facts: &Resources) -> Result<()> 
                 }
                 "scrollIfPresent" => {
                     let layout = page.snapshot().map_err(error)?.layout;
-                    let target = scrollable(layout, layout.root(), viewport, 0.0, 0.0)
+                    let target = scrollable(layout, layout.root(), viewport, 0.0, 0.0, true)
                         .ok_or("no scroll target")?;
                     let scroll = Scroll {
                         instance: layout.instance(target).ok_or("missing scroll instance")?,

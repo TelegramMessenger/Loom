@@ -1,5 +1,6 @@
 use super::keyframes::{Channel, Keyframes, Playing, Settling};
 use super::theme::{Ink, Rgba, Theme};
+use super::update::{Updates, is_near};
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
 use crate::layout::tree::{Kind, bit};
@@ -137,10 +138,11 @@ pub struct Shown {
     pub line_width: Option<f64>,
     pub phase: Option<f64>,
     pub shadow_opacity: Option<f64>,
+    pub rect_mask: Option<Frame>,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Pace {
+pub(crate) struct Pace {
     curve: Curve,
     start: f64,
 }
@@ -164,33 +166,34 @@ impl Pace {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Track<T> {
+pub(crate) struct Track<T> {
     target: T,
     start: Option<(T, Pace)>,
 }
 
 impl<T: Blended> Track<T> {
-    fn new(target: T) -> Self {
+    pub fn new(target: T) -> Self {
         Self { target, start: None }
     }
 
-    fn value(&self, now: f64) -> T {
+    pub fn value(&self, now: f64) -> T {
         let Some((from, pace)) = &self.start else { return self.target };
         from.blended(self.target, pace.progress(now))
     }
 
-    fn aim(&mut self, target: T, pace: Option<Pace>, now: f64) -> T {
+    pub fn aim(&mut self, target: T, pace: Option<Pace>, keeps: bool, now: f64) -> T {
         if self.start.is_some_and(|(_, pace)| pace.is_over(now)) {
             self.start = None;
         }
         if target != self.target {
-            self.start = pace.map(|pace| (self.value(now), pace));
+            let kept = if keeps { self.start } else { None };
+            self.start = pace.map(|pace| (self.value(now), pace)).or(kept);
         }
         self.target = target;
         self.value(now)
     }
 
-    fn runs(&self) -> bool {
+    pub fn runs(&self) -> bool {
         self.start.is_some()
     }
 }
@@ -222,12 +225,13 @@ impl MovingShadow {
         next: Option<ShownShadow>,
         dress: Option<Pace>,
         fading: Option<Pace>,
+        keeps: bool,
         now: f64,
     ) -> Option<ShownShadow> {
         if self.plan.is_none() && next.is_none() {
             return None;
         }
-        let strength = self.opacity.aim(next.map_or(0.0, |next| next.opacity), fading, now);
+        let strength = self.opacity.aim(next.map_or(0.0, |next| next.opacity), fading, keeps, now);
         let kept = if self.opacity.runs() { self.plan } else { None };
         let Some(mut shown) = next.or(kept) else {
             *self = Self::new(None);
@@ -235,8 +239,8 @@ impl MovingShadow {
         };
         let glide = self.plan.and(dress);
         self.plan = Some(shown);
-        shown.offset = self.offset.aim(shown.offset, glide, now);
-        shown.radius = self.radius.aim(shown.radius, glide, now).max(0.0);
+        shown.offset = self.offset.aim(shown.offset, glide, keeps, now);
+        shown.radius = self.radius.aim(shown.radius, glide, keeps, now).max(0.0);
         shown.opacity = f64::from((strength as f32).clamp(0.0, 1.0));
         Some(shown)
     }
@@ -244,6 +248,7 @@ impl MovingShadow {
 
 pub(crate) struct Motion {
     paint: u32,
+    pub lent: bool,
     shown: Option<Shown>,
     center: Track<[f64; 2]>,
     size: Track<Lengths<2>>,
@@ -263,11 +268,28 @@ pub(crate) struct Motion {
 
 const WHOLE: [f64; 2] = [0.0, 1.0];
 
+impl Track<[f64; 2]> {
+    fn carry(&mut self, to: [f64; 2]) {
+        if let Some((from, _)) = &mut self.start {
+            for axis in 0..2 {
+                from[axis] += to[axis] - self.target[axis];
+            }
+        }
+        self.target = to;
+    }
+}
+
 impl Motion {
-    fn new(shown: &Shown, traits: &Traits, paint: u32) -> Self {
+    fn origin(&self) -> [f64; 2] {
+        let ([x, y], Lengths([width, height])) = (self.center.target, self.size.target);
+        [x - width / 2.0, y - height / 2.0]
+    }
+
+    pub fn new(shown: &Shown, traits: &Traits) -> Self {
         let Frame { x, y, width, height } = shown.frame;
         Self {
-            paint,
+            paint: 0,
+            lent: false,
             shown: None,
             center: Track::new([x + width / 2.0, y + height / 2.0]),
             size: Track::new(Lengths([width, height])),
@@ -300,27 +322,28 @@ impl Motion {
             || self.shadow.runs()
     }
 
-    fn aim(&mut self, model: &Shown, traits: &Traits, move_by: Option<Pace>, color_by: Option<Pace>, now: f64) -> Shown {
+    fn aim(&mut self, model: &Shown, traits: &Traits, by: &Paces, now: f64) -> Shown {
+        let Paces { slide, dress: move_by, tint: color_by, keeps } = *by;
         let mut shown = *model;
         let Frame { x, y, width, height } = model.frame;
-        let size = self.size.aim(Lengths([width, height]), move_by, now).0;
-        let center = self.center.aim([x + width / 2.0, y + height / 2.0], move_by, now);
+        let size = self.size.aim(Lengths([width, height]), slide, keeps, now).0;
+        let center = self.center.aim([x + width / 2.0, y + height / 2.0], slide, keeps, now);
         if self.size.runs() || self.center.runs() {
             let [width, height] = size;
             shown.frame = Frame { x: center[0] - width / 2.0, y: center[1] - height / 2.0, width, height };
         }
-        shown.opacity = self.opacity.aim(model.opacity, move_by, now).clamp(0.0, 1.0);
-        shown.turn = self.turn.aim(model.turn, move_by, now);
-        shown.radii = self.radii.aim(Lengths(model.radii), move_by, now).0;
-        shown.fill = self.fill.aim(model.fill, color_by, now);
-        shown.border = self.border.aim(model.border, move_by, now).max(0.0);
-        shown.edge = self.edge.aim(model.edge, color_by, now);
-        let blur = self.blur.aim(traits.blur, move_by, now);
+        shown.opacity = self.opacity.aim(model.opacity, move_by, keeps, now).clamp(0.0, 1.0);
+        shown.turn = self.turn.aim(model.turn, move_by, keeps, now);
+        shown.radii = self.radii.aim(Lengths(model.radii), move_by, keeps, now).0;
+        shown.fill = self.fill.aim(model.fill, color_by, keeps, now);
+        shown.border = self.border.aim(model.border, move_by, keeps, now).max(0.0);
+        shown.edge = self.edge.aim(model.edge, color_by, keeps, now);
+        let blur = self.blur.aim(traits.blur, move_by, keeps, now);
         if self.blur.runs() {
             shown.blur = Some(blur.max(0.0));
         }
-        shown.shadow = self.shadow.aim(model.shadow, move_by, color_by, now);
-        let trim = self.trim.aim(traits.trim, move_by, now);
+        shown.shadow = self.shadow.aim(model.shadow, move_by, color_by, keeps, now);
+        let trim = self.trim.aim(traits.trim, move_by, keeps, now);
         shown.trim = self.trim.runs().then_some(trim);
         shown
     }
@@ -340,20 +363,52 @@ impl Stage {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Paces {
+    slide: Option<Pace>,
+    dress: Option<Pace>,
+    tint: Option<Pace>,
+    keeps: bool,
+}
+
+impl Paces {
+    pub fn of(curve: Option<Curve>, now: f64) -> Option<Pace> {
+        curve.map(|curve| Pace::new(curve, now))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Movers {
-    motions: Map<u32, Box<Motion>>,
-    paint: u32,
+    pub motions: Map<u32, Box<Motion>>,
+    pub paint: u32,
     painted: usize,
     size: [f64; 2],
-    is_still: bool,
+    pub is_still: bool,
+    pub lending: bool,
+    pub time: Option<f64>,
+    pub is_calm: bool,
+    pub updates: Updates,
 }
 
 impl Movers {
-    pub fn begin(&mut self, size: [f64; 2]) {
+    pub fn loops(&self) -> Option<f64> {
+        self.time.filter(|_| !self.is_calm)
+    }
+
+    pub fn begin(&mut self, size: [f64; 2], mut dropped: impl FnMut(u32)) {
         if self.painted < self.motions.len() {
             let paint = self.paint;
-            self.motions.retain(|_, motion| motion.paint == paint);
+            self.motions.retain(|&e, motion| {
+                let stays = motion.paint == paint;
+                if !stays && motion.lent {
+                    dropped(e);
+                }
+                stays
+            });
+        }
+        self.updates.begin();
+        if self.lending {
+            self.lending = !self.updates.left.is_empty() || self.motions.values().any(|motion| motion.lent);
         }
         self.painted = 0;
         self.paint = self.paint.wrapping_add(1);
@@ -365,7 +420,23 @@ impl Movers {
         self.motions.get(&e).filter(|motion| motion.paint == self.paint)?.shown
     }
 
+    pub fn add(&mut self, e: u32, mut motion: Motion) {
+        motion.paint = self.paint;
+        if self.motions.insert(e, Box::new(motion)).is_none_or(|old| old.paint != self.paint) {
+            self.painted += 1;
+        }
+    }
+
+    pub fn covers(&self, e: u32) -> bool {
+        self.lending && (self.motions.contains_key(&e) || self.updates.left.contains_key(&e))
+    }
+
     pub fn forget(&mut self, e: u32) {
+        self.updates.forget(e);
+        self.drop(e);
+    }
+
+    fn drop(&mut self, e: u32) {
         if self.motions.remove(&e).is_some_and(|motion| motion.paint == self.paint) {
             self.painted -= 1;
         }
@@ -408,7 +479,7 @@ fn play(playing: &Playing, traits: &Traits, shown: &mut Shown, theme: &Theme, bl
     let has_shadow = shown.shadow.is_some();
     let sees = |channel| traits.sees(channel, has_shadow);
     let has_colors = playing.has_colors(traits.is_shape);
-    if !has_colors && !playing.has(sees) {
+    if shown.rect_mask.is_none() && !has_colors && !playing.has(sees) {
         return false;
     }
     let sample = |channel| if sees(channel) { playing.value(channel, progress) } else { None };
@@ -513,36 +584,82 @@ impl PageLayout {
     }
 
     pub(crate) fn moving(&mut self, e: u32, kind: Kind, model: &Shown, stage: &Stage) -> Option<(Shown, Option<f64>)> {
+        let owns = self.effects.get(&e).is_some_and(|effects| effects.motions.is_some());
+        if !owns && !self.movers.covers(e) {
+            return None;
+        }
         let moving = self.advance(e, kind, model, stage);
-        if let Some(motion) = self.movers.motions.get_mut(&e) {
+        if moving.is_none() && !owns {
+            self.movers.drop(e);
+            self.layout.tree.forget_reach(e);
+        } else if let Some(motion) = self.movers.motions.get_mut(&e) {
             motion.shown = moving.map(|(shown, _)| shown);
         }
         moving
     }
 
     fn advance(&mut self, e: u32, kind: Kind, model: &Shown, stage: &Stage) -> Option<(Shown, Option<f64>)> {
-        let motions = self.effects.get(&e)?.motions.clone()?;
+        let effects = self.effects.get(&e).cloned().unwrap_or_default();
+        let owns = effects.motions.is_some();
+        let motions = effects.motions.clone().unwrap_or_default();
         let traits = self.traits(e, kind);
-        let blur_limit = self.limits.blur;
-        let (theme, movers) = (&self.theme, &mut self.movers);
         let now = stage.time;
-        let is_still = movers.is_still || stage.is_tracking;
+        let lands = self.movers.is_still || stage.is_tracking;
+        let known = self.movers.motions.contains_key(&e);
+        let left = if known { None } else { self.movers.updates.left.get(&e).copied() };
+        if let Some(old) = left {
+            let mut motion = Motion::new(&self.model(e, kind, &self.paints[e as usize], &effects, old), &traits);
+            motion.lent = true;
+            self.movers.add(e, motion);
+        }
+        let is_new = !known && left.is_none();
+        let is_hollow = !is_new && self.movers.lending && {
+            self.is_hollow(e, kind, &self.paints[e as usize], &effects)
+        };
+        let is_in_list = !is_new && self.is_in_list(e);
+        let is_carried = self.movers.updates.scrolled.carry != [0.0; 2] && self.is_carried(e);
+        let limits = self.limits;
+        let blur_limit = limits.blur;
+        let (theme, movers) = (&self.theme, &mut self.movers);
+        let update = movers.updates.now;
         let paint = movers.paint;
-        let mut is_new = false;
-        let motion = movers.motions.entry(e).or_insert_with(|| {
-            is_new = true;
-            Box::new(Motion::new(model, &traits, paint))
-        });
-        if is_new || motion.paint != paint {
+        if is_new {
+            movers.add(e, Motion::new(model, &traits));
+        }
+        let motion = movers.motions.get_mut(&e)?;
+        if motion.paint != paint {
             movers.painted += 1;
         }
         motion.paint = paint;
         let mut shown = *model;
         if !is_new {
-            let move_by = motions.moves().filter(|_| !is_still);
-            let color_by = motions.color.or(move_by).filter(|_| !is_still);
-            let pace = |curve: Option<Curve>| curve.map(|curve| Pace::new(curve, now));
-            shown = motion.aim(model, &traits, pace(move_by), pace(color_by), now);
+            let own = motions.moves();
+            let curve = own.or(update.map(|update| limits.curve(update.curve))).filter(|_| !lands);
+            if owns {
+                motion.lent = own.is_none() && (curve.is_some() || motion.lent && motion.runs());
+            }
+            let scrolled = movers.updates.scrolled;
+            let Frame { x, y, width, height } = model.frame;
+            let center = [x + width / 2.0, y + height / 2.0];
+            if scrolled.moved && is_in_list {
+                motion.center.carry(center);
+            }
+            let origin = motion.origin();
+            if scrolled.carry != [0.0; 2] && !is_carried && !is_near(origin, [x, y]) {
+                let carried = [0, 1].map(|axis| motion.center.target[axis] + scrolled.carry[axis]);
+                motion.center.carry(if is_near(carried, center) { center } else { carried });
+                movers.updates.carriers.push(e);
+            }
+            let stands = is_hollow && motion.lent && !motion.runs() && is_near(motion.origin(), [x, y]);
+            let dress = curve.filter(|_| own.is_some() || update.is_some_and(|update| !update.only_moves));
+            let tint = motions.color.filter(|_| !lands).or(dress);
+            let by = Paces {
+                slide: Paces::of(curve.filter(|_| !stands), now),
+                dress: Paces::of(dress, now),
+                tint: Paces::of(tint, now),
+                keeps: motion.lent && !lands,
+            };
+            shown = motion.aim(model, &traits, &by, now);
         }
         let mut wake = motion.runs().then_some(FRAME);
         if stage.reduces_motion {
@@ -564,7 +681,7 @@ impl PageLayout {
                 let mut left = shown;
                 let progress = motions.scrub.or_else(|| old.progress(now));
                 let plays = progress.is_some_and(|u| play(&old, &traits, &mut left, theme, blur_limit, u));
-                let settling = Settling::leaving(&old.source, now).filter(|_| plays && !is_still);
+                let settling = Settling::leaving(&old.source, now).filter(|_| plays && !lands);
                 motion.settling = settling.map(|settling| Settling {
                     opacity: left.opacity,
                     scale: left.turn.scale,
@@ -582,6 +699,7 @@ impl PageLayout {
         let mut is_scrubbed = false;
         if let Some(playing) = &motion.playing {
             let progress = motions.scrub.or_else(|| playing.progress(now));
+            shown.rect_mask = playing.rect_mask(progress);
             let has_shadow = shown.shadow.is_some();
             if let Some(progress) = progress
                 && play(playing, &traits, &mut shown, theme, blur_limit, progress)
@@ -598,10 +716,11 @@ impl PageLayout {
         if motion.settling.is_some() {
             wake = Some(FRAME);
         }
-        (wake.is_some() || is_scrubbed).then_some((shown, wake))
+        (wake.is_some() || is_scrubbed || shown.rect_mask.is_some()).then_some((shown, wake))
     }
 
     pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {
-        self.movers.begin(size);
+        let tree = &mut self.layout.tree;
+        self.movers.begin(size, |e| tree.forget_reach(e));
     }
 }

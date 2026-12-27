@@ -1,0 +1,21 @@
+SET UTF-8
+LANG hu_HU
+TRY aáeéiíoóöőuúüűbcdfghjklmnpqrstvwxyz
+COMPOUNDFLAG Y
+BREAK 2
+BREAK -
+BREAK –
+COMPOUNDFORBIDFLAG %
+COMPOUNDPERMITFLAG @
+COMPOUNDWORDMAX 2
+COMPOUNDROOT y
+COMPOUNDSYLLABLE 6 aáeéiíoóöőuúüű
+PFX X Y 2
+PFX X 0 be .
+PFX X 0 ösz .
+SFX K Y 3
+SFX K 0 ok/%@T t
+SFX K 0 zik/T .
+SFX K 0 i t
+SFX T Y 1
+SFX T 0 at .

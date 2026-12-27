@@ -156,6 +156,15 @@ impl DecodedPicture {
         Ok(picture)
     }
 
+    pub fn from_shared(id: u64) -> Result<Self, Error> {
+        loom_bridge::with_decoded_picture(id, Self::from_bitmap).ok_or(Error::Resource)?
+    }
+
+    pub fn replace_shared(&self, id: u64) -> Result<(), Error> {
+        loom_bridge::with_decoded_picture(id, |bitmap| self.replace_bitmap(bitmap))
+            .ok_or(Error::Resource)?
+    }
+
     pub fn from_bitmap(bitmap: &loom_render::picture::PictureBitmap) -> Result<Self, Error> {
         let picture = Self::create();
         picture.replace_bitmap(bitmap)?;
@@ -297,3 +306,5 @@ pub use glyph::{
 mod measured;
 pub use loom_render::text::{FirstLineIndent, LineGrid, TextAnswer, TextHost, TextItem};
 pub use measured::Measured;
+
+pub use media::named_pictures::NamedPictures;

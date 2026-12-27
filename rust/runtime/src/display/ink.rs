@@ -112,8 +112,16 @@ impl InkPlan {
                     };
                     damage = damage.map(|rect| inverse.bounds(rect));
                 }
+                Effect::AlphaFilter(filter) => {
+                    scene.filters.get(filter as usize).ok_or(Error::InvalidReference)?;
+                    damage = None;
+                }
                 Effect::Project { matrix, .. } => {
                     scene.matrices.get(matrix as usize).ok_or(Error::InvalidReference)?;
+                    damage = None;
+                }
+                Effect::Shader { shader, .. } => {
+                    scene.shaders.get(shader as usize).ok_or(Error::InvalidReference)?;
                     damage = None;
                 }
                 Effect::Replicate { .. } | Effect::Blur(_) | Effect::Shadow { .. } => damage = None,
@@ -140,7 +148,7 @@ impl InkPlan {
 
 fn bounds(step: Step) -> Option<Frame> {
     match step {
-        Step::Fill { shell, .. } | Step::Shade { shell, .. } | Step::Backdrop { shell, .. } => {
+        Step::Fill { shell, .. } | Step::Shade { shell, .. } | Step::Shader { shell, .. } | Step::Backdrop { shell, .. } => {
             Some(shell.frame)
         }
         Step::Control { frame, .. } => Some(frame),

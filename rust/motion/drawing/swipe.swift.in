@@ -1,4 +1,17 @@
 import Foundation
+if CommandLine.arguments.contains("--pixels") {
+    while let row = readLine() {
+        let words = row.split(separator: " ").compactMap { UInt64($0, radix: 16).map(Double.init(bitPattern:)) }
+        guard words.count == 7,
+              let track = LoomPixelStepTrack(from: words[0], to: words[1], scale: words[2],
+                                             controls: (words[3], words[4], words[5], words[6])) else {
+            print("-")
+            continue
+        }
+        print((track.values + track.times).map { String($0.bitPattern,radix:16) }.joined(separator:" "))
+    }
+    exit(0)
+}
 let bench = CommandLine.arguments.contains("--bench")
 var digest: UInt64 = 0
 for _ in 0..<(bench ? 64 : 1) {

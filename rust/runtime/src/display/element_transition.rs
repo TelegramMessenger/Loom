@@ -15,8 +15,12 @@ use loom_motion::{
 
 #[derive(Default)]
 pub(crate) struct Entrances {
+    realized: std::collections::HashSet<u32>,
+    paths: std::collections::HashSet<u32>,
+    edits: Map<InstanceId, std::ops::Range<usize>>,
     screen: Option<(InstanceId, Size, Grid)>,
     pending: Map<u32, Box<str>>,
+    styles: Map<u32, std::sync::Arc<str>>,
     time: f64,
     active: Map<u32, Moving>,
 }
@@ -24,6 +28,24 @@ pub(crate) struct Entrances {
 impl Entrances {
     pub(crate) fn observes(&self) -> bool {
         self.screen.is_some()
+    }
+
+    pub(crate) fn style(&mut self, e: u32, text: &str) {
+        if !matches!(text, "fade" | "opacity") && sides(text).1.is_none() {
+            self.styles.remove(&e);
+        } else if self.styles.get(&e).is_none_or(|old| old.as_ref() != text) {
+            self.styles.insert(e, text.into());
+        }
+    }
+
+    pub(crate) fn edited(&mut self, list: InstanceId, rows: std::ops::Range<usize>) {
+        self.edits.insert(list, rows);
+    }
+
+    pub(crate) fn row(&mut self, element: u32, list: InstanceId, index: usize) {
+        if !self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) {
+            self.realized.insert(element);
+        }
     }
 
     pub(crate) fn inserted(&mut self, e: u32, text: &str) {
@@ -34,6 +56,8 @@ impl Entrances {
     }
 
     pub(crate) fn forget(&mut self, e: u32) {
+        self.styles.remove(&e);
+        self.realized.remove(&e);
         self.active.remove(&e);
         self.pending.remove(&e);
     }
@@ -42,17 +66,22 @@ impl Entrances {
         self.active.get(&e).map(|moving| moving.pose(self.time))
     }
 
-    pub(crate) fn active(&self) -> bool {
-        !self.active.is_empty()
+    pub(crate) fn affects_reach(&self, e: u32) -> bool {
+        self.paths.contains(&e)
     }
 }
 
 impl PageLayout {
+    pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() }
+
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
+        self.entrances.edits.clear();
+        self.entrances.paths.clear();
         let root = self.root();
         let screen = stage.filter(|_| root != NIL).map(|_| (self.identity(root), size, grid));
         if screen != self.entrances.screen || stage.is_none_or(|s| s.reduces_motion) {
             self.entrances.pending.clear();
+            self.entrances.realized.clear();
             self.entrances.active.clear();
             self.entrances.screen = screen;
             return;
@@ -72,9 +101,8 @@ impl PageLayout {
                 let n = tree.n(id);
                 let parent = n.parent;
                 if tree.style(id).has(crate::layout::style::flag::HIDDEN)
-                    || parent != NIL
-                        && (matches!(tree.n(parent).kind, Kind::List | Kind::HList)
-                            || tree.n(parent).kind == Kind::Fits && tree.chosen(parent) != id)
+                    || self.entrances.realized.contains(&id)
+                    || parent != NIL && tree.n(parent).kind == Kind::Fits && tree.chosen(parent) != id
                 {
                     shown = false;
                     break;
@@ -100,8 +128,109 @@ impl PageLayout {
                 self.entrances.active.insert(e, moving);
             }
         }
-        if self.entrances.active() {
+        self.entrances.realized.clear();
+        for &e in self.entrances.active.keys() {
+            let mut at = e;
+            while at != NIL && self.entrances.paths.insert(at) {
+                at = self.layout.tree.n(at).parent;
+            }
+        }
+        if !self.entrances.active.is_empty() {
             *wake = Some(FRAME);
         }
+    }
+}
+
+enum ExitStyle {
+    Side(std::sync::Arc<str>, Context),
+    Fade(loom_motion::Curve),
+}
+
+pub struct Departure {
+    pub element: InstanceId,
+    pub owner: InstanceId,
+    pub sinks: bool,
+    pub lifts: bool,
+    motion: Moving,
+    style: ExitStyle,
+}
+
+impl Departure {
+    pub fn retain<T>(self, visual: T, now: f64) -> Option<loom_motion::retiring::Retired<T>> {
+        use loom_motion::retiring::Retired;
+        match self.style {
+            ExitStyle::Side(text, context) => Retired::departing(
+                visual,
+                self.motion,
+                Side::read(&text, crate::number::parse_double),
+                context,
+                now,
+            ),
+            ExitStyle::Fade(curve) => Retired::fading(visual, self.motion, curve, now),
+        }
+    }
+}
+
+impl PageLayout {
+    pub fn departure(&self, instance: usize, removed_root: usize, animation: f64) -> Option<Departure> {
+        let (e, root) = (self.element(instance)?, self.element(removed_root)?);
+        let mut explicit = None;
+        let mut at = e;
+        loop {
+            if at == NIL {
+                return None;
+            }
+            if explicit.is_none()
+                && let Some(style) = self.entrances.styles.get(&at)
+                && let Some(text) = sides(style).1
+            {
+                explicit = Some((at, text));
+            }
+            if at == root {
+                break;
+            }
+            at = self.layout.tree.n(at).parent;
+        }
+        let (owner, style, sinks, lifts) = if let Some((owner, text)) = explicit {
+            let side = Side::read(text, crate::number::parse_double);
+            if side.immediate {
+                return None;
+            }
+            let node = self.layout.tree.n(e);
+            let f = node.frame;
+            let m = self.effects.get(&owner).and_then(|fx| fx.motions.as_ref());
+            let c = Context {
+                frame: Rect::new(f.x, f.y, f.width, f.height),
+                container_width: self.layout.tree.host(e).map(|h| self.layout.tree.n(h).frame.width),
+                mirrored: node.has(bit::MIRRORED),
+                own: m.and_then(|m| m.curve),
+                animation: m.map_or(0., |m| m.duration),
+                update_duration: animation,
+                blur_limit: self.limits.blur,
+            };
+            (owner, ExitStyle::Side(text.into(), c), side.sinks, side.lifts)
+        } else {
+            let explicit_fade = self
+                .entrances
+                .styles
+                .get(&root)
+                .is_some_and(|s| matches!(s.as_ref(), "fade" | "opacity"));
+            let own = self
+                .effects
+                .get(&root)
+                .and_then(|fx| fx.motions.as_ref())
+                .and_then(|m| m.curve)
+                .filter(|_| explicit_fade);
+            let curve = own.or_else(|| (animation > 0.).then(|| loom_motion::Curve::named("linear", animation, 0.)))?;
+            (root, ExitStyle::Fade(curve), false, false)
+        };
+        Some(Departure {
+            element: self.identity(e),
+            owner: self.identity(owner),
+            motion: self.entrances.active.get(&e).cloned().unwrap_or_default(),
+            style,
+            sinks,
+            lifts,
+        })
     }
 }

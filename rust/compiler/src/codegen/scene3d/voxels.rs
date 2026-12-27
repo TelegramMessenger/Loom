@@ -5,7 +5,7 @@ use crate::{
 };
 use std::{collections::HashMap, fmt::Write};
 
-fn color(value: &Value) -> Option<i64> {
+pub(super) fn color(value: &Value) -> Option<i64> {
     if let Value::Int(n @ 0..=0xffffff) = value {
         return Some(*n);
     }

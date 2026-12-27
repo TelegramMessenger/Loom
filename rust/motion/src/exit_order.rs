@@ -36,7 +36,7 @@ impl Restack<'_> {
         &self,
         moved: impl IntoIterator<Item = (&'a mut Leaving, Option<&'a str>)>,
         owner: impl Fn(u64) -> Option<&'a str>,
-        depth: impl Fn(u64) -> i64,
+        depth: impl Fn(u64) -> f64,
     ) {
         let shown: HashSet<_> = self.drawn.iter().copied().collect();
         let stays: Vec<_> = self.surviving.iter().copied().filter(|id| shown.contains(id)).collect();
@@ -69,7 +69,7 @@ pub struct ExitOrder {
 }
 
 impl ExitOrder {
-    pub fn arrange(drawn: &[u64], leaving: &[Leaving], depth: impl Fn(u64) -> i64) -> Self {
+    pub fn arrange(drawn: &[u64], leaving: &[Leaving], depth: impl Fn(u64) -> f64) -> Self {
         let mut result = Self::default();
         if leaving.is_empty() {
             return result;
@@ -110,12 +110,20 @@ impl ExitOrder {
         for (id, moved) in below {
             let group = result.before.entry(id).or_default();
             group.extend(moved);
-            group.sort_by_key(|id| depth(*id));
+            sort(group, &depth);
         }
         if !above.is_empty() {
             result.last.extend(above);
-            result.last.sort_by_key(|id| depth(*id));
+            sort(&mut result.last, &depth);
         }
         result
     }
+}
+
+fn sort(group: &mut [u64], depth: &impl Fn(u64) -> f64) {
+    let level = |id| {
+        let z = depth(id);
+        if z.is_nan() || z == 0. { 0. } else { z }
+    };
+    group.sort_by(|a, b| level(*a).total_cmp(&level(*b)));
 }

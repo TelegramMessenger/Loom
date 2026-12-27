@@ -3,6 +3,8 @@ import itertools
 import os
 from pathlib import Path
 import random
+import re
+import statistics
 import shutil
 import struct
 import subprocess
@@ -15,6 +17,7 @@ parser = argparse.ArgumentParser(description="Compare the moving-mask fields and
 parser.add_argument("out", type=Path)
 parser.add_argument("--reuse-modules", action="store_true")
 parser.add_argument("--reuse-reference", action="store_true")
+parser.add_argument("--bench", action="store_true")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -74,3 +77,26 @@ for i, (row, expected, actual) in enumerate(itertools.zip_longest(rows, *outputs
     if row is None or expected is None or expected != actual:
         sys.exit(f"case {i} {row}\nSwift {expected}\nRust {actual}")
 print(f"{len(rows)} mask cases, {sum(len(row.split()) for row in outputs[0] if row != b'-')} binary64 words equal")
+
+if args.bench:
+    if sys.platform != "darwin":
+        sys.exit("peak RSS comparison requires Darwin /usr/bin/time -l")
+    timings = {exe: [] for exe in bins}
+    peaks = {exe: [] for exe in bins}
+    checksum = None
+    for run in range(5):
+        for exe in bins[::(-1 if run % 2 else 1)]:
+            measured = subprocess.run(["/usr/bin/time", "-l", exe, "--bench"], check=True, capture_output=True, text=True)
+            result, ns = measured.stdout.split()
+            if checksum is not None and result != checksum:
+                sys.exit(f"benchmark checksum differs: {result} vs {checksum}")
+            checksum = result
+            timings[exe].append(int(ns) / 1e6)
+            rss = re.search(r"(\d+)\s+maximum resident set size", measured.stderr)
+            if not rss:
+                sys.exit("missing peak RSS")
+            peaks[exe].append(int(rss.group(1)))
+    for exe in bins:
+        ms = ", ".join(f"{n:.3f}" for n in timings[exe])
+        print(f"{exe.name}: ms [{ms}] median {statistics.median(timings[exe]):.3f}; peak RSS bytes {peaks[exe]}")
+    print(f"120 frames x 10,000 masks, checksum {checksum}")

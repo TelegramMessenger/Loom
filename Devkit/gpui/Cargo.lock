@@ -3240,6 +3240,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-animation-clock"
+version = "0.1.0"
+
+[[package]]
 name = "loom-ascii-3d"
 version = "0.1.0"
 
@@ -3252,6 +3256,7 @@ dependencies = [
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-vectors",
 ]
 
 [[package]]
@@ -3316,6 +3321,9 @@ dependencies = [
 [[package]]
 name = "loom-motion"
 version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
 
 [[package]]
 name = "loom-physics"
@@ -3348,6 +3356,7 @@ dependencies = [
 name = "loom-runtime"
 version = "0.1.0"
 dependencies = [
+ "loom-animation-clock",
  "loom-charts",
  "loom-motion",
  "loom-regex",

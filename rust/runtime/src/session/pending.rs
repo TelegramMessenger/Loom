@@ -171,7 +171,7 @@ impl Turn<'_, '_> {
         } else {
             60.0
         };
-        let deadline = pending.now + timeout.unwrap_or(60.0).min(max_timeout);
+        let deadline = self.hosts.deadline(pending.now, timeout.unwrap_or(60.0).min(max_timeout));
         if !deadline.is_finite() || deadline <= pending.now {
             return Err(Error::Limit("await deadline"));
         }

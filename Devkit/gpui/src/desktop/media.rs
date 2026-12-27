@@ -25,17 +25,20 @@ mod pixels;
 mod soft;
 mod still;
 mod symbol;
+#[cfg(feature = "desktop")]
+#[path = "../../../../rust/render/named_pictures.rs"]
+pub mod named_pictures;
 pub use hosted::{MAX_SIDE, loom_image_push};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};
 #[cfg(test)]
 pub use hosted::loom_image_close;
-#[cfg(any(test, feature = "runtime-render"))]
+#[cfg(any(test, feature = "desktop"))]
 pub use hosted::loom_image_create;
-#[cfg(feature = "runtime-render")]
+#[cfg(feature = "desktop")]
 pub use hosted::{loom_image_push_rows, loom_image_session};
 
-#[cfg(feature = "runtime-render")]
+#[cfg(feature = "desktop")]
 pub fn release_hosted(session: u64, id: u32) {
     let _ = STORE.try_with(|store| {
         if store.borrow().generation == session {
@@ -2377,6 +2380,6 @@ pub mod tests {
     }
 }
 
-#[cfg(feature = "runtime-render")]
+#[cfg(feature = "desktop")]
 #[path = "../../../../rust/render/samples.rs"]
 pub mod runtime_samples;

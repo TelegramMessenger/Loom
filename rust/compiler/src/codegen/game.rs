@@ -66,6 +66,54 @@ fn grid_count(total: usize, cell: usize, margin: usize, spacing: usize) -> usize
     ((total + spacing).saturating_sub(2 * margin) / (cell + spacing)).max(1)
 }
 
+fn pixel_art(values: &Values, at: Location) -> Result<Value> {
+    let failure = |message| error(message, Some(at));
+    let entries = values
+        .get("palette")
+        .and_then(Value::as_record)
+        .ok_or_else(|| failure(r##"pixels palette: is a record ["a": "#rrggbb", …]"##))?;
+    let mut palette = Vec::with_capacity(entries.len());
+    for (key, value) in entries.iter() {
+        let rgba = value
+            .as_str()
+            .and_then(loom_game::PixelArt::color)
+            .filter(|_| crate::text::count(key) == 1)
+            .ok_or_else(|| failure(r##"pixels palette maps single characters to "#rrggbb" or "#rrggbbaa""##))?;
+        palette.push((key.as_ref(), rgba));
+    }
+    let dimensions = values
+        .get("size")
+        .and_then(Value::as_list)
+        .and_then(|dims| {
+            let [w, h] = dims else { return None };
+            Some((w.as_int()?, h.as_int()?))
+        })
+        .ok_or_else(|| failure("pixels size: is [width, height]"))?;
+    let data = values.get("data").and_then(Value::as_str).ok_or_else(|| failure("pixels data: is a string"))?;
+    fn characters(s: &str) -> Vec<&str> {
+        crate::text::clusters(s).into_iter().map(|(a, b)| &s[a as usize..b as usize]).collect()
+    }
+    let art = loom_game::PixelArt::parse(
+        data,
+        dimensions.0.try_into().unwrap_or(0),
+        dimensions.1.try_into().unwrap_or(0),
+        &palette,
+        characters,
+    )
+    .map_err(|message| error(message, Some(at)))?;
+    let grid = Value::string(&art.encoded());
+    Ok(record([
+        ("w", Value::Int(art.width as i64)),
+        ("h", Value::Int(art.height as i64)),
+        ("palette", Value::list(art.palette.into_iter().map(|c| Value::Int(i64::from(c))).collect())),
+        ("grid", grid),
+    ]))
+}
+
+fn art_dimension(art: Option<&Value>, key: &str) -> Option<usize> {
+    art?.as_record()?.get(key)?.as_int()?.try_into().ok()
+}
+
 impl Codegen<'_> {
     pub(super) fn game_view(&mut self, name: &str, args: &[Arg], scope: &Scope, loc: Location) -> Result<Vec<Prop>> {
         let tilemap = name == "Tilemap";
@@ -118,6 +166,15 @@ impl Codegen<'_> {
         ])
     }
 
+    fn pixels_for_image(&mut self, image: &str, at: Location) -> Result<Option<Value>> {
+        for candidate in std::iter::once(image).chain(image.rsplit_once('.').map(|(stem, _)| stem)) {
+            if self.file.game_assets.iter().any(|asset| asset.keyword == "pixels" && asset.name == candidate) {
+                return self.game_asset("pixels", candidate, at).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
     fn game_asset(&mut self, keyword: &str, name: &str, at: Location) -> Result<Value> {
         let key = format!("{keyword}:{name}");
         if let Some(v) = self.game_assets.get(&key) {
@@ -167,7 +224,9 @@ impl Codegen<'_> {
                 .ok_or_else(|| error(format!("{keyword} {label}: must be a constant"), loc))?;
             values.insert(label.clone(), v);
         }
-        let value = if keyword == "spritesheet" {
+        let value = if keyword == "pixels" {
+            pixel_art(&values, decl.loc)?
+        } else if keyword == "spritesheet" {
             self.spritesheet(&values, order.get("clips").map(Vec::as_slice), decl.loc)?
         } else {
             self.tilemap(name, &values, order.get("layers").map(Vec::as_slice), decl.loc)?

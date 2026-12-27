@@ -5,6 +5,7 @@ use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
+use loom_runtime::layout::style::flag;
 use loom_runtime::layout::tree::NIL;
 use loom_runtime::model::{Frame, Trust};
 use loom_runtime::session::{Event, Input, Session};
@@ -66,10 +67,13 @@ fn expected(parts: &[&str]) -> Values {
 }
 
 fn agree(ours: &Values, theirs: &Values) -> bool {
-    ours.len() == theirs.len()
-        && ours.iter().zip(theirs).all(|((a, x), (b, y))| {
-            a == b && x.len() == y.len() && x.iter().zip(y).all(|(x, y)| (x - y).abs() <= 1e-9)
-        })
+    let same = |(x, y): (&Vec<f64>, &Vec<f64>)| {
+        x.len() == y.len() && x.iter().zip(y).all(|(x, y)| (x - y).abs() <= 1e-9)
+    };
+    if theirs.len() == 1 {
+        return theirs.iter().all(|(key, y)| ours.get(key).is_some_and(|x| same((x, y))));
+    }
+    ours.len() == theirs.len() && ours.iter().zip(theirs).all(|((a, x), (b, y))| a == b && same((x, y)))
 }
 
 fn replay(text: &str) -> usize {
@@ -117,6 +121,10 @@ fn replay(text: &str) -> usize {
                 }
                 let parts: Vec<_> = line.split(' ').collect();
                 let e = elements[parts[0]];
+                if is_hidden(&page, e) {
+                    assert_eq!(parts.len(), 3, "{step}\n{}", parts[0]);
+                    continue;
+                }
                 let (shown, runs) = page.shown(e, &stage);
                 let (ours, theirs) = (values(&shown), expected(&parts[2..]));
                 assert!(agree(&ours, &theirs), "{step}\n{}\n{ours:?}\n{theirs:?}", parts[0]);
@@ -126,6 +134,11 @@ fn replay(text: &str) -> usize {
         }
     }
     seen
+}
+
+fn is_hidden(page: &PageLayout, e: u32) -> bool {
+    let mut above = std::iter::successors(Some(e), |&e| Some(page.layout.tree.n(e).parent).filter(|&e| e != NIL));
+    above.any(|e| page.layout.tree.style(e).has(flag::HIDDEN))
 }
 
 fn visit(page: &PageLayout, session: &Session<'_>, e: u32, into: &mut BTreeMap<String, u32>) {
@@ -145,6 +158,7 @@ fn visit(page: &PageLayout, session: &Session<'_>, e: u32, into: &mut BTreeMap<S
 fn moving_values_are_the_same_as_in_swift() {
     assert_eq!(replay(include_str!("fixtures/motion.txt")), 4 * 14 * 9);
     assert!(replay(include_str!("fixtures/motion-parts.txt")) > 700);
+    assert!(replay(include_str!("fixtures/motion-updates.txt")) > 1200);
     if let Ok(path) = std::env::var("MOTION") {
         println!("{} values", replay(&std::fs::read_to_string(path).unwrap()));
     }

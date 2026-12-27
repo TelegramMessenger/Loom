@@ -156,7 +156,7 @@ fn grid(indices: &[u8]) -> String {
 }
 
 impl Codegen<'_> {
-    pub(super) fn spritesheet(&self, v: &Values, order: Option<&[&str]>, at: Location) -> Result<Value> {
+    pub(super) fn spritesheet(&mut self, v: &Values, order: Option<&[&str]>, at: Location) -> Result<Value> {
         let loc = Some(at);
         if let Some(source) = v.get("aseprite").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             return self.aseprite(source, v, at);
@@ -168,7 +168,8 @@ impl Codegen<'_> {
             .ok_or_else(|| error("spritesheet image: names a pixels declaration or an image", loc))?;
         let frame = size(v.get("frame"), 16, 4096)
             .ok_or_else(|| error("spritesheet frame: is a size or [width, height]", loc))?;
-        let atlas = atlas_layout(v, "spritesheet", None, frame.0, at)?;
+        let art = self.pixels_for_image(image, at)?;
+        let atlas = atlas_layout(v, "spritesheet", super::art_dimension(art.as_ref(), "w"), frame.0, at)?;
         let mut clips = Vec::new();
         if let Some(c) = v.get("clips") {
             let r = c.as_record().ok_or_else(|| {
@@ -184,7 +185,7 @@ impl Codegen<'_> {
         if clips.is_empty() {
             clips.push(clip("default", vec![Value::Int(0)], 0.0, true, "", vec![], vec![]));
         }
-        Ok(sheet(image, frame, atlas, clips, None))
+        Ok(sheet(image, frame, atlas, clips, art))
     }
 
     fn aseprite(&self, source: &str, v: &Values, at: Location) -> Result<Value> {

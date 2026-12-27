@@ -52,6 +52,12 @@ const MAX_LOCALS: i32 = crate::limits::ACTION_LOCALS as i32;
 const LITERAL_CHUNK: usize = 64;
 const CODE_LIMIT: usize = 4096;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalBinding {
+    Let,
+    Var,
+}
+
 #[derive(Clone)]
 pub(crate) struct Scope(Rc<ScopeData>);
 
@@ -67,7 +73,7 @@ pub(crate) struct ScopeData {
     caller: RefCell<Option<Scope>>,
     local_count: Cell<i32>,
     lifted: Cell<Option<(i32, i32)>>,
-    mutables: RefCell<HashSet<String>>,
+    local_bindings: RefCell<HashMap<String, LocalBinding>>,
     depth: usize,
     module: i32,
     call: Option<(Rc<Component>, Location)>,
@@ -87,7 +93,7 @@ impl Scope {
             caller: RefCell::default(),
             local_count: Cell::new(parent.map_or(0, Scope::local_count)),
             lifted: Cell::new(None),
-            mutables: RefCell::default(),
+            local_bindings: RefCell::default(),
             depth: parent.map_or(0, |p| p.0.depth) + 1,
             module: parent.map_or(module, |p| p.0.module),
             call,
@@ -253,9 +259,19 @@ impl Scope {
         self.0.parent.as_ref()?.slots_in_scope()
     }
 
+    fn mark_let(&self, name: &str) {
+        self.0.local_bindings.borrow_mut().insert(name.to_owned(), LocalBinding::Let);
+    }
+
+    fn declares_let(&self, name: &str) -> bool {
+        if let Some(kind) = self.0.local_bindings.borrow().get(name) { return *kind == LocalBinding::Let; }
+        if self.0.locals.borrow().contains_key(name) || self.0.params.borrow().contains_key(name) { return false; }
+        self.0.parent.as_ref().is_some_and(|parent| parent.declares_let(name))
+    }
+
     pub(crate) fn lookup_mutable(&self, name: &str) -> Option<i32> {
         if let Some(&l) = self.0.locals.borrow().get(name) {
-            return self.0.mutables.borrow().contains(name).then_some(l);
+            return (self.0.local_bindings.borrow().get(name) == Some(&LocalBinding::Var)).then_some(l);
         }
         if self.0.params.borrow().contains_key(name) {
             return None;
@@ -269,15 +285,15 @@ impl Scope {
         self.0.locals.borrow_mut().insert(name.to_owned(), index);
         self.set_local_count(index + 1);
         if mutable {
-            self.0.mutables.borrow_mut().insert(name.to_owned());
+            self.0.local_bindings.borrow_mut().insert(name.to_owned(), LocalBinding::Var);
         } else {
-            self.0.mutables.borrow_mut().remove(name);
+            self.0.local_bindings.borrow_mut().remove(name);
         }
     }
 
     pub(crate) fn bind_constant(&self, name: &str, value: Value, constants: &Scope) {
         self.0.locals.borrow_mut().remove(name);
-        self.0.mutables.borrow_mut().remove(name);
+        self.0.local_bindings.borrow_mut().remove(name);
         self.set_param(name, Ast::Literal(value), constants.clone());
     }
 }
@@ -285,6 +301,8 @@ impl Scope {
 pub(crate) struct SlotBinding {
     parameters: Vec<String>,
     body: Vec<View>,
+    loc: Location,
+    implicit: bool,
 }
 
 pub(crate) struct ComponentSlots {
@@ -372,6 +390,7 @@ pub(crate) struct Codegen<'a> {
     pending_cps: Vec<CpsWorkItem>,
     generated_action_count: usize,
     async_temp_counter: usize,
+    lowered_expressions: HashMap<String, Ast>,
     foldable: HashMap<i32, bool>,
     json_schemas: HashMap<String, Value>,
     warnings: Vec<CompileError>,
@@ -451,6 +470,7 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
                 | "VoiceBlob"
                 | "PieChart"
                 | "Chart"
+                | "Terrain"
                 | "Voxels"
                 | "ChartPreview"
                 | "ChartLegend"
@@ -500,6 +520,16 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
                 | "linear"
                 | "sampling"
                 | "morphRadius"
+                | "footIK"
+                | "lookAt"
+                | "springBones"
+                | "locomotion"
+                | "attach"
+                | "game"
+                | "italic"
+                | "vertical"
+                | "flightSource"
+                | "onLook"
                 | "flightTarget"
                 | "accessibilityAdjustable"
                 | "renderingMode"
@@ -794,6 +824,7 @@ impl<'a> Codegen<'a> {
             pending_cps: Vec::new(),
             generated_action_count: 0,
             async_temp_counter: 0,
+            lowered_expressions: HashMap::new(),
             foldable: HashMap::new(),
             json_schemas: HashMap::new(),
             warnings: Vec::new(),
@@ -954,16 +985,6 @@ impl<'a> Codegen<'a> {
         table
     }
 
-    fn refuse_file_features(&self) -> Result<()> {
-        let file = &self.file;
-        for asset in &file.game_assets {
-            if asset.keyword == "pixels" {
-                refuse(Kind::Language, &asset.keyword, Some(asset.loc))?;
-            }
-        }
-        Ok(())
-    }
-
     fn run(&mut self, source_text: &str) -> Result<Document> {
         let file = self.file.clone();
         let global = Scope::root(0);
@@ -1045,7 +1066,6 @@ impl<'a> Codegen<'a> {
             let args = s.args.iter().map(|a| self.expr_ref(a, &global)).collect::<Result<Vec<_>>>()?;
             sources.push(Source { slot, function, args });
         }
-        self.refuse_file_features()?;
         let mut meta = Record::empty();
         if !file.shaders.is_empty() {
             self.shader_table(&mut meta)?;
@@ -1419,23 +1439,36 @@ impl<'a> Codegen<'a> {
         if let Some(&known) = self.foldable.get(&f) {
             return known;
         }
-        self.foldable.insert(f, true);
-        let mut ok = true;
-        let code = self.exprs[f as usize].code.clone();
-        for i in &code {
-            match i {
-                Instr::Slot(_) | Instr::Host(..) => ok = false,
-                Instr::Call(b, _) if b.needs_environment() => ok = false,
-                Instr::Apply(g, _) => ok = ok && self.is_foldable(*g),
-                Instr::Each(_, g, _) => ok = ok && self.is_foldable(*g),
-                _ => {}
-            }
-            if !ok {
-                break;
+        let mut visited = HashSet::from([f]);
+        let mut pending = vec![f];
+        while let Some(current) = pending.pop() {
+            let code = &self.exprs[current as usize].code;
+            self.charge(code.len());
+            for instruction in code {
+                let callee = match instruction {
+                    Instr::Apply(callee, _) | Instr::Each(_, callee, _) => *callee,
+                    Instr::Slot(_) | Instr::Host(..) => {
+                        self.foldable.insert(f, false);
+                        return false;
+                    }
+                    Instr::Call(builtin, _) if builtin.needs_environment() => {
+                        self.foldable.insert(f, false);
+                        return false;
+                    }
+                    _ => continue,
+                };
+                match self.foldable.get(&callee) {
+                    Some(false) => {
+                        self.foldable.insert(f, false);
+                        return false;
+                    }
+                    None if visited.insert(callee) => pending.push(callee),
+                    _ => {}
+                }
             }
         }
-        self.foldable.insert(f, ok);
-        ok
+        self.foldable.extend(visited.into_iter().map(|index| (index, true)));
+        true
     }
 
     fn lowest_capture(&self, f: i32, depth: usize) -> usize {

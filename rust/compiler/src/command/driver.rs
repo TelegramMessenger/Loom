@@ -36,6 +36,17 @@ pub(super) fn read(path: &Path, limit: u64) -> Result<String, String> {
     Ok(text)
 }
 
+fn source_identifier(path: &Path) -> std::borrow::Cow<'_, str> {
+    let id = path.to_string_lossy();
+    if !cfg!(windows) {
+        return id;
+    }
+    if let Some(rest) = id.strip_prefix(r"\\?\UNC\") {
+        return format!("//{}", rest.replace('\\', "/")).into();
+    }
+    id.strip_prefix(r"\\?\").unwrap_or(&id).replace('\\', "/").into()
+}
+
 fn resolve_file(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
     use std::io::Read;
     use std::path::Component;
@@ -43,12 +54,17 @@ fn resolve_file(root: &Path, name: &str, importer: Option<&str>) -> Result<Modul
     const OUTSIDE: &str = "module path leaves the source directory";
     const SIZE: u64 = 1 << 20;
     let contains = |file: &Path| file != root && file.starts_with(root);
-    let mut file = match importer.map(Path::new) {
-        Some(path) if !contains(path) => return Err("module importer leaves the source directory".into()),
-        Some(path) => path.parent().unwrap_or(root),
-        None => root,
+    let mut file = root.to_owned();
+    if let Some(importer) = importer {
+        let identifier = source_identifier(root);
+        let parent = Path::new(importer)
+            .strip_prefix(Path::new(identifier.as_ref()))
+            .ok()
+            .and_then(Path::parent)
+            .filter(|parent| parent.components().all(|part| matches!(part, Component::Normal(_))))
+            .ok_or("module importer leaves the source directory")?;
+        file.push(parent);
     }
-    .to_owned();
     for part in Path::new(name).components() {
         match part {
             Component::CurDir => {}
@@ -73,7 +89,7 @@ fn resolve_file(root: &Path, name: &str, importer: Option<&str>) -> Result<Modul
         .ok()
         .filter(|text| text.len() as u64 <= SIZE)
         .ok_or("module must be UTF-8 and at most 1 MiB")?;
-    Ok(ModuleSource { id: file.to_string_lossy().into_owned(), text })
+    Ok(ModuleSource { id: source_identifier(&file).into_owned(), text })
 }
 
 fn files(dir: &Path, extension: &str) -> io::Result<Vec<std::path::PathBuf>> {
@@ -188,12 +204,13 @@ impl Profile {
             }
             resolve_file(module_root, name, importer)
         };
+        let source_id = source_identifier(&path);
         let options = Options {
             trust,
             prelude: self.prelude.as_ref(),
             libraries: &self.libraries,
             resolver: Some(&resolve),
-            source_id: path.to_str(),
+            source_id: Some(&source_id),
             lints: true,
             pixels: false,
         };
@@ -275,4 +292,15 @@ pub fn start(run: impl FnOnce() -> ResultOf<u8> + Send + 'static) -> std::proces
         Err(error) => eprintln!("{error}"),
     }
     std::process::ExitCode::FAILURE
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_identifiers_match_foundation_paths() {
+        assert_eq!(source_identifier(Path::new(r"\\?\C:\pages\one.loom")), "C:/pages/one.loom");
+        assert_eq!(source_identifier(Path::new(r"\\?\UNC\server\pages\one.loom")), "//server/pages/one.loom");
+    }
 }

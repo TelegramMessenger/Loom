@@ -37,6 +37,7 @@ pub struct Paint {
     pub clips: bool,
     pub corners: bool,
     pub natural: bool,
+    pub insets: bool,
 }
 
 impl Default for Paint {
@@ -55,6 +56,7 @@ impl Default for Paint {
             clips: false,
             corners: false,
             natural: false,
+            insets: false,
         }
     }
 }

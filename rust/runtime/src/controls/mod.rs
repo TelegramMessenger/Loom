@@ -14,6 +14,8 @@ pub mod editor_menu;
 pub mod field;
 pub mod field_display;
 pub mod field_geometry;
+pub mod field_style;
+pub mod field_viewport;
 pub mod filter;
 pub mod focus;
 pub mod gesture;

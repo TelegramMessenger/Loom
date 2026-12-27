@@ -22,6 +22,10 @@ pub struct ImageRequest<'a> {
     pub shape: BoxShape,
     pub placement: crate::placement::Placement,
     pub sampling: crate::sampling::Sampling,
+    pub mode: std::borrow::Cow<'a, str>,
+    pub tint_rgba: Option<u32>,
+    pub accent_rgba: u32,
+    pub current_rgba: u32,
     pub tint: Value,
     pub symbol: Value,
     pub grayscale: bool,
@@ -96,8 +100,10 @@ impl<'a> PagePaint<'a> {
         }
         let props = self.properties(layer)?;
         let name = self.text(last(props, 29))?;
-        let placement =
-            crate::placement::Placement::parse(&self.text(last(props, 126))?).unwrap_or_default();
+        let mode = self.text(last(props, 126))?;
+        let placement = crate::placement::Placement::parse(&mode).unwrap_or_default();
+        let paint = layout.paint(layer.element);
+        let packed = |color| crate::runtime::packed(color, 1.);
         let clip = self
             .values
             .truth(last(props, 42))
@@ -117,6 +123,10 @@ impl<'a> PagePaint<'a> {
             shape,
             placement,
             sampling,
+            mode,
+            tint_rgba: paint.tint.shown().map(|ink| packed(layout.theme.rgba(ink))),
+            accent_rgba: packed(layout.theme.color(paint.foreground, "accent")),
+            current_rgba: packed(layout.theme.color(paint.foreground, "text")),
             tint: last(props, 50),
             symbol: last(props, 270),
             grayscale: self

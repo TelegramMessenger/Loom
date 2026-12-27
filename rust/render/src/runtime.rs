@@ -4,7 +4,7 @@ use crate::{
 };
 pub use loom_runtime::{
     access::AccessHost,
-    display::{Display, DisplayLayer, Grid, Op, Pose, Rgba, Theme},
+    display::{Display, DisplayLayer, FlightGroup, Grid, Op, Pose, Rgba, Theme},
     layout::page::PageLayout,
     layout::style::Align,
     model::SlotId,
@@ -226,7 +226,7 @@ impl Input<'_> {
             .layers
             .first()
             .filter(|_| {
-                hosts.is_empty() && display.ops.len() >= 32 && matches!(self, Self::Runtime(_))
+                hosts.is_empty() && display.flight_groups().is_empty() && display.ops.len() >= 32 && matches!(self, Self::Runtime(_))
             })
             .map(|l| l.clip);
         let layout = frame.resources.layout();

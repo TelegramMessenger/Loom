@@ -52,13 +52,13 @@ impl SwipeSpring {
     }
 }
 
-struct Steps {
+pub(crate) struct Steps {
     seconds: f64,
     seen: [Option<(f64, f64, SpringStep)>; 4],
 }
 
 impl Steps {
-    fn new(seconds: f64) -> Self {
+    pub(crate) fn new(seconds: f64) -> Self {
         Self { seconds, seen: [None; 4] }
     }
 
@@ -185,7 +185,7 @@ impl SwipeGeometry {
     }
 }
 
-struct Reveal<'a> {
+pub(crate) struct Reveal<'a> {
     parameters: &'a SwipeParameters,
     distance: f64,
     consolidation: f64,
@@ -194,7 +194,7 @@ struct Reveal<'a> {
 }
 
 impl<'a> Reveal<'a> {
-    fn new(reveal: f64, expansion: f64, parameters: &'a SwipeParameters) -> Self {
+    pub(crate) fn new(reveal: f64, expansion: f64, parameters: &'a SwipeParameters) -> Self {
         let distance = max(0.0, reveal);
         let consolidation = if parameters.is_destructive { 0.0 } else { unit(expansion) };
         let open = parameters.open_distance();
@@ -207,7 +207,7 @@ impl<'a> Reveal<'a> {
         Self { parameters, distance, consolidation, open, covered }
     }
 
-    fn button(&self, index: usize) -> SwipeGeometry {
+    pub(crate) fn button(&self, index: usize) -> SwipeGeometry {
         let p = self.parameters;
         let outside = p.side_inset + p.edge_inset + index as f64 * (p.button_width + p.spacing);
         let end = outside + p.button_width + p.edge_inset;
@@ -478,7 +478,10 @@ impl SwipeMotion {
     }
 
     pub fn advance(&mut self, seconds: f64) {
-        let steps = &mut Steps::new(seconds);
+        self.advance_in(&mut Steps::new(seconds));
+    }
+
+    pub(crate) fn advance_in(&mut self, steps: &mut Steps) {
         if self.state != SwipeState::Dragging || self.is_armed || self.continues_spring {
             self.body.advance_in(steps);
         }

@@ -5,6 +5,7 @@ use crate::{
     picture::PictureBitmap,
 };
 use loom_pixels::{Area, Canvas, Look, Place, Round, round_coverage};
+pub use loom_pixels::{Cap, Element, Gradient, Join, Pen, Spread};
 
 #[derive(Clone, Copy)]
 pub struct CornerClip {
@@ -86,6 +87,22 @@ impl PictureLayer {
         tint: Option<u32>,
         clip: Option<CornerClip>,
     ) -> Result<(), Error> {
+        let tint = tint.map(|rgba| {
+            let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
+            [b * a, g * a, r * a, a]
+        });
+        self.draw_tinted(image, frame, transform, nearest, tint, clip)
+    }
+
+    pub fn draw_tinted(
+        &mut self,
+        image: &PictureBitmap,
+        frame: Frame,
+        transform: Affine,
+        nearest: bool,
+        tint: Option<[f32; 4]>,
+        clip: Option<CornerClip>,
+    ) -> Result<(), Error> {
         if !frame_ok(frame) || !transform.is_finite() {
             return Err(Error::Geometry);
         }
@@ -108,13 +125,63 @@ impl PictureLayer {
             corner: [frame.x, frame.y],
             size: [frame.width, frame.height],
             is_nearest: nearest,
-            tint: tint.map(|rgba| {
-                let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
-                [b * a, g * a, r * a, a]
-            }),
+            tint,
         };
         self.0
             .draw_image(&look, &area, &inverse, &inside, clip.as_ref());
+        Ok(())
+    }
+
+    pub fn draw_gradient(
+        &mut self,
+        gradient: &Gradient<'_>,
+        clip: CornerClip,
+        transform: Affine,
+    ) -> Result<(), Error> {
+        let f = Frame {
+            x: 0.,
+            y: 0.,
+            width: gradient.size[0],
+            height: gradient.size[1],
+        };
+        if !transform.is_finite() || !frame_ok(f) {
+            return Err(Error::Geometry);
+        }
+        let Some((inverse, unit)) = device_inverse(transform) else {
+            return Ok(());
+        };
+        let area = self.covered(transform.bounds(f));
+        self.0
+            .draw_gradient(gradient, &area, &inverse, &clip.round(unit)?);
+        Ok(())
+    }
+
+    pub fn draw_path(
+        &mut self,
+        elements: &[Element],
+        transform: Affine,
+        fill: [f32; 4],
+        even_odd: bool,
+        stroke: [f32; 4],
+        pen: &Pen,
+        kept: std::ops::Range<f64>,
+    ) -> Result<(), Error> {
+        if !transform.is_finite() {
+            return Err(Error::Geometry);
+        }
+        let t = transform;
+        let place = Place {
+            a: t.a,
+            b: t.b,
+            c: t.c,
+            d: t.d,
+            tx: t.tx,
+            ty: t.ty,
+        };
+        let unit = (t.a * t.d - t.b * t.c).abs().sqrt();
+        self.0.fill_path(elements, fill, even_odd, &place, unit);
+        self.0
+            .stroke_path(elements, stroke, pen, kept, &place, unit);
         Ok(())
     }
 
@@ -129,6 +196,37 @@ impl PictureLayer {
         };
         let coverage = round_coverage(&area, &inverse, &clip.round(unit)?, None);
         self.0.keep(&coverage);
+        Ok(())
+    }
+
+    pub fn fill_round(
+        &mut self,
+        outer: CornerClip,
+        inner: Option<CornerClip>,
+        transform: Affine,
+        color: [f32; 4],
+    ) -> Result<(), Error> {
+        if !transform.is_finite() || !frame_ok(outer.frame) {
+            return Err(Error::Geometry);
+        }
+        let Some((inverse, unit)) = device_inverse(transform) else {
+            return Ok(());
+        };
+        let area = self.covered(transform.bounds(outer.frame));
+        let outer = outer.round(unit)?;
+        let inner = inner.map(|clip| clip.round(unit)).transpose()?;
+        self.0.fill(
+            color,
+            &round_coverage(&area, &inverse, &outer, inner.as_ref()),
+        );
+        Ok(())
+    }
+
+    pub fn cross(&mut self, old: &Self, part: f32) -> Result<(), Error> {
+        if self.area() != old.area() || !(0. ..=1.).contains(&part) {
+            return Err(Error::Geometry);
+        }
+        self.0.cross(&old.0, part);
         Ok(())
     }
 

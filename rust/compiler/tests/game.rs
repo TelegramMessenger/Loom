@@ -32,3 +32,26 @@ fn binary_assets_use_the_caller_resolver() {
     assert!(bad.message.starts_with("spritesheet aseprite: "));
     assert_eq!((bad.line, bad.column), (1, 13));
 }
+
+#[test]
+fn sprite_atlases_resolve_declared_pixels_before_image_files() {
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: Trust::Untrusted,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let source = r##"pixels art(size: [2, 1], palette: ["r": "#ff0000"], data: "rr")
+spritesheet hero(image: "art.png", frame: 1)
+Sprite("hero")"##;
+    assert!(loom_compiler::compile(source, &options).is_ok());
+    let invalid = source.replace("[2, 1]", "[513, 1]");
+    assert_eq!(
+        loom_compiler::compile(&invalid, &options).err().unwrap().message,
+        "pixels size: is [width, height], each 1…512"
+    );
+}

@@ -3,6 +3,24 @@ use crate::display::{Display, DisplayLayer, Ink, Op, Rgba, Theme};
 use crate::model::Frame;
 use std::ops::Range;
 
+pub(crate) fn surface(kind: crate::layout::tree::Kind, ink: Ink, theme: &Theme) -> Option<Rgba> {
+    use crate::layout::tree::Kind;
+    match kind {
+        Kind::TextField => Some(theme.color(ink, "surface")),
+        Kind::SearchField => Some(theme.color_or(ink, "searchField", "surface")),
+        _ => None,
+    }
+}
+
+pub(crate) fn default_radius(kind: crate::layout::tree::Kind, frame: Frame) -> f64 {
+    use crate::layout::tree::Kind;
+    match kind {
+        Kind::TextField => (frame.width.min(frame.height) / 2.0).clamp(0.0, 6.0),
+        Kind::SearchField => frame.height / 2.0,
+        _ => 0.0,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldSpot {
     pub offset: usize,

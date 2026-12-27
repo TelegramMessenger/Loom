@@ -48,8 +48,42 @@ fn run() -> Option<()> {
     Some(())
 }
 
+fn benchmark() -> Option<()> {
+    let masks = [
+        MaskOperand::Sweep {
+            thinking: false,
+            band: Some(96.),
+            alpha: 0.625,
+            period: 1.25,
+        },
+        MaskOperand::Sweep {
+            thinking: true,
+            band: Some(96.),
+            alpha: 0.625,
+            period: 1.25,
+        },
+        MaskOperand::Shimmer,
+    ];
+    let start = std::time::Instant::now();
+    let mut checksum = 0_u64;
+    for frame in 0..120 {
+        for index in 0..10000 {
+            let width = 80. + (index % 521) as f64;
+            let mask = masks[index % 3].at(width, f64::from(frame) / 60.)?;
+            checksum = checksum.wrapping_add(mask.alpha(((index * 17) % 541) as f64).to_bits());
+        }
+    }
+    println!("{checksum} {}", start.elapsed().as_nanos());
+    Some(())
+}
+
 fn main() {
-    if run().is_none() {
+    let result = if std::env::args().nth(1).as_deref() == Some("--bench") {
+        benchmark()
+    } else {
+        run()
+    };
+    if result.is_none() {
         std::process::exit(1)
     }
 }

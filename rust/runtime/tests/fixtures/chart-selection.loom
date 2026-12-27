@@ -1,0 +1,3 @@
+state shown = ["two"]
+state window = [0.8, 0.2]
+Chart(type: .pie, series: [["id": "one", "values": [1, 3, 4]], ["id": "two", "values": [6, 5, 1]]], visible: shown, range: window, minRange: 0.1, dualAxis: true).frame(width: 100, height: 80)

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{BinaryOp, UnaryOp, Value};
 
@@ -181,6 +181,42 @@ impl Codegen<'_> {
         Ok(())
     }
 
+    pub(super) fn inferred_local_type(&self, value: &Ast, mutable: bool, scope: &Scope) -> LoomType {
+        let ty = self.type_of(value, scope, 0);
+        if mutable && ty == LoomType::Null { LoomType::Unknown } else { ty }
+    }
+
+    fn merges_records(&self, name: &str, scope: &Scope) -> bool {
+        name == "$mergeRecord" || (name == "mergeRecord" && self.pure_declaration(&self.symbol(name, scope.module())).is_none())
+    }
+
+    fn check_record_fields(
+        &self, values: &[(String, Ast)], fields: &BTreeMap<String, LoomType>, expected: &LoomType,
+        scope: &Scope, loc: Option<Location>, depth: usize, found: &mut BTreeSet<String>, reject_duplicates: bool,
+    ) -> Result<()> {
+        for (name, value) in values {
+            if !found.insert(name.clone()) && reject_duplicates {
+                return Err(error(format!("duplicate field {name} on {expected}"), loc));
+            }
+            let Some(ty) = fields.get(name) else {
+                return Err(error(format!("unknown field {name} on {expected}"), loc));
+            };
+            self.require_type(value, ty, scope, loc, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    fn check_missing_fields(
+        fields: &BTreeMap<String, LoomType>, found: &BTreeSet<String>, expected: &LoomType, loc: Option<Location>,
+    ) -> Result<()> {
+        if found.len() != fields.len()
+            && let Some((missing, _)) = fields.iter().find(|(name, ty)| !matches!(ty, LoomType::Optional(_)) && !found.contains(*name))
+        {
+            return Err(error(format!("missing field {missing} on {expected}"), loc));
+        }
+        Ok(())
+    }
+
     pub(super) fn require_type(
         &self,
         e: &Ast,
@@ -198,6 +234,12 @@ impl Codegen<'_> {
         if depth >= 128 {
             return Err(error("typed expression is too deeply nested", loc));
         }
+        if let Ast::Ident(name, _) = e
+            && let Some(original) = self.lowered_expressions.get(name)
+            && !self.compatible(&self.type_of(e, scope, 0), expected)
+        {
+            return self.require_type(original, expected, scope, loc, depth + 1);
+        }
         if self.unrolling > 0 && matches!(e, Ast::Ident(..) | Ast::Field(..) | Ast::Index(..)) {
             let (literal, origin) = self.resolve_members(e, scope, 0, true);
             if matches!(literal, Ast::Record(..) | Ast::List(..)) {
@@ -211,7 +253,9 @@ impl Codegen<'_> {
                 return self.require_type(no, expected, scope, loc, depth + 1);
             }
             (LoomType::Optional(ty), _) => {
-                if !matches!(self.type_of(e, scope, 0), LoomType::Optional(_)) {
+                let actual = self.type_of(e, scope, 0);
+                if actual == LoomType::Null { return Ok(()) }
+                if !matches!(actual, LoomType::Optional(_)) {
                     return self.require_type(e, ty, scope, loc, depth + 1);
                 }
             }
@@ -228,6 +272,28 @@ impl Codegen<'_> {
                 }
                 return Ok(());
             }
+            (LoomType::Dictionary(key, element), Ast::Call(name, arguments, _)) if self.merges_records(name, scope) => {
+                let elements = [element.as_ref(), element.unwrapped()];
+                for argument in arguments {
+                    if let Ast::Record(fields) = argument {
+                        for (_, value) in fields {
+                            self.require_type(value, element, scope, loc, depth + 1)?;
+                        }
+                        continue;
+                    }
+                    let actual = self.type_of(argument, scope, depth + 1);
+                    let base = actual.unwrapped();
+                    let matches = if let Some(TypeShape::Record(fields)) = self.declaration(base) {
+                        self.charge(fields.len());
+                        fields.values().all(|field| elements.iter().any(|ty| self.compatible(field, ty)))
+                    } else {
+                        elements.iter().any(|ty| self.compatible(base, &LoomType::Dictionary(key.clone(), Box::new((*ty).clone()))))
+                            || *base == LoomType::Null || matches!(base, LoomType::Named(n) if matches!(n.as_str(),"record" | "value" | "any"))
+                    };
+                    if !matches { return Err(error(format!("expected {expected}, got {base}"), loc)); }
+                }
+                return Ok(());
+            }
             (_, Ast::Ternary(_, yes, no)) => {
                 self.require_type(yes, expected, scope, loc, depth + 1)?;
                 return self.require_type(no, expected, scope, loc, depth + 1);
@@ -237,44 +303,27 @@ impl Codegen<'_> {
         if let Some(shape) = self.declaration(expected) {
             match (&shape, e) {
                 (TypeShape::Record(fields), Ast::Record(values)) => {
+                    self.charge(fields.len());
                     let mut found = BTreeSet::new();
-                    for (name, value) in values {
-                        if !found.insert(name.clone()) {
-                            return Err(error(format!("duplicate field {name} on {expected}"), loc));
-                        }
-                        let Some(ty) = fields.get(name) else {
-                            return Err(error(format!("unknown field {name} on {expected}"), loc));
-                        };
-                        self.require_type(value, ty, scope, loc, depth + 1)?;
-                    }
-                    if found.len() != fields.len() {
-                        let missing = fields
-                            .iter()
-                            .filter(|(name, ty)| !matches!(ty, LoomType::Optional(_)) && !found.contains(*name))
-                            .map(|(name, _)| name)
-                            .min();
-                        if let Some(missing) = missing {
-                            return Err(error(format!("missing field {missing} on {expected}"), loc));
-                        }
-                    }
-                    return Ok(());
+                    self.check_record_fields(values, fields, expected, scope, loc, depth, &mut found, true)?;
+                    return Self::check_missing_fields(fields, &found, expected, loc);
                 }
-                (TypeShape::Record(fields), Ast::Call(name, arguments, _)) if name == "mergeRecord" => {
+                (TypeShape::Record(fields), Ast::Call(name, arguments, _)) if self.merges_records(name, scope) => {
+                    self.charge(fields.len());
+                    let mut found = BTreeSet::new();
+                    let mut all_literals = true;
                     for argument in arguments {
                         if let Ast::Record(values) = argument {
-                            for (name, value) in values {
-                                let Some(ty) = fields.get(name) else {
-                                    return Err(error(format!("unknown field {name} on {expected}"), loc));
-                                };
-                                self.require_type(value, ty, scope, loc, depth + 1)?;
-                            }
+                            self.check_record_fields(values, fields, expected, scope, loc, depth, &mut found, false)?;
                         } else {
+                            all_literals = false;
                             let base = self.type_of(argument, scope, depth + 1);
                             if !(self.compatible(&base, expected) || base == named("record")) {
                                 return Err(error(format!("expected {expected}, got {base}"), loc));
                             }
                         }
                     }
+                    if all_literals { Self::check_missing_fields(fields, &found, expected, loc)?; }
                     return Ok(());
                 }
                 (TypeShape::Enumeration(cases), Ast::EnumCase(case)) => {
@@ -293,7 +342,7 @@ impl Codegen<'_> {
             }
         }
         let actual = self.type_of(e, scope, 0);
-        if !self.compatible(&actual, expected) {
+        if !self.passes(&actual, expected) {
             return Err(error(format!("expected {expected}, got {actual}"), loc));
         }
         Ok(())
@@ -312,9 +361,21 @@ impl Codegen<'_> {
         }
     }
 
+    fn count_type(&self, ty: &LoomType, depth: usize) -> bool {
+        if !self.charge(if depth < 384 { 1 } else { 10_000_000 }) { return false }
+        match ty {
+            LoomType::List(part) | LoomType::Optional(part) => self.count_type(part, depth + 1),
+            LoomType::Dictionary(key, value) => self.count_type(key, depth + 1) && self.count_type(value, depth + 1),
+            LoomType::Named(name) => self.charge(name.len() >> 5),
+            _ => true,
+        }
+    }
+
     pub(super) fn compatible(&self, actual: &LoomType, expected: &LoomType) -> bool {
+        if !self.count_type(expected, 0) { return true }
         if actual == expected
             || self.canonical(actual) == self.canonical(expected)
+            || *expected == LoomType::Unknown
             || *actual == LoomType::Unknown
             || *expected == named("value")
             || *expected == named("any")
@@ -331,7 +392,37 @@ impl Codegen<'_> {
             (LoomType::Dictionary(ak, av), LoomType::Dictionary(bk, bv)) => {
                 self.compatible(&ak, &bk) && self.compatible(&av, &bv)
             }
+            (a, LoomType::Optional(b)) => a == LoomType::Null || self.compatible(&a, &b),
             _ => false,
+        }
+    }
+
+    fn passes(&self, actual: &LoomType, expected: &LoomType) -> bool {
+        self.charge(1);
+        if self.compatible(actual, expected) { return true }
+        match (self.canonical(actual), self.canonical(expected)) {
+            (LoomType::List(a), LoomType::List(b)) | (LoomType::Optional(a), LoomType::Optional(b)) => self.passes(&a, &b),
+            (LoomType::Dictionary(ak, av), LoomType::Dictionary(bk, bv)) => self.compatible(&ak, &bk) && self.passes(&av, &bv),
+            (LoomType::Named(n), LoomType::Dictionary(key, _)) | (LoomType::Dictionary(key, _), LoomType::Named(n)) if n == "record" =>
+                self.compatible(&named("string"), &key),
+            (LoomType::Named(a), LoomType::Named(b)) if a == "record" || b == "record" =>
+                matches!(self.declaration(&named(if a == "record" { &b } else { &a })), Some(TypeShape::Record(_))),
+            _ => false,
+        }
+    }
+
+    fn common_type(&self, a: &LoomType, b: &LoomType) -> Option<LoomType> {
+        self.charge(1);
+        if a == b || self.canonical(a) == self.canonical(b) { return Some(a.clone()) }
+        match (a, b) {
+            (LoomType::Unknown, other) | (other, LoomType::Unknown) => Some(other.clone()),
+            (LoomType::List(a), LoomType::List(b)) => self.common_type(a,b).map(list),
+            (LoomType::Optional(a), LoomType::Optional(b)) => self.common_type(a,b).map(optional),
+            (LoomType::Dictionary(ak,av), LoomType::Dictionary(bk,bv)) => Some(LoomType::Dictionary(
+                Box::new(self.common_type(ak,bk)?), Box::new(self.common_type(av,bv)?))),
+            _ if self.compatible(a,b) => Some(b.clone()),
+            _ if self.compatible(b,a) => Some(a.clone()),
+            _ => None,
         }
     }
 
@@ -454,7 +545,9 @@ impl Codegen<'_> {
                     }
                 }
                 match op {
-                    Eq | Ne | Lt | Le | Gt | Ge | And | Or => named("bool"),
+                    Eq | Ne | Lt | Le | Gt | Ge => named("bool"),
+                    And => if a == b { a } else { LoomType::Unknown },
+                    Or => if a == b || a.unwrapped() == &b { b } else { LoomType::Unknown },
                     Coalesce => {
                         if *a.unwrapped() == b {
                             b
@@ -549,8 +642,20 @@ impl Codegen<'_> {
                 return ty;
             }
         }
+        if user { return LoomType::Unknown; }
         match name {
-            "mergeRecord" => arguments.first().map_or(named("record"), infer),
+            "mergeRecord" | "$mergeRecord" => {
+                let Some(base) = arguments.first().map(infer) else { return named("record") };
+                let Some(TypeShape::Record(fields)) = self.declaration(&base) else { return base };
+                if arguments[1..].iter().all(|patch| {
+                    if let Ast::Record(entries) = patch {
+                        self.charge(entries.len());
+                        entries.iter().all(|(k,_)| fields.contains_key(k))
+                    } else {
+                        self.canonical(&infer(patch)) == self.canonical(&base)
+                    }
+                }) { base } else { LoomType::Unknown }
+            }
             "jsonDecode" => {
                 if arguments.len() == 2
                     && let Some(name) = self.json_decode_type_name(&arguments[1], scope)
@@ -566,9 +671,13 @@ impl Codegen<'_> {
             "parseDouble" => optional(named("double")),
             "dateDayRange" => optional(list(named("date"))),
             "indexOf" if !user => named("int"),
-            "removeAt" | "#moveAt" if !user => arguments.first().map_or(LoomType::Unknown, infer),
+            "removeAt" | "$removeAt" | "#moveAt" => arguments.first().map_or(LoomType::Unknown, infer),
             "filter" | "sort" | "sortBy" | "reverse" | "slice" | "unique" => {
-                arguments.first().map_or(LoomType::Unknown, infer)
+                let ty = arguments.first().map_or(LoomType::Unknown, infer);
+                if matches!(ty.unwrapped(), LoomType::Dictionary(..))
+                    || ty.unwrapped() == &named("record")
+                    || matches!(self.declaration(&ty), Some(TypeShape::Record(_)))
+                { LoomType::Unknown } else { ty }
             }
             "first" | "last" | "find" | "minBy" | "maxBy" => arguments
                 .first()
@@ -590,6 +699,7 @@ impl Codegen<'_> {
         depth: usize,
     ) -> Result<HashMap<String, LoomType>> {
         fn bind(
+            codegen: &Codegen,
             types: &FunctionTypes,
             bindings: &mut HashMap<String, LoomType>,
             pattern: &LoomType,
@@ -601,18 +711,16 @@ impl Codegen<'_> {
             }
             match (pattern, actual) {
                 (LoomType::Named(name), _) if types.generics.contains(name) => {
-                    if let Some(first) = bindings.get(name)
-                        && first != actual
-                    {
-                        return Err(error(format!("type parameter {name} is both {first} and {actual}"), loc));
-                    }
-                    bindings.insert(name.clone(), actual.clone());
+                    let first = bindings.get(name).unwrap_or(actual);
+                    let common = codegen.common_type(first, actual)
+                        .ok_or_else(|| error(format!("type parameter {name} is both {first} and {actual}"), loc))?;
+                    bindings.insert(name.clone(), common);
                 }
-                (LoomType::List(a), LoomType::List(b)) => bind(types, bindings, a, b, loc)?,
-                (LoomType::Optional(a), _) => bind(types, bindings, a, actual.unwrapped(), loc)?,
+                (LoomType::List(a), LoomType::List(b)) => bind(codegen, types, bindings, a, b, loc)?,
+                (LoomType::Optional(a), _) => bind(codegen, types, bindings, a, actual.unwrapped(), loc)?,
                 (LoomType::Dictionary(ak, av), LoomType::Dictionary(bk, bv)) => {
-                    bind(types, bindings, ak, bk, loc)?;
-                    bind(types, bindings, av, bv, loc)?;
+                    bind(codegen, types, bindings, ak, bk, loc)?;
+                    bind(codegen, types, bindings, av, bv, loc)?;
                 }
                 _ => {}
             }
@@ -621,7 +729,7 @@ impl Codegen<'_> {
         let mut bindings = HashMap::new();
         for (parameter, argument) in parameters.iter().zip(arguments) {
             if let Some(pattern) = types.parameters.get(parameter) {
-                bind(types, &mut bindings, pattern, &self.type_of(argument, scope, depth), loc)?;
+                bind(self, types, &mut bindings, pattern, &self.type_of(argument, scope, depth), loc)?;
             }
         }
         Ok(bindings)

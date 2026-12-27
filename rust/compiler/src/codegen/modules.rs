@@ -106,9 +106,9 @@ impl From<CompileError> for Failure {
     }
 }
 
-fn parse_module(source: &str, id: i32) -> std::result::Result<FileAst, Failure> {
+fn parse_module(source: &str, id: i32, compact: bool) -> std::result::Result<FileAst, Failure> {
     let tokens = Lexer::new(source, PRELUDE_BASE * (id as u64 + 1), 1).tokens()?;
-    let file = Parser::new(tokens, false).file(false)?;
+    let file = Parser::new(tokens, false).with_compact_lists(compact).file(false)?;
     if !is_module(&file) {
         return Err(Failure::Message(
             "modules may declare types, enums, components, functions and let constants".into(),
@@ -136,7 +136,7 @@ impl ModuleCache {
             cache.push_front(hit);
             return Ok(file);
         }
-        let file = std::rc::Rc::new(parse_module(text, id)?);
+        let file = std::rc::Rc::new(parse_module(text, id, text.len() <= 8192)?);
         if text.len() <= 8192 {
             let mut bytes = text.len();
             let count = cache
@@ -478,7 +478,7 @@ impl Linker<'_> {
         let result = (|| {
             let parsed = match self.cache {
                 Some(cache) if !path.starts_with('.') => cache.parse(&input.text, id),
-                _ => parse_module(&input.text, id).map(std::rc::Rc::new),
+                _ => parse_module(&input.text, id, false).map(std::rc::Rc::new),
             };
             let file = match parsed {
                 Ok(file) => file,

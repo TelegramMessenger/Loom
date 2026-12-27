@@ -1,0 +1,2 @@
+state filter = ["radius": -90, "blur": 90, "threshold": 0.25, "softness": 0.5, "invert": true, "color": "#ff0000"]
+Rectangle().frame(width: 40, height: 20).background(.white).alphaMorphology(filter)

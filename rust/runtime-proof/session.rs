@@ -410,7 +410,7 @@ fn run_step<'a>(
                         s.step(&[Event::Handler(name, args)]).map_err(err)?;
                     }
                     "observe" | "idle" => s.step(&[]).map_err(err)?,
-                    "tap" | "type" | "menu" | "focus" | "select" if bindings.is_some() => {
+                    "tap" | "type" | "menu" | "focus" | "select" | "move" if bindings.is_some() => {
                         project::control(s, op, items[arg])?
                     }
                     "scroll" | "scrollIfPresent" if scrolls => s.step(&[]).map_err(err)?,

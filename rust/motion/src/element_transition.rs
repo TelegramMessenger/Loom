@@ -27,7 +27,7 @@ pub struct Side<'a> {
     pub duration: Option<f64>,
     pub timing: Option<Timing>,
     pub spring: bool,
-    pub offset: Point,
+    pub offset: Option<Point>,
     pub blur: Option<f64>,
     pub blur_duration: Option<f64>,
     pub sinks: bool,
@@ -52,7 +52,7 @@ impl<'a> Side<'a> {
             duration: number(duration),
             timing,
             spring: curve == "spring",
-            offset: Point::default(),
+            offset: None,
             blur: None,
             blur_duration: None,
             sinks: false,
@@ -75,7 +75,8 @@ impl<'a> Side<'a> {
                 && let Some(n) = number(value).filter(|n| n.is_finite())
             {
                 let n = n.clamp(-100000., 100000.);
-                if axis == "x" { side.offset.x = n } else { side.offset.y = n }
+                let offset = side.offset.get_or_insert_with(Point::default);
+                if axis == "x" { offset.x = n } else { offset.y = n }
             }
         }
         side
@@ -167,7 +168,7 @@ impl<const N: usize> Span<N> {
         !over(time - self.start, self.curve)
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Moving {
     opacity: Option<Span<1>>,
     scale: Option<Span<1>>,
@@ -280,9 +281,9 @@ impl Moving {
         if let Some(v) = s.blur.filter(|&v| v > 0.) {
             m.blur = Some(Span::new([0., min(v, c.blur_limit)], [1., 0.], s.blur_duration.map_or(side, out), time))
         }
-        if s.offset != Point::default() {
+        if let Some(offset) = s.offset.filter(|p| *p != Point::default()) {
             m.shift(
-                s.offset,
+                offset,
                 if s.duration.is_none() && !s.spring { c.own.unwrap_or(offset_curve) } else { offset_curve },
                 time,
                 true,
@@ -304,8 +305,8 @@ impl Moving {
             self.exit = Some((time, paced));
             (None, slide.fades.then_some(if s.spring { out(d) } else { side }))
         } else {
-            if s.offset != Point::default() {
-                self.shift(s.offset, side, time, false);
+            if let Some(offset) = s.offset.filter(|p| *p != Point::default()) {
+                self.shift(offset, side, time, false);
                 self.exit = Some((time, side))
             }
             match s.name {

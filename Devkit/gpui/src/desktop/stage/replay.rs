@@ -79,7 +79,7 @@ fn moves(item: &Item) -> bool {
     }
 }
 
-fn moved(shape: &Shape, by: Point<Pixels>, stops: impl FnOnce(u32, u16) -> u32) -> Option<Shape> {
+pub(super) fn moved(shape: &Shape, by: Point<Pixels>, stops: impl FnOnce(u32, u16) -> u32) -> Option<Shape> {
     let filled = |fill: &Fill| match *fill {
         Fill::Gradient { angle, start, len } => Fill::Gradient { angle, start: stops(start, len), len },
         solid => solid,

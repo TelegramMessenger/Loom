@@ -101,6 +101,7 @@ pub struct Keyframes {
     options: KeyframeOptions,
     numbers: Vec<Numbers>,
     colors: Vec<Colors>,
+    rect_mask: Option<super::rect_mask::RectMask>,
     restart: u64,
     settle: f64,
     pub(crate) is_partial: bool,
@@ -122,7 +123,7 @@ impl Keyframes {
         let frames = |name| field(&found, name).map_or_else(|| list(alias(name)), |_| list(name));
         let mut count = 0;
         let mut numbers = Vec::new();
-        let mut is_partial = LISTS.iter().any(|name| list(name).is_some_and(|list| list.len() >= 2));
+        let mut is_partial = LISTS.iter().filter(|&&name| name != "maskRect").any(|name| list(name).is_some_and(|list| list.len() >= 2));
         is_partial |= field(&found, "fall").is_some();
         for name in NAMES {
             let Some(list) = frames(name) else { continue };
@@ -207,14 +208,19 @@ impl Keyframes {
                 inks,
             })
             .collect();
+        let rect_mask = list("maskRect").filter(|items| items.len() >= 2).map(|items| {
+            let items = &items[..items.len().min(MOST_FRAMES)];
+            super::rect_mask::RectMask::new(values, items, segments("maskRect", items.len()))
+        });
         let restart = field(&found, "restart").map_or(0, |value| fingerprint(values, value).unwrap_or(1));
         Some(Self {
-            only_numbers: !sampled && !rich && colors.is_empty() && !is_partial,
+            only_numbers: rect_mask.is_none() && !sampled && !rich && colors.is_empty() && !is_partial,
             is_partial: is_partial || rich || sampled,
             settle: finite("settle").map_or(0.0, |settle| settle.min(60.0).min(limits.duration)),
             options,
             numbers,
             colors,
+            rect_mask,
             restart,
         })
     }
@@ -240,6 +246,10 @@ impl Playing {
         let numbers = self.source.numbers.iter().find(|numbers| numbers.channel == channel)?;
         let value = Track { values: &numbers.values, segments: &numbers.segments }.value(progress);
         value.is_finite().then_some(value)
+    }
+
+    pub fn rect_mask(&self, progress: Option<f64>) -> Option<crate::model::Frame> {
+        self.source.rect_mask.as_ref()?.sample(progress)
     }
 
     pub fn has(&self, seen: impl Fn(Channel) -> bool) -> bool {

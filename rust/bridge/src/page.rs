@@ -18,7 +18,7 @@ use loom_runtime::{
     },
     model::{SlotId, Trust},
     page::{Page, Scroll, Surface},
-    session::{Event, Input},
+    session::{Event, Input, ListOp},
 };
 use std::{collections::HashMap, sync::Mutex};
 
@@ -310,7 +310,7 @@ fn configured(
         let [settings, metrics, bindings, slots, rest @ ..] = list(root)? else {
             return None;
         };
-        let (library, env) = environment(rest, discover)?;
+        let (library, mut env) = environment(rest, discover)?;
         let surface = surface(*settings)?;
         let mut host = Measurements::new(*metrics)?;
         host.requests = discover.then(Default::default);
@@ -319,15 +319,24 @@ fn configured(
             .copied()
             .map(binding)
             .collect::<Option<Vec<_>>>()?;
-        let initial = list(*slots)?
-            .iter()
-            .map(|&slot| {
-                let &[id, value] = list(slot)? else {
-                    return None;
-                };
-                Some((SlotId(integer(id)?), value))
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let mut initial = Vec::new();
+        let mut source_answers = Vec::new();
+        for &entry in list(*slots)? {
+            match list(entry)? {
+                &[id, value] => initial.push((SlotId(integer(id)?), value)),
+                [Input::Text("source"), row @ ..] if row.len() == 3 => {
+                    source_answers.push(Input::List(row))
+                }
+                _ => return None,
+            }
+        }
+        if !source_answers.is_empty() {
+            let sources = library::Library::new(
+                library::Replies::read(&[Input::List(&source_answers)])?,
+                false,
+            )?;
+            env = env.with_opening_sources(std::sync::Arc::new(sources));
+        }
         let page = Page::open_owned_with_environment(
             document, access, &initial, &bindings, env, surface, &mut host,
         );
@@ -416,7 +425,46 @@ pub(crate) fn requirements(
     })
 }
 
-fn event<'a>(value: Input<'a>) -> Option<Event<'a>> {
+fn optional_integer<T: TryFrom<i64>>(value: Input<'_>) -> Option<Option<T>> {
+    match value {
+        Input::Null => Some(None),
+        value => Some(Some(integer(value)?)),
+    }
+}
+
+fn list_operation(value: Input<'_>) -> Option<ListOp<'_>> {
+    Some(match list(value)? {
+        &[Input::Int(0), at, record] => ListOp::Insert {
+            at: integer(at)?,
+            record,
+        },
+        &[Input::Int(1), key, record, at] => ListOp::Update {
+            key,
+            record,
+            at: optional_integer(at)?,
+        },
+        &[Input::Int(2), key, Input::Record(fields), at] => ListOp::Patch {
+            key,
+            fields,
+            at: optional_integer(at)?,
+        },
+        &[Input::Int(3), key, at] => ListOp::Remove {
+            key,
+            at: optional_integer(at)?,
+        },
+        &[Input::Int(4), key, to, from] => ListOp::Move {
+            key,
+            to: integer(to)?,
+            from: optional_integer(from)?,
+        },
+        _ => return None,
+    })
+}
+
+fn event<'a>(
+    value: Input<'a>,
+    batches: &mut impl Iterator<Item = &'a [ListOp<'a>]>,
+) -> Option<Event<'a>> {
     Some(match list(value)? {
         &[Input::Int(0), id, v] => Event::Set(SlotId(integer(id)?), v),
         &[Input::Int(1), name, args] => Event::Handler(text(name)?, list(args)?),
@@ -440,6 +488,21 @@ fn event<'a>(value: Input<'a>) -> Option<Event<'a>> {
             instance: integer(instance)?,
             from: integer(from)?,
             to: integer(to)?,
+        },
+        &[Input::Int(7), slot, field, generation, _] => Event::ListOps {
+            slot: SlotId(integer(slot)?),
+            field: match field {
+                Input::Null => None,
+                name => Some(text(name)?),
+            },
+            generation: optional_integer(generation)?,
+            ops: batches.next()?,
+        },
+        &[Input::Int(8), slot, generation, name, args] => Event::SourceHandler {
+            slot: SlotId(integer(slot)?),
+            generation: integer(generation)?,
+            name: text(name)?,
+            arguments: list(args)?,
         },
         _ => return None,
     })
@@ -469,6 +532,30 @@ pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
             Some(w.0)
         })
         .flatten()
+    })
+}
+
+pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
+    bytes(|| {
+        packet(request?, |input| {
+            let &[Input::Bool(metadata), slots] = list(input)? else {
+                return None;
+            };
+            let slots = list(slots)?;
+            with_page_snapshot(id, |snapshot| {
+                let session = snapshot.session;
+                let values = session.values();
+                let mut w = frame::Writer(b"LPO1".to_vec());
+                w.put(&snapshot.revision.to_le_bytes())?;
+                let meta = metadata.then_some(session.document().meta).flatten();
+                w.value(values, meta.unwrap_or(loom_runtime::model::Value::Null), 0)?;
+                w.count(slots.len())?;
+                for &slot in slots {
+                    w.value(values, *session.state().get(integer::<usize>(slot)?)?, 0)?;
+                }
+                Some(w.0)
+            })?
+        })
     })
 }
 
@@ -513,13 +600,22 @@ pub(crate) fn refresh_environment(id: u64, config: Option<&[u8]>) -> LoomBridgeA
     })
 }
 
-pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> LoomBridgeAnswer {
+#[derive(Clone, Copy)]
+pub(crate) enum Output {
+    Display,
+    Host,
+    Advance,
+}
+
+pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBridgeAnswer {
     let result = (|| {
         let data = commands?;
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
-        let result = if let Some(time) = data.strip_prefix(b"LPI0") {
+        let result = if data.is_empty() && matches!(output, Output::Host) {
+            frame::host(live.page.snapshot().ok()?).map(Some)
+        } else if let Some(time) = data.strip_prefix(b"LPI0") {
             let now = f64::from_le_bytes(time.try_into().ok()?);
             let surface = Surface {
                 now,
@@ -538,7 +634,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> Loom
                 surface,
                 if needs_clock { &clock } else { &[] },
                 &[],
-                encode_frame,
+                output,
             )
         } else {
             let result = packet(data, |root| {
@@ -548,10 +644,24 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> Loom
                 let replies = library::Replies::read(extra)?;
                 let surface = surface(*settings)?;
                 let metrics = Measurements::new(*metrics)?;
-                let events = list(*events)?
+                let inputs = list(*events)?;
+                let mut batches = Vec::new();
+                for &value in inputs {
+                    if let &[Input::Int(7), _, _, _, ops] = list(value)? {
+                        batches.push(
+                            list(ops)?
+                                .iter()
+                                .copied()
+                                .map(list_operation)
+                                .collect::<Option<Vec<_>>>()?,
+                        );
+                    }
+                }
+                let mut batches = batches.iter().map(Vec::as_slice);
+                let events = inputs
                     .iter()
                     .copied()
-                    .map(event)
+                    .map(|value| event(value, &mut batches))
                     .collect::<Option<Vec<_>>>()?;
                 let scrolls = list(*scrolls)?
                     .iter()
@@ -569,7 +679,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> Loom
                 let total = live.metrics.size_with(&metrics, reset)?;
                 live.library.replace(replies)?;
                 live.metrics.install(metrics, reset, total);
-                Some(perform(live, surface, &events, &scrolls, encode_frame))
+                Some(perform(live, surface, &events, &scrolls, output))
             })?;
             result
         };
@@ -593,7 +703,7 @@ fn perform(
     surface: Surface,
     events: &[Event<'_>],
     scrolls: &[Scroll],
-    encode_frame: bool,
+    output: Output,
 ) -> Option<Option<Vec<u8>>> {
     let before = live.page.snapshot().ok()?.revision;
     let snap = live
@@ -604,10 +714,14 @@ fn perform(
         return None;
     }
     live.surface = surface;
-    if !encode_frame || before == snap.revision && snap.session.effects().is_empty() {
+    if before == snap.revision && snap.session.effects().is_empty() {
         return Some(None);
     }
-    frame::encode(snap).map(Some)
+    match output {
+        Output::Advance => Some(None),
+        Output::Host => frame::host(snap).map(Some),
+        Output::Display => frame::encode(snap).map(Some),
+    }
 }
 
 #[cfg(test)]

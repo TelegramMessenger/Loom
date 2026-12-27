@@ -132,7 +132,7 @@ fn stmt(s: &Stmt) -> String {
         Stmt::Append(n, e, l) => format!("(append {} {} {})", esc(n), expr(e), loc(l)),
         Stmt::Remove(n, e, l) => format!("(remove {} {} {})", esc(n), expr(e), loc(l)),
         Stmt::SetField(n, i, f, v, l) => {
-            format!("(setField {} {} {} {} {})", esc(n), expr(i), esc(f), expr(v), loc(l))
+            format!("(setField {} {} {} {} {})", esc(n), i.as_ref().map(expr).unwrap_or_else(|| "(lit null)".into()), esc(f), expr(v), loc(l))
         }
         Stmt::SetIndex(n, i, v, l) => format!("(setIndex {} {} {} {})", esc(n), expr(i), expr(v), loc(l)),
         Stmt::Emit(n, a, _) => format!("(emit {} {})", esc(n), list(a)),

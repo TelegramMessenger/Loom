@@ -1,0 +1,295 @@
+use super::effects::Effects;
+use super::list::inset;
+use super::motion::{Motion, Paces, Stage, Track};
+use super::paint::Paint;
+use crate::hashing::Map;
+use crate::layout::page::PageLayout;
+use crate::layout::style::flag;
+use crate::layout::tree::{Kind, NIL};
+use crate::model::Frame;
+use crate::session::Session;
+use loom_motion::Curve;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Update {
+    pub curve: Curve,
+    pub only_moves: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Shift {
+    carried: [f64; 2],
+    slid: [f64; 2],
+}
+
+struct Slide {
+    track: Track<[f64; 2]>,
+    paint: u32,
+    shown: [f64; 2],
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Scrolled {
+    pub moved: bool,
+    pub carry: [f64; 2],
+    pub slide: [f64; 2],
+}
+
+#[derive(Default)]
+pub(crate) struct Updates {
+    pub now: Option<Update>,
+    next: Option<Update>,
+    pub left: Map<u32, Frame>,
+    shifts: Map<u32, Shift>,
+    slides: Map<u32, Slide>,
+    pub carriers: Vec<u32>,
+    offsets: Vec<(u32, [f64; 2])>,
+    last_offsets: Vec<(u32, [f64; 2])>,
+    pub scrolled: Scrolled,
+    pub records: bool,
+    pub hidden: Vec<(u32, bool)>,
+    pub restructured: bool,
+    pub rearranged: bool,
+    asked: Option<Update>,
+    announced: u64,
+}
+
+fn sum(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+pub(crate) fn is_near(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01
+}
+
+impl Updates {
+    pub fn begin(&mut self) {
+        std::mem::swap(&mut self.offsets, &mut self.last_offsets);
+        self.offsets.clear();
+        self.scrolled = Scrolled::default();
+        self.now = self.next.take();
+    }
+
+    pub fn end(&mut self) {
+        self.now = None;
+        self.left.clear();
+        self.shifts.clear();
+        self.carriers.clear();
+    }
+
+    pub fn forget(&mut self, e: u32) {
+        self.left.remove(&e);
+        self.shifts.remove(&e);
+        self.slides.remove(&e);
+    }
+
+    pub fn slide(&self, e: u32) -> [f64; 2] {
+        self.slides.get(&e).map_or([0.0; 2], |slide| slide.shown)
+    }
+
+    fn lend(&mut self, update: Update) {
+        let Some(known) = self.next else {
+            self.next = Some(update);
+            return;
+        };
+        let curve = if known.curve.duration > update.curve.duration { known.curve } else { update.curve };
+        self.next = Some(Update { curve, only_moves: update.only_moves && known.only_moves });
+    }
+}
+
+impl PageLayout {
+    pub(crate) fn enter_scroll(&mut self, e: u32, stage: &Stage) -> bool {
+        let offset = self.layout.tree.offset(e);
+        let offset = [offset.x, offset.y];
+        let is_still = self.movers.is_still || stage.is_tracking;
+        let paint = self.movers.paint;
+        let updates = &mut self.movers.updates;
+        updates.offsets.push((e, offset));
+        let last = updates.last_offsets.iter().find(|last| last.0 == e);
+        updates.scrolled = Scrolled { moved: last.is_some_and(|last| last.1 != offset), ..Scrolled::default() };
+        if updates.shifts.is_empty() && updates.slides.is_empty() {
+            return false;
+        }
+        let known = updates.slides.remove(&e);
+        let mut slide = known.unwrap_or(Slide { track: Track::new([0.0; 2]), paint: 0, shown: [0.0; 2] });
+        if let Some(shift) = updates.shifts.get(&e) {
+            (updates.scrolled.moved, updates.scrolled.carry) = (false, shift.carried);
+            if slide.paint != paint {
+                slide.paint = paint;
+                if shift.slid != [0.0; 2] {
+                    let now = slide.track.value(stage.time);
+                    slide.track = Track::new([now[0] - shift.slid[0], now[1] - shift.slid[1]]);
+                }
+            }
+        }
+        let curve = updates.now.map(|update| update.curve).filter(|_| !is_still);
+        slide.shown = slide.track.aim([0.0; 2], Paces::of(curve, stage.time), false, stage.time);
+        updates.scrolled.slide = slide.shown;
+        let runs = slide.track.runs();
+        if runs {
+            updates.slides.insert(e, slide);
+        }
+        runs
+    }
+
+    pub(crate) fn is_carried(&self, e: u32) -> bool {
+        let tree = &self.layout.tree;
+        let carriers = &self.movers.updates.carriers;
+        let mut at = tree.n(e).parent;
+        while at != NIL && !matches!(tree.n(at).kind, Kind::Scroll | Kind::HScroll) {
+            if carriers.contains(&at) {
+                return true;
+            }
+            at = tree.n(at).parent;
+        }
+        false
+    }
+
+    pub(crate) fn is_hollow(&self, e: u32, kind: Kind, paint: &Paint, effects: &Effects) -> bool {
+        let is_quiet = effects.motions.is_none() || {
+            let bare = Effects { motions: None, ..effects.clone() };
+            bare == Effects::default()
+        };
+        let is_frame = matches!(
+            kind,
+            Kind::VStack
+                | Kind::HStack
+                | Kind::ZStack
+                | Kind::Spacer
+                | Kind::Button
+                | Kind::List
+                | Kind::HList
+                | Kind::Grid
+                | Kind::Wrap
+                | Kind::Fits
+                | Kind::Rect
+                | Kind::Circle
+        );
+        is_frame
+            && is_quiet
+            && (effects.motions.is_some() || *effects == Effects::default())
+            && paint.opacity == 1.0
+            && !(paint.border > 0.0)
+            && !paint.clips
+            && !self.poses.contains_key(&e)
+            && self.fill_ink(kind, paint).1.is_none()
+    }
+
+    pub(crate) fn layer(&self, e: u32, frame: Frame) -> Frame {
+        if self.paints[e as usize].insets { inset(frame, self.insets(e)) } else { frame }
+    }
+
+    fn was_hidden(&self, e: u32) -> bool {
+        let known = self.movers.updates.hidden.iter().find(|known| known.0 == e);
+        known.map_or_else(|| self.layout.tree.style(e).has(flag::HIDDEN), |known| known.1)
+    }
+
+    fn was_shown(&self, e: u32) -> bool {
+        let tree = &self.layout.tree;
+        let mut at = e;
+        while at != NIL {
+            if self.was_hidden(at) {
+                return false;
+            }
+            at = tree.n(at).parent;
+        }
+        true
+    }
+
+    pub(crate) fn record(&mut self, e: u32, owns: bool) {
+        let node = self.layout.tree.n(e);
+        let (kind, frame) = (node.kind, node.frame);
+        if kind.transparent() || frame == Frame::default() || !self.was_shown(e) {
+            return;
+        }
+        let effects = self.effects.get(&e).cloned().unwrap_or_default();
+        let owns = owns || effects.motions.is_some();
+        if !self.movers.motions.contains_key(&e) {
+            let layer = self.layer(e, frame);
+            let model = self.model(e, kind, &self.paints[e as usize], &effects, layer);
+            let traits = self.traits(e, kind);
+            self.movers.add(e, Motion::new(&model, &traits));
+        }
+        if !owns {
+            if let Some(motion) = self.movers.motions.get_mut(&e) {
+                motion.lent = true;
+            }
+            self.movers.lending = true;
+            self.layout.tree.forget_reach(e);
+        }
+    }
+
+    pub(crate) fn begin_update(&mut self, session: &Session<'_>) {
+        let updates = &mut self.movers.updates;
+        let duration = f64::from(session.animation_ms()) / 1000.0;
+        let is_asked = duration > 0.0 && updates.announced != session.revision();
+        updates.asked =
+            is_asked.then(|| Update { curve: Curve::named("easeOut", duration, 0.0), only_moves: false });
+        updates.records = is_asked;
+        updates.rearranged = false;
+        updates.hidden.clear();
+        self.pinned.clear();
+        self.layout.left_offsets.clear();
+        let follows = is_asked || self.structural_animation > 0.0;
+        self.layout.left_places = follows.then(Vec::new);
+    }
+
+    pub(crate) fn announce_update(&mut self, session: &Session<'_>) {
+        self.movers.updates.announced = session.revision();
+        self.movers.updates.records = false;
+        let Some(places) = self.layout.left_places.take() else { return };
+        let asked = self.movers.updates.asked.take();
+        let grows = |&(e, old): &(u32, Frame)| {
+            let node = self.layout.tree.n(e);
+            node.kind == Kind::TextField && node.frame.height != old.height
+        };
+        let is_structural = self.movers.updates.rearranged;
+        let structural = (self.structural_animation > 0.0 && (is_structural || places.iter().any(grows)))
+            .then(|| Update { curve: Curve::named("easeOut", self.structural_animation, 0.0), only_moves: true });
+        let Some(update) = asked.or(structural) else { return };
+        for (e, old) in places {
+            let node = self.layout.tree.n(e);
+            if !self.layout.tree.is_live(e) || node.kind.transparent() || !self.was_shown(e) {
+                continue;
+            }
+            let layer = self.layer(e, old);
+            self.movers.updates.left.entry(e).or_insert(layer);
+            self.movers.lending = true;
+            self.layout.tree.forget_reach(e);
+        }
+        self.shift_scrolls();
+        self.movers.updates.lend(update);
+    }
+
+    fn shift_scrolls(&mut self) {
+        let offsets = std::mem::take(&mut self.layout.left_offsets);
+        for (at, &(scroll, old)) in offsets.iter().enumerate() {
+            let tree = &self.layout.tree;
+            if !tree.is_live(scroll) || offsets[..at].iter().any(|known| known.0 == scroll) {
+                continue;
+            }
+            let now = tree.offset(scroll);
+            let by = [now.x - old.x, now.y - old.y];
+            if by == [0.0; 2] {
+                continue;
+            }
+            let held = if tree.n(scroll).kind == Kind::HScroll {
+                by[1]
+            } else {
+                let pinned = self.pinned.iter().find(|pinned| pinned.0 == scroll);
+                let drift = pinned.and_then(|(_, rows)| self.drift(scroll, rows));
+                drift.unwrap_or(if tree.sticks_to_bottom(scroll) { 0.0 } else { by[1] })
+            };
+            let slid = by[1] - held;
+            let slid = [0.0, if slid.abs() < 0.01 { 0.0 } else { slid }];
+            let shift = self.movers.updates.shifts.entry(scroll).or_default();
+            shift.carried = sum(shift.carried, [by[0], held]);
+            shift.slid = sum(shift.slid, slid);
+        }
+        self.layout.left_offsets = offsets;
+    }
+
+    pub(crate) fn is_in_list(&self, e: u32) -> bool {
+        matches!(self.layout.tree.host_kind(e), Some(Kind::List | Kind::HList))
+    }
+}

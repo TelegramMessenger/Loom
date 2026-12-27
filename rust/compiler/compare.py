@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from corpus import generated, standalone
+from test_inputs import swift_test_inputs
 
 
 def screens(repo):
@@ -110,24 +111,27 @@ def main():
     parser.add_argument("--dump", action="store_true")
     parser.add_argument("--generated", action="store_true")
     parser.add_argument("--samples", choices=["skins", "mockups"])
+    parser.add_argument("--swift-test-literals", action="store_true", help="Compile static Loom inputs extracted from Swift tests")
     parser.add_argument("--standalone", action="store_true")
     parser.add_argument("paths", type=Path, nargs="*")
     args = parser.parse_args()
     if args.host_modules and args.telegram:
         parser.error("--telegram already supplies the host modules")
-    if args.samples and (not args.telegram or args.paths or args.generated):
+    if args.samples and (not args.telegram or args.paths or args.generated or args.swift_test_literals):
         parser.error("--samples uses --telegram and its own inputs")
-    paths = [p.resolve() for p in args.paths] or (screens(args.telegram) if args.telegram and not args.samples else [])
+    paths = [p.resolve() for p in args.paths] or (screens(args.telegram) if args.telegram and not args.samples and not args.swift_test_literals else [])
     if args.standalone:
         if args.telegram:
             parser.error("--standalone uses an engine-only profile")
         paths.extend(standalone(Path(__file__).resolve().parents[2]))
-    if (not paths and not args.generated and not args.samples) or any("\n" in str(p) for p in paths):
+    if (not paths and not args.generated and not args.samples and not args.swift_test_literals) or any("\n" in str(p) for p in paths):
         parser.error("supply source files or --telegram <checkout>")
     with tempfile.TemporaryDirectory() as temporary:
         out = args.out or Path(temporary)
         if args.out:
             out.mkdir()
+        if args.swift_test_literals:
+            paths.extend(swift_test_inputs(Path(__file__).resolve().parents[2], out / "swift-test-inputs"))
         if args.generated:
             paths.extend(generated(out / "generated"))
         if args.samples == "skins":

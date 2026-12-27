@@ -77,6 +77,10 @@ fn swift_module_root_and_bounded_file_errors() {
     fs::write(&module, "component Tile(text) { Text(text) }").unwrap();
     let result = run("../parts.loom");
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    fs::write(root.join("label.loom"), "component Label(text) { Text(text) }").unwrap();
+    fs::write(&module, "import label from \"./label.loom\"\ncomponent Tile(text) { label.Label(text: text) }").unwrap();
+    let result = run("../parts.loom");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     fs::remove_dir_all(&folder).unwrap();
 }
 

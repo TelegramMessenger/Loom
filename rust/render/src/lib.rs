@@ -24,3 +24,4 @@ pub mod vector;
 
 pub mod picture;
 pub mod picture_layer;
+pub mod scene_drawing;
