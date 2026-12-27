@@ -772,9 +772,10 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
         let slides = live.page.slide_targets();
+        let (moving, due) = live.page.motion_schedule();
         let snapshot = live.page.snapshot().ok()?;
-        let mut w = frame::Writer(vec![snapshot.moves_on.into()]);
-        w.floats(&[snapshot.session.next_deadline().unwrap_or(f64::INFINITY)])?;
+        let mut w = frame::Writer(vec![moving.into()]);
+        w.floats(&[due])?;
         let instances = snapshot.session.instances();
         let revision = snapshot.session.revision();
         let scan = if live.scrolls.revision == revision {

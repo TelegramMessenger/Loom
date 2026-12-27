@@ -309,7 +309,7 @@ pub(super) fn draw(
         pen.round_stroke(frame, ring, model.line_width, ink);
     }
     if now.is_some() && (model.is_animating() || spin.is_some()) {
-        pen.again(FRAME);
+        pen.endless(FRAME);
     }
 }
 

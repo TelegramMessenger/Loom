@@ -684,6 +684,7 @@ static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
 }
 
 static const uint32_t shaderGroup = 41;
+static const uint32_t displacementGroup = 44;
 static const uint32_t wallpaperPattern = 42;
 static const uint32_t rowPinned = 43;
 static NSUInteger frameDepth;
@@ -692,6 +693,7 @@ static BOOL beganFrame;
 @interface LoomMacImagePaint : NSObject {
 @public
     CGImageRef _image;
+    NSInteger _job;
     CGFloat _scale;
     CALayerContentsGravity _gravity;
     BOOL _clips, _antialiased;
@@ -702,16 +704,51 @@ static BOOL beganFrame;
 - (void)dealloc { if (_image) CGImageRelease(_image); }
 @end
 
-id LoomMacPaint(LoomMacLayerPaint paint) { return [paint copy]; }
+static NSMutableArray<LoomMacImagePaint *> *paintPool;
+
+static LoomMacImagePaint *takePaint(void) {
+    if (paintPool.count) {
+        LoomMacImagePaint *p = paintPool.lastObject;
+        [paintPool removeLastObject];
+        return p;
+    }
+    return [LoomMacImagePaint new];
+}
+
+static void recyclePaint(const void *key, const void *value, void *context) {
+    (void)key; (void)context;
+    id obj = (__bridge id)value;
+    if ([obj isKindOfClass:LoomMacImagePaint.class]) {
+        LoomMacImagePaint *p = obj;
+        if (p->_image) { CGImageRelease(p->_image); p->_image = NULL; }
+        p->_gravity = nil;
+        p->_job = -1;
+        if (!paintPool) paintPool = [NSMutableArray arrayWithCapacity:64];
+        if (paintPool.count < 256) [paintPool addObject:p];
+    }
+}
 
 id LoomMacPaintImage(CGImageRef image, CGFloat scale, CALayerContentsGravity gravity, BOOL clips, CGRect center, BOOL antialiased) {
-    LoomMacImagePaint *p = [LoomMacImagePaint new];
+    LoomMacImagePaint *p = takePaint();
     p->_image = image ? CGImageRetain(image) : NULL;
+    p->_job = -1;
     p->_scale = scale;
     p->_gravity = gravity;
     p->_clips = clips;
     p->_center = center;
     p->_antialiased = antialiased;
+    return p;
+}
+
+id LoomMacPaintDeferred(NSInteger job, CGFloat scale, CALayerContentsGravity gravity) {
+    LoomMacImagePaint *p = takePaint();
+    p->_image = NULL;
+    p->_job = job;
+    p->_scale = scale;
+    p->_gravity = gravity;
+    p->_clips = NO;
+    p->_center = CGRectMake(0, 0, 1, 1);
+    p->_antialiased = YES;
     return p;
 }
 
@@ -731,6 +768,7 @@ id LoomMacPaintImage(CGImageRef image, CGFloat scale, CALayerContentsGravity gra
     NSMutableArray<LoomDisplayLayer *> *_plainPool;
     NSMutableArray<LoomDisplayShapeLayer *> *_shapePool;
     NSMutableArray<LoomDisplayGradientLayer *> *_gradientPool;
+    NSUInteger _clean28, _clean4, _cleanRes, _cleanPlain, _cleanShape, _cleanGrad;
     NSString *_fallbackReason;
     NSMutableSet<NSString *> *_missingPictures;
     NSMapTable<NSNumber *,CALayer *> *_pinned;
@@ -768,6 +806,8 @@ static LoomDisplayShapeLayer *dequeueShape(LoomMacDisplay *display) {
     if (display->_shapePool.count) {
         LoomDisplayShapeLayer *s = display->_shapePool.lastObject;
         [display->_shapePool removeLastObject];
+        if (display->_shapePool.count < display->_cleanShape) display->_cleanShape = display->_shapePool.count;
+        if (s.superlayer) [s removeFromSuperlayer];
         return s;
     }
     return [[LoomDisplayShapeLayer alloc] init];
@@ -779,11 +819,15 @@ static LoomDisplayLayer *dequeuePlain(LoomMacDisplay *display, uint32_t kind) {
     if (same.count) {
         LoomDisplayLayer *dl = same.lastObject;
         [same removeLastObject];
+        if (bucket == 1 && same.count < display->_clean28) display->_clean28 = same.count;
+        else if (bucket == 2 && same.count < display->_clean4) display->_clean4 = same.count;
+        else if (bucket == 3 && same.count < display->_cleanRes) display->_cleanRes = same.count;
         return dl;
     }
     if (display->_plainPool.count) {
         LoomDisplayLayer *dl = display->_plainPool.lastObject;
         [display->_plainPool removeLastObject];
+        if (display->_plainPool.count < display->_cleanPlain) display->_cleanPlain = display->_plainPool.count;
         dl->_poolKind = bucket;
         return dl;
     }
@@ -794,7 +838,6 @@ static LoomDisplayLayer *dequeuePlain(LoomMacDisplay *display, uint32_t kind) {
 
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if (!layer) return;
-    [layer removeFromSuperlayer];
     if ([layer isKindOfClass:LoomDisplayLayer.class]) {
         LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
         uint32_t d = dl->_dirty;
@@ -811,7 +854,6 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
             }
             if (bucket == 3 && !(d & (LoomDirtyMask | LoomDirtyBg | LoomDirtyBorder | LoomDirtyOpacity | LoomDirtyShadow | LoomDirtyTransform)) && display->_poolRes.count < 512) {
                 if (d & LoomDirtySublayers) { dl.sublayers = nil; dl->_dirty &= ~LoomDirtySublayers; }
-                if (d & LoomDirtyContents) dl.contents = nil;
                 [display->_poolRes addObject:dl];
                 return;
             }
@@ -821,6 +863,7 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
                 return;
             }
         }
+        [dl removeFromSuperlayer];
         if (d & LoomDirtySublayers) dl.sublayers = nil;
         if (d & LoomDirtyMask) { retireObject(dl.mask); dl.mask = nil; }
         if (d & LoomDirtyContents) dl.contents = nil;
@@ -857,9 +900,50 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
         [display->_gradientPool addObject:gl];
         return;
     }
+    [layer removeFromSuperlayer];
     layer.sublayers = nil;
     if (layer.mask) { retireObject(layer.mask); layer.mask = nil; }
     retireObject(layer);
+}
+
+static void finishPooledLayers(LoomMacDisplay *display) {
+    NSUInteger n = display->_pool28.count;
+    for (NSUInteger i = display->_clean28; i < n; i++) {
+        CALayer *l = [display->_pool28 objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_clean28 = n;
+    n = display->_pool4.count;
+    for (NSUInteger i = display->_clean4; i < n; i++) {
+        CALayer *l = [display->_pool4 objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_clean4 = n;
+    n = display->_poolRes.count;
+    for (NSUInteger i = display->_cleanRes; i < n; i++) {
+        LoomDisplayLayer *dl = [display->_poolRes objectAtIndex:i];
+        if (dl.superlayer) [dl removeFromSuperlayer];
+        if (dl->_dirty & LoomDirtyContents) dl.contents = nil;
+    }
+    display->_cleanRes = n;
+    n = display->_plainPool.count;
+    for (NSUInteger i = display->_cleanPlain; i < n; i++) {
+        CALayer *l = [display->_plainPool objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_cleanPlain = n;
+    n = display->_shapePool.count;
+    for (NSUInteger i = display->_cleanShape; i < n; i++) {
+        CALayer *l = [display->_shapePool objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_cleanShape = n;
+    n = display->_gradientPool.count;
+    for (NSUInteger i = display->_cleanGrad; i < n; i++) {
+        CALayer *l = [display->_gradientPool objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_cleanGrad = n;
 }
 
 + (void)performFrame:(void (NS_NOESCAPE ^)(void))updates {
@@ -1001,13 +1085,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 return false;
             }
             BOOL mask = s->kind == 18;
-            if (!mask && s->kind != shaderGroup && s->kind != LoomMacResourceShader && s->kind != LoomMacResourceGlass && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
-            id prepared = !mask && display.resourceContent ? display.resourceContent(s->kind == shaderGroup ? LoomMacResourceShader : s->kind,identity,instance,frame) : nil;
+            uint32_t resource = s->kind == displacementGroup ? LoomMacResourceGlass : s->kind == shaderGroup ? LoomMacResourceShader : s->kind;
+            if (!mask && resource != LoomMacResourceShader && resource != LoomMacResourceGlass && (resource < LoomMacResourceText || resource > LoomMacResourceControl)) return true;
+            id prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame) : nil;
             CALayer *content = [prepared isKindOfClass:CALayer.class] ? prepared : nil;
             NSString *name = nil;
             if (!prepared) {
                 name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-                content = !mask && display.resourceLayer ? display.resourceLayer(s->kind == shaderGroup ? LoomMacResourceShader : s->kind,identity,instance,name,frame) : nil;
+                content = !mask && display.resourceLayer ? display.resourceLayer(resource,identity,instance,name,frame) : nil;
                 if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
                     content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
                 }
@@ -1068,7 +1153,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 parent.sublayers = order;
                 return true;
             }
-            if (s->kind == shaderGroup) parent = getLayer(display->_inputs, identifier);
+            if (s->kind == shaderGroup || s->kind == displacementGroup) parent = getLayer(display->_inputs, identifier);
             if (count == 0) {
                 if (s->kind == 19) {
                     if (parent.sublayers.count) parent.sublayers = nil;
@@ -1107,8 +1192,12 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
         }
         case 5:
+            finishPooledLayers(display);
             if (!frameDepth) { [CATransaction commit]; beganFrame = NO; }
-            if (CFDictionaryGetCount(display->_prepared)) CFDictionaryRemoveAllValues(display->_prepared);
+            if (CFDictionaryGetCount(display->_prepared)) {
+                CFDictionaryApplyFunction(display->_prepared, recyclePaint, NULL);
+                CFDictionaryRemoveAllValues(display->_prepared);
+            }
             if (display->_preparedSources && CFDictionaryGetCount(display->_preparedSources)) CFDictionaryRemoveAllValues(display->_preparedSources);
             return true;
         case 10: {
@@ -1121,7 +1210,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
         }
         case 6:
-            if (CFDictionaryGetCount(display->_prepared)) CFDictionaryRemoveAllValues(display->_prepared);
+            if (CFDictionaryGetCount(display->_prepared)) {
+                CFDictionaryApplyFunction(display->_prepared, recyclePaint, NULL);
+                CFDictionaryRemoveAllValues(display->_prepared);
+            }
             if (display->_preparedSources && CFDictionaryGetCount(display->_preparedSources)) CFDictionaryRemoveAllValues(display->_preparedSources);
             return true;
         case 7:
@@ -1150,6 +1242,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (display->_gradientPool.count) {
                 layer = display->_gradientPool.lastObject;
                 [display->_gradientPool removeLastObject];
+                if (display->_gradientPool.count < display->_cleanGrad) display->_cleanGrad = display->_gradientPool.count;
             } else {
                 layer = [[LoomDisplayGradientLayer alloc] init];
             }
@@ -1779,7 +1872,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         }
         default: {
             id prepared = getObj(display->_prepared, identifier);
-            if (prepared && ![prepared isKindOfClass:CALayer.class]) {
+            if ([prepared isKindOfClass:LoomMacImagePaint.class]) {
+                LoomMacImagePaint *p = prepared;
+                CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;
                 if (dl) {
                     if (dl->_dirty & LoomDirtySublayers) {
                         dl.sublayers = nil;
@@ -1790,48 +1885,35 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                         dl->_mContentsRect = unit;
                         dl.contentsRect = unit;
                     }
-                    if ([prepared isKindOfClass:LoomMacImagePaint.class]) {
-                        LoomMacImagePaint *p = prepared;
-                        CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;
-                        dlSetEdges(dl, edges);
-                        if (dl->_mScale != p->_scale) { dl->_mScale = p->_scale; dl.contentsScale = p->_scale; }
-                        if (dl->_mGravity != p->_gravity && ![dl->_mGravity isEqualToString:p->_gravity]) {
-                            dl->_mGravity = p->_gravity;
-                            dl.contentsGravity = p->_gravity;
-                        }
-                        dlSetClips(dl, p->_clips || s->radii[0] > 0);
-                        if (!CGRectEqualToRect(dl->_mCenter, p->_center)) { dl->_mCenter = p->_center; dl.contentsCenter = p->_center; }
-                        dl.contents = (__bridge id)p->_image;
-                        dl->_dirty |= LoomDirtyContents;
-                    } else {
-                        dlSetEdges(dl, kAllEdges);
-                        ((LoomMacLayerPaint)prepared)(dl);
-                        dl->_mScale = dl.contentsScale;
-                        dl->_mGravity = dl.contentsGravity;
-                        dl->_mClips = dl.masksToBounds;
-                        dl->_mCenter = dl.contentsCenter;
-                        if (dl->_mClips) dl->_dirty |= LoomDirtyClip;
-                        else dl->_dirty &= ~LoomDirtyClip;
-                        dl->_dirty |= LoomDirtyContents;
-                        if (s->radii[0] > 0) dlSetClips(dl, YES);
+                    dlSetEdges(dl, edges);
+                    if (dl->_mScale != p->_scale) { dl->_mScale = p->_scale; dl.contentsScale = p->_scale; }
+                    if (dl->_mGravity != p->_gravity && ![dl->_mGravity isEqualToString:p->_gravity]) {
+                        dl->_mGravity = p->_gravity;
+                        dl.contentsGravity = p->_gravity;
                     }
+                    dlSetClips(dl, p->_clips || s->radii[0] > 0);
+                    if (!CGRectEqualToRect(dl->_mCenter, p->_center)) { dl->_mCenter = p->_center; dl.contentsCenter = p->_center; }
+                    if (p->_job >= 0) {
+                        if (display.bindDeferredPaint) display.bindDeferredPaint(p->_job, dl);
+                    } else {
+                        dl.contents = (__bridge id)p->_image;
+                    }
+                    dl->_dirty |= LoomDirtyContents;
                     dlSetCorners(dl, s->radii[0], kAllCorners, NO);
                 } else {
                     if (layer.sublayers.count) layer.sublayers = nil;
-                    if ([prepared isKindOfClass:LoomMacImagePaint.class]) {
-                        LoomMacImagePaint *p = prepared;
-                        CAEdgeAntialiasingMask edges = (p->_antialiased || s->radii[0] > 0) ? kAllEdges : 0;
-                        if (layer.edgeAntialiasingMask != edges) layer.edgeAntialiasingMask = edges;
-                        if (layer.contentsScale != p->_scale) layer.contentsScale = p->_scale;
-                        if (layer.contentsGravity != p->_gravity) layer.contentsGravity = p->_gravity;
-                        if (layer.masksToBounds != p->_clips) layer.masksToBounds = p->_clips;
-                        if (!CGRectEqualToRect(layer.contentsCenter, p->_center)) layer.contentsCenter = p->_center;
-                        layer.contents = (__bridge id)p->_image;
+                    if (layer.edgeAntialiasingMask != edges) layer.edgeAntialiasingMask = edges;
+                    if (layer.contentsScale != p->_scale) layer.contentsScale = p->_scale;
+                    if (layer.contentsGravity != p->_gravity) layer.contentsGravity = p->_gravity;
+                    BOOL clips = p->_clips || s->radii[0] > 0;
+                    if (layer.masksToBounds != clips) layer.masksToBounds = clips;
+                    if (!CGRectEqualToRect(layer.contentsCenter, p->_center)) layer.contentsCenter = p->_center;
+                    if (p->_job >= 0) {
+                        if (display.bindDeferredPaint) display.bindDeferredPaint(p->_job, layer);
                     } else {
-                        ((LoomMacLayerPaint)prepared)(layer);
+                        layer.contents = (__bridge id)p->_image;
                     }
                     layer.cornerRadius = s->radii[0];
-                    if (s->radii[0] > 0) layer.masksToBounds = YES;
                 }
                 break;
             }
@@ -1857,7 +1939,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (s->args[2]) text.truncationMode = kCATruncationEnd;
                 content = text;
             }
-            if (s->kind == shaderGroup) {
+            if (s->kind == shaderGroup || s->kind == displacementGroup) {
                 if (dl) dl->_dirty |= LoomDirtyUnpoolable;
                 if (!display->_inputs) display->_inputs = CFDictionaryCreateMutable(NULL, 8, NULL, &kCFTypeDictionaryValueCallBacks);
                 CALayer *input = getLayer(display->_inputs, identifier) ?: CALayer.layer;
@@ -1865,7 +1947,17 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 input.bounds = CGRectMake(s->frame[0],s->frame[1],s->frame[2],s->frame[3]);
                 input.position = CGPointZero;
                 CALayer *source = getLayer(display->_preparedSources, identifier);
-                if (input.superlayer != source) [source addSublayer:input];
+                if (s->kind == displacementGroup) {
+                    source = content.sublayers.firstObject;
+                    input.bounds = CGRectMake(s->args[0], s->args[1], s->args[2], s->args[3]);
+                    input.position = CGPointMake(s->args[0] - s->frame[0], s->args[1] - s->frame[1]);
+                    input.name = @"loom.displacementMap";
+                    input.zPosition = -1;
+                }
+                if (input.superlayer != source) {
+                    if (s->kind == displacementGroup) [source insertSublayer:input atIndex:0];
+                    else [source addSublayer:input];
+                }
                 setObj(display->_inputs, identifier, input);
             }
             if (s->kind >= LoomMacResourceText && s->kind <= LoomMacResourceVector) {

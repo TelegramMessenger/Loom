@@ -2,6 +2,7 @@ use std::ops::{Deref, DerefMut};
 
 pub(super) struct WindowTable<T> {
     storage: Vec<T>,
+    scratch: Vec<T>,
     start: usize,
 }
 
@@ -9,6 +10,7 @@ impl<T> Default for WindowTable<T> {
     fn default() -> Self {
         Self {
             storage: Vec::new(),
+            scratch: Vec::new(),
             start: 0,
         }
     }
@@ -40,11 +42,12 @@ impl<'a, T> IntoIterator for &'a WindowTable<T> {
 impl<T: Copy> WindowTable<T> {
     pub(super) fn clear(&mut self) {
         self.storage.clear();
+        self.scratch.clear();
         self.start = 0;
     }
 
     pub(super) fn capacity_bytes(&self) -> usize {
-        self.storage.capacity() * size_of::<T>()
+        (self.storage.capacity() + self.scratch.capacity()) * size_of::<T>()
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
@@ -53,26 +56,26 @@ impl<T: Copy> WindowTable<T> {
 
     pub(super) fn push(&mut self, value: T) {
         if self.storage.len() == self.storage.capacity() && self.start != 0 {
-            self.packed();
+            let _ = self.packed_with_scratch();
         }
         self.storage.push(value);
     }
 
     pub(super) fn extend_from_slice(&mut self, values: &[T]) {
         if values.len() > self.storage.capacity() - self.storage.len() && self.start != 0 {
-            self.packed();
+            let _ = self.packed_with_scratch();
         }
         self.storage.extend_from_slice(values);
     }
 
-    pub(super) fn packed(&mut self) -> &mut Vec<T> {
+    pub(super) fn packed_with_scratch(&mut self) -> (&mut Vec<T>, &mut Vec<T>) {
         if self.start != 0 {
             let len = self.len();
             self.storage.copy_within(self.start.., 0);
             self.storage.truncate(len);
             self.start = 0;
         }
-        &mut self.storage
+        (&mut self.storage, &mut self.scratch)
     }
 
     pub(super) fn slide(&mut self, prefix: usize, spans: &[(u32, u32)], len: usize) -> bool {

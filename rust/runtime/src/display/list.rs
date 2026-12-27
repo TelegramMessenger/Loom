@@ -507,6 +507,7 @@ impl PageLayout {
         let ticks = self.text_morphs.tick(stage)
             | self.counters.tick(stage)
             | self.text_paths.tick(stage)
+            | (!self.native_loops && self.text_rolls.tick(stage))
             | self.image_fades.tick(stage)
             | self.step_scales.tick(&self.layout.tree, stage);
         let flat = if skip_flat {

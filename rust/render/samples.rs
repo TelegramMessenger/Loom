@@ -4,6 +4,7 @@ use super::{
     LottieImage, STORE, hosted, loom_image_frame_count, loom_image_height,
     loom_image_lottie_exists, loom_image_session, loom_image_stamp, loom_image_width, still,
 };
+pub(in crate::desktop) use super::soft::loom_image_blur;
 pub use loom_render::sampling::Sampling;
 use loom_render::sampling::{Step, bytes, gray_bgra, sample};
 use std::{collections::HashMap, marker::PhantomData, rc::Rc};

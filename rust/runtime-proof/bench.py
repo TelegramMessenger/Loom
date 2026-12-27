@@ -95,7 +95,7 @@ def measure_rust(rust, bundle, env):
         return [opened + f"\t{rss}"] + [line + "\t0" for line in remaining.splitlines()]
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--recorder", type=Path, default=OUT / "swift/release/loom-runtime-record")
     parser.add_argument("--bundles", type=Path, default=OUT / "proof/bench")
@@ -128,22 +128,35 @@ def main():
             projection.replace(bundle / "projection")
         env = host_environment(args.recorder, bundle, bundle)
 
-    samples = {}
-    for _ in range(5):
+    expected_operations = {
+        "list": {"open default", "update", "scrollIfPresent", "idle"},
+        "game": {"frame"},
+    }
+    samples: dict[str, list[float]] = {}
+    for run in range(1, 6):
         for page in (("list",) if args.rust else ("list", "game")):
             if args.rust:
                 rows = measure_rust(args.rust, bundle, env)
             else:
                 rows = subprocess.check_output([args.recorder, "bench", folder / page], text=True).splitlines()
+            expected = expected_operations[page]
+            observations: dict[str, tuple[str, str]] = {}
             for row in rows:
                 _, op, duration, rss = row.split("\t")
+                if op not in expected:
+                    continue
+                if op in observations:
+                    raise ValueError(f"{page} run {run}: duplicate operation {op!r}")
+                observations[op] = (duration, rss)
+            missing = expected - observations.keys()
+            if missing:
+                raise ValueError(
+                    f"{page} run {run}: missing operations: {', '.join(sorted(missing))}"
+                )
+            for op, (duration, rss) in observations.items():
                 if page == "list" and op == "open default":
                     samples.setdefault("open page RSS (MiB)", []).append(int(rss) / 1048576)
-                if page == "game" and op != "frame" or page == "list" and op not in ("open default", "update", "scrollIfPresent", "idle"):
-                    continue
                 samples.setdefault(page + " " + op + " (ms)", []).append(int(duration) / 1e6)
-    if len(samples) != (5 if args.rust else 6) or any(len(values) != 5 for values in samples.values()):
-        raise ValueError("expected five observations for each operation")
     for name, values in samples.items():
         print(f"{name}: {median(values):.4f} [{min(values):.4f}, {max(values):.4f}]")
     (folder / ("rust-samples.json" if args.rust else "samples.json")).write_text(json.dumps(samples, indent=2) + "\n")

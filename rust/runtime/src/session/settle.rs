@@ -9,6 +9,10 @@ pub(super) struct Settled {
 }
 
 impl Settled {
+    pub(super) fn mark(&self) -> ArenaMark {
+        self.mark
+    }
+
     pub(super) fn prepare(&self, old: &Arena, next: &mut Arena) {
         next.reserve_for(old, self.mark);
     }

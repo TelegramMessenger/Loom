@@ -39,7 +39,7 @@ impl Window {
         }
     }
 
-    fn of(rows: Vec<u32>) -> Self {
+    pub(super) fn of(rows: Vec<u32>) -> Self {
         let mut best = 0..0;
         let mut start = 0;
         for at in 1..=rows.len() {
@@ -85,6 +85,8 @@ pub(super) struct List {
     pub(super) instance: u32,
     pub(super) seen: Option<(Value, u32)>,
     pub(super) patched: Option<(Value, Range<usize>)>,
+    pub(super) pending_edit: Option<(Edit, Edit)>,
+    pub(super) pending_touched: Option<Vec<u32>>,
     pub(super) items: Value,
     pub(super) is_edited_in_place: bool,
 }
@@ -288,6 +290,8 @@ impl Turn<'_, '_> {
                     items,
                     seen: None,
                     patched: None,
+                    pending_edit: None,
+                    pending_touched: None,
                     is_edited_in_place,
                 },
             );

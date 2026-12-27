@@ -45,6 +45,7 @@ pub struct ControlPage {
     poses: Vec<ProjectivePose>,
     revision: u64,
     targets: Vec<Target>,
+    cursors: Vec<String>,
     sliders: Vec<super::tracking::SliderInput>,
     pub(crate) choices: Vec<ChoiceInput>,
     pub scale: f64,
@@ -112,6 +113,7 @@ fn read_properties(
     node: &mut HitNode,
     focus: &mut FocusNode,
     target: &mut Target,
+    cursors: &mut Vec<String>,
 ) -> Result<f64> {
     let control = &mut target.control;
     let mut z = 0.;
@@ -156,7 +158,10 @@ fn read_properties(
             58 => control.disabled = values.truth(v)?,
             61 => target.on_menu = p.action,
             62 => control.tap_on_press = values.truth(v)?,
-            69 => focus.silent = matches!(v, Value::String(s) if values.string(s)? == "none"),
+            69 => {
+                focus.silent = matches!(v, Value::String(s) if values.string(s)? == "none");
+                target.role_none = focus.silent;
+            }
             74 => target.on_drag = p.action,
             59 | 288 => target.press_feedback |= color(v)?,
             75 | 76 | 78 | 82 | 83 | 84 | 85 | 87 | 88 | 89 | 96 | 109 | 110 | 135 | 183 | 249
@@ -202,6 +207,15 @@ fn read_properties(
                     -1000.,
                     super::swift_min(1000., values.double(v).unwrap_or_default()),
                 )
+            }
+            181 => {
+                let text = values.text(v)?;
+                if text.is_empty() {
+                    target.cursor = None;
+                } else {
+                    cursors.push(text);
+                    target.cursor = Some((cursors.len() - 1) as u32);
+                }
             }
             184 => target.on_drop = p.action.is_some(),
             185 => target.on_drop_hover = p.action.is_some(),
@@ -320,6 +334,7 @@ impl ControlPage {
         self.poses.clear();
         self.focus.clear();
         self.targets.clear();
+        self.cursors.clear();
         self.sliders.clear();
         self.choices.clear();
         self.logical.clear();
@@ -369,6 +384,10 @@ impl ControlPage {
                 ),
                 is_media: n.kind == Element::Media,
                 is_color_picker: n.kind == Element::ColorPicker,
+                is_cursor_field: matches!(
+                    n.kind,
+                    Element::TextField | Element::SearchField | Element::TokenField | Element::KeyEntry
+                ),
                 ..Default::default()
             };
             target.control.kind = kind(n.kind);
@@ -397,6 +416,7 @@ impl ControlPage {
                 &mut node,
                 &mut focus,
                 &mut target,
+                &mut self.cursors,
             )?);
             if let Some(parent) = item.parent {
                 target.control.busy |= self.targets[parent as usize].control.busy;
@@ -565,7 +585,7 @@ impl ControlPage {
     pub(crate) fn written(&self) -> String {
         let tree = (&self.nodes, &self.poses, &self.edges, &self.by_element);
         let focus = (&self.focus, &self.logical, self.order.items());
-        let read = (&self.targets, &self.sliders, &self.choices, &self.z, &self.rows);
+        let read = (&self.targets, &self.cursors, &self.sliders, &self.choices, &self.z, &self.rows);
         format!("{:?}", (self.revision, tree, focus, read))
     }
 
@@ -795,6 +815,97 @@ impl ControlPage {
             }
         }
         false
+    }
+
+    pub fn cursor_name(&self, instance: u32) -> &str {
+        self.targets
+            .get(instance as usize)
+            .and_then(|t| t.cursor)
+            .and_then(|i| self.cursors.get(i as usize))
+            .map_or("", String::as_str)
+    }
+
+    pub fn cursor_at(&mut self, point: Point, button_pointer: bool) -> Option<&str> {
+        if !self.ready {
+            return None;
+        }
+        let possible = self.nodes.iter().any(|n| n.above_natives);
+        let mut cover = super::hit::NativeCover::new(possible);
+        let mut field: Option<u32> = None;
+        let mut shaped: Option<(u32, Point)> = None;
+        let mut walk = super::hit::HitWalk::default();
+        let tree = HitTree {
+            nodes: &mut self.nodes,
+            edges: &self.edges,
+            poses: &self.poses,
+            lazy: &[],
+            offsets: &[],
+            grid_starts: &[],
+            row_edges: &[],
+            content_poses: &[],
+        };
+        let targets = &self.targets;
+        let cursors = &self.cursors;
+        walk.first(&tree, 0, point, |hit| {
+            if cover.hides(tree.nodes, targets, hit.instance, |_| true) {
+                return false;
+            }
+            let Some(t) = targets.get(hit.instance as usize) else {
+                return false;
+            };
+            if t.is_cursor_field && !t.control.disabled {
+                field = Some(hit.instance);
+                return true;
+            }
+            if shaped.is_none() {
+                let cursor = t
+                    .cursor
+                    .and_then(|i| cursors.get(i as usize))
+                    .map_or("", String::as_str);
+                let shape = super::hover::Shape {
+                    kind: t.control.kind,
+                    cursor,
+                    interactive: t.control.interactive(),
+                    disabled: t.control.disabled,
+                    tap: t.control.tap,
+                    role: if t.role_none { "none" } else { "" },
+                };
+                if shape.belongs(button_pointer) {
+                    shaped = Some((hit.instance, hit.point));
+                }
+            }
+            false
+        });
+        drop(tree);
+        if let Some(i) = field {
+            return (!self.targets[i as usize].control.busy).then_some(super::hover::BEAM);
+        }
+        if let Some((i, local)) = shaped {
+            let t = self.targets[i as usize];
+            if t.control.busy {
+                return None;
+            }
+            let over_step = ChoiceInput::find(&self.choices, i).is_some_and(|c| c.over_step(local));
+            let cursor = t
+                .cursor
+                .and_then(|idx| self.cursors.get(idx as usize))
+                .map_or("", String::as_str);
+            let shape = super::hover::Shape {
+                kind: t.control.kind,
+                cursor,
+                interactive: t.control.interactive(),
+                disabled: t.control.disabled,
+                tap: t.control.tap,
+                role: if t.role_none { "none" } else { "" },
+            };
+            return shape.name(|| over_step);
+        }
+        None
+    }
+
+    pub fn cursor_kind_at(&mut self, point: Point, button_pointer: bool) -> Option<u32> {
+        self.cursor_at(point, button_pointer)
+            .map(super::hover::cursor_kind)
     }
 }
 

@@ -518,12 +518,6 @@ impl Pen<'_> {
         self.into
     }
 
-    pub(super) fn store_path(&mut self, path: String) -> u32 {
-        let index = self.into.paths.len() as u32;
-        self.into.paths.push(super::PathSource::Text(path.into()));
-        index
-    }
-
     pub(super) fn toggle_position(&mut self, id: InstanceId, on: bool, now: Option<f64>) -> f64 {
         let position = self.into.toggle_positions.entry(id).or_insert_with(|| super::toggle::Position::new(on));
         let (place, moving) = position.update(on, now);
@@ -1208,6 +1202,18 @@ impl PageLayout {
         into.is_complete().then_some(size)
     }
 
+    pub fn native_display_scene<'a>(&self, display: &'a super::Display, into: &'a mut Scene) -> Option<&'a Scene> {
+        if let Some(scene) = display.drawing()
+            && (scene.guarded || !scene.is_complete() || !scene.missing.iter().any(|&(e, key)| key == key::BACKDROP && self.displaces_backdrop(e)))
+        {
+            return Some(scene);
+        }
+        into.native_loops = true;
+        let complete = self.display_scene(display, into);
+        into.native_loops = false;
+        complete.then_some(into)
+    }
+
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();
@@ -1673,8 +1679,10 @@ impl Traversal<'_> {
             leaning = look.matrix;
         }
         let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
-        let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
-        if !transparent && (paint.opacity <= UNSEEN || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
+        let displacement = effects.is_some_and(|fx| fx.bends_below);
+        let leaf = leaf || displacement && !into.native_loops;
+        let held = !unseen && entrance.is_some() && paint.opacity == 0. && self.nested_entrance(e).is_some();
+        if !transparent && (paint.opacity <= UNSEEN && !held || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
             let enters = !unseen && entrance.is_some();
             let is_awaited = kind != Kind::Scene3D && self.matching.matches_views && !effects.is_some_and(|fx| self.shows_back(e, fx));
             if enters && is_awaited {
@@ -1941,7 +1949,7 @@ impl Traversal<'_> {
                 if bends && kind == Kind::Svg {
                     pen.into.missing.push((e, key::KEYFRAMES));
                 }
-                if effects.missing != 0 {
+                if effects.missing != 0 && !(displacement && pen.into.native_loops && effects.missing == key::BACKDROP) {
                     pen.into.missing.push((e, effects.missing));
                 }
             }
@@ -2008,7 +2016,9 @@ impl Traversal<'_> {
             } else if delayed.is_some() {
                 next = all_source();
             }
-            if !transparent && self.effects.has_cuts() && self.holds_cut(e, 0) {
+            if displacement {
+                pen.open(Effect::Composite(frame));
+            } else if !transparent && self.effects.has_cuts() && self.holds_cut(e, 0) {
                 pen.open(Effect::Composite(crossing(frame, clip)));
             }
             let physics_cfg = effects.and_then(|fx| fx.physics.as_deref()).cloned();

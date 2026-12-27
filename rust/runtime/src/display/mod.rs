@@ -13,6 +13,9 @@ pub(crate) use text_morph::TextMorphs;
 mod text_path;
 pub use text_path::TextPath;
 pub(crate) use text_path::TextPaths;
+mod text_roll;
+pub use text_roll::TextRoll;
+pub(crate) use text_roll::TextRolls;
 mod fill_blur;
 pub use fill_blur::FillBlur;
 pub(crate) mod pointer_tilt;
@@ -118,6 +121,10 @@ pub use timing::MotionLimits;
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
 
 impl crate::layout::page::PageLayout {
+    pub fn displaces_backdrop(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.bends_below)
+    }
+
     pub fn vector_trim(&self, element: u32) -> Option<[f64; 2]> {
         self.movers.shown(element).and_then(|shown| shown.trim)
             .or_else(|| self.effects.get(&element)?.line.trim)

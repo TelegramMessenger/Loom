@@ -22,6 +22,10 @@ pub(super) struct Pending {
 }
 
 impl Pending {
+    pub(super) fn is_empty(&self) -> bool {
+        self.calls.is_empty()
+    }
+
     fn admit(&mut self, trust: Trust, count: usize) -> std::result::Result<(), &'static str> {
         let (maximum, rate, burst) = match trust {
             Trust::App => (256, 0.0, 0.0),
