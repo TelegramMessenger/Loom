@@ -4,6 +4,7 @@ mod border;
 mod charts;
 mod grid_path;
 mod mac_display;
+mod markdown;
 mod nav_grid;
 mod page;
 pub use page::with_page_snapshot;

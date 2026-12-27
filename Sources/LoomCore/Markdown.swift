@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 
 public struct LoomMarkdown {
@@ -6,6 +8,7 @@ public struct LoomMarkdown {
     public var links: [(range: NSRange, target: String)]
 
     public static let linksOnly = "links"
+    fileprivate static let search = ("**\u{1ACF}" as NSString).range(of: "**").location == 0 ? 0 : UInt64(LOOM_MARKDOWN_UNICODE_17)
 
     private static let star = UInt8(ascii: "*")
     private static let backslash = UInt8(ascii: "\\")
@@ -63,156 +66,58 @@ public struct LoomMarkdown {
         return false
     }
 
-    private static func boldMarkers(in bytes: [UInt8], literalStars: Set<Int>) -> [Int] {
-        var markers: [Int] = []
-        var i = 0
-        while i + 1 < bytes.count {
-            guard bytes[i] == star, bytes[i + 1] == star, isMarker(in: bytes, at: i) else { i += 1; continue }
-            if !literalStars.isEmpty, let literal = (i...i + 1).last(where: literalStars.contains) {
-                i = literal + 1
-            } else {
-                markers.append(i)
-                i += 2
-            }
-        }
-        return markers
-    }
-
-    private static func isMarker(in bytes: [UInt8], at i: Int) -> Bool {
-        if startsCluster(bytes[(i + 2)...]) { return true }
-        let nearby = String(decoding: bytes[i..<min(i + 6, bytes.count)], as: UTF8.self) as NSString
-        return nearby.range(of: "**").location == 0
-    }
-
-    private static func utf16Count(_ bytes: ArraySlice<UInt8>) -> Int {
-        var count = 0
-        for byte in bytes where byte & 0xC0 != 0x80 { count += byte >= 0xF0 ? 2 : 1 }
-        return count
-    }
-
     public static func parse(_ text: String, bold detectBold: Bool = true) -> LoomMarkdown {
-        guard needsParsing(text, bold: detectBold) else { return LoomMarkdown(string: text, bold: [], links: []) }
-        var source = Array(text.utf8)
-        var labels: [(range: Range<Int>, target: String)] = []
-        var literalStars: Set<Int> = []
-        let found = source.contains(UInt8(ascii: "[")) ? links(in: source) : []
-        if !found.isEmpty {
-            var opened: [UInt8] = []
-            opened.reserveCapacity(source.count)
-            var start = 0
-            for link in found {
-                opened.append(contentsOf: source[start..<link.open])
-                let label = opened.count
-                unescape(source[(link.open + 1)..<link.close], into: &opened) { literalStars.insert($0) }
-                labels.append((label..<opened.count, unescape(String(decoding: source[link.target], as: UTF8.self))))
-                start = link.end + 1
-            }
-            opened.append(contentsOf: source[start...])
-            source = opened
+        let count = text.utf8.count
+        guard needsParsing(text, bold: detectBold), UInt32(exactly: count) != nil else {
+            return LoomMarkdown(string: text, bold: [], links: [])
         }
-        let markers = detectBold ? boldMarkers(in: source, literalStars: literalStars) : []
-        if labels.isEmpty, markers.isEmpty { return LoomMarkdown(string: text, bold: [], links: []) }
-        var output: [UInt8] = []
-        if !markers.isEmpty { output.reserveCapacity(source.count) }
+        let options = search | (detectBold ? UInt64(LOOM_MARKDOWN_BOLD) : 0)
+        var result = MarkdownResult(capacity: 12 + count * 3)
+        guard loom_markdown_parse(options, text, count, &result.bytes, result.bytes.count) == LOOM_BRIDGE_DONE else {
+            return LoomMarkdown(string: text, bold: [], links: [])
+        }
+        let string = result.string()
+        let boldCount = result.number()
         var bold: [NSRange] = []
-        var cursor = 0
-        var offset = 0
-        for (index, marker) in markers.enumerated() {
-            if cursor < marker {
-                let length = utf16Count(source[cursor..<marker])
-                output.append(contentsOf: source[cursor..<marker])
-                if index % 2 == 1 {
-                    if let last = bold.last, last.upperBound == offset {
-                        bold[bold.count - 1].length += length
-                    } else {
-                        bold.append(NSRange(location: offset, length: length))
-                    }
-                }
-                offset += length
-            }
-            cursor = marker + 2
-        }
-        if markers.isEmpty { output = source } else { output.append(contentsOf: source[cursor...]) }
-        var links: [(range: NSRange, target: String)] = []
-        var index = 0
-        var read = 0
-        var units = 0
-        func position(_ boundary: Int) -> Int {
-            while index < markers.count, markers[index] + 2 <= boundary { index += 1 }
-            let partial = index < markers.count ? max(0, boundary - markers[index]) : 0
-            let end = boundary - index * 2 - partial
-            units += utf16Count(output[read..<end])
-            read = end
-            return units
-        }
-        for label in labels {
-            let start = position(label.range.lowerBound)
-            let end = position(label.range.upperBound)
-            appendLink(label.target, range: NSRange(location: start, length: end - start), to: &links)
-        }
-        return LoomMarkdown(string: String(decoding: output, as: UTF8.self), bold: bold, links: links)
+        bold.reserveCapacity(boldCount)
+        for _ in 0..<boldCount { bold.append(result.range()) }
+        let linkCount = result.number()
+        var links: [(NSRange, String)] = []
+        links.reserveCapacity(linkCount)
+        for _ in 0..<linkCount { links.append((result.range(), result.string())) }
+        return LoomMarkdown(string: string, bold: bold, links: links)
     }
 
     public static func forEachLinkRun(_ text: String, keepUnmatchedBrackets: Bool = true, _ append: (String, String?) -> Void) {
-        guard text.utf8.contains(UInt8(ascii: "[")) else {
+        let count = text.utf8.count
+        guard text.utf8.contains(UInt8(ascii: "[")), UInt32(exactly: count) != nil else {
             if !text.isEmpty { append(text, nil) }
             return
         }
-        let bytes = Array(text.utf8)
-        func piece(_ range: Range<Int>) -> String {
-            String(decoding: bytes[range], as: UTF8.self)
+        var result = MarkdownResult(capacity: 6 + count * 3)
+        guard loom_markdown_runs(keepUnmatchedBrackets ? 1 : 0, text, count, &result.bytes, result.bytes.count) == LOOM_BRIDGE_DONE else {
+            append(text, nil)
+            return
         }
-        func plain(_ range: Range<Int>) {
-            var start = range.lowerBound
-            if !keepUnmatchedBrackets {
-                for i in range where bytes[i] == UInt8(ascii: "[") {
-                    if start < i { append(piece(start..<i), nil) }
-                    start = i + 1
-                }
-            }
-            if start < range.upperBound {
-                append(start == 0 && range.upperBound == bytes.count ? text : piece(start..<range.upperBound), nil)
-            }
+        while true {
+            let kind = result.byte()
+            if kind == 0 { return }
+            let piece = result.string()
+            append(piece, kind == 2 ? result.string() : nil)
         }
-        var start = 0
-        for link in links(in: bytes) {
-            plain(start..<link.open)
-            append(unescape(piece(link.open + 1 ..< link.close)), unescape(piece(link.target)))
-            start = link.end + 1
-        }
-        plain(start..<bytes.count)
     }
 
-    static func links<Unit: BinaryInteger>(in units: [Unit], code: [LoomMarkdownCode] = []) -> [LoomMarkdownLink] {
-        var interior = [Bool](repeating: false, count: code.isEmpty ? 0 : units.count)
-        for span in code {
-            for position in span.open..<span.end { interior[position] = true }
-        }
-        func usable(_ i: Int) -> Bool {
-            interior.isEmpty || !interior[i]
-        }
+    static func links(in units: [UInt16], code: [LoomMarkdownCode]) -> [LoomMarkdownLink] {
+        guard UInt32(exactly: units.count) != nil else { return [] }
+        let edges = code.flatMap { [$0.open, $0.end] }
+        var result = MarkdownResult(capacity: 4 + units.count * 5)
+        guard loom_markdown_marks(units, units.count, edges, edges.count, &result.bytes, result.bytes.count) == LOOM_BRIDGE_DONE else { return [] }
+        let count = result.number()
         var links: [LoomMarkdownLink] = []
-        var start = 0
-        var opens: [Int] = []
-        var targets = LinkTargets()
-        for i in units.indices where i >= start {
-            guard usable(i) else { continue }
-            if units[i] == 91, !isEscaped(in: units, at: i) {
-                opens.append(i)
-                continue
-            }
-            guard units[i] == 93, !isEscaped(in: units, at: i), let open = opens.popLast() else { continue }
-            guard i + 1 < units.count, units[i + 1] == 40 else { continue }
-            if let (target, end) = targetWithTitle(in: units, from: i + 2), usable(end) {
-                links.append(LoomMarkdownLink(open: open, close: i, target: target, end: end))
-                start = end + 1
-            } else {
-                guard let first = (i + 2..<units.count).first(where: { usable($0) && units[$0] == 41 && !isEscaped(in: units, at: $0) }) else { break }
-                let end = targets.end(in: units, open: i + 1, firstClose: first, usable: usable)
-                links.append(LoomMarkdownLink(open: open, close: i, target: (i + 2)..<end, end: end))
-                start = end + 1
-            }
-            opens.removeAll(keepingCapacity: true)
+        links.reserveCapacity(count)
+        for _ in 0..<count {
+            let open = result.number(), close = result.number(), target = result.range()
+            links.append(LoomMarkdownLink(open: open, close: close, target: target.location..<target.upperBound, end: result.number()))
         }
         return links
     }
@@ -237,13 +142,8 @@ public struct LoomMarkdown {
         guard text.utf8.contains(backslash) else { return text }
         var result: [UInt8] = []
         result.reserveCapacity(text.utf8.count)
-        unescape(text.utf8, into: &result) { _ in }
-        return String(decoding: result, as: UTF8.self)
-    }
-
-    private static func unescape(_ bytes: some Sequence<UInt8>, into result: inout [UInt8], literalStar: (Int) -> Void) {
         var escaped = false
-        for byte in bytes {
+        for byte in text.utf8 {
             if !escaped, byte == backslash {
                 escaped = true
                 continue
@@ -251,105 +151,75 @@ public struct LoomMarkdown {
             if escaped {
                 escaped = false
                 if !isASCIIPunctuation(UInt16(byte)) { result.append(backslash) }
-                if byte == star { literalStar(result.count) }
             }
             result.append(byte)
         }
         if escaped { result.append(backslash) }
+        return String(decoding: result, as: UTF8.self)
     }
 }
 
-struct LinkTargets {
-    private var pairs: [Int: Int]?
+private struct MarkdownResult {
+    var bytes: [UInt8]
+    var position = 0
 
-    mutating func end<Unit: BinaryInteger>(in units: [Unit], open: Int, firstClose: Int, usable: (Int) -> Bool) -> Int {
-        guard units[(open + 1)..<firstClose].contains(40) else { return firstClose }
-        if pairs == nil { pairs = Self.pairs(in: units, usable: usable) }
-        return pairs?[open] ?? firstClose
+    init(capacity: Int) {
+        bytes = [UInt8](repeating: 0, count: capacity)
     }
 
-    private static func pairs<Unit: BinaryInteger>(in units: [Unit], usable: (Int) -> Bool) -> [Int: Int] {
-        var pairs: [Int: Int] = [:]
-        var opens: [Int] = []
-        for i in units.indices {
-            guard usable(i) else { continue }
-            switch units[i] {
-            case 9, 10, 13, 32: opens.removeAll(keepingCapacity: true)
-            case 40 where !LoomMarkdown.isEscaped(in: units, at: i): opens.append(i)
-            case 41 where !LoomMarkdown.isEscaped(in: units, at: i):
-                if let open = opens.popLast() { pairs[open] = i }
-            default: break
-            }
-        }
-        return pairs
+    init?(_ answer: LoomBridgeAnswer) {
+        guard let data = try? answer.bytes() else { return nil }
+        bytes = data
+    }
+
+    mutating func number() -> Int {
+        let i = position
+        position += 4
+        return Int(UInt32(bytes[i]) | UInt32(bytes[i + 1]) << 8 | UInt32(bytes[i + 2]) << 16 | UInt32(bytes[i + 3]) << 24)
+    }
+
+    mutating func range() -> NSRange {
+        NSRange(location: number(), length: number())
+    }
+
+    mutating func string() -> String {
+        let count = number()
+        let start = position
+        position += count
+        return String(decoding: bytes[start..<position], as: UTF8.self)
+    }
+
+    mutating func byte() -> UInt8 {
+        defer { position += 1 }
+        return bytes[position]
     }
 }
 
 public final class LoomMarkdownTemplate {
-    private let prefix = "LMMDVALUE" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
-    private var values: [(String, String)] = []
-    private var remainingUnits = 400_000
+    private let template: LoomBridgeObject?
 
-    public init() {}
+    public init() {
+        let unique = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        template = try? LoomBridgeObject(loom_markdown_template(LoomMarkdown.search, unique, unique.utf8.count))
+    }
 
     public func insert(_ value: String) -> String {
-        guard values.count < 256, remainingUnits > 0 else { return "" }
-        let text = String(decoding: value.utf16.prefix(remainingUnits), as: UTF16.self)
-        remainingUnits -= text.utf16.count
-        let marker = prefix + "N\(values.count)END"
-        values.append((marker, text))
-        return marker
+        guard let template, let bytes = try? loom_markdown_insert(template.id, value, value.utf8.count).bytes() else { return "" }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     public func plainRuns(_ template: String, emphasizeLinks: Bool = false) -> Value {
-        let parsed = LoomMarkdown.parse(template)
-        let source = parsed.string as NSString
-        var emphasis = parsed.bold
-        if emphasizeLinks {
-            emphasis.append(contentsOf: parsed.links.map(\.range))
-            emphasis.sort { $0.location < $1.location }
-        }
+        guard let object = self.template,
+              var result = MarkdownResult(loom_markdown_plain_runs(object.id, template, template.utf8.count, LoomMarkdown.needsParsing(template), emphasizeLinks)) else { return .list([]) }
         var runs: [Value] = []
-        var remaining = 400_000
-        func append(_ range: NSRange, bold: Bool) {
-            guard range.length > 0, remaining > 0 else { return }
-            let text = NSMutableString(string: source.substring(with: range))
-            substitute(in: text, limit: remaining) { text.replaceExactly(in: $0, with: $1) }
-            let bounded = String(decoding: (text as String).utf16.prefix(remaining), as: UTF16.self)
-            remaining -= bounded.utf16.count
-            runs.append(.record(["text": .string(bounded), "bold": .bool(bold)]))
+        while result.position < result.bytes.count {
+            runs.append(.record(["text": .string(result.string()), "bold": .bool(result.byte() != 0)]))
         }
-        var cursor = 0
-        for range in emphasis {
-            if cursor < range.location {
-                append(NSRange(location: cursor, length: range.location - cursor), bold: false)
-                cursor = range.location
-            }
-            if cursor < range.upperBound {
-                append(NSRange(location: cursor, length: range.upperBound - cursor), bold: true)
-                cursor = range.upperBound
-            }
-        }
-        append(NSRange(location: cursor, length: source.length - cursor), bold: false)
         return .list(runs)
     }
 
     public func substituted(_ text: String) -> String {
-        let result = NSMutableString(string: text)
-        substitute(in: result, limit: 400_000) { result.replaceExactly(in: $0, with: $1) }
-        return result as String
-    }
-
-    private func substitute(in text: NSString, limit: Int, replace: (NSRange, String) -> Void) {
-        for (marker, value) in values {
-            var end = text.length
-            while end > 0 {
-                let range = text.range(of: marker, options: .backwards, range: NSRange(location: 0, length: end))
-                guard range.location != NSNotFound else { break }
-                let available = max(0, limit - text.length + range.length)
-                replace(range, String(decoding: value.utf16.prefix(available), as: UTF16.self))
-                end = range.location
-            }
-        }
+        guard let template, let bytes = try? loom_markdown_substitute(template.id, text, text.utf8.count).bytes() else { return text }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }

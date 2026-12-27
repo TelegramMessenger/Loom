@@ -8,4 +8,6 @@ mod unicode;
 
 pub use changes::{Kind, Pairs, Run, Window, clusters, is_space_unit, kind, pairs, pairs_in, window};
 pub use links::{has_complete_tail, links};
-pub use markdown::{Link, Mark, Markdown, Template, Unit, each_run, marks, needs_parsing, parse};
+pub use markdown::{
+    Link, Mark, Markdown, MarkdownSearch, Template, Unit, each_run, marks, needs_parsing, parse, parse_marked,
+};

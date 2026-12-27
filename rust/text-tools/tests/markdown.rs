@@ -130,3 +130,73 @@ fn a_template_counts_its_marks_in_utf16_units() {
     assert_eq!(template.substituted(&mark), "a");
     assert_eq!(template.substituted(&(mark.clone() + "é" + &mark)), "aéa");
 }
+
+#[test]
+fn titles_stop_at_thirty_two_nested_parentheses() {
+    for depth in [31, 32, 33] {
+        let target = format!("a{}b{}", "(".repeat(depth), ")".repeat(depth));
+        let text = format!("[x]({target} 'title')");
+        let found = parse(&text, true);
+        if depth <= 32 {
+            assert_eq!(found.text, "x");
+            assert_eq!(found.links[0].target, target);
+        } else {
+            assert_eq!(found.text, format!("x{} 'title')", ")".repeat(depth - 1)));
+            assert_eq!(found.links[0].target, &target[..target.len() - depth]);
+        }
+    }
+}
+
+#[test]
+fn plain_runs_share_one_output_limit_in_utf16() {
+    for n in [399_998, 399_999, 400_000, 400_001] {
+        let text = format!("**{}**👍", "a".repeat(n));
+        let runs = Template::new("x").plain_runs(&text, false);
+        assert_eq!(runs[0], ("a".repeat(n.min(400_000)), true));
+        match n {
+            399_998 => assert_eq!(runs[1], ("👍".into(), false)),
+            399_999 => assert_eq!(runs[1], ("\u{FFFD}".into(), false)),
+            _ => assert_eq!(runs.len(), 1),
+        }
+    }
+}
+
+#[test]
+fn answers_from_swift() {
+    fn decode(hex: &str) -> String {
+        let bytes = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap());
+        String::from_utf8(bytes.collect()).unwrap()
+    }
+    fn range(text: &str) -> Range<usize> {
+        let (start, end) = text.split_once('-').unwrap();
+        start.parse().unwrap()..end.parse().unwrap()
+    }
+    for line in include_str!("markdown.txt").lines() {
+        let [bold, input, needs, text, spans, links]: [&str; 6] =
+            line.split('|').collect::<Vec<_>>().try_into().unwrap();
+        let (input, bold) = (decode(input), bold == "1");
+        assert_eq!(needs_parsing(&input, bold), needs == "true", "{input:?}");
+        let parsed = parse(&input, bold);
+        assert_eq!(parsed.text, decode(text), "{input:?}");
+        assert_eq!(parsed.bold, spans.split_terminator(',').map(range).collect::<Vec<_>>(), "{input:?}");
+        let expected = links.split_terminator(',').map(|link| {
+            let (place, target) = link.split_once('=').unwrap();
+            (range(place), decode(target))
+        });
+        let actual = parsed.links.into_iter().map(|link| (link.range, link.target.into_owned()));
+        assert_eq!(actual.collect::<Vec<_>>(), expected.collect::<Vec<_>>(), "{input:?}");
+    }
+}
+
+#[test]
+fn markers_follow_the_unicode_version_of_the_search() {
+    use loom_text_tools::{MarkdownSearch, parse_marked};
+    for (search, joins) in [(MarkdownSearch::Unicode16, false), (MarkdownSearch::Unicode17, true)] {
+        let text = "**\u{1acf}a**";
+        let parsed = parse_marked(text, true, search);
+        assert_eq!(parsed.text, if joins { "**\u{1acf}a" } else { "\u{1acf}a" });
+        let mut template = Template::with_search("x", search);
+        let source = template.insert("a") + "\u{1acf}";
+        assert_eq!(template.substituted(&source), if joins { &source } else { "a\u{1acf}" });
+    }
+}

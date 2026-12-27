@@ -23,7 +23,7 @@ macro_rules! numbers {
     ($($number:ty)*) => { $(impl Number for $number {})* };
 }
 
-numbers!(u8 u16 u32 u64 i8 i16 i32 i64 f32 f64);
+numbers!(usize u8 u16 u32 u64 i8 i16 i32 i64 f32 f64);
 
 fn guard<R>(failed: R, work: impl FnOnce() -> R) -> R {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
@@ -266,6 +266,49 @@ extern "C" fn loom_bridge_read(id: u64, buffer: *mut u8, length: usize) -> bool 
 #[unsafe(no_mangle)]
 extern "C" fn loom_bridge_free(id: u64) -> bool {
     guard(false, || free(id))
+}
+
+crate::border! {
+    fill loom_markdown_parse = crate::markdown::parse;
+    fill loom_markdown_runs = crate::markdown::runs;
+}
+
+crate::border! {
+    answer loom_markdown_template = crate::markdown::template;
+    answer loom_markdown_insert = crate::markdown::insert;
+    answer loom_markdown_substitute = crate::markdown::substitute;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_markdown_marks(
+    text: *const u16,
+    length: usize,
+    code: *const usize,
+    count: usize,
+    output: *mut u8,
+    capacity: usize,
+) -> u32 {
+    fill_from_two(
+        (text, length),
+        (code, count),
+        (output, capacity),
+        crate::markdown::links,
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_markdown_plain_runs(
+    id: u64,
+    text: *const u8,
+    length: usize,
+    marked: bool,
+    emphasize: bool,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(text, length, |text| {
+            crate::markdown::plain_runs(id, text, marked, emphasize)
+        })
+    })
 }
 
 #[unsafe(no_mangle)]
