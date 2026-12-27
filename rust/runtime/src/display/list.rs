@@ -5,9 +5,13 @@ use crate::layout::page::PageLayout;
 use crate::layout::style::{Align, flag};
 use crate::layout::tree::{Kind, NIL, bit};
 use crate::model::Frame;
+use std::ops::Range;
 
 pub(super) const MAX_LAYERS: usize = 200_000;
 pub(super) const MAX_DEPTH: usize = 512;
+const THIN: f64 = 1.0 / 1024.0;
+const MANY: usize = 8;
+const REST: u32 = 63;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grid {
@@ -93,6 +97,17 @@ impl Op {
             | Self::Vector { frame, .. } => frame,
         }
     }
+
+    fn put(&mut self, x: f64, y: f64) {
+        let (Op::Fill { frame, .. }
+        | Op::Corners { frame, .. }
+        | Op::Stroke { frame, .. }
+        | Op::Text { frame, .. }
+        | Op::Picture { frame, .. }
+        | Op::Vector { frame, .. }) = self;
+        frame.x = x;
+        frame.y = y;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,15 +120,55 @@ pub struct DisplayLayer {
     pub ops: u32,
 }
 
+#[derive(Clone, Copy)]
+struct Place {
+    at: [f64; 2],
+    clipper: u32,
+    insets: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Seen {
+    element: u32,
+    first: u32,
+    end: u32,
+    ink: Ink,
+    local: [f64; 2],
+    chain: [u64; 2],
+    even: [bool; 2],
+    view: [f64; 4],
+    inside: [bool; 2],
+    clips: bool,
+}
+
+#[derive(Default)]
+struct Written {
+    layers: Vec<DisplayLayer>,
+    ops: Vec<Op>,
+    places: Vec<Place>,
+    seen: Vec<Seen>,
+}
+
 #[derive(Default)]
 pub struct Display {
     pub(crate) flights: Vec<super::FlightGroup>,
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
     drawing: Option<Box<super::Scene>>,
+    places: Vec<Place>,
+    seen: Vec<Seen>,
+    last: Written,
     above: Vec<[f64; 2]>,
     order: Vec<u32>,
+    breaks: usize,
+    uneven: [usize; 2],
+    clips: usize,
+    kept: usize,
+    rests: u32,
+    renumbered: bool,
     overflow: bool,
+    pictures: usize,
+    turn: u64,
     shown: Option<([u64; 5], Size, Grid)>,
 }
 
@@ -134,6 +189,28 @@ impl Display {
 
     pub fn is_complete(&self) -> bool {
         !self.overflow && self.drawing.as_ref().is_none_or(|scene| scene.is_complete())
+    }
+
+    pub fn kept_layers(&self) -> usize {
+        self.kept
+    }
+
+    fn turn_over(&mut self, keeps: bool) {
+        std::mem::swap(&mut self.layers, &mut self.last.layers);
+        std::mem::swap(&mut self.ops, &mut self.last.ops);
+        std::mem::swap(&mut self.places, &mut self.last.places);
+        std::mem::swap(&mut self.seen, &mut self.last.seen);
+        self.layers.clear();
+        self.ops.clear();
+        self.places.clear();
+        self.seen.clear();
+        if !keeps {
+            self.last.seen.clear();
+        }
+        self.above.clear();
+        self.order.clear();
+        self.kept = 0;
+        self.overflow = false;
     }
 }
 
@@ -211,13 +288,69 @@ fn framed(reach: [f32; 4]) -> Frame {
     Frame { x, y, width: right - x, height: bottom - y }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Reach {
+    pub(super) sides: [f32; 4],
+    seen: u32,
+    layered: bool,
+    ordered: bool,
+}
+
+impl Reach {
+    pub(crate) const UNKNOWN: Self = Self {
+        sides: NOWHERE,
+        seen: NIL,
+        layered: false,
+        ordered: false,
+    };
+
+    pub(crate) fn forget_seen(&mut self) {
+        self.seen = NIL;
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Scope {
     clip: Frame,
     ink: Ink,
     chosen: Option<u32>,
-    origin: [f64; 2],
+    clipper: u32,
+    base: usize,
+    outer: [f64; 2],
+    local: [f64; 2],
+    chain: [u64; 2],
+    even: [bool; 2],
+    view: [f64; 4],
     exact: bool,
+    flies: bool,
     skips: bool,
+    keeps: bool,
+}
+
+impl Scope {
+    fn look(&mut self) {
+        let x = self.clip.x - (self.outer[0] + self.local[0]);
+        let y = self.clip.y - (self.outer[1] + self.local[1]);
+        self.view = [x, y, x + self.clip.width, y + self.clip.height];
+    }
+}
+
+fn along(mut at: [f64; 2], above: &[[f64; 2]]) -> [f64; 2] {
+    for by in above.iter().rev() {
+        at = [at[0] + by[0], at[1] + by[1]];
+    }
+    at
+}
+
+fn linked(chain: u64, by: f64) -> u64 {
+    let mixed = u128::from(chain ^ by.to_bits()) * 0x9e37_79b9_7f4a_7c15;
+    (mixed >> 64) as u64 ^ mixed as u64 ^ chain.rotate_left(23)
+}
+
+fn is_steady(a: Frame, b: Frame) -> bool {
+    let across = (a.x + a.width).min(b.x + b.width) - a.x.max(b.x);
+    let down = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+    across.min(down) >= THIN || across.min(down) <= -THIN
 }
 
 impl PageLayout {
@@ -267,17 +400,28 @@ impl PageLayout {
 
     pub fn display(&mut self, viewport: Size, grid: Grid, into: &mut Display) -> bool {
         into.drawing = None;
-        let shown = Some((self.stamp(), viewport, grid));
+        let stamp = self.stamp();
+        let shown = Some((stamp, viewport, grid));
         if into.shown == shown {
             return false;
         }
+        let moves = into.shown.is_some_and(|(mut old, size, on)| {
+            old[3] = stamp[3];
+            (old, size, on) == (stamp, viewport, grid)
+        });
+        let same = into.shown.is_some_and(|(old, _, on)| (old[0], old[2], on) == (stamp[0], stamp[2], grid));
+        let flies = self.flies();
+        let records = !flies && (moves || into.shown.is_some() && into.rests == 0);
+        into.rests = into.rests.saturating_sub(1);
+        let known = same && into.turn == self.turn && into.pictures == self.pictures;
+        let keeps = records && known && !into.overflow;
+        into.turn_over(keeps);
+        into.renumbered = into.shown.is_none_or(|(old, ..)| old[1] != stamp[1]);
         into.shown = shown;
         into.flights.clear();
-        into.layers.clear();
-        into.ops.clear();
-        into.above.clear();
-        into.order.clear();
-        into.overflow = false;
+        into.pictures = self.pictures;
+        self.turn += 1;
+        into.turn = self.turn;
         let clip = Frame {
             x: 0.0,
             y: 0.0,
@@ -285,16 +429,28 @@ impl PageLayout {
             height: viewport.height,
         };
         if self.root() != NIL {
-            self.reaches.resize(self.paints.len(), [0.0; 4]);
-            let scope = Scope {
+            self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
+            let mut scope = Scope {
                 clip,
                 ink: Ink::NONE,
                 chosen: None,
-                origin: [0.0; 2],
+                clipper: NIL,
+                base: 0,
+                outer: [0.0; 2],
+                local: [0.0; 2],
+                chain: [0; 2],
+                even: [true; 2],
+                view: [0.0; 4],
                 exact: true,
+                flies,
                 skips: true,
+                keeps: records,
             };
+            scope.look();
             self.show_element(self.root(), &scope, grid, into);
+            if !into.last.seen.is_empty() && into.kept * 4 < into.layers.len() {
+                into.rests = REST;
+            }
             debug_assert!(self.shows_everything(scope, grid, into));
         }
         true
@@ -302,11 +458,14 @@ impl PageLayout {
 
     fn shows_everything(&mut self, scope: Scope, grid: Grid, shown: &Display) -> bool {
         let mut all = Display::default();
-        self.show_element(self.root(), &Scope { skips: false, ..scope }, grid, &mut all);
+        self.show_element(self.root(), &Scope { skips: false, keeps: false, ..scope }, grid, &mut all);
         all.overflow || all.layers == shown.layers && all.ops == shown.ops
     }
 
     fn show_element(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
+        if !scope.flies {
+            return self.show_body(e, scope, grid, into);
+        }
         let entrance = self.entrances.pose(e);
         if entrance.is_some() || self.matching.named(e) || self.row_flight(e).is_some() {
             let mut frame = self.layout.tree.n(e).frame;
@@ -351,8 +510,6 @@ impl PageLayout {
     }
 
     fn show_body(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
-        let node = self.layout.tree.n(e);
-        let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
         if self.layout.tree.style(e).has(flag::HIDDEN) {
             return;
         }
@@ -360,24 +517,151 @@ impl PageLayout {
             into.overflow = true;
             return;
         }
-        if !leaf
-            && scope.skips
-            && !self.entrances.affects_reach(e)
-            && !self.reaches_into(e, scope.clip, scope.origin)
-            && !(self.matching.watches() && self.layout.tree.n(e).has(bit::ROAMS))
-        {
+        if !scope.skips {
+            return self.write_element(e, scope, grid, into);
+        }
+        let node = self.layout.tree.n(e);
+        let (transparent, leaf) = (node.kind.transparent(), node.kids.count == 0);
+        if scope.flies {
+            if leaf
+                || self.entrances.affects_reach(e)
+                || self.reaches_view(e, scope.view)
+                || self.matching.watches() && self.layout.tree.n(e).has(bit::ROAMS)
+            {
+                self.write_element(e, scope, grid, into);
+            }
             return;
         }
-        let mut frame = own;
-        if scope.exact && is_dyadic(own.x) && is_dyadic(own.y) {
-            frame.x += scope.origin[0];
-            frame.y += scope.origin[1];
-        } else {
-            for by in into.above.iter().rev() {
-                frame.x += by[0];
-                frame.y += by[1];
+        if leaf && !scope.keeps && !node.has(bit::REACHED) {
+            return self.write_element(e, scope, grid, into);
+        }
+        let reach = self.reached(e, 0).sides;
+        let ([left, top, right, bottom], [x, y, across, down]) = (reach.map(f64::from), scope.view);
+        if right < x || bottom < y || left > across || top > down {
+            return;
+        }
+        let inside = [left >= x && right <= across, top >= y && bottom <= down];
+        if leaf || inside == [false; 2] || !scope.keeps || transparent && scope.chosen.is_some() {
+            return self.write_element(e, scope, grid, into);
+        }
+        let first = into.layers.len();
+        let (breaks, uneven, clips) = (into.breaks, into.uneven, into.clips);
+        if !self.keep_element(e, scope, inside, into) {
+            self.write_element(e, scope, grid, into);
+        }
+        if into.breaks == breaks {
+            self.reaches[e as usize].seen = into.seen.len() as u32;
+            into.seen.push(Seen {
+                element: e,
+                first: first as u32,
+                end: into.layers.len() as u32,
+                ink: scope.ink,
+                local: scope.local,
+                chain: scope.chain,
+                even: [0, 1].map(|at| scope.even[at] && into.uneven[at] == uneven[at]),
+                view: scope.view,
+                inside,
+                clips: into.clips != clips,
+            });
+        }
+    }
+
+    fn keep_element(&self, e: u32, scope: &Scope, inside: [bool; 2], into: &mut Display) -> bool {
+        let last = &into.last;
+        let Some(seen) = last.seen.get(self.reaches[e as usize].seen as usize) else {
+            return false;
+        };
+        let (first, end) = (seen.first as usize, seen.end as usize);
+        let fits = |at: usize| {
+            let rests = scope.chain[at] == seen.chain[at];
+            let looks = scope.view[at] == seen.view[at] && scope.view[at + 2] == seen.view[at + 2];
+            (rests || scope.even[at] && seen.even[at])
+                && (inside[at] && seen.inside[at] || rests && looks)
+        };
+        if seen.element != e
+            || seen.ink != scope.ink
+            || !fits(0)
+            || !fits(1)
+            || into.layers.len() + (end - first) >= MAX_LAYERS
+        {
+            return false;
+        }
+        let ops_at = |at: usize| last.layers.get(at).map_or(last.ops.len(), |l| l.ops as usize);
+        let (from, until) = (ops_at(first), ops_at(end));
+        let (held, start) = (into.layers.len(), into.ops.len());
+        into.layers.extend_from_slice(&last.layers[first..end]);
+        into.places.extend_from_slice(&last.places[first..end]);
+        into.ops.extend_from_slice(&last.ops[from..until]);
+        let shift = |at: usize| {
+            if scope.chain[at] == seen.chain[at] { -0.0 } else { scope.local[at] - seen.local[at] }
+        };
+        let by = [shift(0), shift(1)];
+        let outer = [scope.outer];
+        let exact = scope.exact && seen.even == [true; 2];
+        let above = if exact { &outer[..] } else { &into.above[..scope.base] };
+        let mut below = &mut into.ops[start..];
+        let mut ends = last.layers[first..end].iter().skip(1).map(|l| l.ops as usize);
+        let mut op = from;
+        for (layer, place) in into.layers[held..].iter_mut().zip(&mut into.places[held..]) {
+            place.at = [place.at[0] + by[0], place.at[1] + by[1]];
+            let [x, y] = along(place.at, above);
+            (layer.frame.x, layer.frame.y, layer.clip) = (x, y, scope.clip);
+            layer.ops = (op - from + start) as u32;
+            if into.renumbered {
+                layer.instance = self.instance_of(layer.element);
+            }
+            let next = ends.next().unwrap_or(until);
+            let (own, rest) = below.split_at_mut(next - op);
+            (below, op) = (rest, next);
+            own.iter_mut().for_each(|op| op.put(x, y));
+            if place.insets {
+                self.inset_ops(layer.element, [x, y], own);
             }
         }
+        if seen.clips {
+            for at in held..into.layers.len() {
+                let clipper = into.places[at].clipper;
+                if clipper == NIL || (clipper as usize) < first {
+                    into.places[at].clipper = scope.clipper;
+                } else {
+                    let clipper = clipper as usize - first + held;
+                    let around = into.layers[clipper];
+                    into.places[at].clipper = clipper as u32;
+                    into.layers[at].clip = crossing(around.clip, around.frame);
+                }
+            }
+        } else if scope.clipper != NIL {
+            into.places[held..].iter_mut().for_each(|place| place.clipper = scope.clipper);
+        }
+        into.clips += usize::from(seen.clips);
+        for at in 0..2 {
+            into.uneven[at] += usize::from(!seen.even[at]);
+        }
+        into.kept += end - first;
+        true
+    }
+
+    fn inset_ops(&self, e: u32, [x, y]: [f64; 2], ops: &mut [Op]) {
+        let insets = self.insets(e);
+        let divides = self.layout.tree.n(e).kind == Kind::Divider;
+        for (at, op) in ops.iter_mut().enumerate() {
+            if divides && at == 0 || matches!(op, Op::Vector { .. }) {
+                op.put(x + insets.leading, y + insets.top);
+            }
+        }
+    }
+
+    fn write_element(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
+        let node = self.layout.tree.n(e);
+        let (kind, own, count) = (node.kind, node.frame, node.kids.len());
+        let (place, at) = if scope.exact && is_dyadic(own.x) && is_dyadic(own.y) {
+            let place = [own.x + scope.local[0], own.y + scope.local[1]];
+            (place, [place[0] + scope.outer[0], place[1] + scope.outer[1]])
+        } else {
+            let place = along([own.x, own.y], &into.above[scope.base..]);
+            (place, along(place, &into.above[..scope.base]))
+        };
+        let frame = Frame { x: at[0], y: at[1], ..own };
         let clip = scope.clip;
         let paint = &self.paints[e as usize];
         let foreground = paint.foreground.or(scope.ink);
@@ -392,12 +676,29 @@ impl PageLayout {
                 ops: into.ops.len() as u32,
             });
             self.draw(e, kind, paint, frame, foreground, grid, &mut into.ops);
+            if scope.keeps {
+                into.places.push(Place {
+                    at: place,
+                    clipper: scope.clipper,
+                    insets: matches!(kind, Kind::Divider | Kind::Svg),
+                });
+            }
         }
-        if leaf {
+        if scope.keeps && !transparent && !empty(own) {
+            into.breaks += usize::from(!is_steady(frame, clip));
+            into.uneven[0] += usize::from(!is_dyadic(own.x));
+            into.uneven[1] += usize::from(!is_dyadic(own.y));
+        }
+        if count == 0 {
             return;
         }
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
-        let next = if paint.clips || scrolls { crossing(clip, frame) } else { clip };
+        let clips = paint.clips || scrolls;
+        if clips {
+            into.clips += 1;
+            into.breaks += usize::from(scrolls || transparent);
+        }
+        let next = if clips { crossing(clip, frame) } else { clip };
         if empty(next) {
             return;
         }
@@ -414,19 +715,45 @@ impl PageLayout {
         if !transparent {
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
             let by = [own.x - offset.x, own.y - offset.y];
-            inner.origin = [scope.origin[0] + by[0], scope.origin[1] + by[1]];
-            inner.exact &= by.into_iter().all(is_dyadic);
             into.above.push(by);
+            inner.exact &= by.into_iter().all(is_dyadic);
+            let local = [scope.local[0] + by[0], scope.local[1] + by[1]];
+            if clips {
+                inner.clipper = into.layers.len() as u32 - 1;
+            }
+            if scrolls {
+                inner.outer = [scope.outer[0] + local[0], scope.outer[1] + local[1]];
+                (inner.local, inner.chain, inner.even) = ([0.0; 2], [0; 2], [true; 2]);
+                inner.base = into.above.len();
+            } else {
+                inner.local = local;
+            }
+            if scope.keeps && !scrolls {
+                for (at, &by) in by.iter().enumerate() {
+                    inner.chain[at] = linked(scope.chain[at], by);
+                    inner.even[at] &= is_dyadic(by);
+                    into.uneven[at] += usize::from(!is_dyadic(by));
+                }
+            }
         }
-        let children = self.layout.tree.children(e);
+        inner.look();
+        let known = scope.skips && count > MANY && self.layout.tree.n(e).has(bit::REACHED);
+        let (layered, ordered) = if known {
+            let reach = &self.reaches[e as usize];
+            (reach.layered, reach.ordered && !reach.layered && inner.chosen.is_none() && !scope.flies)
+        } else {
+            (self.is_layered(e), false)
+        };
         let first = into.order.len();
-        into.order.extend_from_slice(children);
-        if children.iter().any(|&child| self.paints[child as usize].depth != 0.0) {
+        if layered {
             let depth = |e: u32| self.paints[e as usize].depth;
+            into.order.extend_from_slice(self.layout.tree.children(e));
             into.order[first..].sort_by(|&a, &b| depth(a).total_cmp(&depth(b)));
         }
-        for at in first..into.order.len() {
-            let child = into.order[at];
+        let seen = if ordered { self.in_view(e, inner.view) } else { 0..count };
+        for at in seen {
+            let child =
+                if layered { into.order[first + at] } else { self.layout.tree.children(e)[at] };
             if inner.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
                 self.show_element(child, &inner, grid, into);
             }
@@ -439,47 +766,93 @@ impl PageLayout {
 
     pub(super) fn reaches_into(&mut self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
         let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
-        let [left, top, right, bottom] = self.reach(e, 0).map(f64::from);
-        !(right < x || bottom < y || left > x + clip.width || top > y + clip.height)
+        self.reaches_view(e, [x, y, x + clip.width, y + clip.height])
     }
 
-    fn reach(&mut self, e: u32, depth: usize) -> [f32; 4] {
-        let node = self.layout.tree.n(e);
-        if node.has(bit::REACHED) {
-            return self.reaches[e as usize];
+    fn reaches_view(&mut self, e: u32, [x, y, across, down]: [f64; 4]) -> bool {
+        let [left, top, right, bottom] = self.reached(e, 0).sides.map(f64::from);
+        !(right < x || bottom < y || left > across || top > down)
+    }
+
+    fn flies(&self) -> bool {
+        self.matching.watches() || self.entrances.moves() || !self.row_flights.is_empty()
+    }
+
+    fn in_view(&self, e: u32, [_, y, _, down]: [f64; 4]) -> Range<usize> {
+        let children = self.layout.tree.children(e);
+        let sides = |e: u32| self.reaches[e as usize].sides.map(f64::from);
+        let first = children.partition_point(|&child| sides(child)[3] < y);
+        let seen = children[first..].partition_point(|&child| sides(child)[1] <= down);
+        first..first + seen
+    }
+
+    fn is_ordered(&self, e: u32) -> bool {
+        let children = self.layout.tree.children(e);
+        children.windows(2).all(|pair| {
+            let [above, below] = [0, 1].map(|at| self.reaches[pair[at] as usize].sides);
+            below[1] >= above[1] && below[3] >= above[3]
+        })
+    }
+
+    fn is_layered(&self, e: u32) -> bool {
+        let children = self.layout.tree.children(e);
+        children.iter().any(|&child| self.paints[child as usize].depth != 0.0)
+    }
+
+    pub(crate) fn repaint(&mut self, e: u32) {
+        let mut at = e;
+        while at != NIL {
+            if let Some(reach) = self.reaches.get_mut(at as usize) {
+                reach.forget_seen();
+            }
+            at = self.layout.tree.n(at).parent;
         }
+    }
+
+    #[inline(always)]
+    fn reached(&mut self, e: u32, depth: usize) -> &Reach {
+        if !self.layout.tree.n(e).has(bit::REACHED) {
+            self.reach(e, depth);
+        }
+        &self.reaches[e as usize]
+    }
+
+    fn reach(&mut self, e: u32, depth: usize) {
+        let node = self.layout.tree.n(e);
         let (kind, frame, count) = (node.kind, node.frame, node.kids.len());
+        if depth >= MAX_DEPTH {
+            self.reaches[e as usize] = Reach { sides: EVERYWHERE, ..Reach::UNKNOWN };
+            return;
+        }
+        let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let transparent = kind.transparent();
-        let mut reach = if transparent || empty(frame) { NOWHERE } else { around(frame) };
-        let mut roams = false;
-        let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
-        if hidden {
-            reach = NOWHERE;
-        } else if depth >= MAX_DEPTH {
-            return EVERYWHERE;
-        } else if !scrolls && !(self.paints[e as usize].clips && self.clips_children(e, kind)) {
+        let mut sides = if hidden || transparent || empty(frame) { NOWHERE } else { around(frame) };
+        let (mut roams, mut ordered) = (false, false);
+        let layered = count > MANY && self.is_layered(e);
+        if !hidden && !scrolls && !(self.paints[e as usize].clips && self.clips_children(e, kind)) {
             let by = if transparent { [0.0; 2] } else { [frame.x, frame.y] };
             for at in 0..count {
                 let child = self.layout.tree.children(e)[at];
-                let inner = self.reach(child, depth + 1);
-                reach = joined(reach, moved(inner, by));
+                let inner = self.reached(child, depth + 1).sides;
                 roams |= self.layout.tree.n(child).has(bit::ROAMS);
+                sides = joined(sides, moved(inner, by));
             }
+            ordered = count > MANY && self.is_ordered(e);
         }
-        roams |= !hidden && (self.movers.covers(e) || self.effects.get(&e).is_some_and(|effects| effects.roams()));
-        if !roams && !transparent && reach != NOWHERE {
-            if let Some(effects) = self.effects.get(&e) {
-                reach = widened(reach, effects.spread());
+        let effects = self.effects.get(&e);
+        roams |= !hidden && (self.movers.covers(e) || effects.is_some_and(|effects| effects.roams()));
+        if !roams && !transparent && sides != NOWHERE {
+            if let Some(effects) = effects {
+                sides = widened(sides, effects.spread());
             }
             if let Some(pose) = self.posed(e, frame) {
-                reach = joined(reach, around(pose.bounds(framed(reach))));
+                sides = joined(sides, around(pose.bounds(framed(sides))));
             }
         }
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
-        self.reaches[e as usize] = reach;
-        reach
+        self.reaches[e as usize] = Reach { sides, layered, ordered, seen: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

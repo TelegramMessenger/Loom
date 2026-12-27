@@ -1,0 +1,10 @@
+state items = range(240)
+
+VStack(spacing: 0) {
+    ScrollView { List {
+        for i in items key i {
+            HStack { Text("row \(i)") }.padding(5).background("card").frame(height: 40)
+                .reveal(trailing: [["id": "delete", "title": "Delete", "color": .red]]) { }
+        }
+    } }.fillWidth().fillHeight()
+}

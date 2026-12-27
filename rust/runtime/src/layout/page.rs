@@ -9,7 +9,7 @@ use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
-use crate::display::{EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, MotionLimits, Movers, Paint, Pose, Theme};
+use crate::display::{EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, MotionLimits, Movers, Paint, Pose, Reach, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
@@ -165,7 +165,8 @@ pub struct PageLayout {
     pub(super) scratch: ScrollScratch,
     serial: u64,
     pub(crate) paints: Vec<Paint>,
-    pub(crate) reaches: Vec<[f32; 4]>,
+    pub(crate) reaches: Vec<Reach>,
+    pub(crate) turn: u64,
     pub(crate) effects: EffectTable,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
@@ -225,6 +226,7 @@ impl Default for PageLayout {
             pinned: Vec::new(),
             structural_animation: 0.0,
             limits: MotionLimits::TRUSTED,
+            turn: 0,
             poses: Map::default(),
             pictures: 0,
             root: NIL,
@@ -980,7 +982,13 @@ impl PageLayout {
             let owns = next.effects.as_ref().is_some_and(|effects| effects.motions.is_some());
             self.record(e, owns);
         }
-        let clipped = std::mem::replace(&mut self.paints[e as usize], next.paint).clips;
+        let tree = &self.layout.tree;
+        let paint = &mut self.paints[e as usize];
+        let was_reached = tree.n(e).has(bit::REACHED);
+        let repaints = was_reached && *paint != next.paint;
+        let clips = paint.clips != next.paint.clips;
+        let lifts = paint.depth != next.paint.depth;
+        *paint = next.paint;
         let still = next.pose.is_still();
         let old = if still { self.poses.remove(&e) } else { self.poses.insert(e, next.pose) };
         let mut spreads = old != (!still).then_some(next.pose);
@@ -1022,8 +1030,12 @@ impl PageLayout {
                 }
             }
         }
-        if hides || spreads || clipped != next.paint.clips {
+        if hides || spreads || clips {
             tree.forget_reach(e);
+        }
+        if lifts && tree.n(e).parent != NIL {
+            let parent = tree.n(e).parent;
+            tree.forget_reach(parent);
         }
         if kind == Kind::HScroll || kind == Kind::Scroll {
             let pager = tree.is_pager(e);
@@ -1041,6 +1053,9 @@ impl PageLayout {
                 tree.forget_laid(e);
             }
             tree.mark(e, true, change);
+        }
+        if repaints || was_reached && restyled {
+            self.repaint(e);
         }
         Ok(())
     }

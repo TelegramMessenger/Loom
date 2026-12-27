@@ -1,0 +1,298 @@
+#![forbid(unsafe_code)]
+use loom_runtime::binary::DecodeProfile;
+use loom_runtime::display::{Display, Grid, Scene, Stage, Theme};
+use loom_runtime::document::decode;
+use loom_runtime::layout::box_model::Size;
+use loom_runtime::layout::engine::TextAnswer;
+use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
+use loom_runtime::layout::tree::Kind;
+use loom_runtime::model::Trust;
+use loom_runtime::session::{Event, Input, Session};
+
+const PAGE: &str = include_str!("fixtures/display-rows.txt");
+const EFFECTS: &str = include_str!("fixtures/display-effects.txt");
+const FLIGHTS: &str = include_str!("fixtures/display-flights.txt");
+const TALL: Size = Size {
+    width: 420.0,
+    height: 700.0,
+};
+const SHORT: Size = Size {
+    width: 380.0,
+    height: 333.0,
+};
+
+struct Lines;
+
+impl TextHost for Lines {
+    fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+        let width = if item.text.contains('9') { 7.3 } else { 7.25 };
+        TextAnswer {
+            size: Size {
+                width: item.text.len() as f64 * width,
+                height: 16.0,
+            },
+            reusable: true,
+        }
+    }
+
+    fn image(&mut self, _: &str) -> Size {
+        Size {
+            width: 16.0,
+            height: 16.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Act {
+    Wheel(usize, f64),
+    Do(&'static str),
+    Grow(i64),
+    Wear(bool),
+    Zoom(f64),
+    Fit(Size),
+}
+
+struct Shown<'a> {
+    page: PageLayout,
+    session: Session<'a>,
+    display: Display,
+    viewport: Size,
+    grid: Grid,
+}
+
+impl<'a> Shown<'a> {
+    fn open(bytes: &'a [u8]) -> Self {
+        let document = decode(bytes, DecodeProfile::Bundled).unwrap();
+        let mut page = PageLayout::default();
+        page.row_keep = Some(4.0);
+        page.layout.right_to_left = true;
+        let mut shown = Self {
+            page,
+            session: Session::open(document, Trust::App).unwrap(),
+            display: Display::default(),
+            viewport: TALL,
+            grid: Grid::default(),
+        };
+        shown.show();
+        shown
+    }
+
+    fn act(&mut self, act: Act) {
+        match act {
+            Act::Wheel(at, by) => {
+                let elements =
+                    (0..self.session.instances().len()).filter_map(|i| self.page.element(i));
+                let scrolls =
+                    |&e: &u32| matches!(self.page.layout.n(e).kind, Kind::Scroll | Kind::HScroll);
+                if let Some(scroll) = elements.filter(scrolls).nth(at) {
+                    self.page.scroll_by(scroll, by);
+                }
+            }
+            Act::Do(name) => self.session.step(&[Event::Handler(name, &[])]).unwrap(),
+            Act::Grow(row) => self
+                .session
+                .step(&[Event::Handler("grow", &[Input::Int(row)])])
+                .unwrap(),
+            Act::Wear(dark) => self
+                .page
+                .wear(Theme::standard(dark), &self.session)
+                .unwrap(),
+            Act::Zoom(factor) => self.grid.factor = factor,
+            Act::Fit(size) => self.viewport = size,
+        }
+    }
+
+    fn offset(&self) -> f64 {
+        let tree = &self.page.layout;
+        let mut elements = (0..self.session.instances().len()).filter_map(|i| self.page.element(i));
+        let scroll = elements.find(|&e| tree.n(e).kind == Kind::Scroll);
+        tree.offset(scroll.unwrap()).y
+    }
+
+    fn show(&mut self) {
+        self.session
+            .show(&mut self.page, &mut Lines, self.viewport)
+            .unwrap();
+        self.page
+            .display(self.viewport, self.grid, &mut self.display);
+        assert!(self.display.is_complete());
+    }
+}
+
+fn page(hex: &str) -> Vec<u8> {
+    let hex = hex.trim();
+    let digits = (0..hex.len()).step_by(2);
+    digits
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn what_is_kept_is_what_would_be_written_anew() {
+    let bytes = page(PAGE);
+    let (mut kept, mut anew) = (Shown::open(&bytes), Shown::open(&bytes));
+    let changes = [
+        Act::Do("paint"),
+        Act::Do("lift"),
+        Act::Grow(4),
+        Act::Wheel(1, 7.0),
+        Act::Do("turn"),
+        Act::Do("drop"),
+        Act::Wear(true),
+        Act::Zoom(1.5),
+        Act::Fit(SHORT),
+        Act::Wheel(0, 411.0),
+        Act::Do("paint"),
+        Act::Do("spot"),
+        Act::Do("lift"),
+        Act::Do("squeeze"),
+        Act::Do("turn"),
+        Act::Fit(TALL),
+        Act::Do("squeeze"),
+        Act::Wheel(0, -90.0),
+        Act::Do("turn"),
+        Act::Grow(9),
+        Act::Do("turn"),
+        Act::Wheel(2, 11.7),
+        Act::Do("drop"),
+        Act::Grow(12),
+        Act::Wear(false),
+    ];
+    let wheels = [0.0, 8.0, 0.3, 61.0, -8.0, -0.7, 0.1];
+    let (mut all, mut held) = (0, 0);
+    for turn in 0..6 {
+        for change in changes {
+            for by in wheels {
+                let act = if by == 0.0 {
+                    change
+                } else {
+                    Act::Wheel(0, by + turn as f64 / 3.0)
+                };
+                anew.display = Display::default();
+                for shown in [&mut kept, &mut anew] {
+                    shown.act(act);
+                    shown.show();
+                }
+                assert_eq!(kept.display.layers, anew.display.layers, "{change:?} {by}");
+                assert_eq!(kept.display.ops, anew.display.ops, "{change:?} {by}");
+                assert_eq!(anew.display.kept_layers(), 0);
+                all += kept.display.layers.len();
+                held += kept.display.kept_layers();
+            }
+        }
+    }
+    assert!(kept.offset() > 400.0, "{}", kept.offset());
+    assert!(held * 3 > all, "{held} of {all}");
+}
+
+#[test]
+fn a_frame_without_a_new_row_writes_the_edges_and_allocates_nothing() {
+    let bytes = page(PAGE);
+    let mut shown = Shown::open(&bytes);
+    let mut buffers = Vec::new();
+    let mut places = Vec::new();
+    let mut frames = 0;
+    for turn in 0..90 {
+        let before = shown.session.revision();
+        shown.act(Act::Wheel(0, if turn / 30 % 2 == 0 { 2.0 } else { -2.0 }));
+        shown.show();
+        if turn < 60 || shown.session.revision() != before {
+            continue;
+        }
+        frames += 1;
+        places.push(shown.offset());
+        let display = &shown.display;
+        let (kept, all) = (display.kept_layers(), display.layers.len());
+        assert!(kept * 5 > all * 3, "{kept} of {all}");
+        let buffer = (display.layers.as_ptr(), display.ops.as_ptr());
+        if !buffers.contains(&buffer) {
+            buffers.push(buffer);
+        }
+    }
+    assert!(places.windows(2).all(|pair| pair[0] != pair[1]));
+    assert!(
+        frames > 20 && buffers.len() == 2,
+        "{frames} {}",
+        buffers.len()
+    );
+}
+
+#[test]
+fn rows_with_masks_transforms_glass_and_effects_are_kept_and_moved_rightly() {
+    let bytes = page(EFFECTS);
+    let (mut kept, mut anew) = (Shown::open(&bytes), Shown::open(&bytes));
+    let mut scenes = [Scene::default(), Scene::default()];
+    let (mut all, mut held) = (0, 0);
+    for turn in 0..160 {
+        let changes = turn % 20 == 19;
+        let act = if changes {
+            Act::Do("change")
+        } else {
+            Act::Wheel(0, [8.0, 0.3, 21.0, -8.0, 0.7][turn % 5])
+        };
+        anew.display = Display::default();
+        for (shown, scene) in [&mut kept, &mut anew].into_iter().zip(&mut scenes) {
+            shown.act(act);
+            shown.show();
+            let stage = Stage::at(turn as f64 / 60.0);
+            shown
+                .page
+                .scene_at(stage, shown.viewport, shown.grid, scene);
+        }
+        assert_eq!(kept.display.layers, anew.display.layers, "{turn}");
+        assert_eq!(kept.display.ops, anew.display.ops, "{turn}");
+        assert_eq!(scenes[0].commands, scenes[1].commands, "{turn}");
+        if !changes && turn % 20 > 2 {
+            all += kept.display.layers.len();
+            held += kept.display.kept_layers();
+        }
+    }
+    let scene = &scenes[0];
+    assert!(!scene.masks.is_empty() && !scene.matrices.is_empty() && !scene.glass.is_empty());
+    assert!(kept.offset() > 400.0, "{}", kept.offset());
+    assert!(held * 3 > all * 2, "{held} of {all}");
+}
+
+#[test]
+fn nothing_is_kept_while_an_element_flies_and_scrolling_keeps_again_afterwards() {
+    let bytes = page(FLIGHTS);
+    let (mut kept, mut anew) = (Shown::open(&bytes), Shown::open(&bytes));
+    let (mut entered, mut matched, mut held) = (0, 0, 0);
+    for turn in 0..160 {
+        let act = match turn {
+            20 | 50 | 90 | 100 => Act::Do("enter"),
+            80 | 120 => Act::Do("pair"),
+            _ => Act::Wheel(0, [8.0, 0.3, 21.0, -8.0, 0.7][turn % 5]),
+        };
+        anew.display = Display::default();
+        for shown in [&mut kept, &mut anew] {
+            shown.act(act);
+            shown
+                .session
+                .show(&mut shown.page, &mut Lines, shown.viewport)
+                .unwrap();
+            let stage = Stage::at(turn as f64 / 60.0);
+            shown
+                .page
+                .display_at(stage, shown.viewport, shown.grid, &mut shown.display);
+        }
+        let flights = |shown: &Shown| format!("{:?}", shown.display.flight_groups());
+        assert_eq!(kept.display.layers, anew.display.layers, "{turn}");
+        assert_eq!(kept.display.ops, anew.display.ops, "{turn}");
+        assert_eq!(flights(&kept), flights(&anew), "{turn}");
+        if !kept.display.flight_groups().is_empty() {
+            assert_eq!(kept.display.kept_layers(), 0, "{turn}");
+            *(if turn < 80 {
+                &mut entered
+            } else {
+                &mut matched
+            }) += 1;
+        }
+        held += usize::from(kept.display.kept_layers() > 0);
+    }
+    assert!(
+        entered > 3 && matched > 3 && held > 80,
+        "{entered} {matched} {held}"
+    );
+}

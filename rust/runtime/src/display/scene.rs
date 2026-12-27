@@ -2,7 +2,7 @@ use super::mask::MaskOperand;
 use super::affine::Affine;
 use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
 use super::motion::{FRAME, Shown, ShownShadow, Stage, Tone, Turn};
-use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, crossing, empty};
+use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, Reach, crossing, empty};
 use super::paint::Paint;
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
@@ -463,7 +463,7 @@ impl PageLayout {
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
-            self.reaches.resize(self.paints.len(), [0.0; 4]);
+            self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
@@ -661,7 +661,7 @@ impl Traversal<'_> {
             Self::Layout(page) => page.reaches_into(e, clip, origin),
             Self::Displayed(page) => {
                 if !page.layout.tree.n(e).has(bit::REACHED) { return true }
-                let [left, top, right, bottom] = page.reaches[e as usize].map(f64::from);
+                let [left, top, right, bottom] = page.reaches[e as usize].sides.map(f64::from);
                 let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
                 !(right < x || bottom < y || left > x + clip.width || top > y + clip.height)
             }
