@@ -357,6 +357,8 @@ pub struct Controls {
     wheel_owner: Option<u32>,
     view_swipe: Option<(u32, f64)>,
     row_swipe: Option<super::reveal::Gesture>,
+    pub(super) open_rows: Vec<(crate::identity::InstanceId, [super::swipe::Resume; 2])>,
+    pub(super) passed_row: Option<super::reveal::Gesture>,
     streaming_row: bool,
     row_stream: super::swipe::Stream,
     scroll_point: Point,
@@ -441,7 +443,9 @@ impl Controls {
         self.pending_field = None;
         self.follow_steps(scene, events);
         for (position, input) in events.iter().enumerate() {
-            if intercept(&mut self.walk, scene, input, &mut self.changes) {
+            let swiping = self.view_swipe.is_some()
+                && matches!(input.event, Input::Wheel { phase, .. } if phase != Phase::Began);
+            if !swiping && intercept(&mut self.walk, scene, input, &mut self.changes) {
                 continue;
             }
             match input.event {
@@ -1005,6 +1009,10 @@ impl Controls {
                     inverted,
                 } => {
                     self.scroll_point = point;
+                    if phase == Phase::Began {
+                        self.wheel_router.reset();
+                        self.wheel_owner = None;
+                    }
                     if precise
                         && momentum == Phase::None
                         && (self.continue_row_swipe(dx, inverted, phase, input.time)
@@ -1465,18 +1473,26 @@ impl Controls {
             let t = &scene.targets[hit.instance as usize];
             let turned = if inverted { dx } else { -dx };
             let leading = (turned > 0.) != t.rtl;
-            if t.reveal_sides & (if leading { 1 } else { 2 }) != 0 {
-                let start = super::reveal::Gesture {
-                    instance: hit.instance,
-                    identity: t.identity,
-                    rtl: t.rtl,
-                    phase: Phase::Began,
-                    time,
-                    direction: if turned > 0. { 1. } else { -1. },
-                    translation: 0.,
-                };
+            let start = super::reveal::Gesture {
+                instance: hit.instance,
+                identity: t.identity,
+                rtl: t.rtl,
+                phase: Phase::Began,
+                time,
+                direction: if turned > 0. { 1. } else { -1. },
+                translation: 0.,
+            };
+            let open = self.open_rows.iter().find(|(id, _)| *id == t.identity);
+            let offers = t.reveal_sides & (if leading { 1 } else { 2 }) != 0;
+            use super::swipe::Resume;
+            if match open.map_or(Resume::Ended, |(_, resumes)| resumes[usize::from(turned > 0.)]) {
+                Resume::Refused => false,
+                Resume::Continues => true,
+                Resume::Ended => offers,
+            } {
                 self.streaming_row = t.reveal_drag;
                 if self.streaming_row {
+                    self.passed_row = Some(start);
                     self.row_stream.samples.clear();
                     self.row_stream.width = scene.tree.nodes[hit.instance as usize].frame.width;
                     let report = self.row_stream.begin(time, t.rtl);
@@ -1490,6 +1506,9 @@ impl Controls {
                 self.row_swipe = Some(start);
                 self.wheel_owner = None;
                 return self.continue_row_swipe(dx, inverted, Phase::Changed, time);
+            }
+            if !t.reveal_drag {
+                self.passed_row = Some(start);
             }
         }
         let Some(hit) = self.hit(scene, point, |_, t| {

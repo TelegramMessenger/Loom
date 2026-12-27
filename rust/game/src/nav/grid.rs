@@ -131,20 +131,39 @@ impl NavGrid {
         max_expanded: i64,
         smoothing_work: i64,
     ) -> Option<NavPath> {
+        let mut points = Vec::new();
+        let reached = self.path_into(from, to, radius, max_expanded, smoothing_work, &mut points)?;
+        Some(NavPath { points, reached })
+    }
+
+    pub fn path_into(
+        &mut self,
+        from: Point,
+        to: Point,
+        radius: f32,
+        max_expanded: i64,
+        smoothing_work: i64,
+        path: &mut Vec<Point>,
+    ) -> Option<bool> {
+        path.clear();
         if !is_finite(from) || !is_finite(to) {
             return None;
         }
         self.searcher.expanded = 0;
         let field = &mut self.field;
         let (radius, a, b) = (field.radius(radius), field.frame.clamp(from), field.frame.clamp(to));
-        let direct = || NavPath { points: if a == b { vec![a] } else { vec![a, b] }, reached: b == to };
+        let mut direct = || {
+            path.push(a);
+            path.extend((a != b).then_some(b));
+            Some(b == to)
+        };
         if field.blocked.is_empty() {
             field.work += 2;
-            return Some(direct());
+            return direct();
         }
         let (room_a, room_b) = (field.evaluate(a), field.evaluate(b));
         if field.is_clear(a, b, radius, (room_a, room_b), i64::MAX) {
-            return Some(direct());
+            return direct();
         }
         let start = field.start_cell(a, radius, room_a)?;
         let mut goals = field.visible_cells(b, radius, room_b, |_| true);
@@ -210,7 +229,8 @@ impl NavGrid {
         }
         points.dedup();
         let limit = field.work.saturating_add(smoothing_work.max(0));
-        Some(NavPath { points: field.smooth(points, radius, limit), reached: is_exact && b == to })
+        *path = field.smooth(points, radius, limit);
+        Some(is_exact && b == to)
     }
 
     pub fn reachable(&mut self, from: Point, to: Point, radius: f32) -> bool {

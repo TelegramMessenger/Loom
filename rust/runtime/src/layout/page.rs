@@ -631,6 +631,14 @@ pub(crate) fn fingerprint(values: Values<'_>, value: Value) -> Result<u64> {
     Ok(hasher.finish())
 }
 
+#[inline]
+pub(crate) fn fingerprint_int(value: i64) -> u64 {
+    let mut hasher = WordHasher::default();
+    std::mem::discriminant(&Value::Int(0)).hash(&mut hasher);
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
 pub(crate) fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
     let mut out = String::new();
     plain_text_into(values, value, &mut out)?;
@@ -1023,7 +1031,7 @@ impl PageLayout {
         self.by_identity_synced = true;
     }
 
-    pub(super) fn is_hidden(&self, mut e: u32) -> bool {
+    pub(crate) fn is_hidden(&self, mut e: u32) -> bool {
         let tree = &self.layout.tree;
         while e != NIL && !tree.style(e).has(flag::HIDDEN) {
             e = tree.n(e).parent;

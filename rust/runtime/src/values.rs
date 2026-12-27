@@ -1400,6 +1400,95 @@ impl Arena {
         .lookup(Value::Record(rec_id), field)
     }
 
+    #[inline]
+    pub(crate) fn dynamic_record_parts(&self, rec_id: u32) -> Option<(TableRange, TableRange)> {
+        (rec_id >= DYNAMIC)
+            .then(|| self.records.get((rec_id - DYNAMIC) as usize).copied())
+            .flatten()
+    }
+
+    #[inline]
+    pub(crate) fn item_at(&self, vals: TableRange, pos: u32) -> Option<Value> {
+        if pos == u32::MAX {
+            return Some(Value::Null);
+        }
+        (pos < vals.count)
+            .then(|| self.items.get(vals.start as usize + pos as usize).copied())
+            .flatten()
+    }
+
+    #[inline]
+    pub(crate) fn dynamic_list_base(&self, range: TableRange, need: usize) -> Option<usize> {
+        let base = range.start.checked_sub(DYNAMIC)? as usize;
+        (need <= range.count as usize && base.checked_add(need).is_some_and(|end| end <= self.items.len()))
+            .then_some(base)
+    }
+
+    #[inline]
+    pub(crate) fn item_direct(&self, index: usize) -> Value {
+        self.items[index]
+    }
+
+    #[inline]
+    pub(crate) fn dynamic_str_span(&self, id: StringId) -> Option<(usize, usize)> {
+        let i = id.0.checked_sub(DYNAMIC)? as usize;
+        let end = *self.ends.get(i)? as usize;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+        (start <= end && end <= self.text.len()).then_some((start, end))
+    }
+
+    #[inline]
+    pub(crate) fn text_bytes(&self) -> &[u8] {
+        self.text.as_bytes()
+    }
+
+    pub(crate) fn resolve_field_pos(
+        &mut self,
+        constants: &Constants<'_>,
+        keys_range: TableRange,
+        field_id: StringId,
+    ) -> Result<u32> {
+        if keys_range.count == 0 {
+            constants.string(field_id).ok_or(Error::InvalidReference)?;
+            return Ok(u32::MAX);
+        }
+        let tag = keys_range.start;
+        let idx = field_id.0 as usize;
+        if let Some(slots) = self.field_cache.get_mut(idx) {
+            if slots[0].keys_start == tag {
+                return Ok(slots[0].pos);
+            }
+            for way in 1..FIELD_CACHE_WAYS {
+                if slots[way].keys_start == tag {
+                    let hit = slots[way];
+                    slots.swap(0, way);
+                    return Ok(hit.pos);
+                }
+            }
+        }
+        let field = constants.string(field_id).ok_or(Error::InvalidReference)?;
+        let keys = keys_range
+            .slice(&self.keys)
+            .ok_or(Error::InvalidReference)?;
+        let pos = Values {
+            constants,
+            arena: self,
+        }
+        .field_position(keys, field)?;
+        let stored_pos = pos.map_or(u32::MAX, |i| i as u32);
+        if idx >= self.field_cache.len() {
+            self.field_cache
+                .resize(idx + 1, [EMPTY_FIELD_SLOT; FIELD_CACHE_WAYS]);
+        }
+        let slots = &mut self.field_cache[idx];
+        slots.copy_within(0..FIELD_CACHE_WAYS - 1, 1);
+        slots[0] = FieldSlot {
+            keys_start: tag,
+            pos: stored_pos,
+        };
+        Ok(stored_pos)
+    }
+
     pub(crate) fn begin_build(&mut self) {
         self.builds += 1;
         self.building = Some(self.rewinds);

@@ -529,6 +529,8 @@ impl ControlPage {
         self.row_dirty = false;
         let mut scene = self.scene().ok_or(Error::InvalidReference)?;
         let mut dirty = false;
+        controls.open_rows.clear();
+        controls.open_rows.extend(page.swiped_rows());
         if page.row_flights.is_empty() && page.tabs.element().is_none() {
             controls.batch(&mut scene, inputs);
         } else {
@@ -555,6 +557,11 @@ impl ControlPage {
             if let Some(error) = failure {
                 return Err(error);
             }
+        }
+        if let Some(gesture) = controls.passed_row.take()
+            && let Some(row) = page.element(gesture.instance as usize)
+        {
+            dirty |= page.close_other_rows(row, gesture.time, reduces);
         }
         if controls.changes().is_empty() {
             self.row_dirty = dirty;
@@ -589,13 +596,14 @@ impl ControlPage {
         session.report_tabs(page)?;
         self.row_dirty = dirty;
         if self.revision != session.revision() {
-            for flight in &mut page.row_flights {
-                flight.controls().0.updated();
-            }
             self.ready = false;
             controls.rebind_instances(captured, session.instances());
         }
         Ok(controls.changes())
+    }
+
+    pub(crate) fn targets(&self) -> &[Target] {
+        &self.targets
     }
 
     fn instance(&self, e: u32, parent: usize) -> Result<u32> {
@@ -741,7 +749,7 @@ mod tests {
             translation: 0.,
             time: 0.,
         };
-        assert!(page.track_row(start, &session, &mut Measure, true).unwrap());
+        assert!(page.track_row(start, &session, &mut Measure, false, true).unwrap().0);
         let (row, layout) = page.row_flights[0].controls();
         row.buttons.tracking = false;
         row.run.motion.settle(
@@ -837,7 +845,9 @@ mod tests {
         page.display_at(stage, size, grid, &mut display);
         page.focus_outline(&session, Some(row), &mut view).unwrap();
         assert!(page.display_at(stage, size, grid, &mut display));
-        let last = display.drawing().unwrap().commands.last().unwrap();
+        let drawing = display.drawing().unwrap();
+        assert_eq!(drawing.body() + 1, drawing.commands.len());
+        let last = drawing.commands.last().unwrap();
         assert_eq!(last.instance, row);
         assert!(matches!(&last.step, Step::Border { stroke, .. } if stroke.width == 2.));
         page.focus_outline(&session, Some(row), &mut view).unwrap();

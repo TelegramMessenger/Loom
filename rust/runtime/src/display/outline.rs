@@ -1,10 +1,65 @@
 use super::{Scene, scene::Pen};
+use crate::hashing::WordHasher;
 use crate::model::TableRange;
 use loom_vectors::path::{CLOSE, CUBIC, LINE, MAX_BYTES, MOVE, Path, read};
+use std::cell::RefCell;
+use std::hash::Hasher;
 use std::sync::Arc;
 
 type Point = [f64; 2];
 const FARTHEST: f64 = 1e9;
+const CACHE_SETS: usize = 64;
+const CACHE_MAX_BYTES: usize = 4096;
+
+struct CachedPath {
+    hash: u64,
+    text: Box<str>,
+    path: Path,
+    whole: bool,
+}
+
+#[derive(Default)]
+struct PathCache {
+    sets: Vec<[Option<CachedPath>; 2]>,
+    next: u64,
+}
+
+impl PathCache {
+    fn get_or_parse<R>(&mut self, text: &str, f: impl FnOnce(&[u8], &[Point], bool) -> R) -> R {
+        let mut hasher = WordHasher::default();
+        hasher.write(text.as_bytes());
+        let hash = hasher.finish();
+        let set = (hash as usize) & (CACHE_SETS - 1);
+        if self.sets.is_empty() {
+            self.sets = (0..CACHE_SETS).map(|_| [None, None]).collect();
+        }
+        let pair = &mut self.sets[set];
+        if let Some(entry) = pair[0].as_ref().filter(|e| e.hash == hash && e.text.as_ref() == text) {
+            return f(&entry.path.verbs, &entry.path.points, entry.whole);
+        }
+        if let Some(entry) = pair[1].as_ref().filter(|e| e.hash == hash && e.text.as_ref() == text) {
+            return f(&entry.path.verbs, &entry.path.points, entry.whole);
+        }
+        let room = text.len() / 4;
+        let mut path = Path { verbs: Vec::with_capacity(room), points: Vec::with_capacity(room) };
+        let whole = read(text.as_bytes(), [0.; 2], usize::MAX, &mut path).is_some();
+        let way = if pair[0].is_none() {
+            0
+        } else if pair[1].is_none() {
+            1
+        } else {
+            let pick = ((self.next >> set) & 1) as usize;
+            self.next ^= 1_u64 << set;
+            pick
+        };
+        let entry = pair[way].insert(CachedPath { hash, text: text.into(), path, whole });
+        f(&entry.path.verbs, &entry.path.points, entry.whole)
+    }
+}
+
+thread_local! {
+    static PARSED_PATHS: RefCell<PathCache> = RefCell::new(PathCache::default());
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PathSource {
@@ -34,21 +89,37 @@ pub enum Outline<'a> {
 }
 
 impl<'a> Outline<'a> {
-    pub fn prefix(self) -> Option<(Path, bool)> {
+    pub fn with_prefix<R>(self, f: impl FnOnce(&[u8], &[Point], bool) -> R) -> Option<R> {
         match self {
             Self::Text(text) => {
                 if text.len() > MAX_BYTES {
                     return None;
                 }
+                if text.len() <= CACHE_MAX_BYTES {
+                    return PARSED_PATHS.with(|cell| {
+                        if let Ok(mut cache) = cell.try_borrow_mut() {
+                            Some(cache.get_or_parse(text, f))
+                        } else {
+                            let room = text.len() / 4;
+                            let mut path = Path { verbs: Vec::with_capacity(room), points: Vec::with_capacity(room) };
+                            let whole = read(text.as_bytes(), [0.; 2], usize::MAX, &mut path).is_some();
+                            Some(f(&path.verbs, &path.points, whole))
+                        }
+                    });
+                }
                 let room = text.len() / 4;
                 let mut path = Path { verbs: Vec::with_capacity(room), points: Vec::with_capacity(room) };
                 let whole = read(text.as_bytes(), [0.; 2], usize::MAX, &mut path).is_some();
-                Some((path, whole))
+                Some(f(&path.verbs, &path.points, whole))
             }
-            Self::Drawn { verbs, points, whole } => {
-                Some((Path { verbs: verbs.to_vec(), points: points.to_vec() }, whole))
-            }
+            Self::Drawn { verbs, points, whole } => Some(f(verbs, points, whole)),
         }
+    }
+
+    pub fn prefix(self) -> Option<(Path, bool)> {
+        self.with_prefix(|verbs, points, whole| {
+            (Path { verbs: verbs.to_vec(), points: points.to_vec() }, whole)
+        })
     }
 }
 
@@ -210,5 +281,31 @@ mod tests {
             }
             agrees(at, &marks, &mut traces);
         }
+    }
+
+    #[test]
+    fn cached_text_prefix_matches_uncached_parse_across_hits_evictions_and_limits() {
+        let mut samples = Vec::new();
+        for i in 0..200 {
+            let r = 10 + i % 40;
+            samples.push(format!("M{r} 1A{r} {r} 0 1 1 {r} {}A{r} {r} 0 1 1 {r} 1", r * 2 + 1));
+        }
+        samples.push("M0 0 H V H0 Z".into());
+        samples.push(String::new());
+        let long = format!("M0 0{}Z", "L1 1".repeat(1200));
+        assert!(long.len() > CACHE_MAX_BYTES && long.len() <= MAX_BYTES);
+        samples.push(long);
+        for round in 0..3 {
+            for text in &samples {
+                let mut direct = Path { verbs: Vec::new(), points: Vec::new() };
+                let whole = read(text.as_bytes(), [0.; 2], usize::MAX, &mut direct).is_some();
+                let cached = Outline::Text(text).prefix().unwrap();
+                assert_eq!(cached.1, whole, "round {round} {text}");
+                assert_eq!(cached.0.verbs, direct.verbs, "round {round} {text}");
+                assert_eq!(cached.0.points, direct.points, "round {round} {text}");
+            }
+        }
+        let too_big = " ".repeat(MAX_BYTES + 1);
+        assert!(Outline::Text(&too_big).prefix().is_none());
     }
 }

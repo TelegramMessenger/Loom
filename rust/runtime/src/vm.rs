@@ -56,6 +56,10 @@ impl Budget {
         self.work
     }
 
+    pub(crate) fn is_enforced(&self) -> bool {
+        self.enforced
+    }
+
     pub(crate) fn in_action(&self) -> bool {
         self.action_floor.is_some()
     }

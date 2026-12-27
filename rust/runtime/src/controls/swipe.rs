@@ -134,6 +134,13 @@ impl<M: Motion> Run<M> {
             return Resume::Refused;
         }
         self.catch_up(now);
+        self.resumes(direction)
+    }
+
+    pub fn resumes(&self, direction: f64) -> Resume {
+        if self.motion.filling() || self.awaits_update {
+            return Resume::Refused;
+        }
         let (value, speed) = self.motion.body();
         if value.abs() >= 0.1 || speed.abs() >= 5. || (direction > 0.) == (self.direction > 0.) {
             Resume::Continues

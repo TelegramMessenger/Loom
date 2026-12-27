@@ -9,6 +9,7 @@ typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerSt
 extern Answer loom_ca_open(void) __attribute__((weak_import));
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
+extern bool loom_ca_inside(uint64_t,uint64_t,uint32_t,uint32_t,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_route(uint64_t,uint64_t,uint32_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
 
@@ -291,6 +292,7 @@ id LoomMacPaintImage(CGImageRef image, CGFloat scale, CALayerContentsGravity gra
     NSString *_fallbackReason;
     NSMutableSet<NSString *> *_missingPictures;
     NSMapTable<NSNumber *,CALayer *> *_pinned;
+    NSArray<CALayer *> *_found;
 }
 
 + (void)performFrame:(void (NS_NOESCAPE ^)(void))updates {
@@ -495,6 +497,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 9: contentLayer(rootLayer(display,identifier)).bounds = CGRectMake(s->inner[0],s->inner[1],0,0); return true;
         case 4: [display->_inputs removeObjectForKey:key]; [display->_layers[key] removeFromSuperlayer]; [display->_layers removeObjectForKey:key]; return true;
         case 5: if (!frameDepth) { [CATransaction commit]; beganFrame = NO; } [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
+        case 10: {
+            NSMutableArray *found = [NSMutableArray arrayWithCapacity:count];
+            for (size_t i=0;i<count;i++) {
+                CALayer *layer = display->_layers[@(children[i])];
+                if (layer) [found addObject:layer];
+            }
+            display->_found = found;
+            return true;
+        }
         case 6: [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
         case 7:
             display->_fallbackReason = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
@@ -1082,6 +1093,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         }
     }
     return true;
+}
+
+- (NSArray<CALayer *> *)layersInsidePage:(uint64_t)page node:(uint32_t)node ordinal:(uint32_t)ordinal {
+    _found = nil;
+    if (!NSThread.isMainThread || !_handle || !loom_ca_inside) return @[];
+    loom_ca_inside(_handle,page,node,ordinal,(uintptr_t)(__bridge void *)self,apply);
+    NSArray<CALayer *> *found = _found ?: @[];
+    _found = nil;
+    return found;
 }
 
 - (BOOL)slidePage:(uint64_t)page scroll:(uint32_t)scroll distance:(double)distance scale:(CGFloat)scale {

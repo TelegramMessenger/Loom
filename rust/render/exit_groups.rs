@@ -281,9 +281,20 @@ impl Groups {
         let Some(scene) = frame.display.drawing() else {
             return runtime_batch::submit(frame, batch, clip);
         };
+        self.layered(scene, frame, batch, clip)
+    }
+
+    fn layered(
+        &self,
+        scene: &drawing::Scene,
+        frame: RuntimeFrame<'_>,
+        batch: &mut Batch<'_>,
+        clip: Option<Frame>,
+    ) -> Result<(), Error> {
         self.draw(scene, batch, true, None, |sample| sample.host.is_none())?;
         runtime_batch::submit(frame, batch, clip)?;
-        self.draw(scene, batch, false, None, |sample| sample.host.is_none())
+        self.draw(scene, batch, false, None, |sample| sample.host.is_none())?;
+        runtime_batch::front(frame, scene, batch)
     }
 
     fn draw(
@@ -868,6 +879,85 @@ mod tests {
         assert_eq!(sources[0].matched, vec![(0..1, 42)]);
         assert_eq!(saved.items.len(), 1);
         reset();
+    }
+
+    #[test]
+    fn the_focus_ring_is_drawn_after_the_content_that_leaves() {
+        use super::super::super::{self as host, Fill};
+        use super::super::{DisplayList, Stage, rect};
+        use loom_render::drawing::{Command, ExitSample, Scene as DrawingScene, Shell, Step as SceneStep, Stroke};
+        let frame = Frame { x: 0., y: 0., width: 24., height: 24. };
+        let bounds = gpui::Bounds {
+            origin: gpui::point(gpui::px(0.), gpui::px(0.)),
+            size: gpui::size(gpui::px(24.), gpui::px(24.)),
+        };
+        let red = gpui::red();
+        let quad = Shape::Quad(bounds, Default::default(), Fill::Solid(red), Default::default(), Default::default());
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 64., 64.), 1.);
+        host::stage(|s| s.frame.items.push(Item { clip: bounds, curve: Default::default(), shape: quad }));
+        let recorded = host::end().frame.clone().unwrap();
+        let source = Source {
+            scroll_snap: [0.; 2],
+            lenses: Vec::new(),
+            shadow_alphas: Default::default(),
+            joined: Vec::new(),
+            id: 42,
+            items: 0..1,
+            skip: Vec::new(),
+            fades: Vec::new(),
+            matched: Vec::new(),
+            saved: None,
+        };
+        let groups = Groups { previous: vec![(source, recorded)] };
+        let mut scene = DrawingScene::default();
+        scene.exits.samples.push(ExitSample {
+            id: 42,
+            scope: None,
+            host: None,
+            before: None,
+            sinks: false,
+            frame,
+            pose: loom_render::motion::element_transition::Pose {
+                offset: loom_render::motion::Point { x: 0., y: 0. },
+                scale: 1.,
+                opacity: 1.,
+                blur_radius: 0.,
+                blur_own: 0.,
+            },
+            zoom: None,
+            geometry: None,
+            time: 0.05,
+        });
+        let step = SceneStep::Border {
+            shell: Shell { frame, radii: [6.; 4], smooth: false },
+            stroke: Stroke {
+                width: 2.,
+                color: [0., 0., 1., 0.6],
+                dash: Default::default(),
+                phase: 0.,
+                trim: None,
+                cap: Default::default(),
+                join: Default::default(),
+            },
+        };
+        scene.commands.push(Command { element: 0, instance: 0, step });
+        scene.front = 1;
+        let display = loom_render::runtime::Display::default();
+        let input = RuntimeFrame { display: &display, resources: &() };
+        host::begin(rect(0., 0., 64., 64.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        super::super::scene_batch::page(&mut batch, input, &scene, loom_render::geometry::Affine::IDENTITY, 1.).unwrap();
+        assert!(host::end().items().is_empty());
+        host::begin(rect(0., 0., 64., 64.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        groups.layered(&scene, input, &mut batch, None).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let leaves = |item: &Item| matches!(item.shape, Shape::Quad(_, _, Fill::Solid(ink), ..) if ink == red);
+        let order: Vec<_> = built.items().iter().map(leaves).collect();
+        assert_eq!(order, [true, false]);
     }
 
     #[test]

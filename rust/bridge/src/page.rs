@@ -712,10 +712,12 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
                 continue;
             };
             let offset = snapshot.layout.layout.tree.offset(e);
+            let content = snapshot.layout.layout.tree.content(e);
+            let frame = snapshot.layout.layout.tree.n(e).frame;
             w.u32(at)?;
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
-            w.floats(&[x, offset.y])?;
+            w.floats(&[x, offset.y, content.width, content.height, frame.width, frame.height])?;
             if let Some((node, row, place)) = snapshot.layout.first_whole_row(e) {
                 w.u32(u32::MAX)?;
                 w.u32(node)?;
@@ -1175,15 +1177,21 @@ pub(crate) mod motion_tests {
                 if instance.kind == Kind::Scroll as u8 || instance.kind == Kind::HScroll as u8 {
                     let e = s.layout.element(at).unwrap();
                     let offset = s.layout.layout.offset(e);
+                    let content = s.layout.layout.tree.content(e);
+                    let frame = s.layout.layout.tree.n(e).frame;
                     bytes.extend((at as u32).to_le_bytes());
                     bytes.extend(instance.node.0.to_le_bytes());
                     bytes.extend(offset.x.to_le_bytes());
                     bytes.extend(offset.y.to_le_bytes());
+                    bytes.extend(content.width.to_le_bytes());
+                    bytes.extend(content.height.to_le_bytes());
+                    bytes.extend(frame.width.to_le_bytes());
+                    bytes.extend(frame.height.to_le_bytes());
                 }
             }
             bytes
         }).unwrap();
-        assert_eq!(expected.len(), 9 + 24 * count);
+        assert_eq!(expected.len(), 9 + 56 * count);
         for _ in 0..2 {
             let answer = motion(id);
             let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();

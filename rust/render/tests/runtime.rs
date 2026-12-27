@@ -1797,6 +1797,7 @@ fn outgoing_children_use_the_containers_local_bounds_and_separate_background() {
     };
     for (style, background) in [
         ("", false),
+        (".clip()", false),
         (r##".background("#ffffff").cornerRadius(12).clip()"##, true),
     ] {
         let bytes = drawing_document(&format!(
@@ -3619,4 +3620,42 @@ HStack(spacing: 0) {
     assert!(tap_at(&mut page, 95., 10.).is_empty());
     let changes = tap_at(&mut page, 75., 10.);
     assert!(!changes.is_empty(), "expected projected tap at x=75 to hit tilted button");
+}
+
+#[test]
+fn the_focus_ring_never_leaves_with_the_page_under_it() {
+    use loom_runtime::{
+        controls::batch::{Input as Control, TimedInput},
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+meta structuralAnimation = 0.35
+state shown = true
+state taps = 0
+ZStack(alignment: .topLeading) {
+    if taps < 9 { Button("Go") { taps = taps + 1 }.frame(width: 60, height: 40) }
+    if shown {
+        Rect().fill("#ff0000").frame(width: 80, height: 80)
+    }
+}.frame(width: 80, height: 80)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface { viewport: Size { width: 80., height: 80. }, now: 0., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let focus = [TimedInput { time: 0., event: Control::Traverse { forward: true } }];
+    let (focused, _) = page.step_inputs(&[], &focus, surface, &mut Room, |_, _, _| unreachable!()).unwrap();
+    let scene = focused.display.drawing().unwrap();
+    assert_eq!(scene.body() + 1, scene.commands.len());
+    assert!(matches!(scene.commands[scene.body()].step, Step::Border { .. }));
+    assert!(!scene.exits.sources.is_empty());
+    assert!(scene.exits.sources.iter().all(|source| source.end <= scene.body()));
+    surface.now = 0.05;
+    let leaving = page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room).unwrap();
+    let scene = leaving.display.drawing().unwrap();
+    assert_eq!(scene.exits.samples.len(), 1);
+    assert_eq!(scene.body() + 1, scene.commands.len());
+    assert!(matches!(scene.commands[scene.body()].step, Step::Border { .. }));
 }

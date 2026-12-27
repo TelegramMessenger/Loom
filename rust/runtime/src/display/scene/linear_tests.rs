@@ -53,6 +53,7 @@ fn linear_track_clips_load_preview_and_progress_at_device_scale() {
     for (backing, width) in [(1., 37.), (2., 37.5)] {
         let mut scene = Scene::default();
         let mut pen = Pen {
+            unseen: false,
             element: 0,
             instance: 0,
             into: &mut scene,

@@ -361,6 +361,7 @@ extension LoomView {
     }
 
     @objc func copy(_ sender: Any?) {
+        wakeSwiftLayout()
         if documentTextInput?.performCommand(#selector(copy(_:)), sender: sender) == true { return }
         guard !copySelectedText(), let text = selectedText else { return }
         LoomHostPasteboard.copy(text)

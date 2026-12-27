@@ -576,6 +576,7 @@ impl PageLayout {
         let pen = &mut Pen {
             element: e,
             instance: self.instance_of(e),
+            unseen: false,
             into,
         };
         let now = tabs.now;

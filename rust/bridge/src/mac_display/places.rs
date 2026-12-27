@@ -34,12 +34,15 @@ impl Style {
     }
 
     pub(super) fn change(&self, next: &Self) -> Change {
-        let mut same = self.clone();
-        same.frame[..2].copy_from_slice(&next.frame[..2]);
-        same.shift = next.shift;
-        same.inner = next.inner;
         let still = self.frame[..2] == next.frame[..2];
-        if same != *next || self.kind == 41 && !still {
+        if self.kind != next.kind
+            || self.flags != next.flags
+            || self.frame[2..] != next.frame[2..]
+            || self.color != next.color
+            || self.radii != next.radii
+            || self.args != next.args
+            || self.kind == 41 && !still
+        {
             return Change::Look;
         }
         let at = |s: &Self, by: Point| [s.frame[0] + by[0], s.frame[1] + by[1]];

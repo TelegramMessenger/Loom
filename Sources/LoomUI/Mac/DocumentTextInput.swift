@@ -176,6 +176,7 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
     }
 
     public override func selectAll(_ sender: Any?) {
+        wakeSwiftLayout()
         if documentTextInput?.performCommand(#selector(selectAll(_:)), sender: sender) == true { return }
         passToNextResponder(#selector(selectAll(_:)), sender: sender)
     }

@@ -12,8 +12,9 @@ public extension LoomRowMotion {
     }
 
     private static func targets(_ rows: [AnyHashable: Element], in view: LoomView, root: CALayer, presented: Bool) -> [AnyHashable: Target] {
-        rows.compactMapValues { element in
-            LoomRowMotionRuntimePlan.isRowLifted(element, isLifted: view.isLifted) ? nil : drawnTarget(of: element, view: view, root: root, presented: presented)
+        let shown = view.rustPage?.layers(of: Array(rows.values)) ?? [:]
+        return rows.compactMapValues { element in
+            LoomRowMotionRuntimePlan.isRowLifted(element, isLifted: view.isLifted) ? nil : drawnTarget(of: element, view: view, root: root, presented: presented, shownBy: shown[ObjectIdentifier(element)])
         }
     }
 }

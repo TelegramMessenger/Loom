@@ -2,7 +2,7 @@ use super::{
     Point,
     batch::{Change, Input, Scene, TimedInput},
     hit::HitWalk,
-    swipe::{self, Effect, Motion, Press},
+    swipe::{self, Effect, Press},
 };
 use crate::{layout::page::PageLayout, model::Frame, session::Session, values::Result};
 use loom_motion::{SwipeLayout, SwipeMotion};
@@ -43,6 +43,11 @@ pub(super) fn route(
     changes: &mut Vec<Change>,
 ) -> Result<(bool, bool)> {
     let (press, point) = match input.event {
+        Input::Wheel { dx, dy, .. } => {
+            let now = input.time;
+            let closed = dy != 0. && dy.abs() >= dx.abs() && page.close_rows(now, reduces);
+            return Ok((false, closed));
+        }
         Input::Press { point } | Input::ClickPress { point, .. } => (Press::Down, Some(point)),
         Input::MovePress { point, .. } => (Press::Drag, Some(point)),
         Input::Release {
@@ -52,6 +57,9 @@ pub(super) fn route(
         _ => return Ok((false, false)),
     };
     for i in (0..page.row_flights.len()).rev() {
+        if !page.row_flights[i].is_active() {
+            continue;
+        }
         let element = page.row_flights[i].element();
         let Some(instance) = page.instance(element) else {
             continue;
@@ -61,9 +69,6 @@ pub(super) fn route(
         };
         let (row, layout) = page.row_flights[i].controls();
         if !row.attached_to(target.identity) {
-            continue;
-        }
-        if press == Press::Down && !row.run.motion.open_or_opening() {
             continue;
         }
         if press != Press::Down && row.buttons.pressed.is_none() {
@@ -85,27 +90,27 @@ pub(super) fn route(
                 Effect::Deliver(index) => deliver = Some(index),
             });
         let now = input.time.max(row.run.time);
+        let relit = previous != row.highlighted;
         if close {
-            row.close(now, !reduces);
+            page.row_flights[i].close(now, reduces);
         }
         if let Some(index) = deliver
             && let Some(options) = scene.reveal_options(session, instance)?
-            && let Some(choice) = options.choose(layout.direction, index)?
-            && row.options.get(index).map(|item| item.id.as_str())
-                == choice.action_id(session)?.as_deref()
-            && let Some(delivery) = row.deliver(index, target.control.busy, true)
+            && let Some(choice) = page.row_flights[i].deliver(
+                &options,
+                session,
+                index,
+                target.control.busy,
+                now,
+                reduces,
+            )?
         {
             changes.push(Change::RevealOption(choice));
-            row.activate(delivery, layout.size.width, now, !reduces);
-            row.finish_delivery();
         }
         if handled {
             changes.push(Change::Consumed);
         }
-        return Ok((
-            handled,
-            close || deliver.is_some() || previous != row.highlighted,
-        ));
+        return Ok((handled, close || deliver.is_some() || relit));
     }
     Ok((false, false))
 }

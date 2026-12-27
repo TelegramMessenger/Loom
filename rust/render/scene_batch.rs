@@ -128,27 +128,8 @@ pub(super) fn page(
     if !scene.is_complete() || scene.commands.len() > super::MAX_COMMANDS {
         return Err(Error::Limit);
     }
-    let mut painter = Painter {
-        joined: Vec::new(),
-        scene,
-        frame,
-        layout: frame.resources.layout(),
-        fields: FieldLabels::read(scene, frame.display)?,
-        border: BorderDrawing::default(),
-        outlines: StrokeOutlines::default(),
-        anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
-        swap: 0,
-        departing: vec![false; frame.resources.departing_before().len()],
-    };
-    let canvas = Canvas {
-        t,
-        alpha,
-        flat: false,
-        mixing: false,
-        shifted: false,
-        transformed: None,
-    };
-    super::exit_groups::walk(batch, scene, 0..scene.commands.len(), |batch, range| painter.walk(batch, range, canvas))?;
+    let (mut painter, canvas) = Painter::new(frame, scene, t, alpha)?;
+    super::exit_groups::walk(batch, scene, 0..scene.body(), |batch, range| painter.walk(batch, range, canvas))?;
     if batch.hosted_depth == 0 {
         for (drawn, &(_, picture)) in painter.departing.iter().zip(frame.resources.departing_before()) {
             if !*drawn {
@@ -157,6 +138,20 @@ pub(super) fn page(
         }
     }
     Ok(())
+}
+
+pub(super) fn front(
+    batch: &mut Batch<'_>,
+    frame: RuntimeFrame<'_>,
+    scene: &Scene,
+    t: Affine,
+    alpha: f64,
+) -> Result<(), Error> {
+    if scene.front == 0 {
+        return Ok(());
+    }
+    let (mut painter, canvas) = Painter::new(frame, scene, t, alpha)?;
+    painter.walk(batch, scene.body()..scene.commands.len(), canvas)
 }
 
 fn scaled(size: f64) -> Affine {
@@ -520,6 +515,32 @@ pub(super) fn letter(
         return Ok(());
     }
     batch.text(placed(outer)?, alpha)
+}
+
+impl<'a> Painter<'a> {
+    fn new(frame: RuntimeFrame<'a>, scene: &'a Scene, t: Affine, alpha: f64) -> Result<(Self, Canvas), Error> {
+        let painter = Self {
+            joined: Vec::new(),
+            scene,
+            frame,
+            layout: frame.resources.layout(),
+            fields: FieldLabels::read(scene, frame.display)?,
+            border: BorderDrawing::default(),
+            outlines: StrokeOutlines::default(),
+            anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
+            swap: 0,
+            departing: vec![false; frame.resources.departing_before().len()],
+        };
+        let canvas = Canvas {
+            t,
+            alpha,
+            flat: false,
+            mixing: false,
+            shifted: false,
+            transformed: None,
+        };
+        Ok((painter, canvas))
+    }
 }
 
 impl Painter<'_> {
