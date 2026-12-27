@@ -7,15 +7,46 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
     let page = &mut guard.as_mut()?.page;
     let mut w = Writer(Vec::new());
     match *request {
-        [Input::Text("native"), Input::List(kinds)] => {
+        [Input::Text("native"), Input::List(kinds), ..] => {
             let mut wanted = [false; 256];
             for &kind in kinds {
                 let Input::Int(k) = kind else { return None };
                 *wanted.get_mut(usize::try_from(k).ok()?)? = true;
             }
             let snapshot = page.snapshot().ok()?;
-            let native = snapshot.session.instances().iter().any(|i| wanted[usize::from(i.kind)]);
-            w.byte(native.into())?;
+            let protected = match &request[2..] {
+                [] => &[][..],
+                [Input::List(nodes)] => *nodes,
+                _ => return None,
+            };
+            let instances = snapshot.session.instances();
+            let field = !protected.is_empty() && instances.iter().any(|i| {
+                i.kind == loom_runtime::layout::tree::Kind::TextField as u8 &&
+                    protected.iter().any(|n| matches!(n, Input::Int(node) if *node == i64::from(i.node.0)))
+            });
+            let other = instances.iter().any(|i| wanted[usize::from(i.kind)]);
+            w.byte(if field { 2 } else { other.into() })?;
+        }
+        [Input::Text("fieldOrder")] => {
+            for item in page.snapshot().ok()?.session.instances() {
+                if item.kind == loom_runtime::layout::tree::Kind::TextField as u8 {
+                    w.put(&item.identity.0.to_le_bytes())?;
+                }
+            }
+        }
+        [Input::Text("field"), Input::Int(instance)] => {
+            let at = u32::try_from(instance).ok()?;
+            let session = page.snapshot().ok()?.session;
+            let item = session.instances().get(at as usize)?;
+            if item.kind != loom_runtime::layout::tree::Kind::TextField as u8 {
+                return None;
+            }
+            let locals = session.instance_locals(at)?;
+            w.u32(item.node.0)?;
+            w.count(locals.len())?;
+            for &value in locals {
+                w.value(session.values(), value, 0)?;
+            }
         }
         [Input::Text("control"), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
@@ -81,6 +112,21 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[f.x, f.y, f.width, f.height])?;
                 w.string(&region.text)?;
             }
+        }
+        [Input::Text("pinRows"), Input::Int(instance)] => {
+            let snapshot = page.snapshot().ok()?;
+            let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
+            let (list, origin, rows) = snapshot.layout.pin_rows(scroll)?;
+            w.floats(&[origin])?;
+            w.count(rows.offsets.len())?;
+            let end = rows.offsets.len().try_into().ok()?;
+            let estimate = rows.resolved_estimate();
+            for (&offset, &height) in rows.offsets.iter().zip(&rows.heights) {
+                w.floats(&[offset, loom_runtime::layout::rows::known(height, estimate)])?;
+            }
+            page.with_session(|session| session.with_row_keys(list, 0..end, |values, keys| {
+                keys.iter().try_for_each(|&key| w.value(values, key, 0))
+            })).ok()??;
         }
         [Input::Text("rows"), Input::Int(instance), slide] => {
             let snapshot = page.snapshot().ok()?;

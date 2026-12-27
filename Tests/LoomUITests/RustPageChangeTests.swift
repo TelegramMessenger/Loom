@@ -56,6 +56,45 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testUpdatingAPlainFieldPreservesTheActiveCompositionOnTheRustPage() throws {
+        try withTrialLog { url in
+            let (view, window) = try makeHostedView(Self.fixture("rust-composing-field"), state: [:], size: CGSize(width: 240, height: 64))
+            let field = try XCTUnwrap(view.fields.values.first), width = field.frame.width
+            XCTAssertTrue(view.focusField(id: "draft"))
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            let spelling = editor.isContinuousSpellCheckingEnabled
+            editor.setSelectedRange(NSRange(location: 1, length: 1))
+            editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+            let marked = editor.markedRange(), selected = editor.selectedRange(), undo = editor.undoManager
+            let canUndo = undo?.canUndo
+            view.publish("wide", .int(190))
+            view.updateNow(); flush(view)
+            XCTAssertTrue(view.rustDeferredLayout)
+            XCTAssertTrue(window.firstResponder === editor && field.currentEditor() === editor)
+            XCTAssertTrue(editor.hasMarkedText())
+            XCTAssertEqual(editor.markedRange(), marked)
+            XCTAssertEqual(editor.selectedRange(), selected)
+            XCTAssertTrue(editor.undoManager === undo)
+            XCTAssertEqual(editor.undoManager?.canUndo, canUndo)
+            XCTAssertEqual(editor.isContinuousSpellCheckingEnabled, spelling)
+            XCTAssertEqual(field.frame.width, width + 50, accuracy: 1)
+            editor.unmarkText()
+            view.publish("draft", .string("updated"))
+            view.updateNow(); flush(view)
+            XCTAssertEqual(editor.string, "updated")
+            view.publish("shown", .bool(false))
+            view.updateNow(); flush(view)
+            XCTAssertNil(field.superview)
+            XCTAssertTrue(view.fields.isEmpty)
+            view.publish("shown", .bool(true))
+            view.updateNow(); flush(view)
+            XCTAssertEqual(view.fields.values.first?.stringValue, "updated")
+            let log = try String(contentsOf: url, encoding: .utf8)
+            XCTAssertFalse(log.contains("\tdraw.piece.textField"))
+            XCTAssertFalse(log.contains("\tguard.native.textField"))
+        }
+    }
+
     func testGlassDoesNotRequestSwiftDrawing() throws {
         try withTrialLog { url in
             let (view, _) = try makeHostedView(Self.fixture("rust-page-glass"), state: [:], size: CGSize(width: 240, height: 64))
@@ -137,13 +176,13 @@ final class RustPageChangeTests: XCTestCase {
 
     func testConditionalMediaOnlyNeedsAHostWhenItsRustRowAppears() throws {
         try withRustUI {
-            let size = CGSize(width: 200, height: 120)
-            let source = "state shown = false\nScrollView { List(spacing: 0) { for i in range(200) key i { ZStack { if shown && i == 5 { Media(\"test\").frame(width: 70, height: 30) } }.frame(height: 40).fillWidth() }.rowHeight(40) } }"
-            let (view, _) = try makeHostedView(source, state: [:], size: size, media: { _, _ in EmptyControl() })
-            view.updateNow()
-            flush(view)
-            let scroll = try XCTUnwrap(view.firstScroll())
-            view.scroll(scroll, toOffset: 200, animated: false)
+            let source = "state ready = false\nstate shown = false\nScrollView { List(spacing: 0) { for i in range(200) key i { ZStack { if shown && i == 5 { Media(\"test\").frame(width: 70, height: 30) } }.frame(height: 40).fillWidth() }.rowHeight(40) } }"
+            let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 120), media: { _, _ in EmptyControl() })
+            var ready: Value?
+            view.onUpdate = { [weak view] _ in ready = view?.value(of: "ready") }
+            view.set("ready", .bool(true)); view.updateNow(); flush(view)
+            XCTAssertEqual(ready, .bool(true))
+            view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 200, animated: false)
             flush(view)
             XCTAssertTrue(view.rustDeferredLayout)
             XCTAssertEqual(realizedCount(in: view), 0)
@@ -153,6 +192,22 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertTrue(view.natives.isEmpty)
             view.updateNow(); flush(view)
             XCTAssertTrue(view.rustDeferredLayout)
+        }
+    }
+
+    func testPinnedOverlayUsesRustRowGeometryWithoutRealizingTheList() throws {
+        try withRustUI {
+            let size = CGSize(width: 200, height: 160)
+            let (list, _) = try makeHostedView("state rows = range(200)\nScrollView { List(spacing: 0) { for i in rows key i { Rect().frame(height: 30 + i % 3) }.rowHeight(30 + i % 3) } }", state: [:], size: size)
+            let (pins, _) = try makeHostedView(Self.fixture("rust-page-row-pins"), state: [:], size: size)
+            pins.pinRows(to: list)
+            let scroll = try XCTUnwrap(list.firstScroll())
+            list.scroll(scroll, toOffset: 320, animated: false)
+            flush(list)
+            let date = try XCTUnwrap(pins.element(withId: "d1"))
+            XCTAssertEqual(try XCTUnwrap(pins.rustPage?.pinnedLayer(of: date)).frame.minY, 8)
+            XCTAssertTrue(list.rustDeferredLayout)
+            XCTAssertEqual(realizedCount(in: list), 0)
         }
     }
 

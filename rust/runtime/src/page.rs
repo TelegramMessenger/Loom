@@ -913,6 +913,38 @@ impl<'doc> Page<'doc> {
             .and_then(|state| state.view.tooltip_for_identity(identity)))
     }
 
+    pub fn allow_for_identity(
+        &mut self,
+        id: crate::identity::InstanceId,
+    ) -> Result<Option<&str>> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.allow_for_identity(id)))
+    }
+
+    pub fn sync_field_allow(
+        &mut self,
+        id: crate::identity::InstanceId,
+        edit: &mut crate::controls::field::TextEdit,
+    ) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.sync_field_allow(id, edit)))
+    }
+
+    pub fn allows_field_text(
+        &mut self,
+        id: crate::identity::InstanceId,
+        text: &str,
+    ) -> Result<bool> {
+        let pattern = self.allow_for_identity(id)?.unwrap_or("");
+        Ok(crate::controls::filter::allows(pattern, text))
+    }
+
     pub fn tooltip_regions(
         &mut self,
         clip: crate::model::Frame,
@@ -1530,7 +1562,7 @@ impl<'doc> Page<'doc> {
             self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
         }
         self.layout.outlined_at(surface.now, self.session.revision());
-        if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display)
+        if self.slides.display_rows(&mut self.layout, &mut self.session, host, stage, surface.viewport, surface.grid, &mut self.display)?
             && !self.display.skip_field_labels
             && !self.display.flat_dirty
         {

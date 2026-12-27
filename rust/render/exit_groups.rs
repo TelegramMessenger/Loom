@@ -660,8 +660,8 @@ impl Groups {
             let posed = |source: &Source| source.entered.map_or(sample.pose, |drawn| sample.pose.since(drawn));
             let space = batch.exit_space;
             if let Some(bending) = &mut batch.bending {
-                let rect = sample.frame;
-                let place = |from: Affine, pose: Pose| placed(from, pose, [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5], space);
+                let (rect, [across, down]) = (sample.frame, sample.anchor);
+                let place = |from: Affine, pose: Pose| placed(from, pose, [rect.x + rect.width * across, rect.y + rect.height * down], space);
                 let sources = || self.previous.iter().map(|(source, _)| source).filter(|source| source.id == sample.id);
                 let blur = sample.pose.blur_radius;
                 if blur > 0. && bending.stop(place(Affine::IDENTITY, sample.pose).bounds(rect), 3. * blur * space.magnitude())
@@ -702,11 +702,11 @@ impl Groups {
                 {
                     continue;
                 }
-                let [dx, dy] = source.scroll_snap;
+                let ([dx, dy], [across, down]) = (source.scroll_snap, sample.anchor);
                 let [dx, dy] = geometry.map_or([dx, dy], |sample| {
                     [dx * sample.delta.a, dy * sample.delta.d]
                 });
-                let turn = placed(from, pose, [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5], to);
+                let turn = placed(from, pose, [rect.x + rect.width * across, rect.y + rect.height * down], to);
                 let is_even = even(turn);
                 let near = |value: f64, goal: f64| if (value - goal).abs() < 1e-9 { goal } else { value };
                 let size = near(turn.a, 1.);
@@ -1627,6 +1627,7 @@ mod tests {
             before: None,
             sinks: false,
             frame,
+            anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
                 offset: loom_render::motion::Point { x: 0., y: 0. },
                 scale: 1.,
@@ -1702,6 +1703,7 @@ mod tests {
             before: None,
             sinks: false,
             frame,
+            anchor: [0.5; 2],
             pose: Pose {
                 offset: Point { x: 0., y: 0. },
                 scale: 1.,
@@ -1844,6 +1846,7 @@ mod tests {
             before: None,
             sinks: false,
             frame,
+            anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
                 offset: loom_render::motion::Point { x: 0., y: 0. },
                 scale,
@@ -1914,6 +1917,7 @@ mod tests {
             before: None,
             sinks: false,
             frame: position.bounds(frame),
+            anchor: [0.5; 2],
             pose: Pose { offset: Point { x: 0., y: 0. }, scale: 1., opacity: 1., blur_radius: 0., blur_own: 0. },
             zoom: None,
             geometry: Some(ExitPlacementSample {
@@ -2041,6 +2045,7 @@ mod tests {
             before: None,
             sinks: false,
             frame: pic_frame,
+            anchor: [0.5; 2],
             pose: loom_render::motion::element_transition::Pose {
                 offset: loom_render::motion::Point { x: 0., y: 0. },
                 scale: 1.,

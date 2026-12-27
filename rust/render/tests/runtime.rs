@@ -895,6 +895,7 @@ fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
             out.spoiler(r.inner)?;
             out.background(loom_render::page_text::TextBackground {
                 frame: r.inner, radius: 2., color: 0x123456ff,
+                covers_text: false,
             })?;
             count += 1;
             out.line(TextLine {
@@ -4007,6 +4008,22 @@ VStack(spacing: 0) {
 }
 
 #[test]
+fn only_a_symbol_with_its_own_style_names_a_fallback() {
+    use loom_runtime::{model::Value, page::{Page, Surface}};
+    for (style, fallback) in [
+        (".symbol(size: 24, fallback: \"sparkles\")", Some("sparkles")),
+        (".symbol(size: 24)", Some("")),
+        ("", None),
+    ] {
+        let bytes = compiled(&format!("Image(\"nosuch.symbol\"){style}.frame(width: 40, height: 40)\n"));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], Surface::default(), &mut Room).unwrap();
+        let session = page.snapshot().unwrap().session;
+        let symbol = session.properties().iter().find(|p| p.key == 270).map_or(Value::Null, |p| p.value);
+        assert_eq!(loom_render::page_font::symbol_fallback(session.values(), symbol), fallback);
+    }
+}
+
+#[test]
 fn a_held_step_slider_draws_its_thumb_under_the_finger() {
     use loom_render::step_fills::{Label, StepFills};
     use loom_runtime::{
@@ -4533,6 +4550,74 @@ ZStack {{
             assert_eq!(places.len(), expected, "{transition} at {now}");
         }
     }
+}
+
+#[test]
+fn a_text_and_a_field_show_in_the_first_frame_of_a_growing_box() {
+    use loom_render::drawing::Step;
+    use loom_runtime::{
+        layout::tree::Kind,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = compiled(r##"
+state open = false
+state query = "abc"
+VStack(spacing: 0, align: .leading) {
+    Text("Row").frame(width: open ? 120 : 0, height: 20).animation(0.3)
+    TextField($query).frame(width: open ? 120 : 0, height: 20).animation(0.3)
+    SearchField($query).frame(width: open ? 120 : 0, height: 20).animation(0.3)
+    Text("Row").frame(width: open ? 120 : 10, height: 20).animation(0.3).offset(x: -40)
+}
+"##);
+    let mut surface = Surface {
+        viewport: Size { width: 160., height: 80. },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+    surface.now = 1.;
+    let first = page
+        .step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room)
+        .unwrap();
+    let shown: Vec<_> = first
+        .display
+        .drawing()
+        .unwrap()
+        .commands
+        .iter()
+        .filter_map(|command| match command.step {
+            Step::Content(loom_runtime::display::Op::Text { .. }) => Some(Kind::Text),
+            Step::Control { kind, .. } => Some(kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [Kind::Text, Kind::TextField, Kind::SearchField, Kind::Text]);
+}
+
+#[test]
+fn a_text_in_an_empty_box_changes_its_words_with_its_transition() {
+    use loom_runtime::{
+        page::{Page, Surface},
+        session::Event,
+    };
+    let bytes = compiled(r##"
+state open = false
+on toggle() { withAnimation(0.3) { open = !open } }
+VStack(spacing: 0, align: .leading) {
+    HStack(spacing: 0) { Text(open ? "Open" : "Closed").contentTransition("fade").frame(width: open ? 90 : 0, height: 20) }
+}
+"##);
+    let mut surface = Surface {
+        viewport: Size { width: 160., height: 80. },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+    surface.now = 1.;
+    let first = page.step(&[Event::Handler("toggle", &[])], &[], surface, &mut Room).unwrap();
+    let swaps = first.display.drawing().unwrap().swaps();
+    assert_eq!(swaps.iter().filter(|swap| swap.motion.is_some()).count(), 1);
 }
 
 #[test]
@@ -5065,6 +5150,7 @@ ZStack(alignment: .topLeading) {
 fn hit_through_routes_clicks_and_native_cover_without_blocking_loom_taps() {
     use loom_runtime::{
         controls::{Point, actions::Tap, batch::{Input, TimedInput}},
+        model::Value,
         page::{Page, Surface},
     };
     let source = r##"
@@ -5103,23 +5189,24 @@ ZStack(alignment: .topLeading) {
     assert!(!page.foreground_hit(below_field).unwrap());
     assert!(!page.hides_native(field).unwrap());
 
-    let inputs = [
-        TimedInput { time: 0.01, event: Input::Press { point } },
-        TimedInput {
-            time: 0.02,
-            event: Input::Release { point, window_local: None, cancelled: false },
-        },
-    ];
-    let changes = page
-        .step_inputs(&[], &inputs, surface, &mut Room, |_, local, _| Tap {
+    let mut taps_after = |point| {
+        let inputs = [
+            TimedInput { time: 0.01, event: Input::Press { point } },
+            TimedInput {
+                time: 0.02,
+                event: Input::Release { point, window_local: None, cancelled: false },
+            },
+        ];
+        page.step_inputs(&[], &inputs, surface, &mut Room, |_, local, _| Tap {
             local: local.unwrap_or_default(),
             window: point,
             modifiers: 0,
         })
-        .unwrap()
-        .1
-        .to_vec();
-    assert!(!changes.is_empty(), "hitThrough must not block Loom onTap");
+        .unwrap();
+        page.snapshot().unwrap().session.state()[2]
+    };
+    assert_eq!(taps_after(point), Value::Int(0), "the field takes the press, as in Swift");
+    assert_eq!(taps_after(Point { x: 20., y: 35. }), Value::Int(1), "hitThrough must not block Loom onTap");
 
     let solid = r##"
 state text = ""
@@ -6217,4 +6304,334 @@ ZStack(alignment: .topLeading) {
     assert_eq!(id, "spoiler");
     assert_eq!(payload, Value::Null);
     assert_eq!(rect, vec![1.5, 2.5, 120., 18.]);
+}
+
+#[test]
+fn code_field_draws_outline_disabled_tint_and_digit_transitions_like_swift() {
+    use loom_motion::CodeDigitMotion;
+    use loom_render::{
+        list::{Command, Layer},
+        runtime::packed,
+        step_fills::{Label, StepFills},
+    };
+    use loom_runtime::controls::batch::{Input as ControlInput, TimedInput};
+    use loom_runtime::display::Step;
+    use loom_runtime::layout::tree::Kind;
+    use loom_runtime::page::{Page, Surface};
+    use loom_runtime::session::{Event, Input};
+
+    let source = r##"
+state code = "47"
+state locked = false
+ZStack(alignment: .topLeading) {
+    CodeField(count: 2, code: $code).disabled(locked)
+}
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface {
+        viewport: Size { width: 140., height: 80. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let scene = snap.display.drawing().unwrap();
+    let (instance, frame) = scene
+        .commands
+        .iter()
+        .find_map(|c| match c.step {
+            Step::Control { kind: Kind::CodeField, frame } => Some((c.instance, frame)),
+            _ => None,
+        })
+        .unwrap();
+    let sample = scene.code_field(instance).unwrap();
+    assert_eq!(sample.count, 2);
+    assert_eq!(sample.outlined, None);
+    assert!(!sample.disabled);
+    assert_eq!(sample.digits.len(), 2);
+    assert_eq!(sample.digits[0].digit, 4);
+    assert_eq!(sample.digits[1].digit, 7);
+    assert_eq!(scene.wake, None);
+
+    let mut shaped = Vec::new();
+    let fills = StepFills::code_field(sample, &snap, frame, |text| {
+        shaped.push(text.to_owned());
+        Ok(Label { block: shaped.len() as u32, width: 14., height: 28., ascent: 22. })
+    })
+    .unwrap();
+    assert_eq!(shaped, vec!["4", "7"]);
+    let list = fills.list();
+    assert!(list.quads.is_empty());
+    assert!(list.layers.is_empty());
+    assert_eq!(list.text.len(), 2);
+    assert_eq!(list.text[0].x, 23.);
+    assert_eq!(list.text[1].x, 71.);
+    assert_eq!(list.text[0].baseline, 29.);
+    assert_eq!(list.text[0].tint, Some(packed(snap.layout.theme.token("text"), 1.)));
+
+    surface.now = 0.5;
+    let (focused, _) = page
+        .step_inputs(
+            &[],
+            &[TimedInput { time: 0.5, event: ControlInput::Focus(Some(instance)) }],
+            surface,
+            &mut Room,
+            |_, _, _| unreachable!(),
+        )
+        .unwrap();
+    let scene_focused = focused.display.drawing().unwrap();
+    assert_eq!(scene_focused.wake, None);
+    let sample_focused = scene_focused.code_field(instance).unwrap();
+    assert_eq!(sample_focused.outlined, Some(1));
+    let fills_focused = StepFills::code_field(sample_focused, &focused, frame, |_| {
+        Ok(Label { block: 1, width: 14., height: 28., ascent: 22. })
+    })
+    .unwrap();
+    let flist = fills_focused.list();
+    assert_eq!(flist.quads.len(), 1);
+    assert_eq!(flist.quads[0].color, 0);
+    assert_eq!(flist.quads[0].border, 1.);
+    assert_eq!(flist.quads[0].border_color, packed(focused.layout.theme.token("accent"), 1.));
+    assert!(flist.quads[0].shape.smooth);
+    assert_eq!(flist.quads[0].shape.radii, [10.; 4]);
+    assert_eq!(flist.quads[0].shape.frame.x, 58.);
+
+    surface.now = 1.0;
+    let changed = page
+        .step(&[Event::Set(SlotId(0), Input::Text("7"))], &[], surface, &mut Room)
+        .unwrap();
+    let scene_at_change = changed.display.drawing().unwrap();
+    assert!(scene_at_change.wake.is_some());
+
+    surface.now = 1.1;
+    let mid = page.step(&[], &[], surface, &mut Room).unwrap();
+    let scene_mid = mid.display.drawing().unwrap();
+    assert!(scene_mid.wake.is_some());
+    let sample_mid = scene_mid.code_field(instance).unwrap();
+    let cell0: Vec<_> = sample_mid.digits.iter().filter(|d| d.cell == 0).collect();
+    assert_eq!(cell0.len(), 2);
+    assert_eq!(cell0[0].digit, 4);
+    assert_eq!(cell0[0].pose, CodeDigitMotion::leaving(1.1 - 1.0, 1.0));
+    assert_eq!(cell0[1].digit, 7);
+    assert_eq!(cell0[1].pose, CodeDigitMotion::entering(1.1 - 1.0));
+    let fills_mid = StepFills::code_field(sample_mid, &mid, frame, |_| {
+        Ok(Label { block: 1, width: 14., height: 28., ascent: 22. })
+    })
+    .unwrap();
+    let mid_list = fills_mid.list();
+    assert!(mid_list.commands.iter().any(|c| matches!(c, Command::Group { children: 1, .. })));
+    assert!(mid_list.layers.iter().any(|l| matches!(l, Layer::Transform(_))));
+
+    surface.now = 1.3;
+    let settled = page.step(&[], &[], surface, &mut Room).unwrap();
+    let scene_settled = settled.display.drawing().unwrap();
+    assert_eq!(scene_settled.wake, None);
+    let sample_settled = scene_settled.code_field(instance).unwrap();
+    assert_eq!(sample_settled.digits.len(), 1);
+    assert_eq!(sample_settled.digits[0].digit, 7);
+
+    surface.now = 1.4;
+    let locked = page
+        .step(&[Event::Set(SlotId(1), Input::Bool(true))], &[], surface, &mut Room)
+        .unwrap();
+    let sample_locked = locked.display.drawing().unwrap().code_field(instance).unwrap();
+    assert!(sample_locked.disabled);
+    assert_eq!(sample_locked.outlined, None);
+    let fills_locked = StepFills::code_field(sample_locked, &locked, frame, |_| {
+        Ok(Label { block: 1, width: 14., height: 28., ascent: 22. })
+    })
+    .unwrap();
+    assert!(fills_locked.list().quads.is_empty());
+    assert_eq!(
+        fills_locked.list().text[0].tint,
+        Some(packed(locked.layout.theme.token("secondary"), 1.))
+    );
+}
+
+#[test]
+fn field_allow_static_and_reactive_sync_rejection_and_non_ascii_digits() {
+    use loom_runtime::{
+        controls::{
+            characters::Characters,
+            field::{EditKind, FieldEditor, Grapheme, TextEdit},
+        },
+        layout::tree::Kind as Element,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    use std::borrow::Cow;
+
+    struct DigitChars;
+
+    impl Characters for DigitChars {
+        fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>> {
+            let items = text
+                .chars()
+                .map(|c| {
+                    let decimal = match c {
+                        '0'..='9' => Some((c as u8) - b'0'),
+                        '\u{0660}'..='\u{0669}' => Some((c as u32 - 0x0660) as u8),
+                        _ => None,
+                    };
+                    Grapheme {
+                        bytes: c.len_utf8(),
+                        letter: c.is_alphabetic(),
+                        number: decimal.is_some(),
+                        decimal,
+                        newline: c == '\n' || c == '\r',
+                        whitespace: c.is_whitespace(),
+                    }
+                })
+                .collect();
+            Some(Cow::Owned(items))
+        }
+    }
+
+    let source = r##"
+state amount = ""
+state dynText = ""
+state plain = ""
+state pattern = "[0-9]"
+VStack(alignment: .leading, spacing: 4) {
+    TextField("Amount", text: $amount).allow("[0-9.,]")
+    TextField("Dynamic", text: $dynText).allow(pattern)
+    TextField("Plain", text: $plain)
+}.frame(width: 240, height: 140)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size {
+            width: 240.,
+            height: 140.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let fields: Vec<_> = page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .filter(|inst| inst.kind == Element::TextField as u8)
+        .map(|inst| inst.identity)
+        .collect();
+    assert_eq!(fields.len(), 3);
+    let (amount_id, dyn_id, plain_id) = (fields[0], fields[1], fields[2]);
+
+    assert_eq!(page.allow_for_identity(amount_id).unwrap(), Some("[0-9.,]"));
+    assert_eq!(page.allow_for_identity(dyn_id).unwrap(), Some("[0-9]"));
+    assert_eq!(page.allow_for_identity(plain_id).unwrap(), None);
+
+    assert!(page.allows_field_text(amount_id, "12.5,0").unwrap());
+    assert!(page.allows_field_text(amount_id, "").unwrap());
+    assert!(!page.allows_field_text(amount_id, "abc").unwrap());
+    assert!(page.allows_field_text(plain_id, "anything!").unwrap());
+
+    let mut edit = TextEdit::new("", 0, false);
+    assert!(page.sync_field_allow(amount_id, &mut edit).unwrap());
+    assert_eq!(edit.allow, "[0-9.,]");
+    assert!(!page.sync_field_allow(amount_id, &mut edit).unwrap());
+
+    assert!(edit.replace_range(&DigitChars, None, "12.5", EditKind::Typing).unwrap());
+    assert_eq!(edit.text(), "12.5");
+    edit.select(1, 3);
+    assert!(!edit.replace_range(&DigitChars, None, "abc", EditKind::Typing).unwrap());
+    assert_eq!(edit.text(), "12.5");
+    assert_eq!(edit.selection(), 1..3);
+
+    edit.select(4, 4);
+    assert!(edit.replace_range(&DigitChars, None, "\u{0660}\u{0661}\u{0662}", EditKind::Typing).unwrap());
+    assert_eq!(edit.text(), "12.5012");
+
+    let mut editor = FieldEditor::new("", false, 0, 1);
+    assert!(page.sync_field_allow(amount_id, &mut editor.edit).unwrap());
+    assert!(editor.edit.replace_range(&DigitChars, None, "\u{0660}\u{0661}\u{0662}", EditKind::Typing).unwrap());
+    assert_eq!(editor.edit.text(), "012");
+    editor.edit.select(0, 2);
+    assert!(!editor.edit.replace_range(&DigitChars, None, "x", EditKind::Typing).unwrap());
+    assert_eq!(editor.edit.text(), "012");
+    assert_eq!(editor.edit.selection(), 0..2);
+
+    let mut dyn_edit = TextEdit::new("", 0, false);
+    assert!(page.sync_field_allow(dyn_id, &mut dyn_edit).unwrap());
+    assert_eq!(dyn_edit.allow, "[0-9]");
+    assert!(dyn_edit.replace_range(&DigitChars, None, "7", EditKind::Typing).unwrap());
+    assert!(!dyn_edit.replace_range(&DigitChars, None, "a", EditKind::Typing).unwrap());
+
+    page.step(
+        &[Event::Set(SlotId(3), Input::Text("[a-z]"))],
+        &[],
+        surface,
+        &mut Room,
+    )
+    .unwrap();
+    assert_eq!(page.allow_for_identity(dyn_id).unwrap(), Some("[a-z]"));
+    assert!(page.sync_field_allow(dyn_id, &mut dyn_edit).unwrap());
+    assert_eq!(dyn_edit.allow, "[a-z]");
+    assert!(!dyn_edit.replace_range(&DigitChars, None, "9", EditKind::Typing).unwrap());
+    assert!(dyn_edit.replace_range(&DigitChars, None, "ab", EditKind::Typing).unwrap());
+    assert_eq!(dyn_edit.text(), "7ab");
+
+    page.step(
+        &[Event::Set(SlotId(3), Input::Text(""))],
+        &[],
+        surface,
+        &mut Room,
+    )
+    .unwrap();
+    assert_eq!(page.allow_for_identity(dyn_id).unwrap(), None);
+    assert!(page.sync_field_allow(dyn_id, &mut dyn_edit).unwrap());
+    assert_eq!(dyn_edit.allow, "");
+    assert!(dyn_edit.replace_range(&DigitChars, None, "\u{0660}\u{0661}\u{0662}!", EditKind::Typing).unwrap());
+    assert_eq!(dyn_edit.text(), "7ab\u{0660}\u{0661}\u{0662}!");
+}
+
+#[test]
+fn field_allow_marked_commit_guard_matches_swift() {
+    use loom_runtime::{
+        controls::{field::TextEdit, filter::can_commit_marked},
+        layout::tree::Kind as Element,
+        page::{Page, Surface},
+    };
+    let source = r##"
+state restricted = ""
+state plain = ""
+VStack(alignment: .leading, spacing: 4) {
+    TextField("Num", text: $restricted).allow("[0-9]")
+    TextField("Any", text: $plain)
+}.frame(width: 240, height: 100)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size {
+            width: 240.,
+            height: 100.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let fields: Vec<_> = page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .filter(|inst| inst.kind == Element::TextField as u8)
+        .map(|inst| inst.identity)
+        .collect();
+    assert_eq!(fields.len(), 2);
+
+    let mut edit = TextEdit::new("12", 4, false);
+    assert!(page.sync_field_allow(fields[0], &mut edit).unwrap());
+    edit.mark("3", None);
+    assert!(edit.marked().is_some());
+    assert!(!can_commit_marked(true, &edit.allow, edit.limit, edit.text().chars().count()));
+    assert!(can_commit_marked(false, &edit.allow, edit.limit, 10));
+
+    assert!(page.sync_field_allow(fields[1], &mut edit).unwrap());
+    assert!(can_commit_marked(true, &edit.allow, 0, 10));
+    assert!(can_commit_marked(true, &edit.allow, 4, 4));
+    assert!(!can_commit_marked(true, &edit.allow, 2, 3));
 }
