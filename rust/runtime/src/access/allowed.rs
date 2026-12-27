@@ -83,7 +83,7 @@ pub fn allowed(session: &Session<'_>, node: &AccessNode) -> Result<Allowed> {
     }
     let interactive = takes_press(session, instance, kind, disabled)?;
     let pressed = session.trust() == Trust::App && acts(session, instance, key::ON_PRESS)?;
-    let press = if pressed || node.link { !disabled } else { interactive };
+    let press = if pressed || node.link.is_some() { !disabled } else { interactive };
     let steps = interactive && !disabled && matches!(kind, Kind::Slider | Kind::StepSlider);
     let adjusts = !disabled && acts(session, instance, key::ON_ADJUST)?;
     Ok(found

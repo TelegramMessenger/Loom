@@ -1,5 +1,5 @@
 use loom_runtime::{
-    access::{allowed, offered_actions},
+    access::{allowed, offered_actions, text_links},
     page::AccessAction,
     display::Op,
     host::Effect,
@@ -344,11 +344,23 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
                 AccessAction::Swipe(place) => (4, place),
                 AccessAction::MoveBack => (5, 0),
                 AccessAction::MoveForward => (5, 1),
-                AccessAction::Press | AccessAction::Increment | AccessAction::Decrement => return None,
+                AccessAction::Press
+                | AccessAction::Increment
+                | AccessAction::Decrement
+                | AccessAction::Link(_) => return None,
             };
             w.byte(kind)?;
             w.u32(index)?;
             w.string(&action.name)?;
+        }
+        let links = text_links(s.session, s.layout, node).ok()?;
+        w.count(links.len())?;
+        for link in links {
+            w.count(link.range.start)?;
+            w.count(link.range.len())?;
+            w.string(&link.text)?;
+            w.string(&link.target)?;
+            w.byte(link.is_answered as u8)?;
         }
     }
     Some(w.0)

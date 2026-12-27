@@ -2,11 +2,13 @@ mod actions;
 mod allowed;
 mod charts;
 mod content;
+mod links;
 mod role;
 
 pub(crate) use actions::perform;
 pub use actions::{OfferedAction, offered_actions};
 pub use allowed::{Allowed, allowed};
+pub use links::{TextLink, text_links};
 pub use role::{Reading, Role};
 
 use crate::layout::page::PageLayout;
@@ -16,6 +18,7 @@ use crate::model::Value;
 use crate::session::{EvaluatedProperty, Session};
 use crate::values::{Error, Result, Values};
 use content::Content;
+use links::Link;
 
 const MAX_NODES: usize = 200_000;
 
@@ -31,6 +34,7 @@ mod key {
     pub const ON_MENU: u16 = 61;
     pub const SECURE: u16 = 63;
     pub const STEPS: u16 = 65;
+    pub const MARKDOWN: u16 = 67;
     pub const ROLE: u16 = 69;
     pub const SPOKEN: u16 = 70;
     pub const HELP: u16 = 71;
@@ -90,7 +94,7 @@ pub struct AccessNode {
     pub help: String,
     pub enabled: bool,
     pub focused: bool,
-    pub link: bool,
+    pub link: Option<String>,
 }
 
 #[derive(Default)]
@@ -111,13 +115,8 @@ struct Traits {
     adjust: bool,
     has_label: bool,
     describes_text: bool,
-    link: bool,
+    link: Option<String>,
     plain: Option<String>,
-}
-
-struct Link {
-    range: std::ops::Range<usize>,
-    target: String,
 }
 
 struct Reader<'a, 'd, H> {
@@ -262,73 +261,23 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(found)
     }
 
-    fn links(&self, spans: Value) -> Result<Vec<Link>> {
-        let values = self.session.values();
-        let mut links: Vec<Link> = Vec::new();
-        let mut add = |target: Option<Value>, range: std::ops::Range<usize>| -> Result<()> {
-            let target = target.map_or(Ok(String::new()), |t| values.text(t))?;
-            if target.is_empty() || range.is_empty() {
-                return Ok(());
-            }
-            match links.last_mut() {
-                Some(last) if last.range.end == range.start && last.target == target => {
-                    last.range.end = range.end;
-                }
-                _ => links.push(Link { range, target }),
-            }
-            Ok(())
-        };
-        match spans {
-            Value::Spans(id) => {
-                for run in values.spans(id)?.runs {
-                    let start = run.location as usize;
-                    let target = named(values, run.attributes, "link")?;
-                    add(target, start..start + run.length as usize)?;
-                }
-            }
-            Value::List(range) => {
-                let mut at = 0;
-                for &item in values.list(range)? {
-                    let words = match item {
-                        Value::Record(_) => named(values, item, "text")?.unwrap_or(Value::Null),
-                        other => other,
-                    };
-                    let end = at + values.text(words)?.encode_utf16().count();
-                    add(named(values, item, "link")?, at..end)?;
-                    at = end;
-                }
-            }
-            _ => {}
-        }
-        Ok(links)
+    fn styled(&self, e: u32) -> Result<(String, Vec<Link>)> {
+        links::styled(self.session, self.page, self.page.instance_of(e), |text, spans, values| {
+            Ok((text, links::read(values, spans)?))
+        })
     }
 
-    fn span_text(&self, e: u32, text: String, spans: Value) -> Result<String> {
-        let source = self.properties(e)?.iter().rev().find(|p| {
-            p.action.is_none() && matches!(p.key, key::TEXT | key::BINDING | key::SPANS)
-        });
-        if source.is_some_and(|p| p.key == key::SPANS) {
-            Ok(text)
-        } else {
-            crate::layout::page::plain_text(self.session.values(), spans)
-        }
-    }
-
-    fn single_link(&self, e: u32, text: &str, links: &[Link]) -> Result<bool> {
-        let [link] = links else { return Ok(false) };
+    fn single_link(&self, e: u32, text: &str, links: &[Link]) -> Result<Option<String>> {
+        let [link] = links else { return Ok(None) };
         if self.acts(e, key::ON_TAP)? {
-            return Ok(false);
+            return Ok(None);
         }
-        Ok(is_single_link(text, link.range.clone()))
+        Ok(is_single_link(text, link.range.clone()).then(|| link.target.clone()))
     }
 
-    fn is_link(&self, e: u32) -> Result<bool> {
-        let (text, spans) = self.page.content(self.session, self.page.instance_of(e))?;
-        if matches!(spans, Value::Null) {
-            return Ok(false);
-        }
-        let text = self.span_text(e, text, spans)?;
-        self.single_link(e, &text, &self.links(spans)?)
+    fn whole_link(&self, e: u32) -> Result<Option<String>> {
+        let (text, links) = self.styled(e)?;
+        self.single_link(e, &text, &links)
     }
 
     fn role(&mut self, e: u32, traits: &mut Traits) -> Result<Option<Role>> {
@@ -358,19 +307,11 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 if traits.press {
                     return Ok(Some(Role::Button));
                 }
-                let (text, spans) = self.page.content(self.session, self.page.instance_of(e))?;
-                if matches!(spans, Value::Null) {
-                    if !traits.has_label && !traits.describes_text {
-                        traits.plain = Some(text);
-                    }
-                    return Ok(Some(Role::StaticText));
-                }
-                let text = self.span_text(e, text, spans)?;
-                let links = self.links(spans)?;
+                let (text, links) = self.styled(e)?;
                 let role = if links.is_empty() {
                     Some(Role::StaticText)
-                } else if self.single_link(e, &text, &links)? {
-                    traits.link = true;
+                } else if let Some(target) = self.single_link(e, &text, &links)? {
+                    traits.link = Some(target);
                     Some(Role::Link)
                 } else {
                     Some(Role::Group)
@@ -431,11 +372,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             let read = self.host.reads_sensitive();
             read.then(|| self.host.secret_text(instance)).flatten().unwrap_or_default()
         } else {
-            let (text, spans) = self.page.content(self.session, instance)?;
-            match spans {
-                Value::Null => text,
-                spans => self.span_text(e, text, spans)?,
-            }
+            self.styled(e)?.0
         };
         Ok(trim_text(raw))
     }
@@ -695,8 +632,11 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             if self.nodes.len() >= MAX_NODES {
                 return Err(Error::Limit("access nodes"));
             }
-            let named = !traits.role.is_empty() && self.kind(e) == Kind::Text;
-            let link = traits.link || named && self.is_link(e)?;
+            let decided = !traits.role.is_empty() || traits.press || traits.adjust;
+            let link = match traits.link.take() {
+                None if decided && self.kind(e) == Kind::Text => self.whole_link(e)?,
+                link => link,
+            };
             let spoken = match traits.plain {
                 Some(text) => Spoken { label: trim_text(text), ..Spoken::default() },
                 None => self.spoken(e, role, &traits.role)?,
