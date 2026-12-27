@@ -135,7 +135,7 @@ def populate(row, state, recorder, corpus, output, tap=None):
     (bundle / "steps").write_text(str(count))
     projection = output / "projection" / source.name
     projection.mkdir(parents=True)
-    prepare(recorder, dict(row, bundle=str(bundle)), projection, corpus / "telegram/profile")
+    prepare(recorder, dict(row, bundle=str(bundle)), projection, Path(row.get("corpus", corpus)) / "telegram/profile")
     clusters = projection_directory(row, corpus) / "clusters"
     if clusters.exists():
         shutil.copyfile(clusters, projection / "clusters")
@@ -178,7 +178,7 @@ def main():
             if name in added:
                 row["bundle"] = str(args.output.resolve() / "bundles" / name)
                 row["projection"] = str(args.output.resolve() / "projection" / name)
-            row["corpus"] = str(corpus)
+            row.setdefault("corpus", str(corpus))
             print(json.dumps(row), file=output)
     print(f"{len(added)} updated bundles")
 
