@@ -1689,7 +1689,7 @@ impl Controls {
         });
     }
 
-    fn set_focus(&mut self, next: Option<u32>) {
+    pub(crate) fn set_focus(&mut self, next: Option<u32>) {
         if self.focus != next {
             self.pending_field = None;
             self.focus = next;

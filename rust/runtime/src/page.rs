@@ -493,6 +493,7 @@ impl<'doc> Page<'doc> {
         if self.failed {
             return Err(Error::PageFault);
         }
+        let shown = self.revision;
         match catch_unwind(AssertUnwindSafe(|| {
             self.advance(events, scrolls, surface, host)
         })) {
@@ -501,6 +502,9 @@ impl<'doc> Page<'doc> {
                 self.failed = true;
                 return Err(Error::PageFault);
             }
+        }
+        if self.revision != shown {
+            self.leave_unseen_focus(host)?;
         }
         if self.interaction.as_ref().is_some_and(|i| i.controls.holds_steps()) {
             let report = TimedInput {
@@ -566,6 +570,7 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
         }
+        self.leave_unseen_focus(host)?;
         self.snapshot()
     }
 
@@ -648,6 +653,9 @@ impl<'doc> Page<'doc> {
         }))
         .unwrap_or(Err(Error::PageFault));
         self.failed = result.is_err();
+        if matches!(result, Ok(true)) {
+            self.leave_unseen_focus(host)?;
+        }
         result
     }
 
@@ -875,7 +883,8 @@ impl<'doc> Page<'doc> {
         }))
         .unwrap_or(Err(Error::PageFault));
         self.failed = result.is_err();
-        result
+        result?;
+        self.leave_unseen_focus(host)
     }
 
     fn advance(
@@ -944,6 +953,21 @@ impl<'doc> Page<'doc> {
                     .controls
                     .rebind_instances(captured, self.session.instances());
             }
+        }
+        Ok(())
+    }
+
+    fn leave_unseen_focus(&mut self, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        let Some(state) = &mut self.interaction else { return Ok(()) };
+        let focused = state.controls.focus.and_then(|instance| self.layout.element(instance as usize));
+        if !focused.is_some_and(|e| self.layout.is_out_of_sight(e)) {
+            return Ok(());
+        }
+        state.controls.set_focus(None);
+        let captured = state.controls.capture_instances(self.session.instances());
+        catch_unwind(AssertUnwindSafe(|| self.present(self.surface, host, false))).unwrap_or(Err(Error::PageFault))?;
+        if let Some(state) = &mut self.interaction {
+            state.controls.rebind_instances(captured, self.session.instances());
         }
         Ok(())
     }
