@@ -1,0 +1,57 @@
+state items = range(60)
+state page = 1
+state level = 0.4
+state steps = 2
+state tab = "One"
+state on = false
+state wide = true
+state locked = false
+state name = "Ann"
+state query = ""
+state lifted = -1
+state side = "leftToRight"
+
+on flip() { on = !on }
+on lock() { locked = !locked }
+on fold() { withAnimation(0.3) { wide = !wide } }
+on turn() { side = side == "leftToRight" ? "rightToLeft" : "leftToRight" }
+on next() { withAnimation(0.3) { page = (page + 1) % 4 } }
+on lift(i) { lifted = lifted == i ? -1 : i }
+on slide(v) { level = v }
+on type(text) { name = text }
+on drop() { items = slice(items, 1) }
+on fill() { items = range(60) }
+
+VStack(spacing: 0) {
+    HStack(spacing: 4) {
+        Button("Flip") { on = !on }.hoverColor("accent")
+        Button("Lock") { locked = !locked }.disabled(locked).pressScale(0.9)
+        Toggle(isOn: $on)
+        TextField("Name", text: $name)
+        SearchField("Search", text: $query).focusable(!locked)
+    }.zIndex(on ? 2 : 0)
+    ViewThatFits {
+        HStack { Button("A long first choice") { wide = !wide }; Button("and its neighbour") { lifted = 1 } }
+        Button("Short") { wide = !wide }
+    }.frame(width: wide ? 340 : 120, height: 24)
+    Pager(selection: $page) {
+        for p in range(4) key p {
+            VStack { Button("page \(p)") { withAnimation(0.3) { page = (p + 1) % 4 } }; Slider(value: $level) }.padding(4)
+        }
+    }.frame(height: 60)
+    ScrollView { VStack(spacing: 0) {
+        if on { StepSlider(value: steps, steps: ["S", "M", "L"]).onChange { steps = newValue } }
+        List(spacing: 2) { for i in items key i {
+            HStack(spacing: 6) {
+                if i % 7 == 0 { Toggle(isOn: $on) }
+                if i % 7 == 1 { Slider(value: $level).disabled(locked) }
+                if i % 7 == 2 { Segments(titles: ["One", "Two"], binding: $tab) }
+                if i % 7 == 3 { ScrollView(.horizontal) { HStack { for k in range(8) { Button("tag \(k)") { lifted = k } } } }.frame(width: 90, height: 24) }
+                if i % 7 == 4 { ScrollView { VStack { for k in range(9) { Text("line \(k)").onTap { lifted = k } } } }.frame(width: 80, height: 40) }
+                if i % 7 == 5 { ZStack { Rect().fill("red").zIndex(lifted == i ? 3 : 1).onTap { lifted = i }; Rect().fill("green").zIndex(2).frame(width: 20, height: 20) }.frame(width: 40, height: 24).rotation(lifted == i ? 20 : 0) }
+                if i % 7 == 6 { Button("busy \(i)") { lifted = i }.busy(lifted == i).hidden(locked) }
+                Text("row \(i)")
+            }.padding(4).onTap { lifted = lifted == i ? -1 : i }.offset(x: lifted == i ? 12 : 0).frame(height: lifted == i ? 70 : 44)
+        } }
+    } }.fillWidth().fillHeight()
+}.background("background").layoutDirection(side)

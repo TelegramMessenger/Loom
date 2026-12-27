@@ -360,6 +360,7 @@ pub struct Tree {
     epoch: u32,
     accepted: Accepted,
     scratch: Vec<u32>,
+    shape: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -567,6 +568,15 @@ impl Tree {
         }
         self.forget_laid(e);
         self.forget_reach(e);
+        self.reshape();
+    }
+
+    pub(crate) fn shape(&self) -> u64 {
+        self.shape
+    }
+
+    pub(super) fn reshape(&mut self) {
+        self.shape = self.shape.wrapping_add(1);
     }
 
     pub fn children(&self, e: u32) -> &[u32] {
@@ -582,6 +592,7 @@ impl Tree {
         if self.n(e).frame != frame {
             self.m(e).frame = frame;
             self.forget_reach(e);
+            self.reshape();
         }
     }
 
@@ -589,6 +600,7 @@ impl Tree {
         if self.n(fits).choice != choice {
             self.m(fits).choice = choice;
             self.forget_reach(fits);
+            self.reshape();
         }
     }
 

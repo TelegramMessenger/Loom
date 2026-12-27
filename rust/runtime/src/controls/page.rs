@@ -10,7 +10,7 @@ use super::{
 use crate::{
     layout::{
         page::PageLayout,
-        tree::{Kind as Element, NIL, bit},
+        tree::{Kind as Element, NIL, Tree, bit},
     },
     model::{TableRange, Value},
     session::{EvaluatedProperty, Session},
@@ -54,8 +54,53 @@ pub struct ControlPage {
     by_element: Vec<u32>,
     order: FocusOrder,
     ready: bool,
+    read: Option<(u64, [u64; 3])>,
+    scrolls: Vec<Scrolled>,
     pub(crate) reduces_motion: bool,
     pub(crate) row_dirty: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Scrolled {
+    instance: u32,
+    element: u32,
+    page: Option<[f64; 2]>,
+}
+
+fn attached(tree: &Tree, e: u32) -> Option<[f64; 2]> {
+    tree.scroll(e)
+        .filter(|_| tree.is_pager(e))
+        .map(|s| [s.value, f64::from(s.pager_keep)])
+}
+
+fn read_scroll(tree: &Tree, e: u32, node: &mut HitNode, target: &mut Target) {
+    let frame = tree.n(e).frame;
+    let horizontal = tree.n(e).kind == Element::HScroll;
+    let offset = tree.offset(e);
+    node.scroll_offset = Some(Point {
+        x: offset.x,
+        y: offset.y,
+    });
+    let viewport = if horizontal { frame.width } else { frame.height };
+    let insets = if horizontal {
+        [0.; 2]
+    } else {
+        tree.scroll(e)
+            .map_or([0.; 2], |s| [s.inset_top, s.inset_bottom])
+    };
+    target.insets = insets;
+    target.scroll = Some(ScrollPosition {
+        value: if horizontal { offset.x } else { offset.y },
+        furthest: if horizontal {
+            (tree.content(e).width - frame.width).max(0.)
+        } else {
+            tree.max_offset(e)
+        },
+        viewport,
+        page_length: ScrollPosition::page_step(viewport, insets),
+        horizontal,
+        sticks_to_bottom: tree.sticks_to_bottom(e),
+    });
 }
 
 fn read_properties(
@@ -180,6 +225,9 @@ fn read_properties(
 
 impl ControlPage {
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
+        if self.keeps(session, page) && self.follow_scrolls(&page.layout.tree) {
+            return Ok(());
+        }
         self.ready = false;
         let instances = session.instances();
         self.by_element.clear();
@@ -193,6 +241,7 @@ impl ControlPage {
         self.edges.clear();
         self.z.clear();
         self.rows.clear();
+        self.scrolls.clear();
         let tree = &page.layout.tree;
         if page.element(instances.len()).is_some() || page.element(0) != Some(page.root()) {
             return Err(Error::InvalidReference);
@@ -243,34 +292,11 @@ impl ControlPage {
                 target.scroll_policy.pager = tree.is_pager(e);
                 target.scroll_policy.elastic_start = !horizontal;
                 target.scroll_policy.elastic_end = !horizontal;
-                let offset = tree.offset(e);
-                node.scroll_offset = Some(Point {
-                    x: offset.x,
-                    y: offset.y,
-                });
-                let viewport = if horizontal {
-                    n.frame.width
-                } else {
-                    n.frame.height
-                };
-                let insets = if horizontal {
-                    [0.; 2]
-                } else {
-                    tree.scroll(e)
-                        .map_or([0.; 2], |s| [s.inset_top, s.inset_bottom])
-                };
-                target.insets = insets;
-                target.scroll = Some(ScrollPosition {
-                    value: if horizontal { offset.x } else { offset.y },
-                    furthest: if horizontal {
-                        (tree.content(e).width - n.frame.width).max(0.)
-                    } else {
-                        tree.max_offset(e)
-                    },
-                    viewport,
-                    page_length: ScrollPosition::page_step(viewport, insets),
-                    horizontal,
-                    sticks_to_bottom: tree.sticks_to_bottom(e),
+                read_scroll(tree, e, &mut node, &mut target);
+                self.scrolls.push(Scrolled {
+                    instance: index as u32,
+                    element: e,
+                    page: attached(tree, e),
                 });
             }
             let props = item
@@ -403,8 +429,30 @@ impl ControlPage {
             root.has_scroll_handlers = Some(scroll_handlers);
             root.hover_questions = Some(hover_questions);
         }
+        self.read = Some((session.revision(), page.shape()));
         self.ready = true;
         Ok(())
+    }
+
+    pub(crate) fn keeps(&self, session: &Session<'_>, page: &PageLayout) -> bool {
+        self.ready && self.read == Some((session.revision(), page.shape()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn written(&self) -> String {
+        let tree = (&self.nodes, &self.poses, &self.edges, &self.by_element);
+        let focus = (&self.focus, &self.logical, self.order.items());
+        let read = (&self.targets, &self.sliders, &self.z, &self.rows);
+        format!("{:?}", (self.revision, tree, focus, read))
+    }
+
+    fn follow_scrolls(&mut self, tree: &Tree) -> bool {
+        self.scrolls.iter().all(|scroll| {
+            let at = scroll.instance as usize;
+            let (node, target) = (&mut self.nodes[at], &mut self.targets[at]);
+            read_scroll(tree, scroll.element, node, target);
+            scroll.page == attached(tree, scroll.element)
+        })
     }
 
     pub fn step<'a>(
@@ -517,6 +565,7 @@ impl ControlPage {
         node.children.count -= 1;
         node.pinned_children.start = (end - 1) as u32;
         node.pinned_children.count += 1;
+        self.read = None;
         Ok(())
     }
 

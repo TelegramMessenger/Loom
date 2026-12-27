@@ -605,3 +605,6 @@ impl<'doc> Page<'doc> {
 }
 
 pub mod hosted;
+
+#[cfg(test)]
+mod control_table;

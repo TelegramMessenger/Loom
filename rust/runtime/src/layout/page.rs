@@ -703,6 +703,7 @@ impl PageLayout {
         self.const_inks_gen = self.theme.generation();
         self.templates.clear(&mut self.layout.tree);
         self.worn += 1;
+        self.layout.tree.reshape();
         for index in 0..self.elements.len() {
             self.refresh(session, index)?;
         }
@@ -743,6 +744,10 @@ impl PageLayout {
     pub(crate) fn stamp(&self) -> [u64; 5] {
         let edits = self.layout.tree.scroll_print();
         [self.serial, self.revision, self.worn, edits, self.passes]
+    }
+
+    pub(crate) fn shape(&self) -> [u64; 3] {
+        [self.serial, self.revision, self.layout.tree.shape()]
     }
 
     pub(super) fn layout_key(&self, viewport: Size) -> LayoutKey {

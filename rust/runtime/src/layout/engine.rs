@@ -544,6 +544,7 @@ impl Layout {
             return;
         }
         self.m(e).bits = self.n(e).bits & !bit::DIRECTION | bits;
+        self.reshape();
         if (old ^ bits) & bit::RTL == 0 {
             return;
         }

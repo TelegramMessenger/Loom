@@ -11,7 +11,7 @@ use super::{
 };
 use crate::model::ActionId;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Target {
     pub identity: crate::identity::InstanceId,
     pub scroll_policy: super::stretch::Policy,
