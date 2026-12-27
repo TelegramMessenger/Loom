@@ -104,6 +104,11 @@ pub fn find<T: Any + Send + Sync>(id: u64) -> Option<Arc<T>> {
     kept.get(&id).cloned()?.downcast().ok()
 }
 
+pub(crate) fn with<T: Any, R>(id: u64, work: impl FnOnce(&T) -> R) -> Option<R> {
+    let kept = KEPT.read().unwrap_or_else(PoisonError::into_inner);
+    kept.get(&id)?.downcast_ref().map(work)
+}
+
 fn read(bytes: &[u8], buffer: &mut [u8]) -> bool {
     let is_whole = buffer.len() == bytes.len();
     if is_whole {
