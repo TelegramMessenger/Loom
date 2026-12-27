@@ -25,7 +25,7 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-const KNOWN_ORDERS: usize = 4;
+const KNOWN_ORDERS: usize = 16;
 
 struct KnownOrder {
     names: Vec<Box<str>>,
@@ -745,14 +745,19 @@ mod tests {
     }
 
     #[test]
-    fn rows_of_several_kinds_in_turns_keep_up_to_four_orders() {
-        let kinds: [&[&str]; 6] = [
+    fn rows_of_several_kinds_in_turns_keep_their_orders() {
+        let kinds: [&[&str]; 11] = [
             &["b", "a"],
             &["premium", "id", "tags"],
             &["id", "hue"],
             &["z", "y", "x", "w"],
             &["é", "a"],
             &["twice", "a", "twice"],
+            &["weight", "text"],
+            &["text", "bold"],
+            &["text", "italic"],
+            &["text", "code"],
+            &["text", "link"],
         ];
         for turns in 1..=kinds.len() {
             for first in 0..kinds.len() {
@@ -765,10 +770,20 @@ mod tests {
                     );
                     assert_eq!(snapshot(&fast), snapshot(&slow), "{turns} {first} {at}");
                 }
-                let kept = if turns <= KNOWN_ORDERS { turns } else { 0 };
-                assert_eq!(fast.orders.known.len(), kept, "{turns} {first}");
+                assert_eq!(fast.orders.known.len(), turns, "{turns} {first}");
             }
         }
+        let names: Vec<String> = (0..=KNOWN_ORDERS).map(|i| format!("kind{i}")).collect();
+        let (mut fast, mut slow) = (Arena::default(), Arena::default());
+        for at in 0..60 {
+            let shape = ["text", names[at % names.len()].as_str()];
+            assert_eq!(
+                import(&mut fast, false, &shape, at),
+                import(&mut slow, true, &shape, at)
+            );
+            assert_eq!(snapshot(&fast), snapshot(&slow), "{at}");
+        }
+        assert!(fast.orders.known.is_empty());
     }
 
     #[test]
