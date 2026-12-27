@@ -4,108 +4,108 @@ use crate::vm::IMAGE_SIZE;
 
 const LOCALS: u8 = 63;
 
-#[derive(Clone, Copy)]
-struct Needs {
+struct Reads {
+    slots: Vec<SlotId>,
     locals: u64,
     shortest: u8,
     outside: bool,
 }
 
-pub(super) struct Reads {
-    words: usize,
-    slots: Vec<u64>,
-    needs: Vec<Needs>,
+#[derive(Clone, Copy)]
+pub(super) struct Needs {
+    locals: u64,
+    shortest: u8,
+    changed: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Elements {
+    reads: Vec<Option<Box<Reads>>>,
+    pub needs: Vec<Needs>,
 }
 
 impl Reads {
-    pub(super) fn of(doc: &Document<'_>) -> Result<Self> {
-        let words = doc.slots.len().div_ceil(64);
-        let count = doc.tree.nodes.len();
-        let mut all = Self {
-            words,
-            slots: vec![0; words * count],
-            needs: Vec::with_capacity(count),
+    fn of(doc: &Document<'_>, node: &Node) -> Option<Self> {
+        let mut reads = Self {
+            slots: Vec::new(),
+            locals: 0,
+            shortest: if matches!(node.kind, 16 | 28) { node.locals } else { u8::MAX },
+            outside: false,
         };
         let mut code = Vec::new();
-        for (id, node) in doc.tree.nodes.iter().enumerate() {
-            let mut needs = Needs {
-                locals: 0,
-                shortest: if matches!(node.kind, 16 | 28) { node.locals } else { u8::MAX },
-                outside: false,
-            };
-            let (before, rest) = all.slots.split_at_mut(words * id);
-            let slots = &mut rest[..words];
-            for child in node.children.slice(&doc.tree.children).ok_or(Error::InvalidReference)? {
-                let child = child.0 as usize;
-                let Some(inner) = all.needs.get(child) else {
-                    needs.outside = true;
-                    continue;
-                };
-                let inner_slots = &before[words * child..][..words];
-                slots.iter_mut().zip(inner_slots).for_each(|(all, inner)| *all |= inner);
-                needs.locals |= inner.locals;
-                needs.shortest = needs.shortest.min(inner.shortest);
-                needs.outside |= inner.outside;
+        for property in node.properties.slice(&doc.tree.properties)? {
+            match property.value {
+                PropertyValue::Binding(slot) => reads.slots.push(slot),
+                PropertyValue::Expression(expression) => code.push((expression, true)),
+                _ => (),
             }
-            code.clear();
-            for property in node.properties.slice(&doc.tree.properties).ok_or(Error::InvalidReference)? {
-                match property.value {
-                    PropertyValue::Binding(slot) => mark(slots, slot)?,
-                    PropertyValue::Expression(expression) => code.push((expression, true)),
-                    _ => (),
-                }
-            }
-            let mut at = 0;
-            while let Some(&(expression, own)) = code.get(at) {
-                at += 1;
-                let range = doc.program.expressions.get(expression.0 as usize);
-                let ops = range.and_then(|range| range.slice(&doc.program.instructions));
-                for op in ops.ok_or(Error::InvalidReference)? {
-                    let next = match *op {
-                        Instruction::Apply(expression, _) => (expression, false),
-                        Instruction::Each(_, expression, _) => (expression, own),
-                        Instruction::Slot(slot) => {
-                            mark(slots, slot)?;
-                            continue;
-                        }
-                        Instruction::Local(at) if own => {
-                            needs.locals |= 1 << at.min(LOCALS);
-                            continue;
-                        }
-                        Instruction::Host(..) | Instruction::Call(IMAGE_SIZE, _) => {
-                            needs.outside = true;
-                            continue;
-                        }
-                        _ => continue,
-                    };
-                    if !code.contains(&next) {
-                        code.push(next);
-                    }
-                }
-            }
-            all.needs.push(needs);
         }
-        Ok(all)
-    }
-
-    fn slots(&self, node: NodeId) -> impl Iterator<Item = SlotId> + '_ {
-        let words = &self.slots[self.words * node.0 as usize..][..self.words];
-        words.iter().enumerate().flat_map(|(at, &word)| {
-            let bits = (0..64).filter(move |bit| word >> bit & 1 != 0);
-            bits.map(move |bit| SlotId((at * 64 + bit) as u32))
-        })
-    }
-
-    fn reads(&self, node: NodeId, slot: SlotId) -> bool {
-        let word = self.slots[self.words * node.0 as usize..][slot.0 as usize / 64];
-        word >> (slot.0 % 64) & 1 != 0
+        let mut at = 0;
+        while let Some(&(expression, own)) = code.get(at) {
+            at += 1;
+            let range = doc.program.expressions.get(expression.0 as usize)?;
+            for op in range.slice(&doc.program.instructions)? {
+                let next = match *op {
+                    Instruction::Apply(expression, _) => (expression, false),
+                    Instruction::Each(_, expression, _) => (expression, own),
+                    Instruction::Slot(slot) => {
+                        reads.slots.push(slot);
+                        continue;
+                    }
+                    Instruction::Local(at) if own => {
+                        reads.locals |= 1 << at.min(LOCALS);
+                        continue;
+                    }
+                    Instruction::Host(..) | Instruction::Call(IMAGE_SIZE, _) => {
+                        reads.outside = true;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if !code.contains(&next) {
+                    code.push(next);
+                }
+            }
+        }
+        reads.slots.sort_unstable_by_key(|slot| slot.0);
+        reads.slots.dedup();
+        Some(reads)
     }
 }
 
-fn mark(slots: &mut [u64], slot: SlotId) -> Result<()> {
-    let word = slots.get_mut(slot.0 as usize / 64).ok_or(Error::InvalidReference)?;
-    *word |= 1 << (slot.0 % 64);
-    Ok(())
+impl Elements {
+    pub(super) fn look(&mut self, doc: &Document<'_>, old: &FrameState, written: &[SlotId]) -> Option<()> {
+        self.needs.clear();
+        if !old.orders.is_empty() {
+            return None;
+        }
+        let none = Needs { locals: 0, shortest: u8::MAX, changed: false };
+        self.reads.resize_with(doc.tree.nodes.len(), || None);
+        self.needs.resize(old.instances.len(), none);
+        let lists = old.lists.values().map(|list| list.instance);
+        for instance in lists.chain(old.watches.iter().map(|watch| watch.instance)) {
+            self.needs[instance as usize].changed = true;
+        }
+        for (at, instance) in old.instances.iter().enumerate().rev() {
+            let known = self.reads.get_mut(instance.node.0 as usize)?;
+            if known.is_none() {
+                *known = Some(Box::new(Reads::of(doc, doc.tree.node(instance.node)?)?));
+            }
+            let reads = known.as_ref()?;
+            let needs = &mut self.needs[at];
+            needs.locals |= reads.locals;
+            needs.shortest = needs.shortest.min(reads.shortest);
+            needs.changed |= reads.outside || reads.slots.iter().any(|slot| written.contains(slot));
+            let inner = *needs;
+            if let Some(parent) = instance.parent {
+                let outer = &mut self.needs[parent as usize];
+                outer.locals |= inner.locals;
+                outer.shortest = outer.shortest.min(inner.shortest);
+                outer.changed |= inner.changed;
+            }
+        }
+        Some(())
+    }
 }
 
 impl Turn<'_, '_> {
@@ -114,24 +114,13 @@ impl Turn<'_, '_> {
             return Ok(false);
         };
         let old = before.frame;
-        let node = self.state.instances[id as usize].node;
-        let reads = match before.plans.reads.get() {
-            Some(reads) => reads,
-            None => {
-                let reads = Reads::of(self.doc)?;
-                before.plans.reads.get_or_init(|| reads)
-            }
-        };
-        let needs = reads.needs[node.0 as usize];
+        let elements = before.plans.elements.borrow();
         let locals = old.instances[from].locals.slice(&old.locals).ok_or(Error::InvalidReference)?;
-        if needs.outside
-            || !old.orders.is_empty()
-            || scope.len() > LOCALS.min(needs.shortest).into()
-            || locals.len() != scope.len()
-            || self.state.written.iter().any(|&slot| reads.reads(node, slot))
-        {
+        let Some(needs) = elements.needs.get(from).filter(|needs| {
+            !needs.changed && scope.len() <= LOCALS.min(needs.shortest).into() && scope.len() == locals.len()
+        }) else {
             return Ok(false);
-        }
+        };
         let mut moved = Vec::new();
         for (at, (&a, &b)) in locals.iter().zip(scope).enumerate() {
             if !self.same_local(before, at, a, b) {
@@ -141,13 +130,16 @@ impl Turn<'_, '_> {
                 moved.push((at, b));
             }
         }
-        let Some(range) = old.kept_range(from) else {
-            return Ok(false);
-        };
-        let strict: Vec<_> = reads.slots(node).filter(|&slot| old.dependencies.rebuilds(slot)).collect();
-        self.state.dependencies.require_rebuild(&strict);
-        self.copy_row(old, range.clone(), id, &moved, Vec::new())?;
-        self.ids.skip(range.start, range.end);
+        let inside = |i: &&Instance| i.parent.is_some_and(|parent| parent as usize >= from);
+        let to = from + 1 + old.instances[from + 1..].iter().take_while(inside).count();
+        for instance in &old.instances[from..to] {
+            let reads = elements.reads[instance.node.0 as usize].iter().flat_map(|reads| &reads.slots);
+            for &slot in reads.filter(|&&slot| old.dependencies.rebuilds(slot)) {
+                self.state.dependencies.require_rebuild(&[slot]);
+            }
+        }
+        self.copy_row(old, from..to, id, &moved, Vec::new())?;
+        self.ids.skip(from, to);
         Ok(true)
     }
 }

@@ -19,7 +19,7 @@ pub(super) struct RowPlan {
 #[derive(Default)]
 pub(super) struct Plans {
     rows: RefCell<HashMap<NodeId, Arc<RowPlan>>>,
-    pub reads: std::cell::OnceCell<kept_elements::Reads>,
+    pub elements: RefCell<kept_elements::Elements>,
     compared: RefCell<Vec<(Value, Value, bool)>>,
 }
 
@@ -30,8 +30,12 @@ pub(super) struct Before<'a> {
 }
 
 impl Plans {
-    pub(super) fn before<'a>(&'a self, frame: &'a FrameState) -> Before<'a> {
+    pub(super) fn before<'a>(&'a self, doc: &Document<'_>, frame: &'a FrameState, written: &[SlotId]) -> Before<'a> {
         self.compared.borrow_mut().clear();
+        let mut elements = self.elements.borrow_mut();
+        if elements.look(doc, frame, written).is_none() {
+            elements.needs.clear();
+        }
         Before { frame, plans: self }
     }
 }
@@ -141,16 +145,6 @@ fn span(items: &[Instance], of: fn(&Instance) -> TableRange) -> Range<usize> {
     first.start as usize..(last.start + last.count) as usize
 }
 
-impl FrameState {
-    pub(super) fn kept_range(&self, from: usize) -> Option<Range<usize>> {
-        let inside = |i: &&Instance| i.parent.is_some_and(|parent| parent as usize >= from);
-        let range = from..from + 1 + self.instances[from + 1..].iter().take_while(inside).count();
-        let blocked = self.lists.values().any(|list| range.contains(&(list.instance as usize)))
-            || self.watches.iter().any(|watch| range.contains(&(watch.instance as usize)));
-        (!blocked).then_some(range)
-    }
-}
-
 impl<'a> Turn<'a, '_> {
     fn row_plan(&self, before: Before<'_>, id: NodeId) -> Result<Arc<RowPlan>> {
         if let Some(plan) = before.plans.rows.borrow().get(&id) {
@@ -171,14 +165,16 @@ impl<'a> Turn<'a, '_> {
             return Ok(false);
         }
         let old = before.frame;
-        let Some(rows) = old.kept_range(from) else {
-            return Ok(false);
-        };
+        let inside = |i: &&Instance| i.parent.is_some_and(|parent| parent as usize >= from);
+        let to = from + 1 + old.instances[from + 1..].iter().take_while(inside).count();
         let known = old.instances[from]
             .locals
             .slice(&old.locals)
             .ok_or(Error::InvalidReference)?;
-        if known.len() != scope.len() {
+        if known.len() != scope.len()
+            || old.lists.values().any(|list| (from..to).contains(&(list.instance as usize)))
+            || old.watches.iter().any(|watch| (from..to).contains(&(watch.instance as usize)))
+        {
             return Ok(false);
         }
         let mut moved = None;
@@ -192,12 +188,12 @@ impl<'a> Turn<'a, '_> {
             moved = Some((at, b));
         }
         let mark = self.state.arena.mark();
-        let Some(checked) = self.check_row(old, &plan, rows.clone(), moved)? else {
+        let Some(checked) = self.check_row(old, &plan, from..to, moved)? else {
             self.state.arena.rewind(mark);
             return Ok(false);
         };
-        self.ids.skip(rows.start, rows.end);
-        self.copy_row(old, rows, row, moved.as_slice(), checked)?;
+        self.copy_row(old, from..to, row, moved.as_slice(), checked)?;
+        self.ids.skip(from, to);
         Ok(true)
     }
 

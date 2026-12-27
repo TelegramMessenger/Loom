@@ -78,6 +78,24 @@ VStack {
     }
     VStack { for l in live key l.id { Rect().frame(width: l.at * 100, height: 2).opacity(l.at) } }
     VStack { for p in pictures key p { Text("\(p) \(imageSize(p))") } }
+    VStack {
+        let clock = scale * 2
+        let title = "\(prefix) \(wide)"
+        let names = shown.map(p => p.name)
+        HStack {
+            Text(title).onTap { log = slice(log + [clock], -4) }
+            Text("\(clock)")
+            Rect().frame(width: count(names) * 4, height: 4).onChange(of: names) { seen = seen + 1 }
+        }
+        if chosen > 2 { Text("many") } else {
+            VStack {
+                let long = title + "!"
+                Text(long)
+                Text(join(names, ",")).onTap { log = slice(log + [long], -4) }
+                Rect().frame(width: clock, height: 2)
+            }
+        }
+    }
     Toggle($wide)
     Text("\(seen)")
 }

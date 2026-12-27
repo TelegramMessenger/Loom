@@ -1930,7 +1930,10 @@ impl<'a> Session<'a> {
         let values = prior.unwrap_or_else(|| turn.values());
         turn.ids = Identities::resume(self.next_identity, self.instances(), values)?;
         turn.state.reads.clear();
-        turn.before = (prior.is_none() && turn.state.orders.is_empty()).then(|| self.plans.before(&self.frame));
+        turn.before = (prior.is_none() && turn.state.orders.is_empty()).then(|| {
+            let written = &turn.state.written;
+            self.plans.before(&self.document, &self.frame, written)
+        });
         turn.build(self.document.root, None, &[], 0)?;
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
