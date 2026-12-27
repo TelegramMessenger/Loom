@@ -35,6 +35,17 @@ fn letters_get_their_rank_their_copies_and_their_place() {
 }
 
 #[test]
+fn pens_at_the_same_position_and_location_keep_their_order_across_lines() {
+    let text = TextBox { lines: 2000, height: 3000.0, origin: [0.0; 2], is_centered: true };
+    let pens: Vec<_> = (0..text.lines)
+        .map(|line| Pen { line, location: 0, x: (line % 11) as f64, advance: 2.0, line_start: 0.0 })
+        .collect();
+    let glyph = |line| Glyph { line, location: 0, frame: BOX, origin: [0.0; 2] };
+    let found = layouts(&text, &pens, &[glyph(0), glyph(11)], 1, 1.0);
+    assert_eq!((found[0].distance, found[1].distance), (1.5, 2.5));
+}
+
+#[test]
 fn a_path_goes_around_the_box_once() {
     let path = RoundedPath::new(&BOX, 10.0);
     assert!((path.length() - (240.0 + 20.0 * PI)).abs() < 1e-9);

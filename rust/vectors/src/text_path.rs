@@ -2,6 +2,7 @@ use crate::geometry::{Point, Rect};
 use crate::number::{least, most};
 use std::f64::consts::PI;
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pen {
     pub line: i64,
@@ -11,6 +12,7 @@ pub struct Pen {
     pub line_start: f64,
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glyph {
     pub line: i64,
@@ -19,6 +21,7 @@ pub struct Glyph {
     pub origin: Point,
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextBox {
     pub lines: i64,
@@ -27,6 +30,7 @@ pub struct TextBox {
     pub is_centered: bool,
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
     pub glyph: usize,
@@ -39,7 +43,7 @@ pub struct Layout {
 pub fn layouts(text: &TextBox, pens: &[Pen], glyphs: &[Glyph], copies: usize, tracking: f64) -> Vec<Layout> {
     let line_height = if text.lines == 0 { 0.0 } else { text.height / text.lines as f64 };
     let mut ranked: Vec<_> = pens.iter().collect();
-    ranked.sort_unstable_by(|a, b| {
+    ranked.sort_by(|a, b| {
         let place = |pen: &Pen| pen.line_start + pen.x + 0.0;
         place(a).total_cmp(&place(b)).then(a.location.cmp(&b.location))
     });
@@ -194,6 +198,7 @@ pub fn wrapped_start(offset: f64, length: f64) -> f64 {
     if start == 0.0 { 0.0 } else { start }
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextPath {
     pub rect: Rect,
@@ -204,6 +209,7 @@ pub struct TextPath {
     pub copies: i64,
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cluster {
     pub distance: f64,

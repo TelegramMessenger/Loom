@@ -874,6 +874,72 @@ extern "C" fn loom_vector_scaling(text: *const u8, length: usize, scaling: *mut 
     fill(text, length, scaling, 1, crate::vectors::scaling)
 }
 
+use crate::vectors::{LoomVectorPlan, LoomVectorSample};
+use loom_vectors::text_path::{self, Cluster, Glyph, Layout, Pen, TextBox, TextPath};
+
+numbers!(Cluster Glyph Layout Pen LoomVectorSample);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_layouts(
+    text: TextBox,
+    pens: *const Pen,
+    pen_count: usize,
+    glyphs: *const Glyph,
+    count: usize,
+    tracking: f64,
+    output: *mut Layout,
+    length: usize,
+) -> usize {
+    guard(0, || {
+        let mut written = 0;
+        fill_from_two(
+            (pens, pen_count),
+            (glyphs, count),
+            (output, length),
+            |pens, glyphs, out| {
+                if out.len() != glyphs.len() {
+                    return false;
+                }
+                let layouts = text_path::layouts(&text, pens, glyphs, 1, tracking);
+                out[..layouts.len()].copy_from_slice(&layouts);
+                written = layouts.len();
+                true
+            },
+        );
+        written
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_plan(
+    path: TextPath,
+    clusters: *const Cluster,
+    count: usize,
+    animate: bool,
+    carried: f64,
+    output: *mut LoomVectorSample,
+    length: usize,
+) -> LoomVectorPlan {
+    guard(
+        LoomVectorPlan {
+            state: FAILED,
+            ..Default::default()
+        },
+        || {
+            let mut result = LoomVectorPlan::default();
+            result.state = fill(clusters, count, output, length, |clusters, output| {
+                if let Some(plan) = crate::vectors::plan(path, clusters, animate, carried, output) {
+                    result = plan;
+                    true
+                } else {
+                    false
+                }
+            });
+            result
+        },
+    )
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_charts_series(values: *const f64, count: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(values, count, charts::series))

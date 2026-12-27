@@ -2,6 +2,7 @@ use crate::number::{least, most};
 
 pub type Point = [f64; 2];
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f64,

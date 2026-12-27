@@ -4,6 +4,7 @@ use loom_vectors::{
     effect_pixels::apply,
     geometry::Transform,
     table::scaling_of_svg,
+    text_path::{Cluster, TextPath},
     vector_effect::{VectorEffect, VectorEffectBudget, VectorShadow},
 };
 
@@ -52,9 +53,89 @@ pub(crate) fn scaling(text: &[u8], output: &mut [u8]) -> bool {
     scaling.is_some()
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LoomVectorSample {
+    point: [f64; 2],
+    angle: f64,
+    time: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LoomVectorPlan {
+    pub(crate) carried: f64,
+    pub(crate) duration: f64,
+    pub(crate) state: u32,
+}
+
+pub(crate) fn plan(
+    path: TextPath,
+    clusters: &[Cluster],
+    animate: bool,
+    carried: f64,
+    output: &mut [LoomVectorSample],
+) -> Option<LoomVectorPlan> {
+    let (places, steps) = output.split_at_mut_checked(clusters.len())?;
+    let plan = path.plan(clusters, animate, carried);
+    if steps.len() != plan.animation.as_ref().map_or(0, |a| a.steps.len()) {
+        return None;
+    }
+    for (out, place) in places.iter_mut().zip(plan.places) {
+        out.point = place.point;
+        out.angle = place.angle;
+    }
+    let mut result = LoomVectorPlan {
+        carried: plan.carried,
+        ..Default::default()
+    };
+    if let Some(animation) = plan.animation {
+        result.duration = animation.duration;
+        for (out, time) in places.iter_mut().zip(animation.offsets) {
+            out.time = time;
+        }
+        let count = (steps.len() - 1) as f64;
+        for (i, (out, step)) in steps.iter_mut().zip(animation.steps).enumerate() {
+            *out = LoomVectorSample {
+                point: step.point,
+                angle: step.angle,
+                time: i as f64 / count,
+            };
+        }
+    }
+    Some(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_path_buffer_holds_the_letters_then_the_whole_turn() {
+        let path = TextPath {
+            rect: loom_vectors::geometry::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 4.0,
+                height: 4.0,
+            },
+            radius: 0.0,
+            offset: 0.0,
+            speed: 2.0,
+            inset: 0.0,
+            copies: 8,
+        };
+        let letters = [Cluster {
+            distance: 0.0,
+            copy: 7,
+        }];
+        let mut output = [LoomVectorSample::default(); 10];
+        assert!(plan(path, &letters, true, 0.0, &mut output[..9]).is_none());
+        let result = plan(path, &letters, true, 0.0, &mut output).unwrap();
+        assert_eq!(result.duration, 8.0);
+        assert_eq!((output[0].point[1], output[0].time), (2.0, 7.0));
+        assert_eq!((output[1].time, output[9].time), (0.0, 1.0));
+    }
 
     const PLAIN: [f64; 8] = [2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 2.0];
     const SOURCE: [u8; 8] = [10, 20, 30, 40, 0, 0, 0, 0];
