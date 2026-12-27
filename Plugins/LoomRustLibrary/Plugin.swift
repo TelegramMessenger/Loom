@@ -4,8 +4,8 @@ import PackagePlugin
 @main struct LoomRustLibrary: BuildToolPlugin {
     func createBuildCommands(context: PluginContext, target: Target) async throws -> [Command] {
         let root = context.package.directory
-        let program = root.removingLastComponent().removingLastComponent().appending(["rust", "app", "Cargo.toml"])
-        if FileManager.default.fileExists(atPath: program.string) { return [] }
+        let program = URL(fileURLWithPath: root.string).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("rust/app/Cargo.toml")
+        if FileManager.default.fileExists(atPath: program.path) { return [] }
         let stamp = context.pluginWorkDirectory.appending(["checked"]).string
         let given = ProcessInfo.processInfo.environment
         let library = given["LOOM_RUST_LIBRARY"].map { Path($0) } ?? root.appending(["rust", "target", "release"])
