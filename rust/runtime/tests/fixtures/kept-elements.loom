@@ -85,7 +85,7 @@ VStack {
         HStack {
             Text(title).onTap { log = slice(log + [clock], -4) }
             Text("\(clock)")
-            Rect().frame(width: count(names) * 4, height: 4).onChange(of: names) { seen = seen + 1 }
+            Rect().frame(width: count(names) * 4, height: 4).onChange(of: title) { seen = seen + 1 }
         }
         if chosen > 2 { Text("many") } else {
             VStack {

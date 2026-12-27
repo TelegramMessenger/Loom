@@ -321,7 +321,7 @@ fn random_list_changes_leave_what_a_full_rebuild_leaves() {
 }
 
 #[test]
-fn a_kept_list_shows_a_picture_that_was_loaded_later() {
+fn a_kept_element_shows_a_picture_that_was_loaded_later() {
     let data = data(LISTS);
     let pictures = Pictures(AtomicBool::new(false));
     let document = decode(&data, DecodeProfile::Bundled).unwrap();
@@ -331,6 +331,6 @@ fn a_kept_list_shows_a_picture_that_was_loaded_later() {
     let shown = |page: &Session<'_>| tree(page).iter().any(|e| e.contains("two [8, 6]"));
     assert!(!shown(&page));
     pictures.0.store(true, Ordering::Relaxed);
-    page.step(&[Event::Handler("drops", &[Input::Int(1)])]).unwrap();
+    page.step(&[Event::Handler("signs", &[Input::Int(1)])]).unwrap();
     assert!(shown(&page));
 }

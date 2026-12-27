@@ -7,15 +7,13 @@ const LOCALS: u8 = 63;
 struct Reads {
     slots: Vec<SlotId>,
     locals: u64,
-    shortest: u8,
     outside: bool,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Needs {
     locals: u64,
-    shortest: u8,
-    changed: bool,
+    refused: bool,
 }
 
 #[derive(Default)]
@@ -29,7 +27,6 @@ impl Reads {
         let mut reads = Self {
             slots: Vec::new(),
             locals: 0,
-            shortest: if matches!(node.kind, 16 | 28) { node.locals } else { u8::MAX },
             outside: false,
         };
         let mut code = Vec::new();
@@ -79,29 +76,33 @@ impl Elements {
         if !old.orders.is_empty() {
             return None;
         }
-        let none = Needs { locals: 0, shortest: u8::MAX, changed: false };
+        let mut written = written.to_vec();
+        written.sort_unstable_by_key(|slot| slot.0);
+        written.dedup();
+        let none = Needs { locals: 0, refused: false };
         self.reads.resize_with(doc.tree.nodes.len(), || None);
         self.needs.resize(old.instances.len(), none);
         let lists = old.lists.values().map(|list| list.instance);
         for instance in lists.chain(old.watches.iter().map(|watch| watch.instance)) {
-            self.needs[instance as usize].changed = true;
+            self.needs[instance as usize].refused = true;
         }
         for (at, instance) in old.instances.iter().enumerate().rev() {
+            let node = doc.tree.node(instance.node)?;
             let known = self.reads.get_mut(instance.node.0 as usize)?;
             if known.is_none() {
-                *known = Some(Box::new(Reads::of(doc, doc.tree.node(instance.node)?)?));
+                *known = Some(Box::new(Reads::of(doc, node)?));
             }
             let reads = known.as_ref()?;
             let needs = &mut self.needs[at];
             needs.locals |= reads.locals;
-            needs.shortest = needs.shortest.min(reads.shortest);
-            needs.changed |= reads.outside || reads.slots.iter().any(|slot| written.contains(slot));
+            needs.refused |= reads.outside
+                || matches!(instance.kind, 16 | 28) && u32::from(node.locals) < instance.locals.count
+                || reads.slots.iter().any(|slot| written.contains(slot));
             let inner = *needs;
             if let Some(parent) = instance.parent {
                 let outer = &mut self.needs[parent as usize];
                 outer.locals |= inner.locals;
-                outer.shortest = outer.shortest.min(inner.shortest);
-                outer.changed |= inner.changed;
+                outer.refused |= inner.refused;
             }
         }
         Some(())
@@ -117,7 +118,7 @@ impl Turn<'_, '_> {
         let elements = before.plans.elements.borrow();
         let locals = old.instances[from].locals.slice(&old.locals).ok_or(Error::InvalidReference)?;
         let Some(needs) = elements.needs.get(from).filter(|needs| {
-            !needs.changed && scope.len() <= LOCALS.min(needs.shortest).into() && scope.len() == locals.len()
+            !needs.refused && scope.len() <= LOCALS.into() && scope.len() == locals.len()
         }) else {
             return Ok(false);
         };
