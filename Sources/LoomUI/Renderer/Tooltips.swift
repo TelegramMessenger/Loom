@@ -14,6 +14,7 @@ final class Tooltips {
     private var point: CGPoint?
     private var cancel: (() -> Void)?
     private(set) var shown = false
+    private var isOver = true
     var isAimed: Bool { target != nil }
 
     init(_ clock: Clock) { self.clock = clock }
@@ -31,6 +32,11 @@ final class Tooltips {
         cancel = clock.schedule(Self.delay) { [weak self] in self?.show() }
     }
 
+    func follow(_ local: (CGPoint, Element) -> CGPoint?) {
+        guard shown, let pointer, let element = target as? Element else { return }
+        isOver = local(pointer, element).map(CGRect(origin: .zero, size: element.frame.size).contains) == true
+    }
+
     func dismiss() {
         cancel?()
         cancel = nil
@@ -38,17 +44,16 @@ final class Tooltips {
     }
 
     private func show() {
-        shown = true
+        (shown, isOver) = (true, true)
         cancel = clock.schedule(Self.duration) { [weak self] in self?.dismiss() }
     }
 
-    func current(in screen: Screen) -> (text: String, at: CGPoint)? {
-        guard shown, let point, let pointer else { return nil }
+    func current(in root: Element) -> (text: String, at: CGPoint)? {
+        guard shown, isOver, let point else { return nil }
         #if LOOM_PORTABLE
         if let tooltip = target as? LoomHostTooltips { return Optional(tooltip.text()).flatMap { $0.isEmpty ? nil : ($0, point) } }
         #endif
-        guard let element = target as? Element, sequence(first: element, next: \.parent).allSatisfy({ !$0.style.hidden }), element.parent != nil || element === screen.runtime.root, !element.style.tooltip.isEmpty,
-              screen.inside(pointer, of: element).map(CGRect(origin: .zero, size: element.frame.size).contains) == true else { return nil }
+        guard let element = target as? Element, sequence(first: element, next: \.parent).allSatisfy({ !$0.style.hidden }), element.parent != nil || element === root, !element.style.tooltip.isEmpty else { return nil }
         return (element.style.tooltip, point)
     }
 }

@@ -82,12 +82,27 @@ final class TooltipTests: ScreenTestCase {
             pass(screen, 0.02)
             XCTAssertEqual(screen.tooltip?.text, opens ? name : nil, change)
             XCTAssertEqual(screen.painter.hoverColored?.style.tooltip, name)
-            pass(screen, 1.1)
+            pass(screen, name == "First" ? 0.5 : 1.1)
             XCTAssertEqual(screen.tooltip?.text, name, "\(opens)")
             pass(screen, 0.02)
             XCTAssertFalse(screen.awaitsFrame, change)
             XCTAssertEqual(events, [])
         }
+    }
+
+    func testAViewThatSlidesUnderARestingPointerHasTheTooltip() throws {
+        let screen = try open("""
+        state top = 0
+        on slide() { withAnimation(0.5) { top = -50 } }
+        VStack(spacing: 0) { Rect().frame(width: 200, height: 50).tooltip("First"); Rect().frame(width: 200, height: 50).tooltip("Second"); Spacer() }.offset(y: top)
+        """)
+        screen.move(CGPoint(x: 20, y: 20), held: false)
+        pass(screen, 0.8)
+        screen.send("slide")
+        for _ in 0..<12 { pass(screen, 0.05) }
+        XCTAssertNil(screen.tooltip)
+        pass(screen, 1)
+        XCTAssertEqual(screen.tooltip?.text, "Second")
     }
 
     func testAPressHidesATooltipUntilThePointerLeaves() throws {
