@@ -1006,13 +1006,15 @@ impl Codegen<'_> {
             props.push(Prop::new(key, self.prop_value(&Ast::Record(fields), scope)?));
             return Ok(());
         }
-        let mut m = m.clone();
-        if m.name == "tint" && let Some(index) = m.args.iter().position(|arg| arg.label.as_deref() == Some("grey")) {
+        let mut m = std::borrow::Cow::Borrowed(m);
+        if m.name == "tint"
+            && let Some(index) = m.args.iter().position(|arg| arg.label.as_deref() == Some("grey"))
+        {
             let (2, ArgValue::Expr(grey)) = (m.args.len(), &m.args[index].value) else {
                 return Err(error("tint takes a colour, then opacity: and grey:", Some(m.loc)));
             };
             props.push(Prop::new(PropKey::GreyTint, self.prop_value(grey, scope)?));
-            m.args.remove(index);
+            m.to_mut().args.remove(index);
         }
         if m.name == "border" && m.args.iter().any(|a| a.label.as_deref().and_then(side_label).is_some()) {
             let mut fields = Vec::new();
@@ -1031,7 +1033,7 @@ impl Codegen<'_> {
             if !rest.iter().any(|a| a.label.is_none() || a.label.as_deref() == Some("color")) {
                 props.push(Prop::new(PropKey::BorderColor, PropValue::Constant(Value::string("separator"))));
             }
-            m.args = rest;
+            m.to_mut().args = rest;
             if m.args.is_empty() {
                 return Ok(());
             }
@@ -1058,7 +1060,7 @@ impl Codegen<'_> {
                 return Err(error("exclusive: must be a constant Bool", Some(m.loc)));
             };
             exclusive = b;
-            m.args.remove(idx);
+            m.to_mut().args.remove(idx);
         }
         for (i, a) in m.args.iter().enumerate() {
             let loc = a.loc.unwrap_or(m.loc);

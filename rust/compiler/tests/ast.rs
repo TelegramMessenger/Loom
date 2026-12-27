@@ -279,7 +279,7 @@ fn dump(f: &FileAst) -> String {
         ));
     }
     for (k, bindings) in &f.func_bindings {
-        for b in bindings {
+        for b in bindings.iter() {
             out.push(format!(
                 "binding {} {} {} {} {}",
                 esc(k),

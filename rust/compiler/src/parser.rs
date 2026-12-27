@@ -637,7 +637,7 @@ impl Parser {
         }
         self.expect("=")?;
         let body = self.expr()?;
-        f.functions.push(PureFunction { name, params, body, loc: l });
+        f.functions.push(PureFunction { name, params, body: body.into(), loc: l });
         Ok(())
     }
 
@@ -680,9 +680,9 @@ impl Parser {
                         (self.p, self.depth, _, self.found_unclosed_brace) = saved;
                         self.warnings.truncate(saved.2);
                     }
-                    f.func_bindings.insert(name.clone(), bindings);
+                    f.func_bindings.insert(name.clone(), bindings.into());
                 }
-                f.functions.push(PureFunction { name, params, body, loc: l });
+                f.functions.push(PureFunction { name, params, body: body.into(), loc: l });
                 return Ok(());
             }
             Err(failure) if self.return_chain_too_long => return Err(failure),
@@ -713,7 +713,7 @@ impl Parser {
         let attempt = self.expr().and_then(|body| self.expect("}").map(|_| body));
         match attempt {
             Ok(body) => {
-                f.functions.push(PureFunction { name, params, body, loc: l });
+                f.functions.push(PureFunction { name, params, body: body.into(), loc: l });
                 Ok(())
             }
             Err(failure) => {

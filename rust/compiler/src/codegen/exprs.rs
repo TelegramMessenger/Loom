@@ -998,7 +998,7 @@ impl Codegen<'_> {
         }
         let declaration = Scope::root(self.origin(&symbol));
         let unbound = types.generics.iter().filter(|k| !generics.contains_key(*k)).cloned().collect();
-        let mut lets = self.file.func_bindings.get(&symbol).cloned().unwrap_or_default();
+        let mut lets = self.file.func_bindings.get(&symbol).map(|b| b.to_vec()).unwrap_or_default();
         for binding in &mut lets {
             binding.declared = binding
                 .declared

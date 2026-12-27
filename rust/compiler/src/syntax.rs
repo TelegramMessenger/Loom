@@ -181,7 +181,7 @@ pub struct PureBinding {
 pub struct PureFunction {
     pub name: String,
     pub params: Vec<String>,
-    pub body: Expr,
+    pub body: std::rc::Rc<Expr>,
     pub loc: Location,
 }
 
@@ -327,7 +327,7 @@ pub struct FileAst {
     pub types: BTreeMap<String, std::rc::Rc<TypeDeclaration>>,
     pub state_types: BTreeMap<String, LoomType>,
     pub function_types: BTreeMap<String, FunctionTypes>,
-    pub func_bindings: BTreeMap<String, Vec<PureBinding>>,
+    pub func_bindings: BTreeMap<String, std::rc::Rc<[PureBinding]>>,
     pub handlers: Vec<Handler>,
     pub sources: Vec<Source>,
     pub meta: Vec<Meta>,
