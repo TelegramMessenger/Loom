@@ -26,7 +26,7 @@ final class PresentedWindowsTests: XCTestCase {
     private var asked: [(UInt32, Bool?)] = []
     private let turn = Desktop.turnFullScreen, place = Desktop.placeWindow, retitle = Desktop.retitle, shield = Desktop.shield, signal = Desktop.signal, isWindowActive = Screen.isWindowActive
     private let presenter = PresentedWindows.shared
-    private let hooks = (Desktop.stayOnTop, Desktop.limit, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset)
+    private let hooks = (Desktop.stayOnTop, Desktop.limit, Desktop.reframeWindow, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset)
 
     override func setUpWithError() throws {
         DesktopStage.install(presenter: PresentedWindows.shared)
@@ -46,9 +46,9 @@ final class PresentedWindowsTests: XCTestCase {
         for id in Desktop.windows.keys where id != 0 { Desktop.windows[id] = nil }
         Desktop.window = Desktop.main
         Desktop.endDocuments()
-        Desktop.main.place = nil
+        (Desktop.main.place, Desktop.main.workArea) = (nil, .zero)
         (Desktop.turnFullScreen, Desktop.placeWindow, Desktop.retitle, Desktop.shield, Desktop.signal, Screen.isWindowActive, LoomPresentedWindow.presenter) = (turn, place, retitle, shield, signal, isWindowActive, nil)
-        (Desktop.stayOnTop, Desktop.limit, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset) = hooks
+        (Desktop.stayOnTop, Desktop.limit, Desktop.reframeWindow, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset) = hooks
     }
 
     private func window(_ source: String = #"Button("Add") { emit("add") }.id("add").frame(width: 100, height: 40)"#, onAdd: @escaping () -> Void = {}) throws -> Window {
@@ -331,7 +331,7 @@ final class PresentedWindowsTests: XCTestCase {
         var titles: [String] = [], places: [WindowPlace] = []
         let window = try window(), field = LoomHostView(frame: .zero)
         Desktop.retitle = { titles.append($0) }
-        Desktop.placeWindow = { places.append(WindowPlace($1)) }
+        (Desktop.placeWindow, Desktop.reframeWindow) = ({ places.append(WindowPlace($1)) }, { places.append(WindowPlace($1)) })
         window.makeKeyAndOrderFront(nil)
         weak var first = presenter.host(of: window)?.stage
         window.makeFirstResponder(field)
@@ -545,6 +545,29 @@ final class PresentedWindowsTests: XCTestCase {
             host.stands(at: CGPoint(x: 230, y: 40))
             XCTAssertEqual(window.origin, CGPoint(x: 230, y: 40))
         }
+    }
+
+    func testEveryWindowFollowsTheScaleOfTheApp() throws {
+        let chat = try window(), picker = try window(), film = try window(), windows = [main, chat, picker, film]
+        var placed: [CGRect] = []
+        Desktop.reframeWindow = { placed.append(WindowPlace($1).frame) }
+        defer { LoomWindowScale.shared.setPercent(100) }
+        Desktop.main.workArea = .zero
+        XCTAssertNil(main.visibleScreenFrame)
+        (chat.origin, picker._canBecomeKey, film.isBorderless) = (CGPoint(x: 500, y: 400), false, true)
+        LoomWindowScale.shared.setPercent(200)
+        let screen = CGRect(x: 0, y: 40, width: 1920, height: 1040), half = CGRect(x: 480, y: 300, width: 960, height: 520)
+        Desktop.main.workArea = screen
+        for window in windows.dropFirst() {
+            window.orderFront(nil)
+            draw(try XCTUnwrap(presenter.host(of: window)))
+        }
+        XCTAssertEqual(windows.map { presenter.host(of: $0)?.interfaceScale }, [2, 2, 2, 1])
+        XCTAssertEqual(windows.map(\.visibleScreenFrame), [half, half, half, screen])
+        XCTAssertEqual(placed, [chat, picker, film].map(\.frame))
+        LoomWindowScale.shared.setPercent(0)
+        presenter.host(of: chat)?.workArea.size = CGSize(width: 2560, height: 1400)
+        XCTAssertEqual(windows.map { presenter.host(of: $0)?.interfaceScale }, [1.1, 1.5, 2, 1])
     }
 
     func testTheMainWindowTurnsFullScreenOnce() {

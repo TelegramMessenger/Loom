@@ -3,7 +3,6 @@
 import CLoomHost
 import LoomCompiler
 import LoomCore
-import LoomNavigation
 import XCTest
 
 final class InterfaceScaleTests: DesktopTextTestCase {
@@ -52,7 +51,7 @@ final class InterfaceScaleTests: DesktopTextTestCase {
     ]
 
     override func tearDown() {
-        (Desktop.window.percent, Desktop.window.workArea) = (100, .zero)
+        (Desktop.percent, Desktop.window.workArea) = (100, .zero)
         super.tearDown()
     }
 
@@ -67,9 +66,9 @@ final class InterfaceScaleTests: DesktopTextTestCase {
         let file = temporaryFile(".png")
         var options = try Options(["scale.loom", "--shot", file.path, "--scale", "\(monitor)"])
         options.steps = steps
-        Desktop.window.percent = percent
+        Desktop.percent = percent
         if !hostScales { loom_host_scale_window(Desktop.window.id, 1) }
-        defer { Desktop.window.percent = 100 }
+        defer { Desktop.percent = 100 }
         XCTAssertTrue(try Desktop.run(screen, options))
         return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
     }
@@ -117,26 +116,6 @@ final class InterfaceScaleTests: DesktopTextTestCase {
             let factor = Double(percent) / 100
             let steps: [Options.Step] = [.menu(600 / factor - 20, 300 / factor - 10), .wait(1)]
             try compare("menu", source, night: false, percent: percent, monitor: 1, steps)
-        }
-    }
-
-    func testThePercentOfTheAppReachesItsWindow() throws {
-        DesktopStage.install()
-        defer {
-            LoomWindowScale.shared.setPercent(100)
-            Desktop.main.documents?.end()
-            (Desktop.main.documents, Desktop.screen, Desktop.back, Desktop.stage) = (nil, nil, nil, nil)
-        }
-        for (percent, width) in [(100, 600.0), (150, 400)] {
-            let file = temporaryFile(".png")
-            let window = LoomViewWindow(size: CGSize(width: 600, height: 300))
-            window.root.frame.size = CGSize(width: 600, height: 300)
-            let stage = try DesktopStage(window, title: "")
-            stage.show()
-            LoomWindowScale.shared.setPercent(percent)
-            let options = try Options(["--shot", file.path], opensScreen: false)
-            XCTAssertTrue(try Desktop.followingTheAppScale { try Desktop.run(stage.screen, options) })
-            XCTAssertEqual(window.root.frame.size, CGSize(width: width, height: width / 2))
         }
     }
 }

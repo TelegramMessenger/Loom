@@ -1854,7 +1854,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func isOccluded(_: LoomViewWindow) -> Bool? { host.flatMap { $0.isOccluded ? true : nil } }
     public func perform(in _: LoomViewWindow, _ work: () -> Void) { if let host { host.perform(work) } else { work() } }
-    public func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { nil }
+    public func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { host?.visibleScreenFrame }
     public func isFullScreen(_: LoomViewWindow) -> Bool? { host?.isFullScreen }
     public func isOpen(_: LoomViewWindow) -> Bool { host != nil }
     public func hasSheetOrMenu(_: LoomViewWindow) -> Bool { screen.top.showsMenu }

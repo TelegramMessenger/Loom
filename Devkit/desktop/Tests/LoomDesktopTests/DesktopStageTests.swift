@@ -5304,6 +5304,7 @@ final class DesktopStageTests: XCTestCase {
     func testTheWindowOnlySaysWhatTheSystemKnows() throws {
         try show(LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10)))
         XCTAssertNil(window.isOccluded)
+        Desktop.main.workArea = .zero
         XCTAssertNil(window.visibleScreenFrame)
         for area in [CGRect(x: 0, y: 0, width: 10, height: 10), nil] {
             #if os(Windows)

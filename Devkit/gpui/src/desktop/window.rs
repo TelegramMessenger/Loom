@@ -1151,6 +1151,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         #[cfg(target_os = "linux")]
         super::monitors::follow(pane, window, cx);
         place::tell_work_area(pane, window, cx);
+        panes::enter(window);
+        place::moved(window, cx);
     })
     .detach();
     Screen { pane, _visibility: visibility, _activation: activation, _bounds: bounds }
@@ -1243,7 +1245,7 @@ pub(super) fn open_asked(cx: &mut App) {
         let near = if cfg!(target_os = "macos") { None } else { panes::front_display(cx) };
         let options = match place::floating(asked.id, cx) {
             Some((frame, kind)) => floating_options(asked.id, frame, kind),
-            None => options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx),
+            None => options(asked.id, asked.title, place::asked_extent(asked.id, asked.width, asked.height), near, cx),
         };
         let bounds = options.window_bounds;
         let window = cx.open_window(options, move |window, cx| {
