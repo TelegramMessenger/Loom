@@ -1141,6 +1141,27 @@ extern "C" fn loom_text_links(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_text_link_batch(
+    text: *const u16,
+    length: usize,
+    start: usize,
+    answer: *mut u32,
+    count: usize,
+) -> usize {
+    guard(0, || {
+        if overlaps(text, length, answer, count) {
+            return 0;
+        }
+        lend(text, length, |text| {
+            lend_mut(answer, count, |answer| match (text, answer) {
+                (Some(text), Some(answer)) => text_tools::link_batch(text, start, answer),
+                _ => 0,
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_text_has_complete_link_tail(
     text: *const u16,
     length: usize,
@@ -3016,10 +3037,14 @@ type Sample = extern "C" fn(u64, u32, f32, f32, bool, f32) -> ShaderColor;
 fn sampler(
     sample: Option<Sample>,
     context: u64,
-) -> impl FnMut(loom_shader_program::Image, [f32; 2], Option<f32>) -> [f32; 4] {
-    move |image, uv, level| {
+) -> impl FnMut(loom_shader_program::Image, [f32; 2], loom_shader_program::Detail) -> [f32; 4] {
+    move |image, uv, detail| {
         let Some(sample) = sample else {
             return [0.; 4];
+        };
+        let level = match detail {
+            loom_shader_program::Detail::Level(level) => Some(level),
+            loom_shader_program::Detail::Step { .. } => None,
         };
         let ShaderColor(r, g, b, a) = sample(
             context,

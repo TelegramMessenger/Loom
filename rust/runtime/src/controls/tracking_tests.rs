@@ -81,6 +81,7 @@ fn scene(kind: Kind, test: impl FnOnce(&mut Controls, &mut Scene<'_>)) {
         },
         targets: &mut [target],
         sliders: &mut sliders,
+        choices: &[],
         scale: 1.,
         focus_order: &[],
         root: 0,

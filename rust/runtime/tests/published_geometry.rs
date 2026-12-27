@@ -40,7 +40,11 @@ fn field(session: &Session<'_>, name: &str, key: &str) -> i64 {
 }
 
 fn page(run: impl FnOnce(&mut Session<'_>, &mut PageLayout)) {
-    let text = include_str!("fixtures/published-geometry.txt").trim();
+    open(include_str!("fixtures/published-geometry.txt"), run);
+}
+
+fn open(text: &str, run: impl FnOnce(&mut Session<'_>, &mut PageLayout)) {
+    let text = text.trim();
     let bytes: Vec<u8> = (0..text.len())
         .step_by(2)
         .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
@@ -86,6 +90,24 @@ fn a_view_in_a_hidden_container_publishes_nothing() {
             page.show(session, &mut Cells, VIEWPORT).unwrap();
             assert_eq!(field(session, "box", "width"), 40);
             assert_eq!(value(session, "changes"), Value::Int(1));
+        }
+    });
+}
+
+#[test]
+fn all_measured_views_are_written_before_the_first_handler_runs() {
+    open(include_str!("fixtures/measured-together.txt"), |session, page| {
+        let shown = |session: &Session<'_>| {
+            let values = session.values();
+            let text = |name| values.text(value(session, name)).unwrap();
+            let widths = ["seen", "shared"].map(|name| field(session, name, "width"));
+            (widths, text("order"), text("sums"))
+        };
+        assert_eq!(shown(session), ([30, 6], "lrabcd".into(), "[50]".into()));
+        for (widths, order, sums) in [([70, 7], "lrabcdabd", "[50, 110]"), ([30, 6], "lrabcdabdabd", "[50, 110, 50]")] {
+            session.step(&[Event::Handler("widen", &[])]).unwrap();
+            page.show(session, &mut Cells, VIEWPORT).unwrap();
+            assert_eq!(shown(session), (widths, order.into(), sums.into()));
         }
     });
 }

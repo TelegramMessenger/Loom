@@ -398,6 +398,8 @@ pub struct Session<'a> {
     trust: Trust,
     frame: FrameState,
     spare: Tables,
+    identities: std::cell::Cell<Option<Identities>>,
+    places: HashMap<InstanceId, usize>,
     revision: u64,
     next_identity: u64,
     plans: kept_rows::Plans,
@@ -1250,6 +1252,8 @@ impl<'a> Session<'a> {
             trust,
             frame,
             spare: Tables::default(),
+            identities: Default::default(),
+            places: HashMap::new(),
             revision: 1,
             plans: Default::default(),
             calls,
@@ -1701,7 +1705,12 @@ impl<'a> Session<'a> {
                 }
             };
             if reuse && update.is_none() {
-                next.compare_tree(&mut self.frame, &self.document.constants, known);
+                next.compare_tree(&mut self.frame, &self.document.constants, known, &mut self.places);
+                if self.places.capacity() > 2048 {
+                    self.places = HashMap::new();
+                } else {
+                    self.places.clear();
+                }
             }
             if events.iter().any(|e| matches!(e, Event::Move { .. })) {
                 self.environment_revision = revision;
@@ -2016,7 +2025,7 @@ impl<'a> Session<'a> {
             return Ok(Rebuilt::Properties(update));
         }
         let values = prior.unwrap_or_else(|| turn.values());
-        turn.ids = Identities::resume(self.next_identity, self.instances(), values)?;
+        turn.ids = Identities::resume(self.next_identity, self.instances(), values, self.identities.take())?;
         turn.state.reads.clear();
         turn.before = (prior.is_none() && turn.state.orders.is_empty()).then(|| {
             let written = &turn.state.written;
@@ -2026,6 +2035,8 @@ impl<'a> Session<'a> {
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
         let identity = turn.ids.next();
+        self.identities
+            .set(std::mem::replace(&mut turn.ids, Identities::new(identity)).recycle());
         turn.state.orders.retain(|_, order| order.seen);
         turn.state.keep_seen(&self.frame.lists, prior, &self.document.constants)?;
         Ok(Rebuilt::Tree(identity))

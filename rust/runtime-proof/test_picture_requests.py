@@ -14,6 +14,12 @@ class PictureRequestsTests(unittest.TestCase):
         return (b"0\t" + path + b"\tdisplay.2\t[saW1hZ2U=,[" + rect + b"],n]\n" +
                 b"0\t" + path + b"\tpaint.image\ts" + base64.b64encode(name.encode()) + b"\n")
 
+    def test_checkmark_uses_the_same_frame_as_its_image(self):
+        frame = self.image(b"@0", "icon.empty", 22, 22)
+        frame += b"0\t@0\tpaint.checkmark\ts" + base64.b64encode(b"icon.checked") + b"\n"
+        self.assertEqual(list(frame_requests(frame)), [("icon.empty", 22, 22), ("icon.checked", 22, 22)])
+        self.assertEqual(list(frame_requests(frame.replace(base64.b64encode(b"icon.empty"), b""))), [("icon.checked", 22, 22)])
+
     def test_inline_pictures_come_from_drawn_text_and_keep_their_host_prefix(self):
         span = b"r[[sZW1vamk=,s" + base64.b64encode(b"image:star_small") + b"]]"
         plain = b"r[[sZW1vamk=,s" + base64.b64encode(b"emoji:12") + b"]]"

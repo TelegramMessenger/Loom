@@ -17,9 +17,14 @@ const TAP: u16 = 35;
 #[derive(Default)]
 struct Cells {
     asked: usize,
+    size_only: bool,
 }
 
 impl TextHost for Cells {
+    fn text_size_only(&self) -> bool {
+        self.size_only
+    }
+
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
         self.asked += 1;
         let columns = ((max_width.clamp(0.0, 8e6) / 8.0) as usize).max(1);
@@ -94,6 +99,28 @@ fn a_page_updated_in_place_has_the_frames_of_a_fresh_page() {
         tap(&mut session);
     }
     assert_ne!(seen[0], seen[1], "the tap changes the layout");
+}
+
+#[test]
+fn size_only_hosts_need_no_second_measurement_for_placement() {
+    let document = decode(PAGE, DecodeProfile::Bundled).unwrap();
+    let session = Session::open(document, Trust::App).unwrap();
+    let run = |size_only| {
+        let mut host = Cells { size_only, ..Default::default() };
+        let mut page = PageLayout::default();
+        page.layout.scale = 2.0;
+        page.layout.right_to_left = true;
+        let mut seen = Vec::new();
+        for width in [400.0, 40.0, 400.0] {
+            page.layout(&session, &mut host, Size { width, height: 700.0 }).unwrap();
+            seen.push(frames(&page, &session));
+        }
+        (host.asked, seen)
+    };
+    let (all, placed) = run(false);
+    let (sizes, measured) = run(true);
+    assert!(sizes > 0 && sizes < all, "{sizes} of {all}");
+    assert_eq!(measured, placed);
 }
 
 #[test]

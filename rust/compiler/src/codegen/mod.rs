@@ -353,6 +353,23 @@ pub(crate) struct CpsWorkItem {
     context: CpsContext,
 }
 
+#[derive(Default)]
+struct StateSlots(HashMap<String, i32>);
+
+impl StateSlots {
+    fn insert(&mut self, name: &str, index: i32) -> Option<i32> {
+        self.0.insert(loom_strings::canonical(name).into_owned(), index)
+    }
+
+    fn get(&self, name: &str) -> Option<&i32> {
+        self.0.get(loom_strings::canonical(name).as_ref())
+    }
+
+    fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+}
+
 pub(crate) struct Codegen<'a> {
     branches: branches::Branches,
     repeated: repeated::Repeated,
@@ -370,7 +387,7 @@ pub(crate) struct Codegen<'a> {
     actions: Vec<Action>,
     action_indices: HashMap<Action, i32>,
     indexed_action_count: usize,
-    slots: HashMap<String, i32>,
+    slots: StateSlots,
     expansion_depth: usize,
     expansions: usize,
     work: Cell<usize>,
@@ -817,7 +834,7 @@ impl<'a> Codegen<'a> {
             actions: Vec::new(),
             action_indices: HashMap::new(),
             indexed_action_count: 0,
-            slots: HashMap::new(),
+            slots: StateSlots::default(),
             expansion_depth: 0,
             expansions: 0,
             work: Cell::new(0),
@@ -1021,10 +1038,9 @@ impl<'a> Codegen<'a> {
         let file = self.file.clone();
         let global = Scope::root(0);
         for (i, s) in file.state.iter().enumerate() {
-            if self.slots.contains_key(&s.0) {
+            if self.slots.insert(&s.0, i as i32).is_some() {
                 return Err(error(format!("duplicate state {}", s.0), Some(s.2)));
             }
-            self.slots.insert(s.0.clone(), i as i32);
         }
         self.validate_declarations()?;
         self.compile_functions()?;
