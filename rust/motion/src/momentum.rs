@@ -121,6 +121,7 @@ impl Momentum {
         self.time_in_band(time).is_some()
     }
 
+    #[inline]
     pub fn position(&self, time: f64) -> f64 {
         if time < self.stop { self.moving_position(time) } else { self.destination }
     }
@@ -141,6 +142,7 @@ impl Momentum {
         if magnitude > SPEED_FLOOR && current.abs() > SPEED_FLOOR { current * velocity / magnitude } else { 0.0 }
     }
 
+    #[inline]
     pub fn moving_position(&self, time: f64) -> f64 {
         if self.displacement <= 0.0 {
             return self.rounded(self.destination);
