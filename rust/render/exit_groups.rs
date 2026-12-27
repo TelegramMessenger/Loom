@@ -370,7 +370,7 @@ impl Groups {
                                 let masks_only = masks.iter().any(|part| part.contains(&(index - source.items.start)));
                                 let factor = fade * opacity;
                                 if factor != 1. && !masks_only {
-                                    adjust_opacity(&mut shape, &mut s.frame.stops, factor as f32);
+                                    adjust_opacity(&mut shape, &mut s.frame.stops, factor);
                                 }
                             }
                             let mut clip = item.clip;
@@ -538,11 +538,14 @@ fn placed_step(step: Step, place: &dyn Fn(f32, usize) -> f32) -> Step {
 pub(super) fn adjust_opacity(
     shape: &mut Shape,
     stops: &mut [(f32, gpui::Hsla)],
-    factor: f32,
+    factor: f64,
 ) -> bool {
     use super::super::Fill;
-    let adjust = |a: &mut f32| *a = (*a * factor).clamp(0., 1.);
-    let packed = |a: &mut f32| *a = ((*a * factor).clamp(0., 1.) * 255.).round() / 255.;
+    let adjust = |a: &mut f32| *a = (*a * factor as f32).clamp(0., 1.);
+    let packed = |a: &mut f32| {
+        let alpha = f64::from(*a * 255.) / 255.;
+        *a = ((alpha * factor).clamp(0., 1.) * 255.).round() as f32 / 255.;
+    };
     let adjust_fill = |fill: &mut Fill, stops: &mut [(f32, gpui::Hsla)]| match fill {
         Fill::Solid(color) => packed(&mut color.a),
         Fill::Gradient { start, len, .. } => {
@@ -563,7 +566,7 @@ pub(super) fn adjust_opacity(
         Shape::Shadow(_, _, shadow) => packed(&mut shadow.color.a),
         Shape::Text(_, _, _, _, _, _, opacity, _) => adjust(opacity),
         Shape::Image(draw) => adjust(&mut draw.opacity),
-        Shape::Backdrop(drop) => drop.place(drop.bounds, 1., factor),
+        Shape::Backdrop(drop) => drop.place(drop.bounds, 1., factor as f32),
         Shape::Masked(inner, _) => return adjust_opacity(inner, stops, factor),
         _ => return false,
     }
@@ -671,6 +674,28 @@ mod tests {
         let nested = [Some(keep), Some(keep), None, Some(Group::Over(1.)), Some(keep), None, Some(Group::Mask)];
         assert_eq!(mask_parts(&items(&nested)), [4..6]);
         assert!(mask_parts(&items(&[Some(Group::Mask)])).is_empty());
+    }
+
+    #[test]
+    fn replay_rounds_packed_alpha_only_after_applying_the_exit_opacity() {
+        use super::super::super::Fill;
+        let replay = |alpha, opacity| {
+            let mut quad = Shape::Quad(
+                Default::default(),
+                Default::default(),
+                Fill::Solid(gpui::Hsla { a: alpha, ..gpui::white() }),
+                Default::default(),
+                Default::default(),
+            );
+            assert!(adjust_opacity(&mut quad, &mut [], opacity));
+            let Shape::Quad(_, _, Fill::Solid(fill), ..) = quad else { panic!() };
+            fill.a
+        };
+        let below_half = 0.49999999999999956;
+        assert_eq!(replay(1., below_half), 127. / 255.);
+        assert_eq!(replay(51. / 255., below_half), 25. / 255.);
+        assert_eq!(replay(1., 0.5), 128. / 255.);
+        assert_eq!(replay(22. / 255., 0.75), 16. / 255.);
     }
 
     #[test]
