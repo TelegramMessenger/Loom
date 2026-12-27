@@ -114,6 +114,9 @@ class PixelComparison(unittest.TestCase):
                 self.assertIn("MissingReply(3)", result[scale]["projectionError"])
                 self.assertIn("MissingReply(9)", result[scale]["error"])
 
+    def test_a_page_that_places_letters_is_repeated_with_the_places_of_its_drawing(self):
+        self.check_repeated_replies(b"text.clusters", "pixels")
+
     def test_view_size_mismatch_retries_with_drawing_replies(self):
         self.check_repeated_replies(b"widthState", "drawing-hosts")
 

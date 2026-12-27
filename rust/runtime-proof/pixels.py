@@ -238,7 +238,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
         document = bundle / "page.loomb"
         code = document.read_bytes() if document.is_file() else b""
         view_size = any(key in code for key in (b"widthState", b"heightState"))
-        measured = any(key in code for key in (b"text.measure", b"text.size", b"text.drawingSize"))
+        measured = any(key in code for key in (b"text.measure", b"text.size", b"text.drawingSize", b"text.clusters"))
     except OSError as exc:
         return dict(result, error=str(exc))
 
