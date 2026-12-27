@@ -19,10 +19,11 @@ final class ParticleFlight3D {
     private var view = [Float](repeating: 0, count: 9)
     private var systems: [Float] = []
     private var codes: [UInt32] = []
+    private var cards: [UInt8] = []
     private var remaining = 0
 
     var bytes: Int {
-        view.capacity * MemoryLayout<Float>.stride + systems.capacity * MemoryLayout<Float>.stride + codes.capacity * MemoryLayout<UInt32>.stride
+        view.capacity * MemoryLayout<Float>.stride + systems.capacity * MemoryLayout<Float>.stride + codes.capacity * MemoryLayout<UInt32>.stride + cards.capacity
     }
 
     func begin(time: Double, eye: F3, right: F3, up: F3) {
@@ -43,17 +44,11 @@ final class ParticleFlight3D {
         remaining -= Int(count)
         for vector in [system.box, system.boxSize, system.velocityLow, system.velocityHigh, system.accel, system.life,
                        system.size, system.colorStart, system.colorEnd, system.spin, system.grid, system.wind] {
-            systems.append(vector.x)
-            systems.append(vector.y)
-            systems.append(vector.z)
-            systems.append(vector.w)
+            for lane in 0..<4 { systems.append(vector[lane]) }
         }
         let counts = SIMD4(system.counts.x, count, system.counts.z, system.counts.w)
         for vector in [system.codes, system.splashCodes, counts] {
-            codes.append(vector.x)
-            codes.append(vector.y)
-            codes.append(vector.z)
-            codes.append(vector.w)
+            for lane in 0..<4 { codes.append(vector[lane]) }
         }
     }
 
@@ -61,13 +56,20 @@ final class ParticleFlight3D {
         guard !codes.isEmpty else { return }
         let samples = heights?.heights ?? []
         let answer = loom_particle_cards(time, view, view.count, systems, systems.count, codes, codes.count, samples, samples.count)
-        guard let bytes = try? answer.bytes(), bytes.count % Self.cardBytes == 0,
-              bytes.count <= ParticlesSpec3D.maxCount * 4 * Self.cardBytes else { return }
-        Self.readCards(bytes, body)
+        guard read(answer) else { return }
+        Self.readCards(cards, answer.length, body)
+    }
+
+    @inline(never)
+    private func read(_ answer: LoomBridgeAnswer) -> Bool {
+        guard let kept = try? LoomBridgeObject(answer), answer.length % Self.cardBytes == 0,
+              answer.length <= ParticlesSpec3D.maxCount * 4 * Self.cardBytes else { return false }
+        if cards.count < answer.length { cards = [UInt8](repeating: 0, count: answer.length) }
+        return kept.use({ loom_bridge_read($0, &cards, answer.length) })
     }
 
     @inline(__always)
-    private static func readCards(_ bytes: [UInt8], _ body: (ParticleCard3D, Bool) -> Void) {
+    private static func readCards(_ bytes: [UInt8], _ length: Int, _ body: (ParticleCard3D, Bool) -> Void) {
         func word(_ index: Int) -> UInt32 {
             let low = UInt32(bytes[index]) | UInt32(bytes[index + 1]) << 8
             let high = UInt32(bytes[index + 2]) | UInt32(bytes[index + 3]) << 8
@@ -76,7 +78,7 @@ final class ParticleFlight3D {
         func vector(_ index: Int) -> F3 {
             F3(Float(bitPattern: word(index)), Float(bitPattern: word(index + 4)), Float(bitPattern: word(index + 8)))
         }
-        for i in stride(from: 0, to: bytes.count, by: cardBytes) {
+        for i in stride(from: 0, to: length, by: cardBytes) {
             let flags = bytes[i + 49]
             let card = ParticleCard3D(centre: vector(i), across: vector(i + 12), along: vector(i + 24), color: vector(i + 36),
                                       code: bytes[i + 48], isNarrow: flags & 1 != 0)
