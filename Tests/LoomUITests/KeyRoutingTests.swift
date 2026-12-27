@@ -36,6 +36,13 @@ final class KeyRoutingTests: XCTestCase {
         XCTAssertEqual(slot(view, "index").asInt, 1)
     }
 
+    func testDeleteReachesAFieldWithoutAWindow() throws {
+        let view = try make("state name = \"abc\"\nVStack { TextField(\"\", text: $name).id(\"name\") }")
+        view.focus(element(view, id: "name"))
+        XCTAssertTrue(view.automationKey("delete"))
+        XCTAssertEqual(slot(view, "name"), .string("ab"))
+    }
+
     func testKeysStayWithTheHostUnlessItTurnsRoutingOn() throws {
         let view = try make(keys)
         XCTAssertFalse(view.routesKeys)

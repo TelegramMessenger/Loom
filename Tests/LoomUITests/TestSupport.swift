@@ -106,6 +106,18 @@ class VisibleWindowTestCase: OneWindowTestCase {
     }
 }
 
+class FollowingScrollTestCase: VisibleWindowTestCase {
+    func make(_ source: String) throws -> LoomView {
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        let view = try loomView(source, width: 400, height: 330)
+        view.hostedViewsFollowScroll = true
+        window.contentView = view
+        self.window = window
+        view.updateNow()
+        return view
+    }
+}
+
 func set(_ view: LoomView, _ name: String, _ value: Value) {
     view.runtime.set(name, value)
     view.updateNow()

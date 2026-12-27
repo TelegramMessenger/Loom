@@ -320,6 +320,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationKey(_ name: String) -> Bool {
+        if window == nil, name == "delete", let focused, automationType("", into: focused, erasing: true) { return true }
         guard let chord = LoomKeyChord(name) else { return false }
         guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: chord.modifiers.rawValue), timestamp: 0,
                                           windowNumber: window?.windowNumber ?? 0, context: nil, characters: chord.characters,

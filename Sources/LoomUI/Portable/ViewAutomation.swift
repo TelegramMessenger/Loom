@@ -45,12 +45,12 @@ extension LoomView {
         return true
     }
 
-    @_spi(LoomTools) public func automationType(_ input: String, into element: Element) -> Bool {
+    @_spi(LoomTools) public func automationType(_ input: String, into element: Element, erasing: Bool = false) -> Bool {
         if !element.style.secretField.isEmpty { return automationTypeSecret(input, into: element) }
         guard AutomationActionPolicy.canType(visible: automationVisible(element), disabled: element.style.disabled,
                                              isTextField: element.kind == .textField || element.kind == .searchField,
                                              hasBindingOrChange: element.style.binding != nil || element.style.onChange != nil) else { return false }
-        return runtime.write(.string(element.style.text + input), to: element)
+        return runtime.write(.string(erasing ? String(element.style.text.dropLast()) : element.style.text + input), to: element)
     }
 
     func activate(_ e: Element, directInput: Bool = false, action: Int32? = nil, at local: CGPoint? = nil, turning side: Bool? = nil) {

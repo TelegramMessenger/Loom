@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class WheelGuardTests: VisibleWindowTestCase {
+final class WheelGuardTests: FollowingScrollTestCase {
     private func pagerSource(_ overlay: String) -> String {
         """
         state page = 0
@@ -16,16 +16,6 @@ final class WheelGuardTests: VisibleWindowTestCase {
             \(overlay)
         }.fillWidth().fillHeight()
         """
-    }
-
-    private func make(_ source: String) throws -> LoomView {
-        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
-        let view = try loomView(source, width: 400, height: 330)
-        view.hostedViewsFollowScroll = true
-        window.contentView = view
-        self.window = window
-        view.updateNow()
-        return view
     }
 
     private static let began: Int64 = 1, changed: Int64 = 2, ended: Int64 = 4
