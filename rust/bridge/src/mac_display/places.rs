@@ -41,7 +41,7 @@ impl Style {
             || self.color != next.color
             || self.radii != next.radii
             || self.args != next.args
-            || self.kind == 41 && !still
+            || matches!(self.kind, 41 | super::DISPLACEMENT) && !still
         {
             return Change::Look;
         }

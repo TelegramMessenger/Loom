@@ -118,6 +118,10 @@ pub use timing::MotionLimits;
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
 
 impl crate::layout::page::PageLayout {
+    pub fn displaces_backdrop(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.bends_below)
+    }
+
     pub fn vector_trim(&self, element: u32) -> Option<[f64; 2]> {
         self.movers.shown(element).and_then(|shown| shown.trim)
             .or_else(|| self.effects.get(&element)?.line.trim)

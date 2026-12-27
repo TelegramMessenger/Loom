@@ -684,6 +684,7 @@ static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
 }
 
 static const uint32_t shaderGroup = 41;
+static const uint32_t displacementGroup = 44;
 static const uint32_t wallpaperPattern = 42;
 static const uint32_t rowPinned = 43;
 static NSUInteger frameDepth;
@@ -1048,13 +1049,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 return false;
             }
             BOOL mask = s->kind == 18;
-            if (!mask && s->kind != shaderGroup && s->kind != LoomMacResourceShader && s->kind != LoomMacResourceGlass && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
-            id prepared = !mask && display.resourceContent ? display.resourceContent(s->kind == shaderGroup ? LoomMacResourceShader : s->kind,identity,instance,frame) : nil;
+            uint32_t resource = s->kind == displacementGroup ? LoomMacResourceGlass : s->kind == shaderGroup ? LoomMacResourceShader : s->kind;
+            if (!mask && resource != LoomMacResourceShader && resource != LoomMacResourceGlass && (resource < LoomMacResourceText || resource > LoomMacResourceControl)) return true;
+            id prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame) : nil;
             CALayer *content = [prepared isKindOfClass:CALayer.class] ? prepared : nil;
             NSString *name = nil;
             if (!prepared) {
                 name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-                content = !mask && display.resourceLayer ? display.resourceLayer(s->kind == shaderGroup ? LoomMacResourceShader : s->kind,identity,instance,name,frame) : nil;
+                content = !mask && display.resourceLayer ? display.resourceLayer(resource,identity,instance,name,frame) : nil;
                 if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
                     content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
                 }
@@ -1115,7 +1117,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 parent.sublayers = order;
                 return true;
             }
-            if (s->kind == shaderGroup) parent = getLayer(display->_inputs, identifier);
+            if (s->kind == shaderGroup || s->kind == displacementGroup) parent = getLayer(display->_inputs, identifier);
             if (count == 0) {
                 if (s->kind == 19) {
                     if (parent.sublayers.count) parent.sublayers = nil;
@@ -1906,7 +1908,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (s->args[2]) text.truncationMode = kCATruncationEnd;
                 content = text;
             }
-            if (s->kind == shaderGroup) {
+            if (s->kind == shaderGroup || s->kind == displacementGroup) {
                 if (dl) dl->_dirty |= LoomDirtyUnpoolable;
                 if (!display->_inputs) display->_inputs = CFDictionaryCreateMutable(NULL, 8, NULL, &kCFTypeDictionaryValueCallBacks);
                 CALayer *input = getLayer(display->_inputs, identifier) ?: CALayer.layer;
@@ -1914,7 +1916,17 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 input.bounds = CGRectMake(s->frame[0],s->frame[1],s->frame[2],s->frame[3]);
                 input.position = CGPointZero;
                 CALayer *source = getLayer(display->_preparedSources, identifier);
-                if (input.superlayer != source) [source addSublayer:input];
+                if (s->kind == displacementGroup) {
+                    source = content.sublayers.firstObject;
+                    input.bounds = CGRectMake(s->args[0], s->args[1], s->args[2], s->args[3]);
+                    input.position = CGPointMake(s->args[0] - s->frame[0], s->args[1] - s->frame[1]);
+                    input.name = @"loom.displacementMap";
+                    input.zPosition = -1;
+                }
+                if (input.superlayer != source) {
+                    if (s->kind == displacementGroup) [source insertSublayer:input atIndex:0];
+                    else [source addSublayer:input];
+                }
                 setObj(display->_inputs, identifier, input);
             }
             if (s->kind >= LoomMacResourceText && s->kind <= LoomMacResourceVector) {
