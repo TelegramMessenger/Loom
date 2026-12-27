@@ -4,7 +4,7 @@ use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d,
     asset_values::{self, LoomAssetLimits},
-    charts, clock, find, free,
+    charts, clock, find, free, glass,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
     pixels, radial, read, regex, spelling, svg, text_tools, tile_gids, wire_bytes,
@@ -2939,4 +2939,18 @@ extern "C" fn loom_clock_timeline_free(handle: u64) -> bool {
 
 border! {
     fill loom_clock_timeline_step = clock::step;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_glass_program(
+    words: *const u64,
+    count: usize,
+    pixels: *const u8,
+    length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(words, count, |words| {
+            lend(pixels, length, |pixels| glass::build(words, pixels))
+        })
+    })
 }
