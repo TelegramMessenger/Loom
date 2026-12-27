@@ -205,6 +205,36 @@ def ropes(workers):
     return s
 
 
+def pendulums(workers):
+    s = Scene("pendulums", workers=workers)
+    posts = [s.body(f"post-{i}", kind="static", position=(i * 40, 0)) for i in range(4)]
+    joints = []
+    for turn, (post, x) in enumerate(((post, i * 40) for i, post in enumerate(posts))):
+        for i in range(11):
+            far = 1e12 if turn == 2 and i in (1, 6) else 0
+            last, start = post, (i * 3 - 15, 0)
+            for link in range(3):
+                position = (x + i * 3 - 15 + link + 0.5, 0)
+                body = s.body(f"bob-{turn}-{i}-{link}", position=position, velocity=(i - 5, 2 * link))
+                heavy = turn == 1 and i % 4 == 1
+                s.shape(body, box(*((1e6, 1e6) if heavy else (0.8, 0.2))), density=1e12 if heavy else 1 + i, mask=0)
+                if link or not heavy:
+                    joints.append(s.joint("revolute", last, body, local_anchor_a=start, lower=-0.5, upper=0.5,
+                                          local_anchor_b=(far - 0.5, far), enable_limit=turn == 0 and i > 8))
+                last, start = body, (0.5, 0)
+    s.steps(60)
+    for i in range(6):
+        for bob in range(33):
+            for turn in (0, 3):
+                (s.sleep if turn // 3 == i % 2 else s.wake)(posts[-1] + 1 + turn * 33 + bob)
+        s.steps(1 + i)
+    for i in range(0, 27, 3):
+        s.destroy_joint(joints[i])
+        s.joint("revolute", posts[1], posts[-1] + 1 + i, local_anchor_a=(i, 5), local_anchor_b=(-0.5, 0))
+    s.steps(30)
+    return s
+
+
 def turns(workers):
     s = Scene("counted-turns", workers=workers, gravity=(0, -3))
     a = s.body("hub", kind="static")
@@ -462,6 +492,7 @@ def scenes(workers=1):
     yield edges(workers)
     yield turns(workers)
     yield ropes(workers)
+    yield pendulums(workers)
     yield lifecycle(workers)
     yield queries(workers)
     yield admission(workers)

@@ -21,6 +21,14 @@ class PictureRequestsTests(unittest.TestCase):
                  b"0\t@1\tdisplay.0\t[group,[[text,[" + span + b"," + plain + b"]]]]\n")
         self.assertEqual(list(inline_names(frame)), ["image:star_small"])
 
+    def test_inline_images_and_timed_media_are_distinct_host_keys(self):
+        def field(key, value):
+            return b"[s" + base64.b64encode(key) + b",s" + base64.b64encode(value) + b"]"
+        fields = [field(b"image", b"Icon_Quote"), field(b"emoji", b"lottie:ton_logo:once"),
+                  field(b"text", b"image:literal"), field(b"emoji", b"image:")]
+        frame = b"0\t@0\tdisplay.1\t[text,[" + b",".join(fields) + b"]]\n"
+        self.assertEqual(list(inline_names(frame)), ["Icon_Quote", "lottie:ton_logo:once"])
+
     def test_text_supplies_the_picture_only_when_image_is_empty(self):
         text = b"0\t@1\tpaint.text\ts" + base64.b64encode(b"fallback") + b"\n"
         for name in ("", "explicit"):

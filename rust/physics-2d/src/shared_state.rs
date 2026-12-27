@@ -9,12 +9,12 @@ use crate::types::BodyState;
 pub struct SharedState([AtomicU64; 4]);
 
 #[inline(always)]
-fn pack(a: f32, b: f32) -> u64 {
+pub fn pack(a: f32, b: f32) -> u64 {
     u64::from(a.to_bits()) | u64::from(b.to_bits()) << 32
 }
 
 #[inline(always)]
-fn unpack(both: u64) -> [f32; 2] {
+pub fn unpack(both: u64) -> [f32; 2] {
     [f32::from_bits(both as u32), f32::from_bits((both >> 32) as u32)]
 }
 
@@ -38,6 +38,16 @@ impl SharedState {
     #[inline(always)]
     pub fn word<const AT: usize>(&self) -> u64 {
         self.0[AT].load(Relaxed)
+    }
+
+    #[inline(always)]
+    pub fn motion_words(&self) -> [u64; 2] {
+        [self.word::<0>(), self.word::<1>()]
+    }
+
+    #[inline(always)]
+    pub fn place_words(&self) -> [u64; 2] {
+        [self.word::<2>(), self.word::<3>()]
     }
 
     #[inline(always)]

@@ -1,3 +1,5 @@
+#[path = "slider_fill.rs"]
+mod slider_fill;
 #[path = "segment_titles.rs"]
 mod segment_titles;
 use super::super as host;
@@ -408,6 +410,10 @@ impl Painter<'_> {
                     at = end;
                     continue;
                 }
+            }
+            if matches!(step, Step::Fill { .. }) && self.slider_fill(batch, canvas, at, range_end)? {
+                at += 2;
+                continue;
             }
             at = if let Step::Group { end, .. } = step {
                 let end = end as usize;

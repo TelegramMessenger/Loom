@@ -1021,6 +1021,7 @@ impl PageLayout {
                 },
             },
             Kind::Image => {
+                let frame = inset(frame, self.insets(e));
                 let half = frame.width.min(frame.height) / 2.0;
                 Op::Picture { frame, radius: if paint.clips { paint.radius.min(half) } else { 0.0 } }
             }
