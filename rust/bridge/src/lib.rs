@@ -112,6 +112,17 @@ fn read(bytes: &[u8], buffer: &mut [u8]) -> bool {
     is_whole
 }
 
+fn read_numbers(bytes: &[u8], buffer: &mut [u32]) -> bool {
+    let (words, _) = bytes.as_chunks::<4>();
+    let is_whole = buffer.len() == words.len();
+    if is_whole {
+        for (number, word) in buffer.iter_mut().zip(words) {
+            *number = u32::from_le_bytes(*word);
+        }
+    }
+    is_whole
+}
+
 fn free(id: u64) -> bool {
     let freed = KEPT
         .write()
