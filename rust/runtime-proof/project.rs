@@ -312,7 +312,7 @@ fn scroll(frame: &[u8], page: &mut PageLayout, session: &Session<'_>, size: Size
             point.y
         };
     }
-    page.scroll_by(e, distance);
+    page.follow_scroll(e, distance);
     Ok(())
 }
 
