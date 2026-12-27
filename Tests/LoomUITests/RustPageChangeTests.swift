@@ -253,6 +253,21 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testAHostedLayerStaysInTheRustPageWhenSwiftDrawsAgain() throws {
+        try withRustUI {
+            try withHostedPicture { view, check in
+                let filter = view.hostedLayerFilter
+                for turn in 1 ... 2 {
+                    view.hostedLayerFilter = filter; flush(view)
+                    XCTAssertEqual(view.rustPage?.isLive, true); check(true, "drawn again \(turn)")
+                    view.runtime.set("count", .int(turn)); view.updateNow(); flush(view); check(true, "another value \(turn)")
+                }
+                view.runtime.set("dashed", .bool(true)); view.updateNow(); flush(view)
+                XCTAssertEqual(view.rustPage?.isLive, false); check(true, "refused after it was drawn again")
+            }
+        }
+    }
+
     func testAHostedLayerIsSeenAfterARefusalAndAfterIt() throws {
         try withRustUI {
             try withHostedPicture { view, check in
