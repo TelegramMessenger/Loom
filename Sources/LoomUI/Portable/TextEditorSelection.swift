@@ -323,21 +323,35 @@ extension LoomTextEditor {
         let text = characters
         var paragraphEnd = 0
         var rightToLeft = false
-        var rects = lines.segments(of: range).map { segment -> CGRect in
-            let (bounds, line) = (segment.bounds, segment.line)
+        let mixes = text.substring(with: text.paragraphRange(for: range)).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript)
+        var rects = lines.segments(of: range).flatMap { segment -> [CGRect] in
+            let line = segment.line
             if segment.continues, segment.range.location >= paragraphEnd {
                 paragraphEnd = NSMaxRange(text.paragraphRange(for: NSRange(location: segment.range.location, length: 0)))
                 rightToLeft = isRightToLeftParagraph(at: segment.range.location)
             }
-            let minX = segment.continues && rightToLeft ? min(bounds.minX, line.minX) : bounds.minX
-            let maxX = segment.continues && !rightToLeft ? line.maxX : bounds.maxX
-            return CGRect(x: minX + textInset.width, y: line.minY + textOriginY, width: max(0, maxX - minX), height: line.height)
+            let boxes = mixes ? lines.boxes(of: segment.range) : nil
+            var parts = boxes ?? [segment.bounds]
+            if segment.continues {
+                let content = boxes == nil ? segment.bounds : lines.frame(of: lines.line(at: segment.range.location).range) ?? segment.bounds
+                let start = rightToLeft ? line.minX : content.maxX, end = rightToLeft ? content.minX : line.maxX
+                parts.append(CGRect(x: start, y: content.minY, width: max(0, end - start), height: content.height))
+            }
+            let limit = segment.continues && !rightToLeft ? line.maxX : .greatestFiniteMagnitude
+            return joined(parts).map { CGRect(x: $0.minX + textInset.width, y: line.minY + textOriginY, width: max(0, min($0.maxX, limit) - $0.minX), height: line.height) }
         }
         if breakLength(before: length) > 0, NSMaxRange(range) == length {
             let empty = lines.lastEmptyLine
             if !empty.isEmpty { rects.append(CGRect(x: empty.minX + textInset.width, y: empty.minY + textOriginY, width: caretWidth, height: empty.height)) }
         }
         return rects
+    }
+
+    private func joined(_ parts: [CGRect]) -> [CGRect] {
+        parts.sorted { $0.minX < $1.minX }.reduce(into: []) { rects, part in
+            guard let last = rects.last, part.minX <= last.maxX + 0.5 else { return rects.append(part) }
+            rects[rects.count - 1] = last.union(part)
+        }
     }
 
     func pointInSelection(_ point: CGPoint) -> Bool {
