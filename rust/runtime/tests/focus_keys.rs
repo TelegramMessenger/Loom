@@ -107,11 +107,14 @@ impl<'a> Screen<'a> {
 
 #[test]
 fn the_focus_moves_as_in_the_recording_of_swift() {
-    let (document, cases) = include_str!("fixtures/focus-keys.txt").split_once("\ncase ").unwrap();
+    let recording = include_str!("fixtures/focus-keys.txt");
+    let (document, cases) = recording.split_once("\ncase ").unwrap();
+    let cases: Vec<_> = cases.trim_end().split("\ncase ").collect();
+    assert_eq!((cases.len(), recording.lines().count()), (30, 435), "the recording is not whole");
     let byte = |i| u8::from_str_radix(&document[i..i + 2], 16).unwrap();
     let document: Vec<u8> = (0..document.len()).step_by(2).map(byte).collect();
     let mut wrong = Vec::new();
-    for case in cases.trim_end().split("\ncase ") {
+    for case in cases {
         let (name, steps) = case.split_once('\n').unwrap();
         let mut screen = Screen::open(&document);
         for recorded in steps.lines() {

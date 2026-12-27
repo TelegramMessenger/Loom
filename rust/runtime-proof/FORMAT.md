@@ -81,7 +81,7 @@ Each request is one JSON line containing an array of queries. A query is an arra
 
 `rust/runtime/tests/fixtures/focus-keys.txt` is recorded in the real LoomView of a Mac. The first line is the compiled page of `focus-keys.loom` in hex. After it come the cases, each on a freshly opened page of 400 × 400 points. A line is a step and what follows it, separated by ` | `: the id of the control with the focus, the frame of its ring and the events that the step sent. A dash means none. The steps are `key` with the name of a key, `set` with a state slot and its value, and `width` with the new width of the window.
 
-`FocusRecordingTests` plays the steps in Swift and `focus_keys` plays them in Rust. Both compare every line. A difference that is waiting for its repair stands in `KNOWN` of `focus_keys`, and the test asks to take it out as soon as it is gone. To add a case, write its steps without the results and record the file again:
+`FocusRecordingTests` plays the steps in Swift and `focus_keys` plays them in Rust. Both compare every line and count them. Swift opens the page from `focus-keys.loom`, Rust from the first line, so record the file again after every change of the page. A difference that is waiting for its repair stands in `KNOWN` of `focus_keys`, and the test asks to take it out as soon as it is gone. To add a case, write its steps without the results, record the file again and change the numbers in both tests:
 
     bash Scripts/build-rust.sh
     LOOM_RECORD=1 swift test --filter FocusRecordingTests

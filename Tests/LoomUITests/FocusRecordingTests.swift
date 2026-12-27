@@ -9,9 +9,8 @@ final class FocusRecordingTests: LoomUITestCase {
         .appendingPathComponent("rust/runtime/tests/fixtures")
     private var pressed: [String] = []
 
-    private func open(_ hex: String) throws -> LoomView {
-        let digits = Array(hex), bytes = stride(from: 0, to: digits.count, by: 2).compactMap { UInt8(String(digits[$0...$0 + 1]), radix: 16) }
-        let view = shown(LoomView(document: try Document(data: Data(bytes)), theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 400), trust: .app))
+    private func open(_ page: Data) throws -> LoomView {
+        let view = shown(LoomView(document: try Document(data: page), theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 400), trust: .app))
         view.onEmit = { [weak self] name, _ in self?.pressed.append(name) }
         view.window?.makeFirstResponder(view)
         return view
@@ -33,16 +32,14 @@ final class FocusRecordingTests: LoomUITestCase {
 
     func testTheFocusMovesAsInTheRecordingForRust() throws {
         let file = fixtures.appendingPathComponent("focus-keys.txt")
-        var recorded = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init)
+        let recorded = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init)
         let records = ProcessInfo.processInfo.environment["LOOM_RECORD"] == "1"
-        if records {
-            let page = try String(contentsOf: fixtures.appendingPathComponent("focus-keys.loom"), encoding: .utf8)
-            recorded[0] = try LoomCompiler.compile(page).encoded().map { String(format: "%02x", $0) }.joined()
-        }
-        var view = try open(recorded[0]), played = [recorded[0]], name = ""
+        let source = try String(contentsOf: fixtures.appendingPathComponent("focus-keys.loom"), encoding: .utf8)
+        let page = try LoomCompiler.compile(source).encoded()
+        var view = try open(page), played = [page.map { String(format: "%02x", $0) }.joined()], name = ""
         for line in recorded.dropFirst() {
             if line.hasPrefix("case ") {
-                view = try open(recorded[0])
+                view = try open(page)
                 name = line
                 played.append(line)
             } else {
@@ -51,5 +48,6 @@ final class FocusRecordingTests: LoomUITestCase {
             }
         }
         if records { try (played.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8) }
+        XCTAssertEqual(played.count, 435)
     }
 }
