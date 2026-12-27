@@ -1702,6 +1702,7 @@ impl<'a> Session<'a> {
                 Err(error) => {
                     self.calls.clear();
                     if reuse {
+                        next.arena.end_build();
                         next.arena.rewind(mark);
                         self.frame.arena = next.arena;
                         if error == Error::Limit("value arena") {
