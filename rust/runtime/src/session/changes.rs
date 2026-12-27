@@ -9,7 +9,7 @@ pub(super) struct Watch {
 
 type Prior = HashMap<(InstanceId, usize), Value>;
 
-fn same_property(
+pub(super) fn same_property(
     values: Values<'_>,
     a: &EvaluatedProperty,
     b: &EvaluatedProperty,

@@ -1,4 +1,5 @@
 use crate::model::{PropertyValue, SlotId};
+use std::borrow::Cow;
 
 pub(crate) enum Reads {
     One(SlotId),
@@ -26,6 +27,14 @@ pub(crate) struct Consumer {
     pub property: usize,
     pub source: PropertyValue,
     reads: Reads,
+}
+
+impl Consumer {
+    pub(crate) fn updated_reads(&self, reads: &mut Vec<SlotId>) -> Option<Reads> {
+        reads.sort_unstable_by_key(|s| s.0);
+        reads.dedup();
+        (self.reads.slots() != reads.as_slice()).then(|| Reads::new(reads))
+    }
 }
 
 #[derive(Default)]
@@ -123,21 +132,24 @@ impl Dependencies {
             reads: Reads::new(reads),
         });
     }
-    pub(crate) fn affected(&self, slot: SlotId) -> &[usize] {
-        self.by_slot
-            .get(slot.0 as usize)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+    pub(crate) fn affected_by(&self, slots: &[SlotId]) -> Cow<'_, [usize]> {
+        let affected = |slot: &SlotId| {
+            self.by_slot
+                .get(slot.0 as usize)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+        };
+        if let [slot] = slots {
+            return affected(slot).into();
+        }
+        let mut consumers: Vec<_> = slots.iter().flat_map(affected).copied().collect();
+        consumers.sort_unstable();
+        consumers.dedup();
+        consumers.into()
     }
     pub(crate) fn consumer(&self, id: usize) -> &Consumer {
         &self.consumers[id]
     }
-    pub(crate) fn updated_reads(&self, id: usize, reads: &mut Vec<SlotId>) -> Option<Reads> {
-        reads.sort_unstable_by_key(|s| s.0);
-        reads.dedup();
-        (self.consumers[id].reads.slots() != reads.as_slice()).then(|| Reads::new(reads))
-    }
-
     pub(crate) fn replace(&mut self, id: usize, updated: Reads) {
         let old = self.consumers[id].reads.slots();
         let reads = updated.slots();

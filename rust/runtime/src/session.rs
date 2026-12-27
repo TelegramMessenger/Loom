@@ -305,6 +305,11 @@ pub struct Session<'a> {
     next_identity: u64,
 }
 
+enum Rebuilt {
+    Tree(u64),
+    Properties(updates::Update),
+}
+
 enum ActionStep {
     Finished,
     Jump(ActionId),
@@ -1224,9 +1229,10 @@ impl<'a> Session<'a> {
             .checked_add(1)
             .ok_or(Error::Limit("revision"))?;
         let mark = self.frame.arena.mark();
-        let patch_start = self.frame.arena.pending.len();
-        let mut rebuild = false;
-        let result = (|| {
+        let mut next = FrameState::default();
+        self.frame.trade_values(&mut next);
+        let mut unchanged = false;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut turn = Turn {
                 ids: Identities::new(1),
                 windows: HashMap::new(),
@@ -1239,104 +1245,35 @@ impl<'a> Session<'a> {
                 doc: &self.document,
                 hosts: &self.hosts,
                 trust: self.trust,
-                state: &mut self.frame,
+                state: &mut next,
                 budget: Budget::frame(),
             };
             let value = input.value(&mut turn)?;
             if std::mem::discriminant(&old) == std::mem::discriminant(&value)
                 && turn.values().equivalent(old, value)?
             {
-                rebuild = matches!(input, Write::Handler { .. });
+                unchanged = matches!(input, Write::Direct(_));
                 return Ok(None);
             }
             turn.state.list_nodes.remove(&slot);
             turn.state.slots[index] = value;
-            let mut changed_reads = Vec::new();
-            let mut local_update = None;
-            for n in 0..turn.state.dependencies.affected(slot).len() {
-                let id = turn.state.dependencies.affected(slot)[n];
-                let consumer = turn.state.dependencies.consumer(id);
-                let property = consumer.property;
-                let owner = consumer.instance;
-                turn.state.reads.clear();
-                let value = match consumer.source {
-                    PropertyValue::Expression(expr) => {
-                        let scope = turn.state.instances[consumer.instance as usize].locals;
-                        turn.eval_scope(expr, &[], Some(scope))?
-                    }
-                    PropertyValue::Binding(slot) => {
-                        turn.state.reads.push(slot);
-                        turn.state.slots[slot.0 as usize]
-                    }
-                    _ => return Err(Error::InvalidReference),
-                };
-                let prior = turn.state.properties[property];
-                if prior.key == 38
-                    && turn.values().truth(value)? != turn.values().truth(prior.value)?
-                {
-                    rebuild = true;
-                    return Ok(None);
-                }
-                if let Some(reads) = turn.state.dependencies.updated_reads(id, &mut turn.state.reads) {
-                    changed_reads.push((id, reads));
-                }
-                turn.state.arena.pending.push(value);
-                if turn.state.instances[owner as usize].kind == 28 && value != prior.value {
-                    if local_update.is_some() {
-                        rebuild = true;
-                        return Ok(None);
-                    }
-                    local_update = locals::Plan::stage(&mut turn, owner, value)?;
-                    if local_update.is_none() {
-                        rebuild = true;
-                        return Ok(None);
-                    }
-                }
-            }
+            let update = turn.update(&self.frame, &[slot])?;
             turn.budget.check_time()?;
-            Ok(Some((changed_reads, local_update)))
-        })();
+            Ok(update)
+        }))
+        .unwrap_or(Err(Error::PageFault));
+        self.frame.trade_values(&mut next);
         match result {
-            Ok(Some((changed_reads, local_update))) => {
-                self.frame.rearranged = None;
-                self.frame.rearranged = None;
-                self.frame.reused.clear();
-                let changed = self.frame.changed.get_or_insert_with(Vec::new);
-                changed.clear();
-                if let (Some(plan), Some(update)) = (&self.frame.local_plan, local_update) {
-                    plan.apply(
-                        update,
-                        &mut self.frame.locals,
-                        &mut self.frame.properties,
-                        changed,
-                    );
-                }
-                let dependencies = &mut self.frame.dependencies;
-                let values = self.frame.arena.pending.drain(patch_start..);
-                for (&id, value) in dependencies.affected(slot).iter().zip(values) {
-                    let consumer = dependencies.consumer(id);
-                    let property = consumer.property;
-                    if self.frame.properties[property].key != 38
-                        && self.frame.properties[property].value != value
-                    {
-                        changed.push(consumer.instance);
-                    }
-                    self.frame.properties[property].value = value;
-                }
-                for (id, reads) in changed_reads {
-                    dependencies.replace(id, reads);
-                }
-                changed.sort_unstable();
-                changed.dedup();
+            Ok(Some(update)) => {
+                self.frame.apply(update, &self.document.constants);
                 self.slot_revisions[index] = revision;
                 self.revision = revision;
                 Ok(true)
             }
             other => {
-                self.frame.arena.pending.truncate(patch_start);
                 self.frame.slots[index] = old;
                 self.frame.arena.rewind(mark);
-                other.map(|_| !rebuild)
+                other.map(|_| unchanged)
             }
         }
     }
@@ -1510,7 +1447,6 @@ impl<'a> Session<'a> {
             && self.frame.arena.used_bytes() < self.compact_at
             && !events.iter().any(|event| matches!(event, Event::Refresh));
         loop {
-            let ids = Identities::resume(self.next_identity, self.instances(), self.values())?;
             let mut next = if reuse {
                 let mut next = FrameState {
                     slots: self.frame.slots.clone(),
@@ -1532,11 +1468,15 @@ impl<'a> Session<'a> {
             let mark = next.arena.mark();
             let rebuilt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let prior = (!reuse).then(|| self.values());
-                self.rebuild(events, leaving, &mut next, ids, prior)
+                self.rebuild(events, leaving, &mut next, prior)
             }))
             .unwrap_or(Err(Error::PageFault));
-            match rebuilt {
-                Ok(next_identity) => self.next_identity = next_identity,
+            let update = match rebuilt {
+                Ok(Rebuilt::Tree(next_identity)) => {
+                    self.next_identity = next_identity;
+                    None
+                }
+                Ok(Rebuilt::Properties(update)) => Some(update),
                 Err(error) => {
                     if reuse {
                         next.arena.rewind(mark);
@@ -1548,8 +1488,8 @@ impl<'a> Session<'a> {
                     }
                     return Err(error);
                 }
-            }
-            if reuse {
+            };
+            if reuse && update.is_none() {
                 next.compare_tree(&mut self.frame, &self.document.constants);
             }
             if events.iter().any(|e| matches!(e, Event::Move { .. })) {
@@ -1563,7 +1503,14 @@ impl<'a> Session<'a> {
                 next.arena.forget_moves();
             }
             let previous = if self.projecting { self.frame.effects.len() } else { 0 };
-            self.frame = next;
+            match update {
+                Some(update) => {
+                    self.frame.trade_values(&mut next);
+                    self.frame.trade_outcome(&mut next);
+                    self.frame.apply(update, &self.document.constants);
+                }
+                None => self.frame = next,
+            }
             self.revision = revision;
             for effect in self.frame.effects.iter().skip(previous) {
                 if let Effect::Action { function, args } = effect
@@ -1620,11 +1567,10 @@ impl<'a> Session<'a> {
         events: &[Event<'_>],
         leaving: &[&appearance::View],
         next: &mut FrameState,
-        ids: Identities,
         prior: Option<Values<'_>>,
-    ) -> Result<u64> {
+    ) -> Result<Rebuilt> {
         let mut turn = Turn {
-            ids,
+            ids: Identities::new(self.next_identity),
             windows: self
                 .frame
                 .lists
@@ -1826,6 +1772,15 @@ impl<'a> Session<'a> {
                 Some((&self.frame.subscriptions, prior)),
             )?;
         }
+        if prior.is_none()
+            && leaving.is_empty()
+            && events.iter().all(Event::keeps_tree)
+            && let Some(update) = turn.update_written(&self.frame)
+        {
+            return Ok(Rebuilt::Properties(update));
+        }
+        let values = prior.unwrap_or_else(|| turn.values());
+        turn.ids = Identities::resume(self.next_identity, self.instances(), values)?;
         turn.state.reads.clear();
         turn.build(self.document.root, None, &[], 0)?;
         turn.changes(&self.frame, prior)?;
@@ -1833,6 +1788,6 @@ impl<'a> Session<'a> {
         let identity = turn.ids.next();
         next.orders.retain(|_, order| order.seen);
         next.keep_seen(&self.frame.lists, prior, &self.document.constants)?;
-        Ok(identity)
+        Ok(Rebuilt::Tree(identity))
     }
 }

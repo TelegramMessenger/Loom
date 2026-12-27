@@ -16,15 +16,15 @@ pub(super) struct Plan {
 }
 
 pub(super) struct Update {
+    plan: Option<Plan>,
     value: Value,
     properties: Vec<(u32, usize, Value)>,
 }
 
 impl Plan {
-    fn build(turn: &mut Turn<'_, '_>, owner: u32) -> Result<Option<Self>> {
-        let state = &turn.state;
+    fn build(turn: &mut Turn<'_, '_>, tree: &FrameState, owner: u32) -> Result<Option<Self>> {
         let doc = turn.doc;
-        let source = &state.instances[owner as usize];
+        let source = &tree.instances[owner as usize];
         let position = doc
             .tree
             .node(source.node)
@@ -35,7 +35,7 @@ impl Plan {
             captures: Vec::new(),
             reads: Vec::new(),
         };
-        for (index, item) in state.instances.iter().enumerate().skip(owner as usize + 1) {
+        for (index, item) in tree.instances.iter().enumerate().skip(owner as usize + 1) {
             if item.parent.is_none_or(|p| p < owner) {
                 break;
             }
@@ -98,37 +98,29 @@ impl Plan {
 
     pub(super) fn stage(
         turn: &mut Turn<'_, '_>,
+        tree: &FrameState,
         owner: u32,
         value: Value,
     ) -> Result<Option<Update>> {
-        if turn
-            .state
-            .local_plan
-            .as_ref()
-            .is_none_or(|p| p.owner != owner)
-        {
-            turn.state.local_plan = Self::build(turn, owner)?;
-        }
-        let Some(plan) = &turn.state.local_plan else {
+        let known = tree.local_plan.as_ref().filter(|p| p.owner == owner);
+        let built = match known {
+            Some(_) => None,
+            None => Self::build(turn, tree, owner)?,
+        };
+        let Some(plan) = known.or(built.as_ref()) else {
             return Ok(None);
         };
-        let count = plan.reads.len();
         turn.budget.charge(plan.captures.len())?;
-        let mut properties = Vec::with_capacity(count);
-        for i in 0..count {
-            let read = turn
-                .state
-                .local_plan
-                .as_ref()
-                .ok_or(Error::InvalidReference)?
-                .reads[i];
-            let scope = turn.state.instances[read.instance as usize].locals;
-            let old = std::mem::replace(&mut turn.state.locals[read.local], value);
+        let mut properties = Vec::with_capacity(plan.reads.len());
+        let mut scope = Vec::new();
+        for read in &plan.reads {
+            let locals = tree.instances[read.instance as usize].locals;
+            scope.clear();
+            scope.extend_from_slice(locals.slice(&tree.locals).ok_or(Error::InvalidReference)?);
+            scope[read.local - locals.start as usize] = value;
             turn.state.reads.clear();
-            let result = turn.eval_scope(read.expression, &[], Some(scope));
-            turn.state.locals[read.local] = old;
-            let next = result?;
-            let prior = turn.state.properties[read.property];
+            let next = turn.eval(read.expression, &scope)?;
+            let prior = tree.properties[read.property];
             if !turn.state.reads.is_empty()
                 || prior.key == 38
                     && turn.values().truth(prior.value)? != turn.values().truth(next)?
@@ -139,20 +131,29 @@ impl Plan {
                 properties.push((read.instance, read.property, next));
             }
         }
-        Ok(Some(Update { value, properties }))
+        Ok(Some(Update {
+            plan: built,
+            value,
+            properties,
+        }))
     }
+}
 
+impl Update {
     pub(super) fn apply(
-        &self,
-        update: Update,
+        self,
+        plan: &mut Option<Plan>,
         locals: &mut [Value],
         properties: &mut [EvaluatedProperty],
         changed: &mut Vec<u32>,
     ) {
-        for &at in &self.captures {
-            locals[at] = update.value;
+        if self.plan.is_some() {
+            *plan = self.plan;
         }
-        for (instance, at, value) in update.properties {
+        for &at in plan.iter().flat_map(|plan| &plan.captures) {
+            locals[at] = self.value;
+        }
+        for (instance, at, value) in self.properties {
             properties[at].value = value;
             changed.push(instance);
         }

@@ -1,0 +1,50 @@
+state rows = [["id": 1, "name": "a"], ["id": 2, "name": "b"], ["id": 3, "name": "c"], ["id": 4, "name": "d"], ["id": 5, "name": "e"]]
+state mark = 0
+state open = false
+state width = 10
+state prefix = "k"
+state count = 4
+state seen = 0
+state log = []
+state card = nil
+state ticks = 0
+state tag = "x"
+VStack {
+    HStack {
+        let wide = ticks * 3
+        Text("\(wide)").frame(width: wide)
+        if wide > 20 { Text("wide") }
+    }
+    HStack {
+        let both = width * 2
+        Text("\(both) \(tag)").frame(width: both)
+    }
+    if card != nil { Text(card.name).frame(width: width) }
+    List {
+        for r in slice(rows, 0, count) key prefix + r.id {
+            HStack {
+                Text(r.name + (mark == r.id ? "!" : "")).frame(width: width + r.id)
+                if open && r.id % 2 == 0 { Text(tag) }
+            }
+            .onTap { mark = r.id; ticks = ticks + 1 }
+            .onHover { if hovering { mark = r.id; card = r } else if mark == r.id { mark = -1 } }
+        }
+    }
+    Text(seen > 2 ? "many" : "few")
+    Text(mark > 4 ? tag : ticks % 2 == 0 ? "\(width)" : "odd")
+}
+.onChange(of: seen) { log = slice(log + [seen], -3); ticks = ticks + 1 }
+.onChange(of: count) { tag = "of \(count)" }
+on marks(n) { mark = n }
+on pair(n) { width = 10 + n; tag = "t\(n)" }
+on opens(n) { open = n > 2 }
+on keys(n) { prefix = n % 2 == 0 ? "k" : "l" }
+on counts(n) { count = 2 + n % 4 }
+on sees(n) { seen = n; mark = n }
+on closes(n) { card = nil; emit("closed", n) }
+on tells(n) { emit("told", n) }
+on glides(n) { animate(200) { width = 20 + n } }
+on later(n) { after(0.3) { mark = n; width = n } }
+on renames(n) { rows[n % 5].name = "r\(n)" }
+on chooses(n) { if n % 2 == 0 { emit("marks", n) } else { ticks = n * 4 } }
+on same(n) { mark = mark; tag = tag }

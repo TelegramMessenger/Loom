@@ -1,4 +1,5 @@
 use super::*;
+use crate::dependencies::Reads;
 use crate::document::Instruction;
 
 pub(super) enum Write<'a> {
@@ -8,6 +9,142 @@ pub(super) enum Write<'a> {
         arguments: &'a [Input<'a>],
         parameters: u8,
     },
+}
+
+pub(super) struct Update {
+    values: Vec<(usize, Value)>,
+    reads: Vec<(usize, Reads)>,
+    local: Option<locals::Update>,
+}
+
+impl Event<'_> {
+    pub(super) fn keeps_tree(&self) -> bool {
+        !matches!(
+            self,
+            Self::Rows(..) | Self::RowsWith(..) | Self::Move { .. } | Self::Refresh
+        )
+    }
+}
+
+impl FrameState {
+    pub(super) fn trade_values(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.arena, &mut other.arena);
+        std::mem::swap(&mut self.slots, &mut other.slots);
+        std::mem::swap(&mut self.list_nodes, &mut other.list_nodes);
+        std::mem::swap(&mut self.reads, &mut other.reads);
+        std::mem::swap(&mut self.stack, &mut other.stack);
+    }
+
+    pub(super) fn trade_outcome(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.animation_ms, &mut other.animation_ms);
+        std::mem::swap(&mut self.effects, &mut other.effects);
+        std::mem::swap(&mut self.pending, &mut other.pending);
+        std::mem::swap(&mut self.timers, &mut other.timers);
+        std::mem::swap(&mut self.subscriptions, &mut other.subscriptions);
+    }
+
+    pub(super) fn apply(&mut self, update: Update, constants: &crate::binary::Constants<'_>) {
+        self.reused.clear();
+        self.rearranged = None;
+        let changed = self.changed.get_or_insert_with(Vec::new);
+        changed.clear();
+        if let Some(local) = update.local {
+            local.apply(
+                &mut self.local_plan,
+                &mut self.locals,
+                &mut self.properties,
+                changed,
+            );
+        }
+        let values = Values {
+            constants,
+            arena: &self.arena,
+        };
+        let mut remaining = crate::values::STRING_BYTES;
+        for (id, value) in update.values {
+            let consumer = self.dependencies.consumer(id);
+            let old = &mut self.properties[consumer.property];
+            let new = EvaluatedProperty { value, ..*old };
+            if old.key != 38 && !changes::same_property(values, &new, old, &mut remaining) {
+                changed.push(consumer.instance);
+            }
+            *old = new;
+        }
+        for (id, reads) in update.reads {
+            self.dependencies.replace(id, reads);
+        }
+        changed.sort_unstable();
+        changed.dedup();
+    }
+}
+
+impl Turn<'_, '_> {
+    pub(super) fn update_written(&mut self, tree: &FrameState) -> Option<Update> {
+        let mut written = self.state.written.clone();
+        written.sort_unstable_by_key(|slot| slot.0);
+        written.dedup();
+        let mark = self.state.arena.mark();
+        let budget = std::mem::replace(&mut self.budget, Budget::frame());
+        let update = self.update(tree, &written).ok().flatten();
+        if update.is_none() {
+            self.state.arena.rewind(mark);
+            self.budget = budget;
+        }
+        update
+    }
+
+    pub(super) fn update(
+        &mut self,
+        tree: &FrameState,
+        written: &[SlotId],
+    ) -> Result<Option<Update>> {
+        if written.iter().any(|&slot| tree.dependencies.rebuilds(slot)) {
+            return Ok(None);
+        }
+        let ids = tree.dependencies.affected_by(written);
+        let mut update = Update {
+            values: Vec::with_capacity(ids.len()),
+            reads: Vec::new(),
+            local: None,
+        };
+        for &id in &*ids {
+            let consumer = tree.dependencies.consumer(id);
+            let instance = &tree.instances[consumer.instance as usize];
+            self.state.reads.clear();
+            let value = match consumer.source {
+                PropertyValue::Expression(expr) => {
+                    let scope = instance
+                        .locals
+                        .slice(&tree.locals)
+                        .ok_or(Error::InvalidReference)?;
+                    self.eval(expr, scope)?
+                }
+                PropertyValue::Binding(slot) => {
+                    self.state.reads.push(slot);
+                    self.state.slots[slot.0 as usize]
+                }
+                _ => return Err(Error::InvalidReference),
+            };
+            let prior = tree.properties[consumer.property];
+            if prior.key == 38 && self.values().truth(value)? != self.values().truth(prior.value)? {
+                return Ok(None);
+            }
+            if let Some(reads) = consumer.updated_reads(&mut self.state.reads) {
+                update.reads.push((id, reads));
+            }
+            update.values.push((id, value));
+            if instance.kind == 28 && value != prior.value {
+                if update.local.is_some() {
+                    return Ok(None);
+                }
+                update.local = locals::Plan::stage(self, tree, consumer.instance, value)?;
+                if update.local.is_none() {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(update))
+    }
 }
 
 impl Session<'_> {

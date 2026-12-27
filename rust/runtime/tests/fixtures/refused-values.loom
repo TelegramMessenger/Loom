@@ -1,0 +1,41 @@
+state level = 0.4
+state steps = 2
+state on = false
+state sound = true
+state tab = "One"
+state name = "Ann"
+state limit = 0.5
+state picked = -1
+
+on limits(v) { limit = v }
+
+VStack(spacing: 0) {
+    HStack(spacing: 4) {
+        Slider(level).onChange { if newValue < limit { level = newValue } }.frame(width: 100)
+        Slider(level).onChange { level = min(newValue, limit) }.frame(width: 100)
+        Slider(value: $level).frame(width: 100)
+    }
+    HStack(spacing: 4) {
+        StepSlider(steps, steps: ["S", "M", "L"]).onChange { if newValue != 1 { steps = newValue } }.frame(width: 100)
+        Toggle(on).onChange { if limit > 0.4 { on = newValue } }
+        Toggle(sound).onChange { sound = true }
+        Toggle(isOn: $on)
+        Segments(titles: ["One", "Two", "Three"], binding: $tab)
+    }
+    HStack(spacing: 4) {
+        TextField(name, placeholder: "Name").onChange { name = slice(newValue, 0, 3) }.frame(width: 100)
+        TextField(name, placeholder: "Name").onChange { if count(newValue) % 2 == 0 { name = newValue } }.frame(width: 100)
+        Text("\(name) \(level) \(tab)")
+    }
+    List(spacing: 2) {
+        for i in range(12) key i {
+            HStack(spacing: 6) {
+                Slider(picked == i ? level : 0.2).onChange { if newValue < limit { picked = i; level = newValue } }.frame(width: 100)
+                Toggle(picked == i).onChange { if i % 2 == 0 { picked = newValue ? i : -1 } }
+                Text("row \(i)")
+            }.frame(height: 30)
+        }
+    }
+}
+.onChange(of: level) { if level > 0.8 { level = 0.8 } }
+.onChange(of: tab) { if tab == "Three" { tab = "One" } }
