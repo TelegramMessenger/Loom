@@ -56,9 +56,26 @@ pub(super) struct Source {
     id: u64,
     items: Range<usize>,
     skip: Vec<usize>,
+    shadow_alphas: std::collections::BTreeMap<usize, f64>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
     matched: Vec<(Range<usize>, u32)>,
     saved: Option<Rc<Recorded>>,
+}
+
+impl Source {
+    fn fade(&self, local: usize, mut shape: &mut Shape, stops: &mut [(f32, gpui::Hsla)], factor: f64) {
+        while let Shape::Masked(inner, _) = shape {
+            shape = inner;
+        }
+        if let Shape::Shadow(_, _, shadow) = shape
+            && let Some(alpha) = self.shadow_alphas.get(&local)
+        {
+            let byte = (alpha * factor * 255.).round() as u8;
+            shadow.color.a = f32::from(byte) / 255.;
+        } else {
+            adjust_opacity(shape, stops, factor as f32);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -133,7 +150,12 @@ pub(super) fn walk(
         }
         let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
         let skip = batch.exit_skips.iter().copied().filter(|at| (start..end).contains(at)).collect();
-        batch.sources.push(Source { lenses, joined, id: source.id, items: start..end, skip, fades, matched, saved: None });
+        let shadow_alphas = batch.exit_shadows.range(start..end)
+            .map(|(&at, &alpha)| (at - start, alpha))
+            .collect();
+        batch.sources.push(Source {
+            lenses, joined, id: source.id, items: start..end, skip, shadow_alphas, fades, matched, saved: None,
+        });
     }
     Ok(())
 }
@@ -367,10 +389,11 @@ impl Groups {
                                         .ok_or(Error::Effect)?;
                                 }
                             } else {
-                                let masks_only = masks.iter().any(|part| part.contains(&(index - source.items.start)));
+                                let local = index - source.items.start;
+                                let masks_only = masks.iter().any(|part| part.contains(&local));
                                 let factor = fade * opacity;
                                 if factor != 1. && !masks_only {
-                                    adjust_opacity(&mut shape, &mut s.frame.stops, factor as f32);
+                                    source.fade(local, &mut shape, &mut s.frame.stops, factor);
                                 }
                             }
                             let mut clip = item.clip;
@@ -708,6 +731,7 @@ mod tests {
             id: 7,
             items: 0..1,
             skip: Vec::new(),
+            shadow_alphas: Default::default(),
             fades: Vec::new(),
             matched: vec![(0..1, 42)],
             saved: None,
@@ -760,6 +784,7 @@ mod tests {
                     id: 42,
                     items: 0..2,
                     skip: vec![1],
+                    shadow_alphas: Default::default(),
                     fades: Vec::new(),
                     matched: Vec::new(),
                     saved: None,

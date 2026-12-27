@@ -1781,6 +1781,7 @@ impl Painter<'_> {
                 radius,
                 color,
             } => {
+                let alpha = color[3] * canvas.alpha;
                 let color = packed(color, canvas.alpha);
                 if color & 255 == 0 || shell.frame.width <= 0. || shell.frame.height <= 0. {
                     return Ok(());
@@ -1793,6 +1794,8 @@ impl Painter<'_> {
                     inset: false,
                     color,
                 };
+                let capture = batch.hosted_depth == 0 && !scene.exits.sources.is_empty() && canvas.t.straight();
+                let start = capture.then(|| stage(|s| s.frame.items.len()));
                 list(
                     batch,
                     canvas,
@@ -1802,7 +1805,11 @@ impl Painter<'_> {
                         ..Default::default()
                     },
                     1.,
-                )
+                )?;
+                if let Some(at) = start && stage(|s| s.frame.items.len()) > at {
+                    batch.exit_shadows.insert(at, alpha);
+                }
+                Ok(())
             }
             Step::Shade { shell, gradient } => {
                 let between = self.between(command.element, shell.frame, canvas);

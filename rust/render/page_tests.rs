@@ -328,3 +328,67 @@ fn released_page_handle_refuses_before_preparing_window_resources() {
         Err(Error::Resource)
     ));
 }
+
+#[test]
+fn exiting_shadow_fades_before_alpha_is_packed() {
+    use loom_render::runtime::PageEvent;
+
+    let hex = concat!(
+        "4c4f4f4d06000a000573686f776e072366663030666605636f6c6f72076f70616369747906726164",
+        "69757301780179072330303030303004686964650105030405060700010102000201010001000101",
+        "0106c8010100000104110004110005020a0003280b0003284c000800050804000000000000d03f03",
+        "04033c03020013000001000f000126010001010200000102030109000000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let _guard = media::tests::exclusive();
+    let mut host = NativeHost::default();
+    let surface = PageSurface {
+        viewport: Size {
+            width: 96.,
+            height: 96.,
+        },
+        ..Default::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let screen = Surface {
+        width: 96.,
+        height: 96.,
+        scale: 1.,
+        effects: false,
+    };
+    let resources = PageResources::default();
+    let mut presenter = Presenter::default();
+    let mut draw = |snapshot: loom_render::runtime::Snapshot<'_, '_>| {
+        let scene = resources.scene(&snapshot, Prepared::default());
+        presenter
+            .update(screen, scene.revision(), scene.frame())
+            .unwrap();
+        presenter
+            .scene
+            .as_ref()
+            .unwrap()
+            .items()
+            .iter()
+            .find_map(|item| match &item.shape {
+                Shape::Shadow(_, _, shadow) => Some((shadow.color.a * 255.).round() as u8),
+                _ => None,
+            })
+    };
+    assert_eq!(draw(page.snapshot().unwrap()), Some(64));
+    let hide = PageEvent::Handler("hide", &[]);
+    assert_eq!(
+        draw(page.step(&[hide], &[], surface, &mut host).unwrap()),
+        Some(64)
+    );
+    let tick = PageSurface {
+        now: 1. / 60.,
+        ..surface
+    };
+    assert_eq!(
+        draw(page.step(&[], &[], tick, &mut host).unwrap()),
+        Some(58)
+    );
+}
