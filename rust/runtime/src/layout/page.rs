@@ -1150,12 +1150,6 @@ impl PageLayout {
             let edits = session.row_edits(id)?;
             let (edit, covering) = edits.unzip();
             let in_place = session.is_edited_in_place(id);
-            if let Some(edit) = edit
-                && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty() || session.animation_ms() > 0)
-                && self.entrances.observes()
-            {
-                self.entrances.edited(id, edit.start..edit.new_end);
-            }
             if let Some(known) = &mut known {
                 let steady = session.environment_revision() <= known.revision;
                 let changed = session.follow_facts(id, &mut known.facts, covering.filter(|_| steady))?;
@@ -1175,6 +1169,15 @@ impl PageLayout {
                     Learned { facts: session.row_facts(id)?, edit, in_place: false, revision, version: self.versions }
                 }
             };
+            if let Some(edit) = edit
+                && self.entrances.observes()
+                && let Some(&list) = self.lists.iter().find(|&&e| self.bound[e as usize].identity == id)
+                && let Some((_, keys)) = self.keys.get(&list)
+            {
+                let tree = &self.layout.tree;
+                let shown = tree.children(list).iter().map(|&row| tree.n(row).row as usize);
+                self.entrances.edited(id, edit.inserted(keys, shown, &learned.facts.keys));
+            }
             self.facts.insert(id, learned);
         }
         if self.facts.len() > fresh.len() + elements.len() {

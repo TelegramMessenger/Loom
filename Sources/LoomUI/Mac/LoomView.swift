@@ -2017,8 +2017,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     hostSlots[id] = frame
                     framed.slotChanged(frame)
                 }
-                if let tokens = control as? LoomTokenFieldControl, let layer = e.renderObject as? CALayer { tokens.field.attach(to: layer, in: control.view.superview ?? self) }
-                if let search = control as? LoomSearchFieldControl, let layer = e.renderObject as? CALayer { search.search.attach(to: layer, in: control.view.superview ?? self) }
+                if let tokens = control as? LoomTokenFieldControl, let layer = rustPage?.place(of: e) ?? e.renderObject as? CALayer { tokens.field.attach(to: layer, in: control.view.superview ?? self) }
+                if let search = control as? LoomSearchFieldControl, let layer = rustPage?.place(of: e) ?? e.renderObject as? CALayer { search.search.attach(to: layer, in: control.view.superview ?? self) }
                 if turnsWithCube || cubeFollowers.contains(id) { followCube(control, e, id: id) }
                 continue
             }

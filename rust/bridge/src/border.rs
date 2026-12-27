@@ -1809,6 +1809,20 @@ extern "C" fn loom_page_element(id: u64, instance: u32) -> LoomBridgeAnswer {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_element_into(
+    id: u64,
+    instance: u32,
+    buffer: *mut u8,
+    capacity: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend_written(buffer, capacity, |dst| {
+            dst.map_or(REFUSED_ANSWER, |dst| crate::page::element_into(id, instance, dst))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordinal: u32) -> bool {
     guard(false, || {
         let element = (node != u32::MAX).then_some((node, ordinal));

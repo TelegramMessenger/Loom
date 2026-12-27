@@ -35,6 +35,7 @@ struct ScrollPlaces {
 
 struct LivePage {
     scrolls: ScrollPlaces,
+    element_scratch: Vec<u8>,
     metrics: Measurements,
     library: std::sync::Arc<library::Library>,
     page: Page<'static>,
@@ -578,6 +579,7 @@ fn configured(
                 (
                     LivePage {
                         scrolls: ScrollPlaces::default(),
+                        element_scratch: Vec::new(),
                         page,
                         surface,
                         metrics: host,
@@ -703,6 +705,7 @@ pub(crate) fn open_hosted(
                 );
                 Some(page.map(|page| LivePage {
                     scrolls: ScrollPlaces::default(),
+                    element_scratch: Vec::new(),
                     page,
                     surface,
                     metrics,
@@ -725,6 +728,41 @@ pub(crate) fn element(id: u64, instance: u32) -> LoomBridgeAnswer {
     bytes(|| {
         with_page_snapshot(id, |snapshot| host::shown_element(&snapshot, instance)).flatten()
     })
+}
+
+pub(crate) fn element_into(id: u64, instance: u32, dst: &mut [u8]) -> LoomBridgeAnswer {
+    let Some(handle) = find::<PageHandle>(id) else {
+        return super::REFUSED_ANSWER;
+    };
+    let Ok(mut guard) = handle.try_lock() else {
+        return super::REFUSED_ANSWER;
+    };
+    let Some(live) = guard.as_mut() else {
+        return super::REFUSED_ANSWER;
+    };
+    let mut scratch = std::mem::take(&mut live.element_scratch);
+    let ok = live
+        .page
+        .snapshot()
+        .ok()
+        .and_then(|snapshot| host::shown_element_into(&snapshot, instance, &mut scratch))
+        .is_some();
+    if !ok {
+        live.element_scratch = scratch;
+        return super::REFUSED_ANSWER;
+    }
+    if scratch.len() <= dst.len() {
+        let length = scratch.len();
+        dst[..length].copy_from_slice(&scratch);
+        live.element_scratch = scratch;
+        return LoomBridgeAnswer {
+            id: 0,
+            length,
+            state: super::DONE,
+        };
+    }
+    drop(guard);
+    bytes(|| Some(scratch))
 }
 
 pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {

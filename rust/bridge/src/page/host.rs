@@ -240,16 +240,24 @@ pub(crate) fn lettered(instance: u32, copy: u8) -> Option<u32> {
 
 pub(crate) fn shown_element(page: &Snapshot<'_, '_>, instance: u32) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(512);
+    shown_element_into(page, instance, &mut bytes)?;
+    Some(bytes)
+}
+
+pub(crate) fn shown_element_into(
+    page: &Snapshot<'_, '_>,
+    instance: u32,
+    bytes: &mut Vec<u8>,
+) -> Option<()> {
     if instance & SHOWN_LETTERS == 0 {
-        element_into(page, instance, &mut bytes)?;
-        return Some(bytes);
+        return element_into(page, instance, bytes);
     }
     let copy = (instance & !SHOWN_LETTERS) >> COPY_SHIFT;
     let instance = instance & ((1 << COPY_SHIFT) - 1);
     let letters = page.layout.letters(page.layout.element(instance as usize)?)?;
     let color = if copy == 0 { None } else { Some(&*letters.color.as_ref()?.0) };
-    append_rows(page.session, instance, Some((&letters.text, color)), None, &mut bytes)?;
-    Some(bytes)
+    bytes.clear();
+    append_rows(page.session, instance, Some((&letters.text, color)), None, bytes)
 }
 
 pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
@@ -468,7 +476,24 @@ pub(crate) mod tests {
         assert!(ASKED.load(Ordering::Relaxed) > 0);
         assert_eq!(REFUSED.load(Ordering::Relaxed), 0);
         assert!(super::super::motion(page.id).length >= 9);
-        assert!(super::super::element(page.id, 0).length > 0);
+        let expected = super::super::element(page.id, 0);
+        assert!(expected.length > 0);
+        let expected_bytes = (*crate::find::<Vec<u8>>(expected.id).unwrap()).clone();
+        assert!(crate::free(expected.id));
+        let mut inline = vec![0u8; expected_bytes.len() + 16];
+        let fast = super::super::element_into(page.id, 0, &mut inline);
+        assert_eq!(fast.state, crate::DONE);
+        assert_eq!(fast.id, 0);
+        assert_eq!(fast.length, expected_bytes.len());
+        assert_eq!(&inline[..fast.length], expected_bytes.as_slice());
+        let mut tiny = [0u8; 2];
+        let spilled = super::super::element_into(page.id, 0, &mut tiny);
+        assert_eq!(spilled.state, crate::DONE);
+        assert_ne!(spilled.id, 0);
+        assert_eq!(spilled.length, expected_bytes.len());
+        assert_eq!(*crate::find::<Vec<u8>>(spilled.id).unwrap(), expected_bytes);
+        assert!(crate::free(spilled.id));
+        assert_eq!(super::super::element_into(page.id, u32::MAX, &mut inline).state, crate::REFUSED);
         assert_eq!(super::super::element(page.id, u32::MAX).state, crate::REFUSED);
         assert!(crate::free(page.id));
         assert_eq!(open(2).state, crate::REFUSED);

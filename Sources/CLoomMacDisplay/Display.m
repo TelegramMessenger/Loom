@@ -20,19 +20,85 @@ typedef struct { size_t width, height; double center[4]; uint32_t sliced; } Bitm
 extern BitmapInfo loom_ca_bitmap_info(uint64_t,uint64_t,uint32_t,size_t,size_t) __attribute__((weak_import));
 extern bool loom_picture_read(uint64_t,uint8_t *,size_t) __attribute__((weak_import));
 
-static CGColorRef srgb(const double *v) {
+static CGColorSpaceRef srgbSpace(void) {
     static CGColorSpaceRef space;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); });
+    return space;
+}
+
+static CGColorSpaceRef deviceRgbSpace(void) {
+    static CGColorSpaceRef space;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ space = CGColorSpaceCreateDeviceRGB(); });
+    return space;
+}
+
+static inline uint64_t mixBytes(const void *ptr, size_t n) {
+    const uint64_t *words = (const uint64_t *)ptr;
+    size_t count = n / sizeof(uint64_t);
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (size_t i = 0; i < count; ++i) {
+        h ^= words[i];
+        h *= 0x100000001b3ULL;
+    }
+    return h ^ (h >> 33);
+}
+
+typedef struct { uint64_t bits[4]; CGColorRef color; BOOL valid; } SrgbCacheEntry;
+
+static CGColorRef srgb(const double *v) {
+    static SrgbCacheEntry cache[128];
+    uint64_t bits[4];
+    memcpy(bits, v, sizeof(bits));
+    SrgbCacheEntry *e = &cache[mixBytes(bits, sizeof(bits)) & 127];
+    if (e->valid && memcmp(e->bits, bits, sizeof(bits)) == 0) return e->color;
     const CGFloat parts[4] = {v[0], v[1], v[2], v[3]};
-    return (CGColorRef)CFAutorelease(CGColorCreate(space, parts));
+    CGColorRef color = CGColorCreate(srgbSpace(), parts);
+    if (e->valid && e->color) CFAutorelease(e->color);
+    memcpy(e->bits, bits, sizeof(bits));
+    e->color = color;
+    e->valid = YES;
+    return color;
+}
+
+static NSArray *unitGradientLocations(void) {
+    static NSArray *locs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ locs = @[@0.0, @1.0]; });
+    return locs;
+}
+
+typedef struct { uint64_t bits[8]; __unsafe_unretained NSArray *colors; BOOL valid; } TwoStopEntry;
+
+static NSArray *gradientTwoColors(const double *a, const double *b) {
+    static TwoStopEntry cache[64];
+    static NSMutableArray *storage;
+    if (!storage) storage = [NSMutableArray arrayWithCapacity:64];
+    uint64_t bits[8];
+    memcpy(bits, a, 4 * sizeof(uint64_t));
+    memcpy(bits + 4, b, 4 * sizeof(uint64_t));
+    size_t slot = mixBytes(bits, sizeof(bits)) & 63;
+    TwoStopEntry *e = &cache[slot];
+    if (e->valid && memcmp(e->bits, bits, sizeof(bits)) == 0) return e->colors;
+    id pair[2] = {(__bridge id)srgb(a), (__bridge id)srgb(b)};
+    NSArray *arr = [NSArray arrayWithObjects:pair count:2];
+    if (e->valid && e->colors) {
+        NSUInteger idx = [storage indexOfObjectIdenticalTo:e->colors];
+        if (idx != NSNotFound) [storage replaceObjectAtIndex:idx withObject:arr];
+        else [storage addObject:arr];
+    } else {
+        [storage addObject:arr];
+    }
+    memcpy(e->bits, bits, sizeof(bits));
+    e->colors = arr;
+    e->valid = YES;
+    return arr;
 }
 
 static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGImageRef image = CGImageCreate(width,height,8,32,width*4,space,kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,provider,NULL,false,kCGRenderingIntentDefault);
-    CGColorSpaceRelease(space);
+    CGImageRef image = CGImageCreate(width,height,8,32,width*4,srgbSpace(),kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,provider,NULL,false,kCGRenderingIntentDefault);
     CGDataProviderRelease(provider);
     return image;
 }
@@ -173,13 +239,30 @@ enum {
 - (id<CAAction>)actionForKey:(NSString *)event { return (id)NSNull.null; }
 @end
 
-@interface LoomDisplayGradientLayer : CAGradientLayer
+@interface LoomDisplayGradientLayer : CAGradientLayer {
+@public
+    BOOL _mTwoStop;
+    double _mStopRgba[8];
+    BOOL _mUnitLocs;
+    CGPoint _mStart;
+    CGPoint _mEnd;
+    uint32_t _mKind;
+    double _mRadius;
+    CACornerMask _mCorners;
+    BOOL _mSmooth;
+    BOOL _mClips;
+    BOOL _mHasMask;
+}
 @end
 
 @implementation LoomDisplayGradientLayer
 - (instancetype)init {
     if ((self = [super init])) {
         self.anchorPoint = CGPointZero;
+        _mStart = CGPointMake(0.5, 0.0);
+        _mEnd = CGPointMake(0.5, 1.0);
+        _mKind = 15;
+        _mCorners = kAllCorners;
     }
     return self;
 }
@@ -354,7 +437,13 @@ static void applyCorners(CALayer *layer, double radius, CACornerMask mask, BOOL 
     }
 }
 
-static void paintDrawnBox(CALayer *layer, LoomDisplayLayer *dl, CGRect bounds, const double radii[4], CGColorRef color, CGFloat scale) {
+typedef struct {
+    uint64_t key[11];
+    CGImageRef image;
+    BOOL valid;
+} DrawnBoxCacheEntry;
+
+static void paintDrawnBox(CALayer *layer, LoomDisplayLayer *dl, CGRect bounds, const double radii[4], const double colorRgba[4], CGFloat scale) {
     CGFloat w = ceil(bounds.size.width * scale), h = ceil(bounds.size.height * scale);
     if (dl) {
         dlSetBgRgba(dl, NO, NULL);
@@ -374,43 +463,73 @@ static void paintDrawnBox(CALayer *layer, LoomDisplayLayer *dl, CGRect bounds, c
         layer.contents = nil;
         return;
     }
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(NULL, pw + 2, ph + 2, 8, (pw + 2) * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
-    CGColorSpaceRelease(space);
-    if (!ctx) {
-        layer.contents = nil;
-        return;
+    CGImageRef image = NULL;
+    BOOL cacheable = pw <= 512 && ph <= 512;
+    DrawnBoxCacheEntry *slot = NULL;
+    uint64_t key[11];
+    if (cacheable) {
+        static DrawnBoxCacheEntry cache[64];
+        double dscale = scale;
+        key[0] = (uint64_t)pw;
+        key[1] = (uint64_t)ph;
+        memcpy(&key[2], &dscale, sizeof(uint64_t));
+        memcpy(&key[3], radii, 4 * sizeof(uint64_t));
+        memcpy(&key[7], colorRgba, 4 * sizeof(uint64_t));
+        slot = &cache[mixBytes(key, sizeof(key)) & 63];
+        if (slot->valid && memcmp(slot->key, key, sizeof(key)) == 0) image = slot->image;
     }
-    CGContextTranslateCTM(ctx, 1, 1);
-    CGContextScaleCTM(ctx, scale, scale);
-    CGContextTranslateCTM(ctx, 0, bounds.size.height);
-    CGContextScaleCTM(ctx, 1, -1);
-    CGPathRef path = shape((CGRect){CGPointZero, bounds.size}, radii, 0);
-    CGContextAddPath(ctx, path);
-    CGPathRelease(path);
-    CGContextClip(ctx);
-    CGContextSetFillColorWithColor(ctx, color);
-    CGContextFillRect(ctx, (CGRect){CGPointZero, bounds.size});
-    CGImageRef image = CGBitmapContextCreateImage(ctx);
-    CGContextRelease(ctx);
+    BOOL owned = NO;
+    if (!image) {
+        CGContextRef ctx = CGBitmapContextCreate(NULL, pw + 2, ph + 2, 8, (pw + 2) * 4, srgbSpace(), kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+        if (!ctx) {
+            layer.contents = nil;
+            return;
+        }
+        CGContextTranslateCTM(ctx, 1, 1);
+        CGContextScaleCTM(ctx, scale, scale);
+        CGContextTranslateCTM(ctx, 0, bounds.size.height);
+        CGContextScaleCTM(ctx, 1, -1);
+        CGPathRef path = shape((CGRect){CGPointZero, bounds.size}, radii, 0);
+        CGContextAddPath(ctx, path);
+        CGPathRelease(path);
+        CGContextClip(ctx);
+        CGContextSetFillColorWithColor(ctx, srgb(colorRgba));
+        CGContextFillRect(ctx, (CGRect){CGPointZero, bounds.size});
+        image = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+        if (slot && image) {
+            if (slot->valid && slot->image) { retireObject((__bridge id)slot->image); CGImageRelease(slot->image); }
+            memcpy(slot->key, key, sizeof(key));
+            slot->image = image;
+            slot->valid = YES;
+        } else {
+            owned = YES;
+        }
+    }
     layer.contents = (__bridge id)image;
-    CGImageRelease(image);
+    if (owned && image) CGImageRelease(image);
     CGRect crect = CGRectMake(1.0 / (pw + 2), 1.0 / (ph + 2), (CGFloat)pw / (pw + 2), (CGFloat)ph / (ph + 2));
-    layer.contentsScale = scale;
-    layer.contentsRect = crect;
-    layer.contentsGravity = kCAGravityLeft;
     if (dl) {
-        dl->_mScale = scale;
-        dl->_mContentsRect = crect;
-        dl->_mGravity = kCAGravityLeft;
+        if (dl->_mScale != scale) { dl->_mScale = scale; dl.contentsScale = scale; }
+        if (!CGRectEqualToRect(dl->_mContentsRect, crect)) { dl->_mContentsRect = crect; dl.contentsRect = crect; }
+        if (dl->_mGravity != kCAGravityLeft && ![dl->_mGravity isEqualToString:kCAGravityLeft]) { dl->_mGravity = kCAGravityLeft; dl.contentsGravity = kCAGravityLeft; }
         dl->_dirty |= LoomDirtyContents;
         dlSetClips(dl, YES);
     } else {
+        layer.contentsScale = scale;
+        layer.contentsRect = crect;
+        layer.contentsGravity = kCAGravityLeft;
         layer.masksToBounds = YES;
     }
 }
 
-static void paintSliderKnob(CALayer *layer, CGRect bounds, CGColorRef ring, CGColorRef disc, CGFloat scale) {
+typedef struct {
+    uint64_t key[11];
+    CGImageRef image;
+    BOOL valid;
+} SliderKnobCacheEntry;
+
+static void paintSliderKnob(CALayer *layer, CGRect bounds, const double ringRgba[4], const double discRgba[4], CGFloat scale) {
     CGFloat d = bounds.size.width;
     CGFloat px = ceil(d * scale);
     layer.backgroundColor = NULL;
@@ -423,34 +542,60 @@ static void paintSliderKnob(CALayer *layer, CGRect bounds, CGColorRef ring, CGCo
         return;
     }
     size_t side = (size_t)px;
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, side * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
-    CGColorSpaceRelease(space);
-    if (!ctx) {
-        layer.contents = nil;
-        return;
+    static SliderKnobCacheEntry cache[32];
+    uint64_t key[11];
+    double dd = d, dscale = scale;
+    key[0] = (uint64_t)side;
+    memcpy(&key[1], &dd, sizeof(uint64_t));
+    memcpy(&key[2], &dscale, sizeof(uint64_t));
+    memcpy(&key[3], ringRgba, 4 * sizeof(uint64_t));
+    memcpy(&key[7], discRgba, 4 * sizeof(uint64_t));
+    SliderKnobCacheEntry *slot = &cache[mixBytes(key, sizeof(key)) & 31];
+    CGImageRef image = (slot->valid && memcmp(slot->key, key, sizeof(key)) == 0) ? slot->image : NULL;
+    if (!image) {
+        CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, side * 4, srgbSpace(), kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+        if (!ctx) {
+            layer.contents = nil;
+            return;
+        }
+        CGContextScaleCTM(ctx, scale, scale);
+        CGRect rect = CGRectMake(0, 0, d, d);
+        CGContextSetFillColorWithColor(ctx, srgb(ringRgba));
+        CGContextFillEllipseInRect(ctx, rect);
+        CGContextSetFillColorWithColor(ctx, srgb(discRgba));
+        CGContextFillEllipseInRect(ctx, CGRectInset(rect, 1, 1));
+        image = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+        if (image) {
+            if (slot->valid && slot->image) { retireObject((__bridge id)slot->image); CGImageRelease(slot->image); }
+            memcpy(slot->key, key, sizeof(key));
+            slot->image = image;
+            slot->valid = YES;
+        }
     }
-    CGContextScaleCTM(ctx, scale, scale);
-    CGRect rect = CGRectMake(0, 0, d, d);
-    CGContextSetFillColorWithColor(ctx, ring);
-    CGContextFillEllipseInRect(ctx, rect);
-    CGContextSetFillColorWithColor(ctx, disc);
-    CGContextFillEllipseInRect(ctx, CGRectInset(rect, 1, 1));
-    CGImageRef image = CGBitmapContextCreateImage(ctx);
-    CGContextRelease(ctx);
     layer.contents = (__bridge id)image;
-    CGImageRelease(image);
     layer.contentsScale = scale;
 }
+
+typedef struct {
+    uint64_t key[2];
+    CGImageRef image;
+    BOOL valid;
+} ShimmerCornerEntry;
 
 static CGImageRef shimmerCornerImage(CGFloat radius, CGFloat scale) {
     CGFloat r = radius * scale;
     if (!isfinite(r) || r <= 0 || r > 512) return NULL;
+    static ShimmerCornerEntry cache[32];
+    uint64_t key[2];
+    double dr = radius, ds = scale;
+    memcpy(&key[0], &dr, sizeof(uint64_t));
+    memcpy(&key[1], &ds, sizeof(uint64_t));
+    ShimmerCornerEntry *slot = &cache[mixBytes(key, sizeof(key)) & 31];
+    if (slot->valid && memcmp(slot->key, key, sizeof(key)) == 0) return CGImageRetain(slot->image);
     size_t c = (size_t)ceil(r);
     size_t side = 2 * c + 1;
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, side * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
-    CGColorSpaceRelease(space);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, side * 4, srgbSpace(), kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
     if (!ctx) return NULL;
     CGRect rect = CGRectMake(0, 0, side, side);
     CGContextClearRect(ctx, rect);
@@ -461,33 +606,61 @@ static CGImageRef shimmerCornerImage(CGFloat radius, CGFloat scale) {
     CGContextFillPath(ctx);
     CGImageRef image = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
+    if (image) {
+        if (slot->valid && slot->image) { retireObject((__bridge id)slot->image); CGImageRelease(slot->image); }
+        memcpy(slot->key, key, sizeof(key));
+        slot->image = CGImageRetain(image);
+        slot->valid = YES;
+    }
     return image;
 }
 
-static CGImageRef shimmerBandImage(CGColorRef fill, CGColorRef shine, CGFloat band, BOOL vertical) {
+typedef struct {
+    uint64_t key[10];
+    CGImageRef image;
+    BOOL valid;
+} ShimmerBandEntry;
+
+static CGImageRef shimmerBandImage(const double fillRgba[4], const double shineRgba[4], CGFloat band, BOOL vertical) {
     if (!isfinite(band) || band <= 0 || band > (16777216.0 / 16.0)) return NULL;
+    static ShimmerBandEntry cache[32];
+    uint64_t key[10];
+    double db = band;
+    memcpy(&key[0], fillRgba, 4 * sizeof(uint64_t));
+    memcpy(&key[4], shineRgba, 4 * sizeof(uint64_t));
+    memcpy(&key[8], &db, sizeof(uint64_t));
+    key[9] = vertical ? 1 : 0;
+    ShimmerBandEntry *slot = &cache[mixBytes(key, sizeof(key)) & 31];
+    if (slot->valid && memcmp(slot->key, key, sizeof(key)) == 0) return CGImageRetain(slot->image);
     CGSize size = vertical ? CGSizeMake(16, band) : CGSizeMake(band, 16);
     size_t w = (size_t)ceil(size.width), h = (size_t)ceil(size.height);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorSpaceRef space = srgbSpace();
     CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
-    if (!ctx) { CGColorSpaceRelease(space); return NULL; }
+    if (!ctx) return NULL;
     CGRect rect = (CGRect){CGPointZero, size};
     CGContextTranslateCTM(ctx, 0, size.height);
     CGContextScaleCTM(ctx, 1, -1);
     CGContextClearRect(ctx, rect);
-    CGContextSetFillColorWithColor(ctx, fill);
+    CGContextSetFillColorWithColor(ctx, srgb(fillRgba));
     CGContextFillRect(ctx, rect);
     CGContextClipToRect(ctx, rect);
-    CGColorRef clear = CGColorCreateCopyWithAlpha(shine, 0);
+    CGColorRef shine = srgb(shineRgba);
+    double clearRgba[4] = {shineRgba[0], shineRgba[1], shineRgba[2], 0.0};
+    CGColorRef clear = srgb(clearRgba);
     const CGFloat locs[3] = {0, 0.5, 1};
-    NSArray *colors = @[(__bridge id)clear, (__bridge id)shine, (__bridge id)clear];
+    id cols[3] = {(__bridge id)clear, (__bridge id)shine, (__bridge id)clear};
+    NSArray *colors = [NSArray arrayWithObjects:cols count:3];
     CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, locs);
     CGContextDrawLinearGradient(ctx, gradient, CGPointZero, vertical ? CGPointMake(0, size.height) : CGPointMake(size.width, 0), 0);
     CGGradientRelease(gradient);
-    CGColorRelease(clear);
-    CGColorSpaceRelease(space);
     CGImageRef image = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
+    if (image && w <= 2048 && h <= 2048) {
+        if (slot->valid && slot->image) { retireObject((__bridge id)slot->image); CGImageRelease(slot->image); }
+        memcpy(slot->key, key, sizeof(key));
+        slot->image = CGImageRetain(image);
+        slot->valid = YES;
+    }
     return image;
 }
 
@@ -675,12 +848,12 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     }
     if ([layer isKindOfClass:LoomDisplayGradientLayer.class] && display->_gradientPool.count < 64) {
         LoomDisplayGradientLayer *gl = (LoomDisplayGradientLayer *)layer;
-        gl.colors = nil;
-        gl.locations = nil;
-        gl.type = kCAGradientLayerAxial;
-        if (gl.mask) { retireObject(gl.mask); gl.mask = nil; }
-        applyCorners(gl, 0, kAllCorners, NO);
-        gl.masksToBounds = NO;
+        if (gl->_mHasMask) { retireObject(gl.mask); gl.mask = nil; gl->_mHasMask = NO; }
+        if (!gl->_mTwoStop) {
+            gl.colors = nil;
+            gl.locations = nil;
+            gl->_mUnitLocs = NO;
+        }
         [display->_gradientPool addObject:gl];
         return;
     }
@@ -1013,7 +1186,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.opacity = opacity;
             }
             if (s->kind == 28 && (s->flags & 16)) {
-                paintDrawnBox(layer, dl, bounds, s->radii, srgb(s->color), s->args[5]);
+                paintDrawnBox(layer, dl, bounds, s->radii, s->color, s->args[5]);
                 break;
             }
             if (s->kind == 28) {
@@ -1065,11 +1238,12 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         case 35:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
-            paintSliderKnob(layer, bounds, srgb(s->color), srgb(s->args), MAX(1.0, s->args[5]));
+            paintSliderKnob(layer, bounds, s->color, s->args, MAX(1.0, s->args[5]));
             break;
-        case 3: case 7:
+        case 3: case 7: {
             if (dl) dl->_dirty |= LoomDirtyShadow;
-            layer.shadowColor = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:1].CGColor;
+            double shadowRgba[4] = {s->color[0], s->color[1], s->color[2], 1.0};
+            layer.shadowColor = srgb(shadowRgba);
             layer.shadowOpacity = s->color[3];
             layer.shadowOffset = CGSizeMake(s->args[0],s->args[1]);
             layer.shadowRadius = s->args[2];
@@ -1087,6 +1261,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.shadowPath = path; CGPathRelease(path);
             }
             break;
+        }
         case 4: {
             CAEdgeAntialiasingMask edges = s->flags & 4 ? 0 : kAllEdges;
             float opacity = (!(s->flags & 16) && (s->flags & 64)) ? (float)s->args[5] : 1.0f;
@@ -1100,7 +1275,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (s->flags & 16) {
                 if (dl) dlSetBorderRgba(dl, 0, NO, NULL);
                 else { layer.borderWidth = 0; layer.borderColor = NULL; }
-                paintDrawnBox(layer, dl, bounds, s->radii, srgb(s->color), s->args[5]);
+                paintDrawnBox(layer, dl, bounds, s->radii, s->color, s->args[5]);
                 break;
             }
             if (dl) {
@@ -1155,45 +1330,108 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         }
         case 15: case 16: case 17: {
+            LoomDisplayGradientLayer *gl = [layer isKindOfClass:LoomDisplayGradientLayer.class] ? (LoomDisplayGradientLayer *)layer : nil;
             CAGradientLayer *gradient = (CAGradientLayer *)layer;
             const double (*stops)[5] = (const double (*)[5])bytes;
             size_t total = length / sizeof(*stops);
-            NSMutableArray *colors = [NSMutableArray arrayWithCapacity:total];
-            NSMutableArray *locations = [NSMutableArray arrayWithCapacity:total];
-            for (size_t i = 0; i < total; ++i) {
-                const double *v = stops[i];
-                [colors addObject:(__bridge id)srgb(v + 1)];
-                [locations addObject:@(v[0])];
-            }
-            if (s->args[4] > 1 && total == 2) {
-                CGColorSpaceRef device = CGColorSpaceCreateDeviceRGB();
-                CGColorRef a = CGColorCreateCopyByMatchingToColorSpace(device,kCGRenderingIntentDefault,(__bridge CGColorRef)colors[0],NULL);
-                CGColorRef b = CGColorCreateCopyByMatchingToColorSpace(device,kCGRenderingIntentDefault,(__bridge CGColorRef)colors[1],NULL);
-                if (a && b && CGColorGetNumberOfComponents(a) == 4 && CGColorGetNumberOfComponents(b) == 4) {
-                    const CGFloat *from = CGColorGetComponents(a), *to = CGColorGetComponents(b);
-                    [colors removeAllObjects];
-                    [locations removeAllObjects];
-                    for (NSUInteger i = 0; i < (NSUInteger)s->args[4]; ++i) {
-                        CGFloat f = i / (s->args[4]-1), components[4];
-                        for (NSUInteger k = 0; k < 4; ++k) components[k] = from[k] + (to[k]-from[k])*f;
-                        CGColorRef sample = CGColorCreate(device,components);
-                        [colors addObject:CFBridgingRelease(sample)];
-                        [locations addObject:@(stops[0][0]+(stops[1][0]-stops[0][0])*f)];
+            if (total == 2 && !(s->args[4] > 1) && stops[0][0] == 0.0 && stops[1][0] == 1.0) {
+                if (!gl || !gl->_mTwoStop || memcmp(gl->_mStopRgba, stops[0] + 1, 4 * sizeof(double)) != 0 || memcmp(gl->_mStopRgba + 4, stops[1] + 1, 4 * sizeof(double)) != 0) {
+                    gradient.colors = gradientTwoColors(stops[0] + 1, stops[1] + 1);
+                    if (gl) {
+                        gl->_mTwoStop = YES;
+                        memcpy(gl->_mStopRgba, stops[0] + 1, 4 * sizeof(double));
+                        memcpy(gl->_mStopRgba + 4, stops[1] + 1, 4 * sizeof(double));
                     }
                 }
-                if (a) CGColorRelease(a);
-                if (b) CGColorRelease(b);
-                CGColorSpaceRelease(device);
+                if (!gl || !gl->_mUnitLocs) {
+                    gradient.locations = unitGradientLocations();
+                    if (gl) gl->_mUnitLocs = YES;
+                }
+            } else {
+                NSMutableArray *colors = [NSMutableArray arrayWithCapacity:total];
+                NSMutableArray *locations = [NSMutableArray arrayWithCapacity:total];
+                for (size_t i = 0; i < total; ++i) {
+                    const double *v = stops[i];
+                    [colors addObject:(__bridge id)srgb(v + 1)];
+                    [locations addObject:@(v[0])];
+                }
+                if (s->args[4] > 1 && total == 2) {
+                    CGColorSpaceRef device = deviceRgbSpace();
+                    CGColorRef a = CGColorCreateCopyByMatchingToColorSpace(device,kCGRenderingIntentDefault,(__bridge CGColorRef)colors[0],NULL);
+                    CGColorRef b = CGColorCreateCopyByMatchingToColorSpace(device,kCGRenderingIntentDefault,(__bridge CGColorRef)colors[1],NULL);
+                    if (a && b && CGColorGetNumberOfComponents(a) == 4 && CGColorGetNumberOfComponents(b) == 4) {
+                        const CGFloat *from = CGColorGetComponents(a), *to = CGColorGetComponents(b);
+                        [colors removeAllObjects];
+                        [locations removeAllObjects];
+                        for (NSUInteger i = 0; i < (NSUInteger)s->args[4]; ++i) {
+                            CGFloat f = i / (s->args[4]-1), components[4];
+                            for (NSUInteger k = 0; k < 4; ++k) components[k] = from[k] + (to[k]-from[k])*f;
+                            CGColorRef sample = CGColorCreate(device,components);
+                            [colors addObject:CFBridgingRelease(sample)];
+                            [locations addObject:@(stops[0][0]+(stops[1][0]-stops[0][0])*f)];
+                        }
+                    }
+                    if (a) CGColorRelease(a);
+                    if (b) CGColorRelease(b);
+                }
+                gradient.colors = colors;
+                gradient.locations = locations;
+                if (gl) { gl->_mTwoStop = NO; gl->_mUnitLocs = NO; }
             }
-            gradient.colors = colors;
-            gradient.locations = locations;
-            gradient.startPoint = CGPointMake(s->args[0],s->args[1]);
-            gradient.endPoint = CGPointMake(s->args[2],s->args[3]);
-            if (s->kind == 16) gradient.type = kCAGradientLayerRadial;
-            if (s->kind == 17) {
-                if (@available(macOS 10.14, *)) gradient.type = kCAGradientLayerConic;
+            CGPoint startPt = CGPointMake(s->args[0], s->args[1]);
+            CGPoint endPt = CGPointMake(s->args[2], s->args[3]);
+            if (gl) {
+                if (!CGPointEqualToPoint(gl->_mStart, startPt)) { gl->_mStart = startPt; gl.startPoint = startPt; }
+                if (!CGPointEqualToPoint(gl->_mEnd, endPt)) { gl->_mEnd = endPt; gl.endPoint = endPt; }
+                if (gl->_mKind != s->kind) {
+                    gl->_mKind = s->kind;
+                    if (s->kind == 16) gl.type = kCAGradientLayerRadial;
+                    else if (s->kind == 17) {
+                        if (@available(macOS 10.14, *)) gl.type = kCAGradientLayerConic;
+                        else gl.type = kCAGradientLayerAxial;
+                    } else gl.type = kCAGradientLayerAxial;
+                }
+                double radius = 0;
+                CACornerMask mask = kAllCorners;
+                if (uniformCorners(s->radii, &radius, &mask) && !((s->flags & 8) && radius > 0)) {
+                    if (gl->_mHasMask) { retireObject(gl.mask); gl.mask = nil; gl->_mHasMask = NO; }
+                    BOOL smooth = (s->flags & 1) != 0;
+                    if (gl->_mRadius != radius) { gl->_mRadius = radius; gl.cornerRadius = radius; }
+                    if (gl->_mCorners != mask) { gl->_mCorners = mask; gl.maskedCorners = mask; }
+                    if (gl->_mSmooth != smooth) {
+                        gl->_mSmooth = smooth;
+                        if (@available(macOS 10.15, *)) gl.cornerCurve = smooth ? kCACornerCurveContinuous : kCACornerCurveCircular;
+                    }
+                    BOOL clips = radius > 0;
+                    if (gl->_mClips != clips) { gl->_mClips = clips; gl.masksToBounds = clips; }
+                } else {
+                    CAShapeLayer *shapeMask = [gl.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)gl.mask : dequeueShape(display);
+                    CGPathRef path = shape(bounds, s->radii, 0);
+                    shapeMask.frame = bounds;
+                    shapeMask.path = path;
+                    CGPathRelease(path);
+                    if (gl->_mRadius != 0) { gl->_mRadius = 0; gl.cornerRadius = 0; }
+                    if (gl->_mCorners != kAllCorners) { gl->_mCorners = kAllCorners; gl.maskedCorners = kAllCorners; }
+                    if (gl->_mSmooth) {
+                        gl->_mSmooth = NO;
+                        if (@available(macOS 10.15, *)) gl.cornerCurve = kCACornerCurveCircular;
+                    }
+                    if (gl->_mClips) { gl->_mClips = NO; gl.masksToBounds = NO; }
+                    if (gl.mask != shapeMask) {
+                        if (gl->_mHasMask) retireObject(gl.mask);
+                        gl.mask = shapeMask;
+                    }
+                    gl->_mHasMask = YES;
+                }
+            } else {
+                gradient.startPoint = startPt;
+                gradient.endPoint = endPt;
+                if (s->kind == 16) gradient.type = kCAGradientLayerRadial;
+                if (s->kind == 17) {
+                    if (@available(macOS 10.14, *)) gradient.type = kCAGradientLayerConic;
+                }
+                clipSurface(layer,bounds,s);
             }
-            clipSurface(layer,bounds,s);
             break;
         }
         case 26: {
@@ -1401,8 +1639,6 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CGFloat bandLen = s->args[0], duration = s->args[1];
             CGFloat areaW = s->args[2], areaH = s->args[3];
             CGFloat ox = s->args[4], oy = v[0], scale = MAX(1.0, s->args[5]);
-            CGColorRef shine = srgb(v + 1);
-            CGColorRef fill = srgb(v + 5);
             layer.backgroundColor = srgb(s->color);
             double radius = 0;
             CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
@@ -1432,7 +1668,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CALayer *bandLayer = layer.sublayers.firstObject ?: CALayer.layer;
             bandLayer.frame = vertical ? CGRectMake(-ox, -oy - bandLen, areaW, bandLen) : CGRectMake(-ox - bandLen, -oy, bandLen, areaH);
             bandLayer.contentsScale = scale;
-            CGImageRef bandImg = shimmerBandImage(fill, shine, bandLen, vertical);
+            CGImageRef bandImg = shimmerBandImage(v + 5, v + 1, bandLen, vertical);
             bandLayer.contents = (__bridge id)bandImg;
             if (bandImg) CGImageRelease(bandImg);
             CGFloat travel = (vertical ? areaH : areaW) + bandLen;

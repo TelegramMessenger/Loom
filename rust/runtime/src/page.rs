@@ -620,6 +620,39 @@ impl<'doc> Page<'doc> {
         Ok((self.snapshot()?, changes))
     }
 
+    pub fn takes_click(&mut self, point: Point, paints_background: bool) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .is_some_and(|state| state.view.takes_click(point, paints_background)))
+    }
+
+    pub fn foreground_hit(&mut self, point: Point) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .is_some_and(|state| state.view.foreground_hit(point)))
+    }
+
+    pub fn hides_native(&mut self, instance: u32) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_ref()
+            .is_some_and(|state| state.view.hides_native(instance, |_| true)))
+    }
+
+    fn sync_controls(&mut self) -> Result<()> {
+        let interaction = self.interaction.get_or_insert_with(Box::default);
+        if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
+            interaction.view.sync(&self.session, &mut self.layout)?;
+            interaction.revision = self.revision;
+        }
+        Ok(())
+    }
+
     fn control(
         &mut self,
         inputs: &[TimedInput<'_>],
@@ -629,11 +662,8 @@ impl<'doc> Page<'doc> {
     ) -> Result<()> {
         self.failed = true;
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-            let interaction = self.interaction.get_or_insert_with(Box::default);
-            if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
-                interaction.view.sync(&self.session, &mut self.layout)?;
-                interaction.revision = self.revision;
-            }
+            self.sync_controls()?;
+            let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
             for choice in &mut interaction.view.choices {
                 choice.scroll(|instance| {
                     let element = self.layout.element(instance as usize).unwrap_or_default();

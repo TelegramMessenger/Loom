@@ -663,6 +663,7 @@ public final class Element {
     }
     var layoutPriority: CGFloat { styleValue.rare?.v.layout?.v.priority ?? 0 }
     @inlinable public var style: ElementStyle { ElementStyle(self) }
+    @inline(__always) package func withStyle<R>(_ body: (borrowing Style) -> R) -> R { body(styleValue) }
 
     @inline(__always)
     func updateStyle(_ body: (inout Style) -> Void) {
