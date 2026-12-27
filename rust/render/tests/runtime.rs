@@ -2591,6 +2591,43 @@ ZStack(alignment: .bottom) {
 }
 
 #[test]
+fn a_view_that_leaves_shrinks_around_the_center_where_it_is_shown() {
+    use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
+    for (look, center) in [
+        ("", [50., 40.]),
+        (".offset(x: 6, y: -4)", [56., 36.]),
+        (".anchor(x: 0, y: 0).scale(0.5)", [45., 35.]),
+        (".keyframes(scale: [0, 1], duration: 1)", [50., 40.]),
+        (".offset(x: 6, y: -4).keyframes(scale: [0, 1], duration: 1)", [56., 36.]),
+    ] {
+        let source = format!(r##"
+meta structuralAnimation = 0
+state shown = true
+ZStack(alignment: .topLeading) {{
+    ZStack(alignment: .topLeading) {{
+        if shown {{
+            Rect().fill("#ff0000").frame(width: 20, height: 20){look}.transition("|shrink@0.5/1/linear")
+        }}
+    }}.frame(width: 40, height: 40).margin(leading: 40, top: 30)
+}}.frame(width: 100, height: 100)
+"##);
+        let bytes = compiled(&source);
+        let mut surface = Surface { viewport: Size { width: 100., height: 100. }, now: 1., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 1.5;
+        page.step(&[], &[], surface, &mut Room).unwrap();
+        page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room).unwrap();
+        surface.now = 1.75;
+        let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+        let [sample] = &shown.display.drawing().unwrap().exits.samples[..] else { panic!("{look}") };
+        let frame = sample.frame;
+        assert!(sample.pose.scale < 1., "{look}");
+        assert_eq!([frame.x + frame.width / 2., frame.y + frame.height / 2.], center, "{look}");
+        assert_eq!(sample.zoom, look.contains("keyframes").then_some((1.5, center)), "{look}");
+    }
+}
+
+#[test]
 fn last_transitioning_element_keeps_its_follower_order_while_exiting() {
     use loom_runtime::{
         model::SlotId,

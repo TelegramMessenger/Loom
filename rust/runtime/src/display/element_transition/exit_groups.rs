@@ -207,10 +207,11 @@ impl PageLayout {
             return None;
         }
         let track = self.movers.channel_track(element, Channel::Scale)?;
-        let frame = self.layout.tree.n(element).frame;
+        let node = self.layout.tree.n(element);
+        let (frame, [x, y]) = (node.frame, self.content_origin(node.parent, true));
         let center = [
-            t.tx + t.a * (frame.x + frame.width / 2.),
-            t.ty + t.d * (frame.y + frame.height / 2.),
+            t.tx + t.a * (x + frame.x + frame.width / 2.),
+            t.ty + t.d * (y + frame.y + frame.height / 2.),
         ];
         ExitScale::capture(track, time, center)
     }
@@ -372,6 +373,16 @@ impl PageLayout {
             element = node.parent;
         }
         origin
+    }
+
+    fn turned_frame(&self, element: u32, frame: Frame) -> Frame {
+        let turn = self.movers.shown(element).map_or_else(|| self.turn(element), |shown| shown.turn);
+        if turn == Turn::STILL || self.matching.arriving_frame(element).is_some() {
+            return frame;
+        }
+        let center = Frame { x: frame.x + frame.width / 2., y: frame.y + frame.height / 2., width: 0., height: 0. };
+        let placed = self.turned(element, turn, frame).bounds(center);
+        Frame { x: frame.x + placed.x - center.x, y: frame.y + placed.y - center.y, ..frame }
     }
 
     fn shown_frame(&self, element: u32) -> Frame {
@@ -702,7 +713,7 @@ impl ExitGroups {
             start: range.start,
             end: range.end,
             element,
-            frame,
+            frame: page.turned_frame(element, frame),
             row: page.row_around(element),
             departure,
         });
