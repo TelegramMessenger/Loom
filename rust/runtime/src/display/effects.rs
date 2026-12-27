@@ -1175,6 +1175,11 @@ impl Effects {
         60.0 + 3.0 * self.blur + self.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
     }
 
+    pub(crate) fn ink_reach(&self) -> f64 {
+        let shadow = self.shadow.map_or(0.0, |s| 3.0 * s.radius + s.offset[0].abs().max(s.offset[1].abs()));
+        self.spread() - 60.0 + 3.0 * self.plain_shadow + shadow
+    }
+
     pub(crate) fn roams(&self) -> bool {
         self.motions.is_some() || self.matrix.is_some() || self.cube.is_some() || self.tilt.is_some() || self.body.is_some() || self.soft.is_some() || self.replicas.is_some_and(|r| r.count > 1)
     }

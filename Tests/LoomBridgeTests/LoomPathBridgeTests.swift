@@ -46,6 +46,7 @@ final class LoomPathBridgeTests: XCTestCase {
         let kept = try LoomBridgeObject(loom_nav_grid_new(frame()))
         let path = loom_nav_grid_path(kept.id, LoomNavSegment(from_x: 1, from_z: 1, to_x: 7, to_z: 7, radius: 0), 100, 100)
         XCTAssertEqual(path.count, 2)
+        XCTAssertEqual([path.x, path.z, path.to_x, path.to_z], [1, 1, 7, 7])
         for length in [0, 3, 5] {
             var points = [Float](repeating: 7, count: length)
             XCTAssertEqual(loom_nav_grid_points(kept.id, &points, length), LOOM_BRIDGE_REFUSED)
@@ -111,6 +112,21 @@ final class LoomPathBridgeTests: XCTestCase {
         }
         XCTAssertTrue(finder.findPath(width: 16, height: 16, blocked: [UInt8](repeating: 0, count: 256), from: [0, 0], to: [15, 15], into: &path))
         XCTAssertEqual(path.capacity, capacity)
+    }
+
+    func testRoutesOfOneTwoAndManyPointsAreWhole() throws {
+        let grid = try grid()
+        XCTAssertEqual(grid.path(from: [2, 2], to: [2, 2], radius: 0.4), LoomNavPath(points: [[2, 2]], reached: true))
+        XCTAssertEqual(grid.path(from: [2, 2], to: [40, 2], radius: 0.4), LoomNavPath(points: [[2, 2], [32, 2]], reached: false))
+        let walls = (0..<7).compactMap { LoomNavShape(boxX: $0 % 2 == 0 ? 14 : 18, z: Float($0) * 4 + 4, width: 28, depth: 0.5) }
+        grid.update(blocked: walls, open: [])
+        for _ in 0..<2 {
+            let far = try XCTUnwrap(grid.path(from: [2, 2], to: [2, 30], radius: 0.4))
+            XCTAssertGreaterThan(far.points.count, 14)
+            XCTAssertEqual([far.points.first, far.points.last], [[2, 2], [2, 30]])
+            XCTAssertEqual(Set(far.points).count, far.points.count)
+            XCTAssertEqual(grid.path(from: [2, 2], to: [5, 2.5], radius: 0.4)?.points, [[2, 2], [5, 2.5]])
+        }
     }
 
     func testAFreedObjectOrOneOfAnotherKindFails() throws {

@@ -370,13 +370,14 @@ fn off_grid(bounds: Frame, scale: f64) -> bool {
 pub(super) struct Pen<'a> {
     pub(super) element: u32,
     pub(super) instance: u32,
+    pub(super) unseen: bool,
     pub(super) into: &'a mut Scene,
 }
 
 #[cfg(test)]
 impl Scene {
     pub(super) fn pen(&mut self, element: u32, instance: u32) -> Pen<'_> {
-        Pen { element, instance, into: self }
+        Pen { element, instance, unseen: false, into: self }
     }
 }
 
@@ -405,7 +406,9 @@ impl Pen<'_> {
     }
 
     pub(super) fn again(&mut self, seconds: f64) {
-        self.into.wake = Some(self.into.wake.map_or(seconds, |wake| wake.min(seconds)));
+        if !self.unseen {
+            self.into.wake = Some(self.into.wake.map_or(seconds, |wake| wake.min(seconds)));
+        }
     }
 
     pub(super) fn endless(&mut self, seconds: f64) {
@@ -1326,7 +1329,7 @@ impl Traversal<'_> {
                 if matches!(kind, Kind::Text | Kind::Image) && !empty(frame)
                     && (!empty(crossing(frame, scope.clip)) || scope.presenting && self.layout.tree.ink_in_range(e, frame, scope.clip))
                 {
-                    let mut pen = Pen { element: e, instance: self.instance_of(e), into };
+                    let mut pen = Pen { element: e, instance: self.instance_of(e), unseen: false, into };
                     self.put_content(e, kind, paint, None, frame, ink, grid, scope.clip, &mut pen);
                 }
             } else if !empty(scope.clip) {
@@ -1663,7 +1666,7 @@ impl Traversal<'_> {
             return;
         }
         let above = into.open.len();
-        let mut pen = Pen { element: e, instance: self.instance_of(e), into };
+        let mut pen = Pen { element: e, instance: self.instance_of(e), unseen: false, into };
         let swap = self.open_swap(e, scope, frame, &mut pen);
         let row_flight = if transforms && !self.row_flights.is_empty() {
             self.row_flight(e)
@@ -1837,6 +1840,11 @@ impl Traversal<'_> {
         let seen = !transparent && !empty(wide)
             && (!empty(crossing(wide, clip)) || scope.presenting && self.layout.tree.ink_in_range(e, wide, clip));
         let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
+        let inked = widened_clip(frame, spread - effects.map_or(0.0, |fx| fx.spread() - fx.ink_reach()));
+        pen.unseen = empty(crossing(inked, clip)) && !(scope.presenting && self.layout.tree.ink_in_range(e, inked, clip))
+            && kind != Kind::VoiceBlob && !effects.is_some_and(Effects::roams)
+            && !(scope.transforms && (self.poses.contains_key(&e) || entrance.is_some()
+                || self.matching.transform(e).is_some() || self.row_flight(e).is_some()));
         if seen {
             if kind == Kind::HScroll && !empty(frame) && !empty(crossing(frame, clip)) {
                 pen.into.hscrolls.push(e);
@@ -2317,7 +2325,7 @@ impl Traversal<'_> {
 
     fn show_picked_tab(&mut self, e: u32, tab: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
         let ink = self.inherited_ink(tab, e, scope.ink);
-        self.put_picked_tab(tab, scope.origin, &mut Pen { element: tab, instance: self.instance_of(tab), into });
+        self.put_picked_tab(tab, scope.origin, &mut Pen { element: tab, instance: self.instance_of(tab), unseen: false, into });
         self.compose(tab, &Scope { ink, ..*scope }, grid, into);
     }
 

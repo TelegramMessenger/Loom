@@ -119,7 +119,7 @@ struct Presenter {
     first_child: Map<(usize, u32), (usize, u64)>,
     by_place: Map<tree::Key, usize>,
     by_id: Map<u64, usize>,
-    inside: HashMap<u64, bool>,
+    inside: Map<u64, bool>,
 }
 
 fn recycle<K, V, S: Default>(map: &mut HashMap<K, V, S>) {
@@ -136,6 +136,10 @@ fn open() -> LoomBridgeAnswer {
 
 pub(crate) type Sink =
     extern "C" fn(usize, u32, u64, u64, u32, &Style, *const u8, usize, *const u64, usize) -> bool;
+
+fn send_style(sink: Sink, context: usize, event: u32, id: u64, style: &Style) -> bool {
+    sink(context, event, id, 0, 0, style, [].as_ptr(), 0, [].as_ptr(), 0)
+}
 
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     let (bytes, length) = if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
