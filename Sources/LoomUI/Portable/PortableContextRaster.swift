@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -44,19 +45,12 @@ final class LoomContextTexts {
 final class LoomContextInkRaster {
     struct State {
         var transform: LoomTransform
-        var box: CGRect
-        var cover: LoomLayerCoverage?
         var fill = LoomColor.black
         var stroke = LoomColor.black
         var width: CGFloat = 1
         var cap = LoomStrokeCap.butt
         var join = LoomStrokeJoin.miter
         var dash: [CGFloat] = []
-    }
-
-    private struct Cover {
-        let box: CGRect
-        let coverage: LoomLayerCoverage
     }
 
     private(set) var canvas: LoomLayerCanvas
@@ -67,13 +61,23 @@ final class LoomContextInkRaster {
     init(canvas: LoomLayerCanvas, region: CGRect, scale: CGFloat, texts: LoomContextTexts) {
         self.canvas = canvas
         self.texts = texts
-        state = State(transform: LoomTransform(scaleX: scale, y: scale), box: region.intersection(canvas.frame))
+        state = State(transform: LoomTransform(scaleX: scale, y: scale))
+        if region != canvas.frame { change(LOOM_INK_CLIP, region.intersection(canvas.frame)) }
     }
 
-    func save() { saved.append(state) }
+    private func change(_ operation: Int, _ frame: CGRect = .zero) {
+        canvas.edit { loom_picture_layer_ink_state($0, UInt32(operation), LoomPictureRect(frame), LoomPicturePixel(LoomLayerRaster.premultiplied(state.fill))) }
+    }
+
+    func save() {
+        saved.append(state)
+        change(LOOM_INK_SAVE)
+    }
 
     func restore() {
-        if let last = saved.popLast() { state = last }
+        guard let last = saved.popLast() else { return }
+        state = last
+        change(LOOM_INK_RESTORE)
     }
 
     func concatenate(_ transform: LoomTransform) { state.transform = transform.concatenating(state.transform) }
@@ -83,11 +87,6 @@ final class LoomContextInkRaster {
     private var isUpright: Bool { state.transform.b == 0 && state.transform.c == 0 }
 
     private func device(_ point: CGPoint) -> CGPoint { LoomLayerRaster.apply(state.transform, point) }
-
-    private func pixels(_ area: CGRect) -> (columns: Range<Int>, rows: Range<Int>)? {
-        guard !area.isNull, area.width >= 1, area.height >= 1 else { return nil }
-        return (Int(area.minX) ..< Int(area.maxX), Int(area.minY) ..< Int(area.maxY))
-    }
 
     private func path(_ shape: LoomContextCanvas.Shape) -> LoomShapePath {
         var path = LoomShapePath()
@@ -100,181 +99,42 @@ final class LoomContextInkRaster {
         return path
     }
 
-    private func lines(_ shape: LoomContextCanvas.Shape) -> [LoomLayerRaster.Line] {
-        LoomLayerRaster.polylines(path(shape), unit: unit)
-    }
-
-    private func cover(_ polygons: [[CGPoint]], evenOdd: Bool) -> Cover? {
-        var bounds = CGRect.null
-        for polygon in polygons {
-            for point in polygon where point.x.isFinite && point.y.isFinite { bounds = bounds.union(CGRect(origin: point, size: .zero)) }
+    private func draw(_ shape: LoomContextCanvas.Shape, _ operation: Int, width: CGFloat = 0) {
+        if operation != LOOM_INK_STROKE, case let .rect(rect) = shape, isUpright {
+            change(operation, LoomLayerRaster.box(rect.standardized, state.transform))
+            return
         }
-        guard !bounds.isNull else { return nil }
-        let area = bounds.integral.intersection(state.box)
-        guard let pixels = pixels(area), LoomLayerCanvas.holds(area) else { return nil }
-        return Cover(box: area, coverage: LoomLayerRaster.coverage(of: polygons, evenOdd: evenOdd, in: pixels).inLevels)
+        let style = LoomPicturePathStyle(fill: LoomPicturePixel(LoomLayerRaster.premultiplied(state.fill)),
+                                         stroke: LoomPicturePixel(LoomLayerRaster.premultiplied(state.stroke)),
+                                         width: Double(width), miter: 10, start: 0, end: 1, cap: UInt32(state.cap.rawValue),
+                                         join: UInt32(state.join.rawValue), even_odd: false)
+        let elements = path(shape).layerElements, dash = state.dash.map { Double($0) }
+        canvas.edit { loom_picture_layer_ink_path($0, UInt32(operation), LoomPictureTransform(state.transform), style,
+                                                         elements, elements.count, dash, dash.count) }
     }
 
-    private func cover(upright rect: CGRect) -> Cover? {
-        let area = rect.integral.intersection(state.box)
-        guard let (columns, rows) = pixels(area) else { return nil }
-        var coverage = LoomLayerCoverage(top: rows.lowerBound), last: CGFloat?
-        for row in rows {
-            let down = max(0, min(rect.maxY, CGFloat(row + 1)) - max(rect.minY, CGFloat(row)))
-            if down == last {
-                coverage.repeatRow()
-                continue
-            }
-            for column in columns {
-                let across = max(0, min(rect.maxX, CGFloat(column + 1)) - max(rect.minX, CGFloat(column)))
-                coverage.add(column ..< column + 1, Float(across * down))
-            }
-            coverage.endRow()
-            last = down
-        }
-        return Cover(box: area, coverage: coverage)
-    }
+    func fill(_ shape: LoomContextCanvas.Shape) { draw(shape, LOOM_INK_FILL) }
 
-    private func cover(_ shape: LoomContextCanvas.Shape) -> Cover? {
-        if case let .rect(rect) = shape, isUpright { return cover(upright: LoomLayerRaster.box(rect.standardized, state.transform)) }
-        return cover(lines(shape).map { line in line.points.map(device) }, evenOdd: false)
-    }
+    func stroke(_ shape: LoomContextCanvas.Shape, width: CGFloat) { draw(shape, LOOM_INK_STROKE, width: width) }
 
-    private func blend(_ color: LoomColor, over cover: Cover?) {
-        guard let cover else { return }
-        canvas.fill(LoomLayerRaster.premultiplied(color), over: cover.coverage.masked(by: state.cover))
-    }
-
-    func fill(_ shape: LoomContextCanvas.Shape) { blend(state.fill, over: cover(shape)) }
-
-    func stroke(_ shape: LoomContextCanvas.Shape, width: CGFloat) {
-        guard width > 0, unit > 0 else { return }
-        let look = LoomShapeLayer.Look(path: LoomShapePath(), fill: nil, stroke: state.stroke, lineWidth: width, cap: state.cap, join: state.join,
-                                       miterLimit: 10, rule: .winding, strokeStart: 0, strokeEnd: 1, scale: 1)
-        var drawn = lines(shape)
-        if !state.dash.isEmpty { drawn = Self.dashed(drawn, state.dash, measured: LoomLayerRaster.polylines(Self.chorded(path(shape)), unit: 1)) }
-        let outlines = LoomLayerRaster.outline(drawn, look, unit: unit)
-        let polygons = outlines.map { polygon in LoomLayerRaster.oriented(polygon.map(device)) }
-        blend(state.stroke, over: cover(polygons, evenOdd: false))
-    }
-
-    private static func chorded(_ path: LoomShapePath) -> LoomShapePath {
-        var result = LoomShapePath(), start = CGPoint.zero, last = CGPoint.zero
-        func add(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, _ depth: Int) {
-            let across = d.x - a.x, down = d.y - a.y, chord = hypot(across, down)
-            func off(_ p: CGPoint) -> CGFloat { chord > 0 ? abs((p.x - a.x) * down - (p.y - a.y) * across) / chord : hypot(p.x - a.x, p.y - a.y) }
-            guard depth < 8, off(b) > 0.6 || off(c) > 0.6 else { return result.elements.append(.line(d)) }
-            func middle(_ p: CGPoint, _ q: CGPoint) -> CGPoint { CGPoint(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2) }
-            let ab = middle(a, b), bc = middle(b, c), cd = middle(c, d)
-            let abc = middle(ab, bc), bcd = middle(bc, cd), half = middle(abc, bcd)
-            add(a, ab, abc, half, depth + 1)
-            add(half, bcd, cd, d, depth + 1)
-        }
-        for element in path.elements {
-            switch element {
-            case let .move(point):
-                result.elements.append(element)
-                (start, last) = (point, point)
-            case let .line(point):
-                result.elements.append(element)
-                last = point
-            case let .curve(first, second, end):
-                add(last, first, second, end, 0)
-                last = end
-            case .close:
-                result.elements.append(element)
-                last = start
-            }
-        }
-        return result
-    }
-
-    private static func length(_ line: LoomLayerRaster.Line) -> CGFloat {
-        let walk = line.closed ? line.points + [line.points[0]] : line.points
-        return zip(walk, walk.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
-    }
-
-    private static func dashed(_ lines: [LoomLayerRaster.Line], _ pattern: [CGFloat], measured: [LoomLayerRaster.Line]) -> [LoomLayerRaster.Line] {
-        let lengths = pattern.count % 2 == 0 ? pattern : pattern + pattern
-        let total = lengths.reduce(0, +)
-        guard total > 0.001, total.isFinite, lengths.allSatisfy({ $0 >= 0 }) else { return lines }
-        var result: [LoomLayerRaster.Line] = []
-        for (number, line) in lines.enumerated() {
-            let walk = line.closed ? line.points + [line.points[0]] : line.points
-            let chords = number < measured.count ? length(measured[number]) : 0
-            let stretch = chords > 0 ? min(1.05, max(1, length(line) / chords)) : 1
-            var index = 0, left = lengths[0] * stretch, dash: [CGPoint] = []
-            for (a, b) in zip(walk, walk.dropFirst()) {
-                let length = hypot(b.x - a.x, b.y - a.y)
-                guard length > 0, length < 100_000 else { continue }
-                func point(_ at: CGFloat) -> CGPoint { CGPoint(x: a.x + (b.x - a.x) * at / length, y: a.y + (b.y - a.y) * at / length) }
-                var travelled: CGFloat = 0
-                while travelled < length {
-                    let step = min(left, length - travelled), isOn = index % 2 == 0
-                    if isOn, dash.isEmpty { dash = [point(travelled)] }
-                    travelled += step
-                    left -= step
-                    if isOn { dash.append(point(travelled)) }
-                    guard left <= 0 else { continue }
-                    if !dash.isEmpty { result.append(LoomLayerRaster.Line(points: dash)) }
-                    dash = []
-                    index = (index + 1) % lengths.count
-                    left = lengths[index] * stretch
-                }
-            }
-            if !dash.isEmpty { result.append(LoomLayerRaster.Line(points: dash)) }
-        }
-        return result
-    }
-
-    private func narrow(to cover: Cover?) {
-        (state.box, state.cover) = (cover?.box ?? .zero, cover?.coverage.masked(by: state.cover))
-    }
-
-    func clip(to shape: LoomContextCanvas.Shape) {
-        if case let .rect(rect) = shape, isUpright, state.cover == nil {
-            let area = LoomLayerRaster.box(rect.standardized, state.transform)
-            let edges = [area.minX, area.minY, area.maxX, area.maxY]
-            if edges.allSatisfy({ abs($0 - $0.rounded()) < 0.001 }) {
-                let shared = area.integral.intersection(state.box)
-                state.box = shared.isNull ? .zero : shared
-                return
-            }
-        }
-        narrow(to: cover(shape))
-    }
+    func clip(to shape: LoomContextCanvas.Shape) { draw(shape, LOOM_INK_CLIP) }
 
     func clip(to rect: CGRect, mask: LoomPixelImage) {
-        let area = LoomLayerRaster.box(rect, state.transform).integral.intersection(state.box)
-        guard rect.width > 0, rect.height > 0, unit > 0, let (columns, rows) = pixels(area), let grid = LoomPixelGrid(mask) else { return narrow(to: nil) }
-        let inverse = state.transform.inverted(), edge = LoomLayerRaster.Round(rect, radius: 0, state.transform)
-        let across = CGFloat(grid.width) / rect.width, down = CGFloat(grid.height) / rect.height
-        var coverage = LoomLayerCoverage(top: rows.lowerBound)
-        for row in rows {
-            for column in columns {
-                let point = LoomLayerRaster.apply(inverse, CGPoint(x: CGFloat(column) + 0.5, y: CGFloat(row) + 0.5))
-                let inside = edge.coverage(point)
-                if inside > 0 { coverage.add(column ..< column + 1, inside * grid.smooth((point.x - rect.minX) * across, (rect.maxY - point.y) * down).w) }
-            }
-            coverage.endRow()
+        draw(mask, rect, LoomLayerRaster.box(rect, state.transform), LOOM_INK_MASK)
+    }
+
+    private func draw(_ picture: LoomPixelImage, _ frame: CGRect, _ bounds: CGRect, _ operation: Int) {
+        canvas.draw(picture) { id, rows, pixels in
+            loom_picture_layer_ink_image(id, rows, pixels, pixels.count, UInt32(operation), LoomPictureRect(bounds), LoomPictureRect(frame),
+                                        LoomPictureTransform(state.transform.inverted()), Double(unit))
         }
-        narrow(to: Cover(box: area, coverage: coverage))
     }
 
     private func composite(_ image: LoomPixelImage, in frame: CGRect) {
         let box = LoomLayerRaster.box(frame, state.transform), size = CGSize(width: image.width, height: image.height)
         let whole = CGRect(origin: CGPoint(x: box.minX.rounded(), y: box.minY.rounded()), size: size)
         let isAligned = isUpright && state.transform.a > 0 && state.transform.d > 0 && [box.minX - whole.minX, box.minY - whole.minY, box.width - size.width, box.height - size.height].allSatisfy { abs($0) < 0.001 }
-        let area = (isAligned ? whole : box.integral).intersection(state.box)
-        guard let (columns, rows) = pixels(area) else { return }
-        if isAligned {
-            guard let grid = LoomPixelGrid(image) else { return }
-            let start = Int(whole.minY) * grid.bytesPerRow + Int(whole.minX) * 4
-            canvas.composite(columns, rows, over: state.cover) { column, row in grid.pixels[pixel: row * grid.bytesPerRow + column * 4 - start] }
-        } else if var scratch = LoomLayerCanvas(covering: area) {
-            LoomLayerRaster.draw(image, in: frame, into: &scratch, state.transform, nearest: false, tint: nil, clip: nil)
-            canvas.composite(columns, rows, over: state.cover) { column, row in scratch.pixels[(row - scratch.top) * scratch.width + column - scratch.left] }
-        }
+        draw(image, frame, isAligned ? whole : box, isAligned ? LOOM_INK_COMPOSITE : LOOM_INK_IMAGE)
     }
 
     func draw(_ text: LoomContextText, dirtyRect: CGRect) {
@@ -312,7 +172,9 @@ final class LoomContextInkRaster {
     }
 
     func draw(_ ink: LoomContextInk, dirtyRect: CGRect) {
-        guard unit > 0, let picture = ink.picture(in: dirtyRect.intersection(LoomLayerRaster.box(state.box, state.transform.inverted())), scale: unit) else { return }
+        let bounds = canvas.layer.use(loom_picture_layer_ink_bounds)
+        let box = CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
+        guard unit > 0, let picture = ink.picture(in: dirtyRect.intersection(LoomLayerRaster.box(box, state.transform.inverted())), scale: unit) else { return }
         composite(picture.image, in: picture.frame)
     }
 }

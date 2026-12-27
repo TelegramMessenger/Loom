@@ -319,9 +319,9 @@ if arguments[1] == "heavy" {
         case 2: cases.joined("\(index)")
         case 3: cases.painted("\(index)")
         case 4, 5: cases.picture("\(index)")
-        case 6, 7: cases.layers()
-        case 8: cases.drawnLayer()
-        default: cases.ink()
+        case 6, 7: cases.layers(index)
+        case 8: cases.drawnLayer(index)
+        default: cases.ink(index)
         }
     }
 }

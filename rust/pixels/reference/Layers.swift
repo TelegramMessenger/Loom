@@ -112,7 +112,8 @@ extension Cases {
         return path
     }
 
-    mutating func write(_ kind: Int, _ box: [Int], _ log: LayerLog, _ canvas: [UInt8]) {
+    mutating func write(_ kind: Int, _ box: [Int], _ log: LayerLog, _ canvas: [UInt8], sample: Int? = nil) {
+        if let sample, sample < 1000 { answers.add("layer-\(sample)", canvas) }
         output.add([kind] + box)
         output.add(log.numbers)
         output.add([log.images.count])
@@ -123,7 +124,7 @@ extension Cases {
         output.add(canvas)
     }
 
-    func bytes(_ canvas: LoomLayerCanvas) -> [UInt8] { canvas.pixels.flatMap { [$0.x, $0.y, $0.z, $0.w] } }
+    func bytes(_ canvas: LoomLayerCanvas) -> [UInt8] { LoomPixelGrid(canvas.image()!)!.pixels }
 
     private mutating func round(_ log: inout LayerLog, _ rect: CGRect, _ transform: LoomTransform) -> LoomLayerRaster.Round {
         let radius = CGFloat(dice.pick([0, 0, 2, 7.5, 100, -3])), corners = corners()
@@ -131,7 +132,7 @@ extension Cases {
         return LoomLayerRaster.Round(rect, radius: radius, corners: corners, transform)
     }
 
-    mutating func layers() {
+    mutating func layers(_ index: Int) {
         let width = dice.pick([1, 3, 16, 40, 57]), height = dice.pick([1, 2, 17, 38]), side = Double(max(width, height))
         let left = dice.pick([0, 0, -7, 12]), top = dice.pick([0, 0, -9, 5])
         var stack = [LoomLayerCanvas(covering: CGRect(x: left, y: top, width: width, height: height))!], log = LayerLog()
@@ -154,7 +155,7 @@ extension Cases {
                 log.add(5)
                 log.add(transform.inverted())
                 let round = round(&log, rect, transform)
-                stack[last].keep(LoomLayerRaster.coverage(over: stack[last].whole, transform, [round]) { round.coverage($0) })
+                stack[last].keep(round)
             case 6, 7:
                 let rect = rect(side), hasHole = dice.chance(40), color = color()
                 guard isDrawable(rect, transform) else { continue }
@@ -165,9 +166,9 @@ extension Cases {
                 let outer = round(&log, rect, transform)
                 if hasHole {
                     let inner = round(&log, rect.insetBy(dx: CGFloat(dice.length(0, 5)), dy: CGFloat(dice.length(0, 5))), transform)
-                    stack[last].fill(LoomLayerRaster.premultiplied(color), over: LoomLayerRaster.coverage(rect, transform, on: stack[last], [outer, inner]) { outer.coverage($0) * (1 - inner.coverage($0)) })
+                    stack[last].fill(LoomLayerRaster.premultiplied(color), outer, hole: inner)
                 } else {
-                    stack[last].fill(LoomLayerRaster.premultiplied(color), over: LoomLayerRaster.coverage(rect, transform, on: stack[last], [outer]) { outer.coverage($0) })
+                    stack[last].fill(LoomLayerRaster.premultiplied(color), outer)
                 }
             case 8, 9, 10:
                 let picture = image(), rect = dice.chance(40) ? CGRect(x: dice.length(-4, side), y: dice.length(-4, side), width: Double(picture.width), height: Double(picture.height)) : rect(side)
@@ -185,10 +186,10 @@ extension Cases {
             default: continue
             }
         }
-        write(5, [left, top, width, height], log, stack.flatMap { bytes($0) })
+        write(5, [left, top, width, height], log, stack.flatMap { bytes($0) }, sample: index)
     }
 
-    mutating func drawnLayer() {
+    mutating func drawnLayer(_ index: Int) {
         let side = dice.pick([4.0, 17, 40]), area = CGRect(x: dice.length(-5, 5), y: dice.length(-5, 5), width: dice.length(1, side * 1.3), height: dice.length(1, side * 1.3))
         let layer: SimpleLayer, isGradient = dice.chance(50), shapeLayer = LoomShapeLayer(), gradientLayer = LoomGradientLayer()
         if isGradient {
@@ -241,7 +242,7 @@ extension Cases {
             log.add(Double(LoomLayerRaster.pixelsPerUnit(transform)))
             log.add(look.path)
         }
-        write(5, [canvas.left, canvas.top, canvas.width, canvas.height], log, grid.pixels)
+        write(5, [canvas.left, canvas.top, canvas.width, canvas.height], log, grid.pixels, sample: index)
     }
 
     private mutating func picture(on raster: LoomContextInkRaster, _ side: Double, _ log: inout LayerLog) {
@@ -253,7 +254,7 @@ extension Cases {
         log.add(picture, in: frame, transform)
     }
 
-    mutating func ink() {
+    mutating func ink(_ index: Int) {
         let width = dice.pick([2, 16, 40, 57]), height = dice.pick([1, 17, 38]), side = Double(max(width, height)), scale = CGFloat(dice.pick([1, 1, 2, 1.5]))
         let left = dice.pick([0, 0, -7, 12]), top = dice.pick([0, 0, -9, 5]), frame = CGRect(x: left, y: top, width: width, height: height)
         let region = dice.chance(70) ? frame : frame.insetBy(dx: 1, dy: 0)
@@ -323,6 +324,6 @@ extension Cases {
                 log.add(drawn)
             }
         }
-        write(6, [left, top, width, height], log, bytes(raster.canvas))
+        write(6, [left, top, width, height], log, bytes(raster.canvas), sample: index)
     }
 }

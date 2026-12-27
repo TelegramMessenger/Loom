@@ -118,7 +118,7 @@ impl Edge {
     }
 }
 
-pub(crate) fn fill(polygons: &[Vec<[f64; 2]>], even_odd: bool, area: &Area) -> Runs {
+pub fn fill(polygons: &[Vec<[f64; 2]>], even_odd: bool, area: &Area) -> Runs {
     let Area { columns, rows } = area;
     let (left, top) = (columns.start as f64, rows.start as f64);
     let mut edges = Vec::new();

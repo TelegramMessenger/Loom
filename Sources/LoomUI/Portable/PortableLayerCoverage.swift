@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -15,7 +16,6 @@ struct LoomLayerCoverage {
     init(top: Int) { self.top = top }
 
     var rows: Range<Int> { top ..< top + ends.count }
-    var columns: Range<Int> { (runs.map(\.columns.lowerBound).min() ?? 0) ..< (runs.map(\.columns.upperBound).max() ?? 0) }
 
     func runs(in row: Int) -> Range<Int> {
         let index = row - top
@@ -40,15 +40,6 @@ struct LoomLayerCoverage {
         endRow()
     }
 
-    var inLevels: LoomLayerCoverage {
-        var result = LoomLayerCoverage(top: top)
-        for row in rows {
-            for index in runs(in: row) { result.add(runs[index].columns, Float(LoomPixelGrid.levels(SIMD4(repeating: runs[index].value * 255)).w) / 255) }
-            result.endRow()
-        }
-        return result
-    }
-
     func masked(by other: LoomLayerCoverage?) -> LoomLayerCoverage {
         guard let other else { return self }
         var result = LoomLayerCoverage(top: top)
@@ -70,68 +61,30 @@ struct LoomLayerCoverage {
     }
 }
 
-struct LoomLayerSpans {
-    private struct Column {
-        var place = -1
-        var full = 0
-        var value: Float = 0
-    }
-
-    private struct Span {
-        let from: CGFloat
-        let to: CGFloat
-        let head: Int
-        let tail: Int
-    }
-
-    private let left: Int
-    private let samples: Float
-    private var columns: [Column]
-    private var spans: [Span] = []
-    private var edges: [Int] = []
-
-    init(left: Int, width: Int, samples: Int) {
-        (self.left, self.samples) = (left, Float(samples))
-        columns = [Column](repeating: Column(), count: width)
-    }
-
-    private mutating func mark(_ column: Int, _ full: Int) {
-        if columns[column].place < 0 {
-            columns[column].place = 0
-            edges.append(column)
-        }
-        columns[column].full += full
-    }
-
-    mutating func add(from: CGFloat, to: CGFloat) {
-        let from = max(0, from), to = min(CGFloat(columns.count), to)
-        guard to > from else { return }
-        let span = Span(from: from, to: to, head: Int(from), tail: min(columns.count - 1, Int(to)))
-        mark(span.head, 1)
-        mark(span.tail, -1)
-        spans.append(span)
-    }
-
-    mutating func move(to coverage: inout LoomLayerCoverage) {
-        edges.sort()
-        for place in edges.indices { columns[edges[place]].place = place }
-        for span in spans {
-            for place in columns[span.head].place ... columns[span.tail].place {
-                let column = edges[place], part = min(span.to, CGFloat(column + 1)) - max(span.from, CGFloat(column))
-                if part > 0 { columns[column].value += Float(part) / samples }
+extension LoomLayerRaster {
+    static func coverage(of polygons: [[CGPoint]], evenOdd: Bool, in area: (columns: Range<Int>, rows: Range<Int>)) -> LoomLayerCoverage {
+        let rect = CGRect(x: area.columns.lowerBound, y: area.rows.lowerBound, width: area.columns.count, height: area.rows.count)
+        var coverage = LoomLayerCoverage(top: area.rows.lowerBound)
+        guard LoomLayerCanvas.holds(rect) else { return coverage }
+        var points: [Double] = []
+        for polygon in polygons {
+            points.append(Double(polygon.count))
+            for point in polygon {
+                points.append(Double(point.x))
+                points.append(Double(point.y))
             }
         }
-        var full = 0
-        for place in edges.indices {
-            let column = edges[place]
-            coverage.add(left + column ..< left + column + 1, min(1, columns[column].value))
-            full += columns[column].full
-            if full > 0 { coverage.add(left + column + 1 ..< left + edges[place + 1], Float(full) / samples) }
-            columns[column] = Column()
+        var values = [Float](repeating: 0, count: area.columns.count * area.rows.count)
+        guard loom_picture_layer_coverage(LoomPictureRect(rect), evenOdd, points, points.count, &values, values.count) == LOOM_BRIDGE_DONE else { return coverage }
+        var index = 0
+        for _ in area.rows {
+            for x in area.columns {
+                coverage.add(x ..< x + 1, values[index])
+                index += 1
+            }
+            coverage.endRow()
         }
-        coverage.endRow()
-        spans.removeAll(keepingCapacity: true)
-        edges.removeAll(keepingCapacity: true)
+        return coverage
     }
 }
 #endif

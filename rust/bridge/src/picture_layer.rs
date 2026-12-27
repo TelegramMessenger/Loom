@@ -10,7 +10,7 @@ use loom_render::{
 use std::sync::Mutex;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Rect {
     pub x: f64,
     pub y: f64,
@@ -185,24 +185,28 @@ fn elements(mut numbers: &[f64]) -> Option<Vec<Element>> {
     Some(path)
 }
 
+fn pen(style: PathStyle) -> Option<Pen> {
+    Some(Pen {
+        width: style.width,
+        miter_limit: style.miter,
+        cap: match style.cap {
+            0 => Cap::Butt,
+            1 => Cap::Round,
+            2 => Cap::Square,
+            _ => return None,
+        },
+        join: match style.join {
+            0 => Join::Miter,
+            1 => Join::Round,
+            2 => Join::Bevel,
+            _ => return None,
+        },
+    })
+}
+
 pub(crate) fn path(id: u64, transform: Transform, style: PathStyle, numbers: &[f64]) -> bool {
     change(id, |stack| {
-        let pen = Pen {
-            width: style.width,
-            miter_limit: style.miter,
-            cap: match style.cap {
-                0 => Cap::Butt,
-                1 => Cap::Round,
-                2 => Cap::Square,
-                _ => return None,
-            },
-            join: match style.join {
-                0 => Join::Miter,
-                1 => Join::Round,
-                2 => Join::Bevel,
-                _ => return None,
-            },
-        };
+        let pen = pen(style)?;
         stack
             .last_mut()?
             .draw_path(
@@ -274,15 +278,30 @@ pub(crate) fn image_color(
     tint: Pixel,
     clip: Corners,
 ) -> bool {
+    if flags & 4 != 0 && !clip.clip().is_some_and(CornerClip::is_valid) {
+        return false;
+    }
+    find::<PictureBitmap>(bitmap)
+        .is_some_and(|bitmap| image_pixels(id, bitmap.image(), frame, transform, flags, tint, clip))
+}
+
+pub(crate) fn image_pixels(
+    id: u64,
+    image: loom_pixels::Image<'_>,
+    frame: Rect,
+    transform: Transform,
+    flags: u32,
+    tint: Pixel,
+    clip: Corners,
+) -> bool {
     change(id, |stack| {
         if flags & !7 != 0 {
             return None;
         }
-        let image = find::<PictureBitmap>(bitmap)?;
         stack
             .last_mut()?
-            .draw_tinted(
-                &image,
+            .draw_pixels(
+                image,
                 frame.into(),
                 transform.into(),
                 flags & 1 != 0,
@@ -344,6 +363,276 @@ pub(crate) fn bitmap(id: u64) -> LoomBridgeAnswer {
             PictureBitmap::from_bgra(width, height, width * 4, layer.bgra().to_vec()).ok()
         },
     )
+}
+
+pub(crate) fn copy(id: u64) -> LoomBridgeAnswer {
+    keep(
+        |_: &Layers| 0,
+        || {
+            let handle = find::<Layers>(id)?;
+            let stack = handle.0.lock().ok()?;
+            Some(Layers(Mutex::new(vec![stack.last()?.clone()])))
+        },
+    )
+}
+
+pub(crate) fn mask(id: u64, data: &[f64]) -> bool {
+    change(id, |stack| {
+        let canvas = stack.last_mut()?.ink().canvas_mut();
+        let mut mask = loom_pixels::Runs {
+            top: canvas.whole().rows.start,
+            ..Default::default()
+        };
+        let (values, rest) = data.as_chunks::<4>();
+        if !rest.is_empty() {
+            return None;
+        }
+        let mut values = values.iter().peekable();
+        for row in canvas.whole().rows.clone() {
+            while let Some(&[_, left, right, value]) = values.next_if(|item| item[0] == row as f64)
+            {
+                mask.runs.push(loom_pixels::Run {
+                    start: left as i64,
+                    end: right as i64,
+                    value: value as f32,
+                });
+            }
+            mask.ends.push(mask.runs.len());
+        }
+        if values.next().is_some() {
+            return None;
+        }
+        canvas.keep(&mask);
+        Some(())
+    })
+}
+
+pub(crate) fn keep_round(id: u64, inverse: Transform, unit: f64, clip: Corners) -> bool {
+    change(id, |stack| {
+        let canvas = stack.last_mut()?.ink().canvas_mut();
+        let round = clip.clip()?.coverage(unit);
+        let mask = loom_pixels::round_coverage(canvas.whole(), &inverse.place(), &round, None);
+        canvas.keep(&mask);
+        Some(())
+    })
+}
+
+pub(crate) fn read(id: u64, out: &mut [u8]) -> bool {
+    change(id, |stack| {
+        let bytes = stack.last()?.bgra();
+        if bytes.len() != out.len() {
+            return None;
+        }
+        out.copy_from_slice(bytes);
+        Some(())
+    })
+}
+
+pub(crate) fn clear(id: u64) -> bool {
+    change(id, |stack| {
+        stack.last_mut()?.ink().canvas().is_clear().then_some(())
+    })
+}
+
+pub(crate) fn combine(id: u64, other: u64, operation: u32, opacity: f32, rect: Rect) -> bool {
+    if id == other {
+        return false;
+    }
+    change(id.min(other), |first| {
+        let handle = find::<Layers>(id.max(other))?;
+        let mut second = handle.0.lock().ok()?;
+        let (first, second) = (first.last_mut()?, second.last_mut()?);
+        let (target, source) = if id < other {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        match operation {
+            1 if target.area() == source.area() => target
+                .ink()
+                .canvas_mut()
+                .composite(source.ink().canvas(), opacity),
+            2 => target.keep_alpha(source).ok()?,
+            3 => target.cross(source, opacity).ok()?,
+            4 => {
+                let area = loom_pixels::Area {
+                    columns: rect.x as i64..(rect.x + rect.width) as i64,
+                    rows: rect.y as i64..(rect.y + rect.height) as i64,
+                };
+                target
+                    .ink()
+                    .canvas_mut()
+                    .replace(&area, source.ink().canvas());
+            }
+            _ => return None,
+        }
+        Some(())
+    })
+}
+
+impl Transform {
+    fn place(self) -> loom_pixels::Place {
+        loom_pixels::Place {
+            a: self.a,
+            b: self.b,
+            c: self.c,
+            d: self.d,
+            tx: self.tx,
+            ty: self.ty,
+        }
+    }
+}
+
+impl Rect {
+    fn edges(self) -> [f64; 4] {
+        [self.x, self.y, self.x + self.width, self.y + self.height]
+    }
+}
+
+pub(crate) fn ink_state(id: u64, operation: u32, rect: Rect, color: Pixel) -> bool {
+    change(id, |stack| {
+        let ink = stack.last_mut()?.ink();
+        match operation {
+            0 => ink.save(),
+            1 => ink.restore(),
+            2 => ink.clip(&loom_pixels::Outline::Rect(rect.edges())),
+            3 => ink.fill(&loom_pixels::Outline::Rect(rect.edges()), color.channels()),
+            _ => return None,
+        }
+        Some(())
+    })
+}
+
+pub(crate) fn ink_bounds(id: u64) -> Rect {
+    let mut rect = Rect::default();
+    change(id, |stack| {
+        let area = stack.last_mut()?.ink().area();
+        rect = Rect {
+            x: area.columns.start as f64,
+            y: area.rows.start as f64,
+            width: area.columns.end as f64 - area.columns.start as f64,
+            height: area.rows.end as f64 - area.rows.start as f64,
+        };
+        Some(())
+    });
+    rect
+}
+
+pub(crate) fn ink_path(
+    id: u64,
+    operation: u32,
+    transform: Transform,
+    style: PathStyle,
+    numbers: &[f64],
+    dash: &[f64],
+) -> bool {
+    change(id, |stack| {
+        let ink = stack.last_mut()?.ink();
+        let place = transform.place();
+        let unit = (place.a * place.d - place.b * place.c).abs().sqrt();
+        let path = elements(numbers)?;
+        let shape = loom_pixels::Outline::Path {
+            elements: &path,
+            place,
+            unit,
+        };
+        match operation {
+            2 => ink.clip(&shape),
+            3 => ink.fill(&shape, style.fill.channels()),
+            4 => ink.stroke(
+                &path,
+                style.stroke.channels(),
+                &pen(style)?,
+                dash,
+                &place,
+                unit,
+            ),
+            _ => return None,
+        }
+        Some(())
+    })
+}
+
+pub(crate) fn ink_image(
+    id: u64,
+    image: loom_pixels::Image<'_>,
+    operation: u32,
+    bounds: Rect,
+    frame: Rect,
+    inverse: Transform,
+    unit: f64,
+) -> bool {
+    change(id, |stack| {
+        let ink = stack.last_mut()?.ink();
+        let edge = loom_pixels::Round {
+            middle: [frame.x + frame.width / 2., frame.y + frame.height / 2.],
+            size: [frame.width, frame.height],
+            radius: 0.,
+            corners: [true; 4],
+            unit,
+        };
+        match operation {
+            0 => ink.clip_mask(
+                &image,
+                bounds.edges(),
+                [frame.x, frame.y + frame.height],
+                &edge,
+                &inverse.place(),
+            ),
+            1 => ink.composite(&image, bounds.x as i64, bounds.y as i64),
+            2 => {
+                let look = loom_pixels::Look {
+                    image,
+                    corner: [frame.x, frame.y],
+                    size: edge.size,
+                    is_nearest: false,
+                    tint: None,
+                };
+                ink.draw_image(&look, bounds.edges(), &inverse.place(), &edge);
+            }
+            _ => return None,
+        }
+        Some(())
+    })
+}
+
+pub(crate) fn coverage(rect: Rect, even_odd: bool, mut points: &[f64], out: &mut [f32]) -> bool {
+    let (width, height) = (rect.width as usize, rect.height as usize);
+    if width == 0
+        || height == 0
+        || width > 8192
+        || height > 8192
+        || width * height != out.len()
+        || out.len() > 16 << 20
+        || rect.x.abs() >= 1e9
+        || rect.y.abs() >= 1e9
+    {
+        return false;
+    }
+    let mut polygons = Vec::new();
+    while let Some((&count, rest)) = points.split_first() {
+        let count = count as usize;
+        if count > rest.len() / 2 {
+            return false;
+        }
+        let (polygon, tail) = rest.split_at(count * 2);
+        polygons.push(polygon.as_chunks::<2>().0.to_vec());
+        points = tail;
+    }
+    let (x, y) = (rect.x as i64, rect.y as i64);
+    let area = loom_pixels::Area {
+        columns: x..x + width as i64,
+        rows: y..y + height as i64,
+    };
+    let runs = loom_pixels::polygon_coverage(&polygons, even_odd, &area);
+    let mut first = 0;
+    for (row, end) in out.chunks_exact_mut(width).zip(runs.ends) {
+        for run in &runs.runs[first..end] {
+            row[(run.start - x) as usize..(run.end - x) as usize].fill(run.value);
+        }
+        first = end;
+    }
+    true
 }
 
 #[cfg(test)]

@@ -46,6 +46,10 @@ impl Ink {
         &self.canvas
     }
 
+    pub fn canvas_mut(&mut self) -> &mut Canvas {
+        &mut self.canvas
+    }
+
     pub fn area(&self) -> &Area {
         &self.state.area
     }

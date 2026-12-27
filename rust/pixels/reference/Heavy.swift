@@ -161,7 +161,7 @@ struct Heavy {
             log.add(scale.inverted())
             log.add(round: rect, radius, .all, scale)
             let round = LoomLayerRaster.Round(rect, radius: radius, scale)
-            stack[stack.count - 1].fill(LoomLayerRaster.premultiplied(color), over: LoomLayerRaster.coverage(rect, scale, on: stack[stack.count - 1], [round]) { round.coverage($0) })
+            stack[stack.count - 1].fill(LoomLayerRaster.premultiplied(color), round)
         }
         func draw(_ picture: LoomPixelImage, _ rect: CGRect, _ radius: CGFloat, tint: LoomColor? = nil) {
             log.add(7, 0, tint == nil ? 0 : 1, 1)

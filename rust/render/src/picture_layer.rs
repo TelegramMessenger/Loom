@@ -4,7 +4,7 @@ use crate::{
     list::{Error, frame_ok},
     picture::PictureBitmap,
 };
-use loom_pixels::{Area, Canvas, Look, Place, Round, round_coverage};
+use loom_pixels::{Area, Canvas, Ink, Look, Place, Round, round_coverage};
 pub use loom_pixels::{Cap, Element, Gradient, Join, Pen, Spread};
 
 #[derive(Clone, Copy)]
@@ -15,22 +15,30 @@ pub struct CornerClip {
 }
 
 impl CornerClip {
+    pub fn is_valid(self) -> bool {
+        frame_ok(self.frame) && self.radius.is_finite()
+    }
+
     fn round(self, unit: f64) -> Result<Round, Error> {
+        self.is_valid()
+            .then(|| self.coverage(unit))
+            .ok_or(Error::Geometry)
+    }
+
+    pub fn coverage(self, unit: f64) -> Round {
         let f = self.frame;
-        if !frame_ok(f) || !self.radius.is_finite() {
-            return Err(Error::Geometry);
-        }
-        Ok(Round {
+        Round {
             middle: [f.x + f.width / 2., f.y + f.height / 2.],
             size: [f.width, f.height],
             radius: self.radius,
             corners: self.corners,
             unit,
-        })
+        }
     }
 }
 
-pub struct PictureLayer(Canvas);
+#[derive(Clone)]
+pub struct PictureLayer(Ink);
 
 impl PictureLayer {
     pub fn covering(frame: Frame) -> Result<Self, Error> {
@@ -50,26 +58,38 @@ impl PictureLayer {
             return Err(Error::Limit);
         }
         Canvas::new(x as i64, y as i64, width as usize, height as usize)
-            .map(Self)
+            .map(Self::from_canvas)
             .ok_or(Error::Limit)
     }
 
+    fn from_canvas(canvas: Canvas) -> Self {
+        let area = canvas.whole().clone();
+        Self(Ink::new(canvas, &area))
+    }
+
+    pub fn ink(&mut self) -> &mut Ink {
+        &mut self.0
+    }
+
     pub fn bgra(&self) -> &[u8] {
-        self.0.bytes()
+        self.0.canvas().bytes()
     }
 
     pub fn area(&self) -> &Area {
-        self.0.whole()
+        self.0.canvas().whole()
     }
 
     pub fn empty(&self) -> Self {
-        Self(self.0.empty())
+        Self::from_canvas(self.0.canvas().empty())
     }
 
     fn covered(&self, bounds: Frame) -> Area {
         let whole = self.area();
         let axis = |first: f64, extent: f64, range: &std::ops::Range<i64>| {
             let lo = (first.floor() as i64).clamp(range.start, range.end);
+            if extent <= 0. {
+                return lo..lo;
+            }
             lo..(((first + extent).ceil() as i64).clamp(lo, range.end))
         };
         Area {
@@ -103,6 +123,21 @@ impl PictureLayer {
         tint: Option<[f32; 4]>,
         clip: Option<CornerClip>,
     ) -> Result<(), Error> {
+        if clip.is_some_and(|c| !c.is_valid()) {
+            return Err(Error::Geometry);
+        }
+        self.draw_pixels(image.image(), frame, transform, nearest, tint, clip)
+    }
+
+    pub fn draw_pixels(
+        &mut self,
+        image: loom_pixels::Image<'_>,
+        frame: Frame,
+        transform: Affine,
+        nearest: bool,
+        tint: Option<[f32; 4]>,
+        clip: Option<CornerClip>,
+    ) -> Result<(), Error> {
         if !frame_ok(frame) || !transform.is_finite() {
             return Err(Error::Geometry);
         }
@@ -119,15 +154,16 @@ impl PictureLayer {
             corners: [false; 4],
         }
         .round(unit)?;
-        let clip = clip.map(|c| c.round(unit)).transpose()?;
+        let clip = clip.map(|c| c.coverage(unit));
         let look = Look {
-            image: image.image(),
+            image,
             corner: [frame.x, frame.y],
             size: [frame.width, frame.height],
             is_nearest: nearest,
             tint,
         };
         self.0
+            .canvas_mut()
             .draw_image(&look, &area, &inverse, &inside, clip.as_ref());
         Ok(())
     }
@@ -152,6 +188,7 @@ impl PictureLayer {
         };
         let area = self.covered(transform.bounds(f));
         self.0
+            .canvas_mut()
             .draw_gradient(gradient, &area, &inverse, &clip.round(unit)?);
         Ok(())
     }
@@ -179,8 +216,11 @@ impl PictureLayer {
             ty: t.ty,
         };
         let unit = (t.a * t.d - t.b * t.c).abs().sqrt();
-        self.0.fill_path(elements, fill, even_odd, &place, unit);
         self.0
+            .canvas_mut()
+            .fill_path(elements, fill, even_odd, &place, unit);
+        self.0
+            .canvas_mut()
             .stroke_path(elements, stroke, pen, kept, &place, unit);
         Ok(())
     }
@@ -191,11 +231,11 @@ impl PictureLayer {
         }
         let area = self.area().clone();
         let Some((inverse, unit)) = device_inverse(transform) else {
-            self.0 = self.0.empty();
+            *self = self.empty();
             return Ok(());
         };
         let coverage = round_coverage(&area, &inverse, &clip.round(unit)?, None);
-        self.0.keep(&coverage);
+        self.0.canvas_mut().keep(&coverage);
         Ok(())
     }
 
@@ -215,7 +255,7 @@ impl PictureLayer {
         let area = self.covered(transform.bounds(outer.frame));
         let outer = outer.round(unit)?;
         let inner = inner.map(|clip| clip.round(unit)).transpose()?;
-        self.0.fill(
+        self.0.canvas_mut().fill(
             color,
             &round_coverage(&area, &inverse, &outer, inner.as_ref()),
         );
@@ -226,7 +266,7 @@ impl PictureLayer {
         if self.area() != old.area() || !(0. ..=1.).contains(&part) {
             return Err(Error::Geometry);
         }
-        self.0.cross(&old.0, part);
+        self.0.canvas_mut().cross(old.0.canvas(), part);
         Ok(())
     }
 
@@ -234,7 +274,7 @@ impl PictureLayer {
         if self.area() != mask.area() {
             return Err(Error::Geometry);
         }
-        self.0.keep_alpha(&mask.0);
+        self.0.canvas_mut().keep_alpha(mask.0.canvas());
         Ok(())
     }
 
@@ -242,7 +282,7 @@ impl PictureLayer {
         if !(0. ..=1.).contains(&opacity) {
             return Err(Error::Geometry);
         }
-        self.0.composite(&layer.0, opacity);
+        self.0.canvas_mut().composite(layer.0.canvas(), opacity);
         Ok(())
     }
 }
@@ -264,8 +304,16 @@ fn device_inverse(t: Affine) -> Option<(Place, f64)> {
             b,
             c,
             d,
-            tx: (t.c * t.ty - t.d * t.tx) / determinant,
-            ty: (t.b * t.tx - t.a * t.ty) / determinant,
+            tx: if determinant.is_subnormal() {
+                -(a * t.tx + c * t.ty)
+            } else {
+                (t.c * t.ty - t.d * t.tx) / determinant
+            },
+            ty: if determinant.is_subnormal() {
+                -(b * t.tx + d * t.ty)
+            } else {
+                (t.b * t.tx - t.a * t.ty) / determinant
+            },
         },
         determinant.abs().sqrt(),
     ))

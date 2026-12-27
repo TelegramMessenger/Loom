@@ -29,7 +29,7 @@ pub use layers::{Gradient, Look, Spread};
 pub use outline::{Cap, Element, Join, Pen, Point};
 pub use picture::{Clip, Page, bounds, coverage, draw};
 pub use round::{Round, round_coverage};
-pub use runs::{Run, Runs};
+pub use runs::{Run, Runs, fill as polygon_coverage};
 pub use shape::Place;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

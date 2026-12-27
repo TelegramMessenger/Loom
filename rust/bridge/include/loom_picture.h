@@ -30,4 +30,23 @@ bool loom_picture_layer_path(uint64_t layer, LoomPictureTransform transform, Loo
 bool loom_picture_layer_corners(uint64_t layer, LoomPictureTransform transform, LoomPictureCorners clip);
 bool loom_picture_layer_group(uint64_t layer, uint32_t operation, float opacity);
 LoomBridgeAnswer loom_picture_layer_bitmap(uint64_t layer);
+LoomBridgeAnswer loom_picture_layer_copy(uint64_t layer);
+bool loom_picture_layer_mask(uint64_t layer, const double *_Nonnull runs, size_t count);
+bool loom_picture_layer_keep_round(uint64_t layer, LoomPictureTransform inverse, double unit, LoomPictureCorners clip);
+uint32_t loom_picture_layer_read(uint64_t layer, uint8_t *_Nonnull out, size_t length);
+bool loom_picture_layer_clear(uint64_t layer);
+enum { LOOM_PICTURE_REPLACE = 4 };
+bool loom_picture_layer_combine(uint64_t layer, uint64_t other, uint32_t operation, float opacity, LoomPictureRect rect);
+enum { LOOM_INK_SAVE, LOOM_INK_RESTORE, LOOM_INK_CLIP, LOOM_INK_FILL, LOOM_INK_STROKE };
+bool loom_picture_layer_ink_state(uint64_t layer, uint32_t operation, LoomPictureRect rect, LoomPicturePixel color);
+LoomPictureRect loom_picture_layer_ink_bounds(uint64_t layer);
+bool loom_picture_layer_ink_path(uint64_t layer, uint32_t operation, LoomPictureTransform transform, LoomPicturePathStyle style,
+                                 const double *_Nullable elements, size_t count, const double *_Nullable dash, size_t length);
+enum { LOOM_INK_MASK, LOOM_INK_COMPOSITE, LOOM_INK_IMAGE };
+bool loom_picture_layer_pixels(uint64_t layer, LoomPictureRows rows, const uint8_t *_Nonnull pixels, size_t length, LoomPictureRect frame,
+                               LoomPictureTransform transform, uint32_t flags, LoomPicturePixel tint, LoomPictureCorners clip);
+bool loom_picture_layer_ink_image(uint64_t layer, LoomPictureRows rows, const uint8_t *_Nonnull pixels, size_t length,
+                                 uint32_t operation, LoomPictureRect bounds, LoomPictureRect frame,
+                                  LoomPictureTransform inverse, double unit);
+uint32_t loom_picture_layer_coverage(LoomPictureRect rect, bool even_odd, const double *_Nonnull points, size_t count, float *_Nonnull out, size_t length);
 #endif
