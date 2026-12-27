@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::ops::Range;
 
 const SAMPLES: [f64; 8] = [0.0625, 0.1875, 0.3125, 0.4375, 0.5625, 0.6875, 0.8125, 0.9375];
+const MOST_CLOSE: usize = 1 << 14;
 
 type Point = [f64; 2];
 
@@ -155,14 +156,16 @@ impl Path {
         self.is_inside(turns)
     }
 
-    fn near(&self, low: f64, high: f64, near: &mut Vec<Edge>) {
+    fn between(&self, low: f64, high: f64) -> impl Iterator<Item = &Edge> {
         let (top, bottom) = (least(low, high), most(low, high));
+        self.edges
+            .iter()
+            .filter(move |Edge { from, to }| least(from[1], to[1]) <= bottom && most(from[1], to[1]) >= top)
+    }
+
+    fn near(&self, low: f64, high: f64, near: &mut Vec<Edge>) {
         near.clear();
-        near.extend(
-            self.edges
-                .iter()
-                .filter(|Edge { from, to }| least(from[1], to[1]) <= bottom && most(from[1], to[1]) >= top),
-        );
+        near.extend(self.between(low, high));
     }
 
     fn spans(&self, near: &[Edge], y: f64, crossings: &mut Vec<Crossing>, mut each: impl FnMut(f64, f64)) {
@@ -362,6 +365,10 @@ impl Shape {
             Kind::Path(path) if self.is_upright => return self.fill_path(row, path, columns, y),
             Kind::Ellipse | Kind::Rounded(_) if self.is_upright => self.fill_round(row, columns, y),
             Kind::Rect if self.is_finite(columns, y) => self.fill_turned(row, columns, y),
+            Kind::Path(path) => match self.close_to(path, columns, y) {
+                Some(close) => close.fill_corners(row, columns, y),
+                None => self.fill_corners(row, columns, y),
+            },
             _ => self.fill_corners(row, columns, y),
         }
         if let (Some(hole), Some(mut hole_row)) = (&self.hole, row.hole.take()) {
@@ -417,6 +424,25 @@ impl Shape {
         for index in around(shown, solid).into_iter().flatten() {
             values[index] = self.share(columns.start + index, y);
         }
+    }
+
+    fn close_to(&self, path: &Path, columns: &Range<usize>, y: usize) -> Option<Self> {
+        let place = |x: usize, y: usize| self.place.point(x as f64, y as f64)[1];
+        let ends = [columns.start, columns.end].map(|x| [place(x, y), place(x, y + 1)]);
+        let ends = ends.as_flattened();
+        let spare = ends.iter().map(|end| end.abs()).sum::<f64>() * 2.0 * f64::EPSILON;
+        if !spare.is_finite() {
+            return None;
+        }
+        let low = ends.iter().copied().fold(f64::INFINITY, lower) - spare;
+        let high = ends.iter().copied().fold(f64::NEG_INFINITY, upper) + spare;
+        let count = path.between(low, high).count();
+        if count > MOST_CLOSE {
+            return None;
+        }
+        let mut edges = Vec::with_capacity(count);
+        edges.extend(path.between(low, high));
+        Some(Self { kind: Kind::Path(Path { edges, ..*path }), hole: None, ..*self })
     }
 
     fn fill_corners(&self, row: &mut Row, columns: &Range<usize>, y: usize) {
@@ -803,6 +829,41 @@ impl Join<'_> {
                 (1, true) => 1.0 - value,
                 _ => self.share(x, y, &mut near),
             };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turned_paths_look_only_at_the_edges_close_to_a_row() {
+        for (count, even_odd, turn) in [(5, false, 0.3), (40, true, 0.7), (90, false, 1.6), (90, true, 3.0)] {
+            let mut path = Path::new(even_odd);
+            for index in 0..count {
+                let (angle, reach) = (f64::from(index) * 2.4, f64::from(9 + index % 7 * 5));
+                let point = [50.0 + reach * angle.cos(), 50.0 + reach * angle.sin()];
+                if index == 0 { path.move_to(point) } else { path.line_to(point) }
+            }
+            path.close();
+            let (sin, cos) = f64::sin_cos(turn);
+            let (tx, ty) = (45.0 - 50.0 * (cos - sin), 45.0 - 50.0 * (cos + sin));
+            let transform = Place { a: cos, b: sin, c: -sin, d: cos, tx, ty };
+            let (tx, ty) = (50.0 - 45.0 * (cos + sin), 50.0 - 45.0 * (cos - sin));
+            let inverse = Place { a: cos, b: -sin, c: sin, d: cos, tx, ty };
+            let bounds = path.bounds().unwrap();
+            let frame = bounds.applying(&transform);
+            let shape = Shape::new(Kind::Path(path), &bounds, &transform, inverse, frame).unwrap();
+            let columns = 0..90;
+            let (mut row, mut whole, mut covered) = (shape.row(&columns), shape.row(&columns), false);
+            for y in (0..90).chain([20, 21, 60]) {
+                shape.fill(&mut row, &columns, y);
+                shape.fill_corners(&mut whole, &columns, y);
+                assert_eq!(row.values, whole.values, "{count} {y}");
+                covered |= row.values.contains(&1.0);
+            }
+            assert!(covered);
         }
     }
 }

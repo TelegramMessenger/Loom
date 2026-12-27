@@ -1,9 +1,14 @@
 use crate::canvas::Area;
 use crate::grid::levels;
 use crate::number::{least, most, sort_by_place};
+use crate::strips::{share, workers};
 use std::ops::Range;
 
 const SAMPLES: usize = 8;
+const AREA_PER_EDGE_ROW: usize = 32;
+const EDGE_ROWS_PER_PART: usize = 1 << 13;
+const MOST_PARTS: usize = 64;
+const MOST_ALIVE: usize = 1 << 15;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Run {
@@ -74,6 +79,17 @@ impl Runs {
         }
     }
 
+    fn clear(&mut self) {
+        self.runs.clear();
+        self.ends.clear();
+    }
+
+    fn append(&mut self, other: &Self) {
+        let count = self.runs.len();
+        self.runs.extend_from_slice(&other.runs);
+        self.ends.extend(other.ends.iter().map(|end| count + end));
+    }
+
     pub(crate) fn in_levels(&self) -> Self {
         let mut result = Self::new(self.top);
         for row in self.rows() {
@@ -135,10 +151,63 @@ pub(crate) fn fill(polygons: &[Vec<[f64; 2]>], even_odd: bool, area: &Area) -> R
     }
     sort_by_place(&mut edges, |edge| edge.top);
     let mut result = Runs::new(rows.start);
+    let height = (rows.end - rows.start).max(0);
+    let Some((parts, workers)) = parts(&edges, height) else {
+        fill_rows(&mut result, &edges, even_odd, columns, 0..height);
+        return result;
+    };
+    let mut drawn = vec![Runs::default(); workers];
+    for parts in parts.chunks(workers) {
+        share(drawn.iter_mut().zip(parts), parts.len(), |(drawn, part)| {
+            drawn.clear();
+            fill_rows(drawn, &edges, even_odd, columns, part.clone());
+        });
+        drawn[..parts.len()].iter().for_each(|drawn| result.append(drawn));
+    }
+    result
+}
+
+fn parts(edges: &[Edge], height: i64) -> Option<(Vec<Range<i64>>, usize)> {
+    let seen = |edge: &Edge| {
+        let within = |y: f64| most(0.0, least(height as f64, y));
+        within(edge.top) as i64..within(edge.bottom).ceil() as i64
+    };
+    let sloped = edges.iter().filter(|edge| edge.slope != 0.0);
+    let touched = sloped.map(|edge| (seen(edge).end - seen(edge).start) as usize).sum::<usize>();
+    let workers = workers(touched.saturating_mul(AREA_PER_EDGE_ROW), height as usize);
+    if workers < 2 || !edges.iter().all(|edge| edge.slope.is_finite()) {
+        return None;
+    }
+    let mut changes = vec![[0i32; 2]; height as usize + 1];
+    for edge in edges {
+        let (rows, change) = (seen(edge), [1, i32::from(edge.slope != 0.0)]);
+        for (at, way) in [(rows.start, 1), (rows.end, -1)] {
+            changes[at as usize].iter_mut().zip(change).for_each(|(count, change)| *count += way * change);
+        }
+    }
+    let enough = EDGE_ROWS_PER_PART.max(touched.div_ceil(MOST_PARTS));
+    let (mut parts, mut start, mut work, mut most_alive) = (Vec::new(), 0, 0, 1);
+    let (mut alive, mut sloped) = (0, 0);
+    for (row, change) in (0..height).zip(&changes) {
+        (alive, sloped) = (alive + change[0], sloped + change[1]);
+        (work, most_alive) = (work + sloped as usize, most_alive.max(alive as usize));
+        if work >= enough || row + 1 == height {
+            parts.push(start..row + 1);
+            (start, work) = (row + 1, 0);
+        }
+    }
+    let workers = workers.min(parts.len()).min(MOST_ALIVE / most_alive);
+    (workers > 1).then_some((parts, workers))
+}
+
+fn fill_rows(result: &mut Runs, edges: &[Edge], even_odd: bool, columns: &Range<i64>, rows: Range<i64>) {
     let mut spans = Spans::new(columns);
-    let (mut next, mut repeats) = (0, false);
-    let (mut active, mut crossings): (Vec<Edge>, Vec<(f64, i32)>) = (Vec::new(), Vec::new());
-    for row in 0..(rows.end - rows.start).max(0) {
+    let start = rows.start as f64;
+    let (mut next, mut repeats) = (edges.partition_point(|edge| edge.top < start), false);
+    let mut active: Vec<Edge> = edges[..next].iter().filter(|edge| edge.bottom > start).copied().collect();
+    sort_by_place(&mut active, |edge| edge.x(start));
+    let mut crossings: Vec<(f64, i32)> = Vec::new();
+    for row in rows {
         let (row, count, first) = (row as f64, active.len(), next);
         active.retain(|edge| edge.bottom > row);
         repeats = repeats && active.len() == count;
@@ -180,9 +249,8 @@ pub(crate) fn fill(polygons: &[Vec<[f64; 2]>], even_odd: bool, area: &Area) -> R
                 }
             }
         }
-        spans.move_to(&mut result);
+        spans.move_to(result);
     }
-    result
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -260,5 +328,50 @@ impl Spans {
         runs.end_row();
         self.spans.clear();
         self.edges.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEIGHT: i64 = 400;
+
+    fn zigzag(count: usize, height: f64) -> Vec<Vec<[f64; 2]>> {
+        let point = |index: usize| {
+            let (x, y) = (index * 7919 % 641, index as f64 * height / count as f64);
+            [x as f64 / 2.0 - 10.0, (y * 4.0).round() / 4.0 - if index.is_multiple_of(2) { 40.0 } else { 0.0 }]
+        };
+        vec![(0..count).map(point).collect(), vec![[30.0, 100.0], [90.0, 100.0], [90.0, 350.0], [30.0, 350.0]]]
+    }
+
+    #[test]
+    fn rows_do_not_depend_on_how_they_are_shared_out() {
+        for (count, height) in [(900, 440.0), (3000, 200.0), (3000, 900.0), (40, 440.0)] {
+            let polygons = zigzag(count, height);
+            for even_odd in [false, true] {
+                let columns = 0..300;
+                let whole = fill(&polygons, even_odd, &Area { columns: columns.clone(), rows: 0..HEIGHT });
+                assert!(whole.is_sound());
+                for row in 0..HEIGHT {
+                    let line = fill(&polygons, even_odd, &Area { columns: columns.clone(), rows: row..row + 1 });
+                    assert_eq!(whole.row(row), line.row(row), "{count} {row}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn work_is_shared_out_within_limits() {
+        let edge = |top: f64, bottom: f64, slope: f64| Edge { top, bottom, x: 0.0, slope, way: 1 };
+        let one = |edges: &[Edge]| parts(edges, 1000).is_none();
+        if let Some((shared, _)) = parts(&[edge(100.5, 900.0, 0.1); 4096], 1000) {
+            assert!(shared.len() > 8 && shared.len() <= MOST_PARTS);
+            assert_eq!((shared[0].start, shared[shared.len() - 1].end), (0, 1000));
+            assert!(shared.windows(2).all(|pair| pair[0].start < pair[0].end && pair[0].end == pair[1].start));
+        }
+        assert!(one(&[]) && one(&[edge(0.0, 1000.0, 0.1); 4]) && one(&[edge(0.0, 1000.0, 0.0); 4096]));
+        assert!(one(&vec![edge(0.0, 1000.0, 0.1); MOST_ALIVE / 2 + 1]));
+        assert!(one(&[vec![edge(0.0, 1000.0, 0.1); 4096], vec![edge(3.0, 4.0, f64::INFINITY)]].concat()));
     }
 }

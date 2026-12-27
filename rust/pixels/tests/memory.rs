@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use loom_pixels::coverage;
+use loom_pixels::{Canvas, Element, Place, coverage};
 use std::process::Command;
 
 const WIDTH: usize = 2000;
@@ -22,8 +22,24 @@ fn draw_wide_shapes() {
     }
 }
 
+fn draw_many_edges() {
+    let place = Place { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
+    for (count, height) in [(1000, HEIGHT / 2), (20_000, HEIGHT / 10)] {
+        let (step, bottom) = ((WIDTH - 3) as f64 / count as f64, height as f64);
+        let line = |index: usize| {
+            let left = index as f64 * step;
+            let ends = [Element::Line([left, 0.0]), Element::Line([left + 3.0, bottom])];
+            if index.is_multiple_of(2) { ends } else { [ends[1], ends[0]] }
+        };
+        let path: Vec<Element> = (0..count).flat_map(line).collect();
+        let mut canvas = Canvas::new(0, 0, WIDTH, height).unwrap();
+        canvas.fill_path(&path, [1.0; 4], true, &place, 1.0);
+        assert!(!canvas.is_clear());
+    }
+}
+
 #[test]
-fn many_wide_shapes_take_little_memory() {
+fn many_shapes_and_edges_take_little_memory() {
     let number = |text: &str| text.split_whitespace().find_map(|word| word.parse::<usize>().ok());
     if cfg!(target_os = "macos") && std::env::var_os("LOOM_PIXELS_MEMORY").is_none() {
         let test = std::env::current_exe().unwrap();
@@ -35,6 +51,7 @@ fn many_wide_shapes_take_little_memory() {
         return;
     }
     draw_wide_shapes();
+    draw_many_edges();
     if cfg!(target_os = "linux") {
         let status = std::fs::read_to_string("/proc/self/status").unwrap();
         let peak = status.lines().find(|line| line.starts_with("VmHWM:")).and_then(number).unwrap() * 1024;
