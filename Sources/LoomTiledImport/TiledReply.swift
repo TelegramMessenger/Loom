@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomBridge
 import LoomGame
@@ -5,6 +6,8 @@ import LoomWireBytes
 
 struct TiledReply {
     private let bytes: Data
+    private var kept: LoomBridgeObject?
+    private var read = 0
     private var at = 0
 
     init(_ bytes: [UInt8]) { self.bytes = Data(bytes) }
@@ -41,6 +44,8 @@ struct TiledReply {
     }
 
     mutating func map() throws -> LoomTilemap {
+        let id = UInt64(try word()) | UInt64(try word()) << 32
+        kept = id == 0 ? nil : try LoomBridgeObject(LoomBridgeAnswer(id: id, length: 0, state: LOOM_BRIDGE_DONE))
         let width = try number(), height = try number(), tileWidth = try number(), tileHeight = try number()
         let tilesets = try list { try $0.tileset() }
         let layers = try list { try $0.layer() }
@@ -69,8 +74,17 @@ struct TiledReply {
         let name = try text()
         let width = try number(), height = try number(), visible = try number() != 0, collides = try number() != 0
         let opacity = try float(), offset = try pair(), parallax = try pair()
-        let gids = LoomWireBytes.words32(bytes, in: try take(number() * 4))
+        let gids = try cells(number())
         return LoomTileLayer(name: name, width: width, height: height, gids: gids, visible: visible, opacity: opacity, collides: collides, offset: offset, parallax: parallax)
+    }
+
+    private mutating func cells(_ count: Int) throws -> [UInt32] {
+        var cells = [UInt32](repeating: 0, count: count)
+        let layer = (0..<4).map { UInt8(truncatingIfNeeded: read >> ($0 * 8)) }
+        read += 1
+        if count == 0 { return cells }
+        guard let kept, kept.use({ loom_tiled_cells($0, layer, layer.count, &cells, count * 4) }) == LOOM_BRIDGE_DONE else { throw LoomBridgeError.failed }
+        return cells
     }
 
     private mutating func object() throws -> LoomMapObject {

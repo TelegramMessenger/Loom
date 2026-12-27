@@ -632,6 +632,7 @@ fn mask(fields: &Fields<'_>) -> Result<Option<MaskOperand>> {
                     number("outline")?.filter(|v| *v > 0.).into_iter().collect()
                 };
                 MaskOperand::Path {
+                    trim: None,
                     data: fields.values.string(id)?.into(),
                     stroke: if outline.is_empty() {
                         number("stroke")?.unwrap_or(0.).max(0.)
@@ -852,8 +853,14 @@ impl Effects {
         }
     }
 
-    pub(crate) fn follow(&mut self, shown: &Shown) {
-        self.blur = shown.blur.unwrap_or(self.blur);
+    pub(crate) fn following(&self, shown: &Shown) -> Arc<Self> {
+        let mut own = self.clone();
+        own.follow(self, shown);
+        Arc::new(own)
+    }
+
+    pub(crate) fn follow(&mut self, base: &Self, shown: &Shown) {
+        self.blur = shown.blur.unwrap_or(base.blur);
         self.shadow = shown.shadow.map(|shadow| Shadow {
             ink: shadow.ink,
             radius: shadow.radius,
@@ -861,8 +868,8 @@ impl Effects {
             offset: shadow.offset,
             follows_content: shadow.follows_content,
         });
-        self.line.trim = shown.trim.or(self.line.trim);
-        self.line.phase = shown.phase.unwrap_or(self.line.phase);
+        self.line.trim = shown.trim.or(base.line.trim);
+        self.line.phase = shown.phase.unwrap_or(base.line.phase);
     }
 
     pub(crate) fn read(

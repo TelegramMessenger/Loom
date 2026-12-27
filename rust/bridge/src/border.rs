@@ -299,6 +299,22 @@ extern "C" fn loom_bridge_read(id: u64, buffer: *mut u8, length: usize) -> bool 
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_bridge_read_numbers(id: u64, buffer: *mut u32, count: usize) -> bool {
+    guard(false, || {
+        let Some(bytes) = find::<Vec<u8>>(id).filter(|bytes| bytes.len() / 4 == count) else {
+            return false;
+        };
+        fill(
+            bytes.as_ptr(),
+            bytes.len(),
+            buffer,
+            count,
+            crate::read_numbers,
+        ) == DONE
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_bridge_free(id: u64) -> bool {
     guard(false, || free(id))
 }
@@ -1325,6 +1341,10 @@ extern "C" fn loom_svg_compile(
             lend(limits, count, |limits| svg::compile(source, limits))
         })
     })
+}
+
+crate::border! {
+    fill loom_tiled_cells = crate::tiled::cells;
 }
 
 #[unsafe(no_mangle)]
@@ -3881,6 +3901,28 @@ mod tests {
     }
 
     #[test]
+    fn round_meshes_outside_their_limits_are_empty() {
+        let wrong = [isize::MIN, -1, 0, 1, 2, 257, isize::MAX];
+        let spheres = wrong.map(|segments| loom_3d_sphere(segments, 16));
+        let rings = wrong.map(|rings| loom_3d_sphere(24, if rings == 2 { 1 } else { rings }));
+        let cylinders = wrong.map(|segments| loom_3d_cylinder(segments));
+        for answer in [spheres, rings, cylinders].into_iter().flatten() {
+            assert_eq!(answer.state, DONE);
+            assert_eq!(*find::<Vec<u8>>(answer.id).unwrap(), [0; 32]);
+            assert!(loom_bridge_free(answer.id));
+        }
+        for answer in [
+            loom_3d_sphere(3, 2),
+            loom_3d_sphere(256, 256),
+            loom_3d_cylinder(3),
+            loom_3d_cylinder(256),
+        ] {
+            assert!(answer.length > 32);
+            assert!(loom_bridge_free(answer.id));
+        }
+    }
+
+    #[test]
     fn invalid_scene_inputs_are_refused_without_a_handle() {
         let empty = std::ptr::dangling();
         let codes = std::ptr::dangling();
@@ -3917,6 +3959,45 @@ mod tests {
         assert!(loom_bridge_free(answer.id));
         assert!(!loom_bridge_free(answer.id));
         assert!(!loom_bridge_read(answer.id, buffer.as_mut_ptr(), 8));
+    }
+
+    #[test]
+    fn an_answer_is_read_as_its_whole_little_endian_numbers() {
+        let pattern = [0xff, 0x00, 0x80, 0x01, 0x7f, 0xfe, 0x00];
+        for length in 0..=1025 {
+            let sent = (0..length)
+                .map(|at| pattern[at % 7] ^ (at / 7) as u8)
+                .collect::<Vec<u8>>();
+            let expected = (0..length / 4)
+                .map(|at| {
+                    (0..4).fold(0, |number, byte| {
+                        number | u32::from(sent[at * 4 + byte]) << (8 * byte)
+                    })
+                })
+                .collect::<Vec<u32>>();
+            let answer = bytes(|| Some(sent));
+            let count = expected.len();
+            let mut numbers = vec![7; count + 1];
+            let start = numbers.as_mut_ptr();
+            assert!(!loom_bridge_read_numbers(answer.id, null_mut(), count));
+            for other in [count + 1, count.wrapping_sub(1), usize::MAX] {
+                assert!(!loom_bridge_read_numbers(answer.id, start, other));
+            }
+            assert!(numbers.iter().all(|&number| number == 7));
+            assert!(loom_bridge_read_numbers(
+                answer.id,
+                numbers.as_mut_ptr(),
+                count
+            ));
+            assert_eq!(numbers[..count], expected);
+            assert_eq!(numbers[count], 7);
+            assert!(loom_bridge_free(answer.id));
+            assert!(!loom_bridge_read_numbers(
+                answer.id,
+                numbers.as_mut_ptr(),
+                count
+            ));
+        }
     }
 
     #[test]

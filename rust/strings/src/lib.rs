@@ -3,10 +3,12 @@
 mod capitals;
 mod characters;
 mod keys;
+mod percent;
 
 pub use capitals::capitalized;
 pub use characters::{character_length, characters, splits_between};
 pub use keys::key_order;
+pub use percent::percent_encoded;
 
 use std::borrow::Cow;
 use std::cmp::Ordering;

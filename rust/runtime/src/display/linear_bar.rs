@@ -160,6 +160,7 @@ impl Bar {
         let layout =
             |f: Frame| geometry.parts(fraction, &Rect::new(0., 0., f.width, f.height), scale, None);
         let mut parts = layout(frame);
+        let mut playback_center = None;
         if let Some(animation) = animation {
             let state = pen.bar(animation.id);
             if let Some(playback) = self.playback {
@@ -172,6 +173,7 @@ impl Bar {
                     state.run.is_running(animation.media),
                 );
                 parts = parts.played(state.run.fraction(animation.media));
+                playback_center = Some(parts.container.min_x() + parts.progress.width());
                 parts.progress.size.width = (parts.progress.width() * scale).floor() / scale;
                 let wait = state
                     .run
@@ -247,6 +249,7 @@ impl Bar {
                     frame,
                     track,
                     progress: parts.progress.width(),
+                    playback_center,
                     scale,
                 },
                 frame,
@@ -261,6 +264,7 @@ pub(super) struct Scrubber {
     frame: Frame,
     track: Rect,
     progress: f64,
+    playback_center: Option<f64>,
     scale: f64,
 }
 
@@ -287,7 +291,7 @@ impl super::Scene {
             part.scale,
         );
         Some(Frame {
-            x: f.x + placed.origin.x,
+            x: f.x + part.playback_center.map_or(placed.origin.x, |center| center - size.width / 2.),
             y: f.y + placed.origin.y,
             width: size.width,
             height: size.height,
@@ -346,6 +350,7 @@ mod tests {
                     },
                     track: Rect::new(2., 5., 38., 5.),
                     progress,
+                    playback_center: None,
                     scale: 2.,
                 },
             );
@@ -480,6 +485,56 @@ mod tests {
         assert_eq!(draw_at(&mut scene, 0.), None);
         assert_eq!(draw_at(&mut scene, 100.), Some(10.));
         assert_eq!(draw_at(&mut scene, 120.), Some(30.));
+    }
+
+    #[test]
+    fn playback_centers_the_scrubber_before_snapping_the_progress_fill() {
+        use crate::{display::Scene, layout::box_model::Size};
+        let bar = Bar {
+            options: LinearOptions { align: Align::Center, ..Default::default() },
+            playback: Some(Playback {
+                duration: 4.,
+                begin: Some(0.),
+                offset: 0.,
+                speed: 1.,
+                seek: None,
+            }),
+            scrubber: "knob".into(),
+            fetching: Ink::NONE,
+            preview: Ink::NONE,
+        };
+        let frame = Frame { x: 119., y: 307., width: 109., height: 12. };
+        let theme = Theme::standard(false);
+        for backing in [1., 2.] {
+            let mut scene = Scene::default();
+            for (media, center, fill) in [(0., 123.5, 0.), (1.25, 154.75, 31.), (4., 223.5, 100.)] {
+                scene.commands.clear();
+                bar.draw(
+                    frame,
+                    Insets { leading: 4.5, trailing: 4.5, ..Default::default() },
+                    5.,
+                    0.5,
+                    Grid { backing, factor: 1. },
+                    &Paint::default(),
+                    &theme,
+                    Some(Animation {
+                        id: crate::identity::InstanceId(1),
+                        time: 0.,
+                        media,
+                        curve: None,
+                        target: frame,
+                    }),
+                    &mut scene.pen(3, 3),
+                );
+                assert_eq!(scene.scrubbers[&3].progress, fill);
+                for side in [8., 16.] {
+                    let size = Size { width: side, height: side };
+                    let knob = scene.scrubber_frame(3, size).unwrap();
+                    assert_eq!(knob.x, center - side / 2.);
+                    assert_eq!(knob.y, 313. - side / 2.);
+                }
+            }
+        }
     }
 
     #[test]

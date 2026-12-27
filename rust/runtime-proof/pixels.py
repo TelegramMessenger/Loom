@@ -238,7 +238,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
         document = bundle / "page.loomb"
         code = document.read_bytes() if document.is_file() else b""
         view_size = any(key in code for key in (b"widthState", b"heightState"))
-        measured = any(key in code for key in (b"text.measure", b"text.size", b"text.drawingSize"))
+        measured = any(key in code for key in (b"text.measure", b"text.size", b"text.drawingSize", b"text.clusters"))
     except OSError as exc:
         return dict(result, error=str(exc))
 
@@ -295,7 +295,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
             return original
         stale_move = "unsupported event move with coordinates" in original["error"]
         drawing = any(word in original["error"] for word in ("host arguments ", "unrecorded host call ", "UnboundFunction("))
-        if measured and "standard library function" in original["error"]:
+        if measured and ("standard library function" in original["error"] or not view_size and "MissingReply(" in original["error"]):
             drawing = True
         if not stale_move and not drawing and "MissingReply(" not in original["error"]:
             return original
@@ -368,7 +368,7 @@ class Difference(Exception):
 
 
 def select_pages(rows, previous, causes, corpus=None):
-    with previous.open() as source:
+    with previous.open(encoding="utf-8") as source:
         prior = {page_name(row["page"]): row for row in map(json.loads, source)
                  if row.get("recorded") is not False}
     selected = []
@@ -425,14 +425,14 @@ def main():
             result["firstCause"] = label
         return result
 
-    with args.manifest.open() as source:
+    with args.manifest.open(encoding="utf-8") as source:
         rows = list(map(json.loads, source))
     if args.cause:
         try:
             rows = select_pages(rows, args.previous, args.cause, corpus)
         except ValueError as error:
             parser.error(str(error))
-    with args.output.open("x", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:
+    with args.output.open("x", encoding="utf-8", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:
         for result in workers.map(run, rows):
             print(json.dumps(result, ensure_ascii=False), file=output)
             counts[result["status"]] += 1

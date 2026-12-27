@@ -1,14 +1,15 @@
 use super::super::super::{ExitStyle, Grid, Stage};
+use super::super::exit_picture;
 use super::{Departure, NIL, PageLayout, Source};
 use crate::binary::DecodeProfile;
 use crate::display::timing::MotionLimits;
-use crate::display::{Scene, Theme};
+use crate::display::{Affine, Command, Effect, Effects, Op, Scene, Step, Theme, motion::Motions};
 use crate::document::decode;
 use crate::layout::box_model::Size;
 use crate::layout::engine::TextAnswer;
 use crate::layout::page::{TextHost, TextItem};
 use crate::layout::tree::Kind;
-use crate::model::Trust;
+use crate::model::{Frame, Trust};
 use crate::session::{Event, Input, Session};
 
 const PAGE: &str = include_str!("../../../../tests/fixtures/scene-exits.txt");
@@ -158,6 +159,54 @@ impl<'a> Pair<'a> {
 fn page() -> Vec<u8> {
     let hex = PAGE.trim();
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+#[test]
+fn a_departing_picture_can_recreate_its_shadow_only_in_the_owners_transform() {
+    let owner = 1;
+    let image = 2;
+    let frame = Frame { x: 16., y: 12., width: 20., height: 20. };
+    let picture = Command { element: image, instance: image, step: Step::Content(Op::Picture { frame, radius: 0. }) };
+    let transform = |element, x, end| Command {
+        element,
+        instance: element,
+        step: Step::Group { effect: Effect::Transform(Affine::moved(x, 0.)), end },
+    };
+    assert_eq!(exit_picture(owner, &[picture]), Some((image, frame)));
+    assert_eq!(exit_picture(owner, &[transform(owner, 5., 2), picture]), Some((image, frame)));
+    assert_eq!(exit_picture(owner, &[transform(image, 8., 2), picture]), None);
+    assert_eq!(exit_picture(owner, &[transform(owner, 5., 3), transform(image, 8., 3), picture]), None);
+}
+
+#[test]
+fn a_departing_group_keeps_moving_to_its_last_layout_frame() {
+    let bytes = page();
+    let mut shown = Shown::open(&bytes, false);
+    shown.act(Act::Do("flip"));
+    shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+    shown.draw(0.0);
+    let entry = shown.scene.exits.sources.iter().find(|source| {
+        source.scope == 0 && shown.page.layout.n(source.element).kind == Kind::HStack
+    }).unwrap();
+    let (element, id) = (entry.element, entry.id);
+    let model = shown.page.layout.n(element).frame;
+    let motions = Motions { duration: 0.5, ..Default::default() };
+    shown.page.effects.insert(element, Effects { motions: Some(motions), ..Default::default() }.into());
+    shown.page.repaint(element);
+    shown.draw(1.0);
+
+    shown.page.layout.tree.put(element, Frame { x: model.x + 40., ..model });
+    shown.page.repaint(element);
+    shown.draw(1.1);
+    shown.act(Act::Do("flip"));
+    shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+    shown.draw(1.1);
+    let captured = shown.scene.exits.samples.iter().find(|sample| sample.id == id).unwrap().frame;
+    shown.draw(1.2);
+    let sample = shown.scene.exits.samples.iter().find(|sample| sample.id == id).unwrap();
+    let geometry = sample.geometry.unwrap();
+    assert!(geometry.frame.x > captured.x && geometry.frame.x < captured.x + 40.);
+    assert!((geometry.delta.tx - (geometry.frame.x - captured.x)).abs() < 1e-9);
 }
 
 #[test]

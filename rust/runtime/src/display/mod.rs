@@ -67,6 +67,8 @@ mod linear_bar;
 mod slider;
 mod segments;
 pub use segments::SegmentTitles;
+mod segment_icons;
+pub use segment_icons::SegmentIcon;
 mod toggle;
 mod infinite;
 mod spinner;

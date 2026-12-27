@@ -13,6 +13,7 @@ const PAGE: &str = include_str!("fixtures/display-rows.txt");
 const EFFECTS: &str = include_str!("fixtures/display-effects.txt");
 const PINS: &str = include_str!("fixtures/display-pins.txt");
 const FLIGHTS: &str = include_str!("fixtures/display-flights.txt");
+const ROW_BRANCH: &str = include_str!("fixtures/display-row-branch.txt");
 const TALL: Size = Size {
     width: 420.0,
     height: 700.0,
@@ -136,6 +137,24 @@ fn page(hex: &str) -> Vec<u8> {
     digits
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
         .collect()
+}
+
+#[test]
+fn overlapping_exits_keep_sibling_order_without_moving_the_other_stack() {
+    let bytes = page(include_str!("fixtures/display-exit-order.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    let ids = |s: &Shown<'_>| s.display.drawing().unwrap().exits.samples.iter().map(|exit| exit.id).collect::<Vec<_>>();
+    shown.session.step(&[Event::Handler("remove", &[Input::Int(2)])]).unwrap();
+    shown.present(1.0);
+    shown.present(1.1);
+    let first = ids(&shown);
+    assert_eq!(first.len(), 4);
+    shown.session.step(&[Event::Handler("remove", &[Input::Int(3)])]).unwrap();
+    shown.present(1.1);
+    let next = ids(&shown);
+    let added = *next.iter().find(|id| !first.contains(id)).unwrap();
+    assert_eq!(next, [first[0], added, first[2], first[3], first[1]]);
 }
 
 #[test]
@@ -335,6 +354,21 @@ fn first_realization_does_not_animate_but_appending_to_visible_rows_does() {
     assert!(!update(&[], 1.0));
     assert!(!update(&[Input::Int(0)], 1.1));
     assert!(update(&[Input::Int(0), Input::Int(1)], 1.2));
+}
+
+#[test]
+fn a_branch_replaced_inside_a_row_is_shown_at_once_and_one_outside_the_list_fades_in() {
+    let bytes = page(ROW_BRANCH);
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    assert!(!shown.page.has_entrances());
+    let pick = Event::Handler("pick", &[Input::Int(1)]);
+    shown.session.step(&[pick]).unwrap();
+    shown.present(1.1);
+    assert!(!shown.page.has_entrances());
+    shown.act(Act::Do("reveal"));
+    shown.present(1.2);
+    assert!(shown.page.has_entrances());
 }
 
 #[test]

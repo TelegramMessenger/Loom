@@ -113,6 +113,7 @@ impl Painter<'_> {
             .theme
             .token(if titles.white { "white" } else { "text" });
         let offset = self.scene.segment_offset(page, element);
+        let icons = self.scene.segment_icons(page, element);
         let draw = |batch: &mut Batch<'_>| {
             if let Some(pill) = self.scene.selection_pill(page, element, &layout) {
                 let mut wash = ink;
@@ -135,12 +136,15 @@ impl Painter<'_> {
                 let frame =
                     |icon| place(titles.contents(&layout, tab, label.size, placed, scale, icon));
                 label.draw(batch, canvas, frame(None), packed(ink, 1.))?;
-                for (index, _) in titles.icons.get(tab).into_iter().flatten().enumerate() {
+                for (index, icon) in icons.iter().enumerate() {
+                    if icon.tab != tab || icon.opacity <= 0. {
+                        continue;
+                    }
                     batch.spend(1)?;
-                    let Some(asset) = self.frame.resources.segment_icon(element, tab, index) else {
+                    let Some(asset) = self.frame.resources.segment_icon(element, index) else {
                         continue;
                     };
-                    let image = frame(Some(index));
+                    let image = frame(Some(icon));
                     drawing.prepare(
                         super::Picture {
                             handle: asset.handle,
@@ -151,7 +155,7 @@ impl Painter<'_> {
                             },
                             image,
                             tint: asset.tint,
-                            opacity: canvas.alpha as f32,
+                            opacity: (canvas.alpha * icon.opacity) as f32,
                             grows: asset.grows,
                         },
                         loom_render::placement::Placement::Fit,

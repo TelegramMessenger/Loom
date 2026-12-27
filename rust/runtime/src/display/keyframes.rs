@@ -127,6 +127,10 @@ impl Keyframes {
         self.is_sampled || self.letters.is_some()
     }
 
+    pub(super) fn moves_shape(&self) -> bool {
+        self.path.is_some() || self.numbers.iter().any(|numbers| numbers.channel.is_line())
+    }
+
     pub(super) fn follows_timeline(&self) -> bool {
         self.follows
     }

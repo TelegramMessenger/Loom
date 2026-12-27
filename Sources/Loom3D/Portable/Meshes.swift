@@ -79,24 +79,22 @@ public struct MeshData {
 public enum Primitives {
     static let white: UInt32 = 0xFFFF_FFFF
 
-    public static func box() -> MeshData { MeshData.bridgeMesh(try? loom_3d_box().numbers()) }
+    public static func box() -> MeshData { MeshData.bridgeMesh(try? loom_3d_box().numbers()[...]) }
 
-    public static func card() -> MeshData { MeshData.bridgeMesh(try? loom_3d_card().numbers()) }
+    public static func card() -> MeshData { MeshData.bridgeMesh(try? loom_3d_card().numbers()[...]) }
 
     public static func cardGrid(_ cells: Int) -> MeshData {
-        MeshData.bridgeMesh(try? loom_3d_card_grid(cells).numbers())
+        MeshData.bridgeMesh(try? loom_3d_card_grid(cells).numbers()[...])
     }
 
-    public static func plane() -> MeshData { MeshData.bridgeMesh(try? loom_3d_plane().numbers()) }
+    public static func plane() -> MeshData { MeshData.bridgeMesh(try? loom_3d_plane().numbers()[...]) }
 
     public static func sphere(segments: Int = 24, rings: Int = 16) -> MeshData {
-        guard (3...256).contains(segments), (2...256).contains(rings) else { return MeshData() }
-        return MeshData.bridgeMesh(try? loom_3d_sphere(segments, rings).numbers())
+        MeshData.bridgeMesh(try? loom_3d_sphere(segments, rings).numbers()[...])
     }
 
     public static func cylinder(segments: Int = 24) -> MeshData {
-        guard (3...256).contains(segments) else { return MeshData() }
-        return MeshData.bridgeMesh(try? loom_3d_cylinder(segments).numbers())
+        MeshData.bridgeMesh(try? loom_3d_cylinder(segments).numbers()[...])
     }
 }
 

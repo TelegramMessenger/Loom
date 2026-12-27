@@ -212,14 +212,17 @@ impl NamedPictures {
         found
     }
 
-    pub fn natural(&mut self, name: &str, symbol: Option<(f64, f32)>) -> Option<Size> {
-        let plain = !name.is_empty()
+    pub(crate) fn is_symbol(name: &str) -> bool {
+        !name.is_empty()
             && name
                 .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.');
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.')
+    }
+
+    pub fn natural(&mut self, name: &str, symbol: Option<(f64, f32)>) -> Option<Size> {
         self.settle();
         let art = self.art(name);
-        let Some((points, weight)) = symbol.filter(|s| plain && s.0 > 0.) else {
+        let Some((points, weight)) = symbol.filter(|s| Self::is_symbol(name) && s.0 > 0.) else {
             return art;
         };
         if let Some(art) = art {

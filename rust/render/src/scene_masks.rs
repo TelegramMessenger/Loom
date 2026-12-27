@@ -18,6 +18,7 @@ impl ScenePaths {
             data,
             outline,
             stroke,
+            trim,
             cap,
             join,
             even_odd,
@@ -28,11 +29,11 @@ impl ScenePaths {
         if !outline.is_empty() {
             return Err(Error::Effect);
         }
-        self.path(
+        self.path_with_trim(
             Outline::Text(data),
             bounds,
             false,
-            if *stroke > 0. {
+            if *stroke > 0. || trim.is_some() {
                 PathStyle::Stroke {
                     width: *stroke as f32,
                     cap: *cap as u32,
@@ -46,6 +47,7 @@ impl ScenePaths {
                 }
             },
             u32::MAX,
+            *trim,
         )
     }
 
@@ -57,18 +59,40 @@ impl ScenePaths {
         style: PathStyle,
         color: u32,
     ) -> Result<Command, Error> {
+        self.path_with_trim(data, frame, fits, style, color, None)
+    }
+
+    fn path_with_trim(
+        &mut self,
+        data: Outline<'_>,
+        frame: Frame,
+        fits: bool,
+        style: PathStyle,
+        color: u32,
+        trim: Option<[f64; 2]>,
+    ) -> Result<Command, Error> {
         let parsed = super::scene_strokes::path_prefix(data).ok_or(Error::Limit)?;
-        if self.verbs.len() + parsed.verbs.len() > 1 << 20
-            || self.coordinates.len() + parsed.points.len() * 2 > 6 << 20
-        {
-            return Err(Error::Limit);
-        }
         let points: Vec<f32> = parsed
             .points
             .into_iter()
             .flatten()
             .map(|v| v as f32)
             .collect();
+        let (verbs, points) = if let Some([start, end]) = trim {
+            use crate::stroke::{Stroke, StrokeOutlines, Trim};
+            let mut part = Stroke::default();
+            StrokeOutlines::default().trace(
+                &parsed.verbs, &points, Trim { start, end, ..Default::default() }, &mut part,
+            )?;
+            (part.verbs, part.points)
+        } else {
+            (parsed.verbs, points)
+        };
+        if self.verbs.len() + verbs.len() > 1 << 20
+            || self.coordinates.len() + points.len() > 6 << 20
+        {
+            return Err(Error::Limit);
+        }
         let mut transform = Affine {
             tx: frame.x,
             ty: frame.y,
@@ -76,7 +100,7 @@ impl ScenePaths {
         };
         if fits
             && let Some(b) =
-                crate::extent::path_bounds(&parsed.verbs, &points, Affine::IDENTITY, true)?
+                crate::extent::path_bounds(&verbs, &points, Affine::IDENTITY, true)?
         {
             use loom_vectors::geometry::{Rect, Transform};
             let fit = Transform::fit(
@@ -94,19 +118,19 @@ impl ScenePaths {
             transform.tx += fit.tx;
             transform.ty += fit.ty;
         }
-        let verbs = TableRange {
+        let verb_range = TableRange {
             start: self.verbs.len() as u32,
-            count: parsed.verbs.len() as u32,
+            count: verbs.len() as u32,
         };
         let coordinates = TableRange {
             start: self.coordinates.len() as u32,
             count: points.len() as u32,
         };
-        self.verbs.extend(parsed.verbs);
+        self.verbs.extend(verbs);
         self.coordinates.extend(points);
         let index = self.paths.len() as u32;
         self.paths.push(Path {
-            verbs,
+            verbs: verb_range,
             coordinates,
             transform,
             style,

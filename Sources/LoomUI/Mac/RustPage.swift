@@ -20,48 +20,53 @@ final class LoomRustHandle {
 }
 
 struct LoomRustPacket {
-    private(set) var bytes: [UInt8]
+    private(set) var bytes = Array("LPI1".utf8)
 
-    init(magic: Bool = true) { bytes = magic ? Array("LPI1".utf8) : [] }
+    init(_ value: Value) { add(value) }
 
-    mutating func number<T: FixedWidthInteger>(_ value: T) {
-        for shift in stride(from: 0, to: T.bitWidth, by: 8) { bytes.append(UInt8(truncatingIfNeeded: value >> shift)) }
+    private mutating func number(_ value: UInt32) {
+        bytes.append(UInt8(truncatingIfNeeded: value))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 8))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 16))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 24))
     }
 
-    mutating func text(_ value: String) {
+    private mutating func number(_ tag: UInt8, _ value: UInt64) {
+        bytes.append(tag)
+        bytes.append(UInt8(truncatingIfNeeded: value))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 8))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 16))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 24))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 32))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 40))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 48))
+        bytes.append(UInt8(truncatingIfNeeded: value &>> 56))
+    }
+
+    private mutating func text(_ value: String) {
         number(UInt32(value.utf8.count))
         bytes.append(contentsOf: value.utf8)
     }
 
-    mutating func list(_ count: Int) {
-        bytes.append(6)
-        number(UInt32(count))
-    }
-
-    mutating func value(_ value: Value) {
+    private mutating func add(_ value: Value) {
         switch value {
         case .null: bytes.append(0)
         case let .bool(flag): bytes.append(flag ? 2 : 1)
-        case let .int(number):
-            bytes.append(3)
-            self.number(Int64(number))
-        case let .double(number):
-            bytes.append(4)
-            self.number(number.bitPattern)
+        case let .int(int): number(3, UInt64(bitPattern: Int64(int)))
+        case let .double(double): number(4, double.bitPattern)
         case let .string(string):
             bytes.append(5)
             text(string)
         case let .list(items):
-            list(items.count)
-            for item in items { self.value(item) }
+            bytes.append(6)
+            number(UInt32(items.count))
+            for item in items { if case let .double(double) = item { number(4, double.bitPattern) } else { add(item) } }
         case let .record(record):
             bytes.append(7)
             number(UInt32(record.count))
-            for (key, item) in record {
-                text(key)
-                self.value(item)
-            }
-        case let .spans(spans): self.value(spans.asValueList())
+            let keys = record.keys, values = record.values
+            for at in values.indices { text(keys[at]); add(values[at]) }
+        case let .spans(spans): add(spans.asValueList())
         }
     }
 }
@@ -307,24 +312,22 @@ final class LoomRustPage {
 
     private func answer(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
         var request = request
-        var packet = LoomRustPacket()
         switch kind {
         case 0:
-            guard let width = request.double(), let lines = request.integer(8), let rows = request.rows(),
+            guard let width = request.double(), request.integer(8) != nil, let rows = request.rows(),
                   let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
-            _ = lines
             let size = withExtendedLifetime(made.ancestors) { view.textSystem.measureText(made.element, maxWidth: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude) }
-            packet.value(.list([.double(Double(size.width)), .double(Double(size.height))]))
+            return LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height))])).bytes
         case 1:
             guard let rows = request.rows(), let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true) else { return nil }
             let size = withExtendedLifetime(made.ancestors) { view.textSystem.imageSize(made.element) }
-            packet.value(.list([.double(Double(size.width)), .double(Double(size.height))]))
+            return LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height))])).bytes
         case 2:
             guard let name = request.text(), let args = request.values(), let value = view.runtime.answer(function: name, args) ?? (name == "time.media" ? .double(LoomTraceClock.uptime()) : nil) else { return nil }
-            packet.value(value)
+            return LoomRustPacket(value).bytes
         case 3:
             guard let code = request.byte(), let args = request.values(), let value = view.runtime.answer(builtin: code, args) else { return nil }
-            packet.value(value)
+            return LoomRustPacket(value).bytes
         case 5:
             guard let width = request.double(), let height = request.double(), let node = request.integer(4), let index = request.count(),
                   let rows = request.rows(), let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true) else { return nil }
@@ -335,15 +338,14 @@ final class LoomRustPage {
             let offered = CGSize(width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)
             guard let size = withExtendedLifetime(made.ancestors, { view.textSystem.mediaSize(shown ?? made.element, offered: offered) }) else { return nil }
             if let shown { measured[ObjectIdentifier(shown)] = Measured(element: shown, size: shown.frame.size) }
-            packet.value(.list([.double(Double(size.width)), .double(Double(size.height))]))
+            return LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height))])).bytes
         case 6:
             guard let width = request.double(), let rows = request.rows(),
                   let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true), view.nativeKinds.contains(made.element.kind),
                   let size = withExtendedLifetime(made.ancestors, { view.textSystem.measureControl(made.element, maxWidth: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude) }) else { return nil }
-            packet.value(.list([.double(Double(size.width)), .double(Double(size.height))]))
+            return LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height))])).bytes
         default: return nil
         }
-        return packet.bytes
     }
 
     private func resource(_ kind: LoomMacResource, _ identity: UInt64, _ instance: UInt32, _ frame: CGRect) -> CALayer? {
@@ -437,15 +439,9 @@ final class LoomRustPage {
         for (name, color) in theme.colors { colors[name] = LoomTheme.srgbComponents(color).map { .list($0.map { .double(min(1, max(0, $0))) }) } }
         sent = runtime.slots
         surface = surfaceValues()
-        var packet = LoomRustPacket()
-        packet.list(5)
-        packet.value(.list(surface))
-        packet.value(.list(bindings))
-        packet.value(.list(sent.enumerated().map { .list([.int($0.offset), $0.element]) }))
-        packet.value(.record(colors))
-        packet.value(wallpaper())
-        let answer = LoomRustOpenPage(document, document.count, UInt32(view.trust.rawValue), packet.bytes, packet.bytes.count, host, LoomRustPage.ask)
-        page = LoomRustHandle(answer)
+        let slots = Value.list(sent.enumerated().map { .list([.int($0.offset), $0.element]) })
+        let packet = LoomRustPacket(.list([.list(surface), .list(bindings), slots, .record(colors), wallpaper()]))
+        page = LoomRustHandle(LoomRustOpenPage(document, document.count, UInt32(view.trust.rawValue), packet.bytes, packet.bytes.count, host, LoomRustPage.ask))
         return page != nil
     }
 
@@ -475,8 +471,7 @@ final class LoomRustPage {
 
     private func step(_ events: [Value], _ scrolls: [Value]) -> Bool {
         guard let page else { return false }
-        var packet = LoomRustPacket()
-        packet.value(.list([.list(surface), .list([]), .list(events), .list(scrolls)]))
+        let packet = LoomRustPacket(.list([.list(surface), .list([]), .list(events), .list(scrolls)]))
         return LoomRustAdvance(page.id, packet.bytes, packet.bytes.count).state == 0
     }
 

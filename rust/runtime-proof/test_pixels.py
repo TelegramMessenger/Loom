@@ -68,6 +68,66 @@ class PixelComparison(unittest.TestCase):
                 self.assertEqual((fresh / "steps").read_text(), str(5 + frames))
                 self.assertEqual((fresh / "page.mock.json").read_text(), "{}")
 
+    def test_timing_replay_keeps_the_corpus_from_the_content_replay(self):
+        import subprocess
+
+        tool = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            corpus = root / "corpus"
+            bundle = corpus / "bundles/1"
+            bundle.mkdir(parents=True)
+            (bundle / "steps").write_text("1")
+            projection = corpus / "projection/1"
+            projection.mkdir(parents=True)
+            rect = b",".join(b"d" + struct.pack(">d", n).hex().encode() for n in (0, 0, 10, 10))
+            frame = (b"0\t@0\tpaint.image\tsaWNvbi5zdGFy\n" +
+                     b"0\t@0\tdisplay.0\t[image,[" + rect + b"]]\n")
+            with gzip.open(projection / "steps.gz", "wb") as stream:
+                for data in (b"", frame):
+                    stream.write(struct.pack("<I", len(data)) + data)
+            row = dict(page=str(corpus / "page.loomb"), bundle=str(bundle), recorded=True)
+            manifest = corpus / "results.jsonl"
+            manifest.write_text(json.dumps(row))
+            previous = corpus / "pixels.jsonl"
+            empty = dict(status="equal", nonuniformFrames=0)
+            previous.write_text(json.dumps(dict(row, status="equal", **{"1": empty, "2": empty})))
+
+            def run(name, *args):
+                return subprocess.check_output([sys.executable, "-B", tool / name, *args], text=True)
+
+            original = run("picture_requests.py", manifest)
+            self.assertEqual([request["name"] for request in json.loads(original)["requests"]],
+                             ["icon.star", "icon.star"])
+            content = root / "content"
+            run("pixel_content.py", manifest, previous, "unused-recorder", content)
+            self.assertEqual(run("picture_requests.py", content / "drawing.jsonl"), original)
+            timed = root / "timed"
+            run("pixel_content.py", content / "drawing.jsonl", previous, "unused-recorder", timed, "--reveal-taps")
+            self.assertEqual(json.loads((timed / "drawing.jsonl").read_text())["corpus"], str(corpus))
+            self.assertEqual(run("picture_requests.py", timed / "drawing.jsonl"), original)
+
+    def test_content_replay_prepares_with_the_recorded_profile(self):
+        from unittest.mock import patch
+        import pixel_content
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            corpus = root / "corpus"
+            bundle = corpus / "bundles/1"
+            bundle.mkdir(parents=True)
+            (bundle / "script.json").write_text(json.dumps(dict(scripts=[dict(steps=[])])))
+            projection = corpus / "projection/1"
+            projection.mkdir(parents=True)
+            (projection / "clusters").write_bytes(b"clusters")
+            row = dict(page=str(corpus / "telegram/packages/example.loom"), bundle=str(bundle),
+                       recorded=True, corpus=str(corpus))
+            output = root / "content"
+            with patch.object(pixel_content, "prepare") as prepare:
+                self.assertTrue(pixel_content.populate(row, {"title": "Loom"}, "recorder", root / "earlier", output))
+            self.assertEqual(prepare.call_args.args[3], corpus / "telegram/profile")
+            self.assertEqual((output / "projection/1/clusters").read_bytes(), b"clusters")
+
     def test_desktop_ink_reuses_the_measured_replies_and_checks_every_pixel(self):
         from contextlib import contextmanager
         from unittest.mock import patch
@@ -164,11 +224,50 @@ class PixelComparison(unittest.TestCase):
                 self.assertIn("MissingReply(3)", result[scale]["projectionError"])
                 self.assertIn("MissingReply(9)", result[scale]["error"])
 
+    def test_a_page_that_places_letters_is_repeated_with_the_places_of_its_drawing(self):
+        self.check_repeated_replies(b"text.clusters", "pixels")
+
     def test_view_size_mismatch_retries_with_drawing_replies(self):
         self.check_repeated_replies(b"widthState", "drawing-hosts")
 
     def test_a_page_that_measures_text_is_repeated_with_the_sizes_of_its_drawing(self):
         self.check_repeated_replies(b"text.measure", "pixels")
+
+    def test_missing_reply_on_text_measured_page_retries_with_pixels(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            (bundle / "page.loomb").write_bytes(b"text.measure")
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            modes = []
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[1] in ("pixels", "drawing-hosts") and isinstance(command[-1], Path):
+                    modes.append(command[1])
+                    command[-1].write_bytes(b"measured")
+                    yield io.BytesIO()
+                    return
+                scale = int(command[-1])
+                if command[0] == "rust" and command[2] == bundle / "hosts":
+                    raise ValueError("layout: MissingReply(0)")
+                data = bytearray()
+                for step in range(2):
+                    pixels = bytes([1, 2, 3, 255, 5, 6, 7, 255]) * scale ** 2
+                    data.extend(frame(step, scale, 2 * scale, scale, pixels))
+                yield io.BufferedReader(io.BytesIO(data))
+
+            with patch("pixels.capture", replay):
+                result = page(row, "swift", "rust", 5, bundle)
+            self.assertEqual(modes, ["pixels", "pixels"])
+            self.assertEqual(result["status"], "equal")
+            self.assertEqual(result["1"]["nonuniformFrames"], 2)
+            self.assertEqual(result["2"]["nonuniformFrames"], 2)
 
     def check_repeated_replies(self, code, mode):
         from contextlib import contextmanager
@@ -216,6 +315,9 @@ class PixelComparison(unittest.TestCase):
 
     def test_missing_text_measurement_retries_with_drawing_hosts(self):
         self.check_drawing_hosts(r'Error: "open: Unsupported(\"standard library function\")"', b"text.measure")
+
+    def test_missing_text_measurements_while_scrolling_retry_with_the_drawing(self):
+        self.check_drawing_hosts("scroll motion: MissingReply(1)", b"text.measure")
 
     def check_drawing_hosts(self, error, code=b""):
         from contextlib import contextmanager

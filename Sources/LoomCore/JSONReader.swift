@@ -5,7 +5,7 @@ struct LoomJSONReader {
 
     private struct Layout {
         let shape: LoomShape
-        let slots: [Int?]
+        let slots: [Int?]?
     }
 
     private static let layoutBits = 12
@@ -79,8 +79,8 @@ struct LoomJSONReader {
     }
 
     private mutating func record(_ layout: Layout, others: Int) throws -> LoomRecord {
-        var values = [Value](repeating: .null, count: layout.shape.count)
-        for slot in layout.slots {
+        var values = try layout.slots == nil ? list(layout.shape.count) : [Value](repeating: .null, count: layout.shape.count)
+        for slot in layout.slots ?? [] {
             let value = try value()
             if let slot { values[slot] = value } else if uniqueKeys { throw Failure.repeatedKey }
         }
@@ -105,10 +105,9 @@ struct LoomJSONReader {
             names[key] = text(at: place(longest) + 1)
             longest = Int(words[place(longest)]) & Self.lastLayout
         }
-        var seen: Set<String> = []
-        let isNew = names.map { seen.insert($0).inserted }
-        let shape = LoomShape.of(zip(names, isNew).filter(\.1).map(\.0))
-        let slots = zip(names, isNew).map { $1 ? shape.index(of: $0) : nil }
+        var seen: Set<String> = [], taken: Set<Int> = []
+        let shape = LoomShape.of(names.allSatisfy { $0.utf8.allSatisfy { $0 < 128 } } ? names : names.filter { seen.insert($0).inserted })
+        let slots = names == shape.keys ? nil : names.map { shape.index(of: $0).flatMap { taken.insert($0).inserted ? $0 : nil } }
         let layout = Layout(shape: shape, slots: slots)
         layouts[index] = layout
         return layout

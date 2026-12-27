@@ -696,9 +696,6 @@ pub struct Emitter {
     spec: EmitterSpec,
     particles: Particles,
     runs: Vec<(usize, usize)>,
-    ax: Vec<f32>,
-    ay: Vec<f32>,
-    az: Vec<f32>,
     random: Random,
     due: f32,
     warmed: bool,
@@ -722,9 +719,6 @@ impl Emitter {
             spec,
             particles: Particles::default(),
             runs: Vec::new(),
-            ax: Vec::new(),
-            ay: Vec::new(),
-            az: Vec::new(),
             due: 0.,
             warmed: false,
         }
@@ -758,9 +752,6 @@ impl Emitter {
         }
         new.particles = std::mem::take(&mut self.particles);
         new.runs = std::mem::take(&mut self.runs);
-        new.ax = std::mem::take(&mut self.ax);
-        new.ay = std::mem::take(&mut self.ay);
-        new.az = std::mem::take(&mut self.az);
         *self = new
     }
     pub fn advance(&mut self, dt: f32, world: Matrix, budget: usize) {
@@ -909,24 +900,36 @@ impl Emitter {
                         vz[k] += dz;
                     }
                 } else {
-                    if self.ax.len() < kept {
-                        self.ax.resize(kept, 0.0);
-                        self.ay.resize(kept, 0.0);
-                        self.az.resize(kept, 0.0);
-                    }
-                    let (ax, ay, az) = (&mut self.ax[..kept], &mut self.ay[..kept], &mut self.az[..kept]);
-                    for k in 0..kept {
-                        ax[k] = gx;
-                        ay[k] = gy;
-                        az[k] = gz;
-                    }
-                    for &field in &s.fields {
-                        field.accumulate_slice(px, py, pz, ax, ay, az);
-                    }
-                    for k in 0..kept {
-                        vx[k] += ax[k] * dt;
-                        vy[k] += ay[k] * dt;
-                        vz[k] += az[k] * dt;
+                    const CHUNK: usize = 64;
+                    let mut ax = [0.0_f32; CHUNK];
+                    let mut ay = [0.0_f32; CHUNK];
+                    let mut az = [0.0_f32; CHUNK];
+                    let mut offset = 0usize;
+                    while offset < kept {
+                        let len = (kept - offset).min(CHUNK);
+                        let (ax_s, ay_s, az_s) = (&mut ax[..len], &mut ay[..len], &mut az[..len]);
+                        ax_s.fill(gx);
+                        ay_s.fill(gy);
+                        az_s.fill(gz);
+                        let (px_s, py_s, pz_s) = (
+                            &px[offset..offset + len],
+                            &py[offset..offset + len],
+                            &pz[offset..offset + len],
+                        );
+                        for &field in &s.fields {
+                            field.accumulate_slice(px_s, py_s, pz_s, ax_s, ay_s, az_s);
+                        }
+                        let (vx_s, vy_s, vz_s) = (
+                            &mut vx[offset..offset + len],
+                            &mut vy[offset..offset + len],
+                            &mut vz[offset..offset + len],
+                        );
+                        for k in 0..len {
+                            vx_s[k] += ax_s[k] * dt;
+                            vy_s[k] += ay_s[k] * dt;
+                            vz_s[k] += az_s[k] * dt;
+                        }
+                        offset += len;
                     }
                 }
             }

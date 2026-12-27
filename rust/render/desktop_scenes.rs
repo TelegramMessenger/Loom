@@ -276,6 +276,9 @@ fn texture(
             *missing = Some(name);
             error
         })?;
+    if page.guarded {
+        return Err(Error::Resource);
+    }
     let prepared = page.resources.scene(&inner, Prepared::default());
     let mut stage = PanelStage(Stage {
         scale: scale as f32,

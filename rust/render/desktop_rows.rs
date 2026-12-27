@@ -527,6 +527,9 @@ pub(super) fn rows(
         }
         start = end;
     }
+    if rows.is_empty() {
+        rows.push(Row { bytes: range(0, 0), cut: None });
+    }
     Ok((rows, token_color, cut_width, narrowest))
 }
 
@@ -929,6 +932,22 @@ mod tests {
                 assert_eq!(lines(width.ceil()).len(), 1, "{source} {size} {width:.9}");
             }
         }
+    }
+
+    #[test]
+    fn a_text_without_letters_draws_one_empty_line() {
+        crate::desktop::text::tests::install_bundled();
+        let face = Face { family: ".SystemUIFont", size: 14., weight: 400., flags: 0, color: 255 };
+        let (plan, ..) = rows(&mut Paragraphs::default(), "", &[], face, 100., usize::MAX, Cut::End).unwrap();
+        let block = resources::ShapedText::prepare("", face, &[], &plan).unwrap();
+        let grid = loom_render::text::LineGrid::new(17., 2., 0.);
+        let indent = loom_render::text::FirstLineIndent::new(0., 100., false);
+        let mut widths = Vec::new();
+        let measured = block.layout(&mut widths, 100., grid, indent, false).unwrap();
+        let mut lines = Vec::new();
+        measured.place([0.; 2], loom_render::runtime::Align::Start, false, &mut lines).unwrap();
+        assert_eq!((plan.len(), lines.len()), (1, 1));
+        assert_eq!((measured.size.width, measured.size.height), (0., grid.advance()));
     }
 
     #[test]
