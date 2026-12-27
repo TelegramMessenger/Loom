@@ -27,10 +27,8 @@ final class ThemeWallpaperTests: OpenStageTestCase {
         window.root.addSubview(view)
         let stage = try DesktopStage(window, title: "Wallpaper")
         stage.show()
-        let file = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(stage.screen, Options(["wallpaper.loom", "--scale", "1", "--shot", file.path])))
-        view.removeFromSuperview()
-        return try Data(contentsOf: file)
+        defer { view.removeFromSuperview() }
+        return try pictureData(stage.screen, ["--scale", "1"])
     }
 
     private func list(_ count: Int) -> String { "[" + names.prefix(count).map { "\"\($0)\"" }.joined(separator: ", ") + "]" }

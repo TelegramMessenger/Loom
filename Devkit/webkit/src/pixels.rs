@@ -1,6 +1,6 @@
 use crate::wire::Host;
 use cairo::{Context, Format, ImageSurface, Operator};
-use gtk::{OffscreenWindow, prelude::*};
+use gtk::{Window, prelude::*};
 use std::cell::{Cell, RefCell};
 
 const NOTHING: [i32; 4] = [i32::MAX, i32::MAX, 0, 0];
@@ -27,7 +27,7 @@ impl Pixels {
         self.waiting.set(false);
     }
 
-    pub fn send(&self, window: &OffscreenWindow) {
+    pub fn send(&self, window: &Window) {
         if self.waiting.get() || self.dirty.get() == NOTHING {
             return;
         }
@@ -36,8 +36,8 @@ impl Pixels {
         }
     }
 
-    fn copy(&self, window: &OffscreenWindow) -> Option<bool> {
-        let source = window.surface()?;
+    fn copy(&self, window: &Window) -> Option<bool> {
+        let source = window.window()?.offscreen_window_get_surface()?;
         let (width, height) = (window.allocated_width(), window.allocated_height());
         let mut kept = self.kept.borrow_mut();
         if kept.as_ref().is_none_or(|kept| kept.width() != width || kept.height() != height) {

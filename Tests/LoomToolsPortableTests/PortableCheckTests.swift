@@ -6,16 +6,6 @@ import LoomCore
 import XCTest
 
 final class PortableCheckTests: XCTestCase {
-    private func makeDirectory() throws -> URL {
-        let url = try temporaryFolder()
-        return url
-    }
-
-    private func parseJSON(_ text: String) throws -> [String: Any] {
-        let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
-        return try XCTUnwrap(object as? [String: Any])
-    }
-
     private let lateRow = """
     import time
     state rows = [1, 2]
@@ -35,7 +25,7 @@ final class PortableCheckTests: XCTestCase {
     """
 
     func testOnlyCheckAndEditorValidationRunPerformanceWarnings() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         _ = try write("late.loom", lateRow, in: folder)
         let compiled = LoomPortableCommandLine.run(["loomc", "late.loom", "-o", "late.loomb"], currentDirectory: folder)
         XCTAssertEqual(compiled.exitCode, 0, compiled.stderr)
@@ -58,7 +48,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testCheckScaffoldedScreenAndJSONOutput() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let created = LoomPortableCommandLine.run(["loomc", "new", "screen", "demo.card"], currentDirectory: folder)
         XCTAssertEqual(created.exitCode, 0, created.stderr)
 
@@ -79,7 +69,7 @@ final class PortableCheckTests: XCTestCase {
 
     #if !os(Windows)
     func testCheckReadsAFolderThatIsALink() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         _ = try write("screens/card.loom", "Text(\"a\")\n", in: folder)
         try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("linked"), withDestinationURL: folder.appendingPathComponent("screens"))
         for path in ["linked", "linked/"] {
@@ -90,7 +80,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testTestFilesAreFoundInAFolderThatIsALink() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         _ = try write("screens/card.test.loom", "", in: folder)
         try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("linked"), withDestinationURL: folder.appendingPathComponent("screens"))
         XCTAssertEqual(try LoomTestReport.testFiles(folder.appendingPathComponent("linked")).map(\.lastPathComponent), ["card.test.loom"])
@@ -98,7 +88,7 @@ final class PortableCheckTests: XCTestCase {
     #endif
 
     func testCheckBrokenScreenSkipsMockSidecarAndIncludesExcerpt() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         _ = try write("broken.loom", "VStack { Text( }\n", in: folder)
         _ = try write("broken.mock.json", #"{"state":{"x":1}}"#, in: folder)
 
@@ -120,7 +110,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testCheckSkipsMocksOfBrokenScreensOnAnyPathToTheFolder() throws {
-        let root = try makeDirectory()
+        let root = try temporaryFolder()
         let folder = root.appendingPathComponent("screens")
         for name in ["first", "second", "sub/third"] {
             _ = try write("\(name).loom", "VStack { Text( }\n", in: folder)
@@ -130,7 +120,7 @@ final class PortableCheckTests: XCTestCase {
         _ = try write("valid.mock.json", "{}", in: folder)
         var paths = [folder.path, folder.path + "/", folder.path + "/sub/..", folder.path + "/./sub/../"]
         #if !os(Windows)
-        let link = try makeDirectory().appendingPathComponent("link")
+        let link = try temporaryFolder().appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
         paths += [link.path + "/screens", link.path + "/screens/sub/../"]
         #endif
@@ -147,7 +137,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testCheckReportsTheScreenOfAMockCheckedAlone() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let screen = try write("broken.loom", "VStack { Text( }\n", in: folder)
         let mock = try write("broken.mock.json", #"{"state":{"x":1}}"#, in: folder)
         let orphan = try write("missing.mock.json", "{}", in: folder)
@@ -164,7 +154,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testCheckValidatesTestCommandsAndMockScenarios() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         _ = try write("card.loom", "state title = \"Hi\"\nVStack { Text(title).id(\"t\") }\n", in: folder)
         _ = try write("card.test.loom", """
         test "bad order and command" {
@@ -195,7 +185,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testCheckSupportsTrustProfilePreludeRepeatableLibrariesAndCompanionIsolation() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         _ = try write("host.json", """
         {"name": "host", "summary": "Host actions", "functions": [
           {"name": "host.ping", "parameters": [], "optional": 0, "kind": "action", "access": "public", "summary": "Any document"},
@@ -241,7 +231,7 @@ final class PortableCheckTests: XCTestCase {
             0
         )
 
-        let isolated = try makeDirectory()
+        let isolated = try temporaryFolder()
         _ = try write("first.libraries.json", """
         {"name": "fixture", "summary": "Fixture", "functions": [
           {"name": "fixture.one", "parameters": [], "optional": 0, "kind": "pure", "access": "public", "summary": "One"}
@@ -265,11 +255,11 @@ final class PortableCheckTests: XCTestCase {
         /* header comment */
         "Demo.Title" = "Catalog \\"Heading\\"\\nLine 2";
         SimpleKey = "Plain \\U0041";
-        """, in: makeDirectory()))
+        """, in: temporaryFolder()))
         XCTAssertEqual(parsed["Demo.Title"], "Catalog \"Heading\"\nLine 2")
         XCTAssertEqual(parsed["SimpleKey"], "Plain A")
 
-        let repo = try makeDirectory()
+        let repo = try temporaryFolder()
         _ = try write("packages/Demo/Sources/Demo/Loom/helpers.loom", "component Chip(label) { Text(label) }\n", in: repo)
         let moduleCheck = LoomPortableCommandLine.run(["loomc", "check", "packages/Demo/Sources/Demo/Loom/helpers.loom", "--json"], currentDirectory: repo)
         XCTAssertEqual(moduleCheck.exitCode, 0, moduleCheck.stdout + moduleCheck.stderr)
@@ -290,7 +280,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testStringsAreReadInEveryEncodingAndNotFromABrokenFile() throws {
-        let folder = try makeDirectory(), text = "/* top */\n\"a\" = \"Привет, \\\"%1$@\\\"\\n\"; // tail\r\n\"b\"=\"\";"
+        let folder = try temporaryFolder(), text = "/* top */\n\"a\" = \"Привет, \\\"%1$@\\\"\\n\"; // tail\r\n\"b\"=\"\";"
         let file = try write("Localizable.strings", text, in: folder)
         for encoding in [String.Encoding.utf8, .utf16] {
             try XCTUnwrap(text.data(using: encoding)).write(to: file)
@@ -300,7 +290,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testCheckOfAFolderReadsAllItsFoldersExceptHiddenAndForeignOnes() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let own = ["a/one.loom", "m/deep/two.loom", "z/three.loom"]
         for name in own + [".build/copy.loom", "a/._one.loom", "m/node_modules/foreign.loom", "node_modules/foreign.loom", "submodules/foreign.loom"] {
             _ = try write(name, "Text(\"screen\")\n", in: folder)
@@ -328,7 +318,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testCheckOfAFolderReportsWhatEveryScreenReportsAlone() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         _ = try write("parts.loom", "component Chip(label) { Text(label) }\n", in: folder)
         var screens: [String] = ["parts.loom"]
         for number in 100..<160 {
@@ -402,7 +392,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testCheckRejectsBadArgumentsAndUnknownOptions() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let unknown = LoomPortableCommandLine.run(["loomc", "check", "--bogus"], currentDirectory: folder)
         XCTAssertEqual(unknown.exitCode, 1)
         XCTAssertTrue(unknown.stderr.contains("unknown option --bogus"))
@@ -419,7 +409,7 @@ final class PortableCheckTests: XCTestCase {
     }
 
     func testCheckReportsUnsizedPictureAndAcceptsSizedOne() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         _ = try write("bad.loom", "VStack {\n    Image(\"photo:1\")\n}\n", in: folder)
         _ = try write("good.loom", "VStack {\n    Image(\"photo:1\").frame(width: 120, height: 90)\n}\n", in: folder)
 

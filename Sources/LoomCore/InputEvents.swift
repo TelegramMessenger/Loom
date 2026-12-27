@@ -66,6 +66,7 @@ public enum LoomKeyNames {
     private static let digits: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 82: 0, 83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9]
 
     public static let otherLetter = UInt16.max - 1
+    public static let pointerBack: UInt16 = 65533
 
     private static let codes: [String: UInt16] = {
         var codes: [String: UInt16] = ["left": 123, "right": 124, "down": 125, "up": 126, "escape": 53, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
@@ -101,13 +102,22 @@ public enum LoomKeyNames {
     public static func label(_ text: String) -> String {
         #if os(macOS) || os(iOS)
         return text
+        #elseif os(Android)
+        return touchLabel(text)
         #else
         return controlLabel(text)
         #endif
     }
 
+    private static func isKey(_ symbol: Unicode.Scalar) -> Bool { (0x2190...0x23FF).contains(symbol.value) }
+
+    static func touchLabel(_ text: String) -> String {
+        guard text.hasSuffix(")") || text.hasSuffix("）"), let hint = text.lastIndex(where: { "(（".contains($0) }), text[hint...].unicodeScalars.contains(where: isKey) else { return controlLabel(text) }
+        return String(text[..<hint].reversed().drop(while: \.isWhitespace).reversed())
+    }
+
     static func controlLabel(_ text: String) -> String {
-        guard text.unicodeScalars.contains(where: { (0x2190...0x23FF).contains($0.value) }) else { return text }
+        guard text.unicodeScalars.contains(where: isKey) else { return text }
         let modifiers: [(symbols: String, name: String)] = [("⌘⌃", "Ctrl"), ("⌥", "Alt"), ("⇧", "Shift")]
         let keys: [Character: String] = ["↩": "Enter", "⌤": "Enter", "⌫": "Backspace", "⌦": "Delete", "⎋": "Esc", "⇥": "Tab", "⎵": "Space", "⇪": "Caps Lock", "⇞": "Page Up", "⇟": "Page Down", "↖": "Home", "↘": "End"]
         var label = "", rest = Substring(text)

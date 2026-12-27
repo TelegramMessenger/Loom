@@ -181,16 +181,23 @@ final class RowMotionStageTests: OpenStageTestCase {
         check(["text": 0, "more": 20, "time": 50, "mark": 60], at: 0.5)
     }
 
-    func testARowOfAListHeldAtItsEndSlidesOnceWhenTheContentBelowItGetsLower() throws {
+    func testTheRowsOfAListHeldAtItsEndSlideOnceWhenRowsComeGrowOrGo() throws {
         let motion = try showMessage("""
+        state rows = [1, 2]
+        state tall = 20
         state below = 40
-        ScrollView(anchor: .bottom) { VStack(spacing: 0) {
-            Image("text").frame(width: 60, height: 20).id("row-1").margin(top: 200)
-            Rect().frame(width: 10, height: below)
-        } }.frame(width: 60, height: 160)
+        ScrollView(anchor: .bottom) { List(spacing: 0) {
+            for row in rows key row { Image("\\(row)").frame(width: 60, height: row == 3 ? tall : 20).id("row-\\(row)") }.rowHeight(row == 3 ? tall : 20)
+        }
+            Rect().frame(width: 10, height: below) }.frame(width: 60, height: 160)
         """)
-        change(["below": 10], motion, animated: 0.4)
-        check(["text": 115], at: 0.2)
+        (view.suppressesRowMotion, view.structuralAnimation) = (true, 0.4)
+        for (step, (state, halfway)) in ([(["rows": [1, 2, 3]], ["1": 70, "2": 90, "3": 100]), (["rows": [1, 3]], ["1": 70, "2": 100, "3": 100]), (["tall": 40], ["1": 70, "3": 90]), (["tall": 120], ["1": 20, "3": 40]), (["below": 30], ["1": -15, "3": 5])] as [([String: Value], [String: CGFloat])]).enumerated() {
+            show(at: Double(step))
+            change(state, motion, animated: step == 4 ? 0.4 : 0)
+            show(at: Double(step))
+            check(halfway, at: Double(step) + 0.2)
+        }
     }
 
     func testTheBubbleOfAMessageIsDrawnWhereItWasAndSlidesSideways() throws {

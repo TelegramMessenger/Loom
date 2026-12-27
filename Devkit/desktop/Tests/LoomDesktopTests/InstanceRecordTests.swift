@@ -19,7 +19,6 @@ final class InstanceRecordTests: XCTestCase {
     private func shot(_ source: String, scale: Int = 1, trust: LoomTrust = .app, state: [String: Value] = [:]) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(source, trust: trust), title: "", size: CGSize(width: 16, height: 16), state: state)
         screen.runtime.trust = trust
-        let file = temporaryFile(".png")
         let id = loom_image_create()
         defer { loom_image_close(id) }
         screen.images.host = { name, _ in
@@ -28,8 +27,7 @@ final class InstanceRecordTests: XCTestCase {
             XCTAssertTrue(loom_image_show(id, 2, 1, rgba, rgba.count))
             return HostPicture(id: id)
         }
-        XCTAssertTrue(try Desktop.run(screen, Options(["records.loom", "--scale", "\(scale)", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen, ["--scale", "\(scale)"])
     }
 
     func testCheckedInstancesTurnScaleAndClipTheirLocalCoordinates() throws {

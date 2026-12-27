@@ -1868,6 +1868,7 @@ dependencies = [
  "lyon_path",
  "raw-window-handle",
  "resvg",
+ "rustix",
  "safer-ffi",
  "tar",
  "tiny-skia",

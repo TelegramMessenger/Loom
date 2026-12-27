@@ -1066,11 +1066,9 @@ public final class Element {
 
     public var isInactiveAlternative: Bool {
         var child = self
-        var p = parent
-        while let q = p {
-            if !q.hostsChosenAlternative(child) { return true }
-            child = q
-            p = q.parent
+        while let next = child.parent {
+            guard next.hostsChosenAlternative(child) else { return true }
+            child = next
         }
         return false
     }

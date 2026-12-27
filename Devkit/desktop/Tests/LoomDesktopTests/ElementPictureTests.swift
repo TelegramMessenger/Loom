@@ -6,7 +6,7 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class ElementPictureTests: OpenStageTestCase {
+final class ElementPictureTests: LayerWindowTestCase {
     private static let button = """
     ZStack(alignment: .topLeading) {
         Rect().fill("#ffff00").frame(width: 60, height: 60)
@@ -22,9 +22,7 @@ final class ElementPictureTests: OpenStageTestCase {
         var theme = LoomTheme.light
         theme.images = { images.contains($0) ? white : nil }
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: theme, localize: { $0 }), frame: window.root.bounds, trust: .app)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Picture")
-        stage?.show()
+        try openWindow("Picture", with: view, in: window)
         draw()
         return view
     }

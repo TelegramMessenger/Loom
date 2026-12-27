@@ -8,19 +8,17 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class HostImageTests: XCTestCase {
-    private let size = CGSize(width: 224, height: 48)
+final class HostImageTests: LayerWindowTestCase {
     private var wasDrawing = false
 
     override func setUp() {
         super.setUp()
+        size = CGSize(width: 224, height: 48)
         wasDrawing = Desktop.drawsFrames
-        DesktopStage.install()
         LoomHostMotion.onNeedsWindowFrame = nil
     }
 
     override func tearDown() {
-        Desktop.leaveStage()
         Desktop.drawsFrames = wasDrawing
         super.tearDown()
     }
@@ -71,8 +69,7 @@ final class HostImageTests: XCTestCase {
             var theme = dark ? LoomTheme.dark : LoomTheme.light
             theme.icons = icons
             theme.imageScale = 2
-            let window = LoomViewWindow(size: size)
-            try DesktopStage(window, title: "Portraits").show()
+            try openWindow("Portraits")
             let one = LoomSnapshotImages(), two = LoomSnapshotImages()
             one.set(dark ? green : red, for: "portrait")
             two.set(dark ? red : green, for: "portrait")
@@ -99,8 +96,7 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAPendingNameReturnsToTheThemeOnlyWhenTheSourceLeaves() throws {
-        let window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Pending").show()
+        try openWindow("Pending")
         let red = try solid([20, 30, 220, 255])
         var theme = LoomTheme.light
         theme.imageScale = 2
@@ -116,8 +112,7 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAThemePictureMadeForASmallScaleKeepsItsSize() throws {
-        let window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Small scale").show()
+        try openWindow("Small scale")
         let red = try solid([20, 30, 220, 255])
         var theme = LoomTheme.light
         theme.imageScale = 0.75
@@ -130,8 +125,7 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAMaskTakesThePictureOfTheThemeAlsoWhenTheSourceClaimsItsName() throws {
-        let window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Mask").show()
+        try openWindow("Mask")
         let half = (0 ..< 48 * 24).flatMap { [UInt8](repeating: $0 % 48 < 24 ? 255 : 0, count: 4) }
         let stencil = try XCTUnwrap(LoomPixelImage.made(width: 48, height: 24, bytesPerRow: 48 * 4, pixels: half))
         var theme = LoomTheme.light
@@ -186,17 +180,12 @@ final class HostImageTests: XCTestCase {
     }
 
     private func shot(_ window: LoomViewWindow, _ steps: [String] = [], patience: Double = 60, during pause: @escaping () -> Void = {}) throws -> (picture: TestPNG.Picture, seconds: Double) {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         let saved = (Desktop.ahead, GlassHost.capturing, Desktop.pause, DesktopStage.picturePatience, LoomHostMotion.now)
-        defer {
-            (Desktop.ahead, GlassHost.capturing, Desktop.pause, DesktopStage.picturePatience, LoomHostMotion.now) = saved
-            try? FileManager.default.removeItem(at: file)
-        }
+        defer { (Desktop.ahead, GlassHost.capturing, Desktop.pause, DesktopStage.picturePatience, LoomHostMotion.now) = saved }
         let stage = try DesktopStage(window, title: "Shot"), start = Date()
         stage.show()
         (Desktop.pause, DesktopStage.picturePatience) = ({ _ in pause() }, patience)
-        XCTAssertTrue(try Desktop.run(stage.screen, Options(["shot.loom", "--scale", "2"] + steps + ["--shot", file.path])))
-        return (try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))), Date().timeIntervalSince(start))
+        return (try XCTUnwrap(TestPNG.decode(pictureData(stage.screen, ["--scale", "2"] + steps))), Date().timeIntervalSince(start))
     }
 
     private let portraits = """
@@ -290,8 +279,7 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAPictureThatItsSourceShapesFollowsTheContentModeOfEachImage() throws {
-        let window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Modes").show()
+        try openWindow("Modes")
         var theme = LoomTheme.light
         theme.imageScale = 2
         let source = """
@@ -316,8 +304,7 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAViewWithoutAnImageScaleFollowsTheWindow() throws {
-        let window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Scale").show()
+        try openWindow("Scale")
         let images = LoomSnapshotImages()
         images.set(try solid([20, 30, 220, 255]), for: "portrait")
         let view = try show(.light, images, in: window)
@@ -341,8 +328,7 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAHeldPictureKeepsItsScaleAndColorAfterTheProviderLeaves() throws {
-        let window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Held").show()
+        try openWindow("Held")
         let images = LoomSnapshotImages()
         images.set(try solid([20, 30, 220, 255]), for: "portrait")
         var theme = LoomTheme.light
@@ -359,16 +345,15 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAPictureMadeFromRGBAIsShownInItsOwnColors() throws {
-        let window = LoomViewWindow(size: size), layer = LoomEffects.videoLayer()
-        let stage = try DesktopStage(window, title: "Frame")
-        stage.show()
+        let layer = LoomEffects.videoLayer()
+        try openWindow("Frame")
         layer.contents = try XCTUnwrap(LoomPixelImage.of(rgba: [220, 30, 20, 255, 40, 90, 200, 255], width: 2, height: 1))
         layer.magnificationFilter = .nearest
         layer.frame = CGRect(origin: .zero, size: size)
         let view = LoomLayerView(layer)
         view.frame = layer.frame
         window.root.addSubview(view)
-        let picture = try withExtendedLifetime(stage) { try capture() }
+        let picture = try capture()
         XCTAssertTrue(picture.rgb(20, 48) == (220, 30, 20))
         XCTAssertTrue(picture.rgb(Int(size.width) * 2 - 20, 48) == (40, 90, 200))
         XCTAssertNil(LoomPixelImage.of(rgba: [1, 2, 3], width: 1, height: 1))
@@ -376,16 +361,15 @@ final class HostImageTests: XCTestCase {
 
     func testAFilmOfAnySizeIsShownInItsOwnColors() throws {
         for (width, height) in [(1920, 1080), (2560, 1440), (3840, 2160), (2160, 3840)] {
-            let window = LoomViewWindow(size: size), video = LoomEffects.videoLayer()
-            let stage = try DesktopStage(window, title: "Film")
-            stage.show()
+            let video = LoomEffects.videoLayer()
+            try openWindow("Film")
             let row = (0 ..< width).flatMap { $0 < width / 2 ? [20, 30, 220, 255] : [200, 90, 40, 255] as [UInt8] } + [UInt8](repeating: 0, count: 64)
             video.contents = LoomPixelImage(width: width, height: height, bytesPerRow: row.count, pixels: (0 ..< height).flatMap { _ in row })
             video.frame = CGRect(origin: .zero, size: size)
             let view = LoomLayerView(video)
             view.frame = video.frame
             window.root.addSubview(view)
-            let picture = try withExtendedLifetime(stage) { try capture() }
+            let picture = try capture()
             XCTAssertTrue(picture.rgb(210, 48) == (220, 30, 20), "\(width)x\(height)")
             XCTAssertTrue(picture.rgb(238, 48) == (40, 90, 200), "\(width)x\(height)")
         }
@@ -397,14 +381,13 @@ final class HostImageTests: XCTestCase {
             (.resize, (220, 30, 20), (220, 30, 20)), (.resizeAspect, (239, 239, 243), (220, 30, 20)), (.resizeAspectFill, (220, 30, 20), (220, 30, 20))
         ]
         for (gravity, edge, middle) in gravities {
-            let window = LoomViewWindow(size: size), layer = SimpleLayer(frame: CGRect(origin: .zero, size: size)), stage = try DesktopStage(window, title: "Layer")
+            let layer = SimpleLayer(frame: CGRect(origin: .zero, size: size))
             layer.contents = LoomPixelImage(width: 64, height: 64, bytesPerRow: 256, pixels: pixels)
             layer.contentsGravity = gravity
             let view = LoomLayerView(layer)
             view.frame = layer.frame
-            window.root.addSubview(view)
-            stage.show()
-            let picture = try withExtendedLifetime(stage) { try capture() }
+            try openWindow("Layer", with: view)
+            let picture = try capture()
             XCTAssertTrue(picture.rgb(8, 48) == edge, "\(gravity)")
             XCTAssertTrue(picture.rgb(184, 48) == middle, "\(gravity)")
         }
@@ -422,8 +405,7 @@ final class HostImageTests: XCTestCase {
         }.fillWidth().fillHeight()
         """
         for adding in [true, false] {
-            let window = LoomViewWindow(size: size)
-            try DesktopStage(window, title: "Rows").show()
+            try openWindow("Rows")
             let view = try show(theme, adding ? nil : Pending(), in: window, source: source)
             nextFrame = { turn in
                 if turn == 3 { view.images = adding ? Pending() : nil }
@@ -515,8 +497,8 @@ final class HostImageTests: XCTestCase {
             return try XCTUnwrap(LoomPixelImage(width: width, height: 2, bytesPerRow: width * 4, pixels: row + row))
         }
         for count in 0...2 {
-            let album = Album(watching: "late"), window = LoomViewWindow(size: size)
-            try DesktopStage(window, title: "Late").show()
+            let album = Album(watching: "late")
+            try openWindow("Late")
             _ = try show(album.theme, nil, in: window, source: shelf("late"))
             let (picture, asks) = try play(arrivals.prefix(count).map { arrived in { album.arrive(arrived, as: "late") } })
             XCTAssertEqual(asks, Array(repeating: 1, count: count))
@@ -531,8 +513,8 @@ final class HostImageTests: XCTestCase {
     }
 
     func testOneCallBringsSeveralPicturesAndAsksForNothingElse() throws {
-        let album = Album(watching: "a", "b", "c", "d"), (red, green) = try pictures(), window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Late").show()
+        let album = Album(watching: "a", "b", "c", "d"), (red, green) = try pictures()
+        try openWindow("Late")
         _ = try show(album.theme, nil, in: window, source: shelf("a", "b", "c"))
         _ = try show(album.theme, nil, in: window, x: 112, source: shelf("b", "d"))
         var first: [String] = []
@@ -544,8 +526,8 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAPictureThatNobodySeesNeedsNoFrameAndIsThereWhenItsViewReturns() throws {
-        let album = Album(watching: "late", "hidden"), (red, green) = try pictures(), window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Late").show()
+        let album = Album(watching: "late", "hidden"), (red, green) = try pictures()
+        try openWindow("Late")
         let view = try show(album.theme, nil, in: window, source: shelf("late", "plain"))
         var gone: LoomView? = try show(album.theme, nil, in: window, x: 112, source: shelf("late"))
         let (picture, asks) = try play([
@@ -559,7 +541,7 @@ final class HostImageTests: XCTestCase {
             { album.arrive(red, as: "late") },
             {
                 view.isHidden = false
-                window.root.addSubview(view)
+                self.window.root.addSubview(view)
             }
         ])
         XCTAssertEqual([asks[0], asks[1], asks[3], asks[7]], [0, 0, 0, 0])
@@ -706,8 +688,8 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAViewIsListedUnderANameOnlyWhileItKeepsThePicture() throws {
-        let album = Album(watching: "late"), window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Late").show()
+        let album = Album(watching: "late")
+        try openWindow("Late")
         var views = try [0, 112].map { try show(album.theme, nil, in: window, x: $0, source: shelf("late")) }
         func listed() -> Int? { Screen.askers["late"]?.count }
         XCTAssertNil(listed())
@@ -728,7 +710,7 @@ final class HostImageTests: XCTestCase {
     }
 
     private func layer(_ theme: LoomTheme, isMasked: Bool, source: String) throws -> (host: LoomLayerHost, box: SimpleLayer) {
-        let window = LoomViewWindow(size: size), page = LoomHostView(frame: CGRect(origin: .zero, size: size)), box = SimpleLayer(frame: page.bounds)
+        let page = LoomHostView(frame: CGRect(origin: .zero, size: size)), box = SimpleLayer(frame: page.bounds)
         let host = LoomLayerHost(document: try LoomCompiler.compile(source), theme: theme, size: CGSize(width: 112, height: 48), trust: .app)
         box.addSublayer(host.layer)
         if isMasked {
@@ -737,8 +719,7 @@ final class HostImageTests: XCTestCase {
             box.mask = mask
         }
         try XCTUnwrap(page.layer).addSublayer(box)
-        window.root.addSubview(page)
-        try DesktopStage(window, title: "Late").show()
+        try openWindow("Late", with: page)
         return (host, box)
     }
 
@@ -770,9 +751,7 @@ final class HostImageTests: XCTestCase {
         box.addSublayer(host.layer)
         try XCTUnwrap(page.layer).addSublayer(box)
         try other.perform {
-            let window = LoomViewWindow(size: size)
-            window.root.addSubview(page)
-            try DesktopStage(window, title: "Late").show()
+            try openWindow("Late", with: page)
             frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
         }
         XCTAssertEqual(album.takeAsked(), ["late"])
@@ -832,8 +811,8 @@ final class HostImageTests: XCTestCase {
     }
 
     func testALatePictureReachesAViewInARowOfAnotherDocument() throws {
-        let album = Album(watching: "late"), (red, _) = try pictures(), window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Late").show()
+        let album = Album(watching: "late"), (red, _) = try pictures()
+        try openWindow("Late")
         let inner = LoomView(document: try LoomCompiler.compile(shelf("late")), theme: album.theme, trust: .app)
         let list = "state step = 0\nVStack(spacing: 0) { Rect().frame(width: step, height: 1) for i in range(2) key i { HStack(spacing: 0) { if i == 0 { Media(\"slot\").frame(width: 112, height: 40) } else { Rect().frame(width: 20, height: 4) } } } }.fillWidth().fillHeight()"
         let outer = try show(.light, nil, in: window, source: list)
@@ -847,8 +826,8 @@ final class HostImageTests: XCTestCase {
     func testALatePictureReachesAWindowOverlayAndAViewHandedToAnotherHost() throws {
         let (red, green) = try pictures(), slot = "Media(\"slot\").frame(width: 28, height: 40).id(\"slot\")"
         for (count, places) in [(1, ["red", "red", "empty"]), (3, ["red", "empty", "green"]), (5, ["empty", "empty", "green"])] {
-            let album = Album(watching: "late", "flying"), window = LoomViewWindow(size: size)
-            try DesktopStage(window, title: "Late").show()
+            let album = Album(watching: "late", "flying")
+            try openWindow("Late")
             let presenter = try show(album.theme, nil, in: window, x: 112, source: "HStack(spacing: 0) { \(slot) Spacer() }.fillWidth().fillHeight()")
             presenter.media = { _, _ in LoomViewSlot(LoomHostView(frame: .zero)) }
             let flying = LoomView(document: try LoomCompiler.compile(shelf("flying")), theme: album.theme, trust: .app)
@@ -868,8 +847,8 @@ final class HostImageTests: XCTestCase {
     }
 
     func testASnapshotShowsWhatHasArrived() throws {
-        let album = Album(watching: "late"), (red, _) = try pictures(), window = LoomViewWindow(size: size)
-        try DesktopStage(window, title: "Late").show()
+        let album = Album(watching: "late"), (red, _) = try pictures()
+        try openWindow("Late")
         let view = try show(album.theme, nil, in: window, source: shelf("late"))
         func ink() throws -> [UInt8] {
             let image = try XCTUnwrap(view.snapshotImage(scale: 1))
@@ -1018,9 +997,8 @@ final class HostImageTests: XCTestCase {
     }
 
     func testAPictureOfAnotherScaleStaysOnlyAsLongAsItIsShown() throws {
-        let window = LoomViewWindow(size: size), peers = Peers(), (red, green) = try pictures()
-        let stage = try DesktopStage(window, title: "Kept")
-        stage.show()
+        let peers = Peers(), (red, green) = try pictures()
+        try openWindow("Kept")
         let view = try show(.light, peers, in: window, source: shelf("peer:1"))
         func draw(_ scale: Float, _ count: Int = 130) {
             for _ in 0..<count { frame(Float(size.width), Float(size.height), scale, LoomHostClock.now) }

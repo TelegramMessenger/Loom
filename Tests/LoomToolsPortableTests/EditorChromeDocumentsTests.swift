@@ -4,12 +4,6 @@ import LoomCore
 import XCTest
 
 final class EditorChromeDocumentsTests: XCTestCase {
-    private final class Sink: LoomRuntimeDelegate {
-        var events: [(String, [Value])] = []
-        func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { events.append((name, args)) }
-        func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {}
-    }
-
     func testEditorDocumentsCompileWithTheirInitialBindings() throws {
         let panels: [(String, String, Value)] = [
             (EditorChromeDocuments.consentGate, "detail", .string("")),
@@ -31,7 +25,9 @@ final class EditorChromeDocumentsTests: XCTestCase {
     func testToolbarStateEnablesInstallAndEmitsItsAction() throws {
         let document = try LoomCompiler.compile(EditorChromeDocuments.toolbar, trust: .app)
         let runtime = LoomRuntime(document: document, trust: .app)
-        let sink = Sink()
+        let sink = RuntimeSink()
+        var events: [(String, [Value])] = []
+        sink.onEmit = { events.append(($0, $1)) }
         runtime.delegate = sink
         func installButton() -> Element? {
             var button: Element?
@@ -56,8 +52,8 @@ final class EditorChromeDocumentsTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "testState"), .string("passed"))
         let button = try XCTUnwrap(installButton())
         runtime.perform(action: try XCTUnwrap(button.style.onTap), on: button)
-        XCTAssertEqual(sink.events.count, 1)
-        XCTAssertEqual(sink.events.first?.0, "action")
-        XCTAssertEqual(sink.events.first?.1, [.string("install")])
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.first?.0, "action")
+        XCTAssertEqual(events.first?.1, [.string("install")])
     }
 }

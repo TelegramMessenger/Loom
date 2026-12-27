@@ -6,14 +6,13 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class SlotFadeStageTests: OpenStageTestCase {
-    private let size = CGSize(width: 200, height: 200)
-
+final class SlotFadeStageTests: LayerWindowTestCase {
     private func document(_ source: String, _ size: CGSize) throws -> LoomView {
         LoomView(document: try LoomCompiler.compile("meta background = \"clear\"\n" + source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
     }
 
     private func show(_ stops: String, duration: Double = 0, turn: CGFloat = 0, in holder: LoomHostView = LoomHostView(frame: .zero)) throws -> LoomView {
+        size = CGSize(width: 200, height: 200)
         let page = LoomHostView(frame: .zero), content = try document("Rect().fill(\"#ff0000\").frame(width: 120, height: 100)", CGSize(width: 120, height: 100))
         page.addSubview(content)
         content.frameCenterRotation = turn
@@ -29,10 +28,7 @@ final class SlotFadeStageTests: OpenStageTestCase {
         view.media = { _, _ in slot }
         holder.frame = CGRect(origin: .zero, size: size)
         holder.addSubview(view)
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(holder)
-        stage = try DesktopStage(window, title: "Fade")
-        stage.show()
+        try openWindow("Fade", with: holder)
         draw()
         return view
     }

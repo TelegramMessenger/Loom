@@ -29,6 +29,7 @@ loom_media = { path = "../../media" }
 lyon_path = "1.0.19"
 raw-window-handle = "0.6"
 resvg = { version = "0.51", default-features = false }
+rustix = { version = "1", features = ["fs"] }
 safer-ffi = { version = "0.1", default-features = false, features = ["std"] }
 tar = { version = "0.4", default-features = false }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }

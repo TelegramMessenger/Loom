@@ -264,6 +264,15 @@ ScrollView {
 ''', {"drag": ["row-1", "row-2"]})
         self.assertIn({"events": ["moved"]}, report["steps"][0]["effects"])
 
+    def test_picture_shows_the_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def picture(text):
+                file, out = Path(folder) / "test.loom", Path(folder) / f"{text}.png"
+                file.write_text(f'Text("{text}").fontSize(40)', encoding="utf-8")
+                subprocess.run([drive.binary(), file, "--drive", "--out", out], input="{}\n", capture_output=True, encoding="utf-8", timeout=100, check=True)
+                return out.read_bytes()
+            self.assertNotEqual(picture("MMMM"), picture(" "))
+
 
 if __name__ == "__main__":
     unittest.main()

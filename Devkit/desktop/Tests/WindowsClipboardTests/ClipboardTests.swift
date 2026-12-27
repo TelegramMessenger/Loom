@@ -36,7 +36,7 @@ final class FakeOwner: ClipboardOwner {
         return true
     }
 
-    func size(_ format: Format) -> Int { reportedSize ?? offers[format]?.count ?? 0 }
+    func size(_ format: Format) -> Int { offers[format].map { reportedSize ?? $0.count } ?? 0 }
 
     func read(_ format: Format, size: Int, count: Int) -> [UInt8]? {
         reads += 1

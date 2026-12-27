@@ -8,33 +8,27 @@ final class LibraryBrowserPortableTests: XCTestCase {
         var browser = LibraryBrowserState()
         browser.source = "state probeLeft = 1\nstate probeRight = 2\nText(probeLeft)"
         browser.query = "probe"
-        let initial = browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
-        XCTAssertTrue(initial.rowsChanged)
+        XCTAssertTrue(browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil))
         XCTAssertEqual(browser.visibleEntryNames, ["probeLeft", "probeRight"])
         let pinned = try XCTUnwrap(browser.selection(at: XCTUnwrap(browser.findRow(named: "probeRight")))?.entry)
         browser.query = "PROBE "
-        let normalized = browser.reload(searchChanged: true, sourcePending: false, previousEntry: pinned)
-        XCTAssertFalse(normalized.rowsChanged)
-        XCTAssertEqual(browser.selection(at: try XCTUnwrap(normalized.selectedRow))?.entry, pinned)
+        XCTAssertFalse(browser.reload(searchChanged: true, sourcePending: false, previousEntry: pinned))
+        XCTAssertEqual(browser.selected?.entry, pinned)
         browser.query = "probeL"
-        let left = browser.reload(searchChanged: true, sourcePending: false, previousEntry: pinned)
-        XCTAssertTrue(left.rowsChanged)
+        XCTAssertTrue(browser.reload(searchChanged: true, sourcePending: false, previousEntry: pinned))
         XCTAssertEqual(browser.visibleEntryNames, ["probeLeft"])
-        let leftEntry = try XCTUnwrap(browser.selection(at: XCTUnwrap(left.selectedRow))?.entry)
+        let leftEntry = try XCTUnwrap(browser.selected?.entry)
         browser.query = "probeR"
-        let right = browser.reload(searchChanged: true, sourcePending: false, previousEntry: leftEntry)
-        XCTAssertTrue(right.rowsChanged)
-        XCTAssertEqual(left.total, right.total)
+        XCTAssertTrue(browser.reload(searchChanged: true, sourcePending: false, previousEntry: leftEntry))
         XCTAssertEqual(browser.visibleEntryNames, ["probeRight"])
-        let rightRow = try XCTUnwrap(right.selectedRow)
-        XCTAssertNil(browser.insertion(requested: leftEntry, selectedRow: rightRow))
-        XCTAssertEqual(browser.insertion(requested: pinned, selectedRow: rightRow)?.entry.qualifiedName, "probeRight")
+        XCTAssertNil(browser.insertion(requested: leftEntry, selectedRow: browser.selectedRow))
+        XCTAssertEqual(browser.insertion(requested: pinned, selectedRow: browser.selectedRow)?.entry.qualifiedName, "probeRight")
     }
 
     func testInsertedModifiersHaveOneDot() throws {
         var browser = LibraryBrowserState()
         browser.filter = .modifiers
-        _ = browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
+        browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
         let entries = browser.rows.indices.compactMap { browser.selection(at: $0)?.entry }
         XCTAssertFalse(entries.isEmpty)
         for entry in entries {
@@ -51,18 +45,17 @@ final class LibraryBrowserPortableTests: XCTestCase {
         var browser = LibraryBrowserState()
         browser.source = "state pinned = 1\nstate previous = 2\nText(pinned)"
         browser.query = ""
-        _ = browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
+        browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
         let pinned = try XCTUnwrap(browser.selection(at: XCTUnwrap(browser.findRow(named: "pinned")))?.entry)
         let previous = try XCTUnwrap(browser.selection(at: XCTUnwrap(browser.findRow(named: "previous")))?.entry)
         browser.source = "state pinned = 1\nstate temporary = 2\nText(pinned)"
         browser.source = "state pinned = 1\nstate latest = 2\nText(pinned)"
         XCTAssertTrue(browser.visibleEntryNames.contains("previous"))
-        let refreshed = browser.reload(searchChanged: true, sourcePending: true, previousEntry: pinned)
-        XCTAssertTrue(refreshed.rowsChanged)
+        XCTAssertTrue(browser.reload(searchChanged: true, sourcePending: true, previousEntry: pinned))
         XCTAssertTrue(browser.visibleEntryNames.contains("latest"))
         XCTAssertFalse(browser.visibleEntryNames.contains("temporary"))
         XCTAssertFalse(browser.visibleEntryNames.contains("previous"))
-        XCTAssertEqual(browser.selection(at: try XCTUnwrap(refreshed.selectedRow))?.entry.qualifiedName, "pinned")
+        XCTAssertEqual(browser.selected?.entry.qualifiedName, "pinned")
         let latest = try XCTUnwrap(browser.findRow(named: "latest"))
         XCTAssertNil(browser.insertion(requested: previous, selectedRow: latest))
         XCTAssertNil(browser.selection(at: -1))
@@ -77,7 +70,7 @@ final class LibraryBrowserPortableTests: XCTestCase {
         browser.data = LoomCompletionData(libraries: [library], trust: .app)
         browser.source = "Text(\"Example\")"
         browser.filter = .libraries
-        let unimported = browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
+        browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
         XCTAssertEqual(browser.rows.count, 2)
         if case let .header(title, count, imported, libraryName) = browser.rows[0] {
             XCTAssertEqual(title, "sample · group")
@@ -86,16 +79,14 @@ final class LibraryBrowserPortableTests: XCTestCase {
             XCTAssertEqual(libraryName, "sample")
         } else { XCTFail("expected section header") }
         XCTAssertNil(browser.selection(at: 0))
-        let row = try XCTUnwrap(unimported.selectedRow)
-        let requested = try XCTUnwrap(browser.selection(at: row)?.entry)
+        let row = browser.selectedRow, requested = try XCTUnwrap(browser.selected?.entry)
         XCTAssertEqual(requested.qualifiedName, "sample.group.publicCall")
         XCTAssertEqual(browser.insertion(requested: requested, selectedRow: row)?.missingImport, "sample")
         XCTAssertEqual(browser.findRow(named: requested.name, kind: requested.kind), row)
         browser.source = "import sample\nText(\"Example\")"
-        let imported = browser.reload(searchChanged: false, sourcePending: true, previousEntry: requested)
-        let importedRow = try XCTUnwrap(imported.selectedRow)
-        XCTAssertEqual(browser.insertion(requested: requested, selectedRow: importedRow)?.entry.qualifiedName, requested.qualifiedName)
-        XCTAssertNil(browser.insertion(requested: requested, selectedRow: importedRow)?.missingImport)
+        browser.reload(searchChanged: false, sourcePending: true, previousEntry: requested)
+        XCTAssertEqual(browser.insertion(requested: requested, selectedRow: browser.selectedRow)?.entry.qualifiedName, requested.qualifiedName)
+        XCTAssertNil(browser.insertion(requested: requested, selectedRow: browser.selectedRow)?.missingImport)
     }
 
     func testModuleResolverDisablesReuseAndReadsUpdatedEntries() {
@@ -108,16 +99,14 @@ final class LibraryBrowserPortableTests: XCTestCase {
             return LoomModuleSource(id: path, text: module)
         }
         browser.query = "initial"
-        _ = browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
+        browser.reload(searchChanged: false, sourcePending: false, previousEntry: nil)
         XCTAssertTrue(browser.visibleEntryNames.contains("sample.initial"))
         let readsBefore = reads
-        let same = browser.reload(searchChanged: true, sourcePending: false, previousEntry: nil)
-        XCTAssertTrue(same.rowsChanged)
+        XCTAssertTrue(browser.reload(searchChanged: true, sourcePending: false, previousEntry: nil))
         XCTAssertGreaterThan(reads, readsBefore)
         module = "func changed() = 0"
         browser.query = "changed"
-        let refreshed = browser.reload(searchChanged: true, sourcePending: false, previousEntry: nil)
-        XCTAssertTrue(refreshed.rowsChanged)
+        XCTAssertTrue(browser.reload(searchChanged: true, sourcePending: false, previousEntry: nil))
         XCTAssertTrue(browser.visibleEntryNames.contains("sample.changed"))
         XCTAssertFalse(browser.visibleEntryNames.contains("sample.initial"))
     }

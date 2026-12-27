@@ -63,7 +63,7 @@ extension LoomRuntime {
         for target in geometryTargets {
             guard let e = target.element else { pruning = true; continue }
             if let scrolled, e !== scrolled { continue }
-            guard e.parent != nil || e === root, !e.style.hidden, !e.isInactiveAlternative else { continue }
+            guard e.isShown(in: root) else { continue }
             var wrote = false
             if let slot = e.style.scrollBinding, set(slot: Int(slot), e.publishedScrollOffset) { wrote = true }
             if let slot = e.style.geometryBinding, publish(e.publishedGeometry, to: slot, target: target, feedback: feedback) { wrote = true }
@@ -73,7 +73,7 @@ extension LoomRuntime {
         }
         if pruning { pruneGeometryTargets() }
         for (e, action) in events {
-            perform(action: action, on: e, arguments: [e.kind.isScroll ? e.publishedScrollOffset : e.publishedGeometry])
+            perform(action: action, on: e, arguments: [e.style.scrollBinding == nil ? e.publishedGeometry : e.publishedScrollOffset])
         }
         return changed
     }

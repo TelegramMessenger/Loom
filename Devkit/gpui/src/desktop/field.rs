@@ -267,6 +267,13 @@ impl Session {
         FIELD.with_borrow(|field| (field.session == self.0).then(|| f(field)))
     }
 
+    fn place(&self, range: Option<Range<usize>>, window: &mut Window) -> Option<Bounds<Pixels>> {
+        panes::enter(window);
+        let (start, end) = ends(range);
+        let rect = (HOOKS.get()?.rect)(self.0, start, end);
+        rect.found.then(|| bounds(point(px(rect.x), px(rect.y)), size(px(rect.w), px(rect.h))))
+    }
+
     fn apply(&self, kind: u32, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut App) {
         panes::enter(window);
         if self.read(|_| ()).is_none() {
@@ -326,11 +333,12 @@ impl InputHandler for Session {
     }
 
     fn bounds_for_range(&mut self, range: Range<usize>, window: &mut Window, _: &mut App) -> Option<Bounds<Pixels>> {
-        panes::enter(window);
-        let hooks = HOOKS.get()?;
-        let (start, end) = ends(Some(range));
-        let rect = (hooks.rect)(self.0, start, end);
-        rect.found.then(|| bounds(point(px(rect.x), px(rect.y)), size(px(rect.w), px(rect.h))))
+        self.place(Some(range), window)
+    }
+
+    #[cfg(target_os = "android")]
+    fn element_bounds(&mut self, window: &mut Window, _: &mut App) -> Option<Bounds<Pixels>> {
+        self.place(None, window)
     }
 
     fn character_index_for_point(&mut self, at: Point<Pixels>, window: &mut Window, _: &mut App) -> Option<usize> {

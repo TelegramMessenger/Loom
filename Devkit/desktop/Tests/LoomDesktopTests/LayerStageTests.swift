@@ -7,25 +7,18 @@ import LoomCoreAnimation
 @testable import LoomUI
 import XCTest
 
-final class LayerStageTests: OpenStageTestCase {
-    private let size = CGSize(width: 400, height: 300)
-
+final class LayerStageTests: LayerWindowTestCase {
     override func setUp() {
         super.setUp()
         HeldClock.catchUp()
     }
 
     private func show(_ view: LoomHostView) throws {
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Layers")
-        stage.show()
+        try openWindow("Layers", with: view)
         draw()
     }
 
     private func draw() { stageFrames(size, 2, step: 0.5) }
-
-    private func shown(_ key: String) -> [LoomRecord] { stage.shown(key) }
 
     func testALayerUnderTheViewsInsideIsDrawnUnderThem() throws {
         let host = LoomHostView(frame: CGRect(origin: .zero, size: size)), photo = LoomHostView(frame: CGRect(x: 100, y: 50, width: 80, height: 60))
@@ -358,7 +351,7 @@ final class LayerStageTests: OpenStageTestCase {
 
     func testAPatternInADocumentIsMixedWithWhatTheDocumentDrewUnderIt() throws {
         let black = try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: (0 ..< 4).flatMap { _ in [0, 0, 0, 255] as [UInt8] }))
-        let film = Film(), pattern = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
+        let film = LoomHostedArtwork(), pattern = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
         let spots = ["overlayBlendMode", nil].enumerated().map { index, filter in
             let spot = SimpleLayer(frame: CGRect(x: 10 + index * 40, y: 20, width: 20, height: 20))
             spot.contents = black
@@ -448,7 +441,7 @@ final class LayerStageTests: OpenStageTestCase {
     }
 
     func testAHostedPatternUnderARoundedCardStillSeesWhatIsBelowTheCard() throws {
-        let film = Film(), tile = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
+        let film = LoomHostedArtwork(), tile = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
         (tile.backgroundColor, tile.compositingFilter) = (solid(over), "plusL")
         film.layer.addSublayer(tile)
         let source = """
@@ -524,12 +517,6 @@ final class LayerStageTests: OpenStageTestCase {
         return page
     }
 
-    private final class Film: LoomLayerProvider {
-        let layer = SimpleLayer()
-        var nativeContent: LoomHostLayer { layer }
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
-    }
-
     func testAnAnimationEndsOnTimeInItsWindowWithoutFrames() throws {
         let own = Desktop.window, layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 20)), start = LoomHostClock.now
         try hosted(layer)
@@ -586,7 +573,7 @@ final class LayerStageTests: OpenStageTestCase {
             }.cornerRadius(30).clip().margin(leading: 100 + shift, top: 50)
         }
         """
-        let film = Film(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+        let film = LoomHostedArtwork(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
         film.layer.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
         page.hostedLayers = { $0.kind == .media ? film : nil }
         try show(page)
@@ -611,7 +598,7 @@ final class LayerStageTests: OpenStageTestCase {
             Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 140, top: 80)
         }
         """
-        let film = Film(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+        let film = LoomHostedArtwork(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
         let player = SimpleLayer(), picture = SimpleLayer(), bounds = CGRect(x: 0, y: 0, width: 100, height: 80)
         (player.frame, picture.frame) = (bounds, bounds)
         picture.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
@@ -695,7 +682,7 @@ final class LayerStageTests: OpenStageTestCase {
             on move(left, top) { x = left y = top }
             ZStack(alignment: .topLeading) { ZStack { Media("film").frame(width: 100, height: 100) }.frame(width: 100, height: 100)\(clip).offset(x: x, y: y) }.frame(width: 400, height: 300, alignment: .topLeading)
             """
-            let film = Film(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+            let film = LoomHostedArtwork(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
             let player = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 100)), picture = SimpleLayer(frame: player.bounds)
             if isPicture { picture.contents = try redPicture() } else { picture.backgroundColor = red }
             player.addSublayer(picture)
@@ -929,7 +916,7 @@ final class LayerStageTests: OpenStageTestCase {
                 Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 140, top: 80)
             }
             """
-            let film = Film(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+            let film = LoomHostedArtwork(), page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
             let child = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 80)), curve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
             child.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
             film.layer.addSublayer(child)
@@ -1000,7 +987,7 @@ final class LayerStageTests: OpenStageTestCase {
     func testAPopoverIsDrawnWithItsShadowOverAViewAndADocument() throws {
         for (source, empty) in [("", "clear"), ("Rect().fill(\"#00ff00\").fillWidth().fillHeight()", "green"), ("Media(\"film\").frame(width: 400, height: 300)", "green")] {
             try staged { back, pass in
-                let film = Film()
+                let film = LoomHostedArtwork()
                 film.layer.backgroundColor = LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
                 if !source.isEmpty {
                     let document = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: back.bounds, trust: .app)

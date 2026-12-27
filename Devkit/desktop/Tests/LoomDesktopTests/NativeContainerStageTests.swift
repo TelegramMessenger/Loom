@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class NativeContainerStageTests: OpenStageTestCase {
+final class NativeContainerStageTests: LayerWindowTestCase {
     private final class Library: LoomHostProvider {
         let nativeHost: LoomHost
         let hitPolicy = LoomNativeHitPolicy.none
@@ -19,8 +19,6 @@ final class NativeContainerStageTests: OpenStageTestCase {
             return rect
         }
     }
-
-    private let size = CGSize(width: 400, height: 300)
 
     override func setUp() {
         super.setUp()

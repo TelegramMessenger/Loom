@@ -25,8 +25,7 @@ final class RevealGlideStageTests: DesktopStageTestCase {
     """
 
     override func tearDown() {
-        Desktop.main.documents?.end()
-        (Desktop.main.documents, Desktop.screen, Desktop.back, Desktop.stage) = (nil, nil, nil, nil)
+        Desktop.leaveStage()
         LoomStandardLibrary.reduceMotionOverride = nil
         LoomPortableInput.shared.reducesMotion = false
         Desktop.ahead += 2

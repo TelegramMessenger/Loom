@@ -215,13 +215,14 @@ final class MediaPlayerTests: XCTestCase {
         let red = try picture("Media(\"app:badge\").tint(\"#FF0000\")")
         XCTAssertEqual(try picture("Media(\"app:badge:tint\").color(\"#FF0000\")"), red)
         XCTAssertNotEqual(try picture("Media(\"app:badge\").color(\"#FF0000\")"), red)
-        let badge = "Media(\"app:badge\")", host = LoomHostView(frame: .zero)
-        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
-        host.layer?.addSublayer(layer)
-        XCTAssertEqual(try picture(badge, host: host), try picture(badge))
-        XCTAssertEqual(try picture(badge, layer: LoomHostedArtwork()), try picture(badge))
-        layer.backgroundColor = .white
-        XCTAssertEqual(try picture(badge, host: host), try picture("ZStack { }"))
+        for badge in ["Media(\"app:badge\")", "ZStack { Media(\"app:badge\") }.aboveNatives()"] {
+            let host = LoomHostView(frame: .zero), layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+            host.layer?.addSublayer(layer)
+            XCTAssertEqual(try picture(badge, host: host), try picture(badge), badge)
+            XCTAssertEqual(try picture(badge, layer: LoomHostedArtwork()), try picture(badge), badge)
+            layer.backgroundColor = .white
+            XCTAssertEqual(try picture(badge, host: host), try picture("ZStack { }"), badge)
+        }
     }
 
     func testATintChangesWhileItsPicturePlays() throws {

@@ -51,7 +51,8 @@ def validate(name, args):
             raise ValueError("expected a nonempty list without commas")
 
 
-def snapshot(root, dest):
+def snapshot(root, dest, prelude=None):
+    contracts = root / Path(prelude).parent / "contracts.json" if prelude else None
     total = count = 0
     for folder, dirs, files in os.walk(root):
         here = Path(folder)
@@ -60,9 +61,9 @@ def snapshot(root, dest):
             return not name.startswith(".") and not path.is_symlink() and path.resolve().is_relative_to(root)
         dirs[:] = [d for d in dirs if allowed(d)]
         for name in files:
-            if not name.endswith((".loom", ".svg", ".mock.json", ".libraries.json", "TelegramLibraries.json")) or not allowed(name):
-                continue
             src = here / name
+            if (src != contracts and not name.endswith((".loom", ".svg", ".mock.json", ".libraries.json", "TelegramLibraries.json"))) or not allowed(name):
+                continue
             if not src.is_file():
                 continue
             with src.open("rb") as f:
@@ -92,7 +93,7 @@ def call(root, prelude, binary, name, args):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp).resolve() / "Loom"
         folder.mkdir()
-        snapshot(root, folder)
+        snapshot(root, folder, prelude)
         command = [sys.executable, "-I", "-B", str(Path(__file__).with_name("drive.py").resolve())]
         if prelude:
             command.extend(["--prelude", page(folder, prelude)])

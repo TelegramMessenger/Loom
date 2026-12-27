@@ -661,12 +661,14 @@ public protocol LoomWindowSystem: AnyObject {
     func perform(in window: LoomViewWindow, _ work: () -> Void)
     func isOpen(_ window: LoomViewWindow) -> Bool
     var isComposingText: Bool { get }
+    var isWriting: Bool { get }
 }
 
 public extension LoomWindowSystem {
     func perform(in window: LoomViewWindow, _ work: () -> Void) { work() }
     func isOpen(_ window: LoomViewWindow) -> Bool { true }
     var isComposingText: Bool { false }
+    var isWriting: Bool { false }
 }
 
 open class LoomViewWindow: NSObject, LoomHostWindow {

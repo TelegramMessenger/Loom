@@ -50,15 +50,12 @@ package final class LoomAppearanceTracker {
             return View(element: e, position: position)
         }
         func visit(_ e: Element) {
-            if e.isLazy, listHasHandlers(e, document: document) {
-                track(list: e)
-                return
-            }
             if e.style.onAppear != nil || e.style.onDisappear != nil {
                 let id = ObjectIdentifier(e)
                 seen[id] = place(e)
                 if views.removeValue(forKey: id) == nil, let action = e.style.onAppear { appeared.append((e, action)) }
             }
+            if e.isLazy, listHasHandlers(e, document: document) { return track(list: e) }
             for child in e.children where e.hostsChosenAlternative(child) { visit(child) }
         }
         func track(list: Element) {

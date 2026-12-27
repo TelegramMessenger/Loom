@@ -25,18 +25,13 @@ final class TracedPathTests: XCTestCase {
         return stage
     }
 
-    private func find(_ id: String, _ stage: PaintStage) throws -> Element {
-        func search(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(search).first }
-        return try XCTUnwrap(stage.session.runtime.root.flatMap(search))
-    }
-
     func testAPathThatStaysIsDrawnAgainWithoutItsSteps() throws {
         let still = try stage()
         XCTAssertEqual(try still.shot(0, 0.1, 0.2), try stage().shot(0))
-        let whole = try XCTUnwrap(still.painter.look(find("whole", still)).traced)
+        let whole = try XCTUnwrap(still.painter.look(still.element("whole")).traced)
         XCTAssertEqual(whole.fill, 0)
         XCTAssertNotEqual(whole.stroke, 0)
-        let filled = try XCTUnwrap(still.painter.look(find("filled", still)).traced)
+        let filled = try XCTUnwrap(still.painter.look(still.element("filled")).traced)
         XCTAssertNotEqual(filled.fill, 0)
         XCTAssertNotEqual(filled.stroke, 0)
         XCTAssertNotEqual(filled.fill, filled.stroke)

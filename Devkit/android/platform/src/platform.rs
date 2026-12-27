@@ -25,7 +25,6 @@ use std::{
 };
 
 const TASK_SHARE: Duration = Duration::from_millis(8);
-const BACK_PATIENCE: Duration = Duration::from_millis(300);
 
 struct Gestures;
 
@@ -47,12 +46,6 @@ impl PlatformKeyboardLayout for KeyboardLayout {
     }
 }
 
-#[derive(Clone, Copy)]
-struct AwaitedBack {
-    frames: u64,
-    until: Instant,
-}
-
 pub struct AndroidPlatform {
     foreground_executor: ForegroundExecutor,
     tasks: RefCell<WakeQueueReceiver<RunnableVariant>>,
@@ -62,7 +55,6 @@ pub struct AndroidPlatform {
     surface: RefCell<Option<Surface>>,
     window: RefCell<Option<(AnyWindowHandle, Rc<WindowInner>)>>,
     text_input: RefCell<TextInput>,
-    awaited_back: Cell<Option<AwaitedBack>>,
     is_quitting: Cell<bool>,
     is_resumed: Cell<bool>,
 }
@@ -89,7 +81,6 @@ impl AndroidPlatform {
             surface: RefCell::default(),
             window: RefCell::default(),
             text_input: RefCell::default(),
-            awaited_back: Cell::default(),
             is_quitting: Cell::new(false),
             is_resumed: Cell::new(false),
         }
@@ -127,9 +118,7 @@ impl AndroidPlatform {
                 }
                 MainEvent::Start => phases.push(AppLifecyclePhase::Foreground),
                 MainEvent::Stop => phases.push(AppLifecyclePhase::Background),
-                MainEvent::LowMemory => {
-                    self.callbacks.memory_warning.with(|callback| callback());
-                }
+                MainEvent::LowMemory => activity::ask_memory(),
                 MainEvent::Destroy => self.is_quitting.set(true),
                 _ => {}
             }
@@ -153,31 +142,19 @@ impl AndroidPlatform {
         for received in input::read(activity::app()) {
             match received {
                 Received::Input(input) => {
-                    let is_touch = matches!(&input, gpui::PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended);
+                    let tap = match &input {
+                        gpui::PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended => Some(touch.position),
+                        _ => None,
+                    };
                     window.dispatch(input);
-                    if is_touch {
+                    let field = tap.and_then(|_| window.callbacks.input_handler.with(|handler| handler.element_bounds()).flatten());
+                    if tap.zip(field).is_some_and(|(at, field)| field.contains(&at)) {
                         self.text_input.borrow().show_again();
                     }
                 }
                 Received::Key { stroke, pressed, held } => window.key(stroke, pressed, held),
                 Received::Modifiers(modifiers) => window.change_modifiers(modifiers),
-                Received::Back => self.back(window),
-            }
-        }
-    }
-
-    fn back(&self, window: &WindowInner) {
-        self.awaited_back.set(Some(AwaitedBack { frames: window.frames(), until: Instant::now() + BACK_PATIENCE }));
-        window.press("escape", Modifiers::default());
-    }
-
-    fn follow_back(&self, window: &WindowInner) {
-        let Some(awaited) = self.awaited_back.get() else { return };
-        let is_answered = window.frames() != awaited.frames;
-        if is_answered || Instant::now() >= awaited.until {
-            self.awaited_back.set(None);
-            if !is_answered {
-                activity::leave();
+                Received::Back => window.press("escape", Modifiers::default()),
             }
         }
     }
@@ -204,10 +181,7 @@ impl AndroidPlatform {
         if has_tasks {
             return Some(Duration::ZERO);
         }
-        let window = self.window()?;
-        let back = self.awaited_back.get().map(|awaited| awaited.until);
-        let due = [window.next_frame(), back].into_iter().flatten().min()?;
-        Some(due.saturating_duration_since(Instant::now()))
+        Some(self.window()?.next_frame()?.saturating_duration_since(Instant::now()))
     }
 
     fn pass(&self, timeout: Option<Duration>) -> bool {
@@ -216,6 +190,12 @@ impl AndroidPlatform {
         }
         if self.is_quitting.get() {
             return false;
+        }
+        if activity::take_memory_ask() {
+            self.callbacks.memory_warning.with(|callback| callback());
+            if let Some(window) = self.window() {
+                window.give_back();
+            }
         }
         let has_tasks = self.run_tasks();
         let Some(window) = self.window() else {
@@ -226,7 +206,6 @@ impl AndroidPlatform {
         self.receive(&window);
         self.type_text(&window);
         window.show_frame();
-        self.follow_back(&window);
         has_tasks
     }
 }

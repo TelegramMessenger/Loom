@@ -20,6 +20,7 @@ typedef struct {
 
 #ifdef __ANDROID__
 bool loom_android_dark(void);
+void loom_android_leave(void);
 LoomHostRect loom_android_insets(void);
 #endif
 
@@ -371,6 +372,10 @@ bool loom_cross_end(float progress);
 void loom_shade_begin(void);
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color);
 void loom_snapshot_begin(void);
+void loom_snapshot_paint(uint32_t image, float x, float y, float w, float h, float opacity);
+uint64_t loom_snapshot_mark(void);
+bool loom_snapshot_previous(uint32_t image, uint64_t start, uint64_t end, float x, float y, float w, float h);
+bool loom_snapshot_children(uint32_t image, float w, float h);
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h);
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
@@ -483,6 +488,7 @@ bool loom_host_active(void);
 bool loom_app_active(void);
 bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
+void loom_host_low_memory(void (*_Nonnull low)(void));
 void loom_host_activate(void);
 void loom_host_activate_main(void);
 void loom_host_hide(void);
@@ -1017,7 +1023,7 @@ void loom_host_on_lift(bool (*_Nonnull lift)(void));
 uint32_t loom_host_scroll_modifiers(void);
 void loom_host_on_scroll_start(void (*_Nonnull start)(void));
 void loom_host_on_scroll_cancel(void (*_Nonnull cancel)(void));
-void loom_host_on_paste(void (*_Nonnull paste)(void));
+void loom_host_on_paste(void (*_Nonnull paste)(bool plain));
 void loom_host_paste(void);
 void loom_host_copy(const char *_Nonnull text);
 void loom_host_select(const char *_Nonnull text);

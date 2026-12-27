@@ -3,14 +3,6 @@ import Foundation
 import XCTest
 
 final class SpanPinTests: XCTestCase {
-    private struct Generator: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ (state >> 29)
-        }
-    }
-
     private struct Header {
         let top: CGFloat
         let height: CGFloat
@@ -52,7 +44,7 @@ final class SpanPinTests: XCTestCase {
         return header.y
     }
 
-    private func headers(_ count: Int, height: CGFloat, using random: inout Generator) -> [Header] {
+    private func headers(_ count: Int, height: CGFloat, using random: inout TextEditorSample.Random) -> [Header] {
         var top: CGFloat = CGFloat.random(in: 0 ... 80, using: &random)
         return (0 ..< count).map { _ in
             defer { top += height + CGFloat.random(in: 0 ... 600, using: &random) }
@@ -61,7 +53,7 @@ final class SpanPinTests: XCTestCase {
     }
 
     func testOneHeaderMatchesTheChatHeaderRule() {
-        var random = Generator(state: 7)
+        var random = TextEditorSample.Random(state: 7)
         for _ in 0 ..< 400 {
             let rows = headers(6, height: 30, using: &random)
             let bottom = rows[5].top + CGFloat.random(in: 30 ... 900, using: &random)
@@ -75,7 +67,7 @@ final class SpanPinTests: XCTestCase {
     }
 
     func testStackedHeadersMatchTheChatHeaderRule() {
-        var random = Generator(state: 21)
+        var random = TextEditorSample.Random(state: 21)
         for _ in 0 ..< 600 {
             let dates = headers(5, height: 30, using: &random)
             let topics = headers(7, height: 24, using: &random)
@@ -92,7 +84,7 @@ final class SpanPinTests: XCTestCase {
     }
 
     func testAPhotoMatchesTheChatPhotoRule() {
-        var random = Generator(state: 99)
+        var random = TextEditorSample.Random(state: 99)
         for _ in 0 ..< 1000 {
             let size: CGFloat = 36
             let top = CGFloat.random(in: 0 ... 2000, using: &random)
@@ -105,7 +97,7 @@ final class SpanPinTests: XCTestCase {
     }
 
     func testStackedPositionIsStraightBetweenItsKinks() {
-        var random = Generator(state: 61)
+        var random = TextEditorSample.Random(state: 61)
         for _ in 0 ..< 200 {
             let leading = pins(headers(4, height: 30, using: &random), bottom: 2600, line: 20)
             let pin = pins(headers(4, height: 24, using: &random), bottom: 2600, line: 20)[1]

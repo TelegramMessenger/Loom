@@ -6,12 +6,7 @@ struct LibraryBrowserState {
         case header(title: String, count: Int, imported: Bool, libraryName: String?)
         case entry(LoomDocEntry, libraryName: String?, imported: Bool)
 
-        var isHeader: Bool {
-            if case .header = self { return true }
-            return false
-        }
-
-        var height: CGFloat { isHeader ? 24 : 36 }
+        var isHeader: Bool { if case .header = self { true } else { false } }
 
         var badge: DocDetail.Badge? {
             guard case .header(_, _, true, _?) = self else { return nil }
@@ -19,18 +14,14 @@ struct LibraryBrowserState {
         }
     }
 
-    struct Reload {
-        let rowsChanged: Bool
-        let total: Int
-        let selectedRow: Int?
-    }
-
     var source = ""
     var data = LoomCompletionData()
     private var search = LoomBrowserSearch()
     var query = ""
     var filter: LoomBrowserFilter = .all
-    private(set) var rows: [Row] = []
+    private(set) var rows: [Row] = [] { didSet { revision += 1 } }
+    private(set) var revision = 0
+    private(set) var selectedRow = -1
 
     static let filterTabs: [(String, LoomBrowserFilter)] = [
         ("All", .all),
@@ -51,8 +42,7 @@ struct LibraryBrowserState {
 
     mutating func clearSearch() -> Bool {
         guard !query.isEmpty || filter != .all else { return false }
-        query = ""
-        filter = .all
+        (query, filter) = ("", .all)
         return true
     }
 
@@ -60,30 +50,31 @@ struct LibraryBrowserState {
         library.map { "Insert + import \($0)" } ?? "Insert"
     }
 
-    mutating func reload(searchChanged: Bool, sourcePending: Bool, previousEntry: LoomDocEntry?) -> Reload {
+    @discardableResult
+    mutating func reload(searchChanged: Bool, sourcePending: Bool, previousEntry: LoomDocEntry?) -> Bool {
         let canReuseRows = searchChanged && !sourcePending && data.moduleResolver == nil
         var current = search
         let sections = LoomCompletion.browserSections(source: source, data: data, query: query, filter: filter, search: &current)
         search = current
         var built: [Row] = []
-        var total = 0
         for sec in sections {
             built.append(.header(title: sec.title, count: sec.items.count, imported: sec.imported, libraryName: sec.libraryName))
-            for item in sec.items {
-                built.append(.entry(item, libraryName: sec.libraryName, imported: sec.imported))
-                total += 1
-            }
+            built += sec.items.map { .entry($0, libraryName: sec.libraryName, imported: sec.imported) }
         }
         let changed = !canReuseRows || rows != built
         if changed { rows = built }
-        let selectedRow: Int?
-        if let previousEntry, let idx = findRow(named: previousEntry.qualifiedName, kind: previousEntry.kind) {
-            selectedRow = idx
-        } else {
-            selectedRow = rows.firstIndex(where: { if case .entry = $0 { return true }; return false })
-        }
-        return Reload(rowsChanged: changed, total: total, selectedRow: selectedRow)
+        let kept = previousEntry.flatMap { findRow(named: $0.qualifiedName, kind: $0.kind) }
+        selectedRow = kept ?? rows.firstIndex { !$0.isHeader } ?? -1
+        return changed
     }
+
+    mutating func select(row: Int) -> Bool {
+        guard row >= 0, row < rows.count, !rows[row].isHeader else { return false }
+        selectedRow = row
+        return true
+    }
+
+    var selected: (entry: LoomDocEntry, missingImport: String?)? { selection(at: selectedRow) }
 
     func findRow(named name: String, kind: LoomDocEntry.Kind? = nil) -> Int? {
         rows.firstIndex { row in
@@ -93,10 +84,7 @@ struct LibraryBrowserState {
     }
 
     var visibleEntryNames: [String] {
-        rows.compactMap { row in
-            if case let .entry(entry, _, _) = row { return entry.qualifiedName }
-            return nil
-        }
+        rows.compactMap { if case let .entry(entry, _, _) = $0 { entry.qualifiedName } else { nil } }
     }
 
     func selection(at row: Int) -> (entry: LoomDocEntry, missingImport: String?)? {

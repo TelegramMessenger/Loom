@@ -84,14 +84,9 @@ extension UserPreludeTests {
 
     func testASkinSwitchReplacesRetainedDocuments() throws {
         let (store, resolver) = try installed(components: nil)
-        let source = directory.appendingPathComponent("test.tgskin")
         let bundled = try bundled("settings.main")
-        defer { LoomScreenResolver.activeSkin = nil }
         func apply(_ inset: Int) {
-            let text = prelude.replacingOccurrences(of: "pageInset = 20", with: "pageInset = \(inset)")
-            LoomScreenResolver.activeSkin = {
-                LoomScreenResolver.Skin(prelude: text, source: source, isLocked: { _ in false }, replacement: { _ in nil }, failed: { _ in false })
-            }
+            activateSkin(inset: inset)
             settle(store) { $0.componentsChanged() }
         }
         apply(23)

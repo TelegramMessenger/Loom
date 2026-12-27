@@ -4,7 +4,7 @@ use super::webkit;
 use gpui::{
     App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Platform, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    NavigationDirection, ParentElement, Platform, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
     WindowHandle, WindowKind, WindowOptions, Pixels, Point, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
@@ -75,8 +75,9 @@ thread_local! {
     static SHADERS: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
     static PREPARED: Cell<Option<ManuallyDrop<Rc<dyn Platform>>>> = const { Cell::new(None) };
-    static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
+    static PASTE: Cell<Option<extern "C" fn(bool)>> = const { Cell::new(None) };
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
+    static LOW_MEMORY: RefCell<Vec<extern "C" fn()>> = const { RefCell::new(Vec::new()) };
     static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_MODIFIERS: Cell<u32> = const { Cell::new(0) };
@@ -88,6 +89,8 @@ thread_local! {
     static MOMENTUM: Cell<Momentum> = const { Cell::new(Momentum::Fingers) };
     #[cfg(test)]
     static TEST_TIME: Cell<Option<f64>> = const { Cell::new(None) };
+    #[cfg(test)]
+    static TEST_COVERED: Cell<Option<Pixels>> = const { Cell::new(None) };
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static START: Instant = Instant::now();
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
@@ -496,13 +499,14 @@ fn button(b: MouseButton) -> u32 {
         MouseButton::Left => 0,
         MouseButton::Right => 1,
         MouseButton::Middle => 2,
-        MouseButton::Navigate(_) => 3,
+        MouseButton::Navigate(NavigationDirection::Back) => 3,
+        MouseButton::Navigate(NavigationDirection::Forward) => 4,
     }
 }
 
-fn paste(cx: &mut App) {
+fn paste(plain: bool, cx: &mut App) {
     if let Some(paste) = PASTE.get() {
-        paste();
+        paste(plain);
     } else if let Some(text) = cx.read_clipboard(gpui::ClipboardKind::Standard).and_then(|item| item.text()) {
         field::paste(&text);
     }
@@ -547,7 +551,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     super::window_icon::show(panes::current(), window);
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
-        paste(cx);
+        paste(false, cx);
     }
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste_selection)) {
         if let Some(text) = selected(cx) {
@@ -727,11 +731,20 @@ fn canonical(stroke: &Keystroke, shift_held: bool, shifted: impl Fn(&str) -> Str
     }
 }
 
+fn covered(window: &Window) -> Pixels {
+    #[cfg(test)]
+    if let Some(covered) = TEST_COVERED.get() {
+        return covered;
+    }
+    window.insets().effective().bottom
+}
+
 impl Render for Screen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         panes::enter(window);
         drops::accept(div())
             .size_full()
+            .pb(covered(window))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
                 if drag_out::ends_with(&event.keystroke.key) {
@@ -748,7 +761,7 @@ impl Render for Screen {
                 });
                 let is_character = event.prefer_character_input;
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
-                    paste(cx);
+                    paste(modifiers.shift, cx);
                 } else if let Some(code) = code(key, modifiers).filter(|_| !is_character) {
                     held_keys::press(event, NAMED[code as usize]);
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
@@ -799,11 +812,12 @@ impl Render for Screen {
                         let stills = shown.steps.map(|steps| (steps.prepaint(bounds, window, cx), steps));
                         (shown.scene, stills)
                     },
-                    |_, (scene, stills), window, cx| {
+                    |bounds, (scene, stills), window, cx| {
                         panes::enter(window);
                         if PENDING.with_borrow_mut(|p| p.shield.take_if(|wanted| *wanted)).is_some() {
                             shield::settle(window, cx, panes::shield(true));
                         }
+                        frame::fill_below(bounds, window);
                         match stills {
                             Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
                             None => scene.paint(window, cx),
@@ -1043,6 +1057,16 @@ pub fn load_fonts(cx: &mut App) {
 #[cfg(target_os = "macos")]
 pub fn load_fonts(cx: &mut App) {
     cx.set_font_smoothing(false);
+}
+
+pub(super) fn follow_memory(cx: &App) {
+    cx.on_memory_warning(|cx| {
+        for low in LOW_MEMORY.with_borrow(Vec::clone) {
+            low();
+        }
+        media::release_closed(cx);
+    })
+    .detach();
 }
 
 fn report_presence(window: &Window) {
@@ -1299,7 +1323,7 @@ pub(super) fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: 
         display_id,
         window_min_size: least,
         titlebar,
-        show: id != stay::MAIN || stay::shows_main_at_start(),
+        show: id != stay::MAIN || !stay::opens_main_unshown(cx.compositor_name()),
         #[cfg(feature = "capture")]
         is_resizable: TICK.get().is_none(),
         ..Default::default()
@@ -1384,6 +1408,7 @@ pub fn loom_host_run(
         #[cfg(target_os = "windows")]
         super::layouts::watch(cx);
         super::idle::watch(cx);
+        follow_memory(cx);
         let first = options(0, title, extent, None, cx);
         let window = cx.open_window(first, screen);
         let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
@@ -1393,7 +1418,7 @@ pub fn loom_host_run(
                 return Ok(());
             };
             window.update(cx, |_, window, _| glass::prepare(window))?;
-            window.update(cx, |_, window, _| stay::began(window))?;
+            window.update(cx, |_, window, cx| stay::began(window, cx))?;
             #[cfg(target_os = "linux")]
             window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
             #[cfg(target_os = "linux")]
@@ -1733,13 +1758,18 @@ pub fn loom_host_presence(changed: extern "C" fn(bool, bool)) {
 }
 
 #[ffi_export]
+pub fn loom_host_low_memory(low: extern "C" fn()) {
+    LOW_MEMORY.with_borrow_mut(|heard| heard.push(low));
+}
+
+#[ffi_export]
 pub fn loom_host_activate() {
     activate(stay::comes_back(panes::current() == stay::MAIN));
 }
 
 #[ffi_export]
 pub fn loom_host_activate_main() {
-    activate(stay::comes_back(true));
+    activate(stay::comes_back(!drops::lands()));
 }
 
 fn activate(comes_back: bool) {
@@ -1785,7 +1815,7 @@ pub fn loom_host_on_tick(tick: extern "C" fn() -> f64) {
 }
 
 #[ffi_export]
-pub fn loom_host_on_paste(paste: extern "C" fn()) {
+pub fn loom_host_on_paste(paste: extern "C" fn(bool)) {
     PASTE.set(Some(paste));
 }
 
@@ -1881,7 +1911,7 @@ mod tests {
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Received {
         Key(&'static str, u32),
-        Paste,
+        Paste(bool),
     }
 
     thread_local! {
@@ -1894,8 +1924,8 @@ mod tests {
     extern "C" fn key(_: u32, key: u32, modifiers: u32) {
         RECEIVED.with_borrow_mut(|r| r.push(Received::Key(NAMED[key as usize], modifiers)));
     }
-    extern "C" fn paste() {
-        RECEIVED.with_borrow_mut(|r| r.push(Received::Paste));
+    extern "C" fn paste(plain: bool) {
+        RECEIVED.with_borrow_mut(|r| r.push(Received::Paste(plain)));
     }
 
     #[test]
@@ -1906,6 +1936,50 @@ mod tests {
         wm::loom_host_limit_window(96, wm::LoomHostLimits { least_width: 120., least_height: 67.5, ..Default::default() });
         assert_eq!(least(WindowKind::Normal), Some(size(px(120.), px(67.5))));
         assert_eq!(least(WindowKind::PopUp), None);
+    }
+
+    #[test]
+    fn the_page_ends_above_the_keyboard_and_its_color_goes_on_below() {
+        thread_local! {
+            static SIZES: RefCell<Vec<(f32, f32)>> = RefCell::default();
+        }
+        extern "C" fn page(width: f32, height: f32, _: f32, _: f64) {
+            frame::loom_host_frame_inset(c"".into(), 0x336699ff);
+            SIZES.with_borrow_mut(|sizes| sizes.push((width, height)));
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(page, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        let mut shown = |covered: f32| {
+            TEST_COVERED.set(Some(px(covered)));
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let color = gpui::Background::from(gpui::rgba(0x336699ff));
+                let strips = window.painted_quads().into_iter().filter(|quad| quad.background == color);
+                let strips: Vec<_> = strips.map(|quad| quad.bounds.map(|side| side.as_f32() / window.scale_factor())).collect();
+                (SIZES.take().last().copied(), strips)
+            })
+            .unwrap()
+        };
+        assert_eq!(shown(0.), (Some((480., 320.)), vec![]));
+        assert_eq!(shown(120.), (Some((480., 200.)), vec![Bounds::new(gpui::point(0., 200.), size(480., 120.))]));
+        assert_eq!(shown(0.), (Some((480., 320.)), vec![]));
+        TEST_COVERED.set(None);
+        forget();
+    }
+
+    #[test]
+    fn the_back_and_forward_buttons_of_a_mouse_are_two_buttons() {
+        use gpui::NavigationDirection::{Back, Forward};
+        assert_eq!([MouseButton::Navigate(Back), MouseButton::Navigate(Forward)].map(button), [3, 4]);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_bracket_and_alt_left_reach_the_screen() {
+        assert_eq!(received(&["ctrl-[", "alt-left"]), [vec![Received::Key("[", 18)], vec![Received::Key("left", 4)]]);
     }
 
     fn received(strokes: &[&'static str]) -> Vec<Vec<Received>> {
@@ -2357,11 +2431,11 @@ mod tests {
     #[test]
     fn alternate_editing_shortcuts_reach_the_screen_as_the_usual_ones() {
         let usual = received(&["ctrl-shift-z", "ctrl-c", "ctrl-v", "ctrl-x"]);
-        assert_eq!(usual, [[Received::Key("z", 19)], [Received::Key("c", 18)], [Received::Paste], [Received::Key("x", 18)]]);
+        assert_eq!(usual, [[Received::Key("z", 19)], [Received::Key("c", 18)], [Received::Paste(false)], [Received::Key("x", 18)]]);
         let keys = ["ctrl-y", "ctrl-insert", "shift-insert", "shift-delete"];
         assert_eq!(
             received(&keys),
-            [[Received::Key("y", 18)], [Received::Key("c", 18)], [Received::Paste], [Received::Key("delete", 1)]]
+            [[Received::Key("y", 18)], [Received::Key("c", 18)], [Received::Paste(false)], [Received::Key("delete", 1)]]
         );
         field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&keys), usual);
@@ -2381,6 +2455,12 @@ mod tests {
         assert_eq!(received(&keys), usual);
         assert!(received(&["alt-copy", "ctrl-cut", "shift-paste"]).iter().all(Vec::is_empty));
         field::reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn shift_with_the_paste_key_asks_for_plain_text() {
+        assert_eq!(received(&["ctrl-shift-v", "ctrl-v"]), [[Received::Paste(true)], [Received::Paste(false)]]);
     }
 
     #[cfg(not(target_os = "macos"))]

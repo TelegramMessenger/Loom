@@ -2,19 +2,8 @@
 @testable import LoomUI
 import XCTest
 
-private final class PartsLayer: LoomSampledLayer {
-    var frame = CGRect.zero
-    var bounds = CGRect.zero
-    var isHidden = false
-    var opacity: Float = 1
-    var contents: Any?
-
-    func removeFromSuperlayer() {}
-    func setTranslation(_ value: Double, vertical: Bool) {}
-}
-
 final class SampledPartsTests: XCTestCase {
-    private typealias Parts = LoomSampledParts<PartsLayer>
+    private typealias Parts = LoomSampledParts<SampledPlanLayer>
 
     private func keyframes(_ change: (inout LoomKeyframes) -> Void = { _ in }) -> LoomKeyframes {
         var k = LoomKeyframes(values: ["y": [0, 1, 2], "rotation": [0, 1, 2]], times: [0, 0.4, 0.8], duration: 1)
@@ -51,7 +40,7 @@ final class SampledPartsTests: XCTestCase {
         let k = keyframes { ($0.since, $0.delay, $0.duration, $0.repeatCount) = (7, 4, 60, 5) }
         var parts = Parts(k, mirrored: false)
         parts.takeText(["A", "B", "A"])
-        let layer = PartsLayer(), element = Element(node: 0, kind: .text, scope: .empty)
+        let layer = SampledPlanLayer(), element = Element(node: 0, kind: .text, scope: .empty)
         let track = parts.track(on: layer, of: element, longest: 10, most: 2) { ($0 ?? 0) + 100 }
         XCTAssertTrue(track.layer === layer)
         XCTAssertEqual(track.frameKeys, [0, 0.4, 0.8, 1])
@@ -67,14 +56,14 @@ final class SampledPartsTests: XCTestCase {
         let above = Element(node: 0, kind: .zstack, scope: .empty), element = Element(node: 1, kind: .text, scope: .empty)
         element.parent = above
         above.storedStyle.keyframes = keyframes { $0.timeline = LoomKeyframeTimeline(since: 0, from: 0, to: 1, duration: 1, curve: .named("linear")) }
-        func clock(_ k: LoomKeyframes) -> Element? { Parts(k, mirrored: false).track(on: PartsLayer(), of: element, longest: 10, most: 10) { _ in 0 }.clock }
+        func clock(_ k: LoomKeyframes) -> Element? { Parts(k, mirrored: false).track(on: SampledPlanLayer(), of: element, longest: 10, most: 10) { _ in 0 }.clock }
         XCTAssertTrue(clock(keyframes()) === above)
         XCTAssertNil(clock(keyframes { $0.repeatCount = 2 }))
     }
 
     func testCopiesNeedPicturesAndAVerticalTrackOfTheSameLength() throws {
         var asked: [Value] = []
-        func made(_ k: LoomKeyframes, text: Bool = true, pictures: [Any]? = ["c"]) -> (frames: [Any], offsets: [LoomSampledKeyframeTrack<PartsLayer>.Channel], fades: [LoomSampledKeyframeTrack<PartsLayer>.Channel])? {
+        func made(_ k: LoomKeyframes, text: Bool = true, pictures: [Any]? = ["c"]) -> (frames: [Any], offsets: [LoomSampledKeyframeTrack<SampledPlanLayer>.Channel], fades: [LoomSampledKeyframeTrack<SampledPlanLayer>.Channel])? {
             var parts = Parts(k, mirrored: false)
             if text { parts.takeText(["A", "B", "A"]) }
             return parts.copies { asked.append($0); return pictures }

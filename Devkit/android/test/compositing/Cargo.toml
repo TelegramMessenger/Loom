@@ -8,6 +8,7 @@ publish = false
 bytemuck = "1"
 pollster = "0.4"
 safer-ffi = { version = "0.1", default-features = false, features = ["std"] }
+tar = { version = "0.4", default-features = false }
 tiny-skia = "0.12"
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "gles", "wgsl"] }
 

@@ -71,7 +71,7 @@ public final class LoomLayoutSession {
 
     public func holdsRowMotion(_ element: Element) -> Bool {
         guard holdsRowMotionForUpdate, element.style.animation <= 0 else { return false }
-        return sequence(first: element, next: \.parent).dropFirst().contains { $0.isLazy }
+        return element.parent?.anchorsBottom == true && element.children.contains(where: \.isLazy) || sequence(first: element, next: \.parent).dropFirst().contains { $0.isLazy }
     }
 
     public static var standardLazyMargin: CGFloat { LoomRowMargins.standard }
