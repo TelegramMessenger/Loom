@@ -136,6 +136,7 @@ public enum LoomAudioLibrary {
     static let syncBuildBytes = 384 << 10
     static let persistentScopes: Set<String> = ["builtin", "app"]
     private static var pending: [Key: [(LoomAudioClip?) -> Void]] = [:]
+    private static let stateQueue = DispatchQueue(label: "loom.audio.state")
     static let buildQueue = DispatchQueue(label: "loom.audio.build", qos: .userInitiated)
 
     public static func limits(for trust: LoomTrust) -> LoomAudioLimits {
@@ -147,58 +148,74 @@ public enum LoomAudioLibrary {
     }
 
     public static func register(name: String, clip: LoomAudioClip) {
-        registered[name] = clip
+        stateQueue.sync { registered[name] = clip }
     }
 
     public static func registerPayload(name: String, data: Data) {
-        registeredPayloads[name] = data
-        registered[name] = nil
+        stateQueue.sync {
+            registeredPayloads[name] = data
+            registered[name] = nil
+        }
     }
 
     public static func unregister(name: String) {
-        registered[name] = nil
-        registeredPayloads[name] = nil
+        stateQueue.sync {
+            registered[name] = nil
+            registeredPayloads[name] = nil
+        }
     }
 
     public static func registeredClip(_ name: String) -> LoomAudioClip? {
-        if let c = registered[name] { return c }
-        guard let data = registeredPayloads[name], let clip = try? LoomAudioClip(name: name, data: data, limits: .standard) else { return nil }
-        registered[name] = clip
-        return clip
+        stateQueue.sync {
+            if let c = registered[name] { return c }
+            guard let data = registeredPayloads[name], let clip = try? LoomAudioClip(name: name, data: data, limits: .standard) else { return nil }
+            registered[name] = clip
+            return clip
+        }
     }
 
     public static func hasRegistered(_ name: String) -> Bool {
-        registered[name] != nil || registeredPayloads[name] != nil
+        stateQueue.sync { registered[name] != nil || registeredPayloads[name] != nil }
     }
 
-    public static var cachedByteCount: Int { cachedBytes }
+    public static var cachedByteCount: Int { stateQueue.sync { cachedBytes } }
 
-    public static var cachedReferencedByteCount: Int { referencedBytes }
+    public static var cachedReferencedByteCount: Int { stateQueue.sync { referencedBytes } }
 
-    public static var cachedClipCount: Int { cache.count }
+    public static var cachedClipCount: Int { stateQueue.sync { cache.count } }
 
     public static func clearCache() {
-        cache.removeAll()
-        order.removeAll()
-        cachedBytes = 0
-        referencedBytes = 0
+        stateQueue.sync {
+            cache.removeAll()
+            order.removeAll()
+            cachedBytes = 0
+            referencedBytes = 0
+        }
     }
 
     public static func hold(scope: String) {
-        scopeHolds[scope, default: 0] += 1
+        stateQueue.sync { scopeHolds[scope, default: 0] += 1 }
     }
 
     public static func release(scope: String) {
-        guard let n = scopeHolds[scope] else { return }
-        if n > 1 {
-            scopeHolds[scope] = n - 1
-            return
+        stateQueue.sync {
+            guard let n = scopeHolds[scope] else { return }
+            if n > 1 {
+                scopeHolds[scope] = n - 1
+                return
+            }
+            scopeHolds[scope] = nil
+            evictLocked(scope: scope)
         }
-        scopeHolds[scope] = nil
-        evict(scope: scope)
     }
 
     public static func evict(scope: String) {
+        stateQueue.sync {
+            evictLocked(scope: scope)
+        }
+    }
+
+    private static func evictLocked(scope: String) {
         guard cache.keys.contains(where: { $0.scope == scope }) else { return }
         order.removeAll { $0.scope == scope }
         for key in Array(cache.keys) where key.scope == scope {
@@ -207,7 +224,7 @@ public enum LoomAudioLibrary {
     }
 
     static func cached(scope: String, name: String) -> LoomAudioClip? {
-        cache[Key(scope: scope, name: name)]
+        stateQueue.sync { cache[Key(scope: scope, name: name)] }
     }
 
     static func load(scope: String, name: String, data: Data, limits: LoomAudioLimits, completion: @escaping (LoomAudioClip?) -> Void) {
@@ -217,26 +234,32 @@ public enum LoomAudioLibrary {
 
     static func build(scope: String, name: String, make: @escaping () -> LoomAudioClip?, async: Bool, completion: @escaping (LoomAudioClip?) -> Void) {
         let key = Key(scope: scope, name: name)
-        if let c = cache[key] {
+        if let c = stateQueue.sync(execute: { cache[key] }) {
             completion(c)
             return
         }
         if !async {
             let clip = make()
-            if let clip { store(key, clip) }
+            if let clip { stateQueue.sync { store(key, clip) } }
             completion(clip)
             return
         }
-        if pending[key] != nil {
-            pending[key]!.append(completion)
-            return
+        let shouldBuild = stateQueue.sync { () -> Bool in
+            if pending[key] != nil {
+                pending[key]!.append(completion)
+                return false
+            }
+            pending[key] = [completion]
+            return true
         }
-        pending[key] = [completion]
+        guard shouldBuild else { return }
         buildQueue.async {
             let clip = make()
             LoomAudioTimers.shared.main {
-                if let clip { store(key, clip) }
-                let waiting = pending.removeValue(forKey: key) ?? []
+                let waiting = stateQueue.sync { () -> [(LoomAudioClip?) -> Void] in
+                    if let clip { store(key, clip) }
+                    return pending.removeValue(forKey: key) ?? []
+                }
                 for w in waiting { w(clip) }
             }
         }

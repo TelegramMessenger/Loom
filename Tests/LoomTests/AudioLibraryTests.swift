@@ -204,4 +204,17 @@ final class AudioLibraryTests: XCTestCase {
         XCTAssertEqual(LoomAudioLibrary.limits(for: .user).maxSeconds, 60)
         XCTAssertEqual(LoomAudioLibrary.limits(for: .app).maxSeconds, 600)
     }
+
+    func testConcurrentRegistrationAndLookupKeepsTheRegistryConsistent() {
+        let payload = LoomAudioPayload(sampleRate: 8_000, channels: 1, frames: 2, samples: [0.5, -1]).encoded()
+        let names = (0..<8).map { "concurrent-($0)" }
+        DispatchQueue.concurrentPerform(iterations: 200) { index in
+            let name = names[index % names.count]
+            LoomAudioLibrary.registerPayload(name: name, data: payload)
+            _ = LoomAudioLibrary.hasRegistered(name)
+            _ = LoomAudioLibrary.registeredClip(name)
+            LoomAudioLibrary.unregister(name: name)
+        }
+        XCTAssertTrue(names.allSatisfy { !LoomAudioLibrary.hasRegistered($0) })
+    }
 }
