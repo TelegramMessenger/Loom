@@ -1,14 +1,11 @@
-use super::{Rgba, Shell, Step, motion::FRAME, scene::Pen};
+use super::{Rgba, Shell, Step, motion::FRAME, outline::Tracer, scene::Pen};
 use crate::{
     model::{Frame, Value},
     session::EvaluatedProperty,
     values::{Result, Values},
 };
 use loom_motion::{Curve, CurveKind, TimingCurve};
-use std::{
-    f64::consts::{PI, TAU},
-    fmt::Write,
-};
+use std::f64::consts::{PI, TAU};
 
 type Point = [f64; 2];
 type Points = [Point; 8];
@@ -307,7 +304,7 @@ impl Sample {
             };
             let mut fill = color;
             fill[3] *= if i == 0 { 0.15 } else { 0.3 };
-            let path = pen.store_path(outline(&points, scale, frame));
+            let path = pen.trace(|tracer| outline(&points, scale, frame, tracer));
             pen.put(Step::Path {
                 frame,
                 path,
@@ -320,7 +317,7 @@ impl Sample {
     }
 }
 
-fn outline(points: &Points, scale: f64, frame: Frame) -> String {
+fn outline(points: &Points, scale: f64, frame: Frame, tracer: &mut Tracer<'_>) {
     let angle = TAU / 8.;
     let smooth = (4. / 3.) * (angle / 4.).tan() / (angle / 2.).sin() / 2.;
     let place = |p: Point| {
@@ -343,17 +340,14 @@ fn outline(points: &Points, scale: f64, frame: Frame) -> String {
         };
         (handle(prev, a + PI), handle(next, a))
     };
-    let [x, y] = place(points[0]);
-    let mut path = format!("M{x} {y}");
+    tracer.start(place(points[0]));
     let (first, mut out) = controls(0);
     for i in 1..=8 {
         let (end, after) = if i == 8 { (first, out) } else { controls(i) };
-        let [x, y] = place(points[i % 8]);
-        let _ = write!(path, "C{} {} {} {} {x} {y}", out[0], out[1], end[0], end[1]);
+        tracer.curve(out, end, place(points[i % 8]));
         out = after;
     }
-    path.push('Z');
-    path
+    tracer.close();
 }
 
 #[cfg(test)]

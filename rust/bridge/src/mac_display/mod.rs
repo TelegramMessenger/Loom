@@ -1,7 +1,7 @@
 mod border;
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{AlphaFilter, Effect, MaskKind, MaskOperand, Mixing, Op, Scene, Shell, Step};
+use loom_runtime::display::{AlphaFilter, Effect, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
@@ -215,14 +215,12 @@ fn apply_uniform_span(
     }
 }
 
-fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
-    use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, Path, QUAD};
-    if data.len() > loom_vectors::path::MAX_BYTES {
-        return None;
-    }
-    let Some(path) = Path::parse(data.as_bytes()) else {
+fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
+    use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, QUAD};
+    let (path, whole) = data.prefix()?;
+    if !whole {
         return Some(Vec::new());
-    };
+    }
     let mut rows = Vec::with_capacity(path.verbs.len());
     let mut points = path.points.iter();
     for verb in path.verbs {
@@ -688,7 +686,7 @@ impl Presenter {
                                     style.flags |= 4;
                                     style.color = [1.; 4];
                                 }
-                                node.path = mac_path(data)?;
+                                node.path = mac_path(Outline::Text(data))?;
                                 if !outline.is_empty() {
                                     style.flags |= (*cap as u32) << 4 | (*join as u32) << 6;
                                     node.path.extend(outline.iter().map(|&width| [6., width, 0., 0., 0., 0., 0.]));
@@ -945,7 +943,7 @@ impl Presenter {
                     even_odd,
                     stroke,
                 } => {
-                    let data = scene.paths.get(path as usize)?;
+                    let data = scene.outline(path)?;
                     node.path = mac_path(data)?;
                     style.kind = 20;
                     style.rect(frame);
@@ -1153,13 +1151,13 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
 #[test]
 fn mac_path_clears_malformed_geometry_but_keeps_the_byte_limit() {
     let limit = loom_vectors::path::MAX_BYTES;
-    assert_eq!(mac_path("M0 0 H V H0 Z"), Some(Vec::new()));
-    assert_eq!(mac_path(""), Some(Vec::new()));
+    assert_eq!(mac_path("M0 0 H V H0 Z".into()), Some(Vec::new()));
+    assert_eq!(mac_path("".into()), Some(Vec::new()));
     let mut path = String::from("M0 0 L2 3");
     path.push_str(&" ".repeat(limit - path.len()));
-    assert_eq!(mac_path(&path).map(|rows| rows.len()), Some(2));
+    assert_eq!(mac_path(path.as_str().into()).map(|rows| rows.len()), Some(2));
     path.push(' ');
-    assert_eq!(mac_path(&path), None);
+    assert_eq!(mac_path(path.as_str().into()), None);
 }
 
 #[test]

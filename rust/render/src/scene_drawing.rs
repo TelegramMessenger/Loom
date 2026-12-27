@@ -216,14 +216,14 @@ impl SceneDrawing {
                     Command::Picture(index)
                 }
                 Step::Path { path, frame, fits, fill, even_odd, stroke: Some(stroke) } => {
-                    let data = scene.paths.get(path as usize).ok_or(Error::Index)?;
+                    let data = scene.outline(path).ok_or(Error::Index)?;
                     let (command, edge) = drawing.paths.stroked(data, frame, fits, fill, even_odd, stroke)?;
                     if let Some(edge) = edge { following.push((at, edge)); }
                     command
                 }
                 Step::Path { path, frame, fits, fill, even_odd, stroke: None } => {
                     match fill {
-                        Some(color) => drawing.paths.path(scene.paths.get(path as usize).ok_or(Error::Index)?, frame, fits, PathStyle::Fill { even_odd }, packed(color, 1.))?,
+                        Some(color) => drawing.paths.path(scene.outline(path).ok_or(Error::Index)?, frame, fits, PathStyle::Fill { even_odd }, packed(color, 1.))?,
                         None => drawing.quad(Quad::default()),
                     }
                 }

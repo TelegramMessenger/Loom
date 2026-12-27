@@ -47,7 +47,11 @@ pub(super) fn fins(frame: Frame, color: Rgba, time: f64, moving: bool, pen: &mut
         let (u, v) = rotate(to);
         let mut ink = color;
         ink[3] *= fin_alpha(FIN_COUNT - index + phase, 0).max(STOPPED_ALPHA);
-        pen.round_stroke(frame, format!("M{x} {y}L{u} {v}"), width, ink);
+        let path = pen.trace(|tracer| {
+            tracer.start([x, y]);
+            tracer.line([u, v]);
+        });
+        pen.round_stroke(frame, path, width, ink);
     }
     if moving {
         pen.again(

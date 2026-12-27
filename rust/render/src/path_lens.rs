@@ -7,7 +7,7 @@ use loom_glass::{
 };
 
 pub(super) fn fit(data: &str, rect: Rect) -> Option<outline::Fit> {
-    let path = crate::scene_strokes::path_prefix(data)?;
+    let path = crate::scene_strokes::path_prefix(data.into())?;
     let mut points = path.points.into_iter().map(|[x, y]| Point::new(f64::from(x as f32), f64::from(y as f32)));
     let mut steps = Vec::with_capacity(path.verbs.len());
     for verb in path.verbs {

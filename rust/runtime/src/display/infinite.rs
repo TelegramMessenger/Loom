@@ -1,11 +1,11 @@
 use super::motion::FRAME;
+use super::outline::Tracer;
 use super::scene::Pen;
 use super::{Cap, Join, Rgba, Step, Stroke};
 use crate::identity::InstanceId;
 use crate::layout::style::Input;
 use crate::model::Frame;
 use std::f64::consts::PI;
-use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Ring {
@@ -48,14 +48,13 @@ impl Ring {
         if (end - start).abs() <= 0.001 {
             return;
         }
-        let data = arc_path(bounds, radius, start, end);
-        pen.round_stroke(bounds, data, width, color);
+        let path = pen.trace(|tracer| arc_path(bounds, radius, start, end, tracer));
+        pen.round_stroke(bounds, path, width, color);
     }
 }
 
 impl Pen<'_> {
-    pub(super) fn round_stroke(&mut self, frame: Frame, data: String, width: f64, color: Rgba) {
-        let path = self.store_path(data);
+    pub(super) fn round_stroke(&mut self, frame: Frame, path: u32, width: f64, color: Rgba) {
         self.put(Step::Path {
             path,
             frame,
@@ -75,27 +74,27 @@ impl Pen<'_> {
     }
 }
 
-pub(super) fn arc_path(bounds: Frame, radius: f64, from: f64, to: f64) -> String {
+pub(super) fn arc_path(bounds: Frame, radius: f64, from: f64, to: f64, tracer: &mut Tracer<'_>) {
+    let [cx, cy] = [bounds.width / 2., bounds.height / 2.];
+    tracer.start([cx + from.cos() * radius, cy + from.sin() * radius]);
+    sweep([cx, cy], radius, from, to, tracer);
+}
+
+pub(super) fn sweep([cx, cy]: [f64; 2], radius: f64, from: f64, to: f64, tracer: &mut Tracer<'_>) {
     let count = (((to - from).abs() / (PI / 4.)).ceil() as usize).clamp(1, 9);
     let step = (to - from) / count as f64;
     let k = 4. / 3. * (step / 4.).tan() * radius;
-    let (cx, cy) = (bounds.width / 2., bounds.height / 2.);
-    let mut data = format!("M{} {}", cx + from.cos() * radius, cy + from.sin() * radius);
     for i in 0..count {
         let a = from + i as f64 * step;
         let b = a + step;
         let x = cx + b.cos() * radius;
         let y = cy + b.sin() * radius;
-        let _ = write!(
-            data,
-            "C{} {} {} {} {x} {y}",
-            cx + a.cos() * radius - a.sin() * k,
-            cy + a.sin() * radius + a.cos() * k,
-            x + b.sin() * k,
-            y - b.cos() * k
+        tracer.curve(
+            [cx + a.cos() * radius - a.sin() * k, cy + a.sin() * radius + a.cos() * k],
+            [x + b.sin() * k, y - b.cos() * k],
+            [x, y],
         );
     }
-    data
 }
 
 fn ease(t: f64) -> f64 {

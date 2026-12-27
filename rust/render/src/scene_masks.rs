@@ -3,7 +3,7 @@ use crate::{
     geometry::Affine,
     list::{Command, Error, Layer, MAX_COMMANDS, MAX_GROUP_DEPTH, Path, PathStyle},
 };
-use loom_runtime::display::{Effect, MaskOperand, Scene, Step};
+use loom_runtime::display::{Effect, MaskOperand, Outline, Scene, Step};
 
 #[derive(Default)]
 pub(super) struct ScenePaths {
@@ -29,7 +29,7 @@ impl ScenePaths {
             return Err(Error::Effect);
         }
         self.path(
-            data,
+            Outline::Text(data),
             bounds,
             false,
             if *stroke > 0. {
@@ -51,7 +51,7 @@ impl ScenePaths {
 
     pub fn path(
         &mut self,
-        data: &str,
+        data: Outline<'_>,
         frame: Frame,
         fits: bool,
         style: PathStyle,

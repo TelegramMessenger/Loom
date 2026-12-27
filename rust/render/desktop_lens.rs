@@ -31,7 +31,7 @@ impl Painter<'_> {
                 Step::Path { frame, path, .. } => Some((
                     self.anchors.frame(range.start + index, frame),
                     0.,
-                    Some(self.scene.paths.get(path as usize)?),
+                    Some(self.scene.paths.get(path as usize)?.text()?),
                 )),
                 _ => None,
             })

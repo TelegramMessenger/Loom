@@ -2,12 +2,12 @@ use crate::list::{Command, Error, Path, PathStyle};
 use crate::runtime::packed;
 use crate::scene_masks::ScenePaths;
 use crate::{Frame, TableRange};
-use loom_runtime::display::{Rgba, Stroke};
+use loom_runtime::display::{Outline, Rgba, Stroke};
 
 impl ScenePaths {
     pub(super) fn stroked(
         &mut self,
-        data: &str,
+        data: Outline<'_>,
         frame: Frame,
         fits: bool,
         fill: Option<Rgba>,
@@ -219,13 +219,13 @@ fn partial_path_retains_complete_verbs_and_enforces_the_source_limit() {
     let mut paths = ScenePaths::default();
     let style = PathStyle::Fill { even_odd: false };
     paths
-        .path("M0 0 L5 7 C1 2", Frame::default(), false, style, 0xff)
+        .path("M0 0 L5 7 C1 2".into(), Frame::default(), false, style, 0xff)
         .unwrap();
     assert_eq!(paths.verbs, [0, 1]);
     assert_eq!(paths.coordinates, [0., 0., 5., 7.]);
     let oversized = " ".repeat(loom_vectors::path::MAX_BYTES + 1);
     assert!(matches!(
-        paths.path(&oversized, Frame::default(), false, style, 0xff),
+        paths.path(oversized.as_str().into(), Frame::default(), false, style, 0xff),
         Err(Error::Limit)
     ));
     assert_eq!(paths.paths.len(), 1);
@@ -388,13 +388,8 @@ fn place_progress_controls_before_rounding_their_paths() {
     assert_eq!(placed_points(&local, [0.; 2]), [3.0168_f32, 12.5]);
 }
 
-pub fn path_prefix(data: &str) -> Option<loom_vectors::path::Path> {
-    if data.len() > loom_vectors::path::MAX_BYTES {
-        return None;
-    }
-    let mut parsed = loom_vectors::path::Path::default();
-    let _ = loom_vectors::path::read(data.as_bytes(), [0.; 2], usize::MAX, &mut parsed);
-    Some(parsed)
+pub fn path_prefix(data: Outline<'_>) -> Option<loom_vectors::path::Path> {
+    data.prefix().map(|(path, _)| path)
 }
 
 use crate::list::{ColorStop, Gradient};

@@ -58,6 +58,8 @@ pub use segments::SegmentTitles;
 mod toggle;
 mod infinite;
 mod spinner;
+mod outline;
+pub use outline::{Outline, PathSource};
 mod sparks;
 mod shader;
 mod shimmer;

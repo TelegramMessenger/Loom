@@ -1,5 +1,6 @@
 use super::{
-    Cap, Command, Ink, Join, Paint, Rgba, Step, Stroke, Theme, effects::Fields, scene::Pen,
+    Cap, Command, Ink, Join, Paint, Rgba, Step, Stroke, Theme, effects::Fields, infinite::sweep,
+    outline::Tracer, scene::Pen,
 };
 use crate::{
     layout::{page::PageLayout, tree::Kind},
@@ -11,7 +12,6 @@ use loom_charts::{
     CountUp, PieItem, PieLayout, SHADE_BRIGHTNESS, SHADE_STOPS, Sector, Size, shade_amount,
 };
 use std::sync::Arc;
-use std::{f64::consts::FRAC_PI_4, fmt::Write};
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Pie {
@@ -237,26 +237,6 @@ fn bands(outer: f64) -> Vec<(f64, f64)> {
     result
 }
 
-fn sweep(data: &mut String, radius: f64, from: f64, to: f64) {
-    let count = ((to - from).abs() / FRAC_PI_4).ceil().clamp(1., 9.) as u32;
-    let step = (to - from) / f64::from(count);
-    let k = 4. / 3. * (step / 4.).tan() * radius;
-    for i in 0..count {
-        let a = from + f64::from(i) * step;
-        let b = a + step;
-        let x = 100. + b.cos() * radius;
-        let y = 100. + b.sin() * radius;
-        let _ = write!(
-            data,
-            "C{} {} {} {} {x} {y}",
-            100. + a.cos() * radius - a.sin() * k,
-            100. + a.sin() * radius + a.cos() * k,
-            x + b.sin() * k,
-            y - b.cos() * k
-        );
-    }
-}
-
 struct Slice {
     sector: Sector,
     inner: f64,
@@ -264,8 +244,8 @@ struct Slice {
 }
 
 impl Slice {
-    fn path(&self, data: String, fill: Option<Rgba>, stroke: Option<Stroke>, pen: &mut Pen<'_>) {
-        let path = pen.store_path(data);
+    fn path(&self, draw: impl FnOnce(&mut Tracer<'_>), fill: Option<Rgba>, stroke: Option<Stroke>, pen: &mut Pen<'_>) {
+        let path = pen.trace(draw);
         pen.put(Step::Path {
             path,
             frame: self.frame,
@@ -281,21 +261,14 @@ impl Slice {
             return;
         }
         let Sector { start, end, .. } = self.sector;
-        let mut data = format!(
-            "M{} {}",
-            100. + start.cos() * radius,
-            100. + start.sin() * radius
-        );
-        sweep(&mut data, radius, start, end);
-        let _ = write!(
-            data,
-            "L{} {}",
-            100. + end.cos() * self.inner,
-            100. + end.sin() * self.inner
-        );
-        sweep(&mut data, self.inner, end, start);
-        data.push('Z');
-        self.path(data, Some(color), None, pen);
+        let draw = |tracer: &mut Tracer<'_>| {
+            tracer.start([100. + start.cos() * radius, 100. + start.sin() * radius]);
+            sweep([100.; 2], radius, start, end, tracer);
+            tracer.line([100. + end.cos() * self.inner, 100. + end.sin() * self.inner]);
+            sweep([100.; 2], self.inner, end, start, tracer);
+            tracer.close();
+        };
+        self.path(draw, Some(color), None, pen);
     }
 
     fn outline(&self, width: f64, color: Rgba, pen: &mut Pen<'_>) {
@@ -316,23 +289,19 @@ impl Slice {
         for (angle, side) in [(start, 1.), (end, -1.)] {
             let dx = -angle.sin() * side * width / 2.;
             let dy = angle.cos() * side * width / 2.;
-            let data = format!(
-                "M{} {}L{} {}",
-                100. + angle.cos() * self.inner + dx,
-                100. + angle.sin() * self.inner + dy,
-                100. + angle.cos() * radius + dx,
-                100. + angle.sin() * radius + dy
-            );
-            self.path(data, None, stroke(Join::Miter), pen);
+            let at = |far: f64| [100. + angle.cos() * far + dx, 100. + angle.sin() * far + dy];
+            let draw = |tracer: &mut Tracer<'_>| {
+                tracer.start(at(self.inner));
+                tracer.line(at(radius));
+            };
+            self.path(draw, None, stroke(Join::Miter), pen);
         }
         let outer = radius - width / 2.;
-        let mut data = format!(
-            "M{} {}",
-            100. + start.cos() * outer,
-            100. + start.sin() * outer
-        );
-        sweep(&mut data, outer, start, end);
-        self.path(data, None, stroke(Join::Round), pen);
+        let draw = |tracer: &mut Tracer<'_>| {
+            tracer.start([100. + start.cos() * outer, 100. + start.sin() * outer]);
+            sweep([100.; 2], outer, start, end, tracer);
+        };
+        self.path(draw, None, stroke(Join::Round), pen);
     }
 }
 

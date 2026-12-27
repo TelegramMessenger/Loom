@@ -715,3 +715,54 @@ fn zoomed_step_chart_resolves_its_header_from_the_layered_options() {
     assert!(!chart.title.is_empty());
     assert!(chart.dual_axis);
 }
+
+#[test]
+fn drawn_outlines_keep_their_places_and_never_shape_glass() {
+    use loom_runtime::display::{PathSource, Stage};
+    let bytes = hex_bytes(include_str!("fixtures/drawn-outlines.txt"));
+    let mut page = Page::open(&bytes);
+    let seen = [
+        (0., [33., 1629., 41105687.072848074]),
+        (0.05, [34., 1638., 41155325.80624167]),
+        (0.6, [35., 1649., 41658630.489565365]),
+        (0.65, [35., 1869., 41972579.495270066]),
+        (0.9, [35., 6259., 44952934.90255994]),
+        (1.4, [35., 1821., 42180187.42977292]),
+        (3., [35., 1701., 41677535.251363166]),
+    ];
+    for (step, (time, expected)) in seen.into_iter().enumerate() {
+        if step == 2 {
+            let load = [Event::Set(SlotId(0), Input::Text("fetching")), Event::Set(SlotId(1), Input::Double(0.4))];
+            page.session.step(&load).unwrap();
+        }
+        page.layout.show(&mut page.session, &mut Cells, VIEWPORT).unwrap();
+        page.layout.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut page.scene);
+        let scene = &page.scene;
+        let mut sum = [0.; 3];
+        for command in &scene.commands {
+            if let Step::Path { path, .. } = command.step {
+                let (outline, whole) = scene.outline(path).unwrap().prefix().unwrap();
+                assert!(whole);
+                sum[0] += 1.;
+                sum[1] += outline.verbs.iter().zip(1..).map(|(verb, at)| f64::from(*verb + 1) * f64::from(at)).sum::<f64>();
+                sum[2] += outline.points.as_flattened().iter().zip(1..).map(|(n, at)| n * n * f64::from(at)).sum::<f64>();
+            }
+        }
+        for (found, expected) in sum.into_iter().zip(expected) {
+            assert!((found - expected).abs() < 1e-2, "{time}: {sum:?}");
+        }
+        let first = scene.paths.iter().find_map(|path| match path {
+            PathSource::Drawn { verbs, points, .. } => Some((verbs.start, points.start)),
+            PathSource::Text(_) => None,
+        });
+        assert_eq!(first, Some((0, 0)));
+        assert_eq!(scene.glass.len(), 7);
+        for (range, _) in &scene.glass {
+            for command in range.slice(&scene.commands).unwrap() {
+                if let Step::Path { path, .. } = command.step {
+                    assert!(matches!(scene.paths[path as usize], PathSource::Text(_)));
+                }
+            }
+        }
+    }
+}

@@ -104,7 +104,7 @@ impl Painter<'_> {
                     Step::Path { frame, path, .. } => Some(Panel {
                         frame: t.bounds(self.anchors.frame(cursor + offset, frame)),
                         radius: 0.,
-                        path: Some(self.scene.paths.get(path as usize)?.as_ref()),
+                        path: Some(self.scene.paths.get(path as usize)?.text()?.as_ref()),
                     }),
                     _ => None,
                 })

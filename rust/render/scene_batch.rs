@@ -204,7 +204,7 @@ fn join(join: Join) -> u32 {
     }
 }
 
-fn parsed(data: &str, offset: [f64; 2]) -> Option<Trace> {
+fn parsed(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<Trace> {
     let path = loom_render::scene_strokes::path_prefix(data)?;
     let points = loom_render::scene_strokes::placed_points(&path.points, offset);
     let bounds = path_bounds(&path.verbs, &points, Affine::IDENTITY, true).ok()??;
@@ -970,7 +970,7 @@ impl Painter<'_> {
                     ..
                 },
             ) => {
-                let Some(found) = parsed(data, [0.; 2]) else {
+                let Some(found) = parsed(drawing::Outline::Text(data), [0.; 2]) else {
                     return Ok(());
                 };
                 if batch.depth == 0
@@ -1272,7 +1272,7 @@ impl Painter<'_> {
                 even_odd,
                 stroke,
             } => {
-                let data = scene.paths.get(path as usize).ok_or(Error::Index)?;
+                let data = scene.outline(path).ok_or(Error::Index)?;
                 let mut frame = self.anchors.frame(at, frame);
                 let canvas = self.anchored(command.element, [frame.x, frame.y], canvas);
                 let kind = self.layout.and_then(|layout| layout.layout.tree.nodes.get(command.element as usize))

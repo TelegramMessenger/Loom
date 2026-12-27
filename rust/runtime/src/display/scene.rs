@@ -111,7 +111,8 @@ pub struct Scene {
     simulations: physics::Simulations,
     turn_origins: Vec<(usize, [f64; 2])>,
     pub(super) scrubbers: Map<u32, super::linear_bar::Scrubber>,
-    pub paths: Vec<Arc<str>>,
+    pub paths: Vec<super::PathSource>,
+    pub(super) traces: super::outline::Traces,
     pub glass_groups: Vec<(TableRange, f64)>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
     pub gradients: Vec<SceneGradient>,
@@ -211,6 +212,7 @@ impl Scene {
         self.commands.clear();
         self.scrubbers.clear();
         self.paths.clear();
+        self.traces.clear();
         self.glass_groups.clear();
         self.glass.clear();
         self.masks.clear();
@@ -314,9 +316,13 @@ impl Pen<'_> {
         self.into.glass.push((TableRange { start, count: 1 }, glass));
     }
 
+    pub(super) fn scene(&mut self) -> &mut Scene {
+        self.into
+    }
+
     pub(super) fn store_path(&mut self, path: String) -> u32 {
         let index = self.into.paths.len() as u32;
-        self.into.paths.push(path.into());
+        self.into.paths.push(super::PathSource::Text(path.into()));
         index
     }
 
@@ -1315,7 +1321,7 @@ impl PageLayout {
             let keyed = self.movers.keyed_path(pen.element)
                 .filter(|_| !matches!(effects.mask, Some(MaskOperand::Path { .. })));
             let shown = keyed.or_else(|| self.movers.shown_path(pen.element)).unwrap_or(path);
-            pen.into.paths.push(shown.clone());
+            pen.into.paths.push(super::PathSource::Text(shown.clone()));
             let outline = Step::Path {
                 path:index,
                 frame: shell.frame,

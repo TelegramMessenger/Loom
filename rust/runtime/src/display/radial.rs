@@ -8,10 +8,7 @@ use crate::{
     values::{Result, Values},
 };
 use loom_motion::{Content, FlowPath, Glyph, RadialProgress, RadialState, Spin};
-use std::{
-    f64::consts::{FRAC_PI_2, TAU},
-    fmt::Write,
-};
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Meter {
@@ -180,18 +177,20 @@ pub(super) fn draw(
             (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
         };
         let (x, y) = point(start);
-        let mut data = format!("M{x} {y}");
-        for (p, s) in path.points.iter().zip(&path.distances) {
-            if start < *s && *s < end {
-                let _ = write!(data, "L{} {}", p.x, p.y);
+        let trace = pen.trace(|tracer| {
+            tracer.start([x, y]);
+            for (p, s) in path.points.iter().zip(&path.distances) {
+                if start < *s && *s < end {
+                    tracer.line([p.x, p.y]);
+                }
             }
-        }
-        let (x, y) = point(end);
-        let _ = write!(data, "L{x} {y}");
+            let (x, y) = point(end);
+            tracer.line([x, y]);
+        });
         let arrow = if d < 24. { 1.3 } else { 2. };
         pen.round_stroke(
             frame,
-            data,
+            trace,
             arrow + (model.line_width - arrow) * value,
             color,
         );
@@ -211,12 +210,9 @@ pub(super) fn draw(
         };
         let mut ink = color;
         ink[3] *= shot.ring_alpha;
-        pen.round_stroke(
-            frame,
-            arc_path(shape, model.ring_radius(), start, stop),
-            model.line_width,
-            ink,
-        );
+        let radius = model.ring_radius();
+        let ring = pen.trace(|tracer| arc_path(shape, radius, start, stop, tracer));
+        pen.round_stroke(frame, ring, model.line_width, ink);
     }
     if now.is_some() && (model.is_animating() || spin.is_some()) {
         pen.again(FRAME);
@@ -240,12 +236,13 @@ fn glyph(
     let h = d / 2.;
     let at = |x: f64| h + (x - h) * scale;
     let mut stroke = |width: f64, points: &[[f64; 2]]| {
-        let mut data = String::new();
-        for [x, y] in points {
-            let op = if data.is_empty() { 'M' } else { 'L' };
-            let _ = write!(data, "{op}{} {}", at(*x), at(*y));
-        }
-        pen.round_stroke(frame, data, width * scale, color);
+        let path = pen.trace(|tracer| {
+            for (index, &[x, y]) in points.iter().enumerate() {
+                let to = [at(x), at(y)];
+                if index == 0 { tracer.start(to) } else { tracer.line(to) }
+            }
+        });
+        pen.round_stroke(frame, path, width * scale, color);
     };
     let k = d / 50.;
     let width = if d < 24. { 1.3 } else { 2. };
@@ -304,34 +301,27 @@ fn glyph(
             let factor = if d < 40. { k } else { 1. };
             let x = |u: f64| at((d - 15.) / 2. + 1.5 + 7.5 + (u - 7.5) * factor);
             let y = |v: f64| at((d - 18.) / 2. + 9. + (v - 9.) * factor);
-            let data = format!(
-                "M{} {}C{} {} {} {} {} {}L{} {}C{} {} {} {} {} {}L{} {}C{} {} {} {} {} {}Z",
-                x(1.71891969),
-                y(0.209353049),
-                x(0.769586558),
-                y(-0.350676705),
-                x(0.),
-                y(0.0908839327),
-                x(0.),
-                y(1.18800046),
-                x(0.),
-                y(16.8564753),
-                x(0.),
-                y(17.9569971),
-                x(0.750549162),
-                y(18.357187),
-                x(1.67393713),
-                y(17.7519379),
-                x(14.1073836),
-                y(9.60224049),
-                x(15.0318735),
-                y(8.99626906),
-                x(15.0094718),
-                y(8.04970371),
-                x(14.062401),
-                y(7.49100858)
-            );
-            let path = pen.store_path(data);
+            let path = pen.trace(|tracer| {
+                tracer.start([x(1.71891969), y(0.209353049)]);
+                tracer.curve(
+                    [x(0.769586558), y(-0.350676705)],
+                    [x(0.), y(0.0908839327)],
+                    [x(0.), y(1.18800046)],
+                );
+                tracer.line([x(0.), y(16.8564753)]);
+                tracer.curve(
+                    [x(0.), y(17.9569971)],
+                    [x(0.750549162), y(18.357187)],
+                    [x(1.67393713), y(17.7519379)],
+                );
+                tracer.line([x(14.1073836), y(9.60224049)]);
+                tracer.curve(
+                    [x(15.0318735), y(8.99626906)],
+                    [x(15.0094718), y(8.04970371)],
+                    [x(14.062401), y(7.49100858)],
+                );
+                tracer.close();
+            });
             pen.put(Step::Path {
                 frame,
                 path,

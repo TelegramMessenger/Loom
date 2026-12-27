@@ -89,17 +89,9 @@ impl Timer {
         let left = state.remaining(wall);
         let share = fire_share(left, self.timeout);
         if share > 0. {
-            pen.round_stroke(
-                ring,
-                arc_path(
-                    ring,
-                    geometry.radius,
-                    fire_angle(share),
-                    1.5 * std::f64::consts::PI,
-                ),
-                self.width,
-                color,
-            );
+            let (from, to) = (fire_angle(share), 1.5 * std::f64::consts::PI);
+            let arc = pen.trace(|tracer| arc_path(ring, geometry.radius, from, to, tracer));
+            pen.round_stroke(ring, arc, self.width, color);
         }
         let mut particles = Vec::new();
         sparks(&geometry, self.timeout, left, &mut particles);
