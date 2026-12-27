@@ -58,8 +58,7 @@ final class PreviewVariantsTests: XCTestCase {
         XCTAssertThrowsError(try LoomPreviewSheet.decodeVariants(#"{"not":"array"}"#))
         XCTAssertThrowsError(try LoomPreviewSheet.decodeVariants("not json"))
 
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("preview-variants-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: temp) }
+        let temp = try temporaryFolder().appendingPathComponent("preview-variants.json")
         try Data(#"[{"theme":"both"}]"#.utf8).write(to: temp)
         XCTAssertEqual(try LoomPreviewSheet.decodeVariants(temp.path).count, 1)
 
@@ -74,8 +73,7 @@ final class PreviewVariantsTests: XCTestCase {
 
         let layout = try XCTUnwrap(PreviewSheetLayout([PreviewSheetLayout.Pixels(width: 300, height: 200)]))
         let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("preview-out-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: out) }
+        let out = try temporaryFolder().appendingPathComponent("preview-out.png")
         let written = try LoomPreviewSheet.reply(reports: reports, layout: layout, output: out, pngData: png)
         XCTAssertEqual(written["png"] as? String, out.path)
         XCTAssertEqual(try Data(contentsOf: out), png)

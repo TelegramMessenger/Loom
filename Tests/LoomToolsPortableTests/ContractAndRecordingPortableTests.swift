@@ -12,7 +12,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
 
     private func makePortableContractHost(_ document: Document) -> LoomContractHost {
         let session = LoomLayoutSession(document: document, measurer: Measurer(), libraries: .standard, trust: .user)
-        let delegate = EmitBox()
+        let delegate = RuntimeSink()
         session.runtime.delegate = delegate
         return LoomContractHost(
             runtime: session.runtime,
@@ -24,14 +24,6 @@ final class ContractAndRecordingPortableTests: XCTestCase {
                 session.runtime.delegate = delegate
             }
         )
-    }
-
-    private final class EmitBox: LoomRuntimeDelegate {
-        var onEmit: ((String, [Value]) -> Void)?
-        func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {
-            onEmit?(name, args)
-        }
-        func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {}
     }
 
     func testPortableContractTestsCatchValidBrokenAndConditionalFailures() throws {
@@ -149,8 +141,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
         let tree = try XCTUnwrap(prior["tree"] as? [[String: Any]])
         XCTAssertEqual(Set(tree.first?.keys.map { $0 } ?? []), ["kind", "frame", "depth"])
 
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("loom-rec-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let tempDir = try temporaryFolder()
         let exportedPath = try trace.export(to: tempDir)
         let exported = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: exportedPath))) as? [String: Any])
         XCTAssertEqual(exported["anonymized"] as? Bool, true)

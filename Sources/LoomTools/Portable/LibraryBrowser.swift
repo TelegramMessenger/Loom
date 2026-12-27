@@ -31,6 +31,7 @@ struct LibraryBrowserState {
     var query = ""
     var filter: LoomBrowserFilter = .all
     private(set) var rows: [Row] = []
+    private(set) var selectedRow = -1
 
     static let filterTabs: [(String, LoomBrowserFilter)] = [
         ("All", .all),
@@ -82,8 +83,17 @@ struct LibraryBrowserState {
         } else {
             selectedRow = rows.firstIndex(where: { if case .entry = $0 { return true }; return false })
         }
+        self.selectedRow = selectedRow ?? -1
         return Reload(rowsChanged: changed, total: total, selectedRow: selectedRow)
     }
+
+    mutating func select(row: Int) -> Bool {
+        guard row >= 0, row < rows.count, !rows[row].isHeader else { return false }
+        selectedRow = row
+        return true
+    }
+
+    var selected: (entry: LoomDocEntry, missingImport: String?)? { selection(at: selectedRow) }
 
     func findRow(named name: String, kind: LoomDocEntry.Kind? = nil) -> Int? {
         rows.firstIndex { row in

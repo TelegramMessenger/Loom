@@ -6,15 +6,6 @@ import LoomUI
 import XCTest
 
 final class PortableDeveloperCommandsTests: XCTestCase {
-    private func makeDirectory(_ prefix: String = "loomc-dev") throws -> URL {
-        try temporaryFolder()
-    }
-
-    private func parseJSON(_ text: String) throws -> [String: Any] {
-        let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
-        return try XCTUnwrap(object as? [String: Any])
-    }
-
     func testQuotedPrefixesAreFoundAsBySearchingTheText() {
         let names = ["a\"", "ab\"", "K\"", "a.b\"", "lib.", "a;", "é\"", "\"", "", "ba"]
         let pieces = ["\"", "\"", "a", "b", "K", "\u{212A}", ".", "lib", ";", "\u{37E}", "`", "é", "e\u{301}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{600}", "Ж", "👩‍👧", "\r\n", "\n", "\0"]
@@ -44,7 +35,7 @@ final class PortableDeveloperCommandsTests: XCTestCase {
     }
 
     func testGraphInspectsScreenEdgesReverseUsersPaginationAndErrors() throws {
-        let repo = try makeDirectory("loomc-graph")
+        let repo = try temporaryFolder()
         let shopManifest = """
         {"name": "shop", "summary": "Shop helpers", "functions": [
           {"name": "shop.items", "parameters": [], "optional": 0, "kind": "source", "access": "public", "summary": "Items"},
@@ -161,7 +152,7 @@ final class PortableDeveloperCommandsTests: XCTestCase {
     }
 
     func testDiffComparesRawAndWrappedTreesWithTolerancesAndValidation() throws {
-        let folder = try makeDirectory("loomc-diff")
+        let folder = try temporaryFolder()
         _ = try write("before.json", ##"[{"id":"title","kind":"text","frame":[0,0,80,20],"text":"Old","style":{"foreground":"#101010"}}]"##, in: folder)
         _ = try write("after.json", ##"{"elements":[{"id":"title","kind":"text","frame":[0.5,0,80,20],"text":"Old","style":{"foreground":"#121010"}}]}"##, in: folder)
         _ = try write("changed.json", ##"[{"id":"title","kind":"text","frame":[5,0,90,20],"text":"New","style":{"foreground":"#FF0000"}}]"##, in: folder)
@@ -221,7 +212,7 @@ final class PortableDeveloperCommandsTests: XCTestCase {
     }
 
     func testFindLocatesLocalizedScreensHostAndLibraryReferences() throws {
-        let repo = try makeDirectory("loomc-find")
+        let repo = try temporaryFolder()
         let pkg = "packages/Sample/Sources/Sample"
         let screenSource = "import sample\nText(l10n(\"Sample.Title\"))\n"
         for name in ["alpha", "beta", "gamma", "delta"] {
@@ -268,7 +259,7 @@ final class PortableDeveloperCommandsTests: XCTestCase {
     }
 
     func testFindListsTheScreensOfPluralTexts() throws {
-        let repo = try makeDirectory("loomc-find")
+        let repo = try temporaryFolder()
         let folder = "packages/Sample/Sources/Sample/Loom"
         _ = try write("\(folder)/plural.loom", "Text(l10nPlural(\"Chat.Members\", 3))\n", in: repo)
         _ = try write("\(folder)/spaced.loom", "Text(\"\\(l10nPlural( \"Chat.Members\", 3)) online\")\n", in: repo)
@@ -288,7 +279,7 @@ final class PortableDeveloperCommandsTests: XCTestCase {
     }
 
     func testASTEditsCompilesWritesOutputAndRejectsInvalidOperations() throws {
-        let folder = try makeDirectory("loomc-ast")
+        let folder = try temporaryFolder()
         let original = "VStack {\n    Text(\"Hello\").id(\"title\")\n}\n"
         let screen = try write("card.loom", original, in: folder)
         _ = try write("other.loom", "Text(\"Other\")\n", in: folder)
