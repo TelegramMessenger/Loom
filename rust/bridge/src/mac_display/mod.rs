@@ -652,7 +652,10 @@ impl Presenter {
             if i < painted || clip_borders.remove(&i) {
                 continue;
             }
-            let mut panel = None;
+            let mut panel = match cmd.step {
+                Step::Backdrop { shell, filter } if filter.plate.is_some() => Some(shell),
+                _ => None,
+            };
             if let Some(&end) = glass.get(&i) {
                 painted = end;
                 panel = scene.commands[i..end].iter().find_map(|c| match c.step {
@@ -1060,11 +1063,6 @@ impl Presenter {
                     if let Some(fade) = filter.fade {
                         let edge = fade.edge.min(shell.frame.height).max(0.);
                         style.args[3] = if fade.rises { -edge } else { edge };
-                    }
-                    if filter.plate.is_some() {
-                        node.operands.extend(filter.tone);
-                        node.operands.extend(filter.darken);
-                        node.operands.extend(filter.tint);
                     }
                 }
                 Step::Shade { shell, .. } if gradient_tracks.contains(&cmd.element) => {
@@ -2367,6 +2365,22 @@ fn content_below_and_above_natives_has_its_own_root_and_a_pattern_holds_its_pape
         assert_eq!([UPPER_ROOT - 1, UPPER_ROOT - 2].map(children), if roots[0] == 0 { [3, 2] } else { [0, 0] });
     }
     assert!(route(id.id, page, MOST_ROUTES, Some((whole, 0))).is_none());
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn named_materials_use_the_mac_surface_while_plain_and_variable_blur_keep_their_filters() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d06000700076368616e676564086d6174657269616c09756c7472614461726b04626c7572086564676553697a650c7661726961626c65426c7572030102010402050200010101000000040200030a000380010b00038001570008000503000200030a000380010b00038001570008010308000200030a000380010b0003800157000802031405060000000003000102030000070000");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let kinds: Vec<_> = state.previous.nodes.iter().filter(|(id, _)| !is_root(*id)).map(|(_, node)| node.style.kind).collect();
+    assert_eq!(kinds, [40, 23, 23]);
+    drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }
 

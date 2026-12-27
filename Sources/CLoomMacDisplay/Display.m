@@ -719,18 +719,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 fade.colors = @[(__bridge id)NSColor.blackColor.CGColor,(__bridge id)NSColor.clearColor.CGColor];
                 backdrop.mask = fade;
             }
-            NSMutableArray *surfaces = [NSMutableArray arrayWithObject:backdrop];
-            const double (*overlays)[4] = (const double (*)[4])bytes;
-            for (size_t i = 0; i < length / sizeof(*overlays); ++i) {
-                const double *v = overlays[i];
-                if (v[3] <= 0) continue;
-                CALayer *surface = CALayer.layer;
-                surface.frame = bounds;
-                surface.backgroundColor = srgb(v);
-                if (i == 1) surface.compositingFilter = @"darkenBlendMode";
-                [surfaces addObject:surface];
-            }
-            layer.sublayers = surfaces;
+            layer.sublayers = @[backdrop];
             break;
         }
         case wallpaperPattern: {
