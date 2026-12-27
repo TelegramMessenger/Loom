@@ -110,6 +110,7 @@ struct Painter<'a> {
     anchors: loom_render::scene_strokes::AnchoredPaths,
     swap: usize,
     departing: Vec<bool>,
+    image_blur: Option<(u32, Picture, f64)>,
 }
 
 struct Trace {
@@ -439,6 +440,39 @@ fn clipped(
     result
 }
 
+fn blurred_bitmap(batch: &Batch<'_>, canvas: Canvas, picture: Picture, radius: f64) -> bool {
+    if picture.tint.is_some_and(|tint| tint & 255 == 0) {
+        return false;
+    }
+    let frame = picture.shape.frame;
+    let reach = 3. * radius;
+    let mut seen = BoxShape {
+        frame: canvas.t.bounds(Frame {
+            x: frame.x - reach,
+            y: frame.y - reach,
+            width: frame.width + 2. * reach,
+            height: frame.height + 2. * reach,
+        }),
+        ..Default::default()
+    };
+    if batch.depth != 0 {
+        let scale = stage(|s| f64::from(s.scale));
+        seen = seen.clipped(&batch.clips[..batch.depth], scale);
+    }
+    if seen.frame.width <= 0. || seen.frame.height <= 0. {
+        return true;
+    }
+    let [x, y, w, h] = placement(canvas.t.bounds(frame));
+    let [ix, iy, iw, ih] = placement(canvas.t.bounds(picture.image));
+    let [vx, vy, vw, vh] = placement(seen.frame);
+    let [a, b, c, d] = seen.radii;
+    host::media::runtime_samples::loom_image_blur(
+        picture.handle, picture.time, x, y, w, h, ix, iy, iw, ih, vx, vy, vw, vh,
+        a, b, c, d, (radius * canvas.t.magnitude()) as f32, picture.tint.unwrap_or(0),
+        (canvas.alpha * f64::from(picture.opacity)) as f32,
+    )
+}
+
 fn turned(
     [x, y]: [f64; 2],
     clip: Option<BoxShape>,
@@ -529,6 +563,7 @@ impl<'a> Painter<'a> {
             outlines: StrokeOutlines::default(),
             anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
             swap: 0,
+            image_blur: None,
             departing: vec![false; frame.resources.departing_before().len()],
         };
         let canvas = Canvas {
@@ -824,6 +859,18 @@ impl Painter<'_> {
             return super::exit_groups::walk(batch, scene, at..end, |batch, range| self.walk(batch, range, canvas));
         }
         look.fades = canvas.alpha < outer.alpha * 0.999 && !self.is_plain(at, end, own);
+        if look.blur > 0. && look.deep.is_none()
+            && let [command] = &scene.commands[at..end]
+            && command.element == own && command.instance == scene.commands[first].instance
+            && let Step::Content(Op::Picture { frame, .. }) = command.step
+            && let Some(bitmap) = self.single_bitmap(&self.layer(own, command.instance, frame))?
+        {
+            let previous = self.image_blur.replace((command.instance, bitmap, look.blur));
+            look.blur = 0.;
+            let result = self.mixed(batch, at..end, canvas, look);
+            self.image_blur = previous;
+            return result;
+        }
         self.mixed(batch, at..end, canvas, look)
     }
 
@@ -965,6 +1012,14 @@ impl Painter<'_> {
             }));
         }
         found.unwrap_or_default().points(1.)
+    }
+
+    fn single_bitmap(&self, layer: &DisplayLayer) -> Result<Option<Picture>, Error> {
+        let Some(list) = self.frame.resources.placed_picture(layer)? else { return Ok(None) };
+        let [Draw::Picture(index)] = list.commands else { return Ok(None) };
+        list.validate()?;
+        let picture = list.pictures[*index as usize];
+        Ok((picture.shape.frame == layer.frame && picture.shape.radii == [0.; 4]).then_some(picture))
     }
 
     fn softened(
@@ -2094,6 +2149,17 @@ impl Painter<'_> {
         ops: &[Op],
         canvas: Canvas,
     ) -> Result<(), Error> {
+        if let Some((instance, picture, radius)) = self.image_blur
+            && instance == layer.instance && canvas.t.straight()
+            && matches!(ops, [Op::Picture { .. }])
+        {
+            if batch.remaining == 0 {
+                return Err(Error::Limit);
+            }
+            if blurred_bitmap(batch, canvas, picture, radius) {
+                return batch.spend(1);
+            }
+        }
         let exact = (canvas.t != Affine::IDENTITY).then_some(canvas.t);
         runtime_batch::draw(batch, self.frame, layer, ops, canvas.alpha, exact)
     }
