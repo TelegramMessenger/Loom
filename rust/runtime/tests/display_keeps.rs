@@ -556,3 +556,19 @@ fn what_slides_over_the_kept_rows_is_what_a_new_display_would_show() {
     }
     assert!(slid > 200 && pins > 50 && widest > 50.0, "{slid} {pins} {widest}");
 }
+
+#[test]
+fn a_tile_leaving_a_blurred_list_keeps_fading_inside_its_clip() {
+    let bytes = page(include_str!("fixtures/display-leave-blur.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.present(1.05);
+    assert_eq!(shown.display.drawing().unwrap().exits.sources.len(), 2);
+    shown.session.step(&[Event::Handler("pick", &[Input::Int(1)])]).unwrap();
+    for now in [1.1, 1.15] {
+        shown.present(now);
+        assert_eq!(shown.display.drawing().unwrap().exits.samples.len(), 1);
+    }
+    shown.present(2.0);
+    assert!(shown.display.drawing().unwrap().exits.samples.is_empty());
+}
