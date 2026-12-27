@@ -104,6 +104,7 @@ struct Copies {
 #[derive(Default)]
 pub(crate) struct Arena {
     copies: Copies,
+    pub(crate) rewinds: u64,
     orders: KnownOrders,
     field_cache: Vec<[FieldSlot; FIELD_CACHE_WAYS]>,
     pub(crate) pending: Vec<Value>,
@@ -943,6 +944,16 @@ impl Arena {
         self.bytes + ((self.limit() - self.bytes) / 2).min(STATE_BYTES / 4)
     }
 
+    pub(crate) fn last_shape(&self) -> Option<TableRange> {
+        self.records.last().map(|r| r.0)
+    }
+
+    pub(crate) fn same_shape(&self, prior: Option<TableRange>) -> bool {
+        let current = self.last_shape();
+        current == prior || matches!((current, prior), (Some(a), Some(b))
+            if a.count <= 16 && a.count == b.count && a.slice(&self.keys) == b.slice(&self.keys))
+    }
+
     pub(crate) fn used_bytes(&self) -> usize {
         self.bytes
     }
@@ -1059,6 +1070,7 @@ impl Arena {
     }
 
     pub(crate) fn rewind(&mut self, m: ArenaMark) {
+        self.rewinds = self.rewinds.wrapping_add(1);
         self.string_field = None;
         let kept = DYNAMIC | m.records as u32;
         if self.records.len() > m.records {

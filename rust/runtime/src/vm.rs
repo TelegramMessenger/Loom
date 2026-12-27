@@ -11,7 +11,12 @@ const CALL_DEPTH: usize = 32;
 const TAIL_DEPTH: usize = 96;
 const DEPTH_UNIT: usize = 128;
 
+mod calls;
+#[cfg(test)]
+mod calls_tests;
+
 pub(crate) struct Budget {
+    calls: calls::Calls,
     deadline: Option<Instant>,
     work: usize,
     enforced: bool,
@@ -22,6 +27,7 @@ pub(crate) struct Budget {
 impl Budget {
     pub(crate) fn frame() -> Self {
         Self {
+            calls: Default::default(),
             deadline: Some(Instant::now() + Duration::from_secs(2)),
             work: 4_000_000,
             enforced: true,
@@ -33,6 +39,7 @@ impl Budget {
     pub(crate) fn for_trust(trust: Trust) -> Self {
         if trust == Trust::App {
             Self {
+                calls: Default::default(),
                 deadline: None,
                 work: usize::MAX,
                 enforced: false,
@@ -190,6 +197,9 @@ impl Machine<'_, '_> {
                 arguments: &self.stack[range],
             })
             .collect();
+        if requests.iter().any(|r| !env.local_translation(r.opcode)) {
+            self.budget.calls.external += 1;
+        }
         let mut output = Vec::new();
         evaluate(
             &self.document.constants,
@@ -204,6 +214,7 @@ impl Machine<'_, '_> {
     }
 
     fn text_builtin(&mut self, opcode: u8, arguments: &[Value]) -> Result<Value> {
+        self.budget.calls.external += 1;
         let constants = &self.document.constants;
         if let Some(mut env) = self
             .hosts
@@ -448,6 +459,9 @@ impl Machine<'_, '_> {
                     v
                 }
                 Call(op, n) => {
+                    if matches!(op, 40 | IMAGE_SIZE) {
+                        self.budget.calls.external += 1;
+                    }
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let args = &self.stack[start..];
                     self.budget
@@ -499,6 +513,7 @@ impl Machine<'_, '_> {
                     self.literal(value)?
                 }
                 Host(f, n) => {
+                    self.budget.calls.external += 1;
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let reply =
                         self.hosts
@@ -542,9 +557,22 @@ impl Machine<'_, '_> {
                         depth += DEPTH_UNIT;
                         continue;
                     } else {
-                        let args = self.stack[start..].to_vec();
-                        self.stack.truncate(start);
-                        let value = self.run(f, &args, depth + 1)?;
+                        let value = match self.stack[start..] {
+                            [] => self.apply(f, None, depth + 1)?,
+                            [Value::Int(n)] => {
+                                self.stack.truncate(start);
+                                self.apply(f, Some(n), depth + 1)?
+                            }
+                            [a, b] => {
+                                self.stack.truncate(start);
+                                self.run(f, &[a, b], depth + 1)?
+                            }
+                            _ => {
+                                let args = self.stack[start..].to_vec();
+                                self.stack.truncate(start);
+                                self.run(f, &args, depth + 1)?
+                            }
+                        };
                         self.budget.instruction(1 + self.value_cost(value, true)?)?;
                         value
                     }
