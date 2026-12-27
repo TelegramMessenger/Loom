@@ -334,6 +334,11 @@ impl NativePage {
             };
         }
         self.pictures.proof_appearance = strict.then_some(snapshot.layout.theme.dark);
+        self.tokens.time = if strict {
+            snapshot.seconds
+        } else {
+            crate::desktop::window::staged_at()
+        };
         let changed = self.resources.text.revision() != Some(snapshot.into());
         if changed {
             let session_key = (snapshot.session_id, snapshot.session.revision());
@@ -535,7 +540,7 @@ impl NativePage {
             prepared.map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
         }
         self.tokens
-            .advance(&mut self.resources.token_fields, snapshot.seconds, changed);
+            .advance(&mut self.resources.token_fields, changed);
         let mut panel_resource = None;
         self.scenes
             .prepare(

@@ -221,10 +221,10 @@ impl Batch<'_> {
                 let mark = IconMark {
                     icon: SearchIcon::Clear,
                     frame,
-                    color: layer.view.colors.clear,
+                    color: layer.view.colors.text,
                 };
                 mark.draw(exact.unwrap_or(Affine::IDENTITY), |list| {
-                    runtime_batch::drawing(self, list, alpha, None)
+                    runtime_batch::drawing(self, list, alpha * 0.7, None)
                 })?;
             }
         }

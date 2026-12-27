@@ -21,6 +21,7 @@ pub(super) struct Fields {
     identities: Vec<u64>,
     previous: HashMap<u64, TokenField>,
     labels: crate::desktop::text::batch::Retained,
+    pub time: f64,
     pub generation: u64,
     pub moving: bool,
 }
@@ -41,15 +42,15 @@ impl Fields {
         }
     }
 
-    pub fn advance(&mut self, layers: &mut [(u32, Layer)], now: f64, prepared: bool) {
+    pub fn advance(&mut self, layers: &mut [(u32, Layer)], prepared: bool) {
         if !self.moving && !prepared {
             return;
         }
         let mut retain = prepared;
         self.moving = false;
         for (_, layer) in layers.iter_mut() {
-            layer.view.time = now;
-            retain |= layer.field.advance(now);
+            layer.view.time = self.time;
+            retain |= layer.field.advance(self.time);
             self.moving |= layer.field.moving();
         }
         if retain {
@@ -170,7 +171,7 @@ pub(super) fn prepare(
             .remove(&request.identity.0)
             .unwrap_or_default();
         let reduced = snapshot.layout.is_still();
-        field.update(&chips, width, snapshot.seconds, reduced);
+        field.update(&chips, width, fields.time, reduced);
         fields.identities.push(request.identity.0);
         layers.push((
             layer.instance,
@@ -179,7 +180,7 @@ pub(super) fn prepare(
                 view: View {
                     origin: [left, top],
                     bounds: layer.frame,
-                    time: snapshot.seconds,
+                    time: fields.time,
                     reduced,
                     colors: Colors {
                         accent,
