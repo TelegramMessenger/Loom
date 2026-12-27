@@ -13,7 +13,9 @@ use crate::{
 
 pub(crate) const LONGEST_WORD: usize = 128;
 pub(crate) const LARGEST_AFFIX_FILE: usize = 16 << 20;
-const LARGEST_WORD_FILE: usize = 32 << 20;
+pub(crate) const LARGEST_WORDS: usize = 2_000_000;
+pub(crate) const LARGEST_LETTERS: usize = 32_000_000;
+const LONGEST_PHONETIC: usize = 512;
 
 pub(crate) struct Hints {
     pub(crate) profile: WordProfile,
@@ -32,8 +34,10 @@ pub struct Dictionary {
 }
 
 impl Dictionary {
+    pub const LARGEST_WORD_FILE: usize = 64 << 20;
+
     pub fn read(affixes: &[u8], words: &[u8]) -> Option<Self> {
-        if affixes.len() > LARGEST_AFFIX_FILE || words.len() > LARGEST_WORD_FILE {
+        if affixes.len() > LARGEST_AFFIX_FILE || words.len() > Self::LARGEST_WORD_FILE {
             return None;
         }
         let mut reading = Reading::new(affixes)?;
@@ -46,17 +50,23 @@ impl Dictionary {
             .position(|&byte| is_end(byte))
             .map_or(words.len(), |offset| at + offset);
         let first = &words[at..first_end];
-        if first
+        let declared = if first
             .iter()
             .all(|&byte| byte.is_ascii_digit() || is_space(byte))
             || number(first).is_some() && first.contains(&b'#')
         {
             at = first_end;
-        }
-        let (mut list, mut word) = (WordList::new(words.len()), Vec::with_capacity(LONGEST_WORD));
+            number(first.trim_ascii_start())
+        } else {
+            None
+        };
+        let (mut list, mut word) = (
+            WordList::new(words.len(), declared),
+            Vec::with_capacity(LONGEST_WORD),
+        );
         let no_ignored = reading.rules.ignored.is_empty();
         while at < words.len() {
-            at = add(words, at, no_ignored, &mut reading, &mut list, &mut word) + 1;
+            at = add(words, at, no_ignored, &mut reading, &mut list, &mut word)? + 1;
         }
         let mut rules = reading.rules;
         let mut flags = FlagTable::new(reading.sets);
@@ -157,7 +167,7 @@ fn add<'a>(
     reading: &mut Reading<'a>,
     words: &mut WordList,
     word: &mut Vec<u16>,
-) -> usize {
+) -> Option<usize> {
     let mut at = start;
     let mut slash = None;
     let mut is_escaped = false;
@@ -215,32 +225,31 @@ fn add<'a>(
         last -= 1;
     }
     if last == start {
-        return at;
+        return Some(at);
     }
     let slice = &source[start..last];
     if !is_escaped && high_bits < 0x80 && no_ignored {
         if slice.len() > LONGEST_WORD {
-            return at;
+            return Some(at);
         }
         let set = match slash {
-            Some(slash) => reading.sets.set(&source[slash + 1..end]),
+            Some(slash) => reading.sets.set(&source[slash + 1..end])?,
             None => flags::NONE,
         };
         let hidden = reading.sets.is_hidden(set);
         let lower_table = reading.rules.letters.lower_table();
         if !has_upper && end == at {
-            words.push_bytes(slice, set, hidden, lower_table);
-            return at;
+            return words
+                .push_bytes(slice, set, hidden, lower_table)
+                .then_some(at);
         }
         word.clear();
         word.extend(slice.iter().map(|&byte| u16::from(byte)));
-        words.push_bytes(slice, set, hidden, lower_table);
+        if !words.push_bytes(slice, set, hidden, lower_table) {
+            return None;
+        }
         if end < at {
-            for field in source[end..at].split(|&byte| is_space(byte)) {
-                if let Some(sound) = field.strip_prefix(b"ph:") {
-                    learn(&reading.encoding.letters(sound), word, &mut reading.rules);
-                }
-            }
+            learn_fields(&source[end..at], word, reading);
         }
         if has_upper {
             let letters = reading.rules.letters;
@@ -257,41 +266,45 @@ fn add<'a>(
                         .binary_search(&reading.rules.forbidden)
                         .is_err())
             {
-                let hidden_set = reading.sets.adding(HIDDEN, set);
-                words.push(
+                let hidden_set = reading.sets.adding(HIDDEN, set)?;
+                if !words.push(
                     &letters.title(&letters.lowered(word)),
                     hidden_set,
                     true,
                     letters,
-                );
+                ) {
+                    return None;
+                }
             }
         }
-        return at;
+        return Some(at);
     }
     if no_ignored && slice.len() > LONGEST_WORD * 8 {
-        return at;
+        return Some(at);
     }
-    if is_escaped {
+    if slice.len() > LONGEST_WORD * 8 {
+        if !read_long(reading, slice, is_escaped, word) {
+            return Some(at);
+        }
+    } else if is_escaped {
         reading.read(&unescaped(slice), word);
     } else {
         reading.read(slice, word);
     }
     if word.is_empty() || word.len() > LONGEST_WORD {
-        return at;
+        return Some(at);
     }
     let set = match slash {
-        Some(slash) => reading.sets.set(&source[slash + 1..end]),
+        Some(slash) => reading.sets.set(&source[slash + 1..end])?,
         None => flags::NONE,
     };
     let letters = reading.rules.letters;
     let hidden = reading.sets.is_hidden(set);
-    words.push(word, set, hidden, letters);
+    if !words.push(word, set, hidden, letters) {
+        return None;
+    }
     if end < at {
-        for field in source[end..at].split(|&byte| is_space(byte)) {
-            if let Some(sound) = field.strip_prefix(b"ph:") {
-                learn(&reading.encoding.letters(sound), word, &mut reading.rules);
-            }
-        }
+        learn_fields(&source[end..at], word, reading);
     }
     let is_cased = match letters.shape(word) {
         Shape::Mixed | Shape::MixedTitle => true,
@@ -299,15 +312,78 @@ fn add<'a>(
         Shape::Lower | Shape::Title => false,
     };
     if is_cased && !reading.sets.flags(set).contains(&reading.rules.forbidden) {
-        let hidden_set = reading.sets.adding(HIDDEN, set);
-        words.push(
+        let hidden_set = reading.sets.adding(HIDDEN, set)?;
+        if !words.push(
             &letters.title(&letters.lowered(word)),
             hidden_set,
             true,
             letters,
-        );
+        ) {
+            return None;
+        }
     }
-    at
+    Some(at)
+}
+
+fn read_long(reading: &Reading<'_>, slice: &[u8], is_escaped: bool, word: &mut Vec<u16>) -> bool {
+    word.clear();
+    let mut escaped = Vec::new();
+    let mut rest = slice;
+    while !rest.is_empty() {
+        let mut take = rest.len().min(512);
+        if take < rest.len() {
+            let mut back = 0;
+            while take > 1 && back < 3 && rest[take] & 0xC0 == 0x80 {
+                take -= 1;
+                back += 1;
+            }
+            if is_escaped && take > 1 && rest[take - 1] == b'\\' && rest[take] == b'/' {
+                take -= 1;
+            }
+        }
+        let part = &rest[..take];
+        rest = &rest[take..];
+        let before = word.len();
+        if is_escaped {
+            escaped.clear();
+            for &byte in part {
+                if byte == b'/' && escaped.last() == Some(&b'\\') {
+                    escaped.pop();
+                }
+                escaped.push(byte);
+            }
+            reading.encoding.append(&escaped, word);
+        } else {
+            reading.encoding.append(part, word);
+        }
+        let ignored = &reading.rules.ignored;
+        let mut write = before;
+        for read in before..word.len() {
+            let letter = word[read];
+            if !ignored.contains(letter) {
+                word[write] = letter;
+                write += 1;
+            }
+        }
+        word.truncate(write);
+        if word.len() > LONGEST_WORD {
+            return false;
+        }
+    }
+    true
+}
+
+fn learn_fields(fields: &[u8], word: &[u16], reading: &mut Reading<'_>) {
+    if reading.rules.replacements.len() >= LARGEST_TABLE {
+        return;
+    }
+    for field in fields.split(|&byte| is_space(byte)) {
+        if let Some(sound) = field.strip_prefix(b"ph:")
+            && sound.len() <= LONGEST_PHONETIC
+        {
+            learn(&reading.encoding.letters(sound), word, &mut reading.rules);
+        }
+    }
 }
 
 fn learn(sound: &[u16], word: &[u16], rules: &mut Rules) {

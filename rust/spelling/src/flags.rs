@@ -10,6 +10,10 @@ pub(crate) const PLAIN_SKIP: u8 = 3;
 const ZERO: u16 = u16::MAX - 1;
 const LARGEST: usize = 65_500;
 const TINY_MASK: usize = 511;
+const LARGEST_FLAG_SETS: usize = 500_000;
+const LARGEST_FLAGS: usize = 16_000_000;
+const CACHE_LIMIT: usize = 256_000;
+const BITSET_THRESHOLD: usize = 4_096;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -178,6 +182,17 @@ impl<'a> FlagSets<'a> {
                     }
                     return len;
                 }
+                if bytes.len() > BITSET_THRESHOLD {
+                    let mut bits = [0u64; 1024];
+                    for &pair in pairs {
+                        let flag = u16::from_be_bytes(pair);
+                        if flag != 0 {
+                            bits[(flag >> 6) as usize] |= 1u64 << (flag & 63);
+                        }
+                    }
+                    collect_bitset(&bits, heap);
+                    return usize::MAX;
+                }
                 heap.clear();
                 heap.extend(
                     pairs
@@ -188,11 +203,45 @@ impl<'a> FlagSets<'a> {
                 usize::MAX
             }
             Kind::Letter => {
+                if bytes.len() > BITSET_THRESHOLD {
+                    let mut bits = [0u64; 1024];
+                    let mut rest = bytes;
+                    while !rest.is_empty() {
+                        let mut take = rest.len().min(512);
+                        if take < rest.len() {
+                            let mut back = 0;
+                            while take > 1 && back < 3 && rest[take] & 0xC0 == 0x80 {
+                                take -= 1;
+                                back += 1;
+                            }
+                        }
+                        heap.clear();
+                        Encoding::Utf8.append(&rest[..take], heap);
+                        rest = &rest[take..];
+                        for &flag in heap.iter() {
+                            if flag != 0 {
+                                bits[(flag >> 6) as usize] |= 1u64 << (flag & 63);
+                            }
+                        }
+                    }
+                    collect_bitset(&bits, heap);
+                    return usize::MAX;
+                }
                 *heap = Encoding::Utf8.letters(bytes);
                 heap.retain(|&flag| flag != 0);
                 usize::MAX
             }
             Kind::Number => {
+                if bytes.len() > BITSET_THRESHOLD {
+                    let mut bits = [0u64; 1024];
+                    for part in bytes.split(|&byte| byte == b',') {
+                        if let Some(flag) = numbered(part) {
+                            bits[(flag >> 6) as usize] |= 1u64 << (flag & 63);
+                        }
+                    }
+                    collect_bitset(&bits, heap);
+                    return usize::MAX;
+                }
                 let mut len = 0;
                 let mut spilled = false;
                 for part in bytes.split(|&byte| byte == b',') {
@@ -230,16 +279,17 @@ impl<'a> FlagSets<'a> {
         }
     }
 
-    pub(crate) fn add_alias(&mut self, bytes: &[u8]) {
+    pub(crate) fn add_alias(&mut self, bytes: &[u8]) -> Option<()> {
         let mut stack = [0u16; 16];
         let mut heap = Vec::new();
         let len = self.parse_into(bytes, &mut stack, &mut heap);
         let set = if len == usize::MAX {
-            self.insert_slice(&mut heap)
+            self.insert_slice(&mut heap)?
         } else {
-            self.insert_slice(&mut stack[..len])
+            self.insert_slice(&mut stack[..len])?
         };
         self.aliases.push(set);
+        Some(())
     }
 
     #[inline(always)]
@@ -248,9 +298,9 @@ impl<'a> FlagSets<'a> {
     }
 
     #[inline]
-    pub(crate) fn set(&mut self, bytes: &'a [u8]) -> u32 {
+    pub(crate) fn set(&mut self, bytes: &'a [u8]) -> Option<u32> {
         if bytes.is_empty() {
-            return NONE;
+            return Some(NONE);
         }
         if bytes.len() <= 2 {
             let tiny_key = if bytes.len() == 1 {
@@ -262,7 +312,7 @@ impl<'a> FlagSets<'a> {
             loop {
                 let stored = self.tiny_keys[at];
                 if stored == tiny_key {
-                    return self.tiny_vals[at];
+                    return Some(self.tiny_vals[at]);
                 }
                 if stored == 0 {
                     break;
@@ -270,11 +320,11 @@ impl<'a> FlagSets<'a> {
                 at = (at + 1) & TINY_MASK;
             }
             if self.tiny_count < 320 {
-                let set = self.resolve_uncached(bytes);
+                let set = self.resolve_uncached(bytes)?;
                 self.tiny_keys[at] = tiny_key;
                 self.tiny_vals[at] = set;
                 self.tiny_count += 1;
-                return set;
+                return Some(set);
             }
         }
         let key = (bytes.len() < 8).then(|| {
@@ -287,26 +337,29 @@ impl<'a> FlagSets<'a> {
             None => self.known.get(bytes).copied(),
         };
         if let Some(found) = found {
-            return found;
+            return Some(found);
         }
-        let set = self.resolve_uncached(bytes);
+        let set = self.resolve_uncached(bytes)?;
         match key {
-            Some(key) => self.short.insert(key, set),
-            None => {
+            Some(key) if self.short.count < CACHE_LIMIT => self.short.insert(key, set),
+            None if self.known.len() < CACHE_LIMIT => {
                 self.known.insert(bytes, set);
             }
+            _ => {}
         }
-        set
+        Some(set)
     }
 
-    fn resolve_uncached(&mut self, bytes: &'a [u8]) -> u32 {
+    fn resolve_uncached(&mut self, bytes: &'a [u8]) -> Option<u32> {
         let place = number(bytes)
             .filter(|_| !self.aliases.is_empty() && bytes.iter().all(u8::is_ascii_digit));
         match place {
-            Some(place) => place
-                .checked_sub(1)
-                .and_then(|place| self.aliases.get(place).copied())
-                .unwrap_or(NONE),
+            Some(place) => Some(
+                place
+                    .checked_sub(1)
+                    .and_then(|place| self.aliases.get(place).copied())
+                    .unwrap_or(NONE),
+            ),
             None => {
                 let mut stack = [0u16; 16];
                 let mut heap = Vec::new();
@@ -320,29 +373,29 @@ impl<'a> FlagSets<'a> {
         }
     }
 
-    pub(crate) fn adding(&mut self, flag: u16, set: u32) -> u32 {
+    pub(crate) fn adding(&mut self, flag: u16, set: u32) -> Option<u32> {
         if flag == 0 {
-            return set;
+            return Some(set);
         }
         if flag == HIDDEN {
             let cached = self.hidden_of[set as usize];
             if cached != 0 {
-                return cached;
+                return Some(cached);
             }
             let existing = self.flags(set);
             let added = if existing.len() < 16 {
                 let mut stack = [0u16; 16];
                 stack[..existing.len()].copy_from_slice(existing);
                 stack[existing.len()] = HIDDEN;
-                self.insert_slice(&mut stack[..existing.len() + 1])
+                self.insert_slice(&mut stack[..existing.len() + 1])?
             } else {
                 let mut flags = Vec::with_capacity(existing.len() + 1);
                 flags.extend_from_slice(existing);
                 flags.push(HIDDEN);
-                self.insert_slice(&mut flags)
+                self.insert_slice(&mut flags)?
             };
             self.hidden_of[set as usize] = added;
-            return added;
+            return Some(added);
         }
         let existing = self.flags(set);
         if existing.len() < 16 {
@@ -356,9 +409,9 @@ impl<'a> FlagSets<'a> {
         self.insert_slice(&mut flags)
     }
 
-    fn insert_slice(&mut self, flags: &mut [u16]) -> u32 {
+    fn insert_slice(&mut self, flags: &mut [u16]) -> Option<u32> {
         if flags.is_empty() {
-            return NONE;
+            return Some(NONE);
         }
         let unique = if flags.len() == 1 {
             1
@@ -388,9 +441,14 @@ impl<'a> FlagSets<'a> {
                 break;
             }
             if listed(&self.store, &self.ends, existing) == slice {
-                return existing;
+                return Some(existing);
             }
             at = (at + 1) & mask;
+        }
+        if self.ends.len() >= LARGEST_FLAG_SETS
+            || self.store.len().saturating_add(slice.len()) > LARGEST_FLAGS
+        {
+            return None;
         }
         if self.made_count * 4 >= self.made_table.len() * 3 {
             let size = self.made_table.len() * 2;
@@ -418,7 +476,20 @@ impl<'a> FlagSets<'a> {
         self.hidden_of.push(0);
         self.made_table[at] = set;
         self.made_count += 1;
-        set
+        Some(set)
+    }
+}
+
+fn collect_bitset(bits: &[u64; 1024], heap: &mut Vec<u16>) {
+    heap.clear();
+    for (word_idx, &word) in bits.iter().enumerate() {
+        let mut active = word;
+        let base = (word_idx as u16) << 6;
+        while active != 0 {
+            let bit = active.trailing_zeros() as u16;
+            heap.push(base | bit);
+            active &= active - 1;
+        }
     }
 }
 
@@ -456,7 +527,10 @@ pub(crate) struct FlagTable {
 
 impl FlagTable {
     pub(crate) fn new(sets: FlagSets) -> Self {
-        let (mut store, mut ends) = (sets.store, sets.ends);
+        let (mut store, mut ends) = {
+            let FlagSets { store, ends, .. } = sets;
+            (store, ends)
+        };
         store.shrink_to_fit();
         ends.shrink_to_fit();
         let masks: Vec<u64> = (0..ends.len() as u32)
@@ -561,7 +635,7 @@ mod tests {
             .iter()
             .map(|list| {
                 let mut filtered: Vec<u16> = list.iter().copied().filter(|&f| f != 0).collect();
-                sets.insert_slice(&mut filtered)
+                sets.insert_slice(&mut filtered).unwrap()
             })
             .collect();
         let table = FlagTable::new(sets);

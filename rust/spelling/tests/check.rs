@@ -997,3 +997,140 @@ fn checker_reuses_reader_and_handles_raw_utf16() {
     word.push(b'q' as u16);
     assert!(tired_checker.accepts(&word));
 }
+
+#[test]
+fn word_file_limit_is_64_mib_and_affix_limit_stays_16_mib() {
+    let aff = b"SET UTF-8\nLANG tr_TR\n";
+    let mut at_limit = vec![b' '; Dictionary::LARGEST_WORD_FILE];
+    let head = "2\nışık\ncat".as_bytes();
+    at_limit[..head.len()].copy_from_slice(head);
+    let dict = Dictionary::read(aff, &at_limit).expect("64 MiB word file is accepted");
+    assert_eq!(dict.word_count(), 2);
+    assert!(dict.accepts("cat"));
+    assert!(dict.accepts("IŞIK"));
+    assert!(!dict.accepts("İşık"));
+
+    at_limit.push(b' ');
+    assert!(Dictionary::read(aff, &at_limit).is_none());
+
+    let mut over_affix = vec![b' '; (16 << 20) + 1];
+    over_affix[..10].copy_from_slice(b"SET UTF-8\n");
+    assert!(Dictionary::read(&over_affix, b"1\ncat\n").is_none());
+}
+
+#[test]
+fn hostile_64_mib_word_files_end_cleanly() {
+    let limit = Dictionary::LARGEST_WORD_FILE;
+
+    let mut many_short = Vec::with_capacity(limit);
+    while many_short.len() + 2 <= limit {
+        many_short.extend_from_slice(b"a\n");
+    }
+    assert!(Dictionary::read(b"SET UTF-8\n", &many_short).is_none());
+
+    let mut many_letters = Vec::with_capacity(limit / 2);
+    let mut mixed = vec![b'a'; 125];
+    mixed.extend_from_slice(b"B\n");
+    for _ in 0..260_000 {
+        many_letters.extend_from_slice(&mixed);
+    }
+    assert!(Dictionary::read(b"SET UTF-8\n", &many_letters).is_none());
+
+    let endless_ascii = vec![b'a'; limit];
+    let empty = Dictionary::read(b"SET UTF-8\n", &endless_ascii).expect("overlong word skipped");
+    assert_eq!(empty.word_count(), 0);
+
+    let mut ignore_overlong = vec![b'a'; limit];
+    ignore_overlong[0] = b'\\';
+    ignore_overlong[1] = b'/';
+    let ignored_empty = Dictionary::read(b"SET UTF-8\nIGNORE !\n", &ignore_overlong)
+        .expect("overlong word with IGNORE skipped");
+    assert_eq!(ignored_empty.word_count(), 0);
+
+    let mut ignore_chunks = Vec::new();
+    ignore_chunks.extend_from_slice(b"2\n");
+    ignore_chunks.extend_from_slice(&vec![b'!'; 510]);
+    ignore_chunks.extend_from_slice("é".as_bytes());
+    ignore_chunks.extend_from_slice(&vec![b'!'; 509]);
+    ignore_chunks.extend_from_slice(b"\\/");
+    ignore_chunks.extend_from_slice(&vec![b'!'; 509]);
+    ignore_chunks.extend_from_slice("ş\ncat\n".as_bytes());
+    let chunked =
+        Dictionary::read(b"SET UTF-8\nIGNORE !\n", &ignore_chunks).expect("chunked IGNORE word");
+    assert!(chunked.accepts("é/ş"));
+    assert!(chunked.accepts("cat"));
+
+    let mut endless_ph = vec![b'x'; limit];
+    endless_ph[..5].copy_from_slice(b"a\tph:");
+    let ph_dict = Dictionary::read(b"SET UTF-8\n", &endless_ph).expect("long ph field skipped");
+    assert!(ph_dict.accepts("a"));
+
+    let mut byte_flags = vec![b'A'; limit];
+    byte_flags[..2].copy_from_slice(b"a/");
+    let byte_dict = Dictionary::read(b"SET UTF-8\nSFX A Y 1\nSFX A 0 s .\n", &byte_flags)
+        .expect("long byte flags");
+    assert!(byte_dict.accepts("as"));
+
+    let mut long_flags = vec![b'A'; limit];
+    long_flags[..2].copy_from_slice(b"a/");
+    let long_dict = Dictionary::read(
+        b"SET UTF-8\nFLAG long\nSFX AA Y 1\nSFX AA 0 s .\n",
+        &long_flags,
+    )
+    .expect("long 2-byte flags");
+    assert!(long_dict.accepts("as"));
+
+    let mut num_flags = Vec::with_capacity(limit);
+    num_flags.extend_from_slice(b"a/");
+    while num_flags.len() + 2 <= limit {
+        num_flags.extend_from_slice(b"1,");
+    }
+    num_flags.resize(limit, b'1');
+    let num_dict = Dictionary::read(
+        b"SET UTF-8\nFLAG num\nSFX 1 Y 1\nSFX 1 0 s .\n",
+        &num_flags,
+    )
+    .expect("long num flags");
+    assert!(num_dict.accepts("as"));
+
+    let mut utf8_flags = Vec::with_capacity(limit);
+    utf8_flags.extend_from_slice(b"a/");
+    utf8_flags.extend(std::iter::repeat_n(b'b', 509));
+    utf8_flags.extend_from_slice("ж".as_bytes());
+    utf8_flags.resize(limit, b'b');
+    let utf8_dict = Dictionary::read(
+        "SET UTF-8\nFLAG UTF-8\nSFX ж Y 1\nSFX ж 0 s .\n".as_bytes(),
+        &utf8_flags,
+    )
+    .expect("long utf8 flags");
+    assert!(utf8_dict.accepts("as"));
+
+    let mut many_sets = Vec::with_capacity(510_000 * 7);
+    let mut made = 0usize;
+    'sets: for a in 0..90u8 {
+        for b in (a + 1)..90 {
+            for c in (b + 1)..90 {
+                for d in (c + 1)..90 {
+                    many_sets.extend_from_slice(&[b'a', b'/', b'!' + a, b'!' + b, b'!' + c, b'!' + d, b'\n']);
+                    made += 1;
+                    if made == 510_000 {
+                        break 'sets;
+                    }
+                }
+            }
+        }
+    }
+    assert!(Dictionary::read(b"SET UTF-8\n", &many_sets).is_none());
+
+    let mut many_flags = Vec::with_capacity(510 * 64_003);
+    for line in 0..510usize {
+        many_flags.extend_from_slice(b"a/");
+        for i in 0..32_000usize {
+            let v = i + line * 15;
+            many_flags.push(0x30 + (v % 200) as u8);
+            many_flags.push(0x30 + (v / 200) as u8);
+        }
+        many_flags.push(b'\n');
+    }
+    assert!(Dictionary::read(b"SET UTF-8\nFLAG long\n", &many_flags).is_none());
+}

@@ -260,7 +260,7 @@ impl<'a> Reading<'a> {
                     if *count < LARGEST_TABLE {
                         *count += 1;
                         let is_first = *count == 1;
-                        self.take(fields, is_first);
+                        self.take(fields, is_first)?;
                     }
                 }
                 continue;
@@ -293,7 +293,7 @@ impl<'a> Reading<'a> {
                 return None;
             }
             let list = if at_end { &mut ends } else { &mut starts };
-            self.add_affix(fields, table, &mut strip, &mut add, list);
+            self.add_affix(fields, table, &mut strip, &mut add, list)?;
         }
         let mut continued = vec![false; 1 << 16];
         let mut seen_sets = vec![false; self.sets.len()];
@@ -325,26 +325,27 @@ impl<'a> Reading<'a> {
         strip: &mut Vec<u16>,
         add: &mut Vec<u16>,
         list: &mut AffixList<'a>,
-    ) {
+    ) -> Option<()> {
         let (text, next) = parts(fields[3]);
         let letters = |text: &'a [u8]| if text == b"0" { &[][..] } else { text };
         self.read(letters(fields[2]), strip);
         self.read(letters(text), add);
         if add.len() > affixes::LONGEST || strip.len() > affixes::LONGEST {
-            return;
+            return Some(());
         }
         let condition = fields.get(4).filter(|field| field[0] != b'#');
         let line = affixes::Line {
             flag: table.flag,
             crosses: table.crosses,
-            next: self.sets.set(next),
+            next: self.sets.set(next)?,
             strip,
             add,
         };
         list.push(line, condition.copied().unwrap_or_default(), &self.encoding);
+        Some(())
     }
 
-    fn take(&mut self, fields: &[&'a [u8]], is_first: bool) {
+    fn take(&mut self, fields: &[&'a [u8]], is_first: bool) -> Option<()> {
         let rules = &mut self.rules;
         match fields[0] {
             b"FULLSTRIP" => rules.strips_fully = true,
@@ -360,7 +361,7 @@ impl<'a> Reading<'a> {
             _ => {}
         }
         let &[name, value, ref more @ ..] = fields else {
-            return;
+            return Some(());
         };
         let letters = |bytes: &[u8]| self.encoding.letters(bytes);
         let line = |bytes: &[u8]| {
@@ -373,7 +374,7 @@ impl<'a> Reading<'a> {
             b"LANG" if is_first => {
                 rules.opens_at_hyphen = value == b"hu" || value.starts_with(b"hu_");
             }
-            b"AF" if !is_first => self.sets.add_alias(value),
+            b"AF" if !is_first => self.sets.add_alias(value)?,
             b"TRY" => rules.tried = line(value),
             b"KEY" => rules.keys = line(value),
             b"FORBIDDENWORD" => rules.forbidden = flag(),
@@ -414,7 +415,7 @@ impl<'a> Reading<'a> {
             _ => {}
         }
         let (Some(&second), false) = (more.first(), is_first) else {
-            return;
+            return Some(());
         };
         match name {
             b"REP" => rules.add_replacement(&letters(value), &letters(second)),
@@ -432,6 +433,7 @@ impl<'a> Reading<'a> {
             }
             _ => {}
         }
+        Some(())
     }
 
     fn conversion(&self, from: &[u8], to: &[u8]) -> Replacement {

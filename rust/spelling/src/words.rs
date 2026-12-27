@@ -1,4 +1,9 @@
-use crate::{flags::FlagTable, hash::Hash, letters::Letters};
+use crate::{
+    dictionary::{LARGEST_LETTERS, LARGEST_WORDS},
+    flags::FlagTable,
+    hash::Hash,
+    letters::Letters,
+};
 use std::ops::Range;
 
 const HOMONYMS: usize = 64;
@@ -101,7 +106,7 @@ impl LetterStore {
                 bytes.extend(word.iter().map(|&letter| letter as u8));
                 return;
             }
-            let mut units = Vec::with_capacity(bytes.len() + word.len());
+            let mut units = Vec::with_capacity((bytes.len() + word.len()).max(16).next_power_of_two());
             units.extend(bytes.iter().map(|&byte| u16::from(byte)));
             units.extend_from_slice(word);
             *self = Self::Units(units);
@@ -123,14 +128,22 @@ pub(crate) struct WordList {
 }
 
 impl WordList {
-    pub(crate) fn new(largest: usize) -> Self {
-        let entry_cap = (largest / 12).clamp(16, 4_000_000);
+    pub(crate) fn new(largest: usize, declared: Option<usize>) -> Self {
+        let entry_cap = declared
+            .map(|count| count.saturating_add(count / 8).saturating_add(16))
+            .unwrap_or(largest / 12)
+            .min((largest / 2).max(16))
+            .clamp(16, 512_000);
+        let letter_cap = entry_cap
+            .saturating_mul(10)
+            .min(largest * 3 / 4)
+            .clamp(16, 4 << 20);
         let mut ends = Vec::with_capacity(entry_cap);
         let mut flags = Vec::with_capacity(entry_cap);
         ends.push(0);
         flags.push(0);
         Self {
-            letters: LetterStore::Bytes(Vec::with_capacity((largest * 3 / 4).max(16))),
+            letters: LetterStore::Bytes(Vec::with_capacity(letter_cap)),
             ends,
             flags,
             buckets: vec![0; (128 + 1) * SUB_BUCKETS + 1],
@@ -146,7 +159,12 @@ impl WordList {
         flags: u32,
         hidden: bool,
         lower_table: &[u16],
-    ) {
+    ) -> bool {
+        if self.ends.len() > LARGEST_WORDS
+            || self.letters.len().saturating_add(word.len()) > LARGEST_LETTERS
+        {
+            return false;
+        }
         match &mut self.letters {
             LetterStore::Bytes(bytes) => bytes.extend_from_slice(word),
             LetterStore::Units(units) => units.extend(word.iter().map(|&byte| u16::from(byte))),
@@ -159,10 +177,22 @@ impl WordList {
             let sub = usize::from(lower_table[usize::from(word[0])] & 31);
             self.buckets[word.len() * SUB_BUCKETS + sub + 1] += 1;
         }
+        true
     }
 
     #[inline(always)]
-    pub(crate) fn push(&mut self, word: &[u16], flags: u32, hidden: bool, casing: &Letters) {
+    pub(crate) fn push(
+        &mut self,
+        word: &[u16],
+        flags: u32,
+        hidden: bool,
+        casing: &Letters,
+    ) -> bool {
+        if self.ends.len() > LARGEST_WORDS
+            || self.letters.len().saturating_add(word.len()) > LARGEST_LETTERS
+        {
+            return false;
+        }
         self.letters.push_units(word);
         self.ends.push(self.letters.len() as u32);
         self.flags.push(flags);
@@ -172,6 +202,7 @@ impl WordList {
             let sub = usize::from(casing.lower(word[0]) & 31);
             self.buckets[word.len() * SUB_BUCKETS + sub + 1] += 1;
         }
+        true
     }
 
     #[inline(always)]
@@ -463,15 +494,18 @@ impl Words {
         let spare = (list.letters.len() as u32).leading_zeros();
         let bits = u32::BITS - spare;
         let is_packed = bits < u32::BITS && list.largest_set <= u32::MAX >> bits;
+        if list.ends.capacity() > list.ends.len() + list.ends.len() / 4 + 4096 {
+            list.ends.shrink_to_fit();
+        }
         let sets = if is_packed {
             for (end, &flag) in list.ends.iter_mut().zip(&list.flags) {
                 *end |= flag << bits;
             }
-            if list.ends.capacity() > list.ends.len() + list.ends.len() / 4 + 4096 {
-                list.ends.shrink_to_fit();
-            }
             Vec::new()
         } else {
+            if list.flags.capacity() > list.flags.len() + list.flags.len() / 4 + 4096 {
+                list.flags.shrink_to_fit();
+            }
             list.flags
         };
         let built = Self {
@@ -794,11 +828,11 @@ mod tests {
     fn words_are_found_in_their_order() {
         let mut dice = Dice(0xBEE);
         let alphabet: Vec<u16> = "abcAш".encode_utf16().collect();
-        let mut list = WordList::new(0);
+        let mut list = WordList::new(0, None);
         let mut plain: Vec<Vec<u16>> = (0..3_000).map(|_| dice.word(&alphabet, 2, 7)).collect();
         plain.extend(std::iter::repeat_n(vec![0x7A], 70));
         for (index, word) in plain.iter().enumerate() {
-            list.push(word, index as u32, false, Letters::usual());
+            assert!(list.push(word, index as u32, false, Letters::usual()));
         }
         let words = build(list);
         assert_eq!(words.len(), plain.len());
@@ -833,10 +867,10 @@ mod tests {
         let second: Vec<u16> = "поехали".encode_utf16().collect();
         let limit = u32::MAX >> 4;
         for flags in [0u32, limit, limit + 1, u32::MAX] {
-            let mut list = WordList::new(0);
-            list.push(&first, flags, false, Letters::usual());
-            list.push(&second, 5, false, Letters::usual());
-            list.push(&first, 9, false, Letters::usual());
+            let mut list = WordList::new(0, None);
+            assert!(list.push(&first, flags, false, Letters::usual()));
+            assert!(list.push(&second, 5, false, Letters::usual()));
+            assert!(list.push(&first, 9, false, Letters::usual()));
             let words = build(list);
             assert_eq!(words.len(), 3);
             assert_eq!(
@@ -868,11 +902,11 @@ mod tests {
 
     #[test]
     fn word_offsets_across_powers_of_two() {
-        assert_eq!(build(WordList::new(0)).len(), 0);
+        assert_eq!(build(WordList::new(0, None)).len(), 0);
         for length in 1..=65usize {
-            let mut list = WordList::new(0);
+            let mut list = WordList::new(0, None);
             for item in 1..=length {
-                list.push(&[item as u16], item as u32, false, Letters::usual());
+                assert!(list.push(&[item as u16], item as u32, false, Letters::usual()));
             }
             let words = build(list);
             assert_eq!(stored(&words, (length - 1) as u32), vec![length as u16]);
@@ -884,8 +918,8 @@ mod tests {
     fn words_of_the_same_mark_stay_apart() {
         let word = [0x61u16, 0x62];
         let hash = Hash::of(&word);
-        let mut list = WordList::new(0);
-        list.push(&word, 0, false, Letters::usual());
+        let mut list = WordList::new(0, None);
+        assert!(list.push(&word, 0, false, Letters::usual()));
         let words = build(list);
         let mut alike = 0usize;
         for letter in 0..u16::MAX {

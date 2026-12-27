@@ -426,6 +426,15 @@ mod tests {
         );
 
         assert!(free(opened.id));
+
+        let mut at_limit = vec![b' '; Dictionary::LARGEST_WORD_FILE];
+        at_limit[..7].copy_from_slice(b"1\nhello");
+        let big = open(Some(aff), Some(&at_limit));
+        assert_eq!((big.state, big.length), (DONE, 1));
+        assert!(accepts_one(big.id, Some(&chars("hello"))));
+        assert!(free(big.id));
+        at_limit.push(b' ');
+        assert_eq!(open(Some(aff), Some(&at_limit)).state, REFUSED);
     }
 
     #[test]
