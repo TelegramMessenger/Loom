@@ -14,6 +14,7 @@ const IMAGE: u16 = 29;
 const VALUE: u16 = 30;
 const BINDING: u16 = 37;
 const CORNERS: u16 = 109;
+const CHECKMARK: u16 = 140;
 const CARRIED: [(&str, u16); 7] = [
     ("matrix", 84),
     ("rotation3d", 78),
@@ -228,6 +229,12 @@ pub fn rows(
         }
         let Pose { offset: [x, y], scale: [all, across, down], rotation, .. } = page.pose(layer.element);
         row("paint.transform".into(), numbers(&[x, y, all, across, down, rotation]));
+        if let Value::String(id) = last(&[CHECKMARK])
+            && let Ok(mark) = values.string(id)
+            && !mark.is_empty()
+        {
+            row("paint.checkmark".into(), text(mark));
+        }
         let image = values.text(last(&[IMAGE])).unwrap();
         row("paint.image".into(), text(&image));
         row("paint.text".into(), text(&shown));

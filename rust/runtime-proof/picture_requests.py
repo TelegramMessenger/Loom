@@ -12,7 +12,7 @@ import struct
 
 MAX_PACKET = 64 << 20
 IMAGE = re.compile(rb"^\d+\t([^\t]+)\tdisplay\.\d+\t\[(?:saW1hZ2U=|image),\[((?:d[0-9a-f]{16},){3}d[0-9a-f]{16})\]", re.M)
-NAME = re.compile(rb"^\d+\t([^\t]+)\tpaint\.(image|text)\ts([A-Za-z0-9+/=]+)$", re.M)
+NAME = re.compile(rb"^\d+\t([^\t]+)\tpaint\.(image|text|checkmark)\ts([A-Za-z0-9+/=]+)$", re.M)
 
 
 def packet(stream):
@@ -30,20 +30,23 @@ def packet(stream):
 
 def frame_requests(frame):
     names = {}
+    marks = {}
     for path, field, value in NAME.findall(frame):
-        if field == b"image" or path not in names:
+        if field == b"checkmark":
+            marks[path] = value
+        elif field == b"image" or path not in names:
             names[path] = value
     for match in IMAGE.finditer(frame):
-        encoded = names.get(match[1])
-        if not encoded:
+        requested = [value for value in (names.get(match[1]), marks.get(match[1])) if value]
+        if not requested:
             continue
-        name = base64.b64decode(encoded, validate=True).decode()
         dimensions = match[2].split(b",")[2:]
         width, height = (struct.unpack(">d", bytes.fromhex(value[1:].decode()))[0] for value in dimensions)
         if not math.isfinite(width) or not math.isfinite(height):
             raise ValueError("invalid image dimensions")
         if width > 0 and height > 0:
-            yield name, width, height
+            for value in requested:
+                yield base64.b64decode(value, validate=True).decode(), width, height
 
 
 DISPLAY = re.compile(rb"^\d+\t[^\t]+\tdisplay\.\d+\t\[(?:text|group|sdGV4dA==|sZ3JvdXA=),[^\n]+", re.M)
