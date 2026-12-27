@@ -555,20 +555,24 @@ impl Laid<'_> {
         widths: &'a mut Vec<loom_render::text::MeasuredLine>,
         width: f64,
     ) -> Result<resources::Measured<'a>, Error> {
+        let mut room = width;
+        if self.quote.is_none() && let Some(mut ink) = self.cut_width {
+            for index in 0..self.rows.len().saturating_sub(1) {
+                ink = ink.max(self.block.measured_line(index as u32, false)?.width);
+            }
+            room = ink.min(width).ceil();
+        }
         let mut measured = self.block.layout(
             widths,
-            width,
+            room,
             self.grid,
-            loom_render::text::FirstLineIndent::new(0., width, false),
+            loom_render::text::FirstLineIndent::new(0., room, false),
             false,
         )?;
         if let Some(quote) = &self.quote {
             measured.size = quote.size;
-        } else if let Some(mut ink) = self.cut_width {
-            for index in 0..self.rows.len().saturating_sub(1) {
-                ink = ink.max(self.block.measured_line(index as u32, false)?.width);
-            }
-            measured.size.width = ink.min(width).ceil();
+        } else if self.cut_width.is_some() {
+            measured.size.width = room;
         }
         if self.quote.is_none() {
             measured.size.width = measured.size.width.max(self.narrowest.ceil().min(width));
@@ -841,7 +845,9 @@ pub(super) fn shape(
         let mut origin = measured.origin(request);
         let alignment = if field.single_line() {
             if request.alignment == loom_render::runtime::Align::End {
-                origin[0] = (origin[0] - 1.).max(request.inner.x);
+                let end = crate::desktop::text::loom_text_x(block.handle(), 0, rows[0].bytes.count);
+                let width = measured.size.width.max(f64::from(end));
+                origin[0] = request.inner.x + (request.inner.width - width - 1.).max(0.);
             }
             loom_render::runtime::Align::Start
         } else {
