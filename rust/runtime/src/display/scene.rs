@@ -277,6 +277,11 @@ impl Scene {
             .map_or([0.; 2], |index| self.turn_origins[index].1)
     }
 
+    fn cut(&mut self, at: usize) {
+        self.commands.truncate(at);
+        self.exits.unseen.truncate(self.exits.unseen.partition_point(|&start| start < at));
+    }
+
     fn clear(&mut self) {
         self.timer_wall = None;
         self.swaps.clear();
@@ -285,6 +290,7 @@ impl Scene {
         self.turn_origins.clear();
         self.commands.clear();
         self.entering_media.clear();
+        self.exits.unseen.clear();
         self.scrubbers.clear();
         self.icons.clear();
         self.specks.clear();
@@ -535,7 +541,7 @@ impl Pen<'_> {
                 && !matches!(self.into.commands[at as usize], Command { step: Step::Group { effect: Effect::Clip(_), .. }, element, .. }
                     if self.into.exits.leaves_from(element))
             {
-                self.into.commands.truncate(at as usize);
+                self.into.cut(at as usize);
             }
         }
     }
@@ -1633,6 +1639,11 @@ impl Traversal<'_> {
         }
         let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
         let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
+        let is_matchable = entrance.is_some() && self.matching.matches_views;
+        let returns = unseen && !is_matchable && scope.stage.is_some() && self.returns_while_leaving(e);
+        if returns {
+            paint.opacity = entrance.map_or(1., |p| p.opacity);
+        }
         if !transparent && (paint.opacity <= UNSEEN || side == Some(None) || effects.is_some_and(|fx| fx.one_sided)) {
             let enters = !unseen && entrance.is_some();
             let is_awaited = kind != Kind::Scene3D && self.matching.matches_views && !effects.is_some_and(|fx| fx.one_sided);
@@ -1664,6 +1675,10 @@ impl Traversal<'_> {
         }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
+        if returns {
+            pen.into.exits.unseen.push(pen.into.commands.len());
+            pen.open(Effect::Opacity(0.));
+        }
         let swap = self.open_swap(e, scope, frame, &mut pen);
         let row_flight = if transforms && !self.row_flights.is_empty() {
             self.row_flight(e)
@@ -2109,7 +2124,7 @@ impl Traversal<'_> {
         }
         if pen.into.commands.len() == first { pen.into.turn_origins.truncate(first_turn); }
         if is_flat {
-            pen.into.commands.truncate(first);
+            pen.into.cut(first);
             pen.into.glass_groups.truncate(first_group);
             pen.into.glass.truncate(first_glass);
             pen.into.tabs.retain(|tab| (tab.command as usize) < first);

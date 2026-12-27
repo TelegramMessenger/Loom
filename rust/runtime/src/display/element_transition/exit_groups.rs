@@ -40,6 +40,7 @@ struct Place {
 
 pub struct Source {
     pub scope: usize,
+    pub is_unseen: bool,
     scale: Option<ExitScale>,
     motion: Option<ExitMotion>,
     host: Host,
@@ -175,6 +176,7 @@ struct OrderedExit {
 
 #[derive(Default)]
 pub struct ExitGroups {
+    pub unseen: Vec<usize>,
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
     pub skipped: Vec<(u64, u32)>,
@@ -644,10 +646,15 @@ impl ExitGroups {
                     open.clear();
                     continue;
                 }
-                let fade = commands
-                    .get(start..at)
-                    .and_then(|steps| page.exit_fade(steps, now))
-                    .map(|fade| (start..at, fade));
+                let is_unseen = self.unseen.binary_search(&start).is_ok();
+                let fade = if is_unseen {
+                    page.movers.channel_track(command.element, Channel::Opacity).map(ExitOpacity::unseen)
+                } else {
+                    commands.get(start..at).and_then(|steps| page.exit_fade(steps, now))
+                };
+                let fade = fade.map(|fade| (start..at, fade));
+                let hidden = is_unseen.then_some(command.element);
+                let command = commands.get(start + usize::from(is_unseen)).unwrap_or(command);
                 let kept = open.iter().zip(chain.iter().rev()).take_while(|((element, _), owner)| element == *owner).count();
                 open.truncate(kept);
                 for (_, source) in &open {
@@ -662,6 +669,7 @@ impl ExitGroups {
                 for &element in chain.iter().rev().skip(kept) {
                     let index = self.source(page, element, commands, (first, host), start..at, now);
                     if let Some(source) = index.and_then(|index| self.sources.get_mut(index)) {
+                        source.is_unseen = hidden == Some(element);
                         source.fades.extend(fade.clone());
                         if let Some(matched) = page.matched_owner(command.element, source.element) {
                             record_matched(&mut source.matched, start..at, matched);
@@ -733,6 +741,7 @@ impl ExitGroups {
             scale: page.exit_scale(steps.first()?, element, now),
             motion,
             scope,
+            is_unseen: false,
             host,
             parent,
             parent_origin,

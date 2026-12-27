@@ -47,7 +47,7 @@ pub use flight::FlightGroup;
 mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
-pub use element_transition::{Departure, ExitGroups, ExitSample};
+pub use element_transition::{Departure, ExitGroups, ExitSample, ExitSource};
 pub use keyframes::ExitOpacity;
 mod keyframes;
 mod letters;

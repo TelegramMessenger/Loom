@@ -158,6 +158,45 @@ pub(super) fn walk(
             scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end, skip, shadow_alphas, fades, matched, saved: None,
         });
     }
+    for source in sources().filter(|source| source.is_unseen) {
+        hold_unseen(batch, source, &mut draw)?;
+    }
+    Ok(())
+}
+
+fn hold_unseen(
+    batch: &mut Batch<'_>,
+    source: &drawing::ExitSource,
+    draw: &mut impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let marks = || stage(|s| (s.frame.items.len(), s.frame.stops.len()));
+    let ((start, stops), held) = (marks(), batch.sources.len());
+    let (lenses, joined, skips) = (batch.lenses.len(), batch.joined.len(), batch.exit_skips.len());
+    draw(batch, source.start + 1..source.end)?;
+    let items = start..marks().0;
+    batch.sources.push(Source {
+        scroll_snap: batch.scroll_snap,
+        shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
+        lenses: batch.lenses.split_off(lenses),
+        joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
+        id: source.id,
+        skip: batch.exit_skips.split_off(skips),
+        fades: source.fades.iter().take(1).map(|(_, track)| (items.clone(), track.clone())).collect(),
+        matched: source.matched.iter().take(1).map(|&(_, element)| (items.clone(), element)).collect(),
+        items,
+        saved: None,
+    });
+    preserve(&mut batch.sources[held..]);
+    let mut index = 0;
+    batch.sources.retain(|source| {
+        index += 1;
+        index <= held || source.saved.is_some()
+    });
+    stage(|s| {
+        s.frame.items.truncate(start);
+        s.frame.stops.truncate(stops);
+        s.layers.forget(start);
+    });
     Ok(())
 }
 
@@ -256,12 +295,10 @@ impl Groups {
         {
             self.previous
                 .retain(|(src, _)| scene.exits.samples.iter().any(|s| s.id == src.id));
-            if let Some(recorded) = &next.frame {
-                self.previous.extend(sources.into_iter().map(|mut src| {
-                    let frame = src.saved.take().unwrap_or_else(|| recorded.clone());
-                    (src, frame)
-                }));
-            }
+            self.previous.extend(sources.into_iter().filter_map(|mut src| {
+                let frame = src.saved.take().or_else(|| next.frame.clone())?;
+                Some((src, frame))
+            }));
         } else {
             self.previous.clear();
         }

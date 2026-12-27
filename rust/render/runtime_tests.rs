@@ -1574,3 +1574,50 @@ fn picture_mask_tints_a_bare_fill_without_a_group_like_swift() {
     resources.1 = Some(layout);
     assert!(drawn(&resources, 0, bounds, 0., color, false).1 > 0);
 }
+
+fn leaving_pixels(page: &str, steps: &[(f64, &[u32])], at: [u32; 2]) -> Vec<[u8; 4]> {
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageEvent, PageLayout, PageSurface, Size, SlotId, StateInput};
+    struct LayoutOnly<'a>(&'a PageLayout);
+    impl loom_render::runtime::Bindings for LayoutOnly<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+    }
+    let bytes: Vec<u8> = (0..page.len()).step_by(2).map(|i| u8::from_str_radix(&page[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(40., 40., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 40., height: 40. }, now: 1., ..PageSurface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let (mut pixels, mut pixel) = (Vec::new(), [0; 4]);
+    for (index, (now, leaving)) in std::iter::once(&(1., &[][..])).chain(steps).enumerate() {
+        surface.now = *now;
+        let events: Vec<_> = leaving.iter().map(|&slot| PageEvent::Set(SlotId(slot), StateInput::Bool(false))).collect();
+        let shown = page.step(&events, &[], surface, &mut measure).unwrap();
+        let revision = Revision { session: 1, display: index as u64 + 1, resources: 1 };
+        let frame = RuntimeFrame { display: shown.display, resources: &LayoutOnly(shown.layout) };
+        if let Some(image) = capture.render(revision, Input::Runtime(frame)).unwrap() {
+            pixel = image.get_pixel(at[0], at[1]).0;
+        }
+        pixels.push(pixel);
+    }
+    pixels
+}
+
+#[test]
+fn views_that_leave_one_after_the_other_keep_the_order_of_the_page() {
+    let page = "4c4f4f4d06000800056669727374067365636f6e6407236666303030300e7c666164652f312f6c696e65617207233030303066660a746f704c656164696e67137374727563747572616c416e696d6174696f6e01010700020102020200020101000101010007110004110005030a0003280b000328330005040013000001000f00012601000101110004110005050a0003280b000328330005040013000001030f00012601010104020003020005060a0003500b0003500202050600000800030000";
+    let together = leaving_pixels(page, &[(1., &[0, 1]), (1., &[]), (1.5, &[])], [5, 5]);
+    let apart = leaving_pixels(page, &[(1., &[1]), (1., &[0]), (1.5, &[])], [5, 5]);
+    assert_eq!(apart, together);
+    assert!(apart[3][2] > apart[3][0], "{apart:?}");
+}
+
+#[test]
+fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_playing_them() {
+    let page = "4c4f4f4d060008000573686f776e0723666630303030086475726174696f6e076f7061636974790e7c666164652f312f6c696e6561720a746f704c656164696e67137374727563747572616c416e696d6174696f6e0202030401070001010200010101000004110005110005020a0003280b000328480008000302060203000302330005050013000001000f00012601000101020003020005060a0003500b00035001020300000801030000";
+    let pixels = leaving_pixels(page, &[(1., &[0]), (1.5, &[]), (2., &[])], [5, 5]);
+    assert_eq!((pixels[0][0], pixels[1][0], pixels[3][0]), (0, 0, 0), "{pixels:?}");
+    assert!((63..=65).contains(&pixels[2][0]), "{pixels:?}");
+}
