@@ -3,19 +3,27 @@
 use loom_compiler::libraries::Libraries;
 use loom_compiler::{CompileError, Options, Trust, compile, compile_with_performance_checks};
 
+fn with_compiler_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new().stack_size(16 << 20).spawn_scoped(scope, run).unwrap().join().unwrap()
+    })
+}
+
 fn warnings(source: &str, performance: bool) -> Vec<CompileError> {
-    let libraries = Libraries::standard();
-    let options = Options {
-        trust: Trust::App,
-        prelude: None,
-        libraries: &libraries,
-        resolver: None,
-        source_id: None,
-        lints: true,
-        pixels: false,
-    };
-    let run = if performance { compile_with_performance_checks } else { compile };
-    run(source, &options).unwrap_or_else(|e| panic!("{source}: {e}")).warnings
+    with_compiler_stack(|| {
+        let libraries = Libraries::standard();
+        let options = Options {
+            trust: Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: true,
+            pixels: false,
+        };
+        let run = if performance { compile_with_performance_checks } else { compile };
+        run(source, &options).unwrap_or_else(|e| panic!("{source}: {e}")).warnings
+    })
 }
 
 #[test]

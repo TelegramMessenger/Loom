@@ -5,24 +5,32 @@ use loom_compiler::{
     libraries::{Libraries, Library},
 };
 
+fn with_compiler_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new().stack_size(16 << 20).spawn_scoped(scope, run).unwrap().join().unwrap()
+    })
+}
+
 fn check(source: &str, trust: Trust) -> Result<(), String> {
-    let mut libraries = Libraries::standard();
-    libraries.declare(
-        Library::from_json(
-            r#"{"name":"custom","functions":[{"name":"open","access":"user"},{"name":"read","access":"app"}]}"#,
-        )
-        .unwrap(),
-    );
-    let options = Options {
-        trust,
-        prelude: None,
-        libraries: &libraries,
-        resolver: None,
-        source_id: None,
-        lints: false,
-        pixels: false,
-    };
-    compile(source, &options).map(|_| ()).map_err(|e| e.to_string())
+    with_compiler_stack(|| {
+        let mut libraries = Libraries::standard();
+        libraries.declare(
+            Library::from_json(
+                r#"{"name":"custom","functions":[{"name":"open","access":"user"},{"name":"read","access":"app"}]}"#,
+            )
+            .unwrap(),
+        );
+        let options = Options {
+            trust,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        compile(source, &options).map(|_| ()).map_err(|e| e.to_string())
+    })
 }
 
 #[test]
