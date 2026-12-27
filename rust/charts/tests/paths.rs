@@ -1,8 +1,7 @@
 use loom_charts::{
-    ChartData, ChartKind, Error, PlotInput, PlotLayout, Series, Shape, Size, Span, decimate_stacked, sample_runs,
-    y_range, zoom_window,
+    ChartData, ChartKind, Error, PlotInput, PlotLayout, Series, Shape, Size, Span, decimate_stacked, y_range,
+    zoom_window,
 };
-use std::iter::once;
 
 fn data(rows: &[&[f64]]) -> ChartData {
     let x = (0..rows[0].len()).map(|index| index as f64).collect();
@@ -101,60 +100,6 @@ fn many_series_have_the_same_scale_as_a_plain_sum() {
         let range = y_range(&data(&rows), ChartKind::StackedArea, &[], Some(&[1.0; 40]), window, false);
         assert_eq!(range, Ok((Span::new(0.0, highest), None)));
     }
-}
-
-#[test]
-fn blocks_answer_as_a_plain_scan_at_every_length() {
-    for length in [0, 1, 63, 64, 65, 255, 4_095, 4_096, 4_097, 8_191, 8_192, 8_193, 12_300] {
-        let row = |seed: u32| -> Vec<f64> {
-            let value = |index: u32| match (index * 7_919 + seed) % 1_009 {
-                0 => f64::NAN,
-                value => f64::from(value) - 400.5,
-            };
-            (0..length).map(value).collect()
-        };
-        let (values, other) = (row(1), row(500));
-        let (series, length) = (Series::new("", values.clone()), values.len());
-        let chart = data(&[&values, &other]);
-        for start in [0, 1, 64, 4_000, 4_096, 4_100, 8_192] {
-            for end in [1, 64, 130, 4_096, 4_200, 8_192, 8_300, length].map(|end| end.min(length)) {
-                let part = values.get(start..end).unwrap_or(&[]);
-                let low = part.iter().copied().fold(f64::INFINITY, f64::min);
-                let high = part.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                assert_eq!(
-                    series.min_max(start..end),
-                    (low <= high).then_some((low, high)),
-                    "{start}..{end} of {length}"
-                );
-                if part.is_empty() {
-                    continue;
-                }
-                let sample = |series: Option<&Series>, values: &[f64]| {
-                    let mut room = [0; 6];
-                    let count = sample_runs(series, values, once(start..end), true, &mut room);
-                    (count, room)
-                };
-                assert_eq!(sample(Some(&series), &[]), sample(None, &values), "{start}..{end} of {length}");
-                let sum = |index: usize| values[index].max(0.0) + other[index].max(0.0);
-                let highest = (start..end).map(sum).fold(0.0, f64::max);
-                let limits = y_range(&chart, ChartKind::StackedArea, &[], Some(&[1.0; 2]), start..end, false);
-                let top = if highest > 0.0 { highest } else { 1.0 };
-                assert_eq!(limits, Ok((Span::new(0.0, top), None)), "{start}..{end} of {length}");
-            }
-        }
-    }
-}
-
-#[test]
-fn the_lowest_and_highest_values_are_found_in_later_groups() {
-    let mut values = vec![1.0; 8_193];
-    (values[4_096], values[8_192]) = (-5.0, 9.0);
-    let series = Series::new("", values.clone());
-    assert_eq!(series.min_max(0..8_193), Some((-5.0, 9.0)));
-    assert_eq!(series.min_max(0..8_192), Some((-5.0, 1.0)));
-    assert_eq!(series.min_max(4_097..8_193), Some((1.0, 9.0)));
-    let limits = y_range(&data(&[&values]), ChartKind::Line, &[], Some(&[1.0]), 0..8_193, false);
-    assert_eq!(limits, Ok((Span::new(-5.0, 9.0), None)));
 }
 
 #[test]

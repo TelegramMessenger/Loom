@@ -19,23 +19,13 @@ pub struct Series {
 #[derive(Debug)]
 pub struct Samples {
     values: Vec<f64>,
-    only_group: OnceLock<Vec<Block>>,
     groups: Vec<OnceLock<Vec<Block>>>,
 }
 
 impl Samples {
     pub fn new(values: Vec<f64>) -> Self {
-        let count = values.len().div_ceil(GROUP * BLOCK);
-        let groups = if count > 1 { vec![OnceLock::new(); count] } else { Vec::new() };
-        Self { values, only_group: OnceLock::new(), groups }
-    }
-
-    #[cold]
-    fn fill<'a>(&self, group: &'a OnceLock<Vec<Block>>, index: usize) -> &'a [Block] {
-        group.get_or_init(|| {
-            let start = index * GROUP * BLOCK;
-            self.values[start..self.values.len().min(start + GROUP * BLOCK)].chunks(BLOCK).map(Block::new).collect()
-        })
+        let groups = vec![OnceLock::new(); values.len().div_ceil(GROUP * BLOCK)];
+        Self { values, groups }
     }
 }
 
@@ -60,19 +50,13 @@ impl Series {
 
     #[inline]
     pub(crate) fn block(&self, index: usize) -> Block {
-        match self.samples.groups.get(index / GROUP) {
-            Some(_) => self.group(index / GROUP)[index % GROUP],
-            None => self.group(0)[index],
-        }
-    }
-
-    #[inline(always)]
-    fn group(&self, index: usize) -> &[Block] {
-        let group = self.samples.groups.get(index).unwrap_or(&self.samples.only_group);
-        match group.get() {
-            Some(blocks) => blocks,
-            None => self.samples.fill(group, index),
-        }
+        let group = index / GROUP;
+        let Samples { values, groups } = &*self.samples;
+        let blocks = groups[group].get_or_init(|| {
+            let start = group * GROUP * BLOCK;
+            values[start..values.len().min(start + GROUP * BLOCK)].chunks(BLOCK).map(Block::new).collect()
+        });
+        blocks[index % GROUP]
     }
 
     pub(crate) fn is_positive(&self, range: &Range<usize>) -> bool {
@@ -95,17 +79,13 @@ impl Series {
         }
         let mut spread = Spread::EMPTY;
         while index < end {
-            let block = index / BLOCK;
-            let next = end.min((block + 1) * BLOCK);
-            if next - index < BLOCK {
-                spread.add(Spread::signed(&values[index..next]));
-                index = next;
-                continue;
-            }
-            let blocks = &self.group(block / GROUP)[block % GROUP..];
-            let blocks = &blocks[..blocks.len().min(end / BLOCK - block)];
-            blocks.iter().for_each(|block| spread.add(block.spread));
-            index += blocks.len() * BLOCK;
+            let next = end.min((index / BLOCK + 1) * BLOCK);
+            spread.add(if next - index == BLOCK {
+                self.block(index / BLOCK).spread
+            } else {
+                Spread::signed(&values[index..next])
+            });
+            index = next;
         }
         (spread.low.is_finite() && spread.high.is_finite()).then_some((spread.low, spread.high))
     }
@@ -207,17 +187,4 @@ impl ChartData {
 
 fn sample(value: f64) -> f64 {
     if value.is_finite() { max(-1e100, min(1e100, value)) } else { 0.0 }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Samples;
-
-    #[test]
-    fn only_a_series_of_several_groups_has_a_list_of_them() {
-        for (length, groups) in [(0, 0), (1, 0), (4_096, 0), (4_097, 2), (8_192, 2), (8_193, 3)] {
-            let samples = Samples::new(vec![1.0; length]);
-            assert_eq!((samples.groups.len(), samples.groups.capacity()), (groups, groups), "{length} values");
-        }
-    }
 }
