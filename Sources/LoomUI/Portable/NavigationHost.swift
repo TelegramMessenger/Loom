@@ -467,7 +467,7 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     public func back(animated: Bool = true, forceAnimated: Bool = false, animationStyle: ViewControllerStyle = .pop, checkHandler: Bool = true) {
-        guard !isLocked, let last = stack.last, !checkHandler || last.invokeNavigationBack() else { return }
+        guard !navigation.holdsBack, let last = stack.last, !checkHandler || last.invokeNavigationBack() else { return }
         guard let target = navigation.previous else {
             doSomethingOnEmptyBack?()
             return
@@ -631,7 +631,7 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     private var keyRoute: NavigationKeyRoute {
-        NavigationKeyRoute(locked: isLocked, covered: hostWindow.map { navigationIsCovered(in: $0) } ?? false, depth: stack.count)
+        NavigationKeyRoute(locked: navigation.holdsBack, covered: hostWindow.map { navigationIsCovered(in: $0) } ?? false, depth: stack.count)
     }
 
     open override func backKeyAction() -> KeyHandlerResult {
@@ -643,7 +643,7 @@ open class LoomNavigationHost: LoomScreenHost {
     }
 
     open override func nextKeyAction() -> KeyHandlerResult {
-        isMainStack ? keyRoute.next { controller.nextKeyAction() } : super.nextKeyAction()
+        isMainStack ? isLocked ? .invoked : keyRoute.next { controller.nextKeyAction() } : super.nextKeyAction()
     }
 
     open override func returnKeyAction() -> KeyHandlerResult {

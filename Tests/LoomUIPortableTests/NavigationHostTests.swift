@@ -346,6 +346,23 @@ final class NavigationHostTests: HeldMotionTestCase {
         XCTAssertTrue(navigation.controller === root)
     }
 
+    func testAPageStillSlidingInGoesBackOnce() throws {
+        let first = try open("first"), second = try open("second", settles: false)
+        pass(0.05)
+        let page = try XCTUnwrap(second.page?.view), shown = page.shownFrame.minX
+        XCTAssertGreaterThan(shown, 0)
+        for _ in 0..<2 {
+            navigation.back()
+            XCTAssertTrue(navigation.controller === first)
+            XCTAssertEqual(page.shownFrame.minX, shown, accuracy: 1)
+        }
+        settle()
+        XCTAssertNil(second.view.window)
+        XCTAssertEqual(first.page?.view.shownFrame.minX, 0)
+        XCTAssertFalse(navigation.isLocked)
+        XCTAssertEqual(navigation.stack.count, 2)
+    }
+
     func testAFieldGetsItsFocusBackWithItsPage() throws {
         let form = try Screen("Form", "state name = \"\"\nstate query = \"\"\nVStack { TextField(text: $name).frame(width: 200, height: 30).id(\"name\") TextField(text: $query).frame(width: 200, height: 30).id(\"query\") }")
         form.didSetReady = true
