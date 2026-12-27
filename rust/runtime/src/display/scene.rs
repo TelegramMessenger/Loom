@@ -610,15 +610,16 @@ impl Traversal<'_> {
     }
 
     fn reaches_into(&mut self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
-        match self {
+        let is_near = match self {
             Self::Layout(page) => page.reaches_into(e, clip, origin),
             Self::Displayed(page) => {
-                if !page.layout.tree.n(e).has(crate::layout::tree::bit::REACHED) { return true }
+                if !page.layout.tree.n(e).has(bit::REACHED) { return true }
                 let [left, top, right, bottom] = page.reaches[e as usize].map(f64::from);
                 let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
                 !(right < x || bottom < y || left > x + clip.width || top > y + clip.height)
             }
-        }
+        };
+        is_near || self.layout.tree.n(e).has(bit::ROAMS)
     }
 
     fn moved(&mut self, e: u32, kind: Kind, own: Frame, stage: Option<Stage>, wake: &mut Option<f64>) -> Option<Shown> {

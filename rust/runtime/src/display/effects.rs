@@ -899,4 +899,8 @@ impl Effects {
     pub(crate) fn spread(&self) -> f64 {
         60.0 + 3.0 * self.blur + self.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
     }
+
+    pub(crate) fn roams(&self) -> bool {
+        self.motions.is_some() || self.matrix.is_some() || self.replicas.is_some_and(|r| r.count > 1)
+    }
 }
