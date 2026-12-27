@@ -779,6 +779,94 @@ fn only_the_last_bits_of_every_number_may_differ() {
 }
 
 #[test]
+fn text_runs_swift_reference() {
+    let reference = include_str!("reference.tsv")
+        .lines()
+        .filter(|line| line.starts_with("104\t"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    compare(&reference, "");
+
+    let constants = Constants::default();
+    let mut arena = Arena::default();
+    let offset = arena.push_text("offset").unwrap();
+    let length = arena.push_text("length").unwrap();
+    let link = arena.push_text("link").unwrap();
+    let replacement = arena.push_text("replacement").unwrap();
+    let italic = arena.push_text("italic").unwrap();
+    let spoiler = arena.push_text("spoiler").unwrap();
+    let today = arena.push_text("Today").unwrap();
+    let date = arena.push_text("date").unwrap();
+    let other = arena.push_text("other").unwrap();
+    let mut mark = |start, len, attributes: &[(Value, Value)]| {
+        let fields: Vec<_> = [(offset, Value::Int(start)), (length, Value::Int(len))]
+            .into_iter()
+            .chain(attributes.iter().copied())
+            .collect();
+        let (keys, values): (Vec<_>, Vec<_>) = fields
+            .into_iter()
+            .map(|(key, value)| {
+                let Value::String(key) = key else {
+                    unreachable!()
+                };
+                (key, value)
+            })
+            .unzip();
+        arena.record(&constants, &keys, &values).unwrap()
+    };
+    let mut marks: Vec<_> = (0..511).map(|at| mark(at, 1, &[(link, date)])).collect();
+    marks.push(mark(511, 1, &[(replacement, today), (link, date)]));
+    marks.push(mark(511, 6, &[(italic, Value::Bool(true))]));
+    marks.push(mark(513, 4, &[(spoiler, Value::Bool(true))]));
+    let overlapping = [
+        mark(1, 3, &[(replacement, today), (link, date)]),
+        mark(2, 2, &[(replacement, other), (link, other)]),
+        mark(0, 1, &[(link, date)]),
+        mark(0, 1, &[(link, other)]),
+    ];
+    let text = arena.string("a".repeat(511) + "D next").unwrap();
+    let marks = arena.list(&marks).unwrap();
+    let out = call(&constants, &mut arena, 104, &[text, marks]).unwrap();
+    let v = Values {
+        constants: &constants,
+        arena: &arena,
+    };
+    let Value::List(list) = out else {
+        panic!("textRuns")
+    };
+    let runs = v.list(list).unwrap();
+    assert_eq!(runs.len(), 512);
+    let last = runs[511];
+    assert_eq!(v.lookup(last, "link"), Ok(Value::Null));
+    assert_eq!(v.lookup(last, "italic"), Ok(Value::Bool(true)));
+    assert_eq!(v.lookup(last, "spoiler"), Ok(Value::Bool(true)));
+    assert!(
+        matches!(v.lookup(last, "text"), Ok(Value::String(id)) if v.string(id) == Ok("Today next"))
+    );
+
+    let text = arena.push_text("abcde").unwrap();
+    let marks = arena.list(&overlapping).unwrap();
+    let out = call(&constants, &mut arena, 104, &[text, marks]).unwrap();
+    let v = Values {
+        constants: &constants,
+        arena: &arena,
+    };
+    let Value::List(list) = out else {
+        panic!("textRuns")
+    };
+    let runs = v.list(list).unwrap();
+    assert_eq!(runs.len(), 3);
+    for (run, (text, link)) in
+        runs.iter()
+            .copied()
+            .zip([("a", other), ("Today", date), ("e", Value::Null)])
+    {
+        assert_eq!(v.lookup(run, "link"), Ok(link));
+        assert!(matches!(v.lookup(run, "text"), Ok(Value::String(id)) if v.string(id) == Ok(text)));
+    }
+}
+
+#[test]
 fn swift_reference() {
     let native = if cfg!(target_os = "linux") {
         include_str!("reference-linux.tsv")

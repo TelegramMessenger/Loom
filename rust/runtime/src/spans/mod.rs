@@ -6,132 +6,46 @@ pub(crate) mod rich;
 use crate::binary::Constants;
 use crate::model::{StringId, Value};
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
+use loom_text_tools::{TextEdits, TextMark};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 const MAX_RUNS: usize = 512;
 
-struct Mark {
-    record: u32,
-    source: Range<usize>,
-    range: Option<Range<usize>>,
-    replacement: Option<StringId>,
-}
-
-fn boundary(units: &[u16], i: usize) -> usize {
-    if i > 0 && units.get(i).is_some_and(|c| (0xdc00..=0xdfff).contains(c)) {
-        i - 1
-    } else {
-        i
-    }
-}
-fn remap(offset: usize, upper: bool, changes: &[(Range<usize>, Range<usize>)]) -> usize {
-    let i = changes.partition_point(|(old, _)| {
-        old.end < offset || old.end == offset && !(upper && old.is_empty())
-    });
-    if let Some((old, new)) = changes.get(i) {
-        if offset > old.start {
-            return if upper { new.end } else { new.start };
-        }
-    }
-    if i == 0 {
-        offset
-    } else {
-        let (old, new) = &changes[i - 1];
-        new.end + (offset - old.end)
-    }
-}
-
-fn edit(v: Values<'_>, source: Vec<u16>, marks: &mut [Mark]) -> Result<Option<Vec<u16>>> {
-    let mut order: Vec<_> = marks
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.replacement.is_some())
-        .map(|(i, _)| i)
-        .collect();
-    if order.is_empty() {
-        return Ok(Some(source));
-    }
-    order.sort_unstable_by_key(|&i| (marks[i].source.start, !marks[i].source.is_empty(), i));
-    let mut out = Vec::with_capacity(source.len());
-    let mut changes = Vec::with_capacity(order.len());
-    let mut cursor = 0;
-    for i in order {
-        let mark = &mut marks[i];
-        if mark.source.start < cursor {
-            mark.range = None;
-            continue;
-        }
-        out.extend_from_slice(&source[cursor..mark.source.start]);
-        let text = v.string(mark.replacement.ok_or(Error::InvalidReference)?)?;
-        if text.len() > STRING_BYTES.saturating_sub(out.len()) {
-            return Ok(None);
-        }
-        let start = out.len();
-        out.extend(text.encode_utf16());
-        let dest = start..out.len();
-        mark.range = (!dest.is_empty()).then_some(dest.clone());
-        changes.push((mark.source.clone(), dest));
-        cursor = mark.source.end;
-    }
-    out.extend_from_slice(&source[cursor..]);
-    let bytes = char::decode_utf16(out.iter().copied())
-        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER).len_utf8())
-        .sum::<usize>();
-    if bytes > STRING_BYTES {
-        return Ok(None);
-    }
-    for mark in marks.iter_mut().filter(|m| m.replacement.is_none()) {
-        let start = remap(mark.source.start, false, &changes);
-        let end = remap(mark.source.end, true, &changes);
-        mark.range = (start < end).then_some(start..end);
-    }
-    Ok(Some(out))
-}
-
-fn read_marks(v: Values<'_>, units: &[u16], items: &[Value]) -> Result<Vec<Mark>> {
-    let mut marks = Vec::with_capacity(items.len().min(COLLECTION_LIMIT));
-    for &item in items.iter().take(COLLECTION_LIMIT) {
+fn read_marks<'a>(v: Values<'a>, items: &[Value]) -> Result<(Vec<u32>, Vec<TextMark<'a>>)> {
+    let count = items.len().min(COLLECTION_LIMIT);
+    let mut records = Vec::with_capacity(count);
+    let mut marks = Vec::with_capacity(count);
+    for &item in items.iter().take(count) {
         let Value::Record(id) = item else { continue };
-        let Some(offset) = v
-            .integer(v.lookup(item, "offset")?)
-            .and_then(|n| usize::try_from(n).ok())
-            .filter(|&i| i <= units.len())
-        else {
+        let Some(offset) = v.integer(v.lookup(item, "offset")?) else {
             continue;
         };
-        let Some(length) = v
-            .integer(v.lookup(item, "length")?)
-            .and_then(|n| usize::try_from(n).ok())
-        else {
+        let Some(length) = v.integer(v.lookup(item, "length")?) else {
             continue;
         };
-        let replacement = if let Value::String(id) = v.lookup(item, "replacement")? {
-            Some(id)
-        } else {
-            None
+        let replacement = match v.lookup(item, "replacement")? {
+            Value::String(id) => Some(v.string(id)?),
+            _ => None,
         };
-        let source =
-            boundary(units, offset)..boundary(units, offset + length.min(units.len() - offset));
-        if source.is_empty() && !(length == 0 && replacement.is_some()) {
-            continue;
-        }
-        marks.push(Mark {
-            record: id,
-            range: Some(source.clone()),
-            source,
+        records.push(id);
+        marks.push(TextMark {
+            offset,
+            length,
             replacement,
         });
     }
-    Ok(marks)
+    Ok((records, marks))
 }
+
 fn excluded(name: &str) -> bool {
     matches!(name, "offset" | "length" | "replacement" | "text")
 }
 
 fn styles(
     v: Values<'_>,
-    marks: &[Mark],
+    records: &[u32],
+    ranges: &[Option<Range<usize>>],
     points: &[usize],
     base: Value,
     merged: bool,
@@ -148,8 +62,8 @@ fn styles(
     }
     let mut events = Vec::new();
     let mut spoiler_key = None;
-    for (index, mark) in marks.iter().enumerate() {
-        let Some(range) = &mark.range else { continue };
+    for (index, range) in ranges.iter().enumerate() {
+        let Some(range) = range else { continue };
         let first = points.partition_point(|&p| p < range.start);
         let end = points.partition_point(|&p| p <= range.end) - 1;
         if first < end {
@@ -158,9 +72,9 @@ fn styles(
         }
         if merged
             && range.end > points[points.len() - 2]
-            && v.truth(v.lookup(Value::Record(mark.record), "spoiler")?)?
+            && v.truth(v.lookup(Value::Record(records[index]), "spoiler")?)?
         {
-            let (keys, _) = v.record(mark.record)?;
+            let (keys, _) = v.record(records[index])?;
             for &key in keys {
                 if v.string(key)? == "spoiler" {
                     spoiler_key = Some(key);
@@ -176,7 +90,7 @@ fn styles(
     let mut value_nodes = 1usize;
     for i in 0..points.len() - 1 {
         while let Some((_, add, index)) = events.next_if(|event| event.0 == i) {
-            let (keys, values) = v.record(marks[index].record)?;
+            let (keys, values) = v.record(records[index])?;
             for (&key, &item) in keys.iter().zip(values) {
                 let name = v.string(key)?;
                 if excluded(name) {
@@ -226,27 +140,24 @@ pub(crate) fn text_runs(
     if source.len() > STRING_BYTES || !matches!(base, Value::Null | Value::Record(_)) {
         return Ok(Value::Null);
     }
-    let units: Vec<_> = source.encode_utf16().collect();
-    let mut marks = read_marks(v, &units, v.list(*mark_list)?)?;
-    let Some(units) = edit(v, units, &mut marks)? else {
+    let (records, marks) = read_marks(v, v.list(*mark_list)?)?;
+    let Some(TextEdits { units, ranges }) = TextEdits::new(source, &marks) else {
         return Ok(Value::Null);
     };
     if units.is_empty() {
         return arena.list(&[]);
     }
     let mut cuts = BTreeSet::from([0, units.len()]);
-    for mark in &marks {
-        if let Some(range) = &mark.range {
-            cuts.insert(range.start);
-            cuts.insert(range.end);
-        }
+    for range in ranges.iter().flatten() {
+        cuts.insert(range.start);
+        cuts.insert(range.end);
     }
     let merged = cuts.len() > MAX_RUNS + 1;
     let mut points: Vec<_> = cuts.into_iter().take(MAX_RUNS).collect();
     if points.last() != Some(&units.len()) {
         points.push(units.len());
     }
-    let fields = match styles(v, &marks, &points, base, merged) {
+    let fields = match styles(v, &records, &ranges, &points, base, merged) {
         Ok(f) => f,
         Err(Error::Limit("text run fields")) => return Ok(Value::Null),
         Err(e) => return Err(e),

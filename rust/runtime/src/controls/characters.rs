@@ -1,4 +1,5 @@
 use super::field::{FieldError, Grapheme};
+use loom_text_tools::WordPart;
 use std::{borrow::Cow, ops::Range};
 
 pub trait Characters {
@@ -109,33 +110,21 @@ impl WordMap {
         let mut clusters = Clusters::new(rules, text)?.peekable();
         self.units = 0;
         self.clusters.clear();
-        let mut prior: Option<(&str, Grapheme)> = None;
-        let hebrew = |s: &str| {
-            s.chars()
-                .next()
-                .is_some_and(|ch| matches!(ch as u32,0x5d0..=0x5f2|0xfb1d..=0xfb4f))
-        };
+        let mut prior = None;
         while let Some((s, g)) = clusters.next() {
-            let joined = prior.is_some_and(|(previous, before)| {
-                if matches!(s, "'" | "׳") && hebrew(previous) {
-                    return true;
-                }
-                let Some(&(next, after)) = clusters.peek() else {
-                    return false;
-                };
-                match s {
-                    "\"" | "״" => hebrew(previous) && hebrew(next),
-                    "," | ";" | "٫" | "٬" => before.number && after.number,
-                    "\u{ad}" | "·" => before.letter && after.letter,
-                    "'" | "’" | "." | "׳" => {
-                        before.number && after.number || before.letter && after.letter
-                    }
-                    _ => false,
-                }
+            let part = WordPart {
+                text: s,
+                letter: g.letter,
+                number: g.number,
+            };
+            let after = clusters.peek().map(|&(text, g)| WordPart {
+                text,
+                letter: g.letter,
+                number: g.number,
             });
             let kind = if g.newline {
                 WordKind::Newline
-            } else if g.letter || g.number || s == "_" || joined {
+            } else if part.is_word(prior, after) {
                 WordKind::Word
             } else if g.whitespace {
                 WordKind::Space
@@ -149,7 +138,7 @@ impl WordMap {
                 split: false,
             });
             self.units += s.encode_utf16().count();
-            prior = Some((s, g));
+            prior = Some(part);
         }
         Ok(())
     }
