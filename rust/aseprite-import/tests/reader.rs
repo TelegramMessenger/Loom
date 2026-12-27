@@ -89,3 +89,47 @@ fn one_byte_order_mark_in_front_of_a_name_is_dropped() {
         assert_eq!(parse(&file).unwrap().layers()[0].name, read);
     }
 }
+
+#[test]
+fn a_linked_cel_takes_the_first_cel_of_its_layer() {
+    let cel = |kind: u8, rest: &[u8]| {
+        let mut data = vec![0; 16];
+        data[6] = 255;
+        data[7] = kind;
+        data.extend(rest);
+        data
+    };
+    let layer = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0];
+    let mut file = TAGS[..128].to_vec();
+    file[6..8].copy_from_slice(&2u16.to_le_bytes());
+    for (number, value) in [(8u16, 1u16), (10, 1), (12, 32)] {
+        file[usize::from(number)..usize::from(number) + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    let first = cel(0, &[1, 0, 1, 0, 9, 0, 0, 255]);
+    let second = cel(0, &[1, 0, 1, 0, 0, 9, 0, 255]);
+    let linked = cel(1, &[0, 0]);
+    for chunks in [
+        vec![(0x2004u16, &layer[..]), (0x2005, &first), (0x2005, &second)],
+        vec![(0x2005, &linked[..])],
+    ] {
+        let size: usize = 16 + chunks.iter().map(|(_, data)| data.len() + 6).sum::<usize>();
+        file.extend((size as u32).to_le_bytes());
+        file.extend(0xf1fau16.to_le_bytes());
+        file.extend((chunks.len() as u16).to_le_bytes());
+        file.extend([100, 0, 0, 0]);
+        file.extend((chunks.len() as u32).to_le_bytes());
+        for (kind, data) in chunks {
+            file.extend((data.len() as u32 + 6).to_le_bytes());
+            file.extend(kind.to_le_bytes());
+            file.extend(data);
+        }
+    }
+    let whole = file.len() as u32;
+    file[..4].copy_from_slice(&whole.to_le_bytes());
+    let mut frames = Vec::new();
+    parse(&file)
+        .unwrap()
+        .compose_frames(|_, canvas| frames.push(canvas.to_vec()))
+        .unwrap();
+    assert_eq!(frames[1], [0x0900_00ff]);
+}

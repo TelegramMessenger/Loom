@@ -235,10 +235,7 @@ impl<'a> Compositor<'a> {
 impl Document<'_> {
     fn source<'b>(&'b self, cel: &'b Cel<'_>) -> Option<&'b Cel<'b>> {
         match cel.linked {
-            Some(index) => self.frames[index]
-                .cels
-                .iter()
-                .find(|p| p.layer == cel.layer),
+            Some(index) => self.cel_of(index, cel.layer),
             None => Some(cel),
         }
     }

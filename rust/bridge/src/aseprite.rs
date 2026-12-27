@@ -2,6 +2,7 @@
 
 use crate::{LoomBridgeAnswer, bytes, find, keep};
 use loom_aseprite_import::{Document, Layout, Sheet, parse};
+use std::borrow::Cow;
 use std::sync::{Mutex, PoisonError};
 
 const DONE: u8 = 0;
@@ -22,7 +23,8 @@ fn block(out: &mut Vec<u8>, value: &[u8]) {
     out.extend_from_slice(value);
 }
 
-fn document(out: &mut Vec<u8>, document: &Document<'_>) {
+fn document(out: &mut Vec<u8>, document: &Document<'_>, source: &[u8]) {
+    let mut unpacked = 0;
     words(
         out,
         &[
@@ -64,18 +66,18 @@ fn document(out: &mut Vec<u8>, document: &Document<'_>) {
                     cel.height,
                 ],
             );
-            match cel.linked {
-                Some(frame) => words(out, &[1, frame]),
-                None => word(
-                    out,
-                    if matches!(cel.pixels, std::borrow::Cow::Owned(_)) {
-                        2
-                    } else {
-                        0
-                    },
-                ),
+            match (cel.linked, &cel.pixels) {
+                (Some(frame), _) => words(out, &[1, frame]),
+                (None, Cow::Borrowed(pixels)) => {
+                    let at = pixels.as_ptr().addr().wrapping_sub(source.as_ptr().addr());
+                    let at = if pixels.is_empty() { 0 } else { at };
+                    words(out, &[0, at, pixels.len()]);
+                }
+                (None, Cow::Owned(pixels)) => {
+                    words(out, &[2, unpacked, pixels.len()]);
+                    unpacked += usize::from(!pixels.is_empty());
+                }
             }
-            block(out, &cel.pixels);
         }
     }
     word(out, document.tags().len());
@@ -129,9 +131,9 @@ fn document(out: &mut Vec<u8>, document: &Document<'_>) {
     }
 }
 
-struct Frames(Vec<Mutex<Vec<u8>>>);
+struct Held(Vec<Mutex<Vec<u8>>>);
 
-fn frames(source: &[u8]) -> Result<Frames, String> {
+fn frames(source: &[u8]) -> Result<Held, String> {
     let document = parse(source)?;
     let mut frames = Vec::new();
     document.compose_frames(|_, canvas| {
@@ -141,24 +143,40 @@ fn frames(source: &[u8]) -> Result<Frames, String> {
         }
         frames.push(Mutex::new(pixels));
     })?;
-    Ok(Frames(frames))
+    Ok(Held(frames))
 }
 
 fn refusal(message: &str) -> Vec<u8> {
     [&[REFUSED][..], message.as_bytes()].concat()
 }
 
-fn take_frame(frames: &Frames, index: usize, pixels: &mut [u8]) -> Option<()> {
-    let mut held = frames
+fn take_block(held: &Held, index: usize, out: &mut [u8]) -> Option<()> {
+    let mut block = held
         .0
         .get(index)?
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    if held.len() != pixels.len() {
+    if block.len() != out.len() {
         return None;
     }
-    pixels.copy_from_slice(&std::mem::take(&mut *held));
+    out.copy_from_slice(&std::mem::take(&mut *block));
     Some(())
+}
+
+fn read_document(source: &[u8]) -> Vec<u8> {
+    let parsed = match parse(source) {
+        Ok(parsed) => parsed,
+        Err(message) => return refusal(&message),
+    };
+    let mut out = vec![DONE];
+    out.extend_from_slice(&0u64.to_le_bytes());
+    document(&mut out, &parsed, source);
+    let unpacked = parsed.into_unpacked();
+    if !unpacked.is_empty() {
+        let held = Held(unpacked.into_iter().map(Mutex::new).collect());
+        out[1..9].copy_from_slice(&keep(|_| 0, || Some(held)).id.to_le_bytes());
+    }
+    out
 }
 
 fn sheet(out: &mut Vec<u8>, sheet: &Sheet) {
@@ -226,12 +244,7 @@ fn layout_of(numbers: &[u64]) -> Option<Layout> {
 }
 
 pub(crate) fn read(source: Option<&[u8]>) -> LoomBridgeAnswer {
-    bytes(|| {
-        Some(answer(source.unwrap_or_default(), |out, parsed| {
-            document(out, parsed);
-            Ok(())
-        }))
-    })
+    bytes(|| Some(read_document(source.unwrap_or_default())))
 }
 
 pub(crate) fn compose(source: Option<&[u8]>) -> LoomBridgeAnswer {
@@ -243,7 +256,7 @@ pub(crate) fn compose(source: Option<&[u8]>) -> LoomBridgeAnswer {
 
 pub(crate) fn frame(id: u64, index: usize, pixels: Option<&mut [u8]>) -> bool {
     pixels
-        .and_then(|pixels| take_frame(&*find::<Frames>(id)?, index, pixels))
+        .and_then(|pixels| take_block(&*find::<Held>(id)?, index, pixels))
         .is_some()
 }
 
@@ -277,19 +290,17 @@ mod tests {
     #[test]
     fn a_file_comes_back_as_document_frames_and_sheet() {
         let file = file();
-        let read = answer(&file, |out, parsed| {
-            document(out, parsed);
-            Ok(())
-        });
-        assert_eq!((read[0], &read[1..5]), (DONE, &2u32.to_le_bytes()[..]));
+        let read = read_document(&file);
+        assert_eq!((read[0], &read[1..9]), (DONE, &[0; 8][..]));
+        assert_eq!(&read[9..13], &2u32.to_le_bytes());
         let composed = frames(&file).unwrap();
         assert_eq!(composed.0.len(), 1);
         let mut pixels = [1; 24];
-        assert!(take_frame(&composed, 0, &mut pixels[..20]).is_none());
-        assert!(take_frame(&composed, 1, &mut pixels).is_none());
-        assert!(take_frame(&composed, 0, &mut pixels).is_some());
+        assert!(take_block(&composed, 0, &mut pixels[..20]).is_none());
+        assert!(take_block(&composed, 1, &mut pixels).is_none());
+        assert!(take_block(&composed, 0, &mut pixels).is_some());
         assert_eq!(pixels, [0; 24]);
-        assert!(take_frame(&composed, 0, &mut pixels).is_none());
+        assert!(take_block(&composed, 0, &mut pixels).is_none());
     }
 
     #[test]
@@ -308,11 +319,8 @@ mod tests {
         file[0..4].copy_from_slice(&whole.to_le_bytes());
         file[128..132].copy_from_slice(&(whole - 128).to_le_bytes());
         file[140..144].copy_from_slice(&1u32.to_le_bytes());
-        let read = answer(&file, |out, parsed| {
-            assert_eq!(parsed.slices().len(), 4096);
-            document(out, parsed);
-            Ok(())
-        });
+        assert_eq!(parse(&file).unwrap().slices().len(), 4096);
+        let read = read_document(&file);
         assert_eq!(read[0], DONE);
         assert!(read.len() < 400_000, "{}", read.len());
     }

@@ -1,4 +1,5 @@
 import CLoomBridge
+import Foundation
 import LoomBridge
 import LoomGame
 
@@ -38,12 +39,15 @@ struct LoomAsepriteReply {
         return items
     }
 
-    mutating func document() throws -> LoomAsepriteDocument {
+    mutating func document(source: [UInt8]) throws -> LoomAsepriteDocument {
+        let id = UInt64(try word()) | UInt64(try word()) << 32
+        let held = id == 0 ? nil : try? LoomBridgeObject(LoomBridgeAnswer(id: id, length: 0, state: LOOM_BRIDGE_DONE))
+        guard id == 0 || held != nil else { throw Self.broken }
         let width = try number(), height = try number(), depth = try number()
         let transparent = try word(), compositesGroups = try number() != 0
         let layers = try list { try $0.layer() }
         let frames = try list { reply in
-            LoomAsepriteDocument.Frame(duration: try reply.number(), cels: try reply.list { try $0.cel() })
+            LoomAsepriteDocument.Frame(duration: try reply.number(), cels: try reply.list { try $0.cel(source, held) })
         }
         let tags = try list { reply in
             let name = try reply.text(), from = try reply.number(), to = try reply.number()
@@ -62,16 +66,24 @@ struct LoomAsepriteReply {
         return LoomAsepriteDocument.Layer(name: name, kind: kind, visible: try number() != 0, opacity: try number(), blendMode: try number(), childLevel: try number(), isBackground: try number() != 0)
     }
 
-    private mutating func cel() throws -> LoomAsepriteDocument.Cel {
+    private mutating func cel(_ source: [UInt8], _ held: LoomBridgeObject?) throws -> LoomAsepriteDocument.Cel {
         let layer = try number(), x = Int(try signed()), y = Int(try signed()), opacity = try number(), zIndex = Int(try signed())
         let width = try number(), height = try number()
         let kind: LoomAsepriteDocument.Cel.Kind
+        let pixels: LoomAsepritePixels
         switch try number() {
-        case 0: kind = .raw
-        case 1: kind = .linked(frame: try number())
-        default: kind = .compressed
+        case 0:
+            let start = try number(), count = try number()
+            guard start <= source.count, count <= source.count - start else { throw Self.broken }
+            (kind, pixels) = (.raw, LoomAsepritePixels(source[start ..< start + count]))
+        case 1:
+            (kind, pixels) = (.linked(frame: try number()), .empty)
+        default:
+            let index = try number(), count = try number()
+            guard count == 0 || held != nil else { throw Self.broken }
+            (kind, pixels) = (.compressed, held.map { count == 0 ? LoomAsepritePixels.empty : LoomAsepritePixels($0, index: index, count: count) } ?? LoomAsepritePixels.empty)
         }
-        return LoomAsepriteDocument.Cel(layer: layer, x: x, y: y, opacity: opacity, zIndex: zIndex, kind: kind, width: width, height: height, pixels: try block())
+        return LoomAsepriteDocument.Cel(layer: layer, x: x, y: y, opacity: opacity, zIndex: zIndex, kind: kind, width: width, height: height, held: pixels)
     }
 
     private mutating func slice(named name: inout String) throws -> LoomAsepriteDocument.Slice {

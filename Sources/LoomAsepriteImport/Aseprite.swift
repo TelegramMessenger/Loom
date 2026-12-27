@@ -92,7 +92,16 @@ public struct LoomAsepriteDocument: Equatable {
         public var kind: Kind
         public var width: Int
         public var height: Int
-        public var pixels: [UInt8]
+        var held: LoomAsepritePixels
+        public var pixels: [UInt8] {
+            get { held.bytes() }
+            set { held = LoomAsepritePixels(newValue) }
+        }
+
+        public static func == (left: Self, right: Self) -> Bool {
+            left.layer == right.layer && left.x == right.x && left.y == right.y && left.opacity == right.opacity && left.zIndex == right.zIndex
+                && left.kind == right.kind && left.width == right.width && left.height == right.height && left.pixels == right.pixels
+        }
     }
 
     public struct Frame: Equatable {
@@ -127,7 +136,7 @@ public enum LoomAseprite {
     public static func parse(_ bytes: [UInt8]) throws -> LoomAsepriteDocument {
         guard bytes.count <= maxBytes else { throw LoomAsepriteError("aseprite file is larger than \(maxBytes >> 20) MB") }
         var reply = try LoomAsepriteReply(loom_aseprite_read(bytes, bytes.count))
-        var document = try reply.document()
+        var document = try reply.document(source: bytes)
         document.source = LoomAsepriteSource(bytes: bytes)
         return document
     }

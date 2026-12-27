@@ -5,6 +5,7 @@ mod blend;
 mod composite;
 
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 const TRUNCATED: &str = "aseprite file is truncated";
 const PALETTE_ERROR: &str = "aseprite palette chunk is malformed";
@@ -66,6 +67,7 @@ pub struct Document<'a> {
     transparent: Option<u8>,
     groups: bool,
     frames: Vec<Frame<'a>>,
+    by_layer: Vec<OnceLock<Vec<u16>>>,
     layers: Vec<Layer<'a>>,
     tags: Vec<Tag<'a>>,
     slices: Vec<Slice<'a>>,
@@ -73,6 +75,27 @@ pub struct Document<'a> {
 }
 
 impl<'a> Document<'a> {
+    fn cel_of(&self, frame: usize, layer: usize) -> Option<&Cel<'a>> {
+        let cels = &self.frames.get(frame)?.cels;
+        let places = self.by_layer[frame].get_or_init(|| {
+            let mut places = vec![0; self.layers.len().max(256)];
+            for (place, cel) in cels.iter().enumerate().rev() {
+                places[cel.layer] = place as u16 + 1;
+            }
+            places
+        });
+        cels.get(usize::from(*places.get(layer)?).checked_sub(1)?)
+    }
+    pub fn into_unpacked(self) -> Vec<Vec<u8>> {
+        self.frames
+            .into_iter()
+            .flat_map(|frame| frame.cels)
+            .filter_map(|cel| match cel.pixels {
+                Cow::Owned(pixels) if !pixels.is_empty() => Some(pixels),
+                _ => None,
+            })
+            .collect()
+    }
     pub fn width(&self) -> usize {
         self.width
     }
@@ -336,16 +359,14 @@ impl<'a> Reader<'a> {
             }
             1 => {
                 let linked = self.short()? as usize;
-                let Some(source) = doc.frames.get(linked) else {
+                if linked >= doc.frames.len() {
                     return Err(format!(
                         "aseprite cel links to frame {linked}, which is not earlier than its own frame {}",
                         doc.frames.len()
                     ));
                 };
-                if source
-                    .cels
-                    .iter()
-                    .find(|c| c.layer == layer)
+                if doc
+                    .cel_of(linked, layer)
                     .is_none_or(|c| c.pixels.is_empty())
                 {
                     return Err(format!(
@@ -399,6 +420,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document<'_>> {
         transparent: (depth == 8).then_some(transparent),
         groups: flags & 2 != 0,
         frames: Vec::with_capacity(frames),
+        by_layer: Vec::with_capacity(frames),
         layers: Vec::new(),
         tags: Vec::new(),
         slices: Vec::new(),
@@ -459,6 +481,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document<'_>> {
             }
         }
         doc.frames.push(Frame { duration, cels });
+        doc.by_layer.push(OnceLock::new());
     }
     Ok(doc)
 }
