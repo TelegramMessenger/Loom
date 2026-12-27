@@ -108,11 +108,7 @@ final class FlightTests: XCTestCase {
         return numbers(record, "x", "y", "w", "h")
     }
 
-    private func element(_ id: String, in screen: Screen) throws -> Element {
-        var found = screen.runtime.root.style.id == id ? screen.runtime.root : nil
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found, id)
-    }
+    private func element(_ id: String, in screen: Screen) throws -> Element { try XCTUnwrap(find(screen, id), id) }
 
     private func shot(scale: Double = 1, advance: @escaping (Int) -> Bool = { _ in false }, _ body: @escaping () -> Void) throws -> Data {
         try captureData(CGSize(width: 400, height: 400), scale, frame: { _ in body() }, step: advance)

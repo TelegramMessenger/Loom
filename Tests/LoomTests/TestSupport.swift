@@ -41,11 +41,10 @@ class FixedEnvironment: LoomEnvironment {
 }
 
 func texts(_ e: Element) -> [String] {
-    var out: [String] = []
-    if e.kind == .text { out.append(e.style.text) }
-    for c in e.children { out += texts(c) }
-    return out
+    (e.kind == .text ? [e.style.text] : []) + e.children.flatMap(texts)
 }
+
+func texts(_ runtime: LoomRuntime) -> [String] { texts(runtime.root) }
 
 func diagnostic(_ source: String) -> String {
     do {
@@ -164,4 +163,10 @@ extension XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         return folder
     }
+}
+
+func shadow(_ dx: Float, _ dy: Float, _ blur: Float, _ color: UInt32, inner: Bool = false, solid: Bool = false, cutOut: Bool = false) -> VectorShadow {
+    var shadow = VectorShadow()
+    (shadow.dx, shadow.dy, shadow.blur, shadow.color, shadow.isInner, shadow.isSolid, shadow.isCutOut) = (dx, dy, blur, color, inner, solid, cutOut)
+    return shadow
 }

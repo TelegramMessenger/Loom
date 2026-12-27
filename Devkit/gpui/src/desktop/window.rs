@@ -119,6 +119,7 @@ struct Shown {
     scale: f32,
     scene: stage::Scene,
     steps: Option<Rc<stage::Steps>>,
+    is_marked: bool,
 }
 
 #[derive(Default)]
@@ -334,7 +335,7 @@ fn advance(window: &mut Window, cx: &mut App) {
 
 fn restage(window: &mut Window, cx: &mut App) {
     let Some(shown) = SHOWN.with_borrow(Option::clone)
-        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor())
+        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.is_marked == stage::SHOWS_DAMAGE.get())
     else {
         return window.refresh();
     };
@@ -784,7 +785,7 @@ impl Render for Screen {
                         let staged = next.or_else(|| {
                             stage::expect_single_frame();
                             let scene = stage_frame(bounds, window, cx)?;
-                            Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None })
+                            Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None, is_marked: stage::SHOWS_DAMAGE.get() })
                         });
                         let Some(shown) = staged else {
                             if !window.is_visible() {

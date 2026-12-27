@@ -67,6 +67,17 @@ class ScreenTestCase: XCTestCase {
     }
 }
 
+class SceneTestCase: ScreenTestCase {
+    override var holdsClock: Bool { true }
+
+    override func setUp() {
+        super.setUp()
+        let (measured, capturing) = (Scenes.drawTime, GlassHost.capturing)
+        (Scenes.drawTime, GlassHost.capturing) = ({ _ in 1 }, false)
+        addTeardownBlock { (Scenes.drawTime, GlassHost.capturing) = (measured, capturing) }
+    }
+}
+
 class DesktopTextTestCase: ScreenTestCase {
     override class func setUp() {
         super.setUp()
@@ -96,13 +107,7 @@ class LayerWindowTestCase: OpenStageTestCase {
         stage.show()
     }
 
-    func shown(_ key: String) -> [LoomRecord] {
-        guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
-        return items.compactMap { item in
-            guard case let .record(record) = item, record[key] != .string("") else { return nil }
-            return record
-        }
-    }
+    func shown(_ key: String) -> [LoomRecord] { stage.shown(key) }
 }
 
 class DesktopStageTextTestCase: DesktopStageTestCase {
@@ -204,6 +209,14 @@ class HostedEditorTestCase: OpenStageTestCase {
 }
 
 extension DesktopStage {
+    func shown(_ key: String) -> [LoomRecord] {
+        guard case let .list(items)? = screen.runtime.value(of: "views") else { return [] }
+        return items.compactMap { item in
+            guard case let .record(record) = item, record[key] != .string("") else { return nil }
+            return record
+        }
+    }
+
     func draw(in size: CGSize, at time: Double = 0) {
         arrange(in: size, scale: 1, time: time)
         screen.frame(size, scale: 1, time: time)

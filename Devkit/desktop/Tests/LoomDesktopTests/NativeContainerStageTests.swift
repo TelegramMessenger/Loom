@@ -38,8 +38,7 @@ final class NativeContainerStageTests: LayerWindowTestCase {
                             frame: window.root.bounds, media: { _, _ in container }, trust: .app)
         window.root.addSubview(view)
         view.updateNow()
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
+        try openWindow("Loom", in: window)
         draw()
         return view
     }

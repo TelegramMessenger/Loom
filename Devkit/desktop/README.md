@@ -419,6 +419,16 @@ The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux.
 
 `LOOM_GPUI_DAMAGE=1` in the environment of a program marks what each frame paints again, in every build: a green frame around each part that is painted while the rest of the window is kept from the frame before, and a red one around the window when all of it is painted. The first frame of a new change is red as well, because the parts that later frames keep are painted once then. A mark stays until the next frame, so a window at rest keeps its last ones. The marks show the work of the processor. A graphics card may draw less than a red mark says, because gpui lets it draw only the pixels that differ.
 
+A running program switches the marks with `LoomView.showsRedraws`, on every system and with no restart. The variable is only its value at the start here, and the setting isn't kept. The windows are painted once at each switch, so the marks appear and go at once.
+
+In LoomUI on the Mac the same switch puts one layer over each window and looks at the layers after every commit. A green frame stands where a layer was drawn again, changed, came or left, and a red one around the window when almost none of its layers are the ones from the commit before. A mark fades in half a second and a new change replaces it, so a window at rest shows none. Scrolling is one frame around the scrolled area and the rows that came, because Core Animation moves the rest. These aren't marked:
+
+- the frames of an animation that Core Animation runs itself, only its start and end if they change the layer,
+- pictures that Metal or a video player puts on the screen without a commit,
+- the work of the window server and the graphics card.
+
+While the switch is off there are no layers, no observer and nothing is checked.
+
 On macOS LoomDesktop draws with the LoomUI of Linux and Windows. `package.sh` chooses it. Set `LOOM_PORTABLE=1` for `swift build`, `swift run` and `swift test` in this folder and use a scratch folder of its own for them, because the package at the root builds LoomUI for Core Animation without it.
 
 The Rust crates are optimized together (thin LTO). After a change in Rust that takes about a minute more, and `CARGO_PROFILE_RELEASE_LTO=false ./package.sh` leaves it out. On Linux with glibc 2.36 or newer the program has packed relocations and needs at least that glibc to run.

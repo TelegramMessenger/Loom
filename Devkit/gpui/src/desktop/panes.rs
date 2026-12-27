@@ -358,6 +358,17 @@ pub fn loom_host_redraw_window(id: u32) {
     }
 }
 
+#[ffi_export]
+pub fn loom_show_damage(on: bool) {
+    if stage::SHOWS_DAMAGE.replace(on) != on {
+        let open: Vec<_> = OPEN.with_borrow(|open| open.iter().map(|pane| pane.id).collect());
+        for id in open {
+            loom_host_redraw_window(id);
+        }
+        window::loom_host_signal();
+    }
+}
+
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::{super::text, *};

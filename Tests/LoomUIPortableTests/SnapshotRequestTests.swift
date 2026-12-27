@@ -5,11 +5,7 @@ import LoomCore
 import XCTest
 
 final class SnapshotRequestTests: XCTestCase {
-    private func element(_ id: String, in session: LoomLayoutSession) throws -> Element {
-        var match = session.runtime.root.style.id == id ? session.runtime.root : nil
-        session.runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-        return try XCTUnwrap(match)
-    }
+    private func element(_ id: String, in session: LoomLayoutSession) throws -> Element { try XCTUnwrap(session.runtime.root.style.id == id ? session.runtime.root : session.runtime.root.descendant(id: id)) }
 
     func testARequestReadsAnIdAListOrARecord() {
         func read(_ value: Value) -> [String]? { LoomSnapshotRequest(value)?.ids }

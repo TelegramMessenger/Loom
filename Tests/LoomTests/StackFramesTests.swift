@@ -5,7 +5,7 @@ import XCTest
 final class StackFramesTests: XCTestCase {
     func testStackFramesStayTheSame() throws {
         let rt = try loomRuntime(StackFramesFixture.source)
-        let le = LayoutEngine(measurer: StackFramesFixture.Measurer())
+        let le = LayoutEngine(measurer: ShrinkOrderFixture.Measurer())
         le.layout(rt.root, in: CGSize(width: 233, height: 517))
         var out: [String] = []
         func walk(_ e: Element) {
@@ -18,14 +18,6 @@ final class StackFramesTests: XCTestCase {
 }
 
 enum StackFramesFixture {
-    final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
-            let n = CGFloat(element.style.text.utf8.count) * 7.3
-            if n <= maxWidth { return CGSize(width: n, height: 17) }
-            return CGSize(width: maxWidth, height: 17 * (n / max(1, maxWidth)).rounded(.up))
-        }
-        func imageSize(_ element: Element) -> CGSize { CGSize(width: 20, height: 20) }
-    }
     static let source = """
     VStack(spacing: 3) {
         HStack(spacing: 5) {

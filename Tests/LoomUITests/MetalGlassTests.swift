@@ -57,11 +57,7 @@ final class MetalGlassTests: XCTestCase {
         return (view, window)
     }
 
-    private func layer(_ view: LoomView, id: String) -> LoomLayer? {
-        var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found?.renderObject as? LoomLayer
-    }
+    private func layer(_ view: LoomView, id: String) -> LoomLayer? { view.runtime.root.descendant(id: id)?.renderObject as? LoomLayer }
 
     func testSegmentsThatLoseTheirGlassShowThePillOfTheirValue() throws {
         try requireGPU()

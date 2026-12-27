@@ -266,11 +266,7 @@ final class FieldTrackingTests: XCTestCase {
         return .record(LoomRecord(r))
     }
 
-    private func text(_ rt: LoomRuntime, _ id: String) -> String? {
-        var found: String?
-        rt.root.forEachDescendant { if $0.style.id == id { found = $0.style.text } }
-        return found
-    }
+    private func text(_ rt: LoomRuntime, _ id: String) -> String? { rt.root.descendant(id: id)?.style.text }
 
     private func check(_ doc: Document, _ rt: LoomRuntime, _ state: Value, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
         let fresh = run(doc, state)

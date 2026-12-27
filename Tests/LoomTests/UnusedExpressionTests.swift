@@ -8,12 +8,6 @@ final class UnusedExpressionTests: XCTestCase {
         return (whole, try Document(data: whole.withoutUnusedExpressions().encoded()))
     }
 
-    private func texts(_ runtime: LoomRuntime) -> [String] {
-        var out: [String] = []
-        runtime.root?.forEachDescendant { if $0.kind == .text { out.append($0.style.text ?? "") } }
-        return out
-    }
-
     func testAWrittenDocumentHoldsOnlyTheFunctionsItCalls() throws {
         let (whole, written) = try written("""
         state n = 2

@@ -181,11 +181,7 @@ final class InlineForTests: XCTestCase {
         XCTAssertEqual(typed.encoded(), untyped.encoded())
     }
 
-    private func find(_ id: String, in runtime: LoomRuntime) -> Element? {
-        var found: Element?
-        runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found
-    }
+    private func find(_ id: String, in runtime: LoomRuntime) -> Element? { runtime.root.descendant(id: id) }
 
     private func kinds(_ runtime: LoomRuntime) -> [NodeKind] {
         var leaves: [NodeKind] = []

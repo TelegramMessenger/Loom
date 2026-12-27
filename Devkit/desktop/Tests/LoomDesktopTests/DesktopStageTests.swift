@@ -685,8 +685,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         navigation.view.autoresizingMask = [.width, .height]
         window.root.addSubview(navigation.view)
         navigation.viewDidAppear(false)
-        stage = try DesktopStage(window, title: "Stage")
-        stage.show()
+        try openWindow("Stage", in: window)
         settle()
     }
 

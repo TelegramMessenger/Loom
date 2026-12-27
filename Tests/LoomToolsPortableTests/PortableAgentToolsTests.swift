@@ -13,14 +13,6 @@ final class PortableAgentToolsTests: XCTestCase {
     ]
     private let home = "import shop\nstate count = 1\nVStack {\n    PriceTag(label: \"Tea\")\n    Text(l10n(\"Cart.Title\")).id(\"title\").padding(8)\n    Button(\"Buy\") { shop.buy(\"tea\") }\n}\n"
 
-    @discardableResult
-    private func write(_ path: String, _ content: String, in folder: URL) throws -> URL {
-        let url = folder.appendingPathComponent(path)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(content.utf8).write(to: url)
-        return url
-    }
-
     private func screenPath(_ id: String) -> String { "packages/Shop/Sources/ShopUI/Loom/\(id).loom" }
 
     private func makeRepository() throws -> URL {

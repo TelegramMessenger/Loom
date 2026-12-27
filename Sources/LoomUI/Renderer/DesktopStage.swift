@@ -1155,6 +1155,7 @@ public final class DesktopStage: LoomWindowSystem {
         LoomDustLayer.drawsSpecks = { $0.specks(at: $1, $2) }
         LoomFlights.host = { FlightDeck(holding($0)?.screen) }
         LoomView.releasePointerLocks = { PointerLock.end() }
+        LoomRedrawMarks.show = { loom_show_damage($0) }
         LoomModalMorph.beep = { Screen.beep() }
         LoomModalMorph.arrowCursor = { RenderWindows.current.show(cursor: UInt32(LOOM_CURSOR_ARROW)) }
     }

@@ -137,11 +137,6 @@ final class HotUpdateTests: XCTestCase {
         let rt = LoomRuntime(document: doc, initialState: ["items": list([1, 2, 3, 4], 0)])
         let fe = rt.root.children[0]
         func rows() -> [ObjectIdentifier] { fe.children.map(ObjectIdentifier.init) }
-        func texts(_ r: LoomRuntime) -> [String] {
-            var out: [String] = []
-            r.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }
-            return out
-        }
         let steps: [[Int]] = [[1, 2, 3, 4], [1, 2, 3, 4, 5], [1, 2, 3], [0, 1, 2, 3], [3, 2, 1, 0], [3, 2, 2, 1], [3, 2, 1, 2], [], [7, 8]]
         var before: [Value: ObjectIdentifier] = [:]
         for row in fe.children { before[row.key] = ObjectIdentifier(row) }

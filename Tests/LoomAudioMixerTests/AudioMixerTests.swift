@@ -10,7 +10,7 @@ private final class SlowOutput: LoomAudioDevice {
     func pause() {}
 }
 
-private struct Seeded: RandomNumberGenerator {
+struct Seeded: RandomNumberGenerator {
     var state: UInt64
 
     mutating func next() -> UInt64 {

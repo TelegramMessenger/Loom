@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ThemeWallpaperTests: DesktopStageTestCase {
+final class ThemeWallpaperTests: OpenStageTestCase {
     private let size = CGSize(width: 120, height: 100)
     private let names = ["#7FA381", "#FFF5C5", "#336F55", "#FBE37D"]
     private let colors = [0x7FA381, 0xFFF5C5, 0x336F55, 0xFBE37D].map { LoomTheme.rgb($0) }

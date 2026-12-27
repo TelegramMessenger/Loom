@@ -34,11 +34,7 @@ final class WindowFramesStageTests: LayerWindowTestCase {
     private var fills: [Value?] { fills(of: stage) }
 
     private func fills(of stage: DesktopStage?) -> [Value?] {
-        guard case let .list(items)? = stage?.screen.runtime.value(of: "views") else { return [] }
-        return items.map { item in
-            guard case let .record(record) = item else { return nil }
-            return record["fill"]
-        }
+        (stage?.screen.runtime.value(of: "views")?.asList ?? []).map { $0.fields?["fill"] }
     }
 
     func testAStepIsDrawnInItsOwnFrame() throws {

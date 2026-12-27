@@ -482,6 +482,7 @@ void loom_host_redraw(void);
 void loom_host_drawing(void);
 double loom_host_refresh(void);
 void loom_host_redraw_window(uint32_t id);
+void loom_show_damage(bool on);
 bool loom_host_active(void);
 bool loom_app_active(void);
 bool loom_window_hidden(uint32_t id);
