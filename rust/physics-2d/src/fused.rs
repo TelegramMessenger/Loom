@@ -1,8 +1,10 @@
 use std::arch::x86_64::*;
 
+use crate::body_steps::{BodyStage, Speeds};
 use crate::contact_softness::ContactSoftness;
 use crate::joint_rows::{JointStage, RevoluteRow};
 use crate::lanes::{F4, I4, LANES};
+use crate::physics_world::body_flags::DYNAMIC;
 use crate::shared_state::SharedState;
 use crate::solver::{Bounce, Bundle, PointW, Restitution, Rolling, Solve};
 use crate::wide_vector::V2W;
@@ -136,16 +138,19 @@ macro_rules! gather {
 }
 
 macro_rules! scatter {
-    ($motion:expr, $held:expr, $writes:expr) => {{
+    ($motion:expr, $held:expr, $writes:expr) => {
+        scatter!($motion, $held, $writes, set_words)
+    };
+    ($motion:expr, $held:expr, $writes:expr, $set:ident) => {{
         let (motion, held, writes): (Motion, _, u8) = ($motion, $held, $writes);
         let [a, b, c, d, e, f, g, h]: [&SharedState; 8] = held;
         let two = |bits: u8, places: __m128, turns: __m128, first: &SharedState, second: &SharedState| {
             let ([place, place2], [turn, turn2]) = (words(places), words(turns));
             if writes & bits & 0x55 != 0 {
-                first.set_words([place, turn]);
+                first.$set([place, turn]);
             }
             if writes & bits & 0xaa != 0 {
-                second.set_words([place2, turn2]);
+                second.$set([place2, turn2]);
             }
         };
         let (places, turns) = (_mm256_unpacklo_ps(motion.x, motion.y), _mm256_unpacklo_ps(motion.w, motion.flags));
@@ -545,4 +550,55 @@ pub fn revolute(stage: JointStage, rows: Rows, soft: ContactSoftness, states: &[
     let writes_b = writes(&b, rows[0].moves_b | rows[1].moves_b << 4, rows[0].fixed_b | rows[1].fixed_b << 4);
     scatter!(a, ha, writes_a);
     scatter!(b, hb, writes_b);
+}
+
+#[target_feature(enable = "avx2,fma")]
+pub fn bodies(stage: BodyStage, bodies: &[i32], speeds: &[Speeds], states: &[SharedState]) {
+    let above = |a: V, b: V| _mm256_cmp_ps::<_CMP_GT_OQ>(a, b);
+    let mut speeds = speeds.chunks(2);
+    for bodies in bodies.chunks(2 * LANES) {
+        let mut ids = [-1; 2 * LANES];
+        ids[..bodies.len()].copy_from_slice(bodies);
+        let held = ids.map(|i| states.get(i as usize).unwrap_or(&NOBODY));
+        let writes = (0xff_u32 >> (2 * LANES - bodies.len())) as u8;
+        let Motion { x: vx, y: vy, w, flags } = motion!(held);
+        match stage {
+            BodyStage::Velocities { most_linear, most_angular } => {
+                let Some([first, rest @ ..]) = speeds.next() else { return };
+                let second = rest.first().copied().unwrap_or_default();
+                let step = |field: fn(&Speeds) -> F4| both(field(first), field(&second));
+                let damping = step(|s| s.damping);
+                let x = add(mul(vx, damping), step(|s| s.x));
+                let y = add(mul(vy, damping), step(|s| s.y));
+                let turn = add(mul(w, step(|s| s.turn_damping)), step(|s| s.turn));
+                let (most, most_turn) = (splat(most_linear), splat(most_angular));
+                let limit = _mm256_blendv_ps(flipped(most_turn), most_turn, above(turn, splat(0.0)));
+                let turn = _mm256_blendv_ps(turn, limit, above(mul(turn, turn), mul(most_turn, most_turn)));
+                let squared = add(mul(x, x), mul(y, y));
+                let slower = _mm256_div_ps(most, _mm256_sqrt_ps(squared));
+                let less = _mm256_blendv_ps(splat(1.0), slower, above(squared, mul(most, most)));
+                let dynamic = _mm256_set1_epi32(DYNAMIC as i32);
+                let moves = _mm256_and_si256(_mm256_castps_si256(flags), dynamic);
+                let moves = _mm256_castsi256_ps(_mm256_cmpeq_epi32(moves, dynamic));
+                let x = _mm256_blendv_ps(vx, mul(x, less), moves);
+                let y = _mm256_blendv_ps(vy, mul(y, less), moves);
+                scatter!(Motion { x, y, w: _mm256_blendv_ps(w, turn, moves), flags }, held, writes);
+            }
+            BodyStage::Places { h } => {
+                let ((px, py), (qx, qy)) = (gather!(2, held), gather!(3, held));
+                let h = splat(h);
+                let turn = mul(h, w);
+                let (x, y) = (sub(qx, mul(turn, qy)), add(qy, mul(turn, qx)));
+                let length = _mm256_sqrt_ps(add(mul(x, x), mul(y, y)));
+                let turns = above(length, splat(0.0));
+                let row = Motion {
+                    x: add(px, mul(h, vx)),
+                    y: add(py, mul(h, vy)),
+                    w: _mm256_blendv_ps(splat(1.0), _mm256_div_ps(x, length), turns),
+                    flags: _mm256_blendv_ps(splat(0.0), _mm256_div_ps(y, length), turns),
+                };
+                scatter!(row, held, writes, set_place_words);
+            }
+        }
+    }
 }

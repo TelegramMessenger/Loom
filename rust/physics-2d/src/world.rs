@@ -20,6 +20,7 @@ use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, FIXED_ROTA
 use crate::physics_world::{IslandState, contact_flags};
 use crate::polygons::Polygons;
 use crate::shape_bounds::{bounds, shape_aabb};
+use crate::shared_state::SharedState;
 use crate::solving::Solving;
 use crate::step::Profile;
 use crate::touches::Contacts;
@@ -34,7 +35,7 @@ pub(crate) struct StaticContact {
 #[derive(Debug, Default)]
 pub struct World {
     pub(crate) def: WorldDef,
-    pub(crate) states: Vec<BodyState>,
+    pub(crate) states: Vec<SharedState>,
     pub(crate) sims: Vec<BodySim>,
     pub(crate) free_bodies: Vec<i32>,
     pub(crate) shapes: Vec<Shape>,
@@ -76,7 +77,7 @@ pub struct World {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Bodies<'a> {
-    pub states: &'a [BodyState],
+    pub states: &'a [SharedState],
     pub sims: &'a [BodySim],
     pub shapes: &'a [Shape],
     pub polygons: &'a Polygons,
@@ -216,11 +217,11 @@ impl World {
             let i = recycled as usize;
             sim.generation = self.sims[i].generation.wrapping_add(1);
             self.sims[i] = sim;
-            self.states[i] = state;
+            self.states[i] = state.into();
             recycled
         } else {
             push_tight(&mut self.sims, sim);
-            push_tight(&mut self.states, state);
+            push_tight(&mut self.states, state.into());
             self.sims.len() as i32 - 1
         };
         self.body_count += 1;
@@ -229,7 +230,7 @@ impl World {
     }
 
     pub fn is_valid(&self, body: i32) -> bool {
-        self.states.get(body as usize).is_some_and(|s| s.flags & ALIVE != 0)
+        self.states.get(body as usize).is_some_and(|s| s.flags() & ALIVE != 0)
     }
 
     pub fn destroy_body(&mut self, body: i32) {
@@ -264,10 +265,10 @@ impl World {
             id = shape.next;
         }
         self.sims[i].first_shape = -1;
-        if self.states[i].flags & AWAKE != 0 {
+        if self.states[i].flags() & AWAKE != 0 {
             self.awake_body_count = self.awake_body_count.saturating_sub(1);
         }
-        self.states[i].flags = 0;
+        self.states[i].set_flags(0);
         self.free_bodies.push(body);
         self.body_count -= 1;
     }
@@ -321,15 +322,15 @@ impl World {
     }
 
     pub fn linear_velocity(&self, body: i32) -> V2 {
-        self.states.get(body as usize).map_or(V2::ZERO, |s| s.v)
+        self.states.get(body as usize).map_or(V2::ZERO, SharedState::v)
     }
 
     pub fn angular_velocity(&self, body: i32) -> f32 {
-        self.states.get(body as usize).map_or(0.0, |s| s.w)
+        self.states.get(body as usize).map_or(0.0, SharedState::w)
     }
 
     pub fn is_awake(&self, body: i32) -> bool {
-        self.states.get(body as usize).is_some_and(|s| s.flags & AWAKE != 0)
+        self.states.get(body as usize).is_some_and(|s| s.flags() & AWAKE != 0)
     }
 
     pub fn is_sleeping(&self) -> bool {
@@ -361,18 +362,20 @@ impl World {
         }
         let moving = length_squared(v) > 0.0;
         self.wake_on_motion(body, moving);
-        self.states[body as usize].v = v;
+        let state = &self.states[body as usize];
+        state.set_velocity(v, state.w());
         if moving {
             self.wake(body);
         }
     }
 
     pub fn set_angular_velocity(&mut self, body: i32, w: f32) {
-        if !self.is_movable(body) || !valid(w) || self.states[body as usize].flags & FIXED_ROTATION != 0 {
+        if !self.is_movable(body) || !valid(w) || self.states[body as usize].flags() & FIXED_ROTATION != 0 {
             return;
         }
         self.wake_on_motion(body, w != 0.0);
-        self.states[body as usize].w = w;
+        let state = &self.states[body as usize];
+        state.set_velocity(state.v(), w);
         if w != 0.0 {
             self.wake(body);
         }
@@ -382,17 +385,16 @@ impl World {
         if !self.is_dynamic(body) || !valid_vector(impulse) || !point.is_none_or(valid_vector) {
             return;
         }
-        let (state, sim) = (&mut self.states[body as usize], &self.sims[body as usize]);
-        state.v += sim.inv_mass * impulse;
-        if let Some(p) = point {
-            state.w += sim.inv_i * cross(p - sim.c, impulse);
-        }
+        let (state, sim) = (&self.states[body as usize], &self.sims[body as usize]);
+        let turn = point.map_or(state.w(), |p| state.w() + sim.inv_i * cross(p - sim.c, impulse));
+        state.set_velocity(state.v() + sim.inv_mass * impulse, turn);
         self.wake(body);
     }
 
     pub fn apply_angular_impulse(&mut self, body: i32, impulse: f32) {
         if self.is_dynamic(body) && valid(impulse) {
-            self.states[body as usize].w += self.sims[body as usize].inv_i * impulse;
+            let state = &self.states[body as usize];
+            state.set_velocity(state.v(), state.w() + self.sims[body as usize].inv_i * impulse);
             self.wake(body);
         }
     }
@@ -453,7 +455,7 @@ impl World {
 
     fn wake_on_motion(&mut self, body: i32, moving: bool) {
         let state = &self.states[body as usize];
-        let resting = state.v == V2::ZERO && state.w == 0.0;
+        let resting = state.v() == V2::ZERO && state.w() == 0.0;
         if moving && resting && self.sims[body as usize].kind == BodyType::Kinematic {
             self.wake_dependents(body);
         }
@@ -508,8 +510,9 @@ impl World {
             return;
         }
         let state = &mut self.states[body as usize];
-        if state.flags & AWAKE == 0 {
-            state.flags |= AWAKE;
+        let flags = state.flags();
+        if flags & AWAKE == 0 {
+            state.set_flags(flags | AWAKE);
             self.awake_body_count += 1;
         }
         self.sims[body as usize].sleep_time = 0.0;
@@ -520,7 +523,7 @@ impl World {
             return;
         }
         let state = &mut self.states[body as usize];
-        if state.flags & AWAKE != 0 {
+        if state.flags() & AWAKE != 0 {
             self.awake_body_count = self.awake_body_count.saturating_sub(1);
         }
         state.stop();
@@ -654,7 +657,7 @@ impl World {
             id = shape.next;
         }
         let mut sim = self.sims[body as usize];
-        let state = &mut self.states[body as usize];
+        let state = &self.states[body as usize];
         let old_center = sim.c;
         (sim.inertia, sim.inv_i) = (0.0, 0.0);
         if sim.is_dynamic() && mass.is_finite() && mass >= f32::MIN_POSITIVE {
@@ -662,7 +665,7 @@ impl World {
             sim.mass = mass;
             sim.inv_mass = 1.0 / mass;
             let about_center = inertia - mass * dot(center, center);
-            if about_center.is_finite() && about_center >= f32::MIN_POSITIVE && state.flags & FIXED_ROTATION == 0 {
+            if about_center.is_finite() && about_center >= f32::MIN_POSITIVE && state.flags() & FIXED_ROTATION == 0 {
                 sim.inertia = about_center;
                 sim.inv_i = 1.0 / about_center;
             }
@@ -675,7 +678,7 @@ impl World {
         sim.local_center = center;
         sim.c = origin + rotate(sim.q, center);
         sim.c0 = sim.c;
-        state.v += cross_sv(state.w, sim.c - old_center);
+        state.set_velocity(state.v() + cross_sv(state.w(), sim.c - old_center), state.w());
         let (mut least, mut most) = (f32::INFINITY, 0.0);
         id = first;
         while id != -1 {

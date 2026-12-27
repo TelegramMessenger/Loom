@@ -73,6 +73,11 @@ impl F4 {
     }
 
     #[inline(always)]
+    pub fn sqrt(self) -> Self {
+        each!(i => self.0[i].sqrt())
+    }
+
+    #[inline(always)]
     pub fn or_zero(self, divisor: Self) -> Self {
         each!(i => if divisor.0[i] != 0.0 { self.0[i] } else { divisor.0[i] })
     }
@@ -92,6 +97,11 @@ impl M4 {
     #[inline(always)]
     pub fn at_most(a: F4, b: F4) -> Self {
         Self::of([a.0[0] <= b.0[0], a.0[1] <= b.0[1], a.0[2] <= b.0[2], a.0[3] <= b.0[3]])
+    }
+
+    #[inline(always)]
+    pub fn any_bit(flags: [u32; LANES], bits: u32) -> Self {
+        Self::of(flags.map(|flags| flags & bits != 0))
     }
 
     #[inline(always)]

@@ -1,22 +1,23 @@
-use std::mem::{swap, take};
+use std::mem::{replace, swap, take};
+use std::sync::PoisonError;
 use std::time::Instant;
 
-use crate::body_islands::IslandWorld;
+use crate::body_islands::{BodyIslands, IslandWorld};
 use crate::collision::{AABB_MARGIN, SPECULATIVE_DISTANCE};
 use crate::contact_softness::ContactSoftness;
 use crate::crew::Shift;
 use crate::joint_plan::JointPlan;
 use crate::joint_rows::JointStage;
 use crate::joints::{Joint, JointType};
-use crate::math::{PI, V2, length, length_squared, min, mul_rot, normalize, vmax, vmin};
+use crate::math::{Transform, V2, length, length_squared, max, min, mul_rot, normalize, rotate, vmax, vmin};
 use crate::physics_buffer::clear_tight;
 use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, KINEMATIC, SLEEP_ENABLED};
 use crate::physics_world::contact_flags::{LEFT_OUT, SENSOR, TOUCHING};
-use crate::physics_world::{IslandSim, IslandState};
+use crate::physics_world::IslandState;
 use crate::shared_state::SharedState;
 use crate::solver::{Kernels, Restitution, Solve};
-use crate::solving::{MANY_CONTACTS, Settings, Solving, VelocityStep};
-use crate::types::{BodyState, shape_flags};
+use crate::solving::{BODIES, MANY_BODIES, MANY_CONTACTS, Settings, Solving};
+use crate::types::{BodySim, Contact, shape_flags};
 use crate::world::{Bodies, World};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -41,13 +42,21 @@ impl Clock {
     fn lap(&mut self) -> f64 {
         self.0.as_mut().map_or(0.0, |last| {
             let now = Instant::now();
-            now.duration_since(std::mem::replace(last, now)).as_secs_f64() * 1e3
+            now.duration_since(replace(last, now)).as_secs_f64() * 1e3
         })
     }
 }
 
-const MOVED: u8 = 1;
-const FAST: u8 = 2;
+const RESTS: u8 = 1;
+const MOVED: u8 = 2;
+const FAST: u8 = 4;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct End {
+    c: V2,
+    q: V2,
+    how: u8,
+}
 
 impl World {
     pub fn step(&mut self, dt: f32, substeps: i32) {
@@ -67,20 +76,20 @@ impl World {
         profile.collide = clock.lap();
         self.profile = profile;
         let states = &self.states;
-        self.awake.list(states.len(), |i| states[i].flags & (AWAKE | ALIVE) == AWAKE | ALIVE);
+        self.awake.list(states.len(), |i| states[i].flags() & (AWAKE | ALIVE) == AWAKE | ALIVE);
         self.awake_body_count = self.awake.len();
         if self.awake.is_empty() {
             return;
         }
         self.solve(dt, substeps.clamp(1, 16));
         profile.solve = clock.lap();
-        self.finalize(dt);
+        let longest_rest = self.finalize(dt);
         profile.finalize = clock.lap();
         if !self.fast.is_empty() {
             self.continuous();
         }
         profile.continuous = clock.lap();
-        if self.def.enable_sleep {
+        if self.def.enable_sleep && !(longest_rest < self.def.time_to_sleep && self.all_stay_awake()) {
             self.sleep_islands();
         }
         profile.sleep = clock.lap();
@@ -110,64 +119,46 @@ impl World {
         let soft = ContactSoftness::new(contact_hertz, def.contact_damping_ratio, h);
         let static_soft = ContactSoftness::new(2.0 * contact_hertz, def.contact_damping_ratio, h);
         let joint_soft = ContactSoftness::new(2.0 * def.contact_hertz, def.joint_damping_ratio, h);
-        let many = self.contacts.len() > MANY_CONTACTS && def.workers > 1;
-        self.plan_velocities(h);
+        let many = self.contacts.len() > MANY_CONTACTS || self.awake.len() > MANY_BODIES;
         self.prepare_joints(h, joint_soft);
         self.color_contacts();
-        self.joint_plan.save(&self.joints);
+        self.joint_plan.save(&self.joints, &self.states);
         let solving = Shift::work_mut(&mut self.solving);
         let inv_h = 1.0 / h;
         solving.settings = Settings {
+            def,
+            dt,
             h,
-            max_linear: def.max_linear_speed,
-            max_angular: 0.25 * PI * inv_h,
             push: Solve::push(inv_h, def.contact_push_max_velocity, soft, static_soft),
             relax: Solve::relax(inv_h),
             restitution: Restitution { threshold: def.restitution_threshold },
             kernels: solving.settings.kernels,
         };
-        solving.states.resize_with(self.states.len(), SharedState::default);
-        swap(&mut solving.sims, &mut self.sims);
-        swap(&mut solving.contacts, &mut self.contacts);
-        swap(&mut solving.awake, &mut self.awake);
         let workers = if many { def.workers as usize } else { 1 };
-        let parts = solving.most_parts();
+        let parts = self.lend_to_solver().most_parts();
         Shift::run(&mut self.solving, workers, parts, |shift| {
-            let (states, joints, plan) = (&self.states[..], &mut self.joints[..], &mut self.joint_plan);
-            shift.solve(states, joints, plan, substeps);
+            let (joints, plan) = (&mut self.joints[..], &mut self.joint_plan);
+            shift.solve(joints, plan, substeps);
             if plan.needs_the_first_order(&shift.work.states) {
-                plan.go_back(self.active_joints.as_slice(), joints, &shift.work.sims);
-                shift.solve(states, joints, plan, substeps);
+                plan.go_back(self.active_joints.as_slice(), joints, (&shift.work.sims, &shift.work.states));
+                shift.solve(joints, plan, substeps);
             }
+            shift.end();
         });
-        let solving = Shift::work_mut(&mut self.solving);
-        swap(&mut solving.sims, &mut self.sims);
-        swap(&mut solving.contacts, &mut self.contacts);
-        swap(&mut solving.awake, &mut self.awake);
-        self.states.iter_mut().zip(&solving.states).for_each(|(state, shared)| *state = shared.load());
+        self.lend_to_solver();
         self.joint_plan.store(&mut self.joints);
-        solving.store(&mut self.contacts);
+        Shift::work_mut(&mut self.solving).store(&mut self.contacts);
     }
 
-    fn plan_velocities(&mut self, h: f32) {
-        let gravity = self.def.gravity;
-        let steps = &mut Shift::work_mut(&mut self.solving).velocity_steps;
-        steps.clear();
-        steps.reserve_exact(self.awake.len());
-        for &i in self.awake.as_slice() {
-            let s = &mut self.sims[i as usize];
-            steps.push(VelocityStep {
-                linear: h * s.inv_mass * (s.mass * s.gravity_scale * gravity + s.force),
-                angular: h * s.inv_i * s.torque,
-                linear_damping: 1.0 / (1.0 + h * s.linear_damping),
-                angular_damping: 1.0 / (1.0 + h * s.angular_damping),
-            });
-            s.c0 = s.c;
-            s.q0 = s.q;
-            let state = &mut self.states[i as usize];
-            state.dp = V2::ZERO;
-            state.dq = V2::new(1.0, 0.0);
-        }
+    fn lend_to_solver(&mut self) -> &mut Solving {
+        let solving = Shift::work_mut(&mut self.solving);
+        swap(&mut solving.states, &mut self.states);
+        swap(&mut solving.sims, &mut self.sims);
+        swap(&mut solving.shapes, &mut self.shapes);
+        swap(&mut solving.polygons, &mut self.polygons);
+        swap(&mut solving.contacts, &mut self.contacts);
+        swap(&mut solving.awake, &mut self.awake);
+        solving
     }
 
     fn color_contacts(&mut self) {
@@ -175,66 +166,37 @@ impl World {
         Shift::work_mut(&mut self.solving).color(&mut self.contacts, &self.states, &mut self.solved_contacts, mask);
     }
 
-    fn finalize(&mut self, dt: f32) {
-        let mut sims = take(&mut self.sims);
-        let mut results = take(&mut self.results);
-        results.clear();
-        for &i in self.awake.as_slice() {
-            let i = i as usize;
-            let state = &self.states[i];
-            let sim = &mut sims[i];
-            sim.c = sim.c0 + state.dp;
-            sim.q = normalize(mul_rot(state.dq, sim.q0));
-            sim.force = V2::ZERO;
-            sim.torque = 0.0;
-            let (v, w) = (state.v, state.w);
-            let threshold = self.def.sleep_threshold * self.def.sleep_threshold;
-            let travels = state.flags & KINEMATIC != 0
-                && ((v != V2::ZERO && sim.c != sim.c0) || (w != 0.0 && sim.q != normalize(sim.q0)));
-            let swing = w * w * sim.max_extent * sim.max_extent;
-            if travels || state.flags & SLEEP_ENABLED == 0 || length_squared(v) > threshold || swing > threshold {
-                sim.sleep_time = 0.0;
-            } else {
-                sim.sleep_time += dt;
-            }
-            if self.def.enable_continuous && state.flags & DYNAMIC != 0 {
-                let most = length(v) * dt + w.abs() * dt * sim.max_extent;
-                if sim.min_extent * 0.5 < most || (state.flags & BULLET != 0 && sim.min_extent < most) {
-                    results.push(FAST);
-                    continue;
-                }
-            }
-            let xf = sim.transform();
-            let mut shape = sim.first_shape;
-            let mut moved = 0;
-            while shape != -1 {
-                let s = &self.shapes[shape as usize];
-                let bounds = self.bodies().shape_aabb(shape, xf);
-                if !s.fat.contains(bounds.inflated(SPECULATIVE_DISTANCE)) {
-                    moved = MOVED;
-                    break;
-                }
-                shape = s.next;
-            }
-            results.push(moved);
-        }
-        self.sims = sims;
+    fn finalize(&mut self, dt: f32) -> f32 {
+        let mut longest_rest = 0.0;
         self.fast.clear();
-        for (k, &result) in results.iter().enumerate() {
-            let body = self.awake.as_slice()[k];
-            match result {
-                FAST => self.fast.push(body),
-                MOVED => self.update_body_aabbs(body, dt),
-                _ => {}
+        let awake = take(&mut self.awake);
+        let mut groups = take(&mut Shift::work_mut(&mut self.solving).groups);
+        for (bodies, group) in awake.as_slice().chunks(BODIES).zip(&mut groups) {
+            let ends = &group.get_mut().unwrap_or_else(PoisonError::into_inner).ends;
+            for (&body, &End { c, q, how }) in bodies.iter().zip(ends) {
+                let sim = &mut self.sims[body as usize];
+                sim.c0 = replace(&mut sim.c, c);
+                sim.q0 = replace(&mut sim.q, q);
+                sim.force = V2::ZERO;
+                sim.torque = 0.0;
+                sim.sleep_time = if how & RESTS != 0 { sim.sleep_time + dt } else { 0.0 };
+                longest_rest = max(longest_rest, sim.sleep_time);
+                if how & FAST != 0 {
+                    self.fast.push(body);
+                } else if how & MOVED != 0 {
+                    self.update_body_aabbs(body, dt);
+                }
             }
         }
-        self.results = results;
+        Shift::work_mut(&mut self.solving).groups = groups;
+        self.awake = awake;
+        longest_rest
     }
 
     pub(crate) fn update_body_aabbs(&mut self, body: i32, dt: f32) {
         let sim = &self.sims[body as usize];
         let xf = sim.transform();
-        let d = 2.0 * dt * self.states[body as usize].v;
+        let d = 2.0 * dt * self.states[body as usize].v();
         let mut id = sim.first_shape;
         while id != -1 {
             let bodies = Bodies {
@@ -260,7 +222,7 @@ impl World {
         }
     }
 
-    pub fn sleep_islands(&mut self) {
+    fn island_world(&mut self) -> (&mut BodyIslands, IslandWorld<'_, SharedState, BodySim, Contact, Joint>) {
         let world = IslandWorld {
             awake: &mut self.awake,
             states: &mut self.states,
@@ -271,28 +233,68 @@ impl World {
             joints: &self.joints,
             active_joints: &mut self.active_joints,
         };
-        self.awake_body_count = self.islands.sleep_world(
-            world,
-            self.def.time_to_sleep,
-            |body, states, _| states[body as usize].stop(),
-            |j, states, sims| {
-                let driven = j.is_driven();
-                if driven || matches!(j.kind, JointType::Mouse | JointType::Motor) {
-                    sims[j.body_b as usize].set_sleep_time(0.0);
-                }
-                if driven && states[j.body_a as usize].flags & DYNAMIC != 0 {
-                    sims[j.body_a as usize].set_sleep_time(0.0);
-                }
-                (j.body_a, j.body_b)
-            },
-        );
+        (&mut self.islands, world)
+    }
+
+    pub fn sleep_islands(&mut self) {
+        let time_to_sleep = self.def.time_to_sleep;
+        let (islands, world) = self.island_world();
+        let platform = |body: i32, states: &mut [SharedState], _: &mut [BodySim]| states[body as usize].stop();
+        self.awake_body_count = islands.sleep_world(world, time_to_sleep, platform, keep_driven_awake);
+    }
+
+    fn all_stay_awake(&mut self) -> bool {
+        let count = self.island_world().1.count_if_all_stay_awake(keep_driven_awake);
+        self.awake_body_count = count.unwrap_or(self.awake_body_count);
+        count.is_some()
+    }
+}
+
+fn keep_driven_awake(j: &Joint, states: &[SharedState], sims: &mut [BodySim]) -> (i32, i32) {
+    let driven = j.is_driven();
+    if driven || matches!(j.kind, JointType::Mouse | JointType::Motor) {
+        sims[j.body_b as usize].sleep_time = 0.0;
+    }
+    if driven && states[j.body_a as usize].flags() & DYNAMIC != 0 {
+        sims[j.body_a as usize].sleep_time = 0.0;
+    }
+    (j.body_a, j.body_b)
+}
+
+impl Bodies<'_> {
+    pub fn end(&self, i: usize, Settings { def, dt, .. }: &Settings) -> End {
+        let (state, sim) = (self.states[i].load(), &self.sims[i]);
+        let (v, w) = (state.v, state.w);
+        let (c, q) = (sim.c + state.dp, normalize(mul_rot(state.dq, sim.q)));
+        let threshold = def.sleep_threshold * def.sleep_threshold;
+        let travels =
+            state.flags & KINEMATIC != 0 && ((v != V2::ZERO && c != sim.c) || (w != 0.0 && q != normalize(sim.q)));
+        let swing = w * w * sim.max_extent * sim.max_extent;
+        let moves = travels || state.flags & SLEEP_ENABLED == 0 || length_squared(v) > threshold || swing > threshold;
+        let how = if moves { 0 } else { RESTS };
+        if def.enable_continuous && state.flags & DYNAMIC != 0 {
+            let most = length(v) * dt + w.abs() * dt * sim.max_extent;
+            if sim.min_extent * 0.5 < most || (state.flags & BULLET != 0 && sim.min_extent < most) {
+                return End { c, q, how: how | FAST };
+            }
+        }
+        let xf = Transform { p: c - rotate(q, sim.local_center), q };
+        let mut shape = sim.first_shape;
+        while shape != -1 {
+            let s = &self.shapes[shape as usize];
+            if !s.fat.contains(self.shape_aabb(shape, xf).inflated(SPECULATIVE_DISTANCE)) {
+                return End { c, q, how: how | MOVED };
+            }
+            shape = s.next;
+        }
+        End { c, q, how }
     }
 }
 
 impl Shift<Solving> {
-    fn solve(&self, states: &[BodyState], joints: &mut [Joint], plan: &mut JointPlan, substeps: i32) {
+    fn solve(&self, joints: &mut [Joint], plan: &mut JointPlan, substeps: i32) {
         let shared = &self.work.states[..];
-        shared.iter().zip(states).for_each(|(shared, state)| shared.store(state));
+        self.begin();
         self.prepare();
         let run = self.work.settings.kernels.joints;
         for _ in 0..substeps {

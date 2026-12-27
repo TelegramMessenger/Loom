@@ -6,7 +6,7 @@ use crate::lanes::LANES;
 use crate::math::V2;
 use crate::physics_world::body_flags::DYNAMIC;
 use crate::shared_state::SharedState;
-use crate::types::{BodySim, BodyState};
+use crate::types::BodySim;
 
 pub(crate) const STEP_OF_TWO: i32 = 1;
 const MOVES_A: u32 = 1;
@@ -34,6 +34,7 @@ pub struct JointPlan {
     pub(crate) singles: Vec<Single>,
     fixed: Vec<i32>,
     impulses: Vec<Impulses>,
+    motions: Vec<[u64; 2]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -46,13 +47,14 @@ struct Impulses {
     upper: f32,
 }
 
-fn moves(sim: &BodySim, state: &BodyState) -> bool {
+fn moves(sim: &BodySim, state: &SharedState) -> bool {
     let changes = |x: f32| !x.is_finite() || (x + 0.0).to_bits() != x.to_bits();
-    let pushed = sim.inv_mass != 0.0 || sim.inv_i != 0.0 || state.flags & DYNAMIC != 0;
-    pushed || changes(state.v.x) || changes(state.v.y) || changes(state.w)
+    let pushed = sim.inv_mass != 0.0 || sim.inv_i != 0.0 || state.flags() & DYNAMIC != 0;
+    let (v, w) = (state.v(), state.w());
+    pushed || changes(v.x) || changes(v.y) || changes(w)
 }
 
-fn key(id: i32, j: &Joint, sims: &[BodySim], states: &[BodyState]) -> u32 {
+fn key(id: i32, j: &Joint, sims: &[BodySim], states: &[SharedState]) -> u32 {
     let (a, b) = (j.body_a as usize, j.body_b as usize);
     let turns = sims[a].inv_i + sims[b].inv_i != 0.0;
     let motor = if j.enable_motor && turns { MOTOR } else { 0 };
@@ -74,6 +76,7 @@ impl JointPlan {
             + self.turns.capacity() * size_of::<Turns>()
             + self.singles.capacity() * size_of::<Single>()
             + self.impulses.capacity() * size_of::<Impulses>()
+            + self.motions.capacity() * size_of::<[u64; 2]>()
     }
 
     pub(crate) fn forget(&mut self) {
@@ -84,7 +87,7 @@ impl JointPlan {
         &mut self,
         active: &[i32],
         joints: &[Joint],
-        (sims, states): (&[BodySim], &[BodyState]),
+        (sims, states): (&[BodySim], &[SharedState]),
         timing: Timing,
     ) {
         self.timing = timing;
@@ -200,11 +203,13 @@ impl JointPlan {
         (sorted, ends)
     }
 
-    pub(crate) fn save(&mut self, joints: &[Joint]) {
+    pub(crate) fn save(&mut self, joints: &[Joint], states: &[SharedState]) {
         self.impulses.clear();
+        self.motions.clear();
         if self.fixed.is_empty() {
             return;
         }
+        self.motions.extend(states.iter().map(SharedState::motion_words));
         self.impulses.extend(self.singles.iter().map(|single| {
             let j = &joints[single.joint as usize];
             Impulses {
@@ -225,7 +230,13 @@ impl JointPlan {
         })
     }
 
-    pub(crate) fn go_back(&mut self, active: &[i32], joints: &mut [Joint], sims: &[BodySim]) {
+    pub(crate) fn go_back(
+        &mut self,
+        active: &[i32],
+        joints: &mut [Joint],
+        (sims, states): (&[BodySim], &[SharedState]),
+    ) {
+        states.iter().zip(&self.motions).for_each(|(state, &motion)| state.set_words(motion));
         for (single, saved) in self.singles.iter().zip(&self.impulses) {
             let j = &mut joints[single.joint as usize];
             j.linear_impulse = saved.linear;

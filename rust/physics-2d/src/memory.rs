@@ -24,7 +24,7 @@ impl World {
             ("query_results", self.query_results.bytes()),
             ("awake", self.awake.bytes()),
             ("fast", held(&self.fast)),
-            ("shared_states", held(&solving.states) + held(&solving.velocity_steps)),
+            ("body_steps", solving.group_bytes()),
             ("coloring", solving.coloring.bytes()),
             ("contact_rows", solving.row_bytes() + self.solving.bytes()),
             ("solved_contacts", self.solved_contacts.bytes()),

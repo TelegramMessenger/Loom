@@ -1,20 +1,27 @@
 use std::ops::Range;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use crate::admission::WorldDef;
+use crate::body_steps::{BodyStage, Speeds};
 use crate::contact_coloring::{ContactColoring, OVERFLOW};
 use crate::crew::{Shift, Work};
-use crate::math::{V2, integrate_rotation, length_squared};
+use crate::lanes::LANES;
+use crate::math::{PI, V2};
 use crate::physics_buffer::PhysicsBuffer;
-use crate::physics_world::body_flags::DYNAMIC;
+use crate::polygons::Polygons;
 use crate::shared_state::SharedState;
 use crate::solver::{Kernels, Part, Restitution, Solve, Stage};
+use crate::step::End;
 use crate::touches::Contacts;
-use crate::types::{BodySim, BodyState};
+use crate::types::{BodySim, Shape};
+use crate::world::Bodies;
 
 const PART: usize = 32;
-const BODIES: usize = 256;
+pub(crate) const BODIES: usize = 256;
 const FEWEST_BUNDLES: usize = 64;
 pub(crate) const MANY_CONTACTS: usize = 2048;
+pub(crate) const MANY_BODIES: usize = 2048;
+const TASKS: u32 = 16;
 
 const PREPARE: u32 = 0;
 const VELOCITIES: u32 = 1;
@@ -23,20 +30,20 @@ const WARM_START: u32 = 3;
 const PUSH: u32 = 4;
 const RELAX: u32 = 5;
 const RESTITUTION: u32 = 6;
+const BEGIN: u32 = 7;
+const END: u32 = 8;
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct VelocityStep {
-    pub linear: V2,
-    pub angular: f32,
-    pub linear_damping: f32,
-    pub angular_damping: f32,
+#[derive(Debug, Default)]
+pub(crate) struct Group {
+    speeds: Vec<Speeds>,
+    pub ends: Vec<End>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Settings {
+    pub def: WorldDef,
+    pub dt: f32,
     pub h: f32,
-    pub max_linear: f32,
-    pub max_angular: f32,
     pub push: Solve,
     pub relax: Solve,
     pub restitution: Restitution,
@@ -48,9 +55,11 @@ pub(crate) struct Solving {
     pub settings: Settings,
     pub states: Vec<SharedState>,
     pub sims: Vec<BodySim>,
+    pub shapes: Vec<Shape>,
+    pub polygons: Polygons,
     pub contacts: Contacts,
     pub awake: PhysicsBuffer<i32>,
-    pub velocity_steps: Vec<VelocityStep>,
+    pub groups: Vec<Mutex<Group>>,
     pub coloring: ContactColoring,
     colors: [Range<usize>; OVERFLOW + 1],
     parts: Vec<Mutex<Part>>,
@@ -61,7 +70,7 @@ impl Solving {
     pub fn color(
         &mut self,
         contacts: &mut Contacts,
-        states: &[BodyState],
+        states: &[SharedState],
         solved: &mut PhysicsBuffer<i32>,
         mask: u8,
     ) {
@@ -91,8 +100,20 @@ impl Solving {
         }
     }
 
-    pub fn most_parts(&self) -> usize {
-        self.used.max(self.awake.len().div_ceil(BODIES))
+    pub fn most_parts(&mut self) -> usize {
+        let groups = self.awake.len().div_ceil(BODIES);
+        if self.groups.len() < groups {
+            self.groups.resize_with(groups, Mutex::default);
+        }
+        self.used.max(groups)
+    }
+
+    pub fn group_bytes(&self) -> usize {
+        let groups = self.groups.iter().map(|group| {
+            let group = group.lock().unwrap_or_else(PoisonError::into_inner);
+            group.speeds.capacity() * size_of::<Speeds>() + group.ends.capacity() * size_of::<End>()
+        });
+        groups.sum::<usize>() + self.groups.capacity() * size_of::<Mutex<Group>>()
     }
 
     pub fn row_bytes(&self) -> usize {
@@ -107,47 +128,46 @@ impl Solving {
         }
     }
 
-    fn awake(&self, part: usize) -> impl Iterator<Item = (&SharedState, &VelocityStep)> {
-        let first = part * BODIES;
-        let awake = self.awake.as_slice().iter().zip(&self.velocity_steps).skip(first).take(BODIES);
-        awake.map(|(&i, step)| (&self.states[i as usize], step))
+    fn group(&self, group: usize) -> MutexGuard<'_, Group> {
+        self.groups[group].lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn velocities(&self, part: usize) {
-        let Settings { max_angular, max_linear, .. } = self.settings;
-        for (shared, step) in self.awake(part) {
-            let state = shared.load();
-            if state.flags & DYNAMIC == 0 {
-                continue;
+    fn awake(&self, group: usize) -> &[i32] {
+        let awake = &self.awake.as_slice()[group * BODIES..];
+        &awake[..awake.len().min(BODIES)]
+    }
+
+    fn begin(&self, speeds: &mut Vec<Speeds>, group: usize) {
+        let Settings { def, h, .. } = self.settings;
+        let awake = self.awake(group);
+        speeds.clear();
+        speeds.resize(awake.len().div_ceil(LANES), Speeds::default());
+        for (bodies, speeds) in awake.chunks(LANES).zip(speeds) {
+            for (lane, &i) in bodies.iter().enumerate() {
+                self.states[i as usize].set_place(V2::ZERO, V2::new(1.0, 0.0));
+                speeds.set(lane, &self.sims[i as usize], def.gravity, h);
             }
-            let mut v = state.v * step.linear_damping + step.linear;
-            let mut w = state.w * step.angular_damping + step.angular;
-            if w * w > max_angular * max_angular {
-                w = if w > 0.0 { max_angular } else { -max_angular };
-            }
-            let speed_squared = length_squared(v);
-            if speed_squared > max_linear * max_linear {
-                v *= max_linear / speed_squared.sqrt();
-            }
-            shared.set_velocity(v, w);
         }
     }
 
-    fn places(&self, part: usize) {
-        let h = self.settings.h;
-        for (shared, _) in self.awake(part) {
-            let state = shared.load();
-            shared.set_place(state.dp + h * state.v, integrate_rotation(state.dq, h * state.w));
-        }
+    fn move_bodies(&self, stage: BodyStage, group: usize) {
+        (self.settings.kernels.bodies)(stage, self.awake(group), &self.group(group).speeds, &self.states);
+    }
+
+    fn end(&self, ends: &mut Vec<End>, group: usize) {
+        let Self { states, sims, shapes, polygons, .. } = self;
+        let bodies = Bodies { states, sims, shapes, polygons };
+        ends.clear();
+        ends.extend(self.awake(group).iter().map(|&i| bodies.end(i as usize, &self.settings)));
     }
 }
 
 impl Work for Solving {
     fn parts(&self, task: u32) -> (Range<usize>, bool) {
-        match task % 8 {
-            VELOCITIES | PLACES => (0..self.awake.len().div_ceil(BODIES), true),
+        match task % TASKS {
+            VELOCITIES | PLACES | BEGIN | END => (0..self.awake.len().div_ceil(BODIES), true),
             _ => {
-                let color = (task / 8) as usize;
+                let color = (task / TASKS) as usize;
                 let many = color != OVERFLOW && self.coloring.bundles(color).len() >= FEWEST_BUNDLES;
                 (self.colors[color].clone(), many)
             }
@@ -155,10 +175,15 @@ impl Work for Solving {
     }
 
     fn run(&self, task: u32, i: usize) {
-        let Settings { push, relax, restitution, kernels, .. } = &self.settings;
-        let stage = match task % 8 {
-            VELOCITIES => return self.velocities(i),
-            PLACES => return self.places(i),
+        let Settings { h, ref push, ref relax, ref restitution, kernels, .. } = self.settings;
+        let stage = match task % TASKS {
+            VELOCITIES => {
+                let (most_linear, most_angular) = (self.settings.def.max_linear_speed, 0.25 * PI * (1.0 / h));
+                return self.move_bodies(BodyStage::Velocities { most_linear, most_angular }, i);
+            }
+            PLACES => return self.move_bodies(BodyStage::Places { h }, i),
+            BEGIN => return self.begin(&mut self.group(i).speeds, i),
+            END => return self.end(&mut self.group(i).ends, i),
             WARM_START => Some(Stage::WarmStart),
             PUSH => Some(Stage::Solve(push)),
             RELAX => Some(Stage::Solve(relax)),
@@ -174,6 +199,14 @@ impl Work for Solving {
 }
 
 impl Shift<Solving> {
+    pub fn begin(&self) {
+        self.stage(BEGIN);
+    }
+
+    pub fn end(&self) {
+        self.stage(END);
+    }
+
     pub fn prepare(&self) {
         self.colors(PREPARE);
     }
@@ -203,9 +236,9 @@ impl Shift<Solving> {
     }
 
     fn colors(&self, task: u32) {
-        self.stage(task + 8 * OVERFLOW as u32);
+        self.stage(task + TASKS * OVERFLOW as u32);
         for color in (0..OVERFLOW).filter(|&color| !self.work.colors[color].is_empty()) {
-            self.stage(task + 8 * color as u32);
+            self.stage(task + TASKS * color as u32);
         }
     }
 }

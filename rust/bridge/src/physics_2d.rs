@@ -370,12 +370,12 @@ impl Output<'_> {
         let bodies = world.sims().iter().zip(world.states()).skip(first);
         let (rows, _) = take(&mut self.0).as_chunks_mut::<ROW>();
         for (row, (sim, state)) in rows.iter_mut().zip(bodies) {
-            let vectors = [sim.c, sim.q, sim.c0, sim.q0, sim.local_center, state.v];
-            let numbers = [state.w, sim.mass, sim.inertia].map(f32::to_bits);
+            let vectors = [sim.c, sim.q, sim.c0, sim.q0, sim.local_center, state.v()];
+            let numbers = [state.w(), sim.mass, sim.inertia].map(f32::to_bits);
             let vectors = vectors.map(|v| [v.x.to_bits(), v.y.to_bits()]);
             row[..12].copy_from_slice(vectors.as_flattened());
             row[12..15].copy_from_slice(&numbers);
-            row[15] = state.flags;
+            row[15] = state.flags();
         }
     }
 

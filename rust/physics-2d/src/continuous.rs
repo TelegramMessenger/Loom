@@ -58,7 +58,7 @@ impl Sweep<'_> {
             return;
         }
         let owner = &bodies.sims[obstacle.body as usize];
-        if owner.is_dynamic() && bodies.states[obstacle.body as usize].flags & BULLET != 0 {
+        if owner.is_dynamic() && bodies.states[obstacle.body as usize].flags() & BULLET != 0 {
             return;
         }
         let other_xf = owner.transform();
@@ -144,7 +144,7 @@ impl Contacting {
         let mut least = 1.0;
         if let Some(bounds) = sweep.bounds() {
             self.static_tree.visit(bounds, |id| sweep.hit(id, &mut least));
-            if self.states[body as usize].flags & BULLET != 0 {
+            if self.states[body as usize].flags() & BULLET != 0 {
                 self.dynamic_tree.visit(bounds, |id| sweep.hit(id, &mut least));
             }
         }

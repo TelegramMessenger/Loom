@@ -1,8 +1,9 @@
-use crate::types::{BodySim, BodyState};
+use crate::shared_state::SharedState;
+use crate::types::BodySim;
 use crate::world::World;
 
 impl World {
-    pub fn states(&self) -> &[BodyState] {
+    pub fn states(&self) -> &[SharedState] {
         &self.states
     }
 

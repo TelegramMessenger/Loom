@@ -31,7 +31,7 @@ impl Bodies<'_> {
 
     fn check(&self, c: &mut Contact) -> Option<u8> {
         let (a, b) = (c.body_a as usize, c.body_b as usize);
-        if (self.states[a].flags | self.states[b].flags) & AWAKE == 0 {
+        if (self.states[a].flags() | self.states[b].flags()) & AWAKE == 0 {
             return Some(0);
         }
         let (shape_a, shape_b) = (&self.shapes[c.shape_a as usize], &self.shapes[c.shape_b as usize]);
@@ -140,6 +140,13 @@ impl Bodies<'_> {
                 results[i] = self.settle(&mut block, i, &found.found(lane));
             }
         }
+        for (result, c) in results.iter_mut().zip(block.contacts) {
+            let before = if c.flags & TOUCHING != 0 { collide_result::TOUCHING } else { 0 };
+            let now = *result & (collide_result::TOUCHING | collide_result::DISJOINT);
+            if *result & collide_result::PROCESSED != 0 && now != before {
+                *result |= collide_result::CHANGED;
+            }
+        }
     }
 }
 
@@ -226,8 +233,7 @@ impl World {
     }
 
     pub(crate) fn collide(&mut self, dt: f32) {
-        self.dynamic_tree.rebuild();
-        self.update_contacts();
+        self.update_contacts_and_tree();
         let mut results = take(&mut self.results);
         self.drop_contacts_behind_others(&mut results, dt);
         self.finish_collide(&results);
@@ -287,7 +293,7 @@ impl World {
 
     fn finish_collide(&mut self, results: &[u8]) {
         for (i, &result) in results.iter().enumerate().rev() {
-            if result & collide_result::PROCESSED == 0 {
+            if result & collide_result::CHANGED == 0 {
                 continue;
             }
             if result & collide_result::DISJOINT != 0 {
@@ -295,15 +301,11 @@ impl World {
                 continue;
             }
             let c = &mut self.contacts[i];
-            let was_touching = c.flags & TOUCHING != 0;
             let touching = result & collide_result::TOUCHING != 0;
             if touching {
                 c.flags |= TOUCHING;
             } else {
                 c.flags &= !(TOUCHING | LEFT_OUT);
-            }
-            if touching == was_touching {
-                continue;
             }
             let c = *c;
             if touching {
@@ -318,7 +320,7 @@ impl World {
     }
 
     fn wake_sleeping(&mut self, body: i32) {
-        if self.states[body as usize].flags & AWAKE == 0 {
+        if self.states[body as usize].flags() & AWAKE == 0 {
             self.wake(body);
         }
     }
@@ -327,7 +329,7 @@ impl World {
         let (c, touch) = (&self.contacts[i], self.contacts.touch(i));
         let (a, b) = (&self.states[c.body_a as usize], &self.states[c.body_b as usize]);
         let p = &touch.points[0];
-        let relative = b.v + cross_sv(b.w, p.anchor_b) - a.v - cross_sv(a.w, p.anchor_a);
+        let relative = b.v() + cross_sv(b.w(), p.anchor_b) - a.v() - cross_sv(a.w(), p.anchor_a);
         -dot(relative, touch.normal)
     }
 

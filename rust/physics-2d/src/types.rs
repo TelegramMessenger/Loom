@@ -1,7 +1,6 @@
 use crate::blocks::BLOCK;
-use crate::math::{Aabb, Transform, V2, length_squared, rotate};
-use crate::physics_world::body_flags::AWAKE;
-use crate::physics_world::{IslandSim, IslandState, PhysicsContact};
+use crate::math::{Aabb, Transform, V2, rotate};
+use crate::physics_world::{IslandSim, PhysicsContact};
 
 pub mod shape_flags {
     pub const ALIVE: u8 = 1;
@@ -125,26 +124,6 @@ pub struct BodyState {
 impl Default for BodyState {
     fn default() -> Self {
         Self { v: V2::ZERO, w: 0.0, flags: 0, dp: V2::ZERO, dq: V2::new(1.0, 0.0) }
-    }
-}
-
-impl IslandState for BodyState {
-    fn flags(&self) -> u32 {
-        self.flags
-    }
-
-    fn set_flags(&mut self, flags: u32) {
-        self.flags = flags;
-    }
-
-    fn is_moving(&self) -> bool {
-        length_squared(self.v) > 0.0 || self.w != 0.0
-    }
-
-    fn stop(&mut self) {
-        self.flags &= !AWAKE;
-        self.v = V2::ZERO;
-        self.w = 0.0;
     }
 }
 
