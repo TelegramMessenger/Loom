@@ -66,13 +66,13 @@ public enum LoomSpellingScript: Hashable, Sendable, CaseIterable {
 
 public struct LoomSpellingWord: Equatable, Sendable {
     static let longestRun = 256
+    static let middleDot: UInt16 = 0xB7
 
     public let range: Range<Int>
     public let text: String
     public let script: LoomSpellingScript
     let parts: [LoomSpellingWord]
-
-    var hasSigns: Bool { !parts.isEmpty && (!text.utf16.contains(0x2D) || text.utf16.contains(where: Self.isSign)) }
+    var joined: [LoomSpellingWord] = []
 
     public static func typed(at caret: Int, in words: [LoomSpellingWord]) -> LoomSpellingWord? {
         words.first { $0.range.lowerBound <= caret && caret <= $0.range.upperBound }
@@ -133,11 +133,11 @@ public struct LoomSpellingWord: Equatable, Sendable {
 
     private static func isJoiner(_ letter: UInt16) -> Bool { letter == 0x27 || letter == 0x2019 || letter == 0x2D || letter == 0x2011 || letter == 0xAD || letter == 0x200C || letter == 0x200D }
 
-    private static func isSign(_ letter: UInt16) -> Bool { letter == 0xB7 || letter == 0x22 || letter == 0x5F3 || letter == 0x5F4 }
+    private static func isSign(_ letter: UInt16) -> Bool { letter == middleDot || letter == 0x22 || letter == 0x5F3 || letter == 0x5F4 }
 
     private static func joins(_ letters: [UInt16], _ at: Int) -> Bool {
         let before = letters[at - 1], after = letters[at + 1]
-        if letters[at] == 0xB7 { return before | 0x20 == 0x6C && after | 0x20 == 0x6C }
+        if letters[at] == middleDot { return before | 0x20 == 0x6C && after | 0x20 == 0x6C }
         return isJoiner(letters[at]) || isSign(letters[at]) && LoomSpellingScript(before) == .hebrew && LoomSpellingScript(after) == .hebrew
     }
 
@@ -150,11 +150,26 @@ public struct LoomSpellingWord: Equatable, Sendable {
             }
             let start = at
             while at < part.upperBound, SpellingLetters.isLetter(letters[at]) || at + 1 < part.upperBound && SpellingLetters.isLetter(letters[at + 1]) && joins(letters, at) { at += 1 }
-            let touches = start > part.lowerBound && isCode(letters[start - 1]) || at < part.upperBound && isCode(letters[at])
-            guard !touches, let script = script(of: letters[start ..< at]) else { continue }
-            let parts = letters[start ..< at].split { isHyphen($0) || isSign($0) }
-            result.append(word(letters, start ..< at, script, parts.count > 1 ? parts.map { word(letters, $0.indices, script, []) } : []))
+            let run = letters[start ..< at], pieces = run.split(whereSeparator: isSign).compactMap { piece(letters, $0.indices, in: part) }
+            guard let first = pieces.first, run.contains(where: isSign) else {
+                result += pieces
+                continue
+            }
+            var whole = word(letters, run.indices, first.script, pieces)
+            whole.joined = run.split(whereSeparator: isHyphen).flatMap { run in
+                run.split(whereSeparator: isSign).dropLast().reversed().compactMap { cut in
+                    script(of: run[cut.startIndex...]).map { word(letters, cut.startIndex ..< run.endIndex, $0, []) }
+                }
+            }
+            result.append(whole)
         }
+    }
+
+    private static func piece(_ letters: [UInt16], _ range: Range<Int>, in part: Range<Int>) -> LoomSpellingWord? {
+        let touches = range.lowerBound > part.lowerBound && isCode(letters[range.lowerBound - 1]) || range.upperBound < part.upperBound && isCode(letters[range.upperBound])
+        guard !touches, let script = script(of: letters[range]) else { return nil }
+        let parts = letters[range].split(whereSeparator: isHyphen)
+        return word(letters, range, script, parts.count > 1 ? parts.map { word(letters, $0.indices, script, []) } : [])
     }
 
     private static func word(_ letters: [UInt16], _ range: Range<Int>, _ script: LoomSpellingScript, _ parts: [LoomSpellingWord]) -> LoomSpellingWord {

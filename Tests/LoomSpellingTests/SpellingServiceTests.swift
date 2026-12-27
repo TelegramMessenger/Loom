@@ -51,6 +51,17 @@ final class SpellingServiceTests: XCTestCase {
         XCTAssertEqual(service.asked, [])
     }
 
+    func testAWordWithASignIsAskedWholeWhenItsPieceIsWrong() {
+        let service = Service(), checker = checker(service), text = "pel·lícula pel·licula"
+        _ = checker.misspellings(in: text)
+        XCTAssertEqual(service.asked, ["pel", "lícula", "licula"])
+        service.answer(wrong: ["lícula", "licula"])
+        XCTAssertEqual(checker.misspellings(in: text), [])
+        XCTAssertEqual(service.asked, ["pel·lícula", "pel·licula"])
+        service.answer(wrong: ["pel·licula"])
+        XCTAssertEqual(checker.misspellings(in: text), [15..<21])
+    }
+
     func testRightWordsAnnounceNothing() {
         let service = Service(), checker = checker(service)
         _ = checker.misspellings(in: "hello")

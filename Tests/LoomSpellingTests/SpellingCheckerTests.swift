@@ -40,12 +40,31 @@ final class SpellingCheckerTests: XCTestCase {
     }
 
     func testSignsInsideCatalanAndHebrewWordsAreNoMistakes() throws {
-        let latin = try SpellingSamples.dictionary("SET UTF-8\nTRY ií\n", "6\npel·lícula\npel\nactuel\nle\nétudiant\ncol\n"), hebrew = try SpellingSamples.dictionary("SET UTF-8\n", "4\nמנכ\"ל\nג'ירפה\nהגדרות\nשלום\n")
-        let checker = LoomSpellingChecker { script, done in done([script == .latin ? latin : hebrew]) }
-        XCTAssertEqual(marked(checker, "pel·lícula PEL·LÍCULA étudiant·e·s actuel·le·s מנכ\"ל מנכ״ל ג׳ירפה ב\"הגדרות\" שלום׳הגדרות ב\"שלום-הגדרות"), [])
-        XCTAssertEqual(marked(checker, "pel·licula col·pelk x-pel שלום\"pelk"), ["pel·licula", "pelk", "x-pel", "pelk"])
-        XCTAssertEqual(checker.suggestions(for: "pel·licula").first, "pel·lícula")
-        XCTAssertEqual(marked(checker, "ב\"הגדררות מנכ\"ק"), ["הגדררות", "מנכ"])
+        let catalan = try SpellingSamples.dictionary("SET UTF-8\nTRY ií·\n", "5\npel·lícula\npel\nlel·la\ncol·locar-los\nlos\n")
+        let french = try SpellingSamples.dictionary("SET UTF-8\nTRY esn\nBREAK 2\nBREAK -\nBREAK ·\n", "3\nactuel\nle\nprofessionnel\n")
+        let hebrew = try SpellingSamples.dictionary("SET UTF-8\n", "4\nמנכ\"ל\nג'ירפה\nהגדרות\nשלום\n")
+        let table: [(LoomSpellingDictionary, String, wrong: [String], first: String?)] = [
+            (catalan, "pel·lícula PEL·LÍCULA pel·lícula-pel col·locar-los SQL·LLM", [], nil),
+            (catalan, "pel·licula", ["pel·licula"], "pel·lícula"),
+            (catalan, "pel·lícula-pelk", ["pelk"], "pel"),
+            (catalan, "pelkl·lel·la", ["pelkl·lel·la"], nil),
+            (catalan, "pel·licula-pelk", ["pel·licula", "pelk"], "pel·lícula"),
+            (french, "actuel·le·s professionnel·le actuel·le-actuel", [], nil),
+            (french, "professionel·le·s", ["professionel"], "professionnel"),
+            (french, "acteul·le·s", ["acteul"], "actuel"),
+            (french, "x-actuel·le·s", ["x-actuel"], "actuel"),
+            (french, "actuel·lookng CANCEL·LAT", ["lookng", "CANCEL"], nil),
+            (hebrew, "מנכ\"ל מנכ״ל ג׳ירפה ב\"הגדרות\" ב\"מנכ״ל\" ב׳שלום-הגדרות מנכ\"ל-שלום מנכ\"ל2 א\"ב", [], nil),
+            (hebrew, "מנכ״ל-הגדררות", ["הגדררות"], "הגדרות"),
+            (hebrew, "הגדררות\"שלום2\" abcב\"הגדררות\"", ["הגדררות", "הגדררות"], "הגדרות"),
+            (hebrew, "מנכ\"ק", ["מנכ"], nil),
+        ]
+        XCTAssertEqual(texts("pel\"lícula pel·pel"), ["pel", "lícula", "pel", "pel"])
+        for (dictionary, text, wrong, first) in table {
+            let checker = LoomSpellingChecker { _, done in done([dictionary]) }
+            XCTAssertEqual(marked(checker, text), wrong, text)
+            XCTAssertEqual(wrong.first.flatMap { checker.suggestions(for: $0).first }, first, text)
+        }
     }
 
     func testInvisibleAndUnbreakableHyphensAndLooseMarksAreNoMistakes() throws {
