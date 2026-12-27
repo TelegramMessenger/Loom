@@ -23,6 +23,14 @@ pub struct Tip {
     next: RefCell<Option<SourceId>>,
 }
 
+impl Drop for Tip {
+    fn drop(&mut self) {
+        if let Some(next) = self.next.get_mut().take() {
+            next.remove();
+        }
+    }
+}
+
 impl Tip {
     pub fn new(view: &WebView) -> Rc<Self> {
         let (over, label, style) = (Overlay::new(), Label::new(None), CssProvider::new());
