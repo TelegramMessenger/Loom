@@ -1036,16 +1036,43 @@ impl PageLayout {
             return;
         }
         if let Some(glass) = effects.and_then(|e| e.glass) {
-            let panel = glass.shell(shell);
+            let mut panel = glass.shell(shell);
             let start = pen.into.commands.len() as u32;
-            if glass.shadow {
-                pen.put(Step::Shadow { shell: panel, offset: [0., 1.], radius: 6., color: [0., 0., 0., 0.12] });
-            }
-            let fill = glass.tint.filter(|c| glass.force_blur && glass.custom_tint && c[3] >= 1.).unwrap_or_else(||
-                super::glass_fill(theme, glass.dark, glass.shown_tint(pen.into.glass_tints), glass.strength, pen.into.reduced_transparency));
+            let baked = glass.baked && !pen.into.reduced_transparency;
+            let fill = if baked {
+                let limit = panel.frame.width.min(panel.frame.height) / 2.;
+                let radius = panel.radii[0].round().min(limit).max(0.);
+                panel.radii = [radius; 4];
+                let mut color = glass.baked_fill(theme);
+                if glass.shadow {
+                    let scale = pen.into.shown.map_or(1., |(_, _, grid, _)| grid.backing.max(1.));
+                    let alpha = if glass.dark { 0.32 } else { 0.13 };
+                    pen.put(Step::Shadow { shell: panel, offset: [0., 2. / scale], radius: 5. / scale, color: [0., 0., 0., alpha * color[3]] });
+                    color[3] *= 2. - color[3];
+                }
+                color
+            } else {
+                if glass.shadow {
+                    pen.put(Step::Shadow { shell: panel, offset: [0., 1.], radius: 6., color: [0., 0., 0., 0.12] });
+                }
+                glass.tint.filter(|c| glass.force_blur && glass.custom_tint && c[3] >= 1.).unwrap_or_else(||
+                    super::glass_fill(theme, glass.dark, glass.shown_tint(pen.into.glass_tints), glass.strength, pen.into.reduced_transparency))
+            };
             pen.put(Step::Fill { shell: panel, color: fill });
             if glass.border {
-                let color = if glass.dark { [1., 1., 1., 0.12] } else { [0., 0., 0., 0.06] };
+                if baked {
+                    panel.frame.x -= 0.5;
+                    panel.frame.y -= 0.5;
+                    panel.frame.width += 1.;
+                    panel.frame.height += 1.;
+                    panel.radii = panel.radii.map(|r| r + 0.5);
+                }
+                let color = match (glass.dark, baked) {
+                    (true, true) => [1., 1., 1., 0.08],
+                    (false, true) => [0., 0., 0., 0.05],
+                    (true, false) => [1., 1., 1., 0.12],
+                    (false, false) => [0., 0., 0., 0.06],
+                };
                 let stroke = Stroke { width: 0.5, color, dash: TableRange::default(), phase: 0., trim: None,
                     cap: Cap::Butt, join: Join::Miter };
                 pen.put(Step::Border { shell: panel, stroke });

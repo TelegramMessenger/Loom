@@ -32,6 +32,7 @@ pub struct Prepared<'a> {
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
+    pub departing_pictures: &'a [(bool, Picture)],
     pub hosted_pictures: &'a [(u32, Picture)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
     pub layout: Option<&'a PageLayout>,
@@ -63,6 +64,10 @@ impl Bindings for Prepared<'_> {
 
     fn scene_picture(&self, instance: u32) -> Option<u32> {
         self.scene_pictures.iter().find(|p|p.0 == instance).map(|p|p.1)
+    }
+
+    fn departing_pictures(&self) -> &[(bool, Picture)] {
+        self.departing_pictures
     }
 
     fn hosted_pictures(&self) -> &[(u32, Picture)] {
@@ -224,6 +229,7 @@ impl Bindings for Prepared<'_> {
 #[derive(Default)]
 pub struct PageResources {
     pub steps: Vec<(u32, crate::step_fills::StepFills)>,
+    pub departing_pictures: Vec<(bool, Picture)>,
     pub scene_pictures: Vec<(u32,u32)>,
     pub text: crate::page_text::PageText,
     pub images: crate::page_images::PageImages,
@@ -237,6 +243,7 @@ impl PageResources {
     ) -> PageScene<'a> {
         let revision = snapshot.into();
         prepared.steps = &self.steps;
+        prepared.departing_pictures = &self.departing_pictures;
         prepared.scene_pictures = &self.scene_pictures;
         prepared.text_rows = Some((&self.text, revision));
         prepared.image_rows = Some((&self.images, revision));

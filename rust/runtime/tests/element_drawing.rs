@@ -91,6 +91,10 @@ fn inserted_element_moves_in_the_scene_and_the_retained_display() {
     let id = part.element.0;
     assert_eq!(part.element, part.owner);
     assert!(part.sinks);
+    let mut hosted = loom_runtime::page::hosted::HostedExit::start(
+        page.departure(instance, instance, 0.).unwrap(), "resource", 3.,
+    ).unwrap();
+    assert_eq!(hosted.id(), id);
     let retained = part.retain(painted.step, 3.).unwrap();
     session.step(&[Event::Handler("hide", &[])]).unwrap();
     page.show(&mut session, &mut Host, viewport).unwrap();
@@ -117,6 +121,14 @@ fn inserted_element_moves_in_the_scene_and_the_retained_display() {
         }
     });
     assert!(visited);
+    let mut sampled = false;
+    assert!(hosted.sample(3.5, |resource, pose| {
+        assert_eq!(*resource, "resource");
+        assert_eq!((pose.opacity, pose.scale), (0.5, 0.625));
+        sampled = true;
+    }));
+    assert!(sampled);
+    assert!(!hosted.sample(4., |_, _| unreachable!()));
     assert!(!retiring.begin(4., &[], false, |_| 0., |_| unreachable!()));
 }
 

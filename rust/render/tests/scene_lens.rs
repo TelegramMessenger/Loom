@@ -18,6 +18,7 @@ fn window_glass_uses_the_device_scale_and_rejects_invalid_panels() {
     };
     let style = GlassStyle {
         lens: true,
+        baked: false,
         dark: true,
         follows_system: true,
         radius: Some(18.),

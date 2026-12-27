@@ -569,3 +569,5 @@ impl<'doc> Page<'doc> {
         Ok(())
     }
 }
+
+pub mod hosted;

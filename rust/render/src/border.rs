@@ -88,7 +88,7 @@ fn normalize(pattern: &[f64], result: &mut Vec<f64>) -> bool {
     true
 }
 
-fn contour(out: &mut Stroke, frame: Frame, radii: [f64; 4], arc: f64) {
+pub fn contour(out: &mut Stroke, frame: Frame, radii: [f64; 4], arc: f64) {
     let mut emit = |verb, values: &[f64]| {
         out.verbs.push(verb);
         out.points.extend(values.iter().map(|v| *v as f32))

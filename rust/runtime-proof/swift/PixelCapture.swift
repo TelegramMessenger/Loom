@@ -41,7 +41,7 @@ enum PixelCapture {
         defer { try? FileManager.default.removeItem(at: file) }
         (self.time, paintedScale) = (time, nil)
         guard loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { w,h,s,_ in
-            guard let screen = PixelCapture.painting else { return }
+            guard s == Float(PixelCapture.scale), let screen = PixelCapture.painting else { return }
             if PixelCapture.whiteHost { loom_quad(0, 0, w, h, 0, 0, 0, 0, 0xffffffff, 0, 0) }
             PixelCapture.unbound.removeAll(keepingCapacity: true)
             screen.frame(CGSize(width: Double(w), height: Double(h)), scale: Double(s), time: PixelCapture.time)

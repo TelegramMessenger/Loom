@@ -2,6 +2,7 @@
 
 pub mod clip;
 pub mod geometry;
+pub mod hosted_exit;
 
 pub use loom_runtime::model::{Frame, TableRange};
 pub mod bindings;
