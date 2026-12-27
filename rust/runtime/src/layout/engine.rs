@@ -14,6 +14,9 @@ pub struct TextAnswer {
 
 pub trait Measurer {
     fn text(&mut self, tree: &Tree, element: u32, max_width: f64) -> TextAnswer;
+    fn text_size_only(&self) -> bool {
+        false
+    }
     fn text_broke(&mut self, _tree: &Tree, _element: u32) -> Option<bool> {
         None
     }
@@ -1296,7 +1299,7 @@ impl<M: Measurer> Pass<'_, M> {
             } else {
                 previous == width_key(inner.width) || (previous.is_finite() && inner.width >= floor)
             };
-            if !matched {
+            if !matched && (previous.is_nan() || !self.host.text_size_only()) {
                 self.measure_text(e, inner.width, true);
             }
         } else {

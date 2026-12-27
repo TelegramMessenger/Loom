@@ -33,10 +33,10 @@ use loom_render::{
     runtime::{DisplayLayer, Op, PageLayout, Rgba, RuntimeFrame, packed},
     scene_content::FieldLabels,
     stroke::{Stroke as Outline, StrokeOutlines, Trim},
+    turns::{Projection, even, turned_scale, uniform},
 };
 
 const BLACK: Rgba = [0., 0., 0., 1.];
-const STEADY: f64 = 4096.;
 const SWEEP_STEPS: i32 = 12;
 const FADE_LEVELS: [f32; 32] = [
     1.,
@@ -93,10 +93,6 @@ struct Look {
     fades: bool,
     deep: Option<Projection>,
 }
-
-#[path = "projected.rs"]
-mod projected;
-use projected::Projection;
 
 #[path = "desktop_lens.rs"]
 mod desktop_lens;
@@ -159,21 +155,6 @@ pub(super) fn page(
         }
     }
     Ok(())
-}
-
-fn even(t: Affine) -> bool {
-    t.b.abs() < 1e-9 && t.c.abs() < 1e-9 && t.a > 0. && (t.a - t.d).abs() <= t.a * 1e-4
-}
-
-fn uniform(t: Affine) -> bool {
-    let (x, y) = (t.a.hypot(t.b), t.c.hypot(t.d));
-    let near = |a: f64, b: f64| (a - b).abs() <= 1e-4 * x.max(y);
-    x > 0. && near(x, y) && (t.a * t.c + t.b * t.d).abs() <= 1e-4 * x * y
-}
-
-fn detail(t: Affine) -> f64 {
-    t.magnitude()
-        .max(t.a.hypot(t.b).max(t.c.hypot(t.d)).min(1.))
 }
 
 fn scaled(size: f64) -> Affine {
@@ -472,11 +453,7 @@ fn turned(
     if t.inverse().is_none() {
         return Ok(false);
     }
-    let size = if uniform(t) {
-        ((t.magnitude() * STEADY).round() / STEADY).max(1. / STEADY)
-    } else {
-        ((detail(t) * 16.).round() / 16.).max(1. / 16.)
-    };
+    let size = turned_scale(t);
     let turn = scaled(1. / size).then(moved(x, y)).then(t);
     if !turn.is_finite() || !host::soft::loom_turn_begin() {
         return Ok(false);
@@ -1439,13 +1416,31 @@ impl Painter<'_> {
                         height: f64::from(host::media::loom_image_height(asset.handle)) / scale,
                     }
                 } else { asset.size };
+                let ink = if batch.depth == 0
+                    && let [command] = self.scene.commands[body.clone()]
+                    && command.element == owner
+                    && self.layout.is_none_or(|p| p.is_bare_fill(owner))
+                    && let Step::Fill { shell, color } = command.step
+                    && shell.radii == [0.; 4]
+                    && shell.frame == bounds
+                {
+                    Some(packed(color, 1.))
+                } else {
+                    None
+                };
+                if ink.is_some_and(|ink| ink & 0xff == 0) {
+                    return Ok(());
+                }
                 let picture = Picture {
                     handle: asset.handle, time: asset.time,
                     shape: BoxShape { frame: bounds, ..Default::default() },
-                    image: bounds, tint: Some(0xffffffff), opacity: 1., grows: asset.grows,
+                    image: bounds, tint: Some(ink.unwrap_or(0xffffffff)), opacity: 1., grows: asset.grows,
                 };
                 drawing.prepare(picture, Placement::parse(slice.as_deref().unwrap_or("fit")).unwrap_or_default(),
                     size, canvas.t, stage(|s| f64::from(s.scale)), asset.viewport)?;
+                if ink.is_some() {
+                    return list(batch, canvas, drawing.list(), canvas.alpha);
+                }
                 image = Some(drawing);
             } else if let Some(fallback) = fallback {
                 kind = *fallback;

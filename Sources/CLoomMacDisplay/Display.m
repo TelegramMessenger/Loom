@@ -1043,7 +1043,6 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
 
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale {
     _fallbackReason = nil;
-#if DEBUG
     if (!_enabled) _fallbackReason = @"Rust UI is switched off";
     else if (!NSThread.isMainThread) _fallbackReason = @"Core Animation requires the main thread";
     else if (!loom_ca_open || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
@@ -1054,9 +1053,6 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         if (result < 2) return result;
         if (!_fallbackReason) _fallbackReason = @"Unsupported drawing command or unavailable page handle";
     }
-#else
-    _fallbackReason = @"Rust UI requires a Debug build";
-#endif
     return LoomMacDisplayResultFallback;
 }
 @end

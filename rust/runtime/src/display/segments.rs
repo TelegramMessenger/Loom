@@ -188,7 +188,7 @@ impl SegmentTitles {
         layout
     }
 
-    fn style(&self, frame: Frame, rtl: bool) -> Style {
+    pub(crate) fn style(&self, frame: Frame, rtl: bool) -> Style {
         Style {
             size: Point {
                 x: frame.width,
@@ -361,6 +361,12 @@ impl Strip {
 }
 
 impl super::Scene {
+    pub(crate) fn scroll_titles(&mut self, id: crate::identity::InstanceId, offset: f64) {
+        if let Some(strip) = self.strips.get_mut(&id) {
+            strip.state.scroll(offset);
+        }
+    }
+
     pub fn segment_offset(&self, page: &PageLayout, element: u32) -> f64 {
         if page.segment_titles(element).is_none() {
             return 0.;

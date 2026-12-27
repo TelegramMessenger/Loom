@@ -361,7 +361,7 @@ public final class LoomShaders {
         autoreleasepool {
             batched {
                 for state in s.states.all {
-                    if let renderer, state.fill, state.hostRenderer !== renderer { continue }
+                    if let renderer, state.fill || renderer.isPiece, state.hostRenderer !== renderer { continue }
                     if let inputs = state.inputs, renderer == nil || inputs.renderer === renderer { inputs.refresh() }
                     state.refresh()
                 }
@@ -668,6 +668,35 @@ final class LoomStillShaderCache {
         for key in idle { entries[key] = nil }
         idle.removeAll()
         idleBytes = 0
+    }
+}
+
+enum LoomCaptureRenderers {
+    private static let limit = 12
+    private static let idle: TimeInterval = 5
+    private static var free: [(space: CGColorSpace, queue: ObjectIdentifier, renderer: CARenderer)] = []
+    private static var uses = 0
+
+    static func take(_ target: MTLTexture, space: CGColorSpace, queue: MTLCommandQueue) -> CARenderer {
+        guard #available(macOS 10.14, *) else { return CARenderer(mtlTexture: target, options: [kCARendererColorSpace: space]) }
+        let id = ObjectIdentifier(queue)
+        let renderer: CARenderer
+        if let index = free.lastIndex(where: { $0.space === space && $0.queue == id }) {
+            renderer = free.remove(at: index).renderer
+            renderer.setDestination(target)
+        } else {
+            renderer = CARenderer(mtlTexture: target, options: [kCARendererColorSpace: space, kCARendererMetalCommandQueue: queue])
+        }
+        return renderer
+    }
+
+    static func give(_ renderer: CARenderer, space: CGColorSpace, queue: MTLCommandQueue) {
+        renderer.layer = nil
+        guard #available(macOS 10.14, *), free.count < limit else { return }
+        free.append((space, ObjectIdentifier(queue), renderer))
+        uses += 1
+        let last = uses
+        DispatchQueue.main.asyncAfter(deadline: .now() + idle) { if last == uses { free.removeAll() } }
     }
 }
 
@@ -1110,10 +1139,7 @@ final class LoomShaderState {
         }
         if renderer == nil || renderer!.bounds.width != CGFloat(pw) || renderer!.bounds.height != CGFloat(ph) || rendererSpace !== space {
             rendererSpace = space
-            renderer = texture.map { target in
-                if #available(macOS 10.14, *) { return CARenderer(mtlTexture: target, options: [kCARendererColorSpace: space, kCARendererMetalCommandQueue: queue]) }
-                return CARenderer(mtlTexture: target, options: [kCARendererColorSpace: space])
-            }
+            renderer = texture.map { LoomCaptureRenderers.take($0, space: space, queue: queue) }
             renderer?.layer = canvas
             renderer?.bounds = CGRect(x: 0, y: 0, width: pw, height: ph)
         }
@@ -1128,6 +1154,7 @@ final class LoomShaderState {
         guard let renderer = renderer, let texture = texture, texture.width == Int(renderer.bounds.width), texture.height == Int(renderer.bounds.height) else { return }
         renderer.renderCaptureFrame()
         self.renderer = nil
+        if let rendererSpace, let queue = LoomShaders.shared.queue { LoomCaptureRenderers.give(renderer, space: rendererSpace, queue: queue) }
         captures += 1
         if LoomShaderState.keepsCaptures { lastCapture = LoomShaders.readBack(texture) }
     }

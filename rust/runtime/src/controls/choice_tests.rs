@@ -1,0 +1,310 @@
+use crate::{
+    access::{AccessHost, AccessNode, Role},
+    controls::{
+        Point,
+        actions::Tap,
+        batch::{Input, TimedInput},
+        wheel::Phase,
+    },
+    layout::{
+        box_model::Size,
+        engine::TextAnswer,
+        page::{TextHost, TextItem},
+    },
+    model::Trust,
+    page::{AccessAction, Page, Surface},
+    session::{Event, Input as Argument},
+};
+
+struct Host;
+
+impl AccessHost for Host {}
+
+impl TextHost for Host {
+    fn segment_width(&mut self, label: &str, _: f32) -> Option<f64> {
+        Some(label.len() as f64 * 7.)
+    }
+
+    fn marker_width(&mut self, size: f32) -> Option<f64> {
+        Some(if size == 11. { 8. } else { 10. })
+    }
+
+    fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+        TextAnswer {
+            size: Size::default(),
+            reusable: true,
+        }
+    }
+
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+}
+
+struct Test {
+    page: Page<'static>,
+    surface: Surface,
+}
+
+impl Test {
+    fn new(right_to_left: bool) -> Self {
+        let text = include_str!("../../tests/fixtures/choices.txt").trim();
+        let bytes: Vec<_> = (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect();
+        let surface = Surface {
+            viewport: Size {
+                width: 180.,
+                height: 300.,
+            },
+            now: 1.,
+            right_to_left,
+            ..Default::default()
+        };
+        let page = Page::open_bytes(bytes.leak(), Trust::App, &[], &[], surface, &mut Host);
+        Self {
+            page: page.unwrap(),
+            surface,
+        }
+    }
+
+    fn state(&self) -> Vec<String> {
+        let session = self.page.snapshot().unwrap().session;
+        let text = |v: &_| session.values().text(*v).unwrap().to_string();
+        session.state().iter().map(text).collect()
+    }
+
+    fn wait(&mut self, seconds: f64) -> bool {
+        self.surface.now += seconds;
+        let snapshot = self.page.step(&[], &[], self.surface, &mut Host);
+        snapshot.unwrap().moves_on
+    }
+
+    fn busy(&mut self, on: bool) {
+        let event = Event::Handler("work", &[Argument::Bool(on)]);
+        self.page
+            .step(&[event], &[], self.surface, &mut Host)
+            .unwrap();
+    }
+
+    fn send(&mut self, event: Input<'_>) {
+        let input = TimedInput {
+            time: self.surface.now,
+            event,
+        };
+        let zero = Point::default();
+        let tap = |_, _, _| Tap {
+            local: zero,
+            window: zero,
+            modifiers: 0,
+        };
+        self.page
+            .step_inputs(&[], &[input], self.surface, &mut Host, tap)
+            .unwrap();
+    }
+
+    fn point(&self, x: f64, y: f64) -> Point {
+        let x = if self.surface.right_to_left {
+            180. - x
+        } else {
+            x
+        };
+        Point { x, y }
+    }
+
+    fn press(&mut self, x: f64, y: f64) {
+        let point = self.point(x, y);
+        self.send(Input::ClickPress { point, clicks: 1 });
+    }
+
+    fn drag(&mut self, x: f64, y: f64) {
+        let point = self.point(x, y);
+        self.send(Input::MovePress {
+            point,
+            threshold: 3.,
+        });
+    }
+
+    fn release(&mut self, x: f64, y: f64, cancelled: bool) {
+        self.send(Input::Release {
+            point: self.point(x, y),
+            window_local: None,
+            cancelled,
+        });
+    }
+
+    fn click(&mut self, x: f64, y: f64) {
+        self.press(x, y);
+        self.release(x, y, false);
+    }
+
+    fn wheel(&mut self, y: f64, dy: f64, precise: bool) {
+        self.send(Input::Wheel {
+            point: Point { x: 90., y },
+            dx: 0.,
+            dy,
+            phase: Phase::None,
+            momentum: Phase::None,
+            precise,
+            modifiers: 0,
+            inverted: false,
+        });
+    }
+}
+
+const LOG: usize = 0;
+const TAB: usize = 2;
+const WIDE: usize = 3;
+const HELD: usize = 4;
+const STEP: usize = 5;
+const MARK: usize = 6;
+const LEVEL: usize = 7;
+
+#[test]
+fn segments_choose_by_press_and_drag() {
+    for right_to_left in [false, true] {
+        let mut test = Test::new(right_to_left);
+        test.click(150., 15.);
+        assert_eq!(test.state()[TAB], "2");
+        assert_eq!(test.state()[LOG], "ct");
+        test.click(150., 15.);
+        assert_eq!(test.state()[LOG], "ctt");
+        test.press(150., 15.);
+        test.drag(90., 15.);
+        test.drag(35., 60.);
+        assert_eq!(test.state()[TAB], "2");
+        test.release(35., 60., false);
+        assert_eq!(test.state()[TAB], "0");
+        test.press(150., 15.);
+        test.release(150., 60., false);
+        test.press(150., 15.);
+        test.release(150., 15., true);
+        assert_eq!(test.state()[TAB], "0");
+        test.click(150., 285.);
+        assert_eq!(test.state()[HELD], "0");
+    }
+}
+
+#[test]
+fn wide_titles_scroll_under_the_finger_and_choose_what_is_shown() {
+    for right_to_left in [false, true] {
+        let mut test = Test::new(right_to_left);
+        test.press(170., 45.);
+        test.drag(20., 45.);
+        test.release(20., 45., false);
+        assert_eq!(test.state()[WIDE], "0");
+        test.click(170., 45.);
+        assert_eq!(test.state()[WIDE], "2");
+        test.press(170., 45.);
+        test.drag(-300., 45.);
+        test.release(-300., 45., false);
+        test.click(170., 45.);
+        assert_eq!(test.state()[WIDE], "3");
+    }
+}
+
+#[test]
+fn a_step_is_reported_when_the_thumb_has_settled() {
+    for right_to_left in [false, true] {
+        let mut test = Test::new(right_to_left);
+        test.press(20., 124.);
+        test.drag(160., 124.);
+        test.release(160., 124., false);
+        assert_eq!(test.state()[STEP], "0");
+        assert!(test.wait(0.41));
+        assert_eq!(test.state()[STEP], "0");
+        test.wait(0.02);
+        assert_eq!(test.state()[STEP], "3");
+        assert_eq!(test.state()[LOG], "s");
+        assert!(!test.wait(1.));
+        test.click(20., 124.);
+        test.wait(0.2);
+        test.click(160., 124.);
+        assert!(!test.wait(1.));
+        assert_eq!(test.state()[LOG], "s");
+    }
+}
+
+#[test]
+fn markers_move_the_steps_and_the_place_that_takes_a_press() {
+    let mut test = Test::new(false);
+    test.click(10., 164.);
+    test.click(167., 164.);
+    assert!(!test.wait(0.5));
+    test.click(90., 164.);
+    test.wait(0.5);
+    assert_eq!(test.state()[MARK], "2");
+}
+
+#[test]
+fn a_busy_choice_ends_its_press() {
+    let mut test = Test::new(false);
+    for (y, slot) in [(75., HELD), (124., STEP)] {
+        test.busy(true);
+        test.press(150., y);
+        test.busy(false);
+        test.release(150., y, false);
+        test.press(150., y);
+        test.busy(true);
+        test.release(150., y, false);
+        test.busy(false);
+        test.wait(1.);
+        assert_eq!(test.state()[slot], "0");
+        test.click(150., y);
+        test.wait(1.);
+        assert_ne!(test.state()[slot], "0");
+    }
+}
+
+#[test]
+fn an_arrow_key_goes_on_from_the_step_that_waits() {
+    let mut test = Test::new(false);
+    test.click(115., 124.);
+    for _ in 0..8 {
+        test.send(Input::Traverse { forward: true });
+        if test.state()[STEP] == "0" {
+            test.send(Input::Key("right"));
+        }
+    }
+    assert_eq!(test.state()[STEP], "3");
+    assert!(!test.wait(0.5));
+    assert_eq!(test.state()[LOG], "s");
+}
+
+#[test]
+fn an_accessibility_step_goes_on_from_the_step_that_waits() {
+    let mut test = Test::new(false);
+    test.surface.accessibility = true;
+    test.click(65., 124.);
+    let snapshot = test.page.snapshot().unwrap();
+    let slider = |n: &AccessNode| n.role == Role::Slider;
+    let row = snapshot.access.iter().position(slider).unwrap() as u32;
+    let revision = snapshot.revision;
+    let action = AccessAction::Increment;
+    let tap = Tap {
+        local: Point::default(),
+        window: Point::default(),
+        modifiers: 0,
+    };
+    let done = test
+        .page
+        .accessibility_action(revision, row, action, tap, &mut Host);
+    assert!(done.unwrap());
+    assert_eq!(test.state()[STEP], "2");
+    test.wait(0.5);
+    assert_eq!(test.state()[STEP], "2");
+}
+
+#[test]
+fn the_wheel_moves_a_vertical_slider() {
+    let mut test = Test::new(false);
+    test.wheel(220., 7., true);
+    let first: f64 = test.state()[LEVEL].parse().unwrap();
+    assert!((first - 60.).abs() < 1e-9, "{first}");
+    test.wheel(220., -14., false);
+    let second: f64 = test.state()[LEVEL].parse().unwrap();
+    assert!((second - 40.).abs() < 1e-9, "{second}");
+    test.wheel(150., -14., true);
+    assert_eq!(test.state()[LEVEL], second.to_string());
+}

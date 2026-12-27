@@ -60,9 +60,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     let pipeline: LoomPipeline
     let renderer: Renderer
     let content = CALayer()
-    #if DEBUG
     private(set) var rustPage: LoomRustPage?
-    #endif
     weak var renderLayerHost: CALayer?
     var interactionProxies: [String: LoomInteractionView] = [:]
     var interactionHidden: Set<String> = []
@@ -646,9 +644,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         case .recolor:
             themeStats.recolored += 1
             if recolor() || !resizedImages.isEmpty { update(force: true) } else {
-                #if DEBUG
                 syncRustPage(.theme)
-                #endif
             }
         case .redraw:
             themeStats.full += 1
@@ -1718,9 +1714,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if !updating, tokens.isStale(in: runtime) {
             applyTheme(LoomThemeRequest(tokenBase ?? appliedTheme))
         }
-        #if DEBUG
         if LoomRustPage.isOn, rustPage?.hasFailed != true { renderer.restRows(true, in: runtime.root) }
-        #endif
         let first = !committed
         let wasUpdating = updating
         defer { if !wasUpdating, !scrollRequests.isEmpty { performScrollRequests() } }
@@ -1936,21 +1930,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if first, scheduled { scheduleFlush() }
         guard finishLazyRowRemovals(removed) else { return }
         anchoredPopover?.refreshAnchor(settled: !contentResized)
-        #if DEBUG
         syncRustPage(.update, swift: (t3 - t0) * 1000)
-        #endif
         onUpdate?(metrics)
         checkLoadMore()
     }
 
-    #if DEBUG
     private func syncRustPage(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
         guard LoomRustPage.isOn else { return }
         let page = rustPage ?? LoomRustPage(self)
         rustPage = page
         page.sync(reason, swift: swift)
     }
-    #endif
 
     func drawForItself(_ element: Element) {
         if renderer.wake(element) { renderer.render(runtime.root, removed: [], animation: 0) }
@@ -5190,14 +5180,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     func applyScroll(_ e: Element) {
         let hostsViews = !natives.isEmpty
         LoomFrameCommit.frame(bracket: hostsViews, drains: !updating) {
-            #if DEBUG
             let start = CACurrentMediaTime(), spent = LoomRustTimes.spent
-            #endif
             applyScrollStep(e)
             placeFocusRing()
-            #if DEBUG
             if rustPage?.isLive == true { rustPage?.sync(.scroll, swift: (CACurrentMediaTime() - start) * 1000 - LoomRustTimes.spent + spent) }
-            #endif
         }
     }
 
@@ -5552,6 +5538,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window { LoomWindowScale.shared.attach(self, to: window) }
+        if window != nil { rustPage?.enterWindow() }
         #if (DEBUG || LOOM_BENCH) && os(macOS)
         if let window { LoomGPUIHost.attach(window) }
         #endif

@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 import ImageIO
 
@@ -95,4 +94,3 @@ enum LoomRustCompare {
         return "\(count) of \(first.width * first.height) pixels, up to \(largest), box \(minX) \(minY) \(maxX - minX + 1) \(maxY - minY + 1), picture \(name)"
     }
 }
-#endif

@@ -2332,6 +2332,7 @@ Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), paused: true) {
                 asked.push(name.to_owned());
                 PanelTexture::sprite(2, 2, vec![255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255]).ok()
             },
+            |_| Ok(None),
         )
         .unwrap();
     assert_eq!(asked, ["resource:particles.png"]);
@@ -2599,6 +2600,115 @@ LOOM_INSTANCE(glyphFill) {
     let center = (image.height / 2 * image.width + image.width / 2) * 4;
     assert_eq!(&image.pixels[center..center + 4], &[255, 0, 0, 255]);
     assert_eq!(&image.pixels[0..4], &[0, 0, 0, 0]);
+}
+
+#[test]
+fn a_shader_reads_the_picture_of_the_element_it_names() {
+    use loom_render::scene_pictures::{FillPicture, ScenePictures, ShownTexture};
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+ZStack {
+    Rect().fill("#ffffff").frame(width: 2, height: 1).id("art:1").opacity(0)
+    MetalView("copied", textures: [["element": "art:1", "wrap": "clamp", "filter": "trilinear"]])
+        .frame(width: 8, height: 8)
+}.frame(width: 8, height: 8)
+
+shader copied """
+LOOM_FILL(copied) {
+    return half4(inputs.sample0(position / u.targetSize));
+}
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 8., height: 8. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+    let picture = FillPicture::new(2, 1, &[red, blue].concat(), false).unwrap();
+    let mut asked = Vec::new();
+    let mut pictures = ScenePictures::default();
+    pictures
+        .prepare_with_sprites(&snap, 1., true, |_, _| Ok(None), |_| None, |texture| {
+            asked.push((texture.consumer, texture.id.to_string(), texture.is_reduced));
+            Ok(Some(ShownTexture { picture: picture.clone(), is_moving: false }))
+        })
+        .unwrap();
+    let tree = &snap.layout.layout.tree;
+    let consumer = tree.nodes.iter().position(|node| node.frame.width == 8. && node.kids.count == 0).unwrap();
+    assert_eq!(asked, [(consumer as u32, "art:1".to_string(), true)]);
+    let image = pictures.images().first().unwrap();
+    assert_eq!((image.width, image.height), (8, 8));
+    let row = &image.pixels[4 * 8 * 4..5 * 8 * 4];
+    assert_eq!((&row[4..8], &row[24..28]), (&red[..], &blue[..]));
+}
+
+#[test]
+fn a_texture_shows_the_element_with_its_name_but_never_a_hidden_or_protected_one() {
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+VStack(spacing: 0) {
+    ZStack { Rect().fill("#ff0000").frame(width: 10, height: 5).id("art") }.opacity(0)
+    ZStack { Rect().frame(width: 10, height: 5).id("in hidden") }.hidden(true)
+    ZStack { Rect().frame(width: 10, height: 5).id("in protected") }.preventsCapture()
+    ZStack { Rect().frame(width: 10, height: 5).preventsCapture() }.id("with protected")
+    ZStack { MetalView("copied").frame(width: 8, height: 8).id("consumer") }.id("around")
+}.frame(width: 40, height: 60)
+
+shader copied """
+LOOM_FILL(copied) { return half4(1); }
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 40., height: 60. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let nodes = &snap.layout.layout.tree.nodes;
+    let consumer = nodes.iter().position(|node| node.frame.width == 8. && node.kids.count == 0).unwrap() as u32;
+    let source = |id| snap.layout.texture_source(consumer, id);
+    let art = source("art").unwrap();
+    assert_eq!((nodes[art as usize].frame.width, nodes[art as usize].frame.height), (10., 5.));
+    for id in ["in hidden", "in protected", "with protected", "consumer", "around", "nowhere"] {
+        assert_eq!(source(id), None, "{id}");
+    }
+}
+
+#[test]
+fn an_element_is_drawn_alone_for_a_texture_without_its_own_place_and_opacity() {
+    use loom_render::drawing::{Effect, Step};
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#ff0000").frame(width: 4, height: 5).opacity(0.25)
+    }.frame(width: 10, height: 5).id("art").opacity(0.5).blur(3).rotation(30).offset(x: 7, y: 9)
+    MetalView("copied").frame(width: 8, height: 8)
+}.frame(width: 40, height: 60)
+
+shader copied """
+LOOM_FILL(copied) { return half4(1); }
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 40., height: 60. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let nodes = &snap.layout.layout.tree.nodes;
+    let consumer = nodes.iter().position(|node| node.frame.width == 8. && node.kids.count == 0).unwrap() as u32;
+    let art = snap.layout.texture_source(consumer, "art").unwrap();
+    let mut display = Display::default();
+    let size = display.show_texture(snap.layout, art, Grid::default()).unwrap();
+    assert_eq!((size.width, size.height), (10., 5.));
+    let steps: Vec<_> = display.drawing().unwrap().commands.iter().map(|command| command.step).collect();
+    let effects: Vec<_> = steps
+        .iter()
+        .filter_map(|step| if let Step::Group { effect, .. } = step { Some(*effect) } else { None })
+        .collect();
+    assert!(matches!(effects[..], [Effect::Opacity(0.25)]), "{effects:?}");
+    let fills: Vec<_> = steps
+        .iter()
+        .filter_map(|step| if let Step::Fill { shell, .. } = step { Some(shell.frame) } else { None })
+        .collect();
+    assert_eq!(fills, [Frame { x: 0., y: 0., width: 4., height: 5. }]);
 }
 
 #[test]
@@ -2930,4 +3040,43 @@ Segments(
         .step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room)
         .unwrap();
     assert!((opacity_of(disabled.display.drawing().unwrap()) - 0.36).abs() < 1e-6);
+}
+
+#[test]
+fn pictures_inside_turned_content_have_the_size_the_painter_draws_them_in() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    let sizes = |content: &str, turn: &str, scale: f64| {
+        let source = format!(
+            r##"
+shader plain """
+LOOM_FILL(plain) {{
+    return half4(1);
+}}
+"""
+
+ZStack {{
+    ZStack {{
+        {content}.frame(width: 40, height: 40)
+    }}.frame(width: 40, height: 40){turn}
+}}.frame(width: 80, height: 80)
+"##
+        );
+        let bytes = compiled(&source);
+        let surface = Surface { viewport: Size { width: 80., height: 80. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let mut pictures = ScenePictures::default();
+        pictures.prepare_frame(&page.snapshot().unwrap(), scale, true).unwrap();
+        pictures.images().iter().map(|image| [image.width, image.height]).collect::<Vec<_>>()
+    };
+    let tilt = "[0.98, 0, -0.2, 0.0005, 0, 1, 0, 0, 0.2, 0, 0.98, -0.0025, 0, 0, 0, 1]";
+    let scene = "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), paused: true) { Mesh(.box).size(2) }";
+    for content in ["MetalView(\"plain\")", scene] {
+        assert_eq!(sizes(content, "", 1.), [[40, 40]]);
+        assert_eq!(sizes(content, ".rotation(30)", 1.), [[40, 40]]);
+        assert_eq!(sizes(content, ".scale(x: 1.3, y: 1)", 1.), [[45, 45]]);
+        assert_eq!(sizes(content, &format!(".transform(matrix: {tilt})"), 1.), [[50, 50]]);
+        assert_eq!(sizes(content, &format!(".transform(matrix: {tilt})"), 2.), [[100, 100]]);
+        assert_eq!(sizes(content, &format!(".transform(matrix: {tilt}).scale(2)"), 1.), [[90, 90]]);
+    }
 }

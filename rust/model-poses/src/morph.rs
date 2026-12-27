@@ -3,6 +3,7 @@ use crate::clip::MorphTrack;
 use loom_model_payload as payload;
 use loom_scene_3d::Submesh;
 use loom_terrain_particles::rig_math::{Vec3, add, length, scale};
+use std::ops::Range;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -17,12 +18,25 @@ const MORPH_TILE: usize = 256;
 pub struct Target {
     count: usize,
     vertices: Vec<u32>,
+    rows: Rows,
+}
+
+#[cfg(target_arch = "aarch64")]
+#[derive(Debug, Default)]
+struct Rows {
     mx: Vec<f32>,
     my: Vec<f32>,
     mz: Vec<f32>,
     tx: Vec<f32>,
     ty: Vec<f32>,
     tz: Vec<f32>,
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[derive(Debug, Default)]
+struct Rows {
+    moves: Vec<Vec3>,
+    turns: Vec<Vec3>,
 }
 
 #[derive(Debug)]
@@ -85,12 +99,7 @@ impl Target {
         let mut result = Self {
             count,
             vertices: Vec::new(),
-            mx: Vec::new(),
-            my: Vec::new(),
-            mz: Vec::new(),
-            tx: Vec::new(),
-            ty: Vec::new(),
-            tz: Vec::new(),
+            rows: Rows::default(),
         };
         for i in 0..rows {
             let (shift, turn, normal) = get(i);
@@ -105,14 +114,7 @@ impl Target {
             });
             if shift != [0.0; 3] || turn.is_some_and(|turn| turn != [0.0; 3]) {
                 result.vertices.push(i as u32);
-                result.mx.push(shift[0]);
-                result.my.push(shift[1]);
-                result.mz.push(shift[2]);
-                if let Some(turn) = turn {
-                    result.tx.push(turn[0]);
-                    result.ty.push(turn[1]);
-                    result.tz.push(turn[2]);
-                }
+                result.rows.push(shift, turn);
             }
         }
         if result.vertices.len() == count {
@@ -122,15 +124,12 @@ impl Target {
     }
 
     pub fn deltas(&self) -> impl ExactSizeIterator<Item = (u32, Vec3, Vec3)> + '_ {
-        (0..self.mx.len()).map(|i| {
+        (0..self.rows.len()).map(|i| {
+            let (shift, turn) = self.rows.get(i);
             (
                 self.vertices.get(i).copied().unwrap_or(i as u32),
-                [self.mx[i], self.my[i], self.mz[i]],
-                if i < self.tx.len() {
-                    [self.tx[i], self.ty[i], self.tz[i]]
-                } else {
-                    [0.0; 3]
-                },
+                shift,
+                turn,
             )
         })
     }
@@ -147,6 +146,189 @@ impl MorphVertex for Vertex {
     }
     fn normal(&mut self) -> &mut Vec3 {
         &mut self.normal
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+impl Rows {
+    fn push(&mut self, shift: Vec3, turn: Option<Vec3>) {
+        self.mx.push(shift[0]);
+        self.my.push(shift[1]);
+        self.mz.push(shift[2]);
+        if let Some(turn) = turn {
+            self.tx.push(turn[0]);
+            self.ty.push(turn[1]);
+            self.tz.push(turn[2]);
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.mx.len()
+    }
+
+    fn turned(&self) -> bool {
+        !self.tx.is_empty()
+    }
+
+    fn get(&self, i: usize) -> (Vec3, Vec3) {
+        (
+            [self.mx[i], self.my[i], self.mz[i]],
+            if i < self.tx.len() {
+                [self.tx[i], self.ty[i], self.tz[i]]
+            } else {
+                [0.0; 3]
+            },
+        )
+    }
+
+    fn add_tile(
+        &self,
+        rows: Range<usize>,
+        change: f32,
+        [px, py, pz]: [&mut [f32]; 3],
+        [nx, ny, nz]: [&mut [f32]; 3],
+    ) {
+        let (mx, my, mz) = (
+            &self.mx[rows.clone()],
+            &self.my[rows.clone()],
+            &self.mz[rows.clone()],
+        );
+        for k in 0..rows.len() {
+            px[k] += mx[k] * change;
+            py[k] += my[k] * change;
+            pz[k] += mz[k] * change;
+        }
+        if !self.tx.is_empty() {
+            let (tx, ty, tz) = (
+                &self.tx[rows.clone()],
+                &self.ty[rows.clone()],
+                &self.tz[rows.clone()],
+            );
+            for k in 0..rows.len() {
+                nx[k] += tx[k] * change;
+                ny[k] += ty[k] * change;
+                nz[k] += tz[k] * change;
+            }
+        }
+    }
+
+    fn add<V: MorphVertex>(&self, vertices: &[u32], change: f32, out: &mut [V]) -> bool {
+        let shift = |vertex: &mut V, delta: Vec3| {
+            let p = vertex.position();
+            *p = add(*p, scale(delta, change));
+        };
+        let update = |vertex: &mut V, delta: Vec3, turn: Vec3| {
+            shift(vertex, delta);
+            let n = vertex.normal();
+            *n = add(*n, scale(turn, change));
+        };
+        if vertices.is_empty() {
+            if self.tx.is_empty() {
+                for (i, vertex) in out.iter_mut().enumerate() {
+                    shift(vertex, [self.mx[i], self.my[i], self.mz[i]]);
+                }
+            } else {
+                for (i, vertex) in out.iter_mut().enumerate() {
+                    update(
+                        vertex,
+                        [self.mx[i], self.my[i], self.mz[i]],
+                        [self.tx[i], self.ty[i], self.tz[i]],
+                    );
+                }
+                return true;
+            }
+        } else if self.tx.is_empty() {
+            for (i, &v) in vertices.iter().enumerate() {
+                shift(&mut out[v as usize], [self.mx[i], self.my[i], self.mz[i]]);
+            }
+        } else {
+            for (i, &v) in vertices.iter().enumerate() {
+                update(
+                    &mut out[v as usize],
+                    [self.mx[i], self.my[i], self.mz[i]],
+                    [self.tx[i], self.ty[i], self.tz[i]],
+                );
+            }
+        }
+        false
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+impl Rows {
+    fn push(&mut self, shift: Vec3, turn: Option<Vec3>) {
+        self.moves.push(shift);
+        self.turns.extend(turn);
+    }
+
+    fn len(&self) -> usize {
+        self.moves.len()
+    }
+
+    fn turned(&self) -> bool {
+        !self.turns.is_empty()
+    }
+
+    fn get(&self, i: usize) -> (Vec3, Vec3) {
+        (
+            self.moves[i],
+            self.turns.get(i).copied().unwrap_or_default(),
+        )
+    }
+
+    fn add_tile(
+        &self,
+        rows: Range<usize>,
+        change: f32,
+        [px, py, pz]: [&mut [f32]; 3],
+        [nx, ny, nz]: [&mut [f32]; 3],
+    ) {
+        for (((x, y), z), delta) in px.iter_mut().zip(py).zip(pz).zip(&self.moves[rows.clone()]) {
+            *x += delta[0] * change;
+            *y += delta[1] * change;
+            *z += delta[2] * change;
+        }
+        if !self.turns.is_empty() {
+            for (((x, y), z), turn) in nx.iter_mut().zip(ny).zip(nz).zip(&self.turns[rows]) {
+                *x += turn[0] * change;
+                *y += turn[1] * change;
+                *z += turn[2] * change;
+            }
+        }
+    }
+
+    fn add<V: MorphVertex>(&self, vertices: &[u32], change: f32, out: &mut [V]) -> bool {
+        let shift = |vertex: &mut V, delta| {
+            let p = vertex.position();
+            *p = add(*p, scale(delta, change));
+        };
+        let update = |vertex: &mut V, (&delta, &turn): (&Vec3, &Vec3)| {
+            shift(vertex, delta);
+            let n = vertex.normal();
+            *n = add(*n, scale(turn, change));
+        };
+        let pairs = self.moves.iter().zip(&self.turns);
+        if vertices.is_empty() {
+            if self.turns.is_empty() {
+                for (vertex, &delta) in out.iter_mut().zip(&self.moves) {
+                    shift(vertex, delta);
+                }
+            } else {
+                for (vertex, pair) in out.iter_mut().zip(pairs) {
+                    update(vertex, pair);
+                }
+                return true;
+            }
+        } else if self.turns.is_empty() {
+            for (&v, &delta) in vertices.iter().zip(&self.moves) {
+                shift(&mut out[v as usize], delta);
+            }
+        } else {
+            for (&v, pair) in vertices.iter().zip(pairs) {
+                update(&mut out[v as usize], pair);
+            }
+        }
+        false
     }
 }
 
@@ -170,7 +352,7 @@ impl Morph {
         }
         let dense = targets
             .iter()
-            .any(|t| t.vertices.is_empty() && !t.mx.is_empty());
+            .any(|t| t.vertices.is_empty() && t.rows.len() > 0);
         let mut touched = Vec::new();
         if !dense && targets.iter().any(|t| !t.vertices.is_empty()) {
             let mut marks = vec![false; count];
@@ -203,7 +385,7 @@ impl Morph {
             .iter()
             .zip(weights.iter().zip(&self.rest))
             .map(|(target, (weight, rest))| (target.as_ref(), weight - rest))
-            .filter(|(target, change)| *change != 0.0 && !target.mx.is_empty())
+            .filter(|(target, change)| *change != 0.0 && target.rows.len() > 0)
     }
 
     pub fn moves(&self, weights: &[f32]) -> bool {
@@ -259,7 +441,7 @@ impl Morph {
         let mut bz = [0.0f32; MORPH_TILE];
         let mut dense_passes = 0usize;
         for (target, _) in self.active(weights) {
-            if !target.tx.is_empty() {
+            if target.rows.turned() {
                 dense_passes += 1;
             }
         }
@@ -283,20 +465,12 @@ impl Morph {
                 bz[k] = n[2];
             }
             for (target, change) in self.active(weights) {
-                let (mx, my, mz) = (&target.mx[start..end], &target.my[start..end], &target.mz[start..end]);
-                for k in 0..len {
-                    px[k] += mx[k] * change;
-                    py[k] += my[k] * change;
-                    pz[k] += mz[k] * change;
-                }
-                if !target.tx.is_empty() {
-                    let (tx, ty, tz) = (&target.tx[start..end], &target.ty[start..end], &target.tz[start..end]);
-                    for k in 0..len {
-                        nx[k] += tx[k] * change;
-                        ny[k] += ty[k] * change;
-                        nz[k] += tz[k] * change;
-                    }
-                }
+                target.rows.add_tile(
+                    start..end,
+                    change,
+                    [&mut px[..len], &mut py[..len], &mut pz[..len]],
+                    [&mut nx[..len], &mut ny[..len], &mut nz[..len]],
+                );
             }
             if dense_passes > 0 {
                 for k in 0..len {
@@ -379,42 +553,8 @@ impl Morph {
     ) {
         let mut dense_passes = 0;
         for (target, change) in self.active(weights) {
-            let shift = |vertex: &mut V, delta: Vec3| {
-                let p = vertex.position();
-                *p = add(*p, scale(delta, change));
-            };
-            let update = |vertex: &mut V, delta: Vec3, turn: Vec3| {
-                shift(vertex, delta);
-                let n = vertex.normal();
-                *n = add(*n, scale(turn, change));
-            };
-            if target.vertices.is_empty() {
-                if target.tx.is_empty() {
-                    for (i, vertex) in out.iter_mut().enumerate() {
-                        shift(vertex, [target.mx[i], target.my[i], target.mz[i]]);
-                    }
-                } else {
-                    for (i, vertex) in out.iter_mut().enumerate() {
-                        update(
-                            vertex,
-                            [target.mx[i], target.my[i], target.mz[i]],
-                            [target.tx[i], target.ty[i], target.tz[i]],
-                        );
-                    }
-                    dense_passes += 1;
-                }
-            } else if target.tx.is_empty() {
-                for (i, &v) in target.vertices.iter().enumerate() {
-                    shift(&mut out[v as usize], [target.mx[i], target.my[i], target.mz[i]]);
-                }
-            } else {
-                for (i, &v) in target.vertices.iter().enumerate() {
-                    update(
-                        &mut out[v as usize],
-                        [target.mx[i], target.my[i], target.mz[i]],
-                        [target.tx[i], target.ty[i], target.tz[i]],
-                    );
-                }
+            if target.rows.add(&target.vertices, change, out) {
+                dense_passes += 1;
             }
         }
         let normalize = |v: &mut V, i: usize, passes: usize| {
@@ -433,7 +573,7 @@ impl Morph {
         };
         for (target, _) in self
             .active(weights)
-            .filter(|(target, _)| !target.tx.is_empty())
+            .filter(|(target, _)| target.rows.turned())
         {
             for &v in &target.vertices {
                 normalize(&mut out[v as usize], v as usize, 1);

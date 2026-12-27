@@ -75,8 +75,12 @@ impl Codegen<'_> {
         })
     }
 
+    fn target_type(&self, name: &str, scope: &Scope) -> Option<&LoomType> {
+        self.state_type(bound_state(name, scope).as_deref().unwrap_or(name))
+    }
+
     fn item_type(&self, item: &BoundItem) -> Option<LoomType> {
-        let whole = self.file.state_types.get(&item.state)?;
+        let whole = self.state_type(&item.state)?;
         let base = match &item.index {
             Some(_) => whole.element()?.clone(),
             None => whole.clone(),
@@ -94,7 +98,6 @@ impl Codegen<'_> {
         self.spend(stmts.len(), None)?;
         let mut ops = Vec::new();
         let mut scope = scope.clone();
-        let file = self.file.clone();
         for s in stmts {
             match s {
                 Stmt::Local { name, value, mutable, loc, declared } => {
@@ -150,7 +153,7 @@ impl Codegen<'_> {
                 Stmt::Assign(name, e, l) => {
                     self.note_parameter(e, name, false, &scope);
                     if scope.lookup_local(name).is_none()
-                        && let Some(ty) = file.state_types.get(&target(name, &scope))
+                        && let Some(ty) = self.target_type(name, &scope)
                     {
                         self.require_type(e, ty, &scope, Some(*l), 0)?;
                     }
@@ -165,7 +168,7 @@ impl Codegen<'_> {
                 }
                 Stmt::Compound(name, op, e, l) => {
                     let combined = Ast::Binary(*op, Box::new(Ast::Ident(name.clone(), *l)), Box::new(e.clone()));
-                    if let (Some(ty), None) = (file.state_types.get(&target(name, &scope)), scope.lookup_local(name)) {
+                    if let (Some(ty), None) = (self.target_type(name, &scope), scope.lookup_local(name)) {
                         self.require_type(&combined, ty, &scope, Some(*l), 0)?;
                     }
                     if let Some(local) = scope.lookup_mutable(name) {
@@ -176,14 +179,14 @@ impl Codegen<'_> {
                     }
                 }
                 Stmt::Toggle(name, l) => {
-                    if let Some(ty) = file.state_types.get(&target(name, &scope)) {
+                    if let Some(ty) = self.target_type(name, &scope) {
                         self.require_type(&Ast::Literal(Value::Bool(false)), ty, &scope, Some(*l), 0)?;
                     }
                     ops.push(ActionOp::Toggle { slot: self.slot(name, *l, &scope)? });
                 }
                 Stmt::Append(name, e, l) => {
                     self.note_parameter(e, name, true, &scope);
-                    if let Some(element) = file.state_types.get(&target(name, &scope)).and_then(|t| t.element()) {
+                    if let Some(element) = self.target_type(name, &scope).and_then(|t| t.element()) {
                         self.require_type(e, element, &scope, Some(*l), 0)?;
                     }
                     let slot = self.slot(name, *l, &scope)?;
@@ -194,7 +197,7 @@ impl Codegen<'_> {
                     ops.push(ActionOp::Remove { slot, index: self.expr_ref(e, &scope)? });
                 }
                 Stmt::SetIndex(name, i, e, l) => {
-                    if let Some(ty) = file.state_types.get(&target(name, &scope)) {
+                    if let Some(ty) = self.target_type(name, &scope) {
                         if let Some(element) = ty.element() {
                             self.require_type(e, element, &scope, Some(*l), 0)?;
                         } else if let Some(TypeShape::Record(fields)) = self.declaration(ty) {
@@ -213,7 +216,7 @@ impl Codegen<'_> {
                     ops.push(ActionOp::SetIndex { slot, index, expr: self.expr_ref(e, &scope)? });
                 }
                 Stmt::SetField(name, i, f, e, l) => {
-                    if let Some(ty) = file.state_types.get(&target(name, &scope)) {
+                    if let Some(ty) = self.target_type(name, &scope) {
                         let holder = if let Some(index) = i {
                             if let Some(element) = ty.element() { Some(element.clone()) }
                             else if let Some(TypeShape::Record(fields)) = self.declaration(ty) {
@@ -385,8 +388,4 @@ fn bound_item(name: &str, scope: &Scope) -> Option<BoundItem> {
         },
         _ => None,
     }
-}
-
-fn target(name: &str, scope: &Scope) -> String {
-    bound_state(name, scope).unwrap_or_else(|| name.to_string())
 }

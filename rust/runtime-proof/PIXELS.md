@@ -13,6 +13,16 @@ Run `python3 -B rust/runtime-proof/theme_names.py CORPUS/results.jsonl` to list 
 
 Use --picture-catalog DIRECTORY or LOOM_PROOF_PICTURE_CATALOG to supply the same exported app theme bitmaps to both engines. The directory contains day and night variants. Freeze this catalog for the duration of the run and build both recorders with catalog support.
 
+With `--manifest`, `picture_catalog.py` accepts a list of packets in `images.json`. It matches each name against the recorded page's projected images and inline spans. A shared image for the same key and appearance takes precedence. To add a pack to a page-keyed recording, pass `--samples rust/runtime-proof/samples`.
+
+For missing sample pictures, select the recorded rows in a separate manifest beside the original. Inspect the inventory and keep only names that need samples. The following commands make a small landscape per name, appearance and scale. The name determines the colors so a swap is visible. Pass the resulting directory to both recorders through `pixels.py --picture-catalog CATALOG`.
+
+    python3 -B rust/runtime-proof/picture_requests.py CORPUS/selected.jsonl > requests.jsonl
+    python3 -B rust/runtime-proof/sample_pictures.py requests.jsonl PACK
+    python3 -B rust/runtime-proof/picture_catalog.py CATALOG PACK PACK/images.json --manifest CORPUS/selected.jsonl
+
+For a 121-point assistant frost mask, use `rust/runtime-proof/samples` as the pack in the last command. It supplies a duck silhouette with a transparent background at both scales.
+
 The output path must be new. Each row identifies the source and bundle. Each backing scale has a result. A differing frame records its step and the first differing pixel with both RGBA values or the two dimensions. An unavailable capture records the error. Equality requires both independently launched engines to exit successfully after emitting the expected number of complete frames at both scales. Nonuniform frame counts distinguish a visible drawing from a uniform window. Unrecorded inputs are identified separately in the corpus manifest.
 
 The Swift recorder plays each script on LoomRenderer.Screen and paints it into the desktop host. Rust plays the prepared commands through the runtime-proof session, builds its own Display with the requested backing scale, and sends the display to the gpui presenter. Unbound drawing resources can prevent a Rust capture. The comparison measures the desktop capture path on the machine running both executables.

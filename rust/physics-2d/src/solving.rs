@@ -140,7 +140,7 @@ impl Solving {
         for (dst, src) in local.iter_mut().zip(&self.states) {
             let [vx, vy, w] = src.velocity_row();
             dst.motion = F4([vx, vy, w, 0.0]);
-            dst.place = F4([0.0, 0.0, 1.0, 0.0]);
+            dst.place = src.place();
         }
         let groups = self.awake.len().div_ceil(BODIES);
         let Settings { def, h, ref push, ref relax, ref restitution, .. } = self.settings;
@@ -152,6 +152,7 @@ impl Solving {
             speeds.resize(awake.len().div_ceil(LANES), Speeds::default());
             for (bodies, speeds) in awake.chunks(LANES).zip(speeds) {
                 for (lane, &i) in bodies.iter().enumerate() {
+                    local[i as usize].place = F4([0.0, 0.0, 1.0, 0.0]);
                     speeds.set(lane, &self.sims[i as usize], def.gravity, h);
                 }
             }
@@ -214,11 +215,11 @@ impl Solving {
                 run_local(Stage::Restitution(restitution), part.get_mut().unwrap_or_else(PoisonError::into_inner), local);
             }
         }
-        for &i in self.awake.as_slice() {
-            let s = local[i as usize];
-            let dst = &self.states[i as usize];
+        for (s, dst) in local.iter().zip(&self.states) {
             dst.set_velocity_row(s.motion.0[0], s.motion.0[1], s.motion.0[2]);
-            dst.set_place_row(s.place);
+        }
+        for &i in self.awake.as_slice() {
+            self.states[i as usize].set_place_row(local[i as usize].place);
         }
         for g in 0..groups {
             let awake = &self.awake.as_slice()[g * BODIES..];
