@@ -376,3 +376,32 @@ fn sticky_grid_headers_cover_hosted_cells_until_the_next_section_pushes_them_awa
         }
     }
 }
+
+#[test]
+fn a_distant_header_still_triggers_release_at_the_inner_boundary() {
+    let data = bytes("4c4f4f4d04000100000000020102000502000003280604000300060500081100020b0003508800020013000001001100010b0003500013000001020f00012601010201031000022700061803000302030403060308030a030c030e03100312031403160318031a031c031e03200322032403260328032a032c032e28010001040d00010100030001050c000001060700000700");
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    page.row_keep = Some(1.0);
+    let viewport = Size { width: 160.0, height: 80.0 };
+    let mut host = Cells::default();
+    page.show(&mut session, &mut host, viewport).unwrap();
+    let scroll = scroll_of(&page, &session);
+    let id = session.instances().iter()
+        .find(|i| session.lazy_rows(i.identity).is_some())
+        .unwrap().identity;
+    let steps: &[(f64, std::ops::Range<u32>, &[u32])] = &[
+        (400.0, 9..14, &[0]),
+        (80.0, 9..16, &[0]),
+        (1.0, 10..16, &[0]),
+        (1.0, 10..16, &[0]),
+        (-2.0, 10..16, &[0]),
+        (360.0, 20..24, &[]),
+    ];
+    for (delta, range, retained) in steps {
+        page.scroll_by(scroll, *delta);
+        page.show(&mut session, &mut host, viewport).unwrap();
+        assert_eq!(session.lazy_rows(id), Some((24, range.clone())));
+        assert_eq!(session.retained_rows(id), Some(*retained));
+    }
+}

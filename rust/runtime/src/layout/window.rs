@@ -613,14 +613,21 @@ impl PageLayout {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 (a, b) => a.or(b),
             };
+            let covered = next.is_empty() || (next.start >= now.start && next.end <= now.end);
             let maybe_release = releases
                 && seen.as_ref().is_some_and(|seen| {
                     let (Some(low), Some(high)) = (low, high) else { return false };
                     let (keep, slack) = keep_policy(tree, rows, self.margins, self.row_keep);
                     let loose = release_bounds(tree, rows, seen, self.row_keep, keep + slack);
-                    low < loose.0 || high >= loose.1
+                    if low >= loose.0 && high < loose.1 {
+                        return false;
+                    }
+                    if covered && let [row] = retained && header == Some(*row) {
+                        let tight = release_bounds(tree, rows, seen, self.row_keep, keep);
+                        return !now.is_empty() && (now.start < tight.0 || now.end > tight.1);
+                    }
+                    true
                 });
-            let covered = next.is_empty() || (next.start >= now.start && next.end <= now.end);
             let has_header =
                 header.is_none_or(|h| now.contains(&h) || retained.binary_search(&h).is_ok());
             if !maybe_release && covered && has_header {
