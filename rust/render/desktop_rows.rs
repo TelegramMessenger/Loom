@@ -543,6 +543,7 @@ pub(super) struct Laid<'a> {
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
     quote: Option<super::desktop_quotes::Layout>,
+    counts: bool,
     cut_width: Option<f64>,
     narrowest: f64,
     height: f64,
@@ -555,6 +556,7 @@ impl Laid<'_> {
         widths: &'a mut Vec<loom_render::text::MeasuredLine>,
         width: f64,
     ) -> Result<resources::Measured<'a>, Error> {
+        let width = if self.counts { f64::INFINITY } else { width };
         let mut measured = self.block.layout(
             widths,
             width,
@@ -692,15 +694,20 @@ pub(super) fn lay<'a>(
         limit = field.limit();
         cut = if field.wraps() { Cut::End } else { Cut::Clip };
     }
+    let counts = field_lines.is_none() && super::desktop_counter::is_on(request)?;
+    if counts {
+        limit = 1;
+    }
     let (rows, token_color, cut_width, narrowest) = rows(
         cache,
         &request.text,
         &spans,
         font,
-        field_lines.map_or_else(
-            || (request.inner.width - quote.as_ref().map_or(0., |q| q.inset())).max(0.),
-            |lines| lines.width(request.inner.width),
-        ),
+        match field_lines {
+            Some(lines) => lines.width(request.inner.width),
+            None if counts => f64::INFINITY,
+            None => (request.inner.width - quote.as_ref().map_or(0., |q| q.inset())).max(0.),
+        },
         limit,
         cut,
     )?;
@@ -730,6 +737,7 @@ pub(super) fn lay<'a>(
         .map(|q| q.layout(&block, font, line_height, grid.advance() - line_height))
         .transpose()?;
     Ok(Laid {
+        counts,
         cut_width,
         narrowest,
         block,
@@ -895,6 +903,8 @@ pub(super) fn shape(
         } else {
             measured.paint_at(origin, alignment, false, output)?;
         }
+    } else if laid.counts {
+        measured.paint_at(measured.origin(request), request.alignment, request.natural, output)?;
     } else if quote.is_none() {
         measured.paint(request, output)?;
     }
@@ -998,6 +1008,48 @@ mod tests {
                 from = cluster.end;
             }
             assert_eq!(width, Some(visible));
+        }
+    }
+
+    #[test]
+    fn a_counter_wider_than_its_frame_keeps_its_letters_and_other_texts_are_cut() {
+        use loom_render::{
+            list::Trust,
+            page_text::PageText,
+            runtime::{Page, PageSurface, Size},
+        };
+        crate::desktop::text::tests::install_bundled();
+        let hex = "4c4f4f4d040008001c436f756e746572207769646572207468616e20697473206672616d652bd7a2d791d7a8d799d7aa20d790d7a8d795d79bd79420d79ed794d79ed7a1d792d7a8d7aa20d7a9d79cd794024162076c656164696e670663656e74657208747261696c696e670a746f704c656164696e670000000401020101020301020201020000050300050001021b0003028300021c01030a000378000300040001021b0003021c01030a00037800100202270006030501050205032801010200011000022700060305040505050628010001020200010200050701030400000700";
+        let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let surface = PageSurface { viewport: Size { width: 300., height: 400. }, ..PageSurface::default() };
+        let mut measure = super::super::DesktopMeasurer::new(1.);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let mut cache = Paragraphs::default();
+        let mut lines = Vec::new();
+        PageText::default()
+            .prepare_layers(&snapshot, |_, field, request, output| {
+                let mut theme = snapshot.layout.theme.clone();
+                let laid = lay(&mut cache, &request, &mut theme, field, |_| Ok(()), |_, _| Ok(()))?;
+                let mut widths = Vec::new();
+                let width = laid.measured(&mut widths, request.inner.width)?.answer(true).size.width;
+                let cut = laid.rows.iter().any(|row| row.cut.is_some());
+                shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., |_| Ok(()), |_, _| Ok(()))?;
+                let [line] = output.written_lines() else { panic!("{} lines", output.written_lines().len()) };
+                let clip = output.current_clip().map(|clip| clip.width);
+                lines.push((request.text.clone(), cut, width, f64::from(line.x) - request.inner.x, clip));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(lines.len(), 18);
+        for pair in lines.chunks(2) {
+            let [(text, false, wide, left, None), (_, cut, narrow, x, _)] = pair else { panic!("{pair:?}") };
+            assert!(*narrow <= 60., "{pair:?}");
+            if text == "Ab" {
+                assert_eq!((*cut, narrow, x), (false, wide, left));
+            } else {
+                assert!(*cut && *wide > 60. && (0. ..1.).contains(left), "{pair:?}");
+            }
         }
     }
 
