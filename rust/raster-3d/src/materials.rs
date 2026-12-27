@@ -16,6 +16,7 @@ pub struct MaterialFrame {
 
 impl Renderer {
     pub fn materials(&mut self, scene: Scene, width: usize, height: usize) -> Result<MaterialFrame, Error> {
+        self.refinement = None;
         Self::area(&scene, width, height)?;
         if scene.view.ascii
             || scene.view.linear

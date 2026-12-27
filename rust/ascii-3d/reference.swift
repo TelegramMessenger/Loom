@@ -106,11 +106,7 @@ struct Record {
     }
 
     mutating func cells(_ values: [AsciiCell3D]) {
-        int(values.count)
-        for cell in values {
-            word((cell.inkWord & 0xffffff) | UInt32(cell.glyph) << 24)
-            word((cell.paperWord & 0xffffff) | UInt32(cell.modeCode) << 24)
-        }
+        array(values)
     }
 }
 
@@ -157,6 +153,9 @@ extension AsciiImage3D {
 }
 
 func randomImages() {
+    #if ASCII_BRIDGE
+    var pass = AsciiBridge3D()
+    #endif
     var random = AsciiRandom(state: 1731)
     var analyzer = AsciiCells3D()
     for k in 0..<500 {
@@ -184,8 +183,14 @@ func randomImages() {
         let detail = analyzer.refine(f, glyphs: fine?.glyphs ?? atlas.glyphs, parent: coarse)
         let image = AsciiImage3D(frame: f, atlas: atlas, coarse: coarse, fine: fine, detail: detail)
         var pixels: [UInt8] = []
-        image.capture(width: cols * f.cellWidth - random.below(f.cellWidth),
-                      height: rows * f.cellHeight - random.below(f.cellHeight), pixels: &pixels)
+        let w = cols * f.cellWidth - random.below(f.cellWidth)
+        let h = rows * f.cellHeight - random.below(f.cellHeight)
+        image.capture(width: w, height: h, pixels: &pixels)
+        #if ASCII_BRIDGE
+        var result: [UInt8] = []
+        precondition(pass.draw(f, width: w, height: h, atlas: atlas, fine: fine, pixels: &result) && result == pixels,
+                     "combined draw differs from separate analysis and composition at image \(k)")
+        #endif
     }
 }
 

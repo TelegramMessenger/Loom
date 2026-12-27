@@ -167,6 +167,7 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(super) checkmark: Option<bool>,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
     pub(super) ring: Option<super::infinite::Ring>,
     pub(super) toggle: Option<super::toggle::Toggle>,
@@ -676,7 +677,7 @@ impl Effects {
     pub(crate) fn has(key: u16) -> bool {
         matches!(
             key,
-            key::SHADOW
+            140 | key::SHADOW
                 | key::ANIMATION
                 | key::KEYFRAMES..=key::MATCHED_GEOMETRY
                 | key::GRADIENT..=key::PATH_DATA
@@ -714,6 +715,12 @@ impl Effects {
         limits: &MotionLimits,
     ) -> Result<Option<Self>> {
         let mut found = Self::default();
+        if kind == Kind::Image {
+            let property = |key| props.iter().rev().find(|p| p.key == key && p.action.is_none()).map(|p| p.value);
+            if let Some(Value::String(id)) = property(140) && !values.string(id)?.is_empty() {
+                found.checkmark = Some(property(30).and_then(|v| values.double(v)).unwrap_or_default() != 0.);
+            }
+        }
         if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
         if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
         if matches!(kind, Kind::Slider | Kind::Progress) {

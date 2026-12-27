@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomSIMD
 
@@ -19,61 +20,31 @@ struct AsciiInput3D {
     var tints: [F4] = [.zero]
     var fineLevel: Int = 1
     var fineRects: [F4] = []
+
+    var valid: Bool {
+        (1...16384).contains(width) && (1...16384).contains(height) &&
+            cols > 0 && rows > 0 && cols <= width && rows <= height && cellWidth > 0 && cellHeight > 0 &&
+            info.count == width * height && pixels.count == info.count * 4 &&
+            (!(config.edges || config.outline > 0) || depth.count == info.count)
+    }
+
+    func sample(_ uv: SIMD2<Float>) -> F3 {
+        var rgb = [Float](repeating: 0, count: 3)
+        guard loom_ascii_3d_sample(pixels, pixels.count, width, height, uv.x, uv.y, &rgb, 3) == LOOM_BRIDGE_DONE else { return .zero }
+        return F3(rgb[0], rgb[1], rgb[2])
+    }
 }
 
-struct AsciiCell3D {
-    private let foreground: SIMD4<UInt8>
-    private let background: SIMD4<UInt8>
+typealias AsciiCell3D = SIMD8<UInt8>
 
+extension SIMD8 where Scalar == UInt8 {
     init(ink: F3, paper: F3, glyph: Int, mode: Float) {
-        foreground = SIMD4(AsciiColor.byte(ink.x), AsciiColor.byte(ink.y), AsciiColor.byte(ink.z), UInt8(clamping: glyph))
-        background = SIMD4(AsciiColor.byte(paper.x), AsciiColor.byte(paper.y), AsciiColor.byte(paper.z), mode > 0.75 ? 2 : mode > 0.25 ? 1 : 0)
+        self.init(AsciiColor.byte(ink.x), AsciiColor.byte(ink.y), AsciiColor.byte(ink.z), UInt8(clamping: glyph),
+                  AsciiColor.byte(paper.x), AsciiColor.byte(paper.y), AsciiColor.byte(paper.z), mode > 0.75 ? 2 : mode > 0.25 ? 1 : 0)
     }
 
-    @inline(__always)
-    init(linearInk: F3, linearPaper: F3, glyph: Int, mode: Float) {
-        foreground = SIMD4(AsciiColor.displayByte(linearInk.x), AsciiColor.displayByte(linearInk.y), AsciiColor.displayByte(linearInk.z), UInt8(clamping: glyph))
-        background = SIMD4(AsciiColor.displayByte(linearPaper.x), AsciiColor.displayByte(linearPaper.y), AsciiColor.displayByte(linearPaper.z), mode > 0.75 ? 2 : mode > 0.25 ? 1 : 0)
-    }
-
-    @inline(__always)
-    var ink: F3 {
-        let u = AsciiColor.byteUnit
-        return F3(u[Int(foreground.x)], u[Int(foreground.y)], u[Int(foreground.z)])
-    }
-
-    @inline(__always)
-    var paper: F3 {
-        let u = AsciiColor.byteUnit
-        return F3(u[Int(background.x)], u[Int(background.y)], u[Int(background.z)])
-    }
-
-    @inline(__always)
-    var inkF4: F4 {
-        let u = AsciiColor.byteUnit
-        return F4(u[Int(foreground.x)], u[Int(foreground.y)], u[Int(foreground.z)], 0)
-    }
-
-    @inline(__always)
-    var paperF4: F4 {
-        let u = AsciiColor.byteUnit
-        return F4(u[Int(background.x)], u[Int(background.y)], u[Int(background.z)], 0)
-    }
-
-    @inline(__always)
-    var inkWord: UInt32 {
-        UInt32(foreground.x) | (UInt32(foreground.y) << 8) | (UInt32(foreground.z) << 16) | 0xFF00_0000
-    }
-
-    @inline(__always)
-    var paperWord: UInt32 {
-        UInt32(background.x) | (UInt32(background.y) << 8) | (UInt32(background.z) << 16) | 0xFF00_0000
-    }
-
-    @inline(__always)
-    var glyph: Int { Int(foreground.w) }
-    @inline(__always)
-    var mode: Float { Float(background.w) * 0.5 }
-    @inline(__always)
-    var modeCode: UInt8 { background.w }
+    var ink: F3 { F3(Float(self[0]), Float(self[1]), Float(self[2])) / 255 }
+    var paper: F3 { F3(Float(self[4]), Float(self[5]), Float(self[6])) / 255 }
+    var glyph: Int { Int(self[3]) }
+    var mode: Float { Float(self[7]) * 0.5 }
 }

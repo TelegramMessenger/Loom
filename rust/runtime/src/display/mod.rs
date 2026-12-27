@@ -1,3 +1,4 @@
+mod checkmark;
 mod morphology;
 pub use morphology::{AlphaFilter, Morphology};
 mod ink;

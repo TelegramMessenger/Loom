@@ -7,9 +7,11 @@ mod plan;
 mod resampling;
 mod room;
 
-use loom_audio_mixer::{Clip, Control, Graph, Kind, Player, Renderer};
+use loom_audio_mixer::{Clip, Control, Graph, Kind, Player, RAMP_FRAMES, Renderer};
 use std::f64::consts::PI;
 use std::sync::Arc;
+
+const EIGHTH: f32 = f32::from_bits(0x3f49_0fda);
 
 struct Scene {
     control: Control,
@@ -59,6 +61,44 @@ impl Scene {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Ramp {
+    now: f32,
+    step: f32,
+    goal: f32,
+    left: usize,
+}
+
+impl Ramp {
+    fn new(now: f32) -> Self {
+        Self {
+            now,
+            step: 0.0,
+            goal: now,
+            left: 0,
+        }
+    }
+
+    fn aim(&mut self, goal: f32) {
+        if goal != self.goal {
+            let step = (goal - self.now) / RAMP_FRAMES as f32;
+            (self.goal, self.step, self.left) = (goal, step, RAMP_FRAMES);
+        }
+    }
+
+    fn next(&mut self) -> f32 {
+        if self.left > 0 {
+            self.left -= 1;
+            self.now = if self.left == 0 {
+                self.goal
+            } else {
+                self.now + self.step
+            };
+        }
+        self.now
+    }
+}
+
 struct Noise(u64);
 
 impl Noise {
@@ -68,6 +108,10 @@ impl Noise {
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         ((self.0 >> 40) as f32 / (1u64 << 23) as f32 - 1.0) * 0.4
+    }
+
+    fn pick(&mut self, count: usize) -> usize {
+        ((self.next() / 0.8 + 0.5) * count as f32) as usize % count
     }
 
     fn clip(seed: u64, frames: usize, channels: usize, rate: u32) -> Arc<Clip> {

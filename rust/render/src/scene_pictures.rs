@@ -7,6 +7,8 @@ use loom_raster_3d::Renderer;
 use loom_runtime::{
     display::{Effect, Step},
     layout::tree::Kind,
+    model::Value,
+    values::Values,
 };
 use loom_scene_3d::{DocumentScene, Driver, NoPhysics, Rest, Trust};
 use std::sync::Arc;
@@ -18,11 +20,96 @@ pub struct SceneImage {
     pub pixels: Arc<[u8]>,
 }
 
+#[derive(Default)]
+struct SceneInputs(Vec<u8>);
+
+impl SceneInputs {
+    fn push(&mut self, bytes: &[u8]) -> Option<()> {
+        if bytes.len() > (1 << 20) - self.0.len() {
+            return None;
+        }
+        self.0.extend_from_slice(bytes);
+        Some(())
+    }
+
+    fn string(&mut self, text: &str) -> Option<()> {
+        self.push(&text.len().to_le_bytes())?;
+        self.push(text.as_bytes())
+    }
+
+    fn value(&mut self, values: Values<'_>, value: Value, depth: usize) -> Option<()> {
+        if depth == 0 {
+            return None;
+        }
+        match value {
+            Value::Null => self.push(&[0]),
+            Value::Bool(b) => self.push(&[1, b as u8]),
+            Value::Int(n) => {
+                self.push(&[2])?;
+                self.push(&n.to_le_bytes())
+            }
+            Value::Double(n) => {
+                self.push(&[3])?;
+                self.push(&n.to_le_bytes())
+            }
+            Value::String(id) => {
+                self.push(&[4])?;
+                self.string(values.string(id).ok()?)
+            }
+            Value::List(range) => {
+                let items = values.list(range).ok()?;
+                self.push(&[5])?;
+                self.push(&items.len().to_le_bytes())?;
+                for &item in items {
+                    self.value(values, item, depth - 1)?;
+                }
+                Some(())
+            }
+            Value::Record(id) => {
+                let (keys, fields) = values.record(id).ok()?;
+                self.push(&[6])?;
+                self.push(&keys.len().to_le_bytes())?;
+                for (&key, &item) in keys.iter().zip(fields) {
+                    self.string(values.string(key).ok()?)?;
+                    self.value(values, item, depth - 1)?;
+                }
+                Some(())
+            }
+            Value::Spans(_) => None,
+        }
+    }
+
+    fn capture(&mut self, snapshot: &Snapshot<'_, '_>, root: usize) -> Option<()> {
+        self.0.clear();
+        let session = snapshot.session;
+        for (index, instance) in session.instances().iter().enumerate().skip(root) {
+            if index != root && instance.parent.is_none_or(|p| (p as usize) < root) {
+                break;
+            }
+            self.push(&instance.identity.0.to_le_bytes())?;
+            self.push(&instance.parent.unwrap_or(u32::MAX).to_le_bytes())?;
+            self.push(&[instance.kind])?;
+            let props = instance.properties.slice(session.properties())?;
+            self.push(&props.len().to_le_bytes())?;
+            for prop in props {
+                if prop.key == loom_runtime::layout::style::key::PANEL3D {
+                    return None;
+                }
+                self.push(&prop.key.to_le_bytes())?;
+                self.value(session.values(), prop.value, 64)?;
+            }
+        }
+        Some(())
+    }
+}
+
 struct Retained {
+    inputs: SceneInputs,
     identity: u64,
     document: DocumentScene,
     raster: Renderer,
     time: f64,
+    size: [f32; 2],
 }
 
 #[derive(Default)]
@@ -30,6 +117,7 @@ pub struct ScenePictures {
     revision: Option<(Revision, u64)>,
     session: Option<u64>,
     retained: Vec<Retained>,
+    scratch: SceneInputs,
     images: Vec<SceneImage>,
 }
 
@@ -50,7 +138,7 @@ impl ScenePictures {
 
     pub fn prepare(&mut self, snapshot: &Snapshot<'_, '_>, scale: f64) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
-        if self.revision == Some(stamp) {
+        if self.revision == Some(stamp) && !self.retained.iter().any(|r| r.raster.refining()) {
             return Ok(false);
         }
         self.revision = None;
@@ -117,22 +205,32 @@ impl ScenePictures {
                         loom_runtime::model::Trust::Untrusted => Trust::Untrusted,
                     };
                     self.retained.push(Retained {
+                        inputs: SceneInputs::default(),
                         identity,
                         document: DocumentScene::new(trust),
                         raster: Renderer::default(),
                         time: now,
+                        size: [0.; 2],
                     });
                     self.retained.len() - 1
                 });
                 let state = &mut self.retained[i];
+                let size = [frame.width as f32, frame.height as f32];
+                let refine = !state.inputs.0.is_empty()
+                    && now == state.time
+                    && size == state.size
+                    && state.document.driver.raster_size == Some([width, height])
+                    && self.scratch.capture(snapshot, cmd.instance as usize).is_some()
+                    && self.scratch.0 == state.inputs.0;
                 state.document.driver.raster_size = Some([width, height]);
+                state.size = size;
                 let drawn = state
                     .document
                     .frame(
                         snapshot,
                         cmd.instance as usize,
                         now - state.time,
-                        [frame.width as f32, frame.height as f32],
+                        size,
                         &mut NoPhysics,
                         &mut Rest,
                     )
@@ -140,15 +238,24 @@ impl ScenePictures {
                 if drawn.picture.view.ascii {
                     return Err(Error::Resource);
                 }
-                let image = state
-                    .raster
-                    .draw(drawn.picture, width, height)
-                    .map_err(|_| Error::Resource)?;
+                let image = if refine {
+                    state.raster.refine()
+                } else {
+                    state.raster.draw_progressive(drawn.picture, width, height)
+                }
+                .map_err(|_| Error::Resource)?;
+                let pixels = Arc::from(image.pixels);
+                if !refine {
+                    state.inputs.0.clear();
+                    if state.raster.refining() && self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
+                        std::mem::swap(&mut state.inputs, &mut self.scratch);
+                    }
+                }
                 self.images.push(SceneImage {
                     instance: cmd.instance,
                     width,
                     height,
-                    pixels: Arc::from(image.pixels),
+                    pixels,
                 });
                 state.time = now;
             }

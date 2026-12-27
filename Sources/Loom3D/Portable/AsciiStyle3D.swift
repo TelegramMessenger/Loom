@@ -1,5 +1,5 @@
 import Foundation
-import LoomGeometry
+import CLoomBridge
 import LoomCore
 import LoomSIMD
 
@@ -15,61 +15,7 @@ public enum AsciiNodeStyle: UInt8, CaseIterable {
 }
 
 enum AsciiColor {
-    static let byteUnit: [Float] = (0..<256).map { Float($0) / 255 }
-    static let lumaR: [Float] = (0..<256).map { Float($0) / 255 * 0.2126 }
-    static let lumaG: [Float] = (0..<256).map { Float($0) / 255 * 0.7152 }
-    static let lumaB: [Float] = (0..<256).map { Float($0) / 255 * 0.0722 }
-
-    private struct DisplayByteTable {
-        static let bucketCount = 4096
-        let threshBits: [UInt32]
-        let bucketLo: [UInt8]
-        let bucketHi: [UInt8]
-
-        init() {
-            let oneBits = Float(1).bitPattern
-            var thresholds = [UInt32](repeating: 0, count: 255)
-            for k in 0..<255 {
-                var lo: UInt32 = 0, hi: UInt32 = oneBits
-                while lo < hi {
-                    let mid = lo + ((hi - lo) >> 1)
-                    if AsciiColor.byte(pow(Float(bitPattern: mid), 1 / 2.2)) > UInt8(k) {
-                        hi = mid
-                    } else {
-                        lo = mid + 1
-                    }
-                }
-                thresholds[k] = lo
-            }
-            var loTable = [UInt8](repeating: 0, count: Self.bucketCount)
-            var hiTable = [UInt8](repeating: 0, count: Self.bucketCount)
-            for b in 0..<Self.bucketCount {
-                loTable[b] = AsciiColor.byte(pow(Float(b) / Float(Self.bucketCount), 1 / 2.2))
-                hiTable[b] = AsciiColor.byte(pow(Float(b + 1) / Float(Self.bucketCount), 1 / 2.2))
-            }
-            threshBits = thresholds
-            bucketLo = loTable
-            bucketHi = hiTable
-        }
-
-        @inline(__always)
-        func lookup(_ value: Float) -> UInt8 {
-            if !(value > 0) { return 0 }
-            if value >= 1 { return 255 }
-            let idx = Int(value * 4096)
-            let lo = bucketLo[idx], hi = bucketHi[idx]
-            if lo == hi { return lo }
-            let bits = value.bitPattern
-            if hi == lo &+ 1 { return bits < threshBits[Int(lo)] ? lo : hi }
-            let a = (Int(lo)..<Int(hi)).prefixEnd { !(bits < threshBits[$0]) }
-            return UInt8(a)
-        }
-    }
-
-    private static let displayTable = DisplayByteTable()
-
-    @inline(__always)
-    static func displayByte(_ value: Float) -> UInt8 { displayTable.lookup(value) }
+    static func displayByte(_ value: Float) -> UInt8 { loom_ascii_3d_display(value) }
 
     @inline(__always)
     static func byte(_ value: Float) -> UInt8 {

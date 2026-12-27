@@ -510,7 +510,7 @@ pub fn draw(
     let next = Arc::get_mut(scene)?;
     next.instances.clear();
     next.detail = Details::default();
-    let result = parse(words, next).and_then(|(width, height, lanes)| {
+    let result = parse(words, next).and_then(|(width, height, lanes, bands)| {
         if scene
             .instances
             .iter()
@@ -523,6 +523,7 @@ pub fn draw(
             .draw_into(
                 scene,
                 Target {
+                    bands,
                     width,
                     height,
                     pixels,
@@ -540,7 +541,9 @@ pub fn draw(
     result
 }
 
-fn parse(words: &[u32], next: &mut Scene) -> Option<(usize, usize, usize)> {
+type Picture = (usize, usize, usize, Option<std::ops::Range<usize>>);
+
+fn parse(words: &[u32], next: &mut Scene) -> Option<Picture> {
     let mut input = Input(words);
     let width = input.count(MAX_SIDE)?;
     let height = input.count(MAX_SIDE)?;
@@ -557,10 +560,15 @@ fn parse(words: &[u32], next: &mut Scene) -> Option<(usize, usize, usize)> {
         vertices = vertices.checked_sub(object.mesh.vertices().len())?;
         next.instances.push(object);
     }
-    if input.count(1)? != 0 {
-        input.details(&mut next.detail)?;
-    }
-    input.0.is_empty().then_some((width, height, lanes))
+    let bands = match input.count(2)? {
+        0 => None,
+        1 => {
+            input.details(&mut next.detail)?;
+            None
+        }
+        _ => Some(input.count(height)?..input.count(height)?),
+    };
+    input.0.is_empty().then_some((width, height, lanes, bands))
 }
 
 struct Shading {
@@ -583,7 +591,9 @@ pub fn materials(id: u64, words: Option<&[u32]>) -> LoomBridgeAnswer {
         |_| 0,
         || {
             let mut scene = Scene::default();
-            let (width, height, _) = parse(words?, &mut scene)?;
+            let (width, height, _, None) = parse(words?, &mut scene)? else {
+                return None;
+            };
             let held = find::<Mutex<Window>>(id)?;
             let mut window = held.lock().ok()?;
             let renderer = &mut window.renderer;

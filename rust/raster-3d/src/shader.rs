@@ -18,12 +18,35 @@ pub trait MaterialShader: std::fmt::Debug + Send + Sync {
 
 pub(crate) struct Samples {
     shift: usize,
+    costs: [f64; 5],
+    shared_from: usize,
+    bounds: [usize; 4],
     shared: bool,
     columns: usize,
     left: usize,
     top: usize,
     pixels: Vec<OnceLock<(usize, u32)>>,
     edges: Mutex<HashMap<(usize, usize), u32>>,
+}
+
+impl Samples {
+    fn new(bounds: [usize; 4], costs: [f64; 5], shared_from: usize, shift: usize) -> Self {
+        let [left, top, right, bottom] = bounds.map(|v| v >> shift);
+        let columns = right - left + 1;
+        let count = if shift == 0 { 0 } else { columns * (bottom - top + 1) };
+        Self {
+            shift,
+            costs,
+            shared_from,
+            bounds,
+            shared: shift >= shared_from,
+            columns,
+            left,
+            top,
+            pixels: vec![OnceLock::new(); count],
+            edges: Mutex::default(),
+        }
+    }
 }
 
 fn mix<const N: usize>([a, b, c]: [[f32; N]; 3], w: [f32; 3]) -> [f32; N] {
@@ -76,29 +99,52 @@ impl Frame {
             if right < left || bottom < top {
                 continue;
             }
-            let mut shared = false;
-            for (shift, count) in counts.into_iter().enumerate() {
+            let mut shared_from = counts.len();
+            let mut costs = counts;
+            for (shift, cost) in costs.iter_mut().enumerate() {
                 let columns = (right >> shift) - (left >> shift) + 1;
                 let rows = (bottom >> shift) - (top >> shift) + 1;
                 let all = (columns * rows) as f64;
-                shared |= shift > 0 && count > 2. * all;
-                let cost = program.cost() * if shared { count.min(all) } else { count };
-                if cost <= budget {
-                    budget -= cost;
-                    let count = if shift == 0 { 0 } else { columns * rows };
-                    self.samples[i] = Some(Samples {
-                        shift,
-                        shared,
-                        columns,
-                        left: left >> shift,
-                        top: top >> shift,
-                        pixels: vec![OnceLock::new(); count],
-                        edges: Mutex::default(),
-                    });
-                    break;
+                if shift > 0 && *cost > 2. * all {
+                    shared_from = shared_from.min(shift);
                 }
+                if shift >= shared_from {
+                    *cost = cost.min(all);
+                }
+                *cost *= program.cost();
+            }
+            if let Some(shift) = costs.iter().position(|&cost| cost <= budget) {
+                budget -= costs[shift];
+                self.samples[i] = Some(Samples::new([left, top, right, bottom], costs, shared_from, shift));
             }
         }
+    }
+
+    pub(crate) fn finer_bands(&mut self) -> Option<(std::ops::Range<usize>, usize)> {
+        let mut order: Vec<_> = self.samples.iter_mut().flatten().collect();
+        if !order.iter().any(|s| s.shift > 0) {
+            return None;
+        }
+        order.sort_by(|a, b| a.costs[0].total_cmp(&b.costs[0]));
+        let mut work = order.iter().map(|s| s.costs[s.shift]).sum::<f64>();
+        let mut start = usize::MAX;
+        let mut end = 0;
+        let mut changed = false;
+        for s in order {
+            start = start.min(s.bounds[1] / crate::BAND);
+            end = end.max(s.bounds[3] / crate::BAND + 1);
+            let held = s.costs[s.shift];
+            if let Some(shift) = s.costs[..s.shift].iter().position(|cost| cost - held <= 6e9 - work) {
+                work += s.costs[shift] - held;
+                *s = Samples::new(s.bounds, s.costs, s.shared_from, shift);
+                changed = true;
+            }
+        }
+        if !changed {
+            return None;
+        }
+        let per_draw = ((end - start) as f64 * (1e8 / work).min(1.)) as usize;
+        Some((start..end, per_draw.max(1)))
     }
 
     fn shader_owner(&self, index: usize, t: &Triangle) -> usize {

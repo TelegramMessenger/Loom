@@ -210,7 +210,7 @@ final class SceneRaster3D {
         return true
     }
 
-    private func render() throws {
+    private func render(_ drawn: Range<Int>? = nil) throws {
         defer { packet.assets.removeAll(keepingCapacity: true) }
         if renderer == nil { renderer = try LoomBridgeObject(loom_raster_renderer()) }
         guard let renderer else { throw LoomBridgeError.failed }
@@ -226,12 +226,17 @@ final class SceneRaster3D {
             }
         } else { releaseAscii() }
         packet.seal()
+        let step = width * RasterShaderBand3D.bandHeight
+        let first = (drawn?.lowerBound ?? 0) * step
+        let length = min(size, drawn.map { $0.upperBound * step } ?? size) - first
         let result = packet.words.withUnsafeBufferPointer { stream in
             pixels.withUnsafeMutableBufferPointer { output in
                 asciiDepth.withUnsafeMutableBufferPointer { z in
                     asciiInfo.withUnsafeMutableBytes { info in
-                        loom_raster_draw(renderer.id, stream.baseAddress!, stream.count, output.baseAddress!, output.count,
-                                         z.baseAddress, info.bindMemory(to: UInt8.self).baseAddress, z.count)
+                        let start = z.isEmpty ? 0 : first
+                        return loom_raster_draw(renderer.id, stream.baseAddress!, stream.count, output.baseAddress! + first * 4, length * 4,
+                                                z.baseAddress.map { $0 + start }, info.bindMemory(to: UInt8.self).baseAddress.map { $0 + start * 4 },
+                                                z.isEmpty ? 0 : length)
                     }
                 }
             }
@@ -259,9 +264,15 @@ final class SceneRaster3D {
         return Rest(detail: detail, bandsPerDraw: max(1, Int(Double(bands.count) * min(1, RasterMaterials3D.work / work))), time: frame.time, bands: bands)
     }
 
-    func finish() {
-        packet.count(0)
-        do { try render() } catch { pixels = []; releaseAscii() }
+    func finish(_ drawn: Range<Int>? = nil) {
+        if let drawn {
+            let band = RasterShaderBand3D.bandHeight
+            guard !drawn.isEmpty, drawn.lowerBound >= 0, drawn.upperBound <= (height + band - 1) / band else { return }
+            packet.count(2)
+            packet.count(drawn.lowerBound)
+            packet.count(drawn.upperBound)
+        } else { packet.count(0) }
+        do { try render(drawn) } catch { pixels = []; releaseAscii() }
     }
 
     private func shade(_ scene: Scene3DModel, _ view: SceneView3D, sharpens: Bool) throws {

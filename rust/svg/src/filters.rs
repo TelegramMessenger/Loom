@@ -8,7 +8,7 @@ use crate::geometry::{Rect, Transform, max, min};
 use crate::gradients::box_fraction;
 use crate::style::{Style, fraction};
 use crate::vector::{Effect, MAX_SHADOWS, Node, Shadow};
-use crate::walk::{Task, Visit};
+use crate::walk::{Filtered, Task, Visit};
 use crate::xml::Element;
 use crate::{Error, WORK_LIMIT, error, numbers, text};
 
@@ -658,7 +658,7 @@ impl<'a> Builder<'a> {
         e: usize,
         filters: Vec<Filter>,
         root: bool,
-        style: &Rc<Style>,
+        style: &Style,
         place: Transform,
         opacity: f32,
         clips: &[i32],
@@ -667,21 +667,21 @@ impl<'a> Builder<'a> {
         let mut groups = Vec::new();
         let opened = self.open_filter_groups(&used, place, opacity, &mut groups);
         let start = self.c.nodes.len();
-        self.work.push(Task::Filtered {
+        self.work.push(Task::Filtered(Box::new(Filtered {
             filters,
             groups,
             start,
             place,
-        });
+        })));
         opened?;
         self.filtered = Some(e);
-        self.work.push(Task::Visit(Visit {
+        self.work.push(Task::Visit(Box::new(Visit {
             e,
             root,
-            parent: Rc::clone(style),
+            parent: Rc::new(style.clone()),
             pending: Transform::IDENTITY,
             extra: Transform::IDENTITY,
-        }));
+        })));
         Ok(())
     }
 

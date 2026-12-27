@@ -58,6 +58,81 @@ mod tests {
     };
 
     #[test]
+    fn linear_mask_stroke_uses_the_original_gradient_span_only_for_smooth_edges() {
+        use loom_runtime::display::{SceneGradient, Shell};
+        let bounds = Frame {
+            x: 10.,
+            y: 6.,
+            width: 20.,
+            height: 20.,
+        };
+        let path = Frame {
+            x: 2.,
+            y: 5.,
+            width: 16.,
+            height: 8.,
+        };
+        let mask = MaskOperand::Path {
+            data: "M2 5 L18 13".into(),
+            stroke: 2.,
+            outline: vec![],
+            cap: Cap::Round,
+            join: Join::Miter,
+            even_odd: false,
+        };
+        let step = Step::Shade {
+            shell: Shell {
+                frame: bounds,
+                radii: [0.; 4],
+                smooth: false,
+            },
+            gradient: 0,
+        };
+        let mut scene = Scene::default();
+        scene.gradients.push(SceneGradient {
+            shape: GradientShape::Linear { angle: 180. },
+            stops: loom_runtime::model::TableRange { start: 0, count: 2 },
+        });
+        scene
+            .stops
+            .extend([(0., [1., 0., 0., 1.]), (1., [0., 1., 0., 1.])]);
+        let brush = |scene: &Scene| {
+            mask_gradient(
+                scene,
+                step,
+                &mask,
+                bounds,
+                path,
+                &[MOVE, LINE],
+                &[2., 5., 18., 13.],
+            )
+        };
+        let (_, stops) = brush(&scene).unwrap();
+        assert_eq!(stops.map(|s| s.at), [-0.4, 1.6]);
+        scene.stops[1].1[3] = 0.5;
+        assert!(brush(&scene).is_none());
+        let corner = &[0., 0., 2., 0., 2., 2.];
+        assert!(!smooth_outline(
+            &[MOVE, LINE, LINE],
+            corner,
+            Cap::Round,
+            Join::Miter
+        ));
+        assert!(smooth_outline(
+            &[MOVE, LINE, LINE],
+            corner,
+            Cap::Round,
+            Join::Round
+        ));
+        assert!(!smooth_outline(
+            &[MOVE, LINE, LINE],
+            corner,
+            Cap::Butt,
+            Join::Round
+        ));
+    }
+
+    #[test]
     fn filled_outline_counts_both_draws_inside_a_content_mask() {
         let frame = Frame {
             x: 8.,
@@ -286,4 +361,141 @@ pub fn path_prefix(data: &str) -> Option<loom_vectors::path::Path> {
     let mut parsed = loom_vectors::path::Path::default();
     let _ = loom_vectors::path::read(data.as_bytes(), [0.; 2], usize::MAX, &mut parsed);
     Some(parsed)
+}
+
+use crate::list::{ColorStop, Gradient};
+use loom_runtime::display::{Cap, GradientShape, Join, MaskOperand, Scene, Step};
+use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, QUAD};
+
+fn smooth_outline(verbs: &[u8], points: &[f32], cap: Cap, join: Join) -> bool {
+    type Point = [f64; 2];
+    fn direction(from: Point, to: Point) -> Option<Point> {
+        let (x, y) = (to[0] - from[0], to[1] - from[1]);
+        let length = x.hypot(y);
+        (length > 1e-3).then(|| [x / length, y / length])
+    }
+    let smooth = |a: Option<Point>, b: Option<Point>| {
+        join == Join::Round
+            || a.zip(b)
+                .is_none_or(|(a, b)| a[0] * b[0] + a[1] * b[1] >= 0.99)
+    };
+    let mut points = points
+        .chunks_exact(2)
+        .map(|p| [f64::from(p[0]), f64::from(p[1])]);
+    let (mut start, mut from) = ([0.; 2], [0.; 2]);
+    let (mut first, mut last) = (None, None);
+    let mut complete = true;
+    for &verb in verbs {
+        let count = match verb {
+            MOVE | LINE => 1,
+            QUAD => 2,
+            CUBIC => 3,
+            CLOSE => 0,
+            _ => return false,
+        };
+        let mut segment = [start; 3];
+        for point in &mut segment[..count] {
+            let Some(next) = points.next() else {
+                return false;
+            };
+            *point = next;
+        }
+        let to = segment[count.saturating_sub(1)];
+        if verb == MOVE {
+            if !complete {
+                return false;
+            }
+            start = to;
+            from = to;
+            first = None;
+            last = None;
+            complete = false;
+            continue;
+        }
+        let segment = &segment[..count.max(1)];
+        let leaves = segment.iter().find_map(|&p| direction(from, p));
+        if !smooth(last, leaves) {
+            return false;
+        }
+        first = first.or(leaves);
+        last = segment
+            .iter()
+            .rev()
+            .copied()
+            .chain([from])
+            .find_map(|p| direction(p, to))
+            .or(last);
+        from = to;
+        complete = verb == CLOSE || cap == Cap::Round;
+        if verb == CLOSE {
+            if !smooth(last, first) {
+                return false;
+            }
+            first = None;
+            last = None;
+        }
+    }
+    complete
+}
+
+pub fn mask_gradient(
+    scene: &Scene,
+    step: Step,
+    mask: &MaskOperand,
+    bounds: Frame,
+    path: Frame,
+    verbs: &[u8],
+    points: &[f32],
+) -> Option<(Gradient, [ColorStop; 2])> {
+    let MaskOperand::Path {
+        stroke,
+        outline,
+        cap,
+        join,
+        ..
+    } = mask
+    else {
+        return None;
+    };
+    let width = match outline.as_slice() {
+        [] => *stroke,
+        [width] => *width,
+        _ => return None,
+    };
+    let Step::Shade { shell, gradient } = step else {
+        return None;
+    };
+    if width <= 0. || shell.radii != [0.; 4] || shell.frame != bounds {
+        return None;
+    }
+    let paint = scene.gradients.get(gradient as usize)?;
+    let GradientShape::Linear { angle } = paint.shape else {
+        return None;
+    };
+    let &[a, b] = paint.stops.slice(&scene.stops)? else {
+        return None;
+    };
+    if a.1[3] != 1. || b.1[3] != 1. || !smooth_outline(verbs, points, *cap, *join) {
+        return None;
+    }
+    let turn = (angle - 90.) * std::f64::consts::PI / 180.;
+    let (y, x) = turn.sin_cos();
+    let span = |w: f64, h: f64| (x.abs() * w + y.abs() * h).max(0.001);
+    let source = span(bounds.width, bounds.height);
+    let target = span(path.width + width, path.height + width);
+    let dx = bounds.width / 2. - (path.x + path.width / 2.);
+    let dy = bounds.height / 2. - (path.y + path.height / 2.);
+    let start = (dx * x + dy * y - source / 2.) / target + 0.5;
+    let scale = source / target;
+    let stops = [a, b].map(|(at, color)| ColorStop {
+        at: (start + at * scale) as f32,
+        color: packed(color, 1.),
+    });
+    Some((
+        Gradient {
+            angle: angle as f32,
+            stops: TableRange { start: 0, count: 2 },
+        },
+        stops,
+    ))
 }
