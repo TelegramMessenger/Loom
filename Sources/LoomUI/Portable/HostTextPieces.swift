@@ -166,7 +166,12 @@ public extension LoomHostTextLayout {
                 frames.append(CGRect(x: origin.x + start, y: origin.y - metrics.ascent, width: end - start, height: metrics.ascent + metrics.descent))
             }
             if line.mixesDirections {
-                for span in line.runSpans(range, skipsTokens: true) { append(span.lowerBound, span.upperBound) }
+                let runs = line.directionRuns.map { run in
+                    let part = NSIntersectionRange(range, run.range)
+                    guard !run.isToken, part.length > 0, part != run.range else { return run }
+                    return LoomLineRun(range: part, extent: line.glyphExtent(of: part), isRightToLeft: run.isRightToLeft)
+                }
+                for span in line.runSpans(range, skipsTokens: true, in: runs) { append(span.lowerBound, span.upperBound) }
             } else if let extent = line.glyphExtent(of: range) {
                 append(extent.minX, extent.maxX)
             }

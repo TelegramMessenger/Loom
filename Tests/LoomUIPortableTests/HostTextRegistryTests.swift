@@ -8,7 +8,7 @@ import XCTest
 final class HostTextRegistryTests: XCTestCase {
     private final class Shaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            (0 ..< text.utf16.count).map { LoomGlyphCluster(range: NSRange(location: $0, length: 1), advance: 10) }
+            text.indices.map { LoomGlyphCluster(range: NSRange($0..<text.index(after: $0), in: text), advance: 10) }
         }
 
         func readingParts(of text: String) -> [LoomReadingPart] {
@@ -98,10 +98,10 @@ final class HostTextRegistryTests: XCTestCase {
     func testARangeHasAFrameForEachPartOfALineThatMixesDirections() throws {
         let mixed = try layout("אב cd 12 הו", width: 1000), cut = try layout(width: 70, lineLimit: 1, truncation: .middle)
         let rightToLeft = try layout("אבגדהוזחט", width: 70, lineLimit: 1, truncation: .middle)
-        let shortened = try layout("abcאבגד", width: 60, lineLimit: 1)
-        let ranges = [(mixed, 5), (mixed, 11), (cut, 13), (rightToLeft, 9), (shortened, 7)]
-        let edges = ranges.map { text, length in text.frames(of: NSRange(location: 0, length: length)).map { [$0.minX, $0.maxX] } }
-        XCTAssertEqual(edges, [[[30, 50], [80, 110]], [[0, 110]], [[0, 70]], [[0, 70]], [[0, 30], [40, 60]]])
+        let shortened = try layout("e\u{301}bcאבגד", width: 60, lineLimit: 1)
+        let ranges = [(mixed, 0..<5), (mixed, 0..<11), (cut, 0..<13), (rightToLeft, 0..<9), (shortened, 0..<8), (shortened, 0..<1), (shortened, 1..<2)]
+        let edges = ranges.map { text, range in text.frames(of: NSRange(range)).map { [$0.minX, $0.maxX] } }
+        XCTAssertEqual(edges, [[[30, 50], [80, 110]], [[0, 110]], [[0, 70]], [[0, 70]], [[0, 30], [40, 60]], [[0, 10]], []])
     }
 
     func testHiddenTextHasNoPieces() throws {

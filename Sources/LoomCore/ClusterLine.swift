@@ -186,22 +186,17 @@ public final class LoomClusterLine: LoomLineGeometry {
         var x = measure.start
         var placed: [Glyphs] = []
         var positions = [Int](repeating: -1, count: clusters.count)
-        var hasToken = false
         placed.reserveCapacity(clusters.count)
         for position in clusters.indices {
             let index = !order.isEmpty ? order[position] : isRightToLeft ? clusters.count - 1 - position : position
             let cluster = clusters[index]
             placed.append(Glyphs(range: cluster.range, x: x, advance: cluster.advance, isRightToLeft: levels.isEmpty ? isRightToLeft : levels[index] % 2 == 1,
                                  isToken: cluster.isToken, hasColor: cluster.hasColor, style: styles[cluster.style]))
-            if cluster.isToken {
-                hasToken = true
-            } else {
-                positions[index] = position
-            }
+            if !cluster.isToken { positions[index] = position }
             x += cluster.advance
         }
         glyphs = placed
-        if hasToken { positions.removeAll { $0 < 0 } }
+        if cut != nil { positions.removeAll { $0 < 0 } }
         logical = positions
     }
 
