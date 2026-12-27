@@ -151,7 +151,7 @@ public struct LoomSpellingWord: Equatable, Sendable {
             let start = at
             while at < part.upperBound, SpellingLetters.isLetter(letters[at]) || at + 1 < part.upperBound && SpellingLetters.isLetter(letters[at + 1]) && joins(letters, at) { at += 1 }
             let run = letters[start ..< at], pieces = run.split(whereSeparator: isSign).compactMap { piece(letters, $0.indices, in: part) }
-            let joined = run.count > LoomSpellingDictionary.longestWord ? [] : run.split(whereSeparator: isHyphen).flatMap { run in
+            let joined = run.count > LoomSpellingDictionary.longestWord || !run.contains(where: isSign) ? [] : run.split(whereSeparator: isHyphen).flatMap { run in
                 run.split(whereSeparator: isSign).dropLast().reversed().compactMap { cut in
                     script(of: run[cut.startIndex...]).map { word(letters, cut.startIndex ..< run.endIndex, $0, []) }
                 }
