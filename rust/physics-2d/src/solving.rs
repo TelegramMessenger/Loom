@@ -114,7 +114,9 @@ impl Solving {
             let group = group.lock().unwrap_or_else(PoisonError::into_inner);
             group.speeds.capacity() * size_of::<Speeds>() + group.ends.capacity() * size_of::<End>()
         });
-        groups.sum::<usize>() + self.groups.capacity() * size_of::<Mutex<Group>>()
+        groups.sum::<usize>()
+            + self.groups.capacity() * size_of::<Mutex<Group>>()
+            + self.local.capacity() * size_of::<LocalState>()
     }
 
     pub fn row_bytes(&self) -> usize {

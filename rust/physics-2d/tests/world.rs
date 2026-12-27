@@ -77,6 +77,25 @@ fn stack_stands_and_keeps_its_buffers() {
 }
 
 #[test]
+fn a_pile_on_several_workers_takes_no_new_memory() {
+    let mut world = World::new(WorldDef { workers: 4, ..WorldDef::default() });
+    add(&mut world, BodyType::Static, at(0.0, -0.5), 80.0, 1.0);
+    for row in 0..40 {
+        for i in 0..40 - row {
+            let x = (i as f32 - (39 - row) as f32 * 0.5) * 1.05;
+            add(&mut world, BodyType::Dynamic, at(x, 0.5 + row as f32), 1.0, 1.0);
+        }
+    }
+    run(&mut world, 15);
+    let held = world.memory_report();
+    for step in 0..60 {
+        run(&mut world, 1);
+        assert!(world.contacts().len() > 2048);
+        assert_eq!(world.memory_report(), held, "step {step}");
+    }
+}
+
+#[test]
 fn bullet_stops_at_a_thin_wall() {
     let shoot = |enable_continuous| {
         let mut world = World::new(WorldDef { gravity: V2::ZERO, enable_continuous, ..WorldDef::default() });
