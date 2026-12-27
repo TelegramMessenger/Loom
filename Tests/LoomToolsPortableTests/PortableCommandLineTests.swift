@@ -5,11 +5,6 @@ import LoomCore
 import XCTest
 
 final class PortableCommandLineTests: XCTestCase {
-    private func makeDirectory() throws -> URL {
-        let url = try temporaryFolder()
-        return url
-    }
-
     private func sampleProfile() -> LoomHostProfile {
         let library = LoomLibrary(name: "shop", summary: "Sample shop helpers.", functions: [
             LoomFunction("price", ["item", "currency"], parameterTypes: ["string", "string?"], optional: 1, returnType: "string", example: "shop.price(\"tea\")", summary: "Formats a price."),
@@ -53,7 +48,7 @@ final class PortableCommandLineTests: XCTestCase {
         #endif
         let program = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent(name)
         try XCTSkipUnless(FileManager.default.fileExists(atPath: program.path), "loomc isn't built")
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         func check(_ opening: String, _ depth: Int) throws -> (ending: Process.TerminationReason, status: Int32, output: String) {
             let screen = folder.appendingPathComponent("deep.loom"), process = Process(), output = Pipe()
             try Data((String(repeating: opening + " { ", count: depth) + "Text(\"x\")" + String(repeating: " }", count: depth)).utf8).write(to: screen)
@@ -77,7 +72,7 @@ final class PortableCommandLineTests: XCTestCase {
     #endif
 
     func testContractCatalogAndComponentSelection() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         try catalog.write(to: folder.appendingPathComponent("catalog.json"), atomically: true, encoding: .utf8)
         try button.write(to: folder.appendingPathComponent("skin.loom"), atomically: true, encoding: .utf8)
         let args = ["--contracts", "catalog.json", "--prelude", "skin.loom"]
@@ -97,7 +92,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testExportedProfileKeepsContractAndReferenceWhenOverridingPrelude() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let silent = #"component Action(h = 32) { Text("Open").frame(height: h).id("press").accessibility(role: "button") }"#
         var host = LoomHostProfile(name: "Sample", prelude: { silent }, libraries: { .standard })
         host.referencePrelude = { silent }
@@ -122,7 +117,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testVersionedContractRegistryUsesComponentAlias() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let url = folder.appendingPathComponent("registry.json")
         let registry = #"{"version":1,"contracts":{"Primary":{"component":"Action","family":"test","version":1,"summary":"","parameters":["h = 32"],"sample":"","events":{"open":[0]}}}}"#
         try registry.write(to: url, atomically: true, encoding: .utf8)
@@ -138,7 +133,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testContractInputErrorsAreReportedAsJSON() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         try catalog.write(to: folder.appendingPathComponent("catalog.json"), atomically: true, encoding: .utf8)
         for args in [[], ["--contracts"], ["--bad"], ["a", "b"], ["--contracts", "catalog.json", "Unknown"],
                      ["--profile", "no-profile"], ["--contracts", "catalog.json", "--contracts", "catalog.json"]] {
@@ -168,7 +163,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testNewScaffoldCreatesCompilableScreenAndRejectsBadUsage() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let badUsage = LoomPortableCommandLine.run(["loomc", "new"], currentDirectory: folder)
         XCTAssertEqual(badUsage.exitCode, 2)
         XCTAssertTrue(badUsage.stderr.contains("Usage:"))
@@ -185,7 +180,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testNewTakesAPathThatEndsInLoom() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let created = LoomPortableCommandLine.run(["loomc", "new", "screen", "screens/card.loom"], currentDirectory: folder)
         XCTAssertEqual(created.exitCode, 0, created.stderr)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("screens").path).sorted(),
@@ -195,7 +190,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testCommandsOfTheMacToolSayThatTheyAreNotHere() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let options = ["test": "--test", "shot": "--shot", "tree": "--inspect, or --shot with --tree", "query": "--query",
                        "validate": "--validate", "run": "--journal", "profile": "--profile", "budget": "--budget",
                        "record": "--record", "previews": "--previews", "task": "", "bench": ""]
@@ -208,14 +203,14 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testCommandsOfTheMacToolAnswerWithOneJSONObject() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let payload = try json(["test", "screen.loom", "--json"], exitCode: 2, in: folder)
         XCTAssertEqual(payload["ok"] as? Bool, false)
         XCTAssertEqual((payload["error"] as? String)?.hasPrefix("loomc test is only in the macOS loomc"), true)
     }
 
     func testOnlyAFileWithTheNameOfACommandIsCompiled() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("test"), withIntermediateDirectories: false)
         let directory = LoomPortableCommandLine.run(["loomc", "test"], currentDirectory: folder)
         XCTAssertEqual(directory.exitCode, 2)
@@ -233,7 +228,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testNewReportsItsFilesAsJSON() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         for (arguments, name) in [(["new", "screen", "demo", "--json"], "demo"), (["new", "--json", "screen"], "example.screen")] {
             let created = try json(arguments, exitCode: 0, in: folder)
             XCTAssertEqual(Set(created.keys), ["ok", "files"])
@@ -252,7 +247,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testDocsAnswerInJSON() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let list = try json(["docs", "--json"], exitCode: 0, in: folder)
         XCTAssertEqual(Set(list.keys), ["ok", "topics"])
         XCTAssertEqual(list["ok"] as? Bool, true)
@@ -272,7 +267,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testCompilingCannotReplaceItsSourceWithBytecode() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let input = folder.appendingPathComponent("screen.loom")
         let bytes = Data(#"Text("Only copy")"#.utf8)
         for output in ["screen.loom", "./screen.loom"] {
@@ -292,7 +287,7 @@ final class PortableCommandLineTests: XCTestCase {
 
     #if !os(Windows)
     func testCompilingCannotReplaceALinkedSource() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let input = folder.appendingPathComponent("screen.loom")
         let bytes = Data(#"Text("Only copy")"#.utf8)
         try bytes.write(to: input)
@@ -312,7 +307,7 @@ final class PortableCommandLineTests: XCTestCase {
         let bytes = Data(#"Text("Only copy")"#.utf8)
         for withCache in [false, true] {
             for relative in [".", "..", ".artwork", ".artwork/original.svg", "new/products"] {
-                let folder = try makeDirectory()
+                let folder = try temporaryFolder()
                 let source = folder.appendingPathComponent("Project/Screens", isDirectory: true)
                 let input = source.appendingPathComponent("screen.loom")
                 let assets = source.appendingPathComponent(".artwork", isDirectory: true)
@@ -337,7 +332,7 @@ final class PortableCommandLineTests: XCTestCase {
 
     #if !os(Windows)
     func testFolderBuildRecognizesTheSourceThroughALink() throws {
-        let root = try makeDirectory()
+        let root = try temporaryFolder()
         let project = root.appendingPathComponent("Project", isDirectory: true)
         let sources = project.appendingPathComponent("Screens", isDirectory: true)
         let alias = root.appendingPathComponent("linked-project", isDirectory: true)
@@ -363,7 +358,7 @@ final class PortableCommandLineTests: XCTestCase {
 
     #if os(Windows)
     func testCommandsReadAndWriteOnAShare() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         try XCTSkipUnless(FileManager.default.fileExists(atPath: "//localhost/C$"), "the drives of this computer are not shared")
         let share = #"\\localhost\"# + folder.path.prefix(1) + "$" + folder.path.dropFirst(2).replacingOccurrences(of: "/", with: "\\")
         let here = URL(fileURLWithPath: share, isDirectory: true)
@@ -398,7 +393,7 @@ final class PortableCommandLineTests: XCTestCase {
     #endif
 
     func testCompileDumpOutputAndSkipModules() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let screen = folder.appendingPathComponent("hello.loom")
         let binary = folder.appendingPathComponent("hello.loomb")
         try Data("state count = 1\nVStack { Text(\"Hi\") }.id(\"root\")\n".utf8).write(to: screen)
@@ -434,7 +429,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testExportProfileAndCompileWithProfilePreludeAndLibraryManifest() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let profile = sampleProfile()
         let exported = LoomPortableCommandLine.run(["loomc", "export-profile", "host-profile"], host: profile, currentDirectory: folder)
         XCTAssertEqual(exported.exitCode, 0, exported.stderr)
@@ -463,7 +458,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testProfileValidationRejectsEscapesInvalidUTF8AndDuplicateKeys() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let profileFile = folder.appendingPathComponent(LoomHostProfileFile.fileName)
 
         for escaped in ["../outside.json", "/etc/passwd", "\\outside.json", "C:\\outside.json"] {
@@ -482,7 +477,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testLibraryManifestsReadLikeTheJSONDecoder() throws {
-        let file = try makeDirectory().appendingPathComponent("shop.json")
+        let file = try temporaryFolder().appendingPathComponent("shop.json")
         let whole = #"{"name":"shop","summary":"S","binding":null,"extra":[1],"functions":[{"name":"shop.buy","parameters":["item","count"],"parameterDetails":[{"name":"item","type":"string","nullable":false},{"name":"count","type":"int","nullable":true}],"optional":1,"kind":"action","access":"app","summary":"Buys","permission":"shop.buy","returnType":null,"examples":["shop.buy(1)","x"],"sensitive":"money"}]}"#
         let edits: [(String, String)] = [
             ("", ""), (#""binding":null,"#, ""), (#""binding":null"#, #""binding":"Shop""#), (#""binding":null"#, #""binding":1"#),
@@ -524,7 +519,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testDocsListsTopicsSearchesAndReadsProfileDocs() throws {
-        let folder = try makeDirectory()
+        let folder = try temporaryFolder()
         let list = LoomPortableCommandLine.run(["loomc", "docs"], currentDirectory: folder)
         XCTAssertEqual(list.exitCode, 0, list.stderr)
         XCTAssertTrue(list.stdout.hasPrefix("topics: "))
@@ -576,7 +571,7 @@ final class PortableCommandLineTests: XCTestCase {
     }
 
     func testDocsCliGuideAndLibraryManifestWorkInPortableCLI() throws {
-        let repo = try makeDirectory()
+        let repo = try temporaryFolder()
         let guide = repo.appendingPathComponent("docs/tools")
         try FileManager.default.createDirectory(at: guide, withIntermediateDirectories: true)
         try "# Shared CLI Guide\n".write(to: guide.appendingPathComponent("cli.md"), atomically: true, encoding: .utf8)

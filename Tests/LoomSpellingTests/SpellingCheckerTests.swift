@@ -4,9 +4,9 @@ import XCTest
 final class SpellingCheckerTests: XCTestCase {
     private func texts(_ text: String) -> [String] { LoomSpellingWord.words(in: text).map(\.text) }
 
-    private func checker() throws -> LoomSpellingChecker {
+    private func checker(learned: [String] = [], keep: @escaping (String) -> Void = { _ in }) throws -> LoomSpellingChecker {
         let english = try SpellingSamples.english(), russian = try SpellingSamples.russian()
-        return LoomSpellingChecker { script, done in
+        return LoomSpellingChecker(learned: learned, keep: keep) { script, done in
             switch script {
             case .latin: done([english])
             case .cyrillic: done([russian])
@@ -37,6 +37,36 @@ final class SpellingCheckerTests: XCTestCase {
         XCTAssertEqual(marked(checker, "машина-лапма"), ["лапма"])
         XCTAssertEqual(["\u{85}", "\u{1680}", "\u{202F}", "\u{205F}"].map { checker.misspellings(in: "@durvo\($0)wrold машина-лапма") }, Array(repeating: [7..<12, 20..<25], count: 4))
         XCTAssertEqual(marked(checker, "hello world"), [])
+    }
+
+    func testSignsInsideCatalanAndHebrewWordsAreNoMistakes() throws {
+        let catalan = try SpellingSamples.dictionary("SET UTF-8\nTRY ií·\n", "5\npel·lícula\npel\nlel·la\ncol·locar-los\nlos\n")
+        let french = try SpellingSamples.dictionary("SET UTF-8\nTRY esn\nBREAK 2\nBREAK -\nBREAK ·\n", "3\nactuel\nle\nprofessionnel\n")
+        let hebrew = try SpellingSamples.dictionary("SET UTF-8\n", "4\nמנכ\"ל\nג'ירפה\nהגדרות\nשלום\n")
+        let table: [(LoomSpellingDictionary, String, wrong: [String], first: String?)] = [
+            (catalan, "pel·lícula PEL·LÍCULA pel·lícula-pel col·locar-los SQL·LLM", [], nil),
+            (catalan, "pel·licula", ["pel·licula"], "pel·lícula"),
+            (catalan, "pel·lícula-pelk", ["pelk"], "pel"),
+            (catalan, "pelkl·lel·la", ["pelkl·lel·la"], nil),
+            (catalan, "pel·licula-pelk", ["pel·licula", "pelk"], "pel·lícula"),
+            (french, "actuel·le·s professionnel·le actuel·le-actuel", [], nil),
+            (french, "professionel·le·s", ["professionel"], "professionnel"),
+            (french, "acteul·le·s", ["acteul"], "actuel"),
+            (french, "x-actuel·le·s", ["x-actuel"], "actuel"),
+            (french, "actuel·lookng CANCEL·LAT", ["lookng", "CANCEL"], nil),
+            (hebrew, "מנכ\"ל מנכ״ל ג׳ירפה ב\"הגדרות\" ב\"מנכ״ל\" ב׳שלום-הגדרות מנכ\"ל-שלום מנכ\"ל2 א\"ב", [], nil),
+            (hebrew, "מנכ״ל-הגדררות", ["הגדררות"], "הגדרות"),
+            (hebrew, "WhatsAppב\"הגדרות\" abcב\"הגדרות\"", [], nil),
+            (hebrew, Array(repeating: "מנכ\"ל", count: 30).joined(separator: "\""), Array(repeating: "מנכ", count: 30), nil),
+            (hebrew, "הגדררות\"שלום2\" abcב\"הגדררות\"", ["הגדררות", "הגדררות"], "הגדרות"),
+            (hebrew, "מנכ\"ק", ["מנכ"], nil),
+        ]
+        XCTAssertEqual(texts("pel\"lícula pel·pel"), ["pel", "lícula", "pel", "pel"])
+        for (dictionary, text, wrong, first) in table {
+            let checker = LoomSpellingChecker { _, done in done([dictionary]) }
+            XCTAssertEqual(marked(checker, text), wrong, text)
+            XCTAssertEqual(wrong.first.flatMap { checker.suggestions(for: $0).first }, first, text)
+        }
     }
 
     func testInvisibleAndUnbreakableHyphensAndLooseMarksAreNoMistakes() throws {
@@ -82,8 +112,7 @@ final class SpellingCheckerTests: XCTestCase {
 
     func testIgnoredAndLearnedWords() throws {
         var kept: [String] = [], changes = 0
-        let english = try SpellingSamples.english(), russian = try SpellingSamples.russian()
-        let checker = LoomSpellingChecker(learned: ["телега"], keep: { kept.append($0) }) { script, done in done(script == .latin ? [english] : [russian]) }
+        let checker = try checker(learned: ["телега"]) { kept.append($0) }
         XCTAssertEqual(marked(checker, "loomy мошина Телега"), ["loomy", "мошина"])
         checker.onChange = { changes += 1 }
         let revision = checker.revision

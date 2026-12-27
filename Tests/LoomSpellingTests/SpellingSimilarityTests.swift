@@ -3,9 +3,7 @@ import XCTest
 
 final class SpellingSimilarityTests: XCTestCase {
     private struct Simple {
-        let rules: SpellingRules
-        let words: SpellingWords
-        let flags: SpellingFlagTable
+        let dictionary: LoomSpellingDictionary
         let wanted: [UInt16]
 
         func nearest(_ limit: Int, unlike: Set<[UInt16]>) -> (words: [[UInt16]], left: Int) {
@@ -21,12 +19,12 @@ final class SpellingSimilarityTests: XCTestCase {
                 if best.count > limit { best.removeLast() }
             }
             for root in roots() {
-                let word = Array(words[root])
+                let word = Array(dictionary.words[root])
                 offer(word)
-                for flag in flags.flags(words.flags(root)) {
-                    for index in rules.suffixes.byFlag[flag] ?? [] where left > 0 {
-                        let affix = rules.suffixes.affixes[index]
-                        guard fits(word.count - affix.strip.count + affix.add.count), rules.suffixes.appendAdded(index, to: word, into: &form) else { continue }
+                for flag in dictionary.flags.flags(dictionary.words.flags(root)) {
+                    for index in dictionary.rules.suffixes.byFlag[flag] ?? [] where left > 0 {
+                        let affix = dictionary.rules.suffixes.affixes[index]
+                        guard fits(word.count - affix.strip.count + affix.add.count), dictionary.rules.suffixes.appendAdded(index, to: word, into: &form) else { continue }
                         offer(form)
                     }
                 }
@@ -38,9 +36,9 @@ final class SpellingSimilarityTests: XCTestCase {
         func roots() -> [Int] {
             let letters = Set(wanted.map { $0 & 63 }), pairs = Set(zip(wanted, wanted.dropFirst()).map { [$0, $1] })
             var ranked: [(word: Int, score: Int)] = [], floor = 0
-            for index in 0 ..< words.count {
-                let word = rules.letters.lower(Array(words[index]))
-                guard word.count <= wanted.count + 3, word.count + 8 >= wanted.count, !flags.contains(words.flags(index), SpellingFlagSets.hidden),
+            for index in 0 ..< dictionary.words.count {
+                let word = dictionary.rules.letters.lower(Array(dictionary.words[index]))
+                guard word.count <= wanted.count + 3, word.count + 8 >= wanted.count, !dictionary.flags.contains(dictionary.words.flags(index), SpellingFlagSets.hidden),
                       Set(word.map { $0 & 63 }).subtracting(letters).count <= 2 else { continue }
                 let start = zip(word, wanted).prefix { $0 == $1 }.count, shared = zip(word, word.dropFirst()).filter { pairs.contains([$0, $1]) }.count
                 let score = (shared * 3 + start) * 4 - abs(word.count - wanted.count) * 2 - max(0, word.count - wanted.count) * 2
@@ -59,7 +57,7 @@ final class SpellingSimilarityTests: XCTestCase {
         }
 
         private func distance(_ raw: [UInt16], within limit: Int) -> Int? {
-            let word = rules.letters.lower(raw)
+            let word = dictionary.rules.letters.lower(raw)
             var rows = [(0 ... word.count).map { $0 * 4 }]
             for (i, letter) in wanted.enumerated() {
                 var next = [(i + 1) * 4]
@@ -75,32 +73,30 @@ final class SpellingSimilarityTests: XCTestCase {
         }
     }
 
-    private var state: UInt64 = 0x5EED
+    private var dice = SpellingIndexTests.Dice(state: 0x5EED)
 
-    private func below(_ count: Int) -> Int {
-        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-        return Int((state >> 33) % UInt64(count))
-    }
-
-    private func word(_ letters: [Character], _ length: ClosedRange<Int>) -> String {
-        String((0 ..< length.lowerBound + below(length.count)).map { _ in letters[below(letters.count)] })
+    private func word(_ letters: [Character], _ length: Range<Int>) -> String {
+        String((0 ..< dice.number(length)).map { _ in letters[dice.number(0 ..< letters.count)] })
     }
 
     @discardableResult
+    private func same(_ dictionary: LoomSpellingDictionary, _ wanted: [UInt16], _ limit: Int, unlike: Set<[UInt16]> = [], _ message: String = "", file: StaticString = #filePath, line: UInt = #line) -> (words: [[UInt16]], left: Int) {
+        let simple = Simple(dictionary: dictionary, wanted: wanted).nearest(limit, unlike: unlike)
+        XCTAssertEqual(SpellingSimilarity(dictionary, wanted).nearest(limit, unlike: unlike), simple.words, message, file: file, line: line)
+        return simple
+    }
+
     private func compare(_ head: String, _ alphabet: String, words count: Int, typed: Int, file: StaticString = #filePath, line: UInt = #line) throws -> Int {
-        let letters = Array(alphabet), endings = (0 ..< 5).map { _ in "SFX S 0 \(word(letters, 1 ... 3)) ." }.joined(separator: "\n")
-        let list = (0 ..< count).map { _ in word(letters, 3 ... 9) }
-        let dictionary = try SpellingSamples.dictionary("SET UTF-8\n\(head)SFX S Y 5\n\(endings)\n", "\(count)\n\(list.map { $0 + ["", "/S"][below(2)] }.joined(separator: "\n"))\n")
+        let letters = Array(alphabet), endings = (0 ..< 5).map { _ in "SFX S 0 \(word(letters, 1 ..< 4)) ." }.joined(separator: "\n")
+        let list = (0 ..< count).map { _ in word(letters, 3 ..< 10) }
+        let dictionary = try SpellingSamples.dictionary("SET UTF-8\n\(head)SFX S Y 5\n\(endings)\n", "\(count)\n\(list.map { $0 + ["", "/S"][dice.number(0 ..< 2)] }.joined(separator: "\n"))\n")
         var found = 0
         for _ in 0 ..< typed {
-            var mistake = Array(list[below(count)]) + word(letters, 1 ... 2)
-            mistake.swapAt(below(mistake.count), below(mistake.count))
-            let wanted = dictionary.rules.letters.lower(Array(String(mistake).utf16)), limit = below(6)
-            let similar = SpellingSimilarity(dictionary, wanted), simple = Simple(rules: dictionary.rules, words: dictionary.words, flags: dictionary.flags, wanted: wanted)
-            let first = simple.nearest(limit, unlike: []).words
-            XCTAssertEqual(similar.nearest(limit, unlike: []), first, file: file, line: line)
-            let known = Set(first.prefix(2))
-            XCTAssertEqual(similar.nearest(limit, unlike: known), simple.nearest(limit, unlike: known).words, file: file, line: line)
+            var mistake = Array(list[dice.number(0 ..< count)]) + word(letters, 1 ..< 3)
+            mistake.swapAt(dice.number(0 ..< mistake.count), dice.number(0 ..< mistake.count))
+            let wanted = dictionary.rules.letters.lower(Array(String(mistake).utf16)), limit = dice.number(0 ..< 6)
+            let first = same(dictionary, wanted, limit, file: file, line: line).words
+            same(dictionary, wanted, limit, unlike: Set(first.prefix(2)), file: file, line: line)
             found += first.count
         }
         return found
@@ -108,9 +104,9 @@ final class SpellingSimilarityTests: XCTestCase {
 
     func testTheNearestFormsAndTheirOrderAreThoseOfTheSimpleCalculation() throws {
         for _ in 0 ..< 3 {
-            XCTAssertGreaterThan(try compare("", "abst", words: 700, typed: 10), 10)
-            XCTAssertGreaterThan(try compare("", "abcdefghijklmnopABCD-'", words: 700, typed: 10), 10)
-            XCTAssertGreaterThan(try compare("", "привет", words: 300, typed: 10), 10)
+            XCTAssertGreaterThan(try compare("", "abst", words: 700, typed: 20), 10)
+            XCTAssertGreaterThan(try compare("", "abcdefghijklmnopABCD-'", words: 700, typed: 20), 10)
+            XCTAssertGreaterThan(try compare("", "привет", words: 300, typed: 20), 10)
         }
     }
 
@@ -129,14 +125,12 @@ final class SpellingSimilarityTests: XCTestCase {
     }
 
     func testTheLimitOnTheFormsIsReachedAtTheSamePlace() throws {
-        let endings = (0 ..< 200).map { _ in "SFX S 0 \(word(Array("abst"), 1 ... 3)) ." }.joined(separator: "\n")
-        let list = (0 ..< 200).map { _ in word(Array("abst"), 4 ... 7) + "/S" }.joined(separator: "\n")
+        let endings = (0 ..< 200).map { _ in "SFX S 0 \(word(Array("abst"), 1 ..< 4)) ." }.joined(separator: "\n")
+        let list = (0 ..< 200).map { _ in word(Array("abst"), 4 ..< 8) + "/S" }.joined(separator: "\n")
         let dictionary = try SpellingSamples.dictionary("SET UTF-8\nSFX S Y 200\n\(endings)\n", "200\n\(list)\n")
         var reached = 0
         for _ in 0 ..< 12 {
-            let wanted = Array(word(Array("abst"), 7 ... 9).utf16), simple = Simple(rules: dictionary.rules, words: dictionary.words, flags: dictionary.flags, wanted: wanted).nearest(300, unlike: [])
-            XCTAssertEqual(SpellingSimilarity(dictionary, wanted).nearest(300, unlike: []), simple.words)
-            if simple.left <= 0 { reached += 1 }
+            if same(dictionary, Array(word(Array("abst"), 7 ..< 10).utf16), 300).left <= 0 { reached += 1 }
         }
         XCTAssertGreaterThan(reached, 6)
     }
@@ -151,14 +145,10 @@ final class SpellingSimilarityTests: XCTestCase {
         }
         let dictionary = try SpellingSamples.dictionary("SET UTF-8\n", "\(list.count)\n\(list.joined(separator: "\n"))\n")
         for query in ["", "a", "ab", "ababab", "banana", "aaaaaa", "bababan", "abxaba", String((0 ..< 70).map { Character(UnicodeScalar(0x61 + ($0 % 26))!) })] {
-            let wanted = dictionary.rules.letters.lower(Array(query.utf16))
-            let simple = Simple(rules: dictionary.rules, words: dictionary.words, flags: dictionary.flags, wanted: wanted)
-            let similar = SpellingSimilarity(dictionary, wanted)
-            XCTAssertEqual(similar.nearest(8, unlike: []), simple.nearest(8, unlike: []).words, query)
+            same(dictionary, dictionary.rules.letters.lower(Array(query.utf16)), 8, query)
         }
         let many = String((0 ..< 70).map { Character(UnicodeScalar(0x410 + $0)!) })
         let wideDict = try SpellingSamples.dictionary("SET UTF-8\n", "3\n\(many)\n\(String(many.dropLast()))\nAbCdEf\n")
-        let wideWanted = wideDict.rules.letters.lower(Array(many.utf16))
-        XCTAssertEqual(SpellingSimilarity(wideDict, wideWanted).nearest(4, unlike: []), Simple(rules: wideDict.rules, words: wideDict.words, flags: wideDict.flags, wanted: wideWanted).nearest(4, unlike: []).words)
+        same(wideDict, wideDict.rules.letters.lower(Array(many.utf16)), 4)
     }
 }

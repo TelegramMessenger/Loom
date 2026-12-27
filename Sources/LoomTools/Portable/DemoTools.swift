@@ -47,6 +47,7 @@ public enum LoomDemoTool: String, CaseIterable {
     }
 }
 
+#if !LOOM_PORTABLE
 public struct LoomDemoStore {
     public var read: () -> [String: Value]
     public var write: (String, Value?) throws -> Void
@@ -64,3 +65,4 @@ public struct LoomDemoTools {
     public var sourceLimits: ((String) -> String?)?
     public var localized: ((String, Locale) -> String?)?
 }
+#endif

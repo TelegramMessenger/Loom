@@ -21,6 +21,7 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `… goes through the whole list … again for every item` | A row, or the function of a `filter` or a `map`, searches the list it comes from | A `let` before the loop, or a dictionary from `groupBy` ([Search a list once](#search-a-list-once)) |
 | A loop warning about records without an id | Rows that move or animate need a stable key | `for item in list key item.id` |
 | `… in every row of a List` | Glass, a backdrop, `blur`, `shadow(path: false)` or an animated shader is drawn again for each visible row | The replacement in the message (the `lists` topic, Effects in rows) |
+| `This sorts, filters or joins a list on every frame of a scroll, drag or animation` | An expression that reads a scroll offset, a geometry position or a slot set in `on tick`, or an `on tick`, `.onScroll` or `.onDrag` block, sorts, filters or joins a list | Compute it once in a `let` or a state slot that depends only on the data (the `lists` topic, Work on every frame) |
 | `This list row changes height … when its appearance request returns` | The row is shorter or taller while it loads, so the rows around it move | One height for both states ([Rows that wait for a request](#rows-that-wait-for-a-request)) |
 | `these keyframes end at opacity 0, but the view itself has opacity 1` (also `scale`, `x`, `y`, `rotation`, `blur`) | When keyframes end, the view shows its own values again, so a view that faded out flashes | The modifier in the message (the `specialised` topic, A timeline that ends) |
 | `a picture without a size/width/height or a placeholder` | A host-loaded `Image` has no reserved size on one or both axes and no sized `ZStack` placeholder | Give it `.frame(width: …, height: …)`, `.fillWidth().aspect(…)`, or a sized `ZStack` placeholder (the `views` topic, Picture size) |
@@ -37,6 +38,8 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `regexMatches can't read this pattern and always returns nil` | The pattern uses syntax that Loom doesn't have | The message names the reason and the character; the `stdlib` topic lists what a pattern may contain |
 | `time.tick keeps waking the app …` (also `time.now`) | A clock runs while the screen is open, but nothing on the screen reads its state | The replacement in the message (the `state` topic, A clock nothing reads) |
 | A warning about `.frame(...)` followed by `.padding(...)` | Padding on a fixed axis is inside the frame | Use `margin` for space outside |
+| A warning about translated text in a fixed width and height | A longer language wraps to more lines than the frame holds | Drop the fixed height, or add `.lineLimit(n)` (the `text` topic) |
+| A `loomc check` warning about an animated size, padding or spacing on a view with a large subtree | The number animates the layout of 12 or more views, which are laid out again on every frame | `.offset(x:y:)`, `.scale(…)` or `.opacity(…)` on the view, or the number on a small view; `.clip()` for a section that opens (`animation` topic, Size changes) |
 | `skipped: <screen> does not compile` | The test or mock file's screen has an error | Fix the error reported under the screen |
 
 ## Rows that wait for a request

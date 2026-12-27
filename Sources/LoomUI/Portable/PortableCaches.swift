@@ -9,6 +9,5 @@ public enum LoomCaches {
         LoomUserPrelude.purgeRetained()
     }
     public static func relieveAllocatorSoon(after delay: Double = 2) {}
-    static func watchMemoryPressure() {}
 }
 #endif

@@ -126,12 +126,12 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var autoresizesSubviews = false
     public var autoresizingMask: AutoresizingMask = []
     public var userInteractionEnabled = true
-    public var masksToBounds = true { didSet { LoomHostMotion.requestFrame(in: window) } }
-    public var cornerRadius: CGFloat = 0 { didSet { LoomHostMotion.requestFrame(in: window) } }
+    public var masksToBounds = true { didSet { if masksToBounds != oldValue { LoomHostMotion.requestFrame(in: window) } } }
+    public var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var viewport: CGRect? { didSet { if viewport != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var roundedClips: [LoomRoundedClip] = [] { didSet { if roundedClips != oldValue { LoomHostMotion.requestFrame(in: window) } } }
-    public var maskedCorners = CACornerMask.all { didSet { LoomHostMotion.requestFrame(in: window) } }
-    open var backgroundColor: LoomColor = .clear { didSet { LoomHostMotion.requestFrame(in: window) } }
+    public var maskedCorners = CACornerMask.all { didSet { if maskedCorners != oldValue { LoomHostMotion.requestFrame(in: window) } } }
+    open var backgroundColor: LoomColor = .clear { didSet { if backgroundColor != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     private let motion = LoomHostMotion.timeline.makeLayer()
     package var hasMotion: Bool { isSliding || isGrowing || isFading }
     package var movesIn: LoomHostWindow? { window }
@@ -661,12 +661,14 @@ public protocol LoomWindowSystem: AnyObject {
     func perform(in window: LoomViewWindow, _ work: () -> Void)
     func isOpen(_ window: LoomViewWindow) -> Bool
     var isComposingText: Bool { get }
+    var isWriting: Bool { get }
 }
 
 public extension LoomWindowSystem {
     func perform(in window: LoomViewWindow, _ work: () -> Void) { work() }
     func isOpen(_ window: LoomViewWindow) -> Bool { true }
     var isComposingText: Bool { false }
+    var isWriting: Bool { false }
 }
 
 open class LoomViewWindow: NSObject, LoomHostWindow {

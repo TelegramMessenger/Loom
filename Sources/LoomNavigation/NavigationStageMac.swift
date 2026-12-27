@@ -39,6 +39,7 @@ private extension LoomAnimationTiming {
 extension NSView {
     var hasStageLayer: Bool { layer != nil }
     var isSliding: Bool { layer?.animation(forKey: "position") != nil }
+    var slid: CGPoint? { nil }
     var shownFrame: CGRect { layer?.presentation()?.frame ?? frame }
     var isFading: Bool { layer?.animation(forKey: "opacity") != nil }
     var shownOpacity: Double { Double((layer?.presentation() ?? layer)?.opacity ?? 1) }

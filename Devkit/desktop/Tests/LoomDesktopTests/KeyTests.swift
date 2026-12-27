@@ -7,7 +7,7 @@ import XCTest
 final class KeyTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
 
-    override func tearDown() { (Desktop.screen, Desktop.back) = (nil, nil) }
+    override func tearDown() { (Desktop.screen, Desktop.leave) = (nil, nil) }
 
     private func show(_ screen: Screen) -> Screen {
         screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
@@ -32,14 +32,9 @@ final class KeyTests: ScreenTestCase {
         return show(try Screen(Options([folder.appendingPathComponent("screen.loom").path, "--prelude", folder.appendingPathComponent("prelude.loom").path])))
     }
 
-    private func frame(_ screen: Screen, after seconds: Double) {
-        time += seconds
-        screen.frame(size, scale: 1, time: time)
-    }
-
     private func settle(_ screen: Screen) {
-        frame(screen, after: 1)
-        frame(screen, after: 1)
+        pass(screen, 1)
+        pass(screen, 1)
     }
 
     private func press(_ name: String, modifiers: UInt32 = 0) throws -> [String] {
@@ -226,9 +221,7 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testAPageLeavesOutTheContentInsets() throws {
-        let screen = try open("""
-        VStack { ScrollView { List(spacing: 0) { for row in range(100) key row { Rect().frame(width: 200, height: 10) } } }.contentInsets(top: 20, bottom: 10).id("list").frame(width: 200, height: 100) }
-        """)
+        let screen = try open(#"VStack { ScrollView { List(spacing: 0) { for row in range(100) key row { Rect().frame(width: 200, height: 10) } } }.contentInsets(top: 20, bottom: 10).id("list").frame(width: 200, height: 100) }"#)
         let list = try XCTUnwrap(screen.element(withId: "list")), start = list.scrollOffset.y
         _ = try press("pagedown")
         settle(screen)
@@ -236,10 +229,8 @@ final class KeyTests: ScreenTestCase {
     }
 
     private func longList() throws -> (Screen, Element) {
-        let screen = try open("""
-        VStack { ScrollView { List(spacing: 0) { for row in range(100) key row { Rect().frame(width: 200, height: 50).onTap { emit("row", row) } } } }.id("list").frame(width: 200, height: 100) }
-        """)
-        frame(screen, after: 1)
+        let screen = try open(#"VStack { ScrollView { List(spacing: 0) { for row in range(100) key row { Rect().frame(width: 200, height: 50).onTap { emit("row", row) } } } }.id("list").frame(width: 200, height: 100) }"#)
+        pass(screen, 1)
         return (screen, try XCTUnwrap(screen.element(withId: "list")))
     }
 
@@ -247,9 +238,9 @@ final class KeyTests: ScreenTestCase {
         let (screen, list) = try longList(), page = list.pageDistance
         for (key, start, end) in [("pagedown", 0, page), ("space", page, page * 2), ("pageup", page * 2, page), ("end", page, list.maxScrollOffset), ("home", list.maxScrollOffset, 0)] {
             _ = try press(key)
-            frame(screen, after: 1)
+            pass(screen, 1)
             XCTAssertNotEqual(list.scrollOffset.y, end, key)
-            frame(screen, after: 0.08)
+            pass(screen, 0.08)
             XCTAssertGreaterThan(list.scrollOffset.y, min(start, end) - 1, key)
             XCTAssertLessThan(list.scrollOffset.y, max(start, end) + 1, key)
             XCTAssertNotEqual(list.scrollOffset.y, end, key)
@@ -257,8 +248,8 @@ final class KeyTests: ScreenTestCase {
             XCTAssertEqual(list.scrollOffset.y, end, accuracy: 0.01, key)
         }
         _ = try press("pagedown")
-        frame(screen, after: 0.01)
-        frame(screen, after: 0.08)
+        pass(screen, 0.01)
+        pass(screen, 0.08)
         _ = try press("pagedown")
         _ = try press("pagedown")
         settle(screen)
@@ -273,15 +264,15 @@ final class KeyTests: ScreenTestCase {
         XCTAssertEqual(list.scrollOffset.y, page + 40)
         hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         _ = try press("pagedown")
-        frame(screen, after: 1)
+        pass(screen, 1)
         XCTAssertEqual(list.scrollOffset.y, page * 2 + 40)
     }
 
     func testAPressStopsAGlidingList() throws {
         let (screen, list) = try longList()
         _ = try press("pagedown")
-        frame(screen, after: 1)
-        frame(screen, after: 0.05)
+        pass(screen, 1)
+        pass(screen, 0.05)
         let caught = list.scrollOffset.y
         XCTAssertLessThan(caught, list.pageDistance - 1)
         screen.click(CGPoint(x: 100, y: 50))
@@ -289,15 +280,15 @@ final class KeyTests: ScreenTestCase {
         XCTAssertEqual(list.scrollOffset.y, caught, accuracy: 0.01)
     }
 
-    func testEscapeReachesTheDocumentBeforeTheHost() throws {
+    func testEscapeReachesTheDocumentThenTheHostAndLeavesTheAppWhenNothingTakesIt() throws {
         _ = try openWithPass("""
         state open = true
         on key(name) { if name == "escape" && open { open = false; emit("closed") } else { ui.pass() } }
         Rect().frame(width: 200, height: 100)
         """)
-        Desktop.back = { self.events.append("back"); return true }
+        Desktop.leave = { self.events.append("leave") }
         XCTAssertEqual(try press("escape"), ["closed"])
-        XCTAssertEqual(try press("escape"), ["back"])
+        XCTAssertEqual(try press("left") + press("escape"), ["leave"])
     }
 
     func testAFocusedFieldKeepsItsKeys() throws {
@@ -311,9 +302,7 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testShiftAndAltEnterAddALineBeforeTheHostSubmits() throws {
-        let screen = try open("""
-        VStack { TextField("Draft").id("draft").lineLimit(4).onTap { emit("send") } }
-        """)
+        let screen = try open(#"VStack { TextField("Draft").id("draft").lineLimit(4).onTap { emit("send") } }"#)
         var keys: [String] = []
         screen.pressed = { [weak screen] id, name, _ in
             keys.append(name)

@@ -1,16 +1,19 @@
-use crate::{activity, display::AndroidDisplay, pacing::Pacing, platform::stroke};
+use crate::{activity, display::AndroidDisplay, pacing::Pacing, platform::stroke, signal};
 use gpui::{
-    BackdropEffect, Bounds, Capslock, DevicePixels, DrawOutcome, EffectBuild, EffectState, FrameRequestSource, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels,
+    BackdropEffect, Bounds, Capslock, DevicePixels, DrawOutcome, EffectBuild, EffectState, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformWindow, Point, RequestFrameOptions, Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowCallbacks,
     WindowInsets, WindowVisibility, px, size,
 };
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
-use ndk::native_window::NativeWindow;
+use ndk::{
+    native_window::NativeWindow,
+    trace::{Section, is_trace_enabled},
+};
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug)]
@@ -50,6 +53,7 @@ pub fn appearance() -> WindowAppearance {
 struct State {
     renderer: WgpuRenderer,
     surface: Option<Surface>,
+    is_given_back: bool,
     size: Size<DevicePixels>,
     scale: f32,
     appearance: WindowAppearance,
@@ -65,8 +69,7 @@ pub struct WindowInner {
     background: Cell<WindowBackgroundAppearance>,
     needs_frame: Cell<bool>,
     needs_redraw: Cell<bool>,
-    pacing: Pacing,
-    frames: Cell<u64>,
+    pacing: RefCell<Pacing>,
     is_active: Cell<bool>,
     is_visible: Cell<bool>,
     is_closed: Cell<bool>,
@@ -81,16 +84,17 @@ impl WindowInner {
         self.is_active.get()
     }
 
-    pub fn frames(&self) -> u64 {
-        self.frames.get()
-    }
-
     pub fn attach(&self, surface: &Surface) {
-        let gpu = self.gpu.borrow();
-        let Some(context) = gpu.as_ref() else { return };
         let mut state = self.state.borrow_mut();
-        match state.renderer.replace_surface(surface, surface.config(), &context.instance) {
-            Ok(()) => state.surface = Some(surface.clone()),
+        let attached = if state.is_given_back {
+            state.renderer.recover(surface)
+        } else {
+            let gpu = self.gpu.borrow();
+            let Some(context) = gpu.as_ref() else { return };
+            state.renderer.replace_surface(surface, surface.config(), &context.instance)
+        };
+        match attached {
+            Ok(()) => (state.surface, state.is_given_back) = (Some(surface.clone()), false),
             Err(error) => log::error!("surface: {error:#}"),
         }
         self.require_redraw();
@@ -100,6 +104,17 @@ impl WindowInner {
         let mut state = self.state.borrow_mut();
         state.renderer.unconfigure_surface();
         state.surface = None;
+    }
+
+    pub fn give_back(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.surface.is_some() || state.is_given_back {
+            return;
+        }
+        state.renderer.forget_uploads();
+        state.renderer.destroy();
+        state.renderer.sprite_atlas().schedule_reclaim_poll();
+        state.is_given_back = true;
     }
 
     fn require_redraw(&self) {
@@ -188,18 +203,47 @@ impl WindowInner {
     }
 
     pub fn next_frame(&self) -> Option<Instant> {
-        self.wants_frame().then(|| self.pacing.due(Instant::now(), activity::surroundings().refresh_interval()))
+        if !self.wants_frame() {
+            return None;
+        }
+        let now = Instant::now();
+        let mut pacing = self.pacing.borrow_mut();
+        if pacing.ask(now) {
+            signal::ask();
+        }
+        Some(pacing.next(now))
+    }
+
+    pub fn refreshed(&self) -> Option<Duration> {
+        let mut pacing = self.pacing.borrow_mut();
+        let is_measured = signal::take().is_some_and(|at| pacing.signal(at));
+        let is_told = signal::interval().is_some_and(|interval| pacing.told(interval));
+        (is_measured || is_told).then(|| pacing.interval())
+    }
+
+    pub fn finger_moved(&self) {
+        self.pacing.borrow_mut().moved(Instant::now());
+    }
+
+    pub fn finger_left(&self) {
+        self.pacing.borrow_mut().left();
+    }
+
+    pub fn worked(&self) {
+        self.pacing.borrow_mut().worked(Instant::now());
     }
 
     pub fn show_frame(&self) {
-        if !self.wants_frame() || !self.pacing.begin(activity::surroundings().refresh_interval()) {
+        if !self.wants_frame() {
             return;
         }
+        let Some(time) = self.pacing.borrow_mut().show(Instant::now()) else { return };
+        let _frame = traced("Loom frame");
         self.recover();
         self.needs_frame.set(false);
         let force_render = self.needs_redraw.take();
-        let options = RequestFrameOptions { require_presentation: force_render, force_render, signal_source: FrameRequestSource::LocalSchedule, ..RequestFrameOptions::default() };
-        self.callbacks.request_frame.with(|callback| callback(options));
+        let options = RequestFrameOptions { require_presentation: force_render, force_render, ..RequestFrameOptions::default() };
+        signal::at(time, || self.callbacks.request_frame.with(|callback| callback(options)));
     }
 
     fn recover(&self) {
@@ -219,17 +263,23 @@ impl WindowInner {
         if state.surface.is_none() {
             return DrawOutcome::Deferred;
         }
-        let is_presented = state.renderer.draw(scene);
+        let is_presented = {
+            let _draw = traced("Loom draw");
+            state.renderer.draw(scene)
+        };
         if state.renderer.needs_redraw() {
             self.require_redraw();
         }
         if is_presented {
-            self.frames.set(self.frames.get() + 1);
             return DrawOutcome::Presented;
         }
         self.needs_frame.set(true);
         DrawOutcome::Deferred
     }
+}
+
+fn traced(name: &str) -> Option<Section> {
+    is_trace_enabled().then(|| Section::new(name).ok()).flatten()
 }
 
 fn content_size(state: &State) -> Size<Pixels> {
@@ -249,7 +299,7 @@ impl AndroidWindow {
         }
         let scale = activity::scale();
         let insets = activity::surroundings().window_insets(scale);
-        let state = State { renderer, size: surface.size(), surface: Some(surface), scale, appearance: appearance(), insets };
+        let state = State { renderer, size: surface.size(), surface: Some(surface), is_given_back: false, scale, appearance: appearance(), insets };
         let inner = WindowInner {
             callbacks: Rc::default(),
             gpu,
@@ -259,8 +309,7 @@ impl AndroidWindow {
             background: Cell::new(WindowBackgroundAppearance::Opaque),
             needs_frame: Cell::new(true),
             needs_redraw: Cell::new(true),
-            pacing: Pacing::default(),
-            frames: Cell::default(),
+            pacing: RefCell::default(),
             is_active: Cell::new(true),
             is_visible: Cell::new(true),
             is_closed: Cell::new(false),
@@ -364,7 +413,7 @@ impl PlatformWindow for AndroidWindow {
     fn set_title(&mut self, _title: &str) {}
 
     fn minimize(&self) {
-        activity::leave();
+        activity::loom_android_leave();
     }
 
     fn zoom(&self) {}

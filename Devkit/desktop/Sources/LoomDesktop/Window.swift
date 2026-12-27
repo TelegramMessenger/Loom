@@ -7,6 +7,11 @@ enum Desktop {
     static var retitle: (String) -> Void = { loom_host_title($0) }
     static var shield: (Bool) -> Void = { loom_host_shield($0) }
     static var signal: () -> Void = { loom_host_signal() }
+    #if os(Android)
+    static var leave: (() -> Void)? = { loom_android_leave() }
+    #else
+    static var leave: (() -> Void)?
+    #endif
     static var move: (UInt32) -> Void = { loom_host_move_window($0) }
     static var drag: () -> Void = { loom_host_drag_window() }
     static var stayOnTop: (UInt32, Bool) -> Void = { loom_host_stay_on_top($0, $1) }
@@ -66,8 +71,10 @@ enum Desktop {
         if options.shot != nil, Shot.start == nil { Shot.begin(at: LoomHostClock.now, date: Date().timeIntervalSince1970, drivesTimers: pause == nil) }
         GlassHost.capturing = options.shot != nil
         PressFades.areInstant = options.shot != nil
+        Screen.rollsWheel = options.shot == nil
         defer {
             Shot.end()
+            Screen.rollsWheel = false
             PressFades.areInstant = false
         }
         if let shot = options.shot {
@@ -118,7 +125,7 @@ enum Desktop {
 func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     defer { RunLoopAlarm.follow() }
     let size = CGSize(width: Double(width), height: Double(height))
-    Desktop.size = size
+    Desktop.window.size = size
     SystemDisplay.followRenderer()
     RenderWindows.parts[RenderWindows.current.id] = nil
     if let draw = Desktop.draw { return draw(Double(scale)) }
@@ -126,8 +133,8 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Shot.advance(to: now)
     Desktop.drawsFrames = true
     RenderWindows.followFocus()
-    Desktop.window.glide(at: now)
     Desktop.stepFrames()
+    Desktop.window.glide(at: now)
     PointerLock.frame(scale: Double(scale))
     Desktop.documents?.arrange(in: size, scale: Double(scale), time: now)
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)
@@ -138,9 +145,27 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     LeftTimers.stop()
 }
 
+private var pressedButtons = Set<UInt32>()
+
+func goBack() {
+    guard pressedButtons.isEmpty, PointerLock.active == nil, Desktop.screen?.isComposingText != true, let stage = Desktop.stage, !stage.isComposingText else { return }
+    if stage.takesBackAsEscape || Desktop.documents?.popover != nil {
+        key(0, UInt32(Screen.editKeys.firstIndex(of: "escape") ?? 0), 0)
+    } else {
+        _ = stage.goBack()
+    }
+}
+
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
+    if kind == 1 || kind == 2, button > 2 {
+        if kind == 1, button == 3 { goBack() }
+        return
+    }
+    if kind == 1 { pressedButtons.insert(button) } else if kind == 2 { pressedButtons.remove(button) }
+    if kind == 0, button == 0 { pressedButtons = [] }
     if kind == 4 {
+        pressedButtons = []
         Desktop.stage?.settlePress()
         Desktop.screen?.settlePress()
         return
@@ -218,23 +243,22 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if Desktop.stage?.offersKey(name, modifiers: modifiers) == true { return }
         if name == "tab", Desktop.documents?.takesTab(modifiers) == true { return }
         let isTyping = Desktop.stage?.takesTyping == true
+        if name == "space", modifiers & 30 == 0, isTyping || Desktop.screen?.editing == true { return typeText(modifiers & 32 == 0 ? 0 : Screen.repeatedText, session: 0, text: " ") }
         if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
         if name == "escape" {
             if let screen = Desktop.screen, screen.keepsShortcuts { return screen.key(name, modifiers: modifiers) }
-            if Desktop.screen?.cancelDrag() == true { return }
-            if Desktop.documents?.takesEscape(modifiers) == true { return }
+            if Desktop.screen?.cancelDrag() == true || Desktop.documents?.takesEscape(modifiers) == true { return }
         }
         if let stage = Desktop.stage, stage.asksFocusedViewFirst, let screen = Desktop.screen, screen === stage.screen, screen.editing, name != "escape", Screen.fieldKey(name) != nil {
             return screen.key(name, modifiers: modifiers) { stage.takesKey(name, modifiers: modifiers) }
         }
         let windowFirst = modifiers & 14 != 0 || isTyping || name == "escape" || Int(code) >= Screen.editKeys.count
         if windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        if name == "[" && modifiers & 28 == 16 && Desktop.stage?.isWriting != true && Desktop.screen?.isWriting != true || name == "left" && modifiers & 30 == 4 && !isTyping && Desktop.screen?.editing != true { return goBack() }
         if Int(code) >= Screen.editKeys.count { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
-            if name == "escape" {
-                if Desktop.stage == nil, Desktop.back?() == true { return }
-            } else if !windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+            if name == "escape" { Desktop.leave?() } else if !windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
             if name == "enter", Desktop.documents?.reader?.takesReturn() == true { return }
         }
         Desktop.screen?.key(name, modifiers: modifiers)
@@ -248,6 +272,7 @@ func letterOffered(_ kind: UInt32, _ text: String) -> Bool {
 }
 
 func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) {
+    if kind == 0, session == 0, text.count > 1 { return text.forEach { typeText(kind, session: 0, text: String($0)) } }
     defer { RunLoopAlarm.follow() }
     if kind == 0, Desktop.stage?.isOffered(session) == true, !text.isEmpty, text.allSatisfy(\.isWhitespace), let space = Screen.keys.firstIndex(of: "space") {
         return key(0, UInt32(space), 0)

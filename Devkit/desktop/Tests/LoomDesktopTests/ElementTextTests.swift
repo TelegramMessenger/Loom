@@ -3,15 +3,9 @@ import LoomCore
 import XCTest
 @testable import LoomRenderer
 
-final class ElementTextTests: XCTestCase {
-    private var type: Typesetter!
+final class ElementTextTests: TypesetterTestCase {
     private var runtime: LoomRuntime!
     private let size = CGSize(width: 80, height: 60)
-
-    override func setUpWithError() throws {
-        prepareDesktopText()
-        type = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
-    }
 
     private func open(_ source: String) throws -> Element {
         runtime = LoomRuntime(document: try LoomCompiler.compile(source))

@@ -38,12 +38,18 @@ extension LoomUserPrelude {
             return LoomOverrideRecord.sha256(parts.joined(separator: "\n"))
         }
 
+        private var bundled: Bool { abi.hasPrefix("bundled ") }
+
+        func indexName(for url: URL) -> String {
+            bundled ? url.lastPathComponent + "." + launchIndexName : launchIndexName
+        }
+
         func launchIndex(_ table: Table) -> [String: Any]? {
             let listed = table.entries.compactMapValues(\.launchFields)
             guard !listed.isEmpty else { return nil }
             return [
                 "v": cacheVersion, "abi": abi, "trust": Int(trust.rawValue), "sensitive": refusesSensitive,
-                "prelude": table.key, "components": table.url.path, "entries": listed, "ineligible": table.ineligible.sorted(),
+                "prelude": table.key, "components": bundled ? table.url.lastPathComponent : table.url.path, "entries": listed, "ineligible": table.ineligible.sorted(),
                 "bytes": 0, "body": LoomOverrideRecord.sha256(Data()),
             ]
         }
@@ -51,7 +57,7 @@ extension LoomUserPrelude {
         func launchTable(_ header: [String: Any], key: String, url: URL, allowsOtherBuild: Bool, valid: (String) -> Bool) -> Table? {
             guard header["v"] as? Int == cacheVersion, header["abi"] as? String == abi || allowsOtherBuild,
                   header["trust"] as? Int == Int(trust.rawValue), header["sensitive"] as? Bool == refusesSensitive,
-                  header["prelude"] as? String == key, header["components"] as? String == url.path,
+                  header["prelude"] as? String == key, header["components"] as? String == (bundled ? url.lastPathComponent : url.path),
                   let listed = header["entries"] as? [String: [String]] else { return nil }
             var entries: [String: Entry] = [:]
             for (id, fields) in listed where valid(id) { entries[id] = Entry(launchFields: fields) }

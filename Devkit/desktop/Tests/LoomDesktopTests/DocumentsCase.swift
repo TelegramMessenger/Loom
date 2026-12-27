@@ -24,7 +24,7 @@ extension Desktop {
     static func endDocuments() {
         window.documents?.end()
         LoomView.setInterfaceRightToLeft(false)
-        (window.documents, screen, back, window.stage) = (nil, nil, nil, nil)
+        (window.documents, screen, window.stage) = (nil, nil, nil)
     }
 
     static func leaveStage() {
@@ -103,6 +103,15 @@ class DocumentsCase: XCTestCase {
     func move(to p: CGPoint, held: Bool = false) {
         mouse(0, Float(p.x), Float(p.y), held ? 1 : 0, 1, 0)
         draw()
+    }
+
+    func pan(_ dx: Float, _ dy: Float = 0, at p: CGPoint = CGPoint(x: 240, y: 400)) {
+        if let clock = Desktop.screen?.clock, clock.uptime() != 0 {
+            clock.uptime = { 0 }
+            draw()
+        }
+        scroll(Float(p.x), Float(p.y), dx, dy, true)
+        draw(after: 0.01)
     }
 
     func click(_ p: CGPoint) {

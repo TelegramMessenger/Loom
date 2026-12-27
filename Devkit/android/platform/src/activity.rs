@@ -9,13 +9,14 @@ use safer_ffi::prelude::*;
 use std::{
     ffi::c_void,
     path::PathBuf,
-    sync::{Mutex, OnceLock, PoisonError},
-    time::Duration,
+    sync::{
+        Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const DEFAULT_DENSITY: u32 = 420;
 const BASE_DENSITY: f32 = 160.;
-const DEFAULT_REFRESH: Duration = Duration::from_micros(16_667);
 
 struct Host {
     app: AndroidApp,
@@ -24,13 +25,13 @@ struct Host {
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
-static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], dark: false, refresh: 0 });
+static MEMORY_ASKED: AtomicBool = AtomicBool::new(false);
+static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], dark: false });
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Surroundings {
     insets: [i32; 4],
     pub dark: bool,
-    refresh: i32,
 }
 
 impl Surroundings {
@@ -40,10 +41,6 @@ impl Surroundings {
 
     pub fn origin(self) -> Point<f32> {
         point(self.insets[0] as f32, self.insets[1] as f32)
-    }
-
-    pub fn refresh_interval(self) -> Duration {
-        if self.refresh > 0 { Duration::from_secs_f64(1000. / f64::from(self.refresh)) } else { DEFAULT_REFRESH }
     }
 }
 
@@ -83,16 +80,29 @@ pub fn in_window(x: f32, y: f32) -> Point<Pixels> {
 }
 
 fn keep(env: &Env<'_>, state: &JIntArray<'_>) -> jni::errors::Result<()> {
-    let mut values = [0; 6];
+    let mut values = [0; 5];
     state.get_region(env, 0, &mut values)?;
-    let [left, top, right, bottom, dark, refresh] = values;
-    *SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner) = Surroundings { insets: [left, top, right, bottom], dark: dark != 0, refresh };
+    let [left, top, right, bottom, dark] = values;
+    *SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner) = Surroundings { insets: [left, top, right, bottom], dark: dark != 0 };
     Ok(())
 }
 
 extern "system" fn native_host_changed<'local>(mut env: EnvUnowned<'local>, _class: JClass<'local>, state: JIntArray<'local>) {
     let _ = env.with_env(|env| keep(env, &state)).into_outcome();
     wake();
+}
+
+extern "system" fn native_memory_asked<'local>(_env: EnvUnowned<'local>, _class: JClass<'local>) {
+    ask_memory();
+    wake();
+}
+
+pub fn ask_memory() {
+    MEMORY_ASKED.store(true, Ordering::Release);
+}
+
+pub fn take_memory_ask() -> bool {
+    MEMORY_ASKED.swap(false, Ordering::AcqRel)
 }
 
 pub fn init(app: &AndroidApp) -> anyhow::Result<()> {
@@ -103,8 +113,13 @@ pub fn init(app: &AndroidApp) -> anyhow::Result<()> {
         let local = unsafe { JObject::from_raw(env, raw_activity.cast()) };
         let activity = env.new_global_ref(&local)?;
         let class = env.get_object_class(&local)?;
-        let changed = unsafe { NativeMethod::from_raw_parts(jni_str!("nativeHostChanged"), jni_str!("([I)V"), native_host_changed as *mut c_void) };
-        unsafe { env.register_native_methods(&class, &[changed])? };
+        let methods = unsafe {
+            [
+                NativeMethod::from_raw_parts(jni_str!("nativeHostChanged"), jni_str!("([I)V"), native_host_changed as *mut c_void),
+                NativeMethod::from_raw_parts(jni_str!("nativeMemoryAsked"), jni_str!("()V"), native_memory_asked as *mut c_void),
+            ]
+        };
+        unsafe { env.register_native_methods(&class, &methods)? };
         let _ = HOST.set(Host { app: app.clone(), waker: app.create_waker(), activity });
         let state = env.call_method(&local, jni_str!("attachHost"), jni_sig!("()[I"), &[])?.l()?;
         let state = env.cast_local::<JIntArray>(state)?;
@@ -154,7 +169,8 @@ pub fn open_link(link: &str) {
     send(jni_str!("openLink"), link);
 }
 
-pub fn leave() {
+#[ffi_export]
+pub fn loom_android_leave() {
     with_activity(|env, activity| env.call_method(activity, jni_str!("leave"), jni_sig!("()V"), &[]).map(drop));
 }
 

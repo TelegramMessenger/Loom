@@ -29,9 +29,10 @@ public class LoomHostActivity extends LoomActivity {
     private FrameLayout frame;
     private ClipboardManager clipboard;
     private volatile boolean attached = false;
-    private volatile int[] state = new int[6];
+    private volatile int[] state = new int[5];
 
     private static native void nativeHostChanged(int[] state);
+    private static native void nativeMemoryAsked();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,6 +65,14 @@ public class LoomHostActivity extends LoomActivity {
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         showAppearance();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (attached && level != TRIM_MEMORY_UI_HIDDEN) {
+            nativeMemoryAsked();
+        }
     }
 
     private void place(WindowInsets insets) {
@@ -104,10 +113,8 @@ public class LoomHostActivity extends LoomActivity {
         publish(last[0], last[1], last[2], last[3], dark ? 1 : 0);
     }
 
-    @SuppressWarnings("deprecation")
     private void publish(int left, int top, int right, int bottom, int dark) {
-        int refresh = Math.round(getWindowManager().getDefaultDisplay().getRefreshRate() * 1000);
-        state = new int[] {left, top, right, bottom, dark, refresh};
+        state = new int[] {left, top, right, bottom, dark};
         if (attached) {
             nativeHostChanged(state);
         }

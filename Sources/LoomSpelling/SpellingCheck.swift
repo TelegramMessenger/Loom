@@ -44,48 +44,37 @@ extension SpellingReader {
             return look(word + [0x2E], capitals: capitals)
         }
 
-        switch shape {
-        case .lower, .mixed, .mixedTitle:
-            let found = simple(word)
-            if found.answer != .unknown { return found.answer }
-            return joins(word, capital: shape == .mixedTitle) ? .known : .unknown
-        case .title, .upper:
-            let isUpper = shape == .upper
-            let found = simple(word, capitals: isUpper)
-            if found.answer != .unknown { return found.answer }
-            if joins(word, capital: true) { return .known }
-            if isUpper {
-                let answer = afterApostrophe(word)
-                if answer != .unknown { return answer }
-                if dictionary.rules.checksSharps, sharpened(word) { return .known }
-            }
-            let low = dictionary.rules.letters.lower(word)
-            if isUpper {
-                let title = dictionary.rules.letters.title(low), found = simple(title, capitals: true)
-                if found.answer == .forbidden { return .forbidden }
-                if found.answer == .known, !keepsCase(found.reading) || dictionary.rules.checksSharps && !low.contains(0xDF) { return .known }
-                if joins(title, capital: true) { return .known }
-            }
-            let plain = simple(low)
-            if plain.answer == .forbidden { return .forbidden }
-            if plain.answer == .known {
-                guard keepsCase(plain.reading) else { return .known }
-                return dictionary.rules.checksSharps && low.contains(0xDF) && !(isUpper && word.contains(0xDF)) ? .known : .unknown
-            }
-            return joins(low, capital: true) ? .known : .unknown
+        let isUpper = shape == .upper, found = simple(word, capitals: isUpper)
+        if found.answer != .unknown { return found.answer }
+        if joins(word, capital: shape != .lower && shape != .mixed) { return .known }
+        guard isUpper || shape == .title else { return .unknown }
+        let low = dictionary.rules.letters.lower(word)
+        if isUpper {
+            let answer = afterApostrophe(low)
+            if answer != .unknown { return answer }
+            if dictionary.rules.checksSharps, sharpened(low) { return .known }
+            let title = dictionary.rules.letters.title(low), found = simple(title, capitals: true)
+            if found.answer == .forbidden { return .forbidden }
+            if found.answer == .known, !keepsCase(found.reading) || dictionary.rules.checksSharps && !low.contains(0xDF) { return .known }
+            if joins(title, capital: true) { return .known }
         }
+        let plain = simple(low)
+        if plain.answer == .forbidden { return .forbidden }
+        if plain.answer == .known {
+            guard keepsCase(plain.reading) else { return .known }
+            return dictionary.rules.checksSharps && low.contains(0xDF) && !(isUpper && word.contains(0xDF)) ? .known : .unknown
+        }
+        return joins(low, capital: true) ? .known : .unknown
     }
 
-    private func afterApostrophe(_ word: [UInt16]) -> Answer {
-        guard let at = word.firstIndex(where: { $0 == 0x27 || $0 == 0x2019 }), at > 0, at + 1 < word.count else { return .unknown }
-        let low = dictionary.rules.letters.lower(word)
+    private func afterApostrophe(_ low: [UInt16]) -> Answer {
+        guard let at = low.firstIndex(where: { $0 == 0x27 || $0 == 0x2019 }), at > 0, at + 1 < low.count else { return .unknown }
         let head = Array(low[...at]), tail = dictionary.rules.letters.title(Array(low[(at + 1)...]))
         let found = look(head + tail, capitals: true).answer
         return found != .unknown ? found : look(dictionary.rules.letters.title(head) + tail, capitals: true).answer
     }
 
-    private func sharpened(_ word: [UInt16]) -> Bool {
-        let low = dictionary.rules.letters.lower(word)
+    private func sharpened(_ low: [UInt16]) -> Bool {
         let pairs = low.indices.dropLast().filter { low[$0] == 0x73 && low[$0 + 1] == 0x73 }.prefix(5)
         guard !pairs.isEmpty else { return false }
         for mask in 1 ..< 1 << pairs.count {

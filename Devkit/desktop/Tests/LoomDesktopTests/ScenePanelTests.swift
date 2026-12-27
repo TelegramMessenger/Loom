@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import Loom3D
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -117,10 +118,6 @@ final class ScenePanelTests: ScreenTestCase {
         screen.frame(size, scale: 1, time: 0)
         let element = try XCTUnwrap(screen.runtime.root.children.first)
         let projection = try XCTUnwrap(screen.scenes?.panels?.driver?.panelProjection(of: element))
-        func projected(_ point: CGPoint) throws -> CGPoint {
-            let t = try XCTUnwrap(projection.tangent(at: point))
-            return CGPoint(x: t.a * point.x + t.c * point.y + t.tx, y: t.b * point.x + t.d * point.y + t.ty)
-        }
         func assertFrame(_ actual: CGRect, _ expected: CGRect, file: StaticString = #filePath, line: UInt = #line) {
             XCTAssertEqual(actual.minX, expected.minX, accuracy: 1e-6, file: file, line: line)
             XCTAssertEqual(actual.minY, expected.minY, accuracy: 1e-6, file: file, line: line)
@@ -129,7 +126,7 @@ final class ScenePanelTests: ScreenTestCase {
         }
 
         let middle = CGPoint(x: element.frame.width / 2, y: element.frame.height / 2)
-        screen.move(try projected(middle), held: false)
+        screen.move(try projected(by: projection, middle), held: false)
         screen.key("tab", modifiers: 0)
         let control = try XCTUnwrap(screen.focused)
         XCTAssertEqual(control.style.id, "focus")
@@ -143,7 +140,7 @@ final class ScenePanelTests: ScreenTestCase {
         assertFrame(access.frame, centerFrame)
 
         for point in [CGPoint(x: 15, y: 25), CGPoint(x: 85, y: 75)] {
-            let image = try projected(point)
+            let image = try projected(by: projection, point)
             screen.move(image, held: false)
             let pointerFrame = screen.window(control).bounds(local)
             XCTAssertGreaterThan(abs(pointerFrame.width - centerFrame.width) + abs(pointerFrame.height - centerFrame.height), 0.1)
@@ -218,12 +215,8 @@ final class ScenePanelTests: ScreenTestCase {
         XCTAssertTrue(control.parent === element)
         XCTAssertGreaterThan(control.frame.width, control.layerFrame.width)
         XCTAssertGreaterThan(control.frame.height, control.layerFrame.height)
-        func projected(_ point: CGPoint) throws -> CGPoint {
-            let t = try XCTUnwrap(projection.tangent(at: point))
-            return CGPoint(x: t.a * point.x + t.c * point.y + t.tx, y: t.b * point.x + t.d * point.y + t.ty)
-        }
         let middle = CGPoint(x: control.layerFrame.midX, y: control.layerFrame.midY)
-        screen.move(try projected(middle), held: false)
+        screen.move(try projected(by: projection, middle), held: false)
         let local = CGRect(origin: .zero, size: control.layerFrame.size)
         let initial = try XCTUnwrap(screen.accessNodes(readsSensitive: true).first { $0.element === control }).frame
         XCTAssertFalse(initial.isEmpty)
@@ -236,7 +229,7 @@ final class ScenePanelTests: ScreenTestCase {
         XCTAssertEqual(localCenter.x, middle.x, accuracy: 1e-5)
         XCTAssertEqual(localCenter.y, middle.y, accuracy: 1e-5)
         for point in [CGPoint(x: 15, y: 25), CGPoint(x: 85, y: 75)] {
-            screen.move(try projected(point), held: false)
+            screen.move(try projected(by: projection, point), held: false)
             let native = screen.layer(control).bounds(local)
             let actual = try XCTUnwrap(screen.accessNodes(readsSensitive: true).first { $0.element === control }).frame
             XCTAssertEqual(actual, initial)
@@ -373,5 +366,10 @@ final class ScenePanelTests: ScreenTestCase {
         screen.click(CGPoint(x: 100, y: 100))
         XCTAssertEqual(events, [])
         XCTAssertEqual(try pixel(screen, 100, 100), [0, 0, 0, 255])
+    }
+
+    private func projected(by projection: PanelProjection3D, _ point: CGPoint) throws -> CGPoint {
+        let t = try XCTUnwrap(projection.tangent(at: point))
+        return CGPoint(x: t.a * point.x + t.c * point.y + t.tx, y: t.b * point.x + t.d * point.y + t.ty)
     }
 }
