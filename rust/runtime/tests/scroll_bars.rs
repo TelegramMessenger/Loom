@@ -316,13 +316,20 @@ fn hiding_the_front_list_releases_the_next_precise_wheel_event() {
         let front = window.page.named_instance("front").unwrap() as usize;
         let front_offset = |window: &Window<'_>| {
             let snap = window.page.snapshot().unwrap();
-            snap.layout.layout.tree.offset(snap.layout.element(front).unwrap()).y
+            snap.layout
+                .layout
+                .tree
+                .offset(snap.layout.element(front).unwrap())
+                .y
         };
         window.wheel(100., -40.);
         assert_eq!((front_offset(&window), window.offset()), (40., 0.));
         window.surface.now += 0.05;
         let hide = Event::Set(SlotId(0), Input::Bool(hidden));
-        window.page.step(&[hide], &[], window.surface, &mut Host).unwrap();
+        window
+            .page
+            .step(&[hide], &[], window.surface, &mut Host)
+            .unwrap();
         window.wheel(100., -30.);
         let expected = if hidden { (40., 30.) } else { (70., 0.) };
         assert_eq!((front_offset(&window), window.offset()), expected);
