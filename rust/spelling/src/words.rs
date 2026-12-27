@@ -213,6 +213,8 @@ impl WordList {
 }
 
 pub(crate) struct Similar {
+    pub(crate) used_letters: u32,
+    pub(crate) groups: Vec<LetterGroup>,
     pub(crate) buckets: Vec<u32>,
     pub(crate) letters_hi: Vec<u32>,
     pub(crate) letters_lo: Vec<u32>,
@@ -284,6 +286,58 @@ impl Lookup {
             }
             self.insert(list, store, word, hash);
         }
+    }
+}
+
+pub(crate) struct LetterGroup([[u64; 4]; 32]);
+
+impl LetterGroup {
+    pub(crate) const WIDTH: usize = 256;
+
+    pub(crate) fn candidates<const STRANGE_FIRST: bool>(&self, mut absent: u32) -> [u64; 4] {
+        let mut one = [0; 4];
+        let mut two = [0; 4];
+        let mut three = [0; 4];
+        while absent != 0 {
+            let row = self.0[absent.trailing_zeros() as usize];
+            absent &= absent - 1;
+            for i in 0..4 {
+                if !STRANGE_FIRST {
+                    three[i] |= row[i] & two[i];
+                }
+                two[i] |= row[i] & one[i];
+                one[i] |= row[i];
+            }
+        }
+        let rejected = if STRANGE_FIRST { two } else { three };
+        rejected.map(|bits| !bits)
+    }
+
+    fn new(masks: &[u32]) -> Self {
+        fn swap_bits<const SHIFT: usize>(rows: &mut [u32; 32], mask: u32) {
+            for block in rows.chunks_exact_mut(SHIFT * 2) {
+                for i in 0..SHIFT {
+                    let changed = ((block[i] >> SHIFT) ^ block[i + SHIFT]) & mask;
+                    block[i] ^= changed << SHIFT;
+                    block[i + SHIFT] ^= changed;
+                }
+            }
+        }
+
+        let mut group = [[0; 4]; 32];
+        for (i, chunk) in masks.chunks(32).enumerate() {
+            let mut rows = [0; 32];
+            rows[..chunk.len()].copy_from_slice(chunk);
+            swap_bits::<16>(&mut rows, 0x0000_ffff);
+            swap_bits::<8>(&mut rows, 0x00ff_00ff);
+            swap_bits::<4>(&mut rows, 0x0f0f_0f0f);
+            swap_bits::<2>(&mut rows, 0x3333_3333);
+            swap_bits::<1>(&mut rows, 0x5555_5555);
+            for (row, bits) in group.iter_mut().zip(rows) {
+                row[i / 2] |= u64::from(bits) << ((i % 2) * 32);
+            }
+        }
+        Self(group)
     }
 }
 
@@ -385,6 +439,15 @@ impl Similar {
             self.words[at] = word as u32;
             insert(word, hash);
         }
+        if self.letters_lo.is_empty() && self.words.len() >= 32_768 {
+            self.used_letters = self.letters_hi.iter().fold(0, |all, mask| all | mask);
+            self.groups = self
+                .letters_hi
+                .chunks(LetterGroup::WIDTH)
+                .map(LetterGroup::new)
+                .collect();
+            self.letters_hi = Vec::new();
+        }
         profile
     }
 }
@@ -461,6 +524,8 @@ impl Words {
         }
         let shown = buckets[buckets.len() - 1] as usize;
         let mut similar = Similar {
+            used_letters: 0,
+            groups: Vec::new(),
             letters_hi: vec![0u32; shown],
             letters_lo: Vec::new(),
             bigrams: vec![0u64; shown],
