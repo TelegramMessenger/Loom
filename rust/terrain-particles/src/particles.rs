@@ -772,7 +772,7 @@ impl<'a> Batch<'a> {
             start: particle.start,
             velocity: particle.velocity,
             phase: particle.phase,
-            landing: flight.landing(&particle),
+            landing: flight.landing(&particle, None),
             position_at_age: flight.position(&particle, age),
             velocity_at_age: flight.velocity(&particle, age),
         })
@@ -798,7 +798,7 @@ impl<'a> Batch<'a> {
             return Err(Error::InvalidData);
         }
         Ok((
-            flight.landing(particle),
+            flight.landing(particle, None),
             flight.position(particle, age),
             flight.velocity(particle, age),
         ))
@@ -964,7 +964,7 @@ impl<'a> Flight<'a> {
         }
     }
 
-    fn landing(&self, particle: &Particle) -> Option<f32> {
+    fn landing(&self, particle: &Particle, visible_after: Option<f32>) -> Option<f32> {
         let (grid, heights) = self.heights?;
         let below_ground = |age| {
             let motion = self.motion(particle, age);
@@ -980,6 +980,11 @@ impl<'a> Flight<'a> {
         }
         let (mut low, mut high) = (0.0, particle.life);
         for _ in 0..BISECTIONS {
+            if visible_after
+                .is_some_and(|seconds| particle.age <= low || particle.age - high > seconds)
+            {
+                break;
+            }
             let middle = (low + high) * 0.5;
             if below_ground(middle) {
                 high = middle;
@@ -993,11 +998,17 @@ impl<'a> Flight<'a> {
     fn for_each_card(&self, index: usize, emit: &mut impl FnMut(Card)) {
         let (hash, life, age) = self.timing(index);
         let s = self.system;
-        if age > life && (s.splash_count == 0 || self.heights.is_none()) {
+        let splash_life = if s.splash_count > 0 && self.heights.is_some() {
+            s.splash_life
+        } else {
+            0.0
+        };
+        if age - life > splash_life {
             return;
         }
         let particle = self.spawn(hash, life, age);
-        let landing = self.landing(&particle);
+        let bounce_life = if s.bounce > 0.0 { HOP_SECONDS } else { 0.0 };
+        let landing = self.landing(&particle, Some(splash_life.max(bounce_life)));
         if let Some(card) = self.flying(&particle, landing) {
             emit(card);
         }
@@ -1368,10 +1379,10 @@ mod tests {
                 velocity: [0.0, -1.0, 0.0],
                 phase: 0.0,
             };
-            assert_eq!(flight.landing(&particle), None);
+            assert_eq!(flight.landing(&particle, None), None);
             particle.life = 2.0;
             assert_eq!(
-                flight.landing(&particle),
+                flight.landing(&particle, None),
                 Some(1.0 + 2.0 / (1 << BISECTIONS) as f32)
             );
         }
@@ -1435,7 +1446,7 @@ mod tests {
                             }
                             high.to_bits()
                         });
-                        assert_eq!(flight.landing(&particle).map(f32::to_bits), expected);
+                        assert_eq!(flight.landing(&particle, None).map(f32::to_bits), expected);
                     }
                 }
             }
@@ -1711,6 +1722,83 @@ mod tests {
             (life.next_up(), b""),
         ] {
             check(&systems, Some(&ground), age, codes)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stopping_the_search_keeps_flying_bounce_and_splash_cards() -> Result<(), Error> {
+        let heights = [0.0; HEIGHT_COUNT];
+        let tick = 1.0 / 1_048_576.0;
+        let landing = 514.0 / 1024.0;
+        let late = 0.5 + 1.0 / 4096.0;
+        let cases: [(f32, u32, f32, f32, &[u8]); 24] = [
+            (0.0, 0, 2.0, landing - tick, b"*"),
+            (0.0, 0, 2.0, landing, b"*"),
+            (0.0, 0, 2.0, landing + tick, b""),
+            (0.5, 0, 2.0, landing, b"*"),
+            (0.5, 0, 2.0, landing + 0.34375, b"*"),
+            (0.5, 0, 2.0, landing + 0.359375, b""),
+            (0.0, 1, 2.0, landing - tick, b"*"),
+            (0.0, 1, 2.0, landing, b"*."),
+            (0.0, 1, 2.0, landing + tick, b"."),
+            (0.0, 1, 2.0, landing + 0.25, b"."),
+            (0.0, 1, 2.0, landing + 0.25 + tick, b""),
+            (0.0, 1, 2.0, 1.0, b""),
+            (0.0, 1, 2.0, 1.25, b""),
+            (0.5, 1, 2.0, landing + 0.25, b"*."),
+            (0.5, 1, 2.0, landing + 0.25 + tick, b"*"),
+            (0.5, 1, 2.0, landing + 0.34375, b"*"),
+            (0.5, 1, 2.0, landing + 0.359375, b""),
+            (0.5, 3, late, late, b"*..."),
+            (0.5, 3, late, late + tick, b"..."),
+            (0.5, 3, late, late + 0.25, b"..."),
+            (0.5, 3, late, late + 0.25 + tick, b""),
+            (0.0, 1, 0.5, 0.5 - tick, b"*"),
+            (0.0, 1, 0.5, 0.5, b"*"),
+            (0.0, 1, 0.5, 0.5 + tick, b""),
+        ];
+        for (bounce, splashes, life, age, codes) in cases {
+            let systems = [System::from_gpu(
+                [
+                    [0.0, 1.0, 0.0, 0.0],
+                    [2.0, 0.0, 2.0, 0.0],
+                    [0.0, -2.0, 0.0, 0.0],
+                    [0.0, -2.0, 0.0, 0.0],
+                    [0.0; 4],
+                    [life, life, 4.0, 4.0],
+                    [0.12, 0.12, 0.5, 0.0],
+                    [1.0; 4],
+                    [1.0, 1.0, 1.0, bounce],
+                    [0.0, 0.0, 0.12, 0.25],
+                    [-12.0, -12.0, 0.5, 1.0],
+                    [0.0; 4],
+                ],
+                pack_glyphs(b"*"),
+                pack_glyphs(b"."),
+                [1, 1, splashes | (1 << 8), 7],
+            )?];
+            let frame = Frame {
+                time: f64::from(age) - 4.0 * f64::from(random(hash(0, 7), 3)),
+                eye: [0.0, 0.0, 3.0],
+                ..Frame::default()
+            };
+            let batch = Batch::new(&systems, &frame, Some(&heights))?;
+            let flight = Flight::new(&batch, &systems[0]);
+            let particle = flight.particle(0);
+            assert_eq!(particle.age, age);
+            let landing = flight.landing(&particle, None);
+            let mut expected = Vec::from_iter(flight.flying(&particle, landing));
+            if codes.contains(&b'.') {
+                let landing = landing.ok_or(Error::InvalidData)?;
+                flight.for_each_splash(&particle, landing, age - landing, &mut |card| {
+                    expected.push(card);
+                });
+            }
+            let mut cards = Vec::new();
+            batch.step_range(0..1, &mut cards)?;
+            assert_eq!(cards, expected);
+            assert!(cards.iter().map(|card| card.code).eq(codes.iter().copied()));
         }
         Ok(())
     }
