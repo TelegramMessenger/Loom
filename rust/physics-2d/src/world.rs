@@ -52,7 +52,6 @@ pub struct World {
     pub(crate) solving: Arc<Shift<Solving>>,
     pub(crate) solved_contacts: PhysicsBuffer<i32>,
     pub(crate) results: Vec<u8>,
-    pub(crate) sweeps: Vec<f32>,
     pub(crate) static_contacts: Vec<StaticContact>,
     pub(crate) last_static_contact: Vec<i32>,
     pub(crate) joints: Vec<Joint>,

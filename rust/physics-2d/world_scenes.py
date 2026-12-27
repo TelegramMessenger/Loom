@@ -247,6 +247,24 @@ def crowd(workers, rolling):
     return s
 
 
+def storm(workers):
+    s = Scene("storm", workers=workers, gravity=(0, 0), max_bodies=500)
+    walls = s.body("walls", kind="static")
+    for i in range(24):
+        turn = i * math.tau / 24
+        s.shape(walls, box(0.1, 6, center=(16 * math.cos(turn), 16 * math.sin(turn)), angle=turn), restitution=1)
+    dart = polygon([(-0.2, -0.1), (0.2, 0), (-0.1, 0.2)])
+    forms = circle(0.1), box(0.2, 0.3), capsule((-0.15, 0), (0.15, 0), 0.06), dart
+    for i in range(400):
+        turn, reach = i * 2.4, 0.6 * math.sqrt(i + 1)
+        speed = 0 if i % 10 == 0 else 90 + i % 7 * 20
+        body = s.body(f"shot-{i}", position=(reach * math.cos(turn), reach * math.sin(turn)), angle=i,
+                      velocity=(speed * math.cos(turn), speed * math.sin(turn)), bullet=i % 3 != 0)
+        s.shape(body, forms[i % 4], restitution=1, friction=i % 2 * 0.3)
+    s.steps(60)
+    return s
+
+
 def platforms(workers):
     s = Scene("one-way-and-sensors", workers=workers, gravity=(0, 10))
     fixed = s.body("bridge", kind="static")
@@ -450,6 +468,7 @@ def scenes(workers=1):
     yield reconfigure(workers)
     yield crowd(workers, False)
     yield crowd(workers, True)
+    yield storm(workers)
     for seed in (2, 17, 53, 101, 360, 65537):
         yield random_scene(workers, seed)
     for seed in range(12):

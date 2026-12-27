@@ -29,7 +29,7 @@ impl World {
             ("contact_rows", solving.row_bytes() + self.solving.bytes()),
             ("solved_contacts", self.solved_contacts.bytes()),
             ("results", held(&self.results)),
-            ("sweeps", held(&self.sweeps)),
+            ("sweeps", held(&self.contacting.work.sweeps)),
             ("static_contacts", held(&self.static_contacts) + held(&self.last_static_contact)),
             ("joints", held(&self.joints) + held(&self.free_joints)),
             ("active_joints", self.active_joints.bytes() + self.joint_plan.bytes()),

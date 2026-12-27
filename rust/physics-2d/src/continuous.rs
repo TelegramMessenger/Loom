@@ -1,6 +1,7 @@
 use std::mem::take;
 
 use crate::collision::{LINEAR_SLOP, Poly, Vertices};
+use crate::contacting::Contacting;
 use crate::distance::distance;
 use crate::math::{Aabb, Transform, dot, even_rotation, length, max, relative_angle, rotate};
 use crate::physics_world::body_flags::BULLET;
@@ -9,7 +10,7 @@ use crate::types::{BodySim, shape_flags};
 use crate::world::{World, should_collide};
 
 struct Sweep<'a> {
-    world: &'a World,
+    work: &'a Contacting,
     view: ContactView<'a>,
     body: i32,
     from: Transform,
@@ -63,7 +64,7 @@ impl Sweep<'_> {
         let other_xf = owner.transform();
         let polygon = &bodies.polygons[other as usize];
         self.each_solid(|id| {
-            if !should_collide(&bodies.shapes[id as usize], obstacle, bodies.sims, &self.world.joints)
+            if !should_collide(&bodies.shapes[id as usize], obstacle, bodies.sims, &self.work.joints)
                 || self.passes_one_way(id, other, other_xf)
             {
                 return;
@@ -77,7 +78,7 @@ impl Sweep<'_> {
                 *least,
             );
             let covered = || {
-                let World { static_tree, pairs, .. } = self.world;
+                let Contacting { static_tree, pairs, .. } = self.work;
                 owner.is_static() && self.view.is_behind_touched_face(other, id, static_tree, pairs, self.from)
             };
             if t < *least && !covered() {
@@ -130,11 +131,11 @@ fn time_of_impact(
     t
 }
 
-impl World {
-    fn sweep(&self, body: i32) -> f32 {
+impl Contacting {
+    pub fn sweep(&self, body: i32) -> f32 {
         let sim = &self.sims[body as usize];
         let sweep = Sweep {
-            world: self,
+            work: self,
             view: ContactView { bodies: self.bodies(), contacts: &self.contacts },
             body,
             from: sim.earlier_transform(),
@@ -149,13 +150,14 @@ impl World {
         }
         least
     }
+}
 
+impl World {
     pub(crate) fn continuous(&mut self) {
+        self.sweep_fast();
         let fast = take(&mut self.fast);
-        let mut sweeps = take(&mut self.sweeps);
-        sweeps.clear();
-        sweeps.extend(fast.iter().map(|&body| self.sweep(body)));
-        for (&body, &t) in fast.iter().zip(&sweeps) {
+        for (k, &body) in fast.iter().enumerate() {
+            let t = self.contacting.work.swept(k);
             if t < 1.0 {
                 let s = &mut self.sims[body as usize];
                 s.q = even_rotation(s.q0, s.q, t);
@@ -164,6 +166,5 @@ impl World {
             self.update_body_aabbs(body, 0.0);
         }
         self.fast = fast;
-        self.sweeps = sweeps;
     }
 }

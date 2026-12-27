@@ -1,5 +1,6 @@
 use std::mem::swap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::admission::MAX_CONTACTS;
@@ -14,12 +15,15 @@ use crate::types::{BodySim, BodyState, Contact, Shape, shape_flags};
 use crate::world::{Bodies, World, should_collide};
 
 const SHAPES: usize = 32;
+const SWEEPS: usize = 16;
+const MANY_FAST: usize = 64;
 const MANY_SHAPES: usize = 256;
 const MANY_CONTACTS: usize = 1024;
 const MANY_MOVES: usize = 8;
 
 const SEARCH: u32 = 0;
 const UPDATE: u32 = 1;
+const SWEEP: u32 = 2;
 
 #[derive(Debug, Default)]
 struct Search {
@@ -35,20 +39,22 @@ struct Update {
 
 #[derive(Debug)]
 pub(crate) struct Contacting {
-    states: Vec<BodyState>,
-    sims: Vec<BodySim>,
-    shapes: Vec<Shape>,
-    polygons: Vec<Poly>,
-    joints: Vec<Joint>,
-    pairs: PairMap,
-    static_tree: BoxTree,
-    dynamic_tree: BoxTree,
+    pub states: Vec<BodyState>,
+    pub sims: Vec<BodySim>,
+    pub shapes: Vec<Shape>,
+    pub polygons: Vec<Poly>,
+    pub joints: Vec<Joint>,
+    pub contacts: Blocks<Contact>,
+    pub pairs: PairMap,
+    pub static_tree: BoxTree,
+    pub dynamic_tree: BoxTree,
     moves: Vec<i32>,
+    fast: Vec<i32>,
     quad_tree: QuadTree,
     uses_quads: bool,
     searches: Vec<Mutex<Search>>,
     updates: Vec<Mutex<Update>>,
-    blocks: usize,
+    pub sweeps: Vec<AtomicU32>,
 }
 
 impl Default for Contacting {
@@ -59,15 +65,17 @@ impl Default for Contacting {
             shapes: Vec::new(),
             polygons: Vec::new(),
             joints: Vec::new(),
+            contacts: Blocks::default(),
             pairs: PairMap::with_capacity(0),
             static_tree: BoxTree::default(),
             dynamic_tree: BoxTree::default(),
             moves: Vec::new(),
+            fast: Vec::new(),
             quad_tree: QuadTree::default(),
             uses_quads: false,
             searches: Vec::new(),
             updates: Vec::new(),
-            blocks: 0,
+            sweeps: Vec::new(),
         }
     }
 }
@@ -93,8 +101,16 @@ impl Contacting {
             + self.quad_tree.bytes()
     }
 
-    fn swap_blocks(&mut self, contacts: &mut Blocks<Contact>) {
-        for (cell, block) in self.updates.iter_mut().zip(contacts.blocks_mut()) {
+    pub fn bodies(&self) -> Bodies<'_> {
+        Bodies { states: &self.states, sims: &self.sims, shapes: &self.shapes, polygons: &self.polygons }
+    }
+
+    pub fn swept(&self, k: usize) -> f32 {
+        f32::from_bits(self.sweeps[k].load(Ordering::Relaxed))
+    }
+
+    fn swap_blocks(&mut self) {
+        for (cell, block) in self.updates.iter_mut().zip(self.contacts.blocks_mut()) {
             swap(&mut open(cell).contacts, block);
         }
     }
@@ -127,26 +143,29 @@ impl Contacting {
     }
 
     fn update(&self, Update { contacts, results }: &mut Update) {
-        let bodies = Bodies {
-            states: &self.states,
-            sims: &self.sims,
-            shapes: &self.shapes,
-            polygons: &self.polygons,
-        };
-        bodies.update_block(contacts, results);
+        self.bodies().update_block(contacts, results);
     }
 }
 
 impl Work for Contacting {
     fn parts(&self, task: u32) -> (Range<usize>, bool) {
-        (0..if task == SEARCH { self.moves.len().div_ceil(SHAPES) } else { self.blocks }, true)
+        let parts = match task {
+            SEARCH => self.moves.len().div_ceil(SHAPES),
+            UPDATE => self.contacts.len().div_ceil(BLOCK),
+            _ => self.fast.len().div_ceil(SWEEPS),
+        };
+        (0..parts, true)
     }
 
     fn run(&self, task: u32, part: usize) {
-        if task == SEARCH {
-            self.search(part, &mut self.searches[part].lock().unwrap_or_else(PoisonError::into_inner));
-        } else {
-            self.update(&mut self.updates[part].lock().unwrap_or_else(PoisonError::into_inner));
+        match task {
+            SEARCH => self.search(part, &mut self.searches[part].lock().unwrap_or_else(PoisonError::into_inner)),
+            UPDATE => self.update(&mut self.updates[part].lock().unwrap_or_else(PoisonError::into_inner)),
+            _ => {
+                for (&body, sweep) in self.fast.iter().zip(&self.sweeps).skip(part * SWEEPS).take(SWEEPS) {
+                    sweep.store(self.sweep(body).to_bits(), Ordering::Relaxed);
+                }
+            }
         }
     }
 }
@@ -159,10 +178,12 @@ impl World {
         swap(&mut work.shapes, &mut self.shapes);
         swap(&mut work.polygons, &mut self.polygons);
         swap(&mut work.joints, &mut self.joints);
+        swap(&mut work.contacts, &mut self.contacts);
         swap(&mut work.pairs, &mut self.pairs);
         swap(&mut work.static_tree, &mut self.static_tree);
         swap(&mut work.dynamic_tree, &mut self.dynamic_tree);
         swap(&mut work.moves, &mut self.moves);
+        swap(&mut work.fast, &mut self.fast);
         work
     }
 
@@ -190,20 +211,29 @@ impl World {
     pub(crate) fn update_contacts(&mut self) {
         let workers = if self.contacts.len() < MANY_CONTACTS { 1 } else { self.def.workers as usize };
         let blocks = self.contacts.len().div_ceil(BLOCK);
-        self.lend();
-        let work = Shift::work_mut(&mut self.contacting);
-        work.blocks = blocks;
+        let work = self.lend();
         if work.updates.len() < blocks {
             work.updates.resize_with(blocks, Mutex::default);
         }
-        work.swap_blocks(&mut self.contacts);
+        work.swap_blocks();
         Shift::run(&mut self.contacting, workers, blocks, |shift| shift.stage(UPDATE));
+        Shift::work_mut(&mut self.contacting).swap_blocks();
         self.lend();
         let work = Shift::work_mut(&mut self.contacting);
-        work.swap_blocks(&mut self.contacts);
         self.results.clear();
         for cell in &mut work.updates[..blocks] {
             self.results.extend_from_slice(&open(cell).results);
         }
+    }
+
+    pub(crate) fn sweep_fast(&mut self) {
+        let count = self.fast.len();
+        let workers = if count < MANY_FAST { 1 } else { self.def.workers as usize };
+        let work = self.lend();
+        if work.sweeps.len() < count {
+            work.sweeps.resize_with(count, AtomicU32::default);
+        }
+        Shift::run(&mut self.contacting, workers, count.div_ceil(SWEEPS), |shift| shift.stage(SWEEP));
+        self.lend();
     }
 }
