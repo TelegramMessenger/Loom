@@ -193,6 +193,32 @@ enum EditorChromeDocuments {
     }.padding(h: 12, v: 0).fillWidth().fillHeight().background(.background)
     """#
 
+    static let barMenu = #"""
+    state items = []
+    state selected = -1
+    state hovered = -1
+    state checks = false
+    state labelWidth = 640
+    func highlighted(i) = (selected >= 0 ? selected : hovered) == i
+    ScrollView {
+        VStack(spacing: 0) {
+            for item, i in items {
+                if item.separator {
+                    VStack { Rect().fill(.text).opacity(0.12).frame(height: 1).fillWidth() }.frame(height: 11).padding(h: 9)
+                } else {
+                    HStack(spacing: 0) {
+                        if checks { Text(item.checked ? "✓" : "").font(size: 13, weight: .semibold).frame(width: 14).color(highlighted(i) ? .accentText : .text) }
+                        Text(item.title).font(size: 13).lineLimit(1).frame(maxWidth: labelWidth).color(highlighted(i) ? .accentText : .text)
+                        Spacer()
+                    }.padding(left: checks ? 5 : 9, right: 9).frame(height: 22).fillWidth()
+                        .background(highlighted(i) ? .accent : .clear).cornerRadius(5)
+                        .accessibility(item.title, role: "menuItem", selected: item.checked).onTap { emit("menuPick", i) }.id("menu.\(i)")
+                }
+            }
+        }.padding(5)
+    }
+    """#
+
     static let previewBar = #"""
     state inspecting = false
     state presetTitle = "Fit"

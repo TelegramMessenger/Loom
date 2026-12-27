@@ -428,7 +428,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             case "tab":
                 if case let .string(id)? = args.first { self.selectBottomTab(id) }
             case "more":
-                self.showMoreToolsMenu()
+                self.showBarMenu(EditorBarAction.tools(self.extraTool))
             case "collapse":
                 self.setBottomPanelVisible(false)
             default:
@@ -1111,11 +1111,11 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private func handlePreviewBarAction(_ action: String) {
         switch action {
         case "inspect": setInspecting(!inspecting)
-        case "presetMenu": showPresetMenu()
+        case "presetMenu": showBarMenu(EditorBarAction.presets(canvas.stage.preset))
         case "zoomOut": setPreviewZoom(canvas.stage.zoom - 0.25)
         case "zoomReset": setPreviewZoom(1.0)
         case "zoomIn": setPreviewZoom(canvas.stage.zoom + 0.25)
-        case "scenarioMenu": showScenarioMenu()
+        case "scenarioMenu": showBarMenu(EditorBarAction.scenarios(config.scenarioFile?.names ?? [], selected: selectedScenarioName))
         case "rtl": toggleDemoDirection()
         case "scale":
             let next: CGFloat?
@@ -1129,7 +1129,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         case "locale":
             setDemoLocale((localeIndex + 1) % locales.count)
         case "optionsMenu":
-            showPreviewOptionsMenu()
+            let handlers = LoomDiagnostics.isAvailable ? preview?.runtime.document.handlers ?? [] : []
+            showBarMenu(EditorBarAction.options(bounds: boundsOverlay, performance: performanceOverlay, keys: localizationOverlay,
+                                              handlers: handlers, breakpoints: debugger.breakpoints))
         case "reset":
             resetState()
         default:
@@ -1137,116 +1139,36 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         }
     }
 
-    private func showPresetMenu() {
-        let menu = NSMenu()
-        for preset in LoomPreviewDevicePreset.allCases {
-            let suffix: String
-            if let s = preset.size {
-                suffix = s.height > 0 ? "  (\(Int(s.width))×\(Int(s.height)))" : "  (\(Int(s.width)) pt)"
-            } else {
-                suffix = ""
-            }
-            let item = NSMenuItem(title: preset.title + suffix, action: #selector(pickPresetItem(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = preset.rawValue
-            item.state = canvas.stage.preset == preset ? .on : .off
-            menu.addItem(item)
-            if preset == .wide640 { menu.addItem(.separator()) }
+    private var extraTool: LoomDemoTool? { selectedBottomTab == "tools" ? tool : nil }
+    private var barMenu: LoomMenuPresenter?
+    private func showBarMenu(_ items: [EditorBarAction.Row]) {
+        guard let event = previewBarHost.loomView.activationEvent ?? bottomHeaderHost.loomView.activationEvent ?? NSApp.currentEvent else { return }
+        let theme = previewBarHost.loomView.theme, width = window?.screen?.visibleFrame.width ?? 800
+        let menu = LoomMenuPresenter(entries: items.map(\.entry), style: .init(backdrop: .blur, dark: isDark, fill: NSColor.clear.cgColor, cornerRadius: 6, consumeOutsideClick: true)) { rows in
+            LoomView(document: EditorChromeDocuments.document(EditorChromeDocuments.barMenu), theme: theme,
+                     initialState: ["items": rows, "labelWidth": .double(width - 48), "checks": .bool(items.contains(where: \.checked))], trust: .app)
         }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    @objc private func pickPresetItem(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let preset = LoomPreviewDevicePreset(rawValue: raw) else { return }
-        selectPreviewPreset(preset)
-    }
-
-    private func showScenarioMenu() {
-        let menu = NSMenu()
-        let live = NSMenuItem(title: "Live state", action: #selector(pickScenarioItem(_:)), keyEquivalent: "")
-        live.target = self
-        live.state = selectedScenarioName == "Live state" ? .on : .off
-        menu.addItem(live)
-        for name in config.scenarioFile?.names ?? [] {
-            let item = NSMenuItem(title: name, action: #selector(pickScenarioItem(_:)), keyEquivalent: "")
-            item.target = self
-            item.state = selectedScenarioName == name ? .on : .off
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    @objc private func pickScenarioItem(_ sender: NSMenuItem) {
-        selectScenario(sender.title)
-    }
-
-    private func showPreviewOptionsMenu() {
-        let menu = NSMenu()
-        let boundsItem = NSMenuItem(title: "Show Bounds Overlay", action: #selector(toggleBoundsMenu), keyEquivalent: "")
-        boundsItem.target = self
-        boundsItem.state = boundsOverlay ? .on : .off
-        menu.addItem(boundsItem)
-
-        let perfItem = NSMenuItem(title: "Show Performance HUD", action: #selector(togglePerfMenu), keyEquivalent: "")
-        perfItem.target = self
-        perfItem.state = performanceOverlay ? .on : .off
-        menu.addItem(perfItem)
-
-        let keysItem = NSMenuItem(title: "Show Localization Keys", action: #selector(toggleKeysMenu), keyEquivalent: "")
-        keysItem.target = self
-        keysItem.state = localizationOverlay ? .on : .off
-        menu.addItem(keysItem)
-
-        if LoomDiagnostics.isAvailable, let handlers = preview?.runtime.document.handlers, !handlers.isEmpty {
-            menu.addItem(.separator())
-            let none = NSMenuItem(title: "No Breakpoint", action: #selector(pickBreakpointItem(_:)), keyEquivalent: "")
-            none.target = self
-            none.state = debugger.breakpoints.isEmpty ? .on : .off
-            menu.addItem(none)
-            for handler in handlers {
-                let bp = NSMenuItem(title: "Break on \(handler.name)", action: #selector(pickBreakpointItem(_:)), keyEquivalent: "")
-                bp.target = self
-                bp.representedObject = handler.name
-                bp.state = debugger.breakpoints.contains(handler.action) ? .on : .off
-                menu.addItem(bp)
+        menu.staysAtTrigger = true
+        menu.onPick = { [weak self] path in
+            guard let self, let index = path.first else { return }
+            switch items[index].action {
+            case let .preset(preset): self.selectPreviewPreset(preset)
+            case let .scenario(name): self.selectScenario(name)
+            case let .tool(tool): self.showTool(tool)
+            case .bounds: self.setDemoBoundsOverlay(!self.boundsOverlay)
+            case .performance: self.setDemoPerformanceOverlay(!self.performanceOverlay)
+            case .keys: self.setDemoLocalizationKeys(!self.localizationOverlay)
+            case let .breakpoint(name):
+                self.breakpointPopup.selectItem(at: 0)
+                if let name { self.breakpointPopup.selectItem(withTitle: "Break on \(name)") }
+                self.breakpointChanged()
+                self.syncChromeBars()
+            case .separator: break
             }
         }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    @objc private func toggleBoundsMenu() { setDemoBoundsOverlay(!boundsOverlay) }
-    @objc private func togglePerfMenu() { setDemoPerformanceOverlay(!performanceOverlay) }
-    @objc private func toggleKeysMenu() { setDemoLocalizationKeys(!localizationOverlay) }
-
-    @objc private func pickBreakpointItem(_ sender: NSMenuItem) {
-        if let name = sender.representedObject as? String,
-           let handler = preview?.runtime.document.handlers.first(where: { $0.name == name }) {
-            debugger.breakpoints = [handler.action]
-            breakpointPopup.selectItem(withTitle: "Break on \(name)")
-        } else {
-            debugger.breakpoints = []
-            breakpointPopup.selectItem(at: 0)
-        }
-        updateDebugBarVisibility()
-        syncChromeBars()
-    }
-
-    private func showMoreToolsMenu() {
-        let menu = NSMenu()
-        let extras: [LoomDemoTool] = [.properties, .presentation, .accessibility, .store, .sources, .tasks, .snapshots, .replay, .agent]
-        for t in extras {
-            let item = NSMenuItem(title: t.title, action: #selector(pickExtraTool(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = t.rawValue
-            item.state = (tool == t && selectedBottomTab == "tools") ? .on : .off
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    @objc private func pickExtraTool(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let selected = LoomDemoTool(rawValue: raw) else { return }
-        showTool(selected)
+        menu.onClose = { [weak self] in self?.barMenu = nil }
+        barMenu = menu
+        menu.show(event: event, from: self)
     }
 
     public func runTests() {
@@ -1444,12 +1366,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         statusBarHost.set("isPlain", .bool(!config.compilesSource))
         statusBarHost.flush()
 
-        let extraTitle: String
-        if selectedBottomTab == "tools", let t = tool {
-            extraTitle = t.title
-        } else {
-            extraTitle = ""
-        }
         let testBadge: String
         if !testResults.isEmpty {
             testBadge = testResults.allSatisfy(\.passed) ? "PASS" : "FAIL"
@@ -1461,7 +1377,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         bottomHeaderHost.set("warningCount", .int(warningCount))
         bottomHeaderHost.set("eventCount", .int(eventCount))
         bottomHeaderHost.set("testStatus", .string(testBadge))
-        bottomHeaderHost.set("extraToolTitle", .string(extraTitle))
+        bottomHeaderHost.set("extraToolTitle", .string(extraTool?.title ?? ""))
         bottomHeaderHost.set("showMoreTools", .bool(config.demoTools != nil))
         bottomHeaderHost.flush()
     }
