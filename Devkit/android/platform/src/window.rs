@@ -50,6 +50,7 @@ pub fn appearance() -> WindowAppearance {
 struct State {
     renderer: WgpuRenderer,
     surface: Option<Surface>,
+    is_given_back: bool,
     size: Size<DevicePixels>,
     scale: f32,
     appearance: WindowAppearance,
@@ -86,11 +87,16 @@ impl WindowInner {
     }
 
     pub fn attach(&self, surface: &Surface) {
-        let gpu = self.gpu.borrow();
-        let Some(context) = gpu.as_ref() else { return };
         let mut state = self.state.borrow_mut();
-        match state.renderer.replace_surface(surface, surface.config(), &context.instance) {
-            Ok(()) => state.surface = Some(surface.clone()),
+        let attached = if state.is_given_back {
+            state.renderer.recover(surface)
+        } else {
+            let gpu = self.gpu.borrow();
+            let Some(context) = gpu.as_ref() else { return };
+            state.renderer.replace_surface(surface, surface.config(), &context.instance)
+        };
+        match attached {
+            Ok(()) => (state.surface, state.is_given_back) = (Some(surface.clone()), false),
             Err(error) => log::error!("surface: {error:#}"),
         }
         self.require_redraw();
@@ -100,6 +106,17 @@ impl WindowInner {
         let mut state = self.state.borrow_mut();
         state.renderer.unconfigure_surface();
         state.surface = None;
+    }
+
+    pub fn give_back(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.surface.is_some() || state.is_given_back {
+            return;
+        }
+        state.renderer.forget_uploads();
+        state.renderer.destroy();
+        state.renderer.sprite_atlas().schedule_reclaim_poll();
+        state.is_given_back = true;
     }
 
     fn require_redraw(&self) {
@@ -249,7 +266,7 @@ impl AndroidWindow {
         }
         let scale = activity::scale();
         let insets = activity::surroundings().window_insets(scale);
-        let state = State { renderer, size: surface.size(), surface: Some(surface), scale, appearance: appearance(), insets };
+        let state = State { renderer, size: surface.size(), surface: Some(surface), is_given_back: false, scale, appearance: appearance(), insets };
         let inner = WindowInner {
             callbacks: Rc::default(),
             gpu,

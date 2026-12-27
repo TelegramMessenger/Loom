@@ -26,9 +26,7 @@ public final class LoomImagePipeline: LoomImageSource {
     public var inlineMediaFactory: ((_ id: String, _ size: CGSize, _ tint: LoomColor) -> LoomInlineMedia?)?
     public var activeLoads: Int { requests.active }
 
-    public init() {
-        LoomCaches.watchMemoryPressure()
-    }
+    public init() {}
 
     public static func background(_ block: @escaping () -> Void) {
         work.addOperation(block)

@@ -77,6 +77,7 @@ thread_local! {
     static PREPARED: Cell<Option<ManuallyDrop<Rc<dyn Platform>>>> = const { Cell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
+    static LOW_MEMORY: RefCell<Vec<extern "C" fn()>> = const { RefCell::new(Vec::new()) };
     static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_MODIFIERS: Cell<u32> = const { Cell::new(0) };
@@ -1057,6 +1058,16 @@ pub fn load_fonts(cx: &mut App) {
     cx.set_font_smoothing(false);
 }
 
+pub(super) fn follow_memory(cx: &App) {
+    cx.on_memory_warning(|cx| {
+        for low in LOW_MEMORY.with_borrow(Vec::clone) {
+            low();
+        }
+        media::release_closed(cx);
+    })
+    .detach();
+}
+
 fn report_presence(window: &Window) {
     note_presence(window);
     tell_presence();
@@ -1396,6 +1407,7 @@ pub fn loom_host_run(
         #[cfg(target_os = "windows")]
         super::layouts::watch(cx);
         super::idle::watch(cx);
+        follow_memory(cx);
         let first = options(0, title, extent, None, cx);
         let window = cx.open_window(first, screen);
         let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
@@ -1742,6 +1754,11 @@ pub fn loom_host_active() -> bool {
 #[ffi_export]
 pub fn loom_host_presence(changed: extern "C" fn(bool, bool)) {
     PRESENCE.with_borrow_mut(|heard| heard.push(changed));
+}
+
+#[ffi_export]
+pub fn loom_host_low_memory(low: extern "C" fn()) {
+    LOW_MEMORY.with_borrow_mut(|heard| heard.push(low));
 }
 
 #[ffi_export]

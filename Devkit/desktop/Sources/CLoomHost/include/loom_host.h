@@ -487,6 +487,7 @@ bool loom_host_active(void);
 bool loom_app_active(void);
 bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
+void loom_host_low_memory(void (*_Nonnull low)(void));
 void loom_host_activate(void);
 void loom_host_activate_main(void);
 void loom_host_hide(void);

@@ -32,6 +32,7 @@ public class LoomHostActivity extends LoomActivity {
     private volatile int[] state = new int[6];
 
     private static native void nativeHostChanged(int[] state);
+    private static native void nativeMemoryAsked();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,6 +65,14 @@ public class LoomHostActivity extends LoomActivity {
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         showAppearance();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (attached && level != TRIM_MEMORY_UI_HIDDEN) {
+            nativeMemoryAsked();
+        }
     }
 
     private void place(WindowInsets insets) {

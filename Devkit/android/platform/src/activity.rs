@@ -9,7 +9,10 @@ use safer_ffi::prelude::*;
 use std::{
     ffi::c_void,
     path::PathBuf,
-    sync::{Mutex, OnceLock, PoisonError},
+    sync::{
+        Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -24,6 +27,7 @@ struct Host {
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
+static MEMORY_ASKED: AtomicBool = AtomicBool::new(false);
 static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], dark: false, refresh: 0 });
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +99,19 @@ extern "system" fn native_host_changed<'local>(mut env: EnvUnowned<'local>, _cla
     wake();
 }
 
+extern "system" fn native_memory_asked<'local>(_env: EnvUnowned<'local>, _class: JClass<'local>) {
+    ask_memory();
+    wake();
+}
+
+pub fn ask_memory() {
+    MEMORY_ASKED.store(true, Ordering::Release);
+}
+
+pub fn take_memory_ask() -> bool {
+    MEMORY_ASKED.swap(false, Ordering::AcqRel)
+}
+
 pub fn init(app: &AndroidApp) -> anyhow::Result<()> {
     crate::ime::init(app);
     let vm = JavaVM::singleton()?;
@@ -103,8 +120,13 @@ pub fn init(app: &AndroidApp) -> anyhow::Result<()> {
         let local = unsafe { JObject::from_raw(env, raw_activity.cast()) };
         let activity = env.new_global_ref(&local)?;
         let class = env.get_object_class(&local)?;
-        let changed = unsafe { NativeMethod::from_raw_parts(jni_str!("nativeHostChanged"), jni_str!("([I)V"), native_host_changed as *mut c_void) };
-        unsafe { env.register_native_methods(&class, &[changed])? };
+        let methods = unsafe {
+            [
+                NativeMethod::from_raw_parts(jni_str!("nativeHostChanged"), jni_str!("([I)V"), native_host_changed as *mut c_void),
+                NativeMethod::from_raw_parts(jni_str!("nativeMemoryAsked"), jni_str!("()V"), native_memory_asked as *mut c_void),
+            ]
+        };
+        unsafe { env.register_native_methods(&class, &methods)? };
         let _ = HOST.set(Host { app: app.clone(), waker: app.create_waker(), activity });
         let state = env.call_method(&local, jni_str!("attachHost"), jni_sig!("()[I"), &[])?.l()?;
         let state = env.cast_local::<JIntArray>(state)?;
