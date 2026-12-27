@@ -201,6 +201,66 @@ test "escape" { focus("one") key("escape") key("space") expect(chosen == "") }
 }
 
 #[test]
+fn focus_callbacks_are_limited_to_supported_fields() {
+    let dir = std::env::temp_dir().join(format!("loom-focus-tests-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("focus.loom");
+    fs::write(
+        &path,
+        r#"state name = ""
+state focus_events = 0
+state activated = 0
+VStack {
+    Button("Activate") { activated = activated + 1 }.id("button").onFocus { focus_events = focus_events + 100 }
+    TextField("Name", text: $name).id("field").onFocus { if focused { focus_events = focus_events + 1 } else { focus_events = focus_events + 10 } }
+}
+
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "direct button focus is not a field callback" { focus("button") expect(focus_events == 0) }
+test "tab to a button skips the callback without losing activation" { key("tab") expect(focus_events == 0) key("return") expect(activated == 1) }
+test "tab focus reaches field" { focus("button") key("tab") expect(focus_events == 1) }
+test "field focus loss retains its callback payload" { focus("field") focus("button") expect(focus_events == 11) }
+test "button remains activatable" { focus("button") key("space") expect(activated == 1) }
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report, "5 passed, 0 failed");
+}
+
+#[test]
+fn theme_components_source_has_the_standard_light_colour() {
+    let dir = std::env::temp_dir().join(format!("loom-theme-components-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("theme.loom");
+    fs::write(
+        &path,
+        r#"import theme
+state accent = [] from theme.components(.accent)
+Text(accent.count).id("accent")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "theme source" { expect(element("accent").text == "4") }"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report, "1 passed, 0 failed");
+}
+
+#[test]
 fn unmocked_media_clock_is_monotonic_and_a_scenario_can_replace_it() {
     let dir = std::env::temp_dir().join(format!("loom-media-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -370,6 +430,32 @@ test "long" { handle("start") advance(40000) expect(ticks == 4000) }
     let report = runner::run(&path, &Environment::default(), None, None).unwrap();
     assert_eq!(report.summary(), "3 passed, 0 failed");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_function_that_cannot_run_in_an_expression_says_why() {
+    let dir = std::env::temp_dir().join(format!("loom-function-error-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cells.loom");
+    fs::write(
+        &path,
+        "func cells(n) = map(range(0, n), y => map(range(0, n), x => x * y))\nText(\"page\")\n",
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"cells\" { expect(cells(3000) == nil) }\n",
+    )
+    .unwrap();
+    let summary = runner::run(&path, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(summary.starts_with("0 passed, 1 failed"), "{summary}");
+    assert!(
+        summary.ends_with("cells could not run in this test: Limit(\"instruction limit\")"),
+        "{summary}"
+    );
 }
 
 #[test]
@@ -894,4 +980,148 @@ test "during layout" {
     let report = runner::run(&path, &Environment::default(), None, None).unwrap();
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report.summary(), "2 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn load_more_fires_during_layout_and_scroll_respecting_guards() {
+    let dir = std::env::temp_dir().join(format!("loom-load-more-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let short = dir.join("short.loom");
+    fs::write(
+        &short,
+        r#"import scroll
+meta width = 300
+meta height = 200
+state items = [1, 2]
+state more = true
+state loading = false
+state note = ""
+state loads = 0
+state lastId = ""
+on loadMore(id) {
+    loads += 1
+    lastId = id
+    emit("asked", id)
+    scroll.reveal(id)
+}
+ScrollView {
+    List(spacing: 0) {
+        for i in items key i { Rect().width(80).height(40).id("row-" + i) }
+    }
+}.frame(width: 300, height: 200).loadMore(hasMore: more, loading: loading, token: count(items))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        short.with_extension("mock.json"),
+        r#"{
+            "libraries": {
+                "scroll.reveal": {"value": null}
+            },
+            "scenarios": {
+                "loading": {"state": {"loading": true}},
+                "done": {"state": {"more": false}}
+            }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        short.with_extension("test.loom"),
+        r#"test "short list fires on open, skips unchanged token or loading, and re-arms on new token" {
+    expect(loads == 1)
+    expect(lastId == "list")
+    expectEvent("asked", args: ["list"], count: 1)
+    expectCall("scroll.reveal", args: ["list"], count: 1)
+    set(note: "unrelated")
+    expect(loads == 1)
+    expectCall("scroll.reveal", count: 1)
+    set(loading: true, items: [1, 2, 3])
+    expect(loads == 1)
+    expectCall("scroll.reveal", count: 1)
+    set(loading: false)
+    expect(loads == 2)
+    expectCall("scroll.reveal", count: 2)
+    set(items: [1, 2, 3, 4])
+    expect(loads == 3)
+    expectCall("scroll.reveal", count: 3)
+    set(more: false, items: [1, 2, 3, 4, 5])
+    expect(loads == 3)
+    expectCall("scroll.reveal", count: 3)
+}
+test "does not fire when loading is true on open" {
+    scenario("loading")
+    expect(loads == 0)
+    expectEvent("asked", count: 0)
+    expectCall("scroll.reveal", count: 0)
+    set(note: "still loading")
+    expect(loads == 0)
+}
+test "does not fire when hasMore is false on open" {
+    scenario("done")
+    expect(loads == 0)
+    expectEvent("asked", count: 0)
+    expectCall("scroll.reveal", count: 0)
+    set(items: [1, 2, 3])
+    expect(loads == 0)
+}
+"#,
+    )
+    .unwrap();
+
+    let long = dir.join("long.loom");
+    fs::write(
+        &long,
+        r#"meta width = 300
+meta height = 200
+state items = range(10)
+state loads = 0
+state lastId = ""
+on loadMore(id) {
+    loads += 1
+    lastId = id
+    emit("asked", id)
+}
+ScrollView {
+    VStack(spacing: 0) {
+        for i in items key i { Rect().width(80).height(100).id("row-" + i) }
+    }
+}.frame(width: 300, height: 200).id("scroller").loadMore(id: "feed", threshold: 100, hasMore: true, loading: false, token: count(items))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        long.with_extension("test.loom"),
+        r#"test "long list waits until scroll enters threshold and emits custom id" {
+    expect(loads == 0)
+    expectEvent("asked", count: 0)
+    scroll(id: "scroller", to: 650)
+    expect(loads == 0)
+    expectEvent("asked", count: 0)
+    scroll(id: "scroller", to: 710)
+    expect(loads == 1)
+    expect(lastId == "feed")
+    expectEvent("asked", args: ["feed"], count: 1)
+    scroll(id: "scroller", to: 750)
+    expect(loads == 1)
+}
+"#,
+    )
+    .unwrap();
+
+    let env = Environment::default();
+    let short_report = runner::run(&short, &env, None, None).unwrap();
+    let long_report = runner::run(&long, &env, None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(
+        short_report.summary(),
+        "3 passed, 0 failed",
+        "{}",
+        short_report.json()
+    );
+    assert_eq!(
+        long_report.summary(),
+        "1 passed, 0 failed",
+        "{}",
+        long_report.json()
+    );
 }

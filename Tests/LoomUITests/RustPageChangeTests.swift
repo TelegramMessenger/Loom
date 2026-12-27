@@ -26,7 +26,7 @@ final class RustPageChangeTests: XCTestCase {
         return (view, window)
     }
 
-    private func flush(_ view: LoomView) { view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }; CATransaction.flush() }
+    private func flush(_ view: LoomView) { view.rustPage?.flushPendingSync(); view.layer?.sublayers?.forEach { $0.layoutIfNeeded() }; CATransaction.flush() }
     private func scrollAndFlush(_ view: LoomView, _ element: Element, to offset: CGFloat) { view.scroll(element, toOffset: offset, animated: false); flush(view) }
     private func firstScroll(in root: Element) -> Element? { root.kind.isScroll ? root : root.children.lazy.compactMap(firstScroll(in:)).first }
     private func realizedCount(in view: LoomView) -> Int { view.runtime.lazyForEaches.reduce(0) { $0 + ($1.lazyRows?.compactMap { $0 }.count ?? 0) } }
@@ -132,6 +132,9 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertEqual(bar.natives.values.map { $0.view.superview is LoomRaisedView }, [true])
             let mixed = try open(#"state draft = ""\#nVStack { TextField(text: $draft); StepSlider(value: 0, steps: ["A", "B"]) }"#, CGSize(width: 220, height: 100))
             XCTAssertEqual(mixed.fields.count, 1)
+            let grown = try open("state box = null\nVStack { Rect().frame(width: 40, height: 20).geometry($box); if box != null { Rect().frame(width: 30, height: 10).id(\"late\") } }", CGSize(width: 100, height: 80))
+            XCTAssertEqual([grown.renderPasses, Int(grown.frame(ofElement: "late")?.width ?? 0)], [0, 30])
+            XCTAssertEqual(try open("ZStack { Rect().frame(width: 40, height: 20).scrollPath(offset: 0, at: [0, 200], y: [100, 0]) }", CGSize(width: 100, height: 160)).renderPasses, 0)
             let secure = try open(Self.fixture("rust-page-secure-time"), CGSize(width: 220, height: 100))
             XCTAssertEqual(secure.fields.values.first?.frame.width, 170 - 2 * secure.textFieldInset)
             XCTAssertEqual(secure.renderPasses, 0)
@@ -331,6 +334,34 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testPinnedLivePhotosAndTheEditorKeepTheirPageInRust() throws {
+        try withRustUI {
+            let size = CGSize(width: 200, height: 160)
+            let make = { [self] (rust: Bool) throws -> (LoomView, LoomView, [String: LoomViewSlot]) in
+                LoomRustPage.isOn = rust
+                let slots = try ["live:0", "live:10", "live:30", "composer:field"].reduce(into: [String: LoomViewSlot]()) {
+                    $0[$1] = LoomViewSlot(LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false))
+                }
+                let (list, _) = try makeHostedView("ScrollView { List(spacing: 0) { for i in range(200) key i { Rect().frame(height: 30 + i % 3) }.rowHeight(30 + i % 3) } }", state: [:], size: size)
+                let (page, _) = try makeHostedView(Self.fixture("media-slot-pinned"), state: [:], size: size, media: { e, _ in slots[e.style.image] })
+                page.pinRows(to: list)
+                return (list, page, slots)
+            }
+            let (list, reference, expected) = try make(false), (rows, page, actual) = try make(true)
+            for step in 0..<60 {
+                let lift = step / 20 * 7
+                if step % 20 == 0 { for view in [reference, page] { view.publish("lift", .int(lift)); view.updateNow() } }
+                scrollAndFlush(list, try XCTUnwrap(list.firstScroll()), to: CGFloat(step * 31)); flush(reference)
+                scrollAndFlush(rows, try XCTUnwrap(rows.firstScroll()), to: CGFloat(step * 31)); flush(page)
+                for (name, slot) in actual { XCTAssertEqual(slot.view.frame, expected[name]?.view.frame, "\(name) at \(step * 31)") }
+                XCTAssertEqual(actual["composer:field"]?.view.frame.minY, CGFloat(120 - lift))
+            }
+            XCTAssertGreaterThan(Set(expected.values.map(\.view.frame.minY)).count, 2)
+            XCTAssertTrue(page.rustDeferredLayout)
+            XCTAssertEqual(page.layoutMeasures, 0); XCTAssertEqual(page.renderPasses, 0)
+        }
+    }
+
     func testLivePageOwnsLazyRowResourceLifetimes() throws {
         try withRustUI {
             let functions = LoomLibraries([LoomLibrary(name: "app", summary: "", functions: [LoomFunction("app.rowData", ["k"], kind: .pure, access: .app, summary: "")])])
@@ -487,6 +518,43 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testASwiftTreeBuiltAfterTheRustPageIsLaidOutWhole() throws {
+        try withRustUI {
+            let child = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false)
+            let control = LoomViewSlot(child)
+            let (view, _) = try makeHostedView(Self.fixture("media-slot-late-size"), state: [:], size: CGSize(width: 200, height: 100), media: { e, _ in e.style.image == "history" ? control : nil })
+            view.nativesFollowPaintOrder = true
+            XCTAssertTrue(view.runtime.usesPlatformNodes)
+            view.setFrameSize(CGSize(width: 220, height: 110)); view.updateNow(); flush(view)
+            view.publish("size", .list([.int(180), .int(90)])); view.publish("member", .string("history")); view.updateNow(); flush(view)
+            XCTAssertEqual(child.frame, CGRect(x: 0, y: 0, width: 180, height: 90))
+            view.wakeSwiftLayout(); flush(view)
+            XCTAssertFalse(view.runtime.usesPlatformNodes)
+            XCTAssertEqual(child.frame, CGRect(x: 0, y: 0, width: 180, height: 90))
+            XCTAssertEqual(view.runtime.root.children.first?.frame.size, CGSize(width: 180, height: 90))
+        }
+    }
+
+    func testNamedMediaSlotsSurviveEveryTurnBetweenRustAndSwift() throws {
+        try withRustUI {
+            let child = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false)
+            let aux = LoomView(document: child.runtime.document, frame: .zero, trust: .app, rendersInitially: false)
+            let control = LoomViewSlot(child), extra = LoomViewSlot(aux)
+            let (view, _) = try makeHostedView(Self.fixture("media-slot-placement"), state: [:], size: CGSize(width: 200, height: 100), media: { e, _ in e.style.image == "history" ? control : e.style.image == "aux" ? extra : nil })
+            view.nativesFollowPaintOrder = true
+            for width in [120, 130, 140, 150] {
+                view.publish("width", .int(width)); view.updateNow(); flush(view)
+                XCTAssertTrue(view.rustDeferredLayout)
+                XCTAssertEqual(child.frame, CGRect(x: 13, y: 11, width: CGFloat(width), height: 32))
+                view.wakeSwiftLayout(); flush(view)
+                XCTAssertFalse(view.rustDeferredLayout)
+                XCTAssertTrue(child.superview === view && aux.superview === view)
+                XCTAssertEqual(child.frame, CGRect(x: 13, y: 11, width: CGFloat(width), height: 32))
+                XCTAssertEqual(aux.frame, CGRect(x: 170, y: 50, width: 15, height: 12))
+            }
+        }
+    }
+
     func testTheLivePagePlacesAndRetiresItsNamedMediaSlot() throws {
         let source = try Self.fixture("media-slot-placement")
         for mode in [false, true] {
@@ -582,6 +650,31 @@ final class RustPageChangeTests: XCTestCase {
                 XCTAssertEqual(reference.runtime.value(of: "picked"), .int(menu ? 2 : 1))
                 XCTAssertEqual(page.runtime.value(of: "picked"), reference.runtime.value(of: "picked"))
             }
+        }
+    }
+
+    func testSegmentsContextMenuAndNaturalSizeStayOnTheRustPage() throws {
+        let wasTrial = LoomSwiftTrial.enabled; LoomSwiftTrial.enabled = true; defer { LoomSwiftTrial.enabled = wasTrial }
+        try comparePages(#"state picked = -1\#nVStack(spacing: 0) { Segments(titles: ["One", "Two", "Three"], selected: 0).frame(width: 240, height: 34).onMenu { picked = segment }.id("s"); Rect().frame(width: 240, height: 40) }"#) { reference, page in
+            let slots = reference.segmentFrames(id: "s"), frame = reference.rect(of: try XCTUnwrap(reference.element(id: "s")))
+            XCTAssertEqual(slots.count, 3)
+            XCTAssertEqual(page.segmentFrames(id: "s"), slots)
+            for index in [1, 2] {
+                let point = CGPoint(x: frame.minX + slots[index].midX, y: frame.midY)
+                for view in [reference, page] {
+                    LoomRustPage.isOn = view === page
+                    view.rightMouseDown(with: try pointer(.rightMouseDown, on: view, at: point))
+                }
+                XCTAssertEqual(reference.runtime.value(of: "picked"), .int(index))
+                XCTAssertEqual(page.runtime.value(of: "picked"), .int(index))
+                XCTAssertTrue(page.rustDeferredLayout)
+            }
+            LoomRustPage.isOn = true
+            page.rightMouseDown(with: try pointer(.rightMouseDown, on: page, at: CGPoint(x: frame.midX, y: frame.maxY + 20)))
+            XCTAssertTrue(page.rustDeferredLayout); XCTAssertNil(page.element(id: "s", within: page.runtime.root)?.renderObject)
+            LoomRustPage.isOn = false; let want = LoomMenuLayout.naturalSize(reference)
+            LoomRustPage.isOn = true; let got = LoomMenuLayout.naturalSize(page)
+            XCTAssertEqual(got.width, want.width, accuracy: 0.5); XCTAssertEqual(got.height, want.height, accuracy: 0.5)
         }
     }
 

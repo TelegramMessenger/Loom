@@ -870,7 +870,6 @@ impl ControlPage {
             let mut target = Target {
                 identity: item.identity,
                 rtl: n.has(bit::RTL),
-                mirrored_coordinates: n.has(bit::MIRRORED),
                 is_scroll_control: matches!(
                     n.kind,
                     Element::List | Element::HList | Element::Scroll | Element::HScroll
@@ -944,7 +943,9 @@ impl ControlPage {
             has_morph_radius |= target.morph_radius.is_some();
             has_embed_state |= target.embed_state.is_some();
             if let Some(parent) = item.parent {
-                target.control.busy |= self.targets[parent as usize].control.busy;
+                let parent = &self.targets[parent as usize];
+                target.control.busy |= parent.control.busy;
+                target.mirrored_coordinates = parent.mirrored_coordinates;
             }
             let pose = page.pose(e);
             let effects = (!node.transparent).then(|| page.effects.get(&e)).flatten();
@@ -990,8 +991,12 @@ impl ControlPage {
                 node.pose = Some(self.poses.len() as u32);
                 self.poses.push(super::pose::cube_side(face, n.frame));
             }
-            if let Some(slot) = node.pose.filter(|_| node.pose != posed) {
-                self.own_poses.push((slot, own));
+            if let Some(slot) = node.pose {
+                let pose = &self.poses[slot as usize];
+                target.mirrored_coordinates ^= pose.xx * pose.yy < pose.xy * pose.yx;
+                if node.pose != posed {
+                    self.own_poses.push((slot, own));
+                }
             }
             match target.control.kind {
                 Kind::Toggle => {
@@ -1659,6 +1664,41 @@ impl ControlPage {
             child = parent;
         }
         Some(frame)
+    }
+
+    pub(crate) fn reveal_steps(&self, instance: u32, part: Option<Frame>) -> Vec<(u32, f64)> {
+        let mut steps = Vec::new();
+        let Some(node) = self.nodes.get(instance as usize) else { return steps };
+        let own = part.map_or(node.frame, |part| Frame { x: node.frame.x + part.x, y: node.frame.y + part.y, ..part });
+        let mut frame = self.posed(node, own);
+        let mut child = instance;
+        while let Some(parent) = self.nodes[child as usize].parent {
+            let Some(node) = self.nodes.get(parent as usize) else { break };
+            frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child);
+            if !node.transparent {
+                let offset = node.scroll_offset.unwrap_or_default();
+                frame.x -= offset.x;
+                frame.y -= offset.y;
+                if let Some(target) = self.targets.get(parent as usize)
+                    && let Some(mut scroll) = target.scroll
+                {
+                    let before = scroll.value;
+                    scroll.move_by(scroll.step_to(frame, node.frame, target.insets));
+                    let distance = scroll.value - before;
+                    if scroll.horizontal {
+                        frame.x -= distance;
+                    } else {
+                        frame.y -= distance;
+                    }
+                    steps.push((parent, distance));
+                }
+                frame.x += node.frame.x;
+                frame.y += node.frame.y;
+                frame = self.posed(node, frame);
+            }
+            child = parent;
+        }
+        steps
     }
 
     pub(crate) fn spoken_frame(

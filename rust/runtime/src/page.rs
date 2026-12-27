@@ -29,6 +29,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+pub enum ContextMenu {
+    None,
+    Fallback,
+    Hit(crate::controls::hit::Hit),
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Surface {
     pub viewport: Size,
@@ -81,6 +87,7 @@ pub enum AccessAction {
     StepField(u32, bool),
     SetField(u32, f64),
     Token(u32),
+    Reveal(Option<u32>),
     MoveBack,
     MoveForward,
 }
@@ -377,7 +384,7 @@ impl<'doc> Page<'doc> {
             OpenConfig {
                 scene_only: true,
                 exits: Exits::Hosted,
-                native_loops: true,
+                native_loops: cfg!(target_vendor = "apple"),
                 deferred,
                 host_insets,
                 host_rows,
@@ -812,6 +819,9 @@ impl<'doc> Page<'doc> {
         }
         let instance = node.instance;
         let result = catch_unwind(AssertUnwindSafe(|| {
+            if let AccessAction::Reveal(part) = action {
+                return self.reveal(row, part, host);
+            }
             let node = &self.access[row as usize];
             let link = match action {
                 AccessAction::Press => node.link.clone(),
@@ -864,7 +874,11 @@ impl<'doc> Page<'doc> {
             };
             let performed = match action {
                 _ if node.role == access::Role::ScrollBar => Ok(target.scroll.is_some_and(|position| {
-                    access::turn(&self.session, &mut self.layout, node.element, position, action)
+                    let turns = access::turn(&self.session, &mut self.layout, node.element, position, action);
+                    if turns && !position.horizontal {
+                        state.controls.bars.scrolled = Some((self.layout.identity(node.element), self.surface.now));
+                    }
+                    turns
                 })),
                 AccessAction::StepField(..) | AccessAction::SetField(..) if node.role == access::Role::TimePicker => {
                     access::change_time(&mut self.session, instance, action)
@@ -885,7 +899,7 @@ impl<'doc> Page<'doc> {
                     instance,
                     index: index as usize,
                 }),
-                AccessAction::Link(_) | AccessAction::ScrollTo(_) | AccessAction::StepField(..) | AccessAction::SetField(..) => Ok(false),
+                AccessAction::Link(_) | AccessAction::ScrollTo(_) | AccessAction::StepField(..) | AccessAction::SetField(..) | AccessAction::Reveal(_) => Ok(false),
                 AccessAction::Named(_)
                 | AccessAction::Swipe(_)
                 | AccessAction::MoveBack
@@ -907,6 +921,56 @@ impl<'doc> Page<'doc> {
             self.leave_unseen_focus(host)?;
         }
         result
+    }
+
+    fn reveal(&mut self, row: u32, part: Option<u32>, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
+        self.sync_controls()?;
+        let node = &self.access[row as usize];
+        let (role, instance) = (node.role, node.instance);
+        let identity = self.session.instances()[instance as usize].identity;
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        if state.view.targets().get(instance as usize).is_none_or(|target| target.control.busy) {
+            return Ok(false);
+        }
+        let index = part.map(|part| part as usize);
+        let frame = match (role, index) {
+            (access::Role::Tokens, None) => return Ok(false),
+            (access::Role::Tokens, Some(index)) if index >= crate::controls::token_input::token_keys(&self.session, instance)?.len() => return Ok(false),
+            (access::Role::CodeField, Some(index)) if index >= access::code_cells(&self.session, &self.layout, node)?.items.len() => return Ok(false),
+            (access::Role::TimePicker, Some(index)) if index >= access::time_fields(&self.session, &self.layout, node)?.items.len() => return Ok(false),
+            (access::Role::Tokens | access::Role::CodeField | access::Role::TimePicker, _) | (_, None) => None,
+            (_, Some(index)) if self.layout.has_segment(node.element, index) => {
+                let scene = self.display.drawing_mut();
+                let offset = scene.map_or(0., |scene| scene.reveal_segment(&self.layout, node.element, index));
+                self.layout.segment_layout(node.element).and_then(|layout| layout.slots(offset).nth(index))
+            }
+            (_, Some(index)) => {
+                let Some(frame) = self.link_frames(row, host)?.into_iter().nth(index) else { return Ok(false) };
+                frame
+            }
+        };
+        if self.layout.has_tokens(&self.session, instance) {
+            self.layout.measure_tokens(&self.session, host)?;
+            self.layout.reveal_token(&self.session, instance, index);
+        }
+        let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let captured = state.controls.capture(&mut self.session);
+        if self.layout.awaits_rows() {
+            self.layout.open_rows(f64::INFINITY);
+            self.session.project(|session| session.show(&mut self.layout, host, self.surface.viewport))?;
+            state.view.sync(&self.session, &mut self.layout)?;
+        }
+        let instance = self.session.instances().iter().position(|node| node.identity == identity).ok_or(Error::InvalidReference)?;
+        for (scroll, distance) in state.view.reveal_steps(instance as u32, frame) {
+            let Some(e) = self.layout.element(scroll as usize) else { continue };
+            self.layout.cancel_scroll(e);
+            self.slides.stop(self.layout.identity(e));
+            self.layout.follow_scroll(e, distance);
+        }
+        self.layout.redraw();
+        self.pager_turns.clear();
+        self.present_with_field(self.surface, host, false, None, Some(captured))?;
+        Ok(true)
     }
 
     pub fn step_inputs(
@@ -1000,15 +1064,35 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn context_hit(&mut self, point: Point, text_menu: bool) -> Result<Option<crate::controls::hit::Hit>> {
+        Ok(match self.context_menu(point, text_menu)? {
+            ContextMenu::Hit(hit) => Some(hit),
+            ContextMenu::None | ContextMenu::Fallback => None,
+        })
+    }
+
+    pub fn context_menu(&mut self, point: Point, text_menu: bool) -> Result<ContextMenu> {
         if text_menu && self.text_hit(point)?.is_some() {
-            return Ok(None);
+            return Ok(ContextMenu::Fallback);
         }
         self.sync_controls()?;
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = state.view.scene().ok_or(Error::PageFault)?;
-        Ok(state.controls.menu_hit(&scene, point).filter(|h| {
-            scene.targets[h.instance as usize].control.kind != crate::controls::widgets::Kind::Segments
-        }))
+        Ok(match state.controls.menu_hit(&scene, point) {
+            Some(hit) => ContextMenu::Hit(hit),
+            None => ContextMenu::None,
+        })
+    }
+
+    pub fn strip_slot(&self, id: crate::identity::InstanceId, x: f64) -> Option<usize> {
+        self.display.drawing()?.strip_slot(id, x)
+    }
+
+    pub fn strip_slots(&self, id: crate::identity::InstanceId) -> Option<Vec<crate::model::Frame>> {
+        self.display.drawing()?.strip_slots(id)
+    }
+
+    pub fn measure_root<H: TextHost>(&mut self, host: &mut H, proposal: Size) -> Result<Size> {
+        self.layout.measure_root(&self.session, host, proposal)
     }
 
     pub fn needs_platform_pointer(&mut self, point: Point, press: bool) -> Result<bool> {
@@ -1997,6 +2081,7 @@ impl<'doc> Page<'doc> {
                 });
             }
             let before = self.session.revision();
+            let bars = interaction.controls.bars;
             let changed = self.session.project(|session| {
                 interaction.view.reduces_motion = surface.reduces_motion;
                 interaction.controls.reduces_motion = surface.reduces_motion;
@@ -2120,6 +2205,7 @@ impl<'doc> Page<'doc> {
                     redraws |= scene.let_titles_go(held, time);
                 }
                 redraws |= self.display.show_thumbs(interaction.controls.thumbs(surface.now));
+                redraws |= !self.layout.native_loops && bars != interaction.controls.bars;
                 for input in inputs {
                     if let crate::controls::batch::Input::Key(key @ ("left" | "right")) = input.event
                         && let Some(focus) = interaction.controls.focus
@@ -2214,7 +2300,12 @@ impl<'doc> Page<'doc> {
                 self.slides.stop(self.layout.identity(e));
                 distance += target - self.layout.layout.tree.offset(e).x;
             }
-            changed |= self.layout.follow_scroll(e, distance);
+            let moved = self.layout.follow_scroll(e, distance);
+            changed |= moved;
+            if moved && self.layout.layout.tree.n(e).kind == crate::layout::tree::Kind::Scroll {
+                let bars = &mut self.interaction.get_or_insert_with(Box::default).controls.bars;
+                bars.scrolled = Some((self.layout.identity(e), surface.now));
+            }
             if self.looks_ahead {
                 self.layout.look_ahead(e, scroll.distance);
             }
@@ -2357,6 +2448,8 @@ impl<'doc> Page<'doc> {
         self.layout.outlined_at(surface.now, self.session.revision());
         self.layout.follow_press(&self.session, surface.now)?;
         self.layout.follow_signs(&self.session, surface.now)?;
+        let bars = self.interaction.as_ref().map(|state| state.controls.bars).unwrap_or_default();
+        self.layout.follow_scrollers(&self.session, bars, surface.now)?;
         if let Some(state) = &mut self.interaction
             && let Some(scene) = self.display.drawing_mut()
         {

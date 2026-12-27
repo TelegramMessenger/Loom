@@ -355,6 +355,7 @@ pub struct PageLayout {
     pub(crate) tilts: crate::display::pointer_tilt::Tilts,
     pub(crate) answers: crate::display::Answers,
     pub(crate) signs: crate::display::Signs,
+    pub(crate) scrollers: crate::display::Scrollers,
     pub(crate) cubes: crate::display::Cubes,
     pub(crate) tabs: crate::display::Tabs,
     pub(crate) step_scales: crate::display::StepScales,
@@ -520,6 +521,7 @@ impl Default for PageLayout {
             tilts: Default::default(),
             answers: Default::default(),
             signs: Default::default(),
+            scrollers: Default::default(),
             cubes: Default::default(),
             tabs: Default::default(),
             step_scales: Default::default(),
@@ -2523,6 +2525,31 @@ impl PageLayout {
                 }
                 Ok(())
             }
+        }
+    }
+
+    pub fn measure_root<H: TextHost>(
+        &mut self,
+        session: &Session<'_>,
+        host: &mut H,
+        proposal: Size,
+    ) -> Result<Size> {
+        self.laid = None;
+        self.sync(session)?;
+        if self.root == NIL {
+            return Err(Error::InvalidReference);
+        }
+        let mut measure = PageMeasurer {
+            segment_widths: Some(&mut self.segment_widths),
+            session,
+            bound: &self.bound,
+            host,
+            failure: None,
+        };
+        let answer = self.layout.root_size(&mut measure, self.root, proposal);
+        match measure.failure {
+            Some(error) => Err(error),
+            None => Ok(answer),
         }
     }
 }

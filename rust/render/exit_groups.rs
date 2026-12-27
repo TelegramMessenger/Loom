@@ -504,25 +504,45 @@ pub(super) fn keep_settled(
     }
     let count = || stage(|s| s.frame.items.len());
     let (start, base, before) = (count(), batch.lenses.len(), batch.sources.len());
-    let (waves, joined, swaps, stops) = (batch.waves.len(), batch.joined.len(), batch.swapped.len(), batch.stops.len());
-    let (arrivals, marks) = (batch.arrivals.len(), batch.marks.found.len());
-    let wholes = batch.wholes.len();
-    let bending = batch.bending.take();
+    let (arrivals, marks, wholes) = (batch.arrivals.len(), batch.marks.found.len(), batch.wholes.len());
     let keeps_wholes = std::mem::replace(&mut batch.keeps_wholes, true);
+    unshown(batch, |batch| {
+        let drawn = draw(batch);
+        batch.keeps_wholes = keeps_wholes;
+        drawn?;
+        let end = count();
+        if start < end {
+            let nested: Vec<_> = batch.arrivals[arrivals..].iter().map(|(_, slot, child)| (*slot - start, child.clone())).collect();
+            let marked = |source| Marked { arrivals: nested.clone(), slides: slides(batch, marks, scene, source, start..end), ..Marked::default() };
+            let mut kept: Vec<_> = leaving.iter().map(|source| captured(batch, source.id, start..end, [base, wholes], alpha, marked(source))).collect();
+            preserve(&mut kept);
+            batch.sources.truncate(before);
+            batch.sources.extend(kept.into_iter().filter(|kept| kept.saved.is_some()));
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn keep(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>) -> Result<(), Error> {
+    let before = batch.sources.len();
+    unshown(batch, |batch| {
+        draw(batch)?;
+        preserve(&mut batch.sources[before..]);
+        let kept = batch.sources.split_off(before);
+        batch.sources.extend(kept.into_iter().filter(|kept| kept.saved.is_some()));
+        Ok(())
+    })
+}
+
+fn unshown(batch: &mut Batch<'_>, draw: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>) -> Result<(), Error> {
+    let start = stage(|s| s.frame.items.len());
+    let (lenses, wholes, waves, stops) = (batch.lenses.len(), batch.wholes.len(), batch.waves.len(), batch.stops.len());
+    let (arrivals, marks, joined, swaps) = (batch.arrivals.len(), batch.marks.found.len(), batch.joined.len(), batch.swapped.len());
+    let bending = batch.bending.take();
     let drawn = draw(batch);
-    batch.keeps_wholes = keeps_wholes;
     batch.bending = bending;
     drawn?;
-    let end = count();
-    if start < end {
-        let nested: Vec<_> = batch.arrivals[arrivals..].iter().map(|(_, slot, child)| (*slot - start, child.clone())).collect();
-        let marked = |source| Marked { arrivals: nested.clone(), slides: slides(batch, marks, scene, source, start..end), ..Marked::default() };
-        let mut kept: Vec<_> = leaving.iter().map(|source| captured(batch, source.id, start..end, [base, wholes], alpha, marked(source))).collect();
-        preserve(&mut kept);
-        batch.sources.truncate(before);
-        batch.sources.extend(kept.into_iter().filter(|kept| kept.saved.is_some()));
-    }
-    batch.lenses.truncate(base);
+    batch.lenses.truncate(lenses);
     batch.wholes.truncate(wholes);
     batch.waves.truncate(waves);
     batch.stops.truncate(stops);
@@ -817,12 +837,13 @@ impl Groups {
                 let mut replay = |opacity: f64| {
                     let (scale, by) = if scales { (size, [x, y]) } else { (1., [0.; 2]) };
                     for lens in &source.joined {
-                        let bytes = lens.program_at(opacity, scale, by).ok_or(Error::Effect)?;
-                        crate::desktop::glass::loom_glass(bytes.as_slice().into());
+                        if let Some(bytes) = lens.program_at(opacity, scale, by) {
+                            crate::desktop::glass::loom_glass(bytes.as_slice().into());
+                        }
                     }
                     let repositions = scales || geometry.is_some();
                     let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || batch.has_edge);
-                    if repositions && seen.is_none() {
+                    if (repositions || batch.has_edge) && seen.is_none() {
                         return Ok(());
                     }
                     let has_skipped = !scene.exits.skipped.is_empty()
@@ -932,9 +953,10 @@ impl Groups {
                                 if factor != 1. || scales || slid.is_some() {
                                     let slid = slid.unwrap_or_default().by;
                                     let by = [by[0] + slid[0] * scale, by[1] + slid[1] * scale];
-                                    let bytes = lens(index)
-                                        .and_then(|lens| lens.program_at(factor, scale, by))
-                                        .ok_or(Error::Effect)?;
+                                    let lens = lens(index).ok_or(Error::Effect)?;
+                                    let Some(bytes) = lens.program_at(factor, scale, by) else {
+                                        continue;
+                                    };
                                     *glass = crate::desktop::glass::Glass::with_content(&bytes)
                                         .ok_or(Error::Effect)?;
                                 }

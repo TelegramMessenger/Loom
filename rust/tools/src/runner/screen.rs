@@ -1,6 +1,7 @@
 use super::{
     Prepared,
     expression::{ALLOWED, Resolver},
+    locale::Formats,
     mocks::Mocks,
     run::Log,
     values::{export, reason, with_inputs},
@@ -23,10 +24,11 @@ use loom_runtime::{
     },
     display::{Display, Grid, Stage},
     document::decode,
-    environment::{Answer, Environment, FactHost, Query},
+    environment::Environment,
     host::{Binding, Effect, Kind},
     identity::InstanceId,
     journal::Recording,
+    layout::tree::Kind as LayoutKind,
     model::{Frame, SlotId, Trust},
     session::{EvaluatedProperty, Event, Input, Instance, Session},
 };
@@ -41,31 +43,6 @@ fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
             format!("{}: {e:?}", doc.functions[i as usize])
         }
         _ => reason(e),
-    }
-}
-struct HeadlessImages;
-
-impl HeadlessImages {
-    const SYMBOL: u8 = loom_compiler::Builtin::SymbolAvailable as u8;
-    const SIZE: u8 = loom_compiler::Builtin::ImageSize as u8;
-}
-
-impl FactHost for HeadlessImages {
-    fn resolve(
-        &self,
-        _: loom_runtime::values::Values<'_>,
-        queries: &[Query<'_>],
-    ) -> loom_runtime::values::Result<Vec<Answer<'_>>> {
-        queries
-            .iter()
-            .map(|q| {
-                Ok(Answer::Value(match q.opcode {
-                    Self::SYMBOL => Input::Bool(false),
-                    Self::SIZE => Input::Null,
-                    _ => return Err(loom_runtime::values::Error::InvalidReference),
-                }))
-            })
-            .collect()
     }
 }
 
@@ -286,10 +263,8 @@ impl Screen<'_> {
                 .with_translations(p.translations.clone())
                 .with_millisecond_clock()
                 .with_pure_host(&mocks)
-                .with_fact_host(
-                    &[HeadlessImages::SYMBOL, HeadlessImages::SIZE],
-                    &HeadlessImages,
-                );
+                .with_fact_host(&Formats::OPCODES, Formats::system().as_ref())
+                .with_library_host(Formats::system().clone());
             let environment = if simulate_mocks {
                 environment.with_source_host(&mocks)
             } else {
@@ -404,6 +379,17 @@ impl Screen<'_> {
                 .run_appearance_handlers(&mut self.viewport.page)
                 .map_err(|e| error(self.doc, e))?
             {
+                self.viewport
+                    .page
+                    .look_for_more(&self.runtime)
+                    .map_err(reason)?;
+                if self.viewport.page.asks_for_more() {
+                    self.runtime
+                        .step_with_more(&mut self.viewport.page, &[])
+                        .map_err(|e| error(self.doc, e))?;
+                    self.collect()?;
+                    continue;
+                }
                 if let Some(keyboard) = &mut self.keyboard {
                     keyboard.follow(self.runtime.instances())
                 }
@@ -786,6 +772,18 @@ impl Screen<'_> {
             for (focus, focused) in [(previous, false), (current, true)] {
                 if let Some((at, identity)) = focus
                     && let Some(i) = self.follow(at, identity)
+                    && self.runtime.instances().get(i).is_some_and(|instance| {
+                        matches!(
+                            LayoutKind::from_code(instance.kind),
+                            Some(
+                                LayoutKind::TextField
+                                    | LayoutKind::SearchField
+                                    | LayoutKind::TokenField
+                                    | LayoutKind::CodeField
+                                    | LayoutKind::KeyEntry
+                            )
+                        )
+                    })
                     && self
                         .prop(i, PropKey::OnFocus)
                         .is_some_and(|p| p.action.is_some())
@@ -1103,7 +1101,9 @@ impl Screen<'_> {
                         .evaluate(loom_runtime::model::ExprId(index as u32), a, |values, v| {
                             Ok(export(values, v))
                         })
-                        .map_err(|_| format!("{name} could not run in this test"))?
+                        .map_err(|e| {
+                            format!("{name} could not run in this test: {}", error(self.doc, e))
+                        })?
                 })?;
                 self.mocks.take(&mut self.calls)?;
                 Ok(value)

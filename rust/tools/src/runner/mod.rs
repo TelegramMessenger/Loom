@@ -7,6 +7,7 @@ pub mod drive;
 pub mod profile;
 pub mod run;
 pub mod expression;
+mod locale;
 mod lookup;
 mod mocks;
 pub mod preview;
@@ -235,9 +236,10 @@ fn run_file(
         }
     };
     let scenarios = Scenarios::load(&screen).map_err(|s| (1, s))?;
-    let prepared = runner
+    let mut prepared = runner
         .prepare(compiled.document, registry, compiled.document_functions)
         .map_err(|e| (1, e))?;
+    prepared.simulate_mocks = true;
     for block in blocks {
         let mut test = Test {
             file: file.to_string_lossy().into_owned(),

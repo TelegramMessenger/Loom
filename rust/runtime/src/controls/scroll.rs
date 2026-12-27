@@ -1,4 +1,5 @@
 use super::{swift_max, swift_min};
+use crate::model::Frame;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollPosition {
@@ -69,6 +70,23 @@ impl ScrollPosition {
         }
         self.settle(value);
         true
+    }
+
+    pub fn step_to(self, part: Frame, view: Frame, insets: [f64; 2]) -> f64 {
+        let (low, high, size) = if self.horizontal {
+            (part.x, part.x + part.width, view.width)
+        } else {
+            (part.y, part.y + part.height, view.height)
+        };
+        let (top, bottom) = (insets[0].max(0.), size - insets[1].max(0.));
+        let (from, to) = if !self.horizontal && top < bottom { (top, bottom) } else { (0., size) };
+        if low < from {
+            low - from
+        } else if high > to {
+            (high - to).min(low - from)
+        } else {
+            0.
+        }
     }
 
     pub fn at_percent(self, percent: f64) -> f64 {
@@ -165,6 +183,16 @@ pub enum ScrollerPress {
 }
 
 impl Scroller {
+    pub(crate) fn over(s: &ScrollPosition, insets: [f64; 2]) -> Option<Self> {
+        let [top, bottom] = insets.map(|inset| swift_max(0., inset));
+        let bar = Self {
+            start: top,
+            track: s.viewport - top - bottom,
+            visible: s.viewport,
+            content: s.viewport + s.furthest,
+        };
+        (!s.horizontal && bar.track > 0. && bar.needed()).then_some(bar)
+    }
     pub fn needed(self) -> bool {
         self.content > self.visible + 1.
     }
