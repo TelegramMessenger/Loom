@@ -242,3 +242,275 @@ fn group_pictures_start_empty_for_every_group_and_frame() {
         ]
     );
 }
+
+fn scalar_over(mode: u16, color: u32, pixel: u32, opacity: f32) -> u32 {
+    if color & 255 == 0 {
+        return pixel;
+    }
+    if opacity == 1.0 && (pixel == 0 || (mode == 0 && color & 255 == 255)) {
+        return color;
+    }
+    let source = color.to_be_bytes();
+    let backdrop = pixel.to_be_bytes();
+    let sa = source[3] as f32 * opacity / 255.0;
+    let ba = backdrop[3] as f32 / 255.0;
+    let mix = |b: [f32; 3], s: [f32; 3]| -> [f32; 3] {
+        let extremes = |c: [f32; 3]| (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+        let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+        let sat = |c: [f32; 3]| {
+            let (lo, hi) = extremes(c);
+            hi - lo
+        };
+        let saturate = |c: [f32; 3], v: f32| {
+            let (lo, hi) = extremes(c);
+            if hi > lo {
+                c.map(|x| (x - lo) * v / (hi - lo))
+            } else {
+                [0.0; 3]
+            }
+        };
+        let illuminate = |c: [f32; 3], v: f32| {
+            let shift = v - lum(c);
+            let mut rgb = c.map(|x| x + shift);
+            let (lo, hi) = extremes(rgb);
+            if lo < 0.0 && v > lo {
+                let k = v / (v - lo);
+                rgb = rgb.map(|x| v + (x - v) * k);
+            }
+            if hi > 1.0 && hi > v {
+                let k = (1.0 - v) / (hi - v);
+                rgb = rgb.map(|x| v + (x - v) * k);
+            }
+            rgb
+        };
+        let hard_light = |bv: f32, sv: f32| {
+            if sv <= 0.5 {
+                2.0 * bv * sv
+            } else {
+                1.0 - 2.0 * (1.0 - bv) * (1.0 - sv)
+            }
+        };
+        match mode {
+            12 => illuminate(saturate(s, sat(b)), lum(b)),
+            13 => illuminate(saturate(b, sat(s)), lum(b)),
+            14 => illuminate(s, lum(b)),
+            15 => illuminate(b, lum(s)),
+            _ => std::array::from_fn(|i| match mode {
+                1 => b[i] * s[i],
+                2 => b[i] + s[i] - b[i] * s[i],
+                3 => hard_light(s[i], b[i]),
+                4 => b[i].min(s[i]),
+                5 => b[i].max(s[i]),
+                6 if b[i] == 0.0 => 0.0,
+                6 if s[i] == 1.0 => 1.0,
+                6 => (b[i] / (1.0 - s[i])).min(1.0),
+                7 if b[i] == 1.0 => 1.0,
+                7 if s[i] == 0.0 => 0.0,
+                7 => 1.0 - ((1.0 - b[i]) / s[i]).min(1.0),
+                8 => hard_light(b[i], s[i]),
+                9 if s[i] <= 0.5 => b[i] - (1.0 - 2.0 * s[i]) * b[i] * (1.0 - b[i]),
+                9 => {
+                    let d = if b[i] <= 0.25 {
+                        ((16.0 * b[i] - 12.0) * b[i] + 4.0) * b[i]
+                    } else {
+                        b[i].sqrt()
+                    };
+                    b[i] + (2.0 * s[i] - 1.0) * (d - b[i])
+                }
+                10 => (b[i] - s[i]).abs(),
+                11 => b[i] + s[i] - 2.0 * b[i] * s[i],
+                16 => (b[i] + s[i]).min(1.0),
+                17 => (b[i] - s[i]).max(0.0),
+                18 if b[i] == 0.0 => 0.0,
+                18 if b[i] >= s[i] => 1.0,
+                18 => b[i] / s[i],
+                _ => s[i],
+            }),
+        }
+    };
+    if mode != 0 && sa == 1.0 && ba == 1.0 {
+        let s = std::array::from_fn(|i| source[i] as f32 / 255.0);
+        let b = std::array::from_fn(|i| backdrop[i] as f32 / 255.0);
+        let m = mix(b, s);
+        let [r, g, b] = m.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+        return u32::from_be_bytes([r, g, b, 255]);
+    }
+    let uncovered = 1.0 - sa;
+    let alpha = sa + ba * uncovered;
+    if alpha == 0.0 {
+        return 0;
+    }
+    if ba == 0.0 {
+        return u32::from_be_bytes([source[0], source[1], source[2], (alpha * 255.0 + 0.5) as u8]);
+    }
+    let [r, g, b]: [u8; 3] = if mode == 0 {
+        std::array::from_fn(|i| {
+            ((source[i] as f32 * sa + backdrop[i] as f32 * ba * uncovered) / alpha + 0.5) as u8
+        })
+    } else {
+        let s = std::array::from_fn(|i| source[i] as f32 / 255.0);
+        let b = std::array::from_fn(|i| backdrop[i] as f32 / 255.0);
+        let m = mix(b, s);
+        let both = sa * ba / alpha;
+        let behind = ba * uncovered / alpha;
+        if ba == 1.0 {
+            std::array::from_fn(|i| {
+                ((m[i] * both + b[i] * behind).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+            })
+        } else {
+            let own = sa * (1.0 - ba) / alpha;
+            std::array::from_fn(|i| {
+                ((s[i] * own + m[i] * both + b[i] * behind).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+            })
+        }
+    };
+    u32::from_be_bytes([r, g, b, (alpha * 255.0 + 0.5) as u8])
+}
+
+#[test]
+fn quad_blending_matches_scalar_across_all_modes_widths_and_opacities() {
+    let mut state = 0x5eed_cafe_1234_5678_u64;
+    let mut next_u8 = || -> u8 {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 56) as u8
+    };
+    let edge_alphas = [0_u8, 1, 64, 127, 128, 200, 254, 255];
+    let mut make_rgba = |count: usize, mode_kind: usize| -> Vec<u8> {
+        let mut out = Vec::with_capacity(count * 4);
+        for i in 0..count {
+            let (r, g, b) = if i % 11 == 0 {
+                let v = [0_u8, 64, 128, 255][i % 4];
+                (v, v, v)
+            } else {
+                (next_u8(), next_u8(), next_u8())
+            };
+            let a = match mode_kind {
+                0 => 0,
+                1 => 255,
+                2 => edge_alphas[i % edge_alphas.len()],
+                _ => match i % 5 {
+                    0 => 0,
+                    1 | 2 => 255,
+                    _ => next_u8(),
+                },
+            };
+            out.extend_from_slice(&[r, g, b, a]);
+        }
+        out
+    };
+
+    for side in [1_u16, 2, 3, 4, 5, 7, 11] {
+        let count = usize::from(side) * usize::from(side);
+        for back_kind in 0..4 {
+            let back_bytes = make_rgba(count, back_kind);
+            let front_bytes = make_rgba(count, 3);
+            for (layer_op, cel_op) in [(255_u8, 255_u8), (200, 255), (255, 128), (1, 1), (0, 255)] {
+                let opacity = cel_op as f32 / 255.0 * layer_op as f32 / 255.0;
+                for mode in 0..=18_u16 {
+                    let mut top = layer(0, false, layer_op);
+                    top[16] = mode as u8;
+                    let mut front_cel = cel(1, side, false, &front_bytes);
+                    front_cel[12] = cel_op;
+                    let bytes = file(
+                        side,
+                        32,
+                        &[
+                            layer(0, false, 255),
+                            top,
+                            cel(0, side, false, &back_bytes),
+                            front_cel,
+                        ],
+                    );
+                    let mut expected = vec![0_u32; count];
+                    for (dst, px) in expected.iter_mut().zip(back_bytes.chunks_exact(4)) {
+                        *dst = scalar_over(0, u32::from_be_bytes([px[0], px[1], px[2], px[3]]), 0, 1.0);
+                    }
+                    for (dst, px) in expected.iter_mut().zip(front_bytes.chunks_exact(4)) {
+                        *dst = scalar_over(mode, u32::from_be_bytes([px[0], px[1], px[2], px[3]]), *dst, opacity);
+                    }
+                    let mut actual = Vec::new();
+                    parse(&bytes)
+                        .unwrap()
+                        .compose_frames(|_, canvas| actual = canvas.to_vec())
+                        .unwrap();
+                    assert_eq!(actual, expected, "side={side} back={back_kind} mode={mode} op=({layer_op},{cel_op})");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn group_and_multithreaded_composition_matches_scalar_bit_for_bit() {
+    let mut state = 0x1234_5678_9abc_def0_u64;
+    let mut next_u8 = || -> u8 {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 56) as u8
+    };
+    let side = 13_u16;
+    let count = usize::from(side) * usize::from(side);
+    let mut back = vec![0_u8; count * 4];
+    let mut mid = vec![0_u8; count * 4];
+    let mut top = vec![0_u8; count * 4];
+    for i in 0..count {
+        for buf in [&mut back, &mut mid, &mut top] {
+            buf[i * 4] = next_u8();
+            buf[i * 4 + 1] = next_u8();
+            buf[i * 4 + 2] = next_u8();
+            buf[i * 4 + 3] = if i % 6 == 0 { 0 } else if i % 3 == 0 { 255 } else { next_u8() };
+        }
+    }
+    let mut mid_layer = layer(1, false, 210);
+    mid_layer[16] = 12;
+    let mut group_layer = layer(0, true, 180);
+    group_layer[16] = 9;
+    let mut top_layer = layer(1, false, 230);
+    top_layer[16] = 6;
+    let mut bytes = file(
+        side,
+        32,
+        &[
+            layer(0, false, 255),
+            group_layer,
+            mid_layer,
+            top_layer,
+            cel(0, side, false, &back),
+            cel(2, side, false, &mid),
+            cel(3, side, false, &top),
+        ],
+    );
+    bytes[14] = 3;
+
+    let mut expected_group = vec![0_u32; count];
+    for (dst, px) in expected_group.iter_mut().zip(mid.chunks_exact(4)) {
+        *dst = scalar_over(12, u32::from_be_bytes([px[0], px[1], px[2], px[3]]), *dst, 210.0 / 255.0);
+    }
+    for (dst, px) in expected_group.iter_mut().zip(top.chunks_exact(4)) {
+        *dst = scalar_over(6, u32::from_be_bytes([px[0], px[1], px[2], px[3]]), *dst, 230.0 / 255.0);
+    }
+    let mut expected = vec![0_u32; count];
+    for (dst, px) in expected.iter_mut().zip(back.chunks_exact(4)) {
+        *dst = scalar_over(0, u32::from_be_bytes([px[0], px[1], px[2], px[3]]), 0, 1.0);
+    }
+    for (dst, &gp) in expected.iter_mut().zip(&expected_group) {
+        *dst = scalar_over(9, gp, *dst, 180.0 / 255.0);
+    }
+
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let data = bytes.clone();
+            let want = expected.clone();
+            std::thread::spawn(move || {
+                let mut got = Vec::new();
+                parse(&data)
+                    .unwrap()
+                    .compose_frames(|_, canvas| got = canvas.to_vec())
+                    .unwrap();
+                assert_eq!(got, want);
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+}

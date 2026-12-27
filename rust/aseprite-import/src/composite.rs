@@ -1,6 +1,6 @@
 use crate::{
     Cel, Document, Layer, Result,
-    blend::{blend_row, lay, over_with},
+    blend::{blend_slice, lay},
 };
 
 #[derive(Default)]
@@ -139,29 +139,19 @@ impl<'a> Compositor<'a> {
             match self.doc.depth {
                 32 => {
                     let rgba = bytes[from * 4..(from + columns) * 4].as_chunks::<4>().0;
-                    if MODE == 0 && opacity == 1.0 {
-                        for (dst, &pixel) in target.iter_mut().zip(rgba) {
-                            if pixel[3] == 255 {
-                                *dst = u32::from_be_bytes(pixel);
-                            } else if pixel[3] != 0 {
-                                *dst = over_with::<0>(u32::from_be_bytes(pixel), *dst, 1.0)
-                            }
-                        }
-                    } else {
-                        blend_row::<MODE>(target, opacity, |i| u32::from_be_bytes(rgba[i]));
-                    }
+                    blend_slice::<MODE, [u8; 4]>(target, rgba, opacity, |&pixel| {
+                        u32::from_be_bytes(pixel)
+                    });
                 }
                 16 => {
                     let pairs = bytes[from * 2..(from + columns) * 2].as_chunks::<2>().0;
-                    blend_row::<MODE>(target, opacity, |i| {
-                        let [gray, alpha] = pairs[i];
+                    blend_slice::<MODE, [u8; 2]>(target, pairs, opacity, |&[gray, alpha]| {
                         u32::from_be_bytes([gray, gray, gray, alpha])
                     });
                 }
                 _ => {
                     let keys = &bytes[from..from + columns];
-                    blend_row::<MODE>(target, opacity, |i| {
-                        let key = keys[i];
+                    blend_slice::<MODE, u8>(target, keys, opacity, |&key| {
                         if !layer.background && Some(key) == self.doc.transparent {
                             0
                         } else {
