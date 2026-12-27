@@ -9,14 +9,69 @@ from corpus import OUT, ROOT
 from replay import host_environment
 
 
+def windows_resident_bytes(pid):
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessMemoryCounters(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    open_process = kernel.OpenProcess
+    open_process.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    open_process.restype = wintypes.HANDLE
+    memory_info = kernel.K32GetProcessMemoryInfo
+    memory_info.argtypes = (wintypes.HANDLE, ctypes.POINTER(ProcessMemoryCounters), wintypes.DWORD)
+    memory_info.restype = wintypes.BOOL
+    close_handle = kernel.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+
+    query_limited_information = 0x1000
+    handle = open_process(query_limited_information, False, pid)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        counters = ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        if not memory_info(handle, ctypes.byref(counters), counters.cb):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return counters.WorkingSetSize
+    finally:
+        if not close_handle(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def resident_bytes(pid):
+    if os.name == "nt":
+        return windows_resident_bytes(pid)
+    return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)])) * 1024
+
+
 def measure_rust(rust, bundle, env):
     command = [rust, bundle, "measure", bundle / "hosts", bundle / "projection"]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env) as process:
-        opened = process.stdout.readline().strip()
-        if not opened:
-            raise RuntimeError("Rust could not open the list")
-        rss = int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(process.pid)])) * 1024
-        remaining, _ = process.communicate("\n", timeout=60)
+        try:
+            opened = process.stdout.readline().strip()
+            if not opened:
+                raise RuntimeError("Rust could not open the list")
+            rss = resident_bytes(process.pid)
+            remaining, _ = process.communicate("\n", timeout=60)
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
         if process.returncode:
             raise RuntimeError("Rust benchmark failed")
         return [opened + f"\t{rss}"] + [line + "\t0" for line in remaining.splitlines()]

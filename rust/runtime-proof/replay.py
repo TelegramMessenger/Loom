@@ -34,7 +34,7 @@ def host_environment(swift, bundle, directory, strings=None):
         env["LOOM_PROOF_STRINGS"] = str(strings)
     mock = bundle / "page.mock.json"
     if mock.exists():
-        data = json.loads(mock.read_text())
+        data = json.loads(mock.read_text(encoding="utf-8"))
         state = data.get("state", {}) if isinstance(data, dict) else {}
         rows = state.get("chats") if isinstance(state, dict) else None
         titles = sorted({r["title"] for r in (rows or []) if isinstance(r, dict)
