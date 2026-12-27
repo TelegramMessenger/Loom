@@ -504,12 +504,7 @@ struct RowWindow {
 
 extension Element {
     var isConcealed: Bool {
-        var node: Element? = self
-        while let current = node {
-            if current.style.hidden { return true }
-            node = current.parent
-        }
-        return isInactiveAlternative
+        nearest { $0.style.hidden } != nil || isInactiveAlternative
     }
 }
 

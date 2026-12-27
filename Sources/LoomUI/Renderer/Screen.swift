@@ -1357,7 +1357,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    private func dragRow(to p: CGPoint) {
+    private func dragRow(to p: CGPoint, isResting: Bool = false) {
         guard let reorder = painter.reorder, gestures.drag?.active != true else { return }
         if !reorder.drag.isActive { guard reorder.startsLift(at: p), liftRow(reorder) else { return } }
         guard reorder.drag.phase == .dragging else { return }
@@ -1366,16 +1366,24 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             loom_host_redraw()
             return
         }
-        autoscroll(reorder, p)
+        autoscroll(reorder, p, isResting: isResting)
         reorder.follow(p, at: clock.now)
         reorder.moveHole(under: p, in: self, at: clock.now)
     }
 
-    private func autoscroll(_ reorder: Reorder, _ p: CGPoint) {
+    private func autoscroll(_ reorder: Reorder, _ p: CGPoint, isResting: Bool) {
         guard let e = reorder.scroll else { return }
-        let past = reorder.drag.autoscroll(at: p, in: window(e).bounds(CGRect(origin: .zero, size: e.frame.size)))
+        let past = reorder.autoscroll(at: p, in: window(e).bounds(CGRect(origin: .zero, size: e.frame.size)), isResting: isResting)
         let next = e.clampedScrollOffset(e.scrollPosition + past)
-        if abs(next - e.scrollPosition) > 1e-6 { apply(ScrollStep(to: next, of: e), to: e) }
+        guard abs(next - e.scrollPosition) > 1e-6 else { return }
+        apply(ScrollStep(to: next, of: e), to: e)
+        reorder.scrollOn { [weak self, weak reorder] in
+            guard let self, let reorder, self.painter.reorder === reorder else { return }
+            RenderWindows.holding(top).perform {
+                self.dragRow(to: p, isResting: true)
+                loom_host_redraw()
+            }
+        }
     }
 
     private func dropRow() -> Bool {
@@ -3099,8 +3107,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func blurAll() {
-        var top = self
-        while let next = top.parent { top = next }
         top.blur()
     }
 

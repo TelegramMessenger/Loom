@@ -1998,9 +1998,7 @@ public final class LoomRuntime {
         var kept: [Element] = []
         var removed = false
         for (index, list) in lists.enumerated() {
-            var x = list
-            while let p = x.parent { x = p }
-            if x === root {
+            if list.topmostParent === root {
                 if removed { kept.append(list) }
                 continue
             }
@@ -5106,9 +5104,7 @@ public final class LoomRuntime {
     }
 
     private func isInTree(_ e: Element) -> Bool {
-        var top = e
-        while let parent = top.parent { top = parent }
-        return top === root
+        e.topmostParent === root
     }
 
     public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty }
