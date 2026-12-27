@@ -1,6 +1,6 @@
 state wide = false
 state known = ["height": 10, "rootX": 0, "rootY": 0, "width": 8]
-state shared = null
+state shared = ["height": 5, "rootX": 13, "rootY": 36, "width": 6]
 state first = null
 state second = null
 state seen = null
