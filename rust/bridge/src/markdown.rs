@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{LoomBridgeAnswer, bytes, find, keep};
-use loom_text_tools::{MarkdownSearch, Template, each_run, marks, parse_marked};
+use loom_text_tools::{MarkdownSearch, Template, each_run, marks, parse_marked_text, single_bold};
 use std::ops::Range;
 use std::sync::Mutex;
 
@@ -48,7 +48,20 @@ pub(crate) fn parse(options: u64, input: &[u8], output: &mut [u8]) -> bool {
     let Some(text) = text(input) else {
         return false;
     };
-    let parsed = parse_marked(text, options & 1 != 0, search(options));
+    let bold = options & 1 != 0;
+    let search = search(options);
+    if let Some((body, units)) = single_bold(text, bold, search) {
+        if output.len() < 20 + body.len() {
+            return false;
+        }
+        let mut out = Output(output);
+        out.string(body);
+        out.number(1);
+        out.range(0..units);
+        out.number(0);
+        return true;
+    }
+    let parsed = parse_marked_text(text, bold, search);
     if output.len()
         < 12 + parsed.text.len()
             + 8 * parsed.bold.len()
@@ -176,6 +189,55 @@ pub(crate) fn plain_runs(
 mod tests {
     use super::*;
     use crate::{DONE, REFUSED, free};
+
+    #[test]
+    fn parse_matches_parse_marked_and_keeps_short_output_untouched() {
+        let cases = [
+            "**bold text**",
+            "**текст😀東京**",
+            "****",
+            "*****",
+            "**a** **b**",
+            "**abc[foo](bar)xyz**",
+            "**",
+            "a **b** c",
+            "[a](b)",
+            "**a*b**",
+            "**[a](b)**",
+            "**\u{301}a**",
+            "**\u{903}**",
+            "**\u{903}\u{600}**",
+            "**\u{1acf}a**",
+            "**\u{1171e}a**",
+        ];
+        for text in cases {
+            for options in [0, 1, 2, 3, 4, 5] {
+                let expected =
+                    loom_text_tools::parse_marked(text, options & 1 != 0, search(options));
+                let mut want = Vec::new();
+                want.extend((expected.text.len() as u32).to_le_bytes());
+                want.extend_from_slice(expected.text.as_bytes());
+                want.extend((expected.bold.len() as u32).to_le_bytes());
+                for range in expected.bold {
+                    want.extend((range.start as u32).to_le_bytes());
+                    want.extend((range.len() as u32).to_le_bytes());
+                }
+                want.extend((expected.links.len() as u32).to_le_bytes());
+                for link in expected.links {
+                    want.extend((link.range.start as u32).to_le_bytes());
+                    want.extend((link.range.len() as u32).to_le_bytes());
+                    want.extend((link.target.len() as u32).to_le_bytes());
+                    want.extend_from_slice(link.target.as_bytes());
+                }
+                let mut short = vec![0xAA; want.len() - 1];
+                assert!(!parse(options, text.as_bytes(), &mut short), "{text:?}");
+                assert!(short.iter().all(|&byte| byte == 0xAA), "{text:?}");
+                let mut exact = vec![0xAA; want.len()];
+                assert!(parse(options, text.as_bytes(), &mut exact), "{text:?}");
+                assert_eq!(exact, want, "{text:?}");
+            }
+        }
+    }
 
     #[test]
     fn refuses_invalid_text_and_code_ranges() {
