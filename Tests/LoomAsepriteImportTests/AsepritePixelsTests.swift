@@ -18,6 +18,14 @@ final class LoomAsepritePixelsTests: XCTestCase {
         XCTAssertTrue(try compressed(document).held.isRead)
     }
 
+    func testFramesAreTheSameAfterThePixelsWereRead() throws {
+        let document = try LoomAseprite.parse(file)
+        let frames = try document.compositedFrames()
+        XCTAssertFalse(try compressed(document).pixels.isEmpty)
+        XCTAssertEqual(try document.compositedFrames(), frames)
+        XCTAssertEqual(try document.makeSpriteSheet(named: "a"), try LoomAseprite.parse(file).makeSpriteSheet(named: "a"))
+    }
+
     func testWhatRustHoldsIsFreedWithTheLastDocument() throws {
         var document: LoomAsepriteDocument? = try LoomAseprite.parse(file)
         var copy = document

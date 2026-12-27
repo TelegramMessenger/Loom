@@ -302,7 +302,12 @@ impl<'a> Reader<'a> {
         });
         Ok(())
     }
-    fn cel(&mut self, doc: &Document<'a>, budget: &mut usize) -> Result<Cel<'a>> {
+    fn cel(
+        &mut self,
+        doc: &Document<'a>,
+        budget: &mut usize,
+        unpacked: &mut std::slice::Iter<'_, &'a [u8]>,
+    ) -> Result<Cel<'a>> {
         let layer = self.short()? as usize;
         let x = self.short()? as i16;
         let y = self.short()? as i16;
@@ -348,13 +353,17 @@ impl<'a> Reader<'a> {
                     *budget = budget
                         .checked_sub(size)
                         .ok_or("aseprite cels unpack to more than 16 MB in total")?;
-                    Cow::Owned(if size == 0 {
-                        Vec::new()
-                    } else {
-                        loom_wire_bytes::inflate_zlib(self.0, size).ok_or_else(|| {
-                            format!("aseprite compressed cel does not inflate to {w} by {h} pixels")
-                        })?
-                    })
+                    match (size > 0).then(|| unpacked.next()).flatten() {
+                        Some(&block) if block.len() == size => Cow::Borrowed(block),
+                        _ if size == 0 => Cow::Owned(Vec::new()),
+                        _ => Cow::Owned(loom_wire_bytes::inflate_zlib(self.0, size).ok_or_else(
+                            || {
+                                format!(
+                                    "aseprite compressed cel does not inflate to {w} by {h} pixels"
+                                )
+                            },
+                        )?),
+                    }
                 };
             }
             1 => {
@@ -383,6 +392,11 @@ impl<'a> Reader<'a> {
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Document<'_>> {
+    parse_with(bytes, &[])
+}
+
+pub fn parse_with<'a>(bytes: &'a [u8], unpacked: &[&'a [u8]]) -> Result<Document<'a>> {
+    let mut unpacked = unpacked.iter();
     if bytes.len() > 1 << 26 {
         return Err("aseprite file is larger than 64 MB".into());
     }
@@ -468,7 +482,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document<'_>> {
                     if cels.len() >= 4096 {
                         return Err("aseprite frame has more than 4096 cels".into());
                     }
-                    cels.push(chunk.cel(&doc, &mut budget)?);
+                    cels.push(chunk.cel(&doc, &mut budget, &mut unpacked)?);
                 }
                 0x2018 => chunk.tags(frames, &mut doc.tags)?,
                 4 if !new_palette => chunk.old_palette(&mut doc.palette)?,

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use loom_aseprite_import::{Layout, parse};
+use loom_aseprite_import::{Layout, parse, parse_with};
 
 const ABCD: &[u8] = include_bytes!("../../../Tests/Fixtures/aseprite/abcd.aseprite");
 const TAGS: &[u8] = include_bytes!("../../../Tests/Fixtures/aseprite/tags3.aseprite");
@@ -132,4 +132,44 @@ fn a_linked_cel_takes_the_first_cel_of_its_layer() {
         .compose_frames(|_, canvas| frames.push(canvas.to_vec()))
         .unwrap();
     assert_eq!(frames[1], [0x0900_00ff]);
+}
+
+#[test]
+fn unpacked_cels_of_the_right_length_are_used_and_others_are_unpacked_again() {
+    let chunk = |kind: u16, data: &[u8]| {
+        let mut chunk = (data.len() as u32 + 6).to_le_bytes().to_vec();
+        chunk.extend(kind.to_le_bytes());
+        chunk.extend(data);
+        chunk
+    };
+    let layer = chunk(
+        0x2004,
+        &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0],
+    );
+    let mut data = vec![0; 16];
+    data[6] = 255;
+    data[7] = 2;
+    data.extend([1, 0, 1, 0]);
+    data.extend([
+        0x78, 1, 1, 4, 0, 0xfb, 0xff, 9, 0, 0, 255, 0x01, 0x27, 0x01, 0x09,
+    ]);
+    let mut file = TAGS[..128].to_vec();
+    for (at, value) in [(6usize, 1u16), (8, 1), (10, 1), (12, 32)] {
+        file[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    let chunks = [layer, chunk(0x2005, &data)].concat();
+    file.extend((chunks.len() as u32 + 16).to_le_bytes());
+    file.extend([0xfa, 0xf1, 2, 0, 100, 0, 0, 0, 2, 0, 0, 0]);
+    file.extend(chunks);
+    let whole = file.len() as u32;
+    file[..4].copy_from_slice(&whole.to_le_bytes());
+    let pixel = |held: &[&[u8]]| {
+        parse_with(&file, held).unwrap().frames()[0].cels[0]
+            .pixels
+            .to_vec()
+    };
+    assert_eq!(pixel(&[]), [9, 0, 0, 255]);
+    assert_eq!(pixel(&[&[1, 2, 3, 4]]), [1, 2, 3, 4]);
+    assert_eq!(pixel(&[&[1, 2, 3]]), [9, 0, 0, 255]);
+    assert_eq!(pixel(&[&[]]), [9, 0, 0, 255]);
 }
