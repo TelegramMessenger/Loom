@@ -1922,7 +1922,9 @@ dependencies = [
  "loom-motion",
  "loom-raster-3d",
  "loom-runtime",
+ "loom-shader-program",
  "loom-terrain-particles",
+ "loom-wire-bytes",
 ]
 
 [[package]]
