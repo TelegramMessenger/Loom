@@ -983,6 +983,10 @@ enum EditorChromeDocuments {
                                 .tooltip(control.tip).accessibility(control.tip, role: control.role, value: control.choice, selected: control.on).id("tool.\(control.id)")
                         }
                     }
+                    if parts.count > 0 {
+                        Button { Chip(label: "Copy") }.onTap { emit("copy") }
+                            .tooltip("Copy the whole report").accessibility("Copy the whole report", role: "button").id("tool.copy")
+                    }
                 }
             }.fillWidth()
         }.padding(h: 10, v: 8).fillWidth().background(.background)
