@@ -2779,7 +2779,8 @@ impl PageLayout {
     ) {
         if let Some(effects) = effects {
             if let Some(pie) = effects.pie.as_ref() {
-                let (sectors, running) = pen.into.pies.entry(self.identity(e)).or_default().sample(pie, frame, self.movers.loops());
+                let inks = super::pie::inks(paint, &self.theme);
+                let (sectors, running) = pen.into.pies.entry(self.identity(e)).or_default().sample(pie, inks, frame, self.movers.loops());
                 if running { pen.again(FRAME); }
                 return pie.draw(sectors, frame, paint, &self.theme, pen);
             }
