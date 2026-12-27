@@ -10,6 +10,7 @@ mod layers;
 mod number;
 mod outline;
 mod picture;
+mod power;
 mod program;
 mod ramp;
 mod resample;

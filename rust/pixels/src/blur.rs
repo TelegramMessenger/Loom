@@ -1,4 +1,6 @@
+use crate::blocks::rounded;
 use crate::number::{least, most};
+use crate::power::Power;
 use crate::strips::{Block, across, down, share, workers};
 
 #[derive(Clone, Copy, Debug)]
@@ -26,7 +28,15 @@ pub fn floats(bytes: &[u8], width: usize, height: usize, stride: usize) -> Optio
 }
 
 pub fn bytes(floats: &[f32]) -> Vec<u8> {
-    floats.iter().map(|value| most(0.0, least(255.0, (value * 255.0).round())) as u8).collect()
+    let mut bytes = vec![0; floats.len()];
+    let (blocks, rest) = floats.as_chunks();
+    for (out, colors) in bytes.chunks_mut(64).zip(blocks) {
+        out.copy_from_slice(rounded(colors).as_flattened());
+    }
+    let mut colors = [0.0; 64];
+    colors[..rest.len()].copy_from_slice(rest);
+    bytes[blocks.len() * 64..].copy_from_slice(&rounded(&colors).as_flattened()[..rest.len()]);
+    bytes
 }
 
 fn is_full(pixels: &[f32], width: usize, height: usize) -> bool {
@@ -156,7 +166,7 @@ fn weighted_sums(source: &[Floats], target: &mut [Floats], kernel: &[f32]) {
 
 fn each_color(pixels: &mut [f32], change: impl Fn(f32) -> f32 + Sync) {
     let count = pixels.len() / 4;
-    let workers = workers(count * 2, count);
+    let workers = workers(count * 8, count);
     share(pixels.chunks_mut(count.div_ceil(workers) * 4), workers, |part| {
         for [red, green, blue, alpha] in part.as_chunks_mut::<4>().0 {
             if *alpha > 0.0 {
@@ -169,6 +179,10 @@ fn each_color(pixels: &mut [f32], change: impl Fn(f32) -> f32 + Sync) {
 }
 
 fn to_linear(pixels: &mut [f32]) {
+    let power = Power::new(2.4);
+    let linear = |value: f32| {
+        if value <= 0.04045 { value / 12.92 } else { power.of(f64::from((value + 0.055) / 1.055), |power| power) }
+    };
     let steps: Vec<f32> = (0..=255).map(|step| linear(step as f32 / 255.0)).collect();
     each_color(pixels, |value| {
         let value = least(1.0, value);
@@ -178,13 +192,9 @@ fn to_linear(pixels: &mut [f32]) {
 }
 
 fn to_gamma(pixels: &mut [f32]) {
-    each_color(pixels, |value| gamma(most(0.0, least(1.0, value))));
-}
-
-fn linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { f64::from((c + 0.055) / 1.055).powf(2.4) as f32 }
-}
-
-fn gamma(c: f32) -> f32 {
-    if c <= 0.0031308 { c * 12.92 } else { (1.055 * f64::from(c).powf(1.0 / 2.4) - 0.055) as f32 }
+    let power = Power::new(1.0 / 2.4);
+    each_color(pixels, |value| {
+        let value = most(0.0, least(1.0, value));
+        if value <= 0.0031308 { value * 12.92 } else { power.of(f64::from(value), |power| 1.055 * power - 0.055) }
+    });
 }

@@ -55,8 +55,12 @@ pub(crate) fn rounded(colors: &Colors) -> Levels {
         let value = color * 255.0;
         let below = if value < 255.0 { value } else { 255.0 };
         let inside = if below >= 0.0 { below } else { 0.0 };
-        let near = inside + WHOLE;
-        *level = near.to_bits().wrapping_add(u32::from(inside - (near - WHOLE) >= 0.5)) as u8;
+        *level = if cfg!(target_arch = "aarch64") {
+            inside.round() as i32 as u8
+        } else {
+            let near = inside + WHOLE;
+            near.to_bits().wrapping_add(u32::from(inside - (near - WHOLE) >= 0.5)) as u8
+        };
     }
     levels
 }
