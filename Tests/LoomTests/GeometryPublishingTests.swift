@@ -104,6 +104,46 @@ final class GeometryPublishingTests: XCTestCase {
         XCTAssertEqual(withOffset.value(of: "seen")?.asList?.last, .int(100))
     }
 
+    func testGeometryInHiddenContainerStaysUnpublishedUntilShown() throws {
+        let (runtime, layout) = try make("""
+        state shown = false
+        state box = null
+        state changes = 0
+        VStack { Rect().frame(width: 40, height: 20).geometry($box).onChange { changes += 1 }.hidden(!shown) }
+        """)
+        XCTAssertFalse(runtime.publishGeometry())
+        XCTAssertEqual(runtime.value(of: "box"), .null)
+        XCTAssertEqual(runtime.value(of: "changes"), .int(0))
+        runtime.set("shown", .bool(true))
+        layout()
+        XCTAssertTrue(runtime.publishGeometry())
+        XCTAssertEqual(field(runtime, "box", "width"), 40)
+        XCTAssertEqual(runtime.value(of: "changes"), .int(1))
+    }
+
+    func testGeometryInRemovedContainerKeepsItsLastFrame() throws {
+        let (runtime, layout) = try make("""
+        state shown = true
+        state box = null
+        state changes = 0
+        VStack(alignment: .leading) {
+            Rect().frame(width: 40, height: 50)
+            VStack { if shown { VStack { Rect().frame(width: 40, height: 20).geometry($box).onChange { changes += 1 } }.transition(.fade) } }
+            Spacer()
+        }.padding(leading: 7, top: 5).fillWidth().fillHeight()
+        """)
+        XCTAssertTrue(runtime.publishGeometry())
+        let first = try XCTUnwrap(runtime.value(of: "box"))
+        XCTAssertEqual(field(runtime, "box", "rootX"), 7)
+        XCTAssertEqual(field(runtime, "box", "rootY"), 63)
+        XCTAssertEqual(runtime.value(of: "changes"), .int(1))
+        runtime.set("shown", .bool(false))
+        layout()
+        XCTAssertFalse(runtime.publishGeometry())
+        XCTAssertEqual(runtime.value(of: "box"), first)
+        XCTAssertEqual(runtime.value(of: "changes"), .int(1))
+    }
+
     private let feedbackSource = """
     state box = null
     state width = 50
