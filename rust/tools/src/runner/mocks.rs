@@ -1,4 +1,7 @@
-use super::values::export;
+use super::{
+    values::export,
+    viewport::{Fallback, rows},
+};
 use crate::{Value, json, protocol::encode};
 use loom_runtime::{
     host::{PureHost, SourceHost},
@@ -33,13 +36,18 @@ struct Trace {
 }
 pub(super) struct Mocks<'a> {
     scripts: BTreeMap<&'a str, Input<'a>>,
+    letters: Option<Fallback>,
     trace: Mutex<Trace>,
     playing: AtomicBool,
 }
 impl<'a> Mocks<'a> {
-    pub(super) fn new(scripts: impl Iterator<Item = (&'a str, Input<'a>)>) -> Self {
+    pub(super) fn new(
+        scripts: impl Iterator<Item = (&'a str, Input<'a>)>,
+        letters: Option<Fallback>,
+    ) -> Self {
         Self {
             scripts: scripts.collect(),
+            letters,
             trace: Mutex::default(),
             playing: AtomicBool::new(false),
         }
@@ -87,11 +95,26 @@ impl<'a> Mocks<'a> {
     }
 }
 impl PureHost for Mocks<'_> {
+    fn text_size(&self, text: &str, max_width: f64, line_limit: i64) -> Option<([f64; 2], i64)> {
+        let (size, lines) = self.letters?.size(text, max_width, line_limit);
+        Some(([size.width, size.height], lines as i64))
+    }
+
+    fn text_rows(&self, text: &str, max_width: f64) -> Option<Vec<usize>> {
+        self.letters?;
+        Some(rows(text, max_width).map(|(end, _)| end).collect())
+    }
+
     fn reply(&self, name: &str, values: Values<'_>, args: &[Runtime]) -> Result<Option<Input<'_>>> {
         if name == "time.media" && !self.scripts.contains_key(name) {
             static ORIGIN: OnceLock<Instant> = OnceLock::new();
             let media = ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64();
             return Ok(Some(Input::Double(media)));
+        }
+        let system = ["format.", "text.", "time."];
+        if system.iter().any(|library| name.starts_with(library)) && !self.scripts.contains_key(name)
+        {
+            return Ok(None);
         }
         let args = args
             .iter()
@@ -125,6 +148,11 @@ impl SourceHost for Mocks<'_> {
         if !self.playing.load(Ordering::Relaxed) {
             return Ok(None);
         }
+        if name == "theme.components" && !self.scripts.contains_key(name) {
+            if let Some(component) = theme_component(values, args.first().copied()) {
+                return Ok(Some(component));
+            }
+        }
         let args = args
             .iter()
             .map(|&v| export(values, v).map_err(|_| Error::InvalidReference))
@@ -138,4 +166,64 @@ impl SourceHost for Mocks<'_> {
             })
         }))
     }
+}
+
+fn theme_component(values: Values<'_>, value: Option<Runtime>) -> Option<Input<'static>> {
+    let Runtime::String(id) = value? else {
+        return None;
+    };
+    let name = values.string(id).ok()?;
+    const TEXT: [Input<'static>; 4] = [
+        Input::Double(0.),
+        Input::Double(0.),
+        Input::Double(0.),
+        Input::Double(1.),
+    ];
+    const ACCENT: [Input<'static>; 4] = [
+        Input::Double(36. / 255.),
+        Input::Double(129. / 255.),
+        Input::Double(204. / 255.),
+        Input::Double(1.),
+    ];
+    const WHITE: [Input<'static>; 4] = [
+        Input::Double(1.),
+        Input::Double(1.),
+        Input::Double(1.),
+        Input::Double(1.),
+    ];
+    const SEPARATOR: [Input<'static>; 4] = [
+        Input::Double(227. / 255.),
+        Input::Double(227. / 255.),
+        Input::Double(232. / 255.),
+        Input::Double(1.),
+    ];
+    const RED: [Input<'static>; 4] = [
+        Input::Double(1.),
+        Input::Double(59. / 255.),
+        Input::Double(48. / 255.),
+        Input::Double(1.),
+    ];
+    const GREEN: [Input<'static>; 4] = [
+        Input::Double(52. / 255.),
+        Input::Double(199. / 255.),
+        Input::Double(89. / 255.),
+        Input::Double(1.),
+    ];
+    const BLUE: [Input<'static>; 4] = [
+        Input::Double(0.),
+        Input::Double(122. / 255.),
+        Input::Double(1.),
+        Input::Double(1.),
+    ];
+    let channels = match name {
+        "text" => &TEXT,
+        "accent" => &ACCENT,
+        "accentText" | "background" | "card" => &WHITE,
+        "separator" => &SEPARATOR,
+        "red" => &RED,
+        "green" => &GREEN,
+        "blue" => &BLUE,
+        _ => return None,
+    };
+    Some(Input::List(channels))
 }

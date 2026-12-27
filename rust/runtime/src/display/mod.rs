@@ -1,5 +1,7 @@
 mod answers;
 pub(crate) use answers::Answers;
+mod scroller;
+pub(crate) use scroller::Scrollers;
 mod signs;
 pub use signs::Sign;
 pub(crate) use signs::Signs;
@@ -18,6 +20,9 @@ pub(crate) use text_morph::TextMorphs;
 mod text_path;
 pub use text_path::TextPath;
 pub(crate) use text_path::TextPaths;
+mod found;
+pub use found::FoundMark;
+pub(crate) use found::FoundMarks;
 mod uncover;
 pub(crate) use uncover::{Hidden, UncoveredTexts};
 mod text_roll;
@@ -34,6 +39,8 @@ pub use code_digits::{CodeFieldDigit, CodeFieldSample};
 pub(crate) use code_digits::DecimalCharacters;
 mod color_picker;
 mod radial;
+mod remembered;
+pub(crate) use remembered::View;
 pub use radial::PlacedIcon;
 mod checkmark;
 mod morphology;
@@ -49,7 +56,10 @@ mod chart;
 pub(crate) use chart::StepScales;
 pub(crate) mod chart_loading;
 pub use loom_vectors::path::Path as PathData;
-pub use chart::{ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage};
+pub use chart::{
+    ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage,
+    ChartTooltipInk, ChartTooltipMark,
+};
 mod affine;
 mod flight;
 mod row_flight;
@@ -122,6 +132,8 @@ pub(crate) use effects::Effects;
 pub use motion::{Shown, ShownShadow, Stage, Tone, Turn};
 pub(crate) use motion::{FRAME, Movers};
 pub(crate) use list::{Reach, crossing};
+mod kept;
+pub use kept::{KeptCommands, KeptRange};
 pub use list::{Display, DisplayLayer, Grid, Op};
 pub use paint::{Paint, Pose};
 pub(crate) use scene::game_art::GameQueries;

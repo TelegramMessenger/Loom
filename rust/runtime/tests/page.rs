@@ -622,12 +622,11 @@ fn page_scroll_uses_the_frame_clock_and_stops_on_manual_scroll_or_reduced_motion
             &mut host,
         )
         .unwrap();
-    assert!(!stopped.moves_on);
     let offset = scroll_place(&stopped).1;
-    assert_eq!(
-        scroll_place(&page.step(&[], &[], time(2.), &mut host).unwrap()).1,
-        offset
-    );
+    assert!(!page.motion_schedule().0);
+    let later = page.step(&[], &[], time(2.5), &mut host).unwrap();
+    assert!(!later.moves_on);
+    assert_eq!(scroll_place(&later).1, offset);
     assert!(
         page.step(&[glide()], &[], time(3.), &mut host)
             .unwrap()
@@ -1375,4 +1374,42 @@ fn a_secure_field_with_the_focus_holds_dots_and_never_the_letters() {
     };
     assert_eq!(switched(false), (text, 2, length));
     assert_eq!(switched(true), ("••••".into(), 1, 4));
+}
+
+#[test]
+fn only_a_readable_field_with_several_lines_keeps_marks_and_only_for_its_own_text() {
+    use loom_runtime::{layout::tree::Kind, model::SlotId, session::Input as State};
+    let open = |hex: &str| -> Vec<u8> {
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+    };
+    let lines = open(include_str!("fixtures/field-lines.txt").trim_end());
+    let secure = open(include_str!("fixtures/secure-field.txt").trim_end());
+    for (data, takes_marks) in [(&lines, true), (&secure, false)] {
+        let mut host = Host::default();
+        let mut page = Page::open_bytes(data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+        let mut shown = |events: &[Event<'_>], marks: Option<&[std::ops::Range<usize>]>| {
+            let instances = page.snapshot().unwrap().session.instances();
+            let at = instances.iter().position(|i| i.kind == Kind::TextField as u8).unwrap();
+            let identity = instances[at].identity;
+            if let Some(marks) = marks {
+                page.mark_misspelled(identity, "the wrold", marks).unwrap();
+            }
+            let before = page.snapshot().unwrap().revision;
+            let snapshot = page.step(events, &[], surface(), &mut host).unwrap();
+            let layout = snapshot.layout;
+            let field = layout.misspelled(layout.element(at).unwrap());
+            (field.map(|field| (field.edit.text().to_owned(), field.marks.clone())), snapshot.revision != before)
+        };
+        let text = |text| [Event::Set(SlotId(0), State::Text(text))];
+        let kept = takes_marks.then(|| ("the wrold".to_owned(), vec![4..9]));
+        assert_eq!(shown(&text("the wrold"), None), (None, true));
+        assert_eq!(shown(&[], Some(&[4..9])), (kept.clone(), takes_marks));
+        assert_eq!(shown(&[], Some(&[4..9])), (kept.clone(), false));
+        assert_eq!(shown(&[], None), (kept.clone(), false));
+        assert_eq!(shown(&text("the world"), None), (None, true));
+        assert_eq!(shown(&text("the wrold"), None), (None, true));
+        assert_eq!(shown(&[], Some(&[4..9])), (kept, takes_marks));
+        assert_eq!(shown(&[], Some(&[])), (None, takes_marks));
+        assert_eq!(shown(&[], Some(&[])), (None, false));
+    }
 }

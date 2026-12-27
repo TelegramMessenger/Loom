@@ -12,6 +12,8 @@ pub struct CornerClip {
     pub frame: Frame,
     pub radius: f64,
     pub corners: [bool; 4],
+    /// The corners follow the continuous curve.
+    pub smooth: bool,
 }
 
 impl CornerClip {
@@ -33,6 +35,7 @@ impl CornerClip {
             radius: self.radius,
             corners: self.corners,
             unit,
+            continuous: self.smooth,
         }
     }
 }
@@ -77,6 +80,13 @@ impl PictureLayer {
 
     pub fn area(&self) -> &Area {
         self.0.canvas().whole()
+    }
+
+    pub fn image(&self) -> Option<loom_pixels::Image<'_>> {
+        let area = self.area();
+        let width = usize::try_from(area.columns.end - area.columns.start).ok()?;
+        let height = usize::try_from(area.rows.end - area.rows.start).ok()?;
+        loom_pixels::Image::new(self.bgra(), width, height, width.checked_mul(4)?)
     }
 
     pub fn empty(&self) -> Self {
@@ -152,6 +162,7 @@ impl PictureLayer {
             frame,
             radius: 0.,
             corners: [false; 4],
+            smooth: false,
         }
         .round(unit)?;
         let clip = clip.map(|c| c.coverage(unit));

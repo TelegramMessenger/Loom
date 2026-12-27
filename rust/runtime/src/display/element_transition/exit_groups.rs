@@ -1,6 +1,6 @@
 use super::{Departure, ExitStyle, FRAME, Grid, InstanceId, Kind, NIL, PageLayout, Side, Size, Stage, sides};
 use crate::display::{
-    ExitColor, ExitOpacity, ExitSlides, Op, Rgba, Turn,
+    ExitColor, ExitOpacity, ExitSlides, MaskKind, Op, Rgba, Turn,
     affine::Affine,
     keyframes::{Channel, ExitScale, Playing},
     motion::{ExitGeometry, Track},
@@ -259,6 +259,8 @@ pub struct ExitGroups {
     dresses: Vec<u32>,
     contents: Vec<usize>,
     turned: Vec<(u32, [f64; 2])>,
+    turning: Vec<(Range<usize>, u32, [f64; 2])>,
+    origins: Vec<(u32, [f64; 2])>,
     screen: Option<(InstanceId, Size, Grid)>,
     pub time: f64,
     known: [usize; 2],
@@ -474,12 +476,16 @@ impl PageLayout {
 
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
-            if self.entrances.has_style(e) || self.leaves_alone(e) {
+            if self.owns_exit(e) {
                 return Some(e);
             }
             e = self.layout.tree.n(e).parent;
         }
         None
+    }
+
+    fn owns_exit(&self, e: u32) -> bool {
+        self.entrances.has_style(e) || self.leaves_alone(e)
     }
 
     pub(super) fn leaves_alone(&self, e: u32) -> bool {
@@ -694,7 +700,7 @@ impl ExitGroups {
         !self.active.is_empty()
     }
 
-    pub(crate) fn leaves_from(&self, element: u32) -> bool {
+    pub fn leaves_from(&self, element: u32) -> bool {
         let hosted = |host: Host| host.is_some_and(|(host, _)| host == element);
         self.sources.iter().any(|source| hosted(source.host) || hosted(source.parent))
             || self.samples.iter().any(|sample| sample.host == Some(element))
@@ -718,6 +724,8 @@ impl ExitGroups {
         self.orders.clear();
         self.dressed.clear();
         self.turned.clear();
+        self.turning.clear();
+        self.origins.clear();
         let Some(stage) =
             stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
         else {
@@ -922,8 +930,10 @@ impl ExitGroups {
                     _ => commands.get(start..at).and_then(dressed).and_then(|look| {
                         if look.is_turned {
                             let turn = turns.binary_search_by_key(&start, |&(at, _)| at).ok()?;
-                            let ([x, y], [left, top]) = (page.content_origin(command.element, true), turns[turn].1);
-                            self.turned.push((command.element, [x - left, y - top]));
+                            self.turning.push((start..at, command.element, turns[turn].1));
+                            if !self.is_hosted || !self.samples.is_empty() {
+                                self.settle_turns(page, start..at);
+                            }
                         }
                         if !look.is_clipped {
                             self.dressed.push(command.element);
@@ -1179,6 +1189,27 @@ impl ExitGroups {
         }
     }
 
+    fn settle_turns(&mut self, page: &PageLayout, inside: Range<usize>) {
+        let turned = &mut self.turned;
+        self.turning.retain(|(range, element, [left, top])| {
+            let is_around = range.start <= inside.start && inside.end <= range.end;
+            if is_around {
+                let [x, y] = page.content_origin(*element, true);
+                turned.push((*element, [x - left, y - top]));
+            }
+            !is_around
+        });
+    }
+
+    fn origin(&mut self, page: &PageLayout, element: u32) -> [f64; 2] {
+        if let Some(&(_, origin)) = self.origins.iter().rev().take(4).find(|known| known.0 == element) {
+            return origin;
+        }
+        let origin = page.content_origin(element, true);
+        self.origins.push((element, origin));
+        origin
+    }
+
     fn source(
         &mut self,
         page: &PageLayout,
@@ -1196,14 +1227,15 @@ impl ExitGroups {
         let index = self.sources.len();
         let departure = self.memory.departure(page, element, instance, index)?;
         let parent = page.layout.tree.host(element).map(|e| (e, page.identity(e).0));
-        let parent_origin = parent.map_or([0.; 2], |(parent, _)| page.content_origin(parent, true));
+        let parent_origin = parent.map_or([0.; 2], |(parent, _)| self.origin(page, parent));
         let frame = page.shown_frame_at(element, parent_origin);
         let (carrier, carrier_origin) = if self.is_hosted {
             let carrier = page.layer_around(element).map(|e| (e, page.identity(e).0));
-            (carrier, carrier.map_or([0.; 2], |(carrier, _)| page.content_origin(carrier, true)))
+            (carrier, carrier.map_or([0.; 2], |(carrier, _)| self.origin(page, carrier)))
         } else {
             (parent, parent_origin)
         };
+        self.settle_turns(page, range.clone());
         let is_unseen = self.unseen.binary_search(&range.start).is_ok();
         let steps = commands.get(range.start + usize::from(is_unseen)..range.end)?;
         let motion = if let Some(placement) = page.exit_geometry(element, frame, steps, &departure) {
@@ -1291,12 +1323,14 @@ struct Look {
 }
 
 fn dressed(steps: &[Command]) -> Option<Look> {
-    let first = steps.first()?;
-    let (mut content, mut is_dressed, mut is_turned, mut is_clear, mut is_clipped) = (0, false, false, true, false);
+    let [Command { element: own, step: Step::Group { end: last, .. }, .. }, ..] = steps else { return None };
+    let start = (*last as usize).checked_sub(steps.len())?;
+    let (mut content, mut until) = (0, steps.len());
+    let (mut is_dressed, mut is_turned, mut is_clear, mut is_clipped) = (false, false, true, false);
     while !is_clipped
         && let Some(Command { element, step: Step::Group { effect, end }, .. }) = steps.get(content)
-        && *element == first.element
-        && matches!(first.step, Step::Group { end: last, .. } if last == *end)
+        && element == own
+        && end == last
     {
         match effect {
             Effect::Transform(by) if content == 0 => {
@@ -1306,6 +1340,12 @@ fn dressed(steps: &[Command]) -> Option<Look> {
             Effect::Mix(_) | Effect::Project { .. } if is_turned => return None,
             Effect::Opacity(by) => (is_dressed, is_clear) = (true, is_clear && *by == 1.),
             Effect::Blur(_) => (is_dressed, is_clear) = (true, false),
+            Effect::Mask { kind, stencil, .. } => {
+                (is_dressed, is_clear) = (true, false);
+                if *kind == MaskKind::Content {
+                    until = until.min((*stencil as usize).checked_sub(start)?);
+                }
+            }
             Effect::Clip(_) if is_dressed => (is_clipped, is_clear) = (true, false),
             _ => break,
         }
@@ -1314,27 +1354,25 @@ fn dressed(steps: &[Command]) -> Option<Look> {
     if !is_dressed {
         return None;
     }
-    let clip = if is_clipped { None } else { own_clip(steps, content) };
+    let clip = if is_clipped { None } else { own_clip(steps.get(..until)?, *own, start, content) };
     Some(Look {
         is_turned,
         is_clipped: is_clipped || clip.is_some(),
         is_clear: is_clear && clip.is_none(),
-        content: clip.unwrap_or(content..steps.len()),
+        content: clip.unwrap_or(content..until),
     })
 }
 
-fn own_clip(steps: &[Command], mut at: usize) -> Option<Range<usize>> {
-    let [Command { element: own, step: Step::Group { end: last, .. }, .. }, ..] = steps else { return None };
-    let start = (*last as usize).checked_sub(steps.len())?;
+fn own_clip(steps: &[Command], own: u32, start: usize, mut at: usize) -> Option<Range<usize>> {
     while let Some(Command { element, step, .. }) = steps.get(at)
-        && element == own
+        && *element == own
     {
         let end = match step {
             Step::Group { end, .. } => (*end as usize).checked_sub(start)?.max(at + 1),
             _ => at + 1,
         };
         if matches!(step, Step::Group { effect: Effect::Clip(_), .. }) {
-            let is_last = steps.get(end..)?.iter().all(|command| command.element == *own);
+            let is_last = steps.get(end..)?.iter().all(|command| command.element == own);
             return is_last.then_some(at + 1..end);
         }
         at = end;
@@ -1344,7 +1382,7 @@ fn own_clip(steps: &[Command], mut at: usize) -> Option<Range<usize>> {
 
 fn only_shifts(steps: &[Command]) -> bool {
     let [Command { step: Step::Group { effect: Effect::Transform(by), .. }, element, .. }, next, ..] = steps else { return false };
-    let dresses = matches!(next.step, Step::Group { effect: Effect::Project { .. } | Effect::Mix(_) | Effect::Opacity(_) | Effect::Blur(_), .. });
+    let dresses = matches!(next.step, Step::Group { effect: Effect::Project { .. } | Effect::Mix(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Mask { .. }, .. });
     (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) && (next.element != *element || !dresses)
 }
 

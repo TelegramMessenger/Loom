@@ -994,6 +994,7 @@ extern "C" fn loom_charts_data(
 }
 
 use charts::LoomChartRun;
+use loom_charts::{HitTest, Span};
 
 numbers!(LoomChartRun);
 
@@ -1157,6 +1158,100 @@ extern "C" fn loom_charts_spreads(
             let is_done =
                 spreads.is_some_and(|spreads| charts::spreads(series, first, end, size, spreads));
             if is_done { DONE } else { REFUSED }
+        })
+    })
+}
+
+fn chart_window(
+    x: *const f64,
+    length: usize,
+    work: impl FnOnce(&[f64]) -> std::ops::Range<usize>,
+) -> LoomChartRun {
+    lend(x, length, |x| x.map_or(0..0, work).into())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_window(
+    x: *const f64,
+    length: usize,
+    lower: f64,
+    upper: f64,
+    leading: f64,
+    bleed: usize,
+) -> LoomChartRun {
+    guard((0..0).into(), || {
+        chart_window(x, length, |x| {
+            loom_charts::visible_window(x, Span::new(lower, upper), bleed, leading)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_scale_window(
+    x: *const f64,
+    length: usize,
+    lower: f64,
+    upper: f64,
+    leading: f64,
+) -> LoomChartRun {
+    guard((0..0).into(), || {
+        chart_window(x, length, |x| {
+            loom_charts::scale_window(x, Span::new(lower, upper), leading)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_scale(
+    lower: f64,
+    upper: f64,
+    height: f64,
+    percent: bool,
+) -> charts::LoomChartScale {
+    guard(charts::LoomChartScale::default(), || {
+        charts::scale(Span::new(lower, upper), height, percent)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_ticks(
+    x: *const f64,
+    length: usize,
+    axis: charts::LoomChartAxis,
+    ticks: *mut usize,
+    capacity: usize,
+) -> usize {
+    guard(0, || {
+        let mut count = None;
+        fill(x, length, ticks, capacity, |x, ticks| {
+            count = charts::ticks(x, axis, ticks);
+            count.is_some()
+        });
+        count.unwrap_or(0)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_hit(
+    x: *const f64,
+    length: usize,
+    lower: f64,
+    upper: f64,
+    position: f64,
+    step: f64,
+    midpoint: bool,
+    leading: f64,
+) -> charts::LoomChartPoint {
+    guard(charts::LAST, || {
+        let test = HitTest {
+            range: Span::new(lower, upper),
+            normalized_x: position,
+            step_interval: step,
+            midpoint,
+            leading_interval: leading,
+        };
+        lend(x, length, |x| {
+            x.map_or(charts::LAST, |x| charts::hit(x, test))
         })
     })
 }
@@ -2056,6 +2151,21 @@ extern "C" fn loom_page_observe(id: u64, request: *const u8, length: usize) -> L
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_accessibility(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::accessibility(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_speech(id: u64, frame: u32, time: f64, covered: bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::speech(id, frame, time, covered))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_announce(id: u64, text: *const u8, length: usize) -> bool {
+    guard(false, || {
+        lend(text, length, |data| {
+            let text = data.and_then(|data| std::str::from_utf8(data).ok());
+            text.and_then(|text| crate::page::announce(id, text)).is_some()
+        })
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -4658,6 +4768,26 @@ mod page_tests {
     }
 
     mod selection;
+
+    #[test]
+    fn a_notice_of_the_host_is_read_back_until_its_time_is_over() {
+        let doc = document();
+        let surface = list(&[int(100), int(80), int(0), int(1), int(1), int(8), vec![0], int(0)]);
+        let config = packed(&[surface, list(&[]), list(&[]), list(&[])]);
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, config.as_ptr(), config.len());
+        assert_eq!(page.state, DONE);
+        let silent = b"LPA1\0\0\0\0\0".to_vec();
+        assert_eq!(read(loom_page_speech(page.id, 1, 1., false)), silent);
+        assert!(loom_page_announce(page.id, b"Sent".as_ptr(), 4));
+        assert!(!loom_page_announce(page.id, [0xff].as_ptr(), 1));
+        assert!(!loom_page_announce(page.id, std::ptr::null(), 1));
+        let told = [b"LPA1\x01\0\0\0\xfe\xff\xff\xff\x04\0\0\0Sent\x01".as_slice(), &4f64.to_le_bytes()].concat();
+        assert_eq!(read(loom_page_speech(page.id, 2, 2., false)), told);
+        assert_eq!(read(loom_page_speech(page.id, 3, 4., false)), silent);
+        assert!(loom_bridge_free(page.id));
+        assert_ne!(loom_page_speech(page.id, 4, 5., false).state, DONE);
+        assert!(!loom_page_announce(page.id, b"Late".as_ptr(), 4));
+    }
 
     #[test]
     fn native_pointer_key_and_accessibility_share_the_live_page() {
@@ -7421,4 +7551,27 @@ extern "C" fn loom_find_ink(text:*const u16,units:usize,hidden:*const find_text:
             lend_written(output,capacity,|output| find_text::ink(text?,hidden?,runs?,ink?,output?))
         })))).unwrap_or(0)
     })
+}
+
+control_calls! {
+    fn loom_menu_slider(low:f64,high:f64,value:f64,has_mid:bool,mid:f64) -> menu::SliderBounds = menu::SliderBounds::default(), menu::slider(low,high,value,has_mid,mid);
+    fn loom_menu_tile_size(size:f64) -> f64 = 26., if size.is_finite() && size > 0. { size } else { 26. };
+    fn loom_menu_shadow(glass:bool,supports:bool) -> bool = false, glass && supports;
+    fn loom_menu_element_opens(has_menu:bool,disabled:bool) -> bool = false, has_menu && !disabled;
+    fn loom_menu_point(frame:ControlRect,has_local:bool,lx:f64,ly:f64) -> ControlRect = ControlRect::default(), menu::menu_point(frame,has_local,lx,ly);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_segment(x:f64,frames:*const ControlRect,count:usize)->isize {
+    guard(-1, || if count > 65_536 { -1 } else { lend(frames, count, |f| f.map_or(-1, |f| menu::segment_slot(x, f))) })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_reveal_valid(values:*const f64,count:usize,band:f64)->bool {
+    guard(false, || count <= 480 && lend(values, count, |v| v.is_some_and(|v| menu::reveal_valid(v, band))))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_typed(text:*const u8,count:usize)->menu::Span {
+    guard(menu::Span::default(), || if count > 1_048_576 { menu::Span::default() } else { shown_string(text, count, |s| Some(menu::typed_span(s))).unwrap_or_default() })
 }

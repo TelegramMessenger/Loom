@@ -7,9 +7,11 @@ pub mod drive;
 pub mod profile;
 pub mod run;
 pub mod expression;
+mod locale;
 mod lookup;
 mod mocks;
 pub mod preview;
+pub mod previews;
 mod screen;
 pub mod shot;
 pub mod strings;
@@ -133,6 +135,7 @@ struct Prepared<'a> {
     registry: &'a Libraries,
     trust: loom_compiler::Trust,
     journal: Option<std::rc::Rc<run::Log>>,
+    simulate_mocks: bool,
 }
 
 impl Prepared<'_> {
@@ -233,9 +236,10 @@ fn run_file(
         }
     };
     let scenarios = Scenarios::load(&screen).map_err(|s| (1, s))?;
-    let prepared = runner
+    let mut prepared = runner
         .prepare(compiled.document, registry, compiled.document_functions)
         .map_err(|e| (1, e))?;
+    prepared.simulate_mocks = true;
     for block in blocks {
         let mut test = Test {
             file: file.to_string_lossy().into_owned(),
@@ -397,6 +401,7 @@ impl<'a> Runner<'a> {
             registry,
             trust: self.env.trust,
             journal: None,
+            simulate_mocks: false,
         })
     }
 }

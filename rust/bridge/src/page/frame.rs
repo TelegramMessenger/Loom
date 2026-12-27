@@ -313,6 +313,20 @@ fn access_rows(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
     Some(())
 }
 
+pub(super) fn speech(speech: &loom_runtime::access::Speech) -> Option<Vec<u8>> {
+    let mut w = Writer(b"LPA1".to_vec());
+    w.count(speech.lines.len())?;
+    for (part, text) in &speech.lines {
+        w.u32(*part)?;
+        w.string(text)?;
+    }
+    w.byte(speech.next.is_some() as u8)?;
+    if let Some(next) = speech.next {
+        w.floats(&[next])?;
+    }
+    Some(w.0)
+}
+
 pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
     let mut w = Writer(b"LPX1".to_vec());
     w.u64(s.session_id)?;
@@ -357,7 +371,8 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
                 | AccessAction::Segment(_)
                 | AccessAction::StepField(..)
                 | AccessAction::SetField(..)
-                | AccessAction::Token(_) => return None,
+                | AccessAction::Token(_)
+                | AccessAction::Reveal(_) => return None,
             };
             w.byte(kind)?;
             w.u32(index)?;

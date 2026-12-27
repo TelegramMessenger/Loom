@@ -50,6 +50,7 @@ pub struct ControlPage {
     cursors: Vec<String>,
     tooltips: Vec<String>,
     allows: Vec<String>,
+    embed_states: Vec<super::child_document::ChildValue>,
     sliders: Vec<super::tracking::SliderInput>,
     pub(crate) choices: Vec<ChoiceInput>,
     pub scale: f64,
@@ -66,6 +67,7 @@ pub struct ControlPage {
     has_declines_focus: bool,
     has_look_handlers: bool,
     has_morph_radius: bool,
+    has_embed_state: bool,
     read: Option<(u64, [u64; 3])>,
     scrolls: Vec<Scrolled>,
     lists: Vec<u32>,
@@ -100,6 +102,19 @@ fn read_scroll(tree: &Tree, e: u32, node: &mut HitNode, target: &mut Target) {
     node.scroll_offset = Some(offset);
     target.insets = insets;
     target.scroll = Some(position);
+}
+
+fn elastic_policy(values: Values<'_>, value: Value) -> Result<(bool, bool)> {
+    Ok(match value {
+        Value::Bool(yes) => (yes, yes),
+        Value::String(id) => match values.string(id)? {
+            "none" | "off" | "false" => (false, false),
+            "top" | "leading" => (true, false),
+            "bottom" | "trailing" => (false, true),
+            _ => (true, true),
+        },
+        _ => (true, true),
+    })
 }
 
 pub(crate) fn scroll_position(tree: &Tree, e: u32) -> (ScrollPosition, Point, [f64; 2]) {
@@ -166,6 +181,7 @@ fn read_properties(
     cursors: &mut Vec<String>,
     tooltips: &mut Vec<String>,
     allows: &mut Vec<String>,
+    embed_states: &mut Vec<super::child_document::ChildValue>,
 ) -> Result<f64> {
     let control = &mut target.control;
     let mut z = 0.;
@@ -331,16 +347,7 @@ fn read_properties(
                 };
             }
             225 => {
-                let (start, end) = match v {
-                    Value::Bool(yes) => (yes, yes),
-                    Value::String(id) => match values.string(id)? {
-                        "none" | "off" | "false" => (false, false),
-                        "top" | "leading" => (true, false),
-                        "bottom" | "trailing" => (false, true),
-                        _ => (true, true),
-                    },
-                    _ => (true, true),
-                };
+                let (start, end) = elastic_policy(values, v)?;
                 target.scroll_policy.elastic_start = start;
                 target.scroll_policy.elastic_end = end;
             }
@@ -375,6 +382,15 @@ fn read_properties(
                     .double(v)
                     .filter(|v| v.is_finite())
                     .map(|v| v.clamp(0., 10.))
+            }
+            269 => {
+                if v == Value::Null {
+                    target.embed_state = None;
+                } else {
+                    let state = super::child_document::ChildValue::read(values, v)?;
+                    embed_states.push(state);
+                    target.embed_state = Some((embed_states.len() - 1) as u32);
+                }
             }
             278 => node.round_hit = matches!(v,Value::String(s) if values.string(s)? == "circle"),
             284 => target.checks_window = v == Value::Null || values.truth(v)?,
@@ -530,6 +546,242 @@ fn is_descendant_of(nodes: &[HitNode], candidate: u32, ancestor: u32) -> bool {
 }
 
 impl ControlPage {
+    pub(crate) fn has_host_pins(&self) -> bool {
+        !self.host_pins.is_empty()
+    }
+
+    pub(crate) fn wheel_hit_direct(
+        session: &Session<'_>,
+        page: &mut PageLayout,
+        point: Option<Point>,
+        horizontal: bool,
+        bounce: bool,
+    ) -> Result<Option<Option<u32>>> {
+        if !page.tilts.is_empty() {
+            return Ok(None);
+        }
+        page.follow_page();
+        let instances = session.instances();
+        let tree = &page.layout.tree;
+        let root = page.root();
+        if root == NIL || page.element(instances.len()).is_some() || page.element(0) != Some(root) {
+            return Ok(None);
+        }
+        let values = session.values();
+        struct ScrollCandidate {
+            element: u32,
+            non_elastic: bool,
+            elastic: bool,
+        }
+        let mut candidates: Vec<ScrollCandidate> = Vec::new();
+        let mut first_none: Option<u32> = None;
+        for &e in &page.scrolls {
+            if !tree.is_live(e) {
+                return Ok(None);
+            }
+            let Some(index) = page.instance(e) else {
+                return Ok(None);
+            };
+            let Some(item) = instances.get(index as usize) else {
+                return Ok(None);
+            };
+            let kind = tree.n(e).kind;
+            if page.element(index as usize) != Some(e) || kind as u8 != item.kind {
+                return Ok(None);
+            }
+            let is_horizontal = kind == Element::HScroll;
+            if is_horizontal != horizontal {
+                continue;
+            }
+            let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+            let pager = tree.is_pager(e);
+            let (mut elastic_start, mut elastic_end) = (!is_horizontal, !is_horizontal);
+            let mut hidden = false;
+            for p in props {
+                match p.key {
+                    41 => hidden = values.truth(p.value)?,
+                    225 => (elastic_start, elastic_end) = elastic_policy(values, p.value)?,
+                    _ => {}
+                }
+            }
+            let (pos, _, _) = scroll_position(tree, e);
+            let non_elastic = !(horizontal && pager) && pos.furthest > 0.;
+            let elastic = !(horizontal && pager) && (elastic_start || elastic_end);
+            if point.is_none() {
+                if !hidden && non_elastic && first_none.is_none_or(|best| index < best) {
+                    first_none = Some(index);
+                }
+            } else if non_elastic || bounce && elastic {
+                candidates.push(ScrollCandidate { element: e, non_elastic, elastic });
+            }
+        }
+        let Some(point) = point else {
+            return Ok(Some(first_none));
+        };
+        if candidates.is_empty() {
+            return Ok(Some(None));
+        }
+        struct Ancestor {
+            element: u32,
+            instance: u32,
+            hidden: bool,
+            clips: bool,
+            non_elastic: bool,
+            elastic: bool,
+        }
+        let mut ancestors: Vec<Ancestor> = Vec::new();
+        for c in &candidates {
+            let mut cur = c.element;
+            let mut steps = instances.len();
+            loop {
+                if steps == 0 {
+                    return Ok(None);
+                }
+                steps -= 1;
+                if let Some(existing) = ancestors.iter_mut().find(|a| a.element == cur) {
+                    if cur == c.element {
+                        existing.non_elastic |= c.non_elastic;
+                        existing.elastic |= c.elastic;
+                    }
+                    break;
+                }
+                if !tree.is_live(cur) {
+                    return Ok(None);
+                }
+                let Some(index) = page.instance(cur) else {
+                    return Ok(None);
+                };
+                let Some(item) = instances.get(index as usize) else {
+                    return Ok(None);
+                };
+                let n = tree.n(cur);
+                if page.element(index as usize) != Some(cur)
+                    || n.kind as u8 != item.kind
+                    || item.parent.map_or(index != 0, |p| p >= index || page.element(p as usize) != Some(n.parent))
+                {
+                    return Ok(None);
+                }
+                if tree.is_pager(cur)
+                    || n.kind == Element::Fits
+                    || tree.is_lazy(cur) && (page.pinned_views(cur).is_some() || tree.children(cur).len() > 8)
+                    || page.pose(cur) != crate::display::Pose::default()
+                    || page.resting_cube_side(cur).is_some()
+                    || !n.kind.transparent()
+                        && page.effects.get(&cur).is_some_and(|fx| {
+                            fx.matrix().is_some() || fx.tilt().is_some() || fx.scroll_path().is_some()
+                        })
+                {
+                    return Ok(None);
+                }
+                let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
+                let mut hidden = false;
+                let mut clips = false;
+                for p in props {
+                    match p.key {
+                        41 => hidden = values.truth(p.value)?,
+                        42 => clips = values.truth(p.value)?,
+                        174 => return Ok(None),
+                        278 if matches!(p.value, Value::String(s) if values.string(s)? == "circle") => {
+                            return Ok(None);
+                        }
+                        _ => {}
+                    }
+                }
+                ancestors.push(Ancestor {
+                    element: cur,
+                    instance: index,
+                    hidden,
+                    clips,
+                    non_elastic: cur == c.element && c.non_elastic,
+                    elastic: cur == c.element && c.elastic,
+                });
+                if cur == root {
+                    break;
+                }
+                if n.parent == NIL {
+                    return Ok(None);
+                }
+                cur = n.parent;
+            }
+        }
+        if candidates.len() > 1 {
+            for a in &ancestors {
+                let kids = tree.children(a.element);
+                let branches = kids.iter().filter(|&&k| ancestors.iter().any(|x| x.element == k)).count();
+                if branches > 1 {
+                    for &child in kids {
+                        let Some(index) = page.instance(child) else {
+                            return Ok(None);
+                        };
+                        let Some(props) = instances
+                            .get(index as usize)
+                            .and_then(|item| item.properties.slice(session.properties()))
+                        else {
+                            return Ok(None);
+                        };
+                        if props.iter().any(|p| p.key == 174) {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+        }
+        fn walk(
+            tree: &Tree,
+            ancestors: &[Ancestor],
+            element: u32,
+            point: Point,
+            careful: bool,
+            elastic: bool,
+        ) -> Option<u32> {
+            let info = ancestors.iter().find(|a| a.element == element)?;
+            if info.hidden {
+                return None;
+            }
+            let n = tree.n(element);
+            let transparent = n.kind.transparent();
+            let (inside, child_point, next_careful) = if transparent {
+                (false, point, careful)
+            } else {
+                let (inside, local) = super::hit::in_frame(n.frame, point);
+                let escapes = !matches!(
+                    n.kind,
+                    Element::List | Element::HList | Element::Scroll | Element::HScroll
+                ) && !info.clips;
+                if !inside && !(careful && escapes) {
+                    return None;
+                }
+                let next = if matches!(n.kind, Element::Scroll | Element::HScroll) {
+                    let off = tree.offset(element);
+                    Point { x: local.x + off.x, y: local.y + off.y }
+                } else {
+                    local
+                };
+                (inside, next, true)
+            };
+            for &child in tree.children(element).iter().rev() {
+                if ancestors.iter().any(|a| a.element == child)
+                    && let Some(hit) = walk(tree, ancestors, child, child_point, next_careful, elastic)
+                {
+                    return Some(hit);
+                }
+            }
+            if inside && if elastic { info.elastic } else { info.non_elastic } {
+                return Some(info.instance);
+            }
+            None
+        }
+        for elastic in [false, true] {
+            if elastic && !bounce {
+                break;
+            }
+            if let Some(hit) = walk(tree, &ancestors, root, point, true, elastic) {
+                return Ok(Some(Some(hit)));
+            }
+        }
+        Ok(Some(None))
+    }
+
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
         page.follow_page();
         self.unpin();
@@ -550,6 +802,7 @@ impl ControlPage {
         self.has_declines_focus = false;
         self.has_look_handlers = false;
         self.has_morph_radius = false;
+        self.has_embed_state = false;
         self.read = None;
         let instances = session.instances();
         self.by_element.clear();
@@ -563,6 +816,7 @@ impl ControlPage {
         self.cursors.clear();
         self.tooltips.clear();
         self.allows.clear();
+        self.embed_states.clear();
         self.sliders.clear();
         self.choices.clear();
         self.logical.clear();
@@ -585,6 +839,7 @@ impl ControlPage {
         let mut has_declines_focus = false;
         let mut has_look_handlers = false;
         let mut has_morph_radius = false;
+        let mut has_embed_state = false;
         let mut hover_questions = 0u8;
         let occluder = super::links::occluder(session)?;
         for (index, item) in instances.iter().enumerate() {
@@ -615,7 +870,6 @@ impl ControlPage {
             let mut target = Target {
                 identity: item.identity,
                 rtl: n.has(bit::RTL),
-                mirrored_coordinates: n.has(bit::MIRRORED),
                 is_scroll_control: matches!(
                     n.kind,
                     Element::List | Element::HList | Element::Scroll | Element::HScroll
@@ -675,6 +929,7 @@ impl ControlPage {
                 &mut self.cursors,
                 &mut self.tooltips,
                 &mut self.allows,
+                &mut self.embed_states,
             )?);
             target.is_shut_field = target.control.disabled
                 && matches!(n.kind, Element::TextField | Element::SearchField | Element::TokenField);
@@ -686,8 +941,11 @@ impl ControlPage {
             has_declines_focus |= target.declines_focus;
             has_look_handlers |= target.on_look.is_some();
             has_morph_radius |= target.morph_radius.is_some();
+            has_embed_state |= target.embed_state.is_some();
             if let Some(parent) = item.parent {
-                target.control.busy |= self.targets[parent as usize].control.busy;
+                let parent = &self.targets[parent as usize];
+                target.control.busy |= parent.control.busy;
+                target.mirrored_coordinates = parent.mirrored_coordinates;
             }
             let pose = page.pose(e);
             let effects = (!node.transparent).then(|| page.effects.get(&e)).flatten();
@@ -733,8 +991,12 @@ impl ControlPage {
                 node.pose = Some(self.poses.len() as u32);
                 self.poses.push(super::pose::cube_side(face, n.frame));
             }
-            if let Some(slot) = node.pose.filter(|_| node.pose != posed) {
-                self.own_poses.push((slot, own));
+            if let Some(slot) = node.pose {
+                let pose = &self.poses[slot as usize];
+                target.mirrored_coordinates ^= pose.xx * pose.yy < pose.xy * pose.yx;
+                if node.pose != posed {
+                    self.own_poses.push((slot, own));
+                }
             }
             match target.control.kind {
                 Kind::Toggle => {
@@ -855,6 +1117,7 @@ impl ControlPage {
         self.has_declines_focus = has_declines_focus;
         self.has_look_handlers = has_look_handlers;
         self.has_morph_radius = has_morph_radius;
+        self.has_embed_state = has_embed_state;
         self.pin_headers(session, page)?;
         self.read = Some((session.revision(), page.shape()));
         self.ready = true;
@@ -933,7 +1196,7 @@ impl ControlPage {
     pub(crate) fn written(&self) -> String {
         let tree = (&self.nodes, &self.poses, &self.edges, &self.by_element);
         let focus = (&self.focus, &self.logical, self.order.items());
-        let read = (&self.targets, &self.cursors, &self.tooltips, &self.allows, &self.sliders, &self.choices, &self.z, &self.rows);
+        let read = (&self.targets, &self.cursors, &self.tooltips, &self.allows, &self.embed_states, &self.sliders, &self.choices, &self.z, &self.rows);
         format!("{:?}", (self.revision, tree, focus, read))
     }
 
@@ -1403,6 +1666,41 @@ impl ControlPage {
         Some(frame)
     }
 
+    pub(crate) fn reveal_steps(&self, instance: u32, part: Option<Frame>) -> Vec<(u32, f64)> {
+        let mut steps = Vec::new();
+        let Some(node) = self.nodes.get(instance as usize) else { return steps };
+        let own = part.map_or(node.frame, |part| Frame { x: node.frame.x + part.x, y: node.frame.y + part.y, ..part });
+        let mut frame = self.posed(node, own);
+        let mut child = instance;
+        while let Some(parent) = self.nodes[child as usize].parent {
+            let Some(node) = self.nodes.get(parent as usize) else { break };
+            frame.y += pinned_shift_for(&self.nodes, &self.edges, parent, child);
+            if !node.transparent {
+                let offset = node.scroll_offset.unwrap_or_default();
+                frame.x -= offset.x;
+                frame.y -= offset.y;
+                if let Some(target) = self.targets.get(parent as usize)
+                    && let Some(mut scroll) = target.scroll
+                {
+                    let before = scroll.value;
+                    scroll.move_by(scroll.step_to(frame, node.frame, target.insets));
+                    let distance = scroll.value - before;
+                    if scroll.horizontal {
+                        frame.x -= distance;
+                    } else {
+                        frame.y -= distance;
+                    }
+                    steps.push((parent, distance));
+                }
+                frame.x += node.frame.x;
+                frame.y += node.frame.y;
+                frame = self.posed(node, frame);
+            }
+            child = parent;
+        }
+        steps
+    }
+
     pub(crate) fn spoken_frame(
         &self,
         instance: u32,
@@ -1869,6 +2167,29 @@ impl ControlPage {
 
     pub fn has_morph_radius(&self) -> bool {
         self.ready && self.has_morph_radius
+    }
+
+    pub fn has_embed_state(&self) -> bool {
+        self.ready && self.has_embed_state
+    }
+
+    pub fn embed_state(&self, instance: u32) -> Option<&super::child_document::ChildValue> {
+        if !self.ready {
+            return None;
+        }
+        let index = self.targets.get(instance as usize)?.embed_state?;
+        self.embed_states.get(index as usize)
+    }
+
+    pub fn embed_state_for_identity(
+        &self,
+        id: crate::identity::InstanceId,
+    ) -> Option<&super::child_document::ChildValue> {
+        if !self.ready {
+            return None;
+        }
+        let index = self.targets.iter().find(|t| t.identity == id)?.embed_state?;
+        self.embed_states.get(index as usize)
     }
 
     pub fn morph_radius_for_identity(
@@ -2706,6 +3027,7 @@ mod tests {
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
+                &mut Vec::new(),
             )
             .unwrap();
             assert_eq!(target.selectable, want_selectable);
@@ -2750,6 +3072,7 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
+                &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
@@ -2799,6 +3122,7 @@ mod tests {
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
+                &mut Vec::new(),
             )
             .unwrap();
             assert_eq!(target.move_disabled, expected);
@@ -2831,6 +3155,7 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
+                &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
@@ -2923,6 +3248,7 @@ mod tests {
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
+                &mut Vec::new(),
             )
             .unwrap();
             assert_eq!(target.morph_radius, expected, "value={value:?}");
@@ -2939,6 +3265,7 @@ mod tests {
                 &mut node,
                 &mut focus,
                 &mut target,
+                &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
                 &mut Vec::new(),
@@ -3005,5 +3332,74 @@ mod tests {
             prop(287, Value::Bool(true)),
         ]);
         assert_eq!(overwritten.morph_corner_radius(0.0, 100.0, 60.0), 0.0);
+    }
+
+    #[test]
+    fn embed_state_property_reads_values_and_handles_null() {
+        use super::super::child_document::ChildValue;
+        use crate::{binary::Constants, values::Arena};
+
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let mut key_id = |text: &str| match arena.push_text(text).unwrap() {
+            Value::String(id) => id,
+            _ => unreachable!(),
+        };
+        let k_title = key_id("title");
+        let k_count = key_id("count");
+        let k_flag = key_id("flag");
+        let s_card = arena.push_text("Wallet").unwrap();
+        let state_rec = arena
+            .record(
+                &constants,
+                &[k_title, k_count, k_flag],
+                &[s_card, Value::Int(3), Value::Bool(false)],
+            )
+            .unwrap();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let prop = |key, value| EvaluatedProperty {
+            key,
+            value,
+            action: None,
+            binding: None,
+        };
+        let read_state = |props: &[EvaluatedProperty]| {
+            let mut node = HitNode::default();
+            let mut focus = FocusNode::default();
+            let mut target = Target::default();
+            let mut states = Vec::new();
+            read_properties(
+                values,
+                props,
+                Element::Media,
+                &mut node,
+                &mut focus,
+                &mut target,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut states,
+            )
+            .unwrap();
+            target.embed_state.and_then(|i| states.get(i as usize).cloned())
+        };
+
+        assert_eq!(read_state(&[]), None);
+        assert_eq!(read_state(&[prop(269, Value::Null)]), None);
+        assert_eq!(
+            read_state(&[prop(269, state_rec), prop(269, Value::Null)]),
+            None
+        );
+        assert_eq!(
+            read_state(&[prop(269, state_rec)]),
+            Some(ChildValue::Record(vec![
+                ("count".to_owned(), ChildValue::Int(3)),
+                ("flag".to_owned(), ChildValue::Bool(false)),
+                ("title".to_owned(), ChildValue::String("Wallet".to_owned())),
+            ]))
+        );
     }
 }

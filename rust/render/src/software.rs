@@ -4,16 +4,18 @@ use crate::{
     geometry::{Affine, Edges},
     list::{BoxShape, Command, DisplayList, Error, Layer, Quad, Surface},
     picture_layer::{CornerClip, PictureLayer},
-    runtime::{Display, Op, RuntimeFrame, rectangle},
+    runtime::{Display, Op, RuntimeFrame, packed, rectangle},
 };
 use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage};
 
 mod blend;
+mod glass;
 mod layers;
 mod path;
 mod pictures;
 mod shadow;
 mod text;
+mod vector;
 pub use pictures::{Bitmap, PictureSource};
 pub use text::{GlyphMask, GlyphSource};
 
@@ -38,7 +40,7 @@ pub fn paint(
         display: content,
         resources: &(),
     };
-    render(surface, list, runtime, None, None)
+    render(surface, list, runtime, None, None, None)
 }
 
 pub fn paint_with_text(
@@ -47,7 +49,7 @@ pub fn paint_with_text(
     runtime: RuntimeFrame<'_>,
     glyphs: &dyn GlyphSource,
 ) -> Result<PictureLayer, PaintError> {
-    render(surface, list, runtime, Some(glyphs), None)
+    render(surface, list, runtime, Some(glyphs), None, None)
 }
 
 pub fn paint_with_pictures(
@@ -57,7 +59,25 @@ pub fn paint_with_pictures(
     glyphs: Option<&dyn GlyphSource>,
     pictures: &dyn PictureSource,
 ) -> Result<PictureLayer, PaintError> {
-    render(surface, list, runtime, glyphs, Some(pictures))
+    render(surface, list, runtime, glyphs, Some(pictures), None)
+}
+
+pub fn paint_on_background(
+    surface: Surface,
+    list: DisplayList<'_>,
+    runtime: RuntimeFrame<'_>,
+    glyphs: &dyn GlyphSource,
+    pictures: &dyn PictureSource,
+    background: Option<[f32; 4]>,
+) -> Result<PictureLayer, PaintError> {
+    render(
+        surface,
+        list,
+        runtime,
+        Some(glyphs),
+        Some(pictures),
+        background,
+    )
 }
 
 fn render(
@@ -66,6 +86,7 @@ fn render(
     runtime: RuntimeFrame<'_>,
     glyphs: Option<&dyn GlyphSource>,
     pictures: Option<&dyn PictureSource>,
+    background: Option<[f32; 4]>,
 ) -> Result<PictureLayer, PaintError> {
     surface.validate()?;
     runtime.compose(list).validate()?;
@@ -75,14 +96,29 @@ fn render(
         ..Default::default()
     };
     let mut image = PictureLayer::covering(frame)?;
+    if let Some([r, g, b, a]) = background {
+        image.fill_round(
+            CornerClip {
+                frame,
+                radius: 0.,
+                corners: [false; 4],
+                smooth: false,
+            },
+            None,
+            Affine::IDENTITY,
+            [b * a, g * a, r * a, a],
+        )?;
+    }
     let painter = Painter {
         list,
         runtime,
         glyphs,
         pictures,
         scale: surface.scale.into(),
+        effects: surface.effects,
         rounded_clip: false,
         transformed: false,
+        depth: 0,
     };
     painter.draw(&mut image, list.commands, Edges::frame(frame))?;
     Ok(image)
@@ -95,8 +131,10 @@ struct Painter<'a> {
     glyphs: Option<&'a dyn GlyphSource>,
     pictures: Option<&'a dyn PictureSource>,
     scale: f64,
+    effects: bool,
     rounded_clip: bool,
     transformed: bool,
+    depth: usize,
 }
 
 impl Painter<'_> {
@@ -123,27 +161,7 @@ impl Painter<'_> {
                             Edges::frame(layer.clip).device(self.scale, !self.rounded_clip),
                         );
                         let ops = self.runtime.display.ops(i as usize);
-                        if self.runtime.has_hosted_content(layer.instance) {
-                            return Err(Unsupported("hosted content"));
-                        }
-                        if ops.is_empty() {
-                            use crate::Kind;
-                            let kind = self
-                                .runtime
-                                .resources
-                                .layout()
-                                .and_then(|layout| {
-                                    layout.layout.tree.nodes.get(layer.element as usize)
-                                })
-                                .map(|node| node.kind);
-                            if matches!(
-                                kind,
-                                Some(Kind::ZStack | Kind::HStack | Kind::VStack | Kind::Group)
-                            ) {
-                                continue;
-                            }
-                            return Err(Unsupported("hosted content"));
-                        }
+                        let hosted = self.runtime.hosted(layer.instance);
                         for &op in ops {
                             if let Op::Picture { frame, radius } = op {
                                 self.placed_picture(image, layer, frame, radius, bounds)?;
@@ -158,13 +176,34 @@ impl Painter<'_> {
                                 self.text(image, layer, frame, color, align, bounds)?;
                                 continue;
                             }
-                            let quad = rectangle(op, layer.opacity).ok_or_else(|| {
-                                Unsupported(match op {
-                                    Op::Vector { .. } => "vector",
-                                    _ => "unresolved corners",
-                                })
-                            })?;
+                            if let Op::Vector { .. } = op {
+                                self.vector(image, layer, op, bounds)?;
+                                continue;
+                            }
+                            if let Op::Corners { frame, color } = op {
+                                let (radii, smooth) = self.runtime.resources.corners(layer)?;
+                                if !radii.iter().all(|r| r.is_finite() && *r >= 0.) {
+                                    return Err(Error::Geometry.into());
+                                }
+                                let quad = Quad {
+                                    shape: BoxShape { frame, radii, smooth },
+                                    color: packed(color, layer.opacity),
+                                    ..Default::default()
+                                };
+                                self.quad(image, quad, bounds)?;
+                                continue;
+                            }
+                            let quad = rectangle(op, layer.opacity)
+                                .ok_or(Unsupported("unresolved corners"))?;
                             self.quad(image, quad, bounds)?;
+                        }
+                        if let Some(page) = hosted {
+                            self.hosted(image, layer, page, bounds)?;
+                        } else if let Some(mut picture) =
+                            self.runtime.hosted_picture(layer.instance)
+                        {
+                            picture.opacity *= layer.opacity as f32;
+                            self.picture(image, picture, bounds)?;
                         }
                     }
                 }
@@ -172,7 +211,7 @@ impl Painter<'_> {
                 Command::Picture(i) => self.picture(image, self.list.pictures[i as usize], clip)?,
                 Command::GradientPicture(_) => return Err(Unsupported("gradient")),
                 Command::Path(i) => self.path(image, self.list.paths[i as usize], clip)?,
-                Command::Glass(_) => return Err(Unsupported("glass")),
+                Command::Glass(i) => self.glass(image, self.list.glass[i as usize], clip)?,
                 Command::Shadow(i) => self.box_shadow(image, self.list.shadows[i as usize], clip)?,
             }
         }
@@ -186,7 +225,6 @@ impl Painter<'_> {
         children: &[Command],
         clip: Edges,
     ) -> Result<(), PaintError> {
-        use PaintError::Unsupported;
         let (bounds, mask, opacity) = match layer {
             Layer::Clip(frame) => {
                 let part =
@@ -256,6 +294,7 @@ impl Painter<'_> {
                             frame: mask.rect.points(1.),
                             radius,
                             corners,
+                            smooth: mask.smooth,
                         },
                         Affine::IDENTITY,
                     )?;
@@ -267,12 +306,6 @@ impl Painter<'_> {
     }
 
     fn shape(&self, shape: BoxShape) -> Result<RoundedRect, PaintError> {
-        if shape.smooth && shape.radii != [0.; 4] {
-            return Err(PaintError::Unsupported("continuous corners"));
-        }
-        if shape.needs_contour() {
-            return Err(PaintError::Unsupported("wide corners"));
-        }
         let shape = RoundedRect::pixels(shape, self.scale);
         if !crate::list::frame_ok(shape.rect.points(1.)) {
             return Err(Error::Geometry.into());
@@ -283,6 +316,9 @@ impl Painter<'_> {
     fn quad(&self, image: &mut PictureLayer, quad: Quad, clip: Edges) -> Result<(), PaintError> {
         if quad.gradient.is_some() {
             return Err(PaintError::Unsupported("gradient"));
+        }
+        if quad.shape.needs_contour() {
+            return self.contoured(image, quad, clip);
         }
         if quad.shape.radii == [0.; 4] && !self.rounded_clip {
             let rect = Edges::frame(quad.shape.frame).device(self.scale, true);
@@ -317,6 +353,7 @@ impl Painter<'_> {
                 radius,
                 corners: [true; 4],
                 unit: 1.,
+                continuous: shape.smooth,
             };
             let inverse = Place {
                 a: 1.,
@@ -441,4 +478,29 @@ fn corners(rect: Edges) -> Vec<[f64; 2]> {
 fn bgra(color: u32) -> [f32; 4] {
     let [r, g, b, a] = color.to_be_bytes().map(|value| f32::from(value) / 255.);
     [b * a, g * a, r * a, a]
+}
+
+#[test]
+fn software_background_is_premultiplied_bgra() {
+    let surface = Surface {
+        width: 1.,
+        height: 1.,
+        scale: 1.,
+        effects: true,
+    };
+    let display = Display::default();
+    let runtime = RuntimeFrame {
+        display: &display,
+        resources: &(),
+    };
+    let image = render(
+        surface,
+        DisplayList::default(),
+        runtime,
+        None,
+        None,
+        Some([1., 0.5, 0.25, 0.5]),
+    )
+    .unwrap();
+    assert_eq!(image.bgra(), &[32, 64, 128, 128]);
 }
