@@ -201,6 +201,9 @@ fn optimize_block(block: &mut Vec<Fast>, num_regs: usize, live_out_result: Optio
                 for k in 0..n {
                     srcs[k] = alias[(step.a as usize) + k];
                 }
+                if (1..n).any(|k| (step.dst..step.dst + k as u16).contains(&srcs[k])) {
+                    srcs = std::array::from_fn(|k| step.a + k as u16);
+                }
                 for k in 0..n {
                     let dst = step.dst + k as u16;
                     let src = srcs[k];
