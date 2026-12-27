@@ -115,6 +115,17 @@ pub fn parse(text: &str, bold: bool) -> Markdown<'_> {
 }
 
 pub fn parse_marked(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<'_> {
+    if bold
+        && let [b'*', b'*', _, .., b'*', b'*'] = text.as_bytes()
+        && let Some((body, units)) = single_bold_run(&text[2..text.len() - 2], search)
+    {
+        return Markdown { text: Cow::Borrowed(body), bold: std::iter::once(0..units).collect(), links: Vec::new() };
+    }
+    parse_marked_text(text, bold, search)
+}
+
+#[inline(never)]
+fn parse_marked_text(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<'_> {
     let mut writer = Writer { finds_bold: bold, search, ..Writer::default() };
     let mut start = 0;
     each_mark(text.as_bytes(), &[], |mark| {
@@ -142,6 +153,22 @@ pub fn parse_marked(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<
     }
     writer.write(&text[start..]);
     writer.finish()
+}
+
+#[inline(never)]
+fn single_bold_run(body: &str, search: MarkdownSearch) -> Option<(&str, usize)> {
+    let bytes = body.as_bytes();
+    if !bytes[0].is_ascii() {
+        let letter = body.chars().next()?;
+        if search.joins(letter) || unicode::joins_letter_before(letter) {
+            return None;
+        }
+    }
+    if bytes.contains(&b'*') || bytes.contains(&b'[') {
+        return None;
+    }
+    let units = if body.is_ascii() { body.len() } else { length(body) };
+    Some((body, units))
 }
 
 #[derive(Default)]

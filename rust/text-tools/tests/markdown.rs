@@ -49,6 +49,17 @@ fn escaped_and_joined_stars_stay_text() {
 }
 
 #[test]
+fn a_single_bold_run_borrows_its_text_and_counts_utf16() {
+    for (text, units) in [("**Hello \\ world!**", 14), ("**текст😀東京**", 9)] {
+        let found = parse(text, true);
+        assert!(matches!(found.text, Cow::Borrowed(body) if body == &text[2..text.len() - 2]));
+        assert_eq!(found.bold.as_slice(), &[0..units]);
+        assert!(found.links.is_empty());
+        assert_eq!(parse(text, false).text, text);
+    }
+}
+
+#[test]
 fn text_without_marks_is_not_copied() {
     for text in ["", "plain", "2 * 3 * 4", "a [b] (c)", "**\u{301}"] {
         let found = parse(text, true);
