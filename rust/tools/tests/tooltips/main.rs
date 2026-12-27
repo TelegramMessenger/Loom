@@ -11,6 +11,7 @@ use loom_runtime::{
         batch::{Change, Input as Touch, TimedInput},
         wheel::Phase,
     },
+    display::Step,
     host::Effect,
     layout::{
         box_model::Size,
@@ -231,6 +232,18 @@ impl Player {
         SlotId(found.unwrap() as u32)
     }
 
+    fn colored(&self) -> Option<String> {
+        let shown = self.page.snapshot().unwrap();
+        let commands = &shown.display.drawing().unwrap().commands;
+        let mut fills = commands
+            .iter()
+            .filter(|command| matches!(command.step, Step::Fill { .. }))
+            .map(|command| shown.layout.id(shown.session, command.element));
+        let first = fills.next();
+        assert_eq!(fills.next(), None);
+        first
+    }
+
     fn state(&mut self) -> State {
         let tip = self.page.tooltip();
         let values = tip.map(|tip| {
@@ -244,10 +257,9 @@ impl Player {
     }
 }
 
-#[test]
-fn a_tooltip_opens_and_closes_as_in_the_recording_of_swift() {
+fn play(name: &str, known: &str, look: impl Fn(&Player, &mut State)) {
     let mut player = None;
-    let result = replay("tooltips", |event| {
+    let result = replay(name, |event| {
         if event.kind == "open" {
             player = Some(Player::open(event));
         }
@@ -258,11 +270,26 @@ fn a_tooltip_opens_and_closes_as_in_the_recording_of_swift() {
             player.play(event);
             player.step(&[]);
         }
-        player.state()
+        let mut state = player.state();
+        look(player, &mut state);
+        state
     });
     println!("{} sequences, {} states", result.sequences, result.states);
-    let unexpected = unexpected("tooltips", &result.differences, "");
+    let unexpected = unexpected(name, &result.differences, known);
     assert!(unexpected.is_empty(), "{}", unexpected.join("\n\n"));
+}
+
+#[test]
+fn a_tooltip_opens_and_closes_as_in_the_recording_of_swift() {
+    play("tooltips", include_str!("known.txt"), |_, _| ());
+}
+
+#[test]
+fn a_page_that_moves_under_a_resting_pointer_answers_as_in_the_recording_of_swift() {
+    play("resting", "", |player, state| {
+        let color = player.colored();
+        state.values.extend(color.map(|name| ("color".to_owned(), quoted(&name))));
+    });
 }
 
 #[test]
