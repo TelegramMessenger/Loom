@@ -24,16 +24,15 @@ struct LoomRestingRows {
     func rests(_ row: Element) -> Bool { resting.contains(ObjectIdentifier(row)) }
     func isAwake(_ row: Element) -> Bool { !awake.isEmpty && awake.contains(ObjectIdentifier(row)) }
 
-    static func isRow(_ element: Element) -> Bool { element.parent?.isLazy == true }
+    static func isRow(_ e: Element) -> Bool { e.kind == .group && e.parent?.kind == .forEach && (e.parent?.isLazy == true || row(of: e) === e) }
 
     static func row(of element: Element) -> Element? {
-        var found: Element?
-        var next: Element? = element
-        while let current = next {
-            if isRow(current) { found = current }
-            next = current.parent
+        var outer: Element?, listRow: Element?
+        for row in sequence(first: element, next: { $0.parent }) where row.kind == .group && row.parent?.kind == .forEach {
+            outer = row
+            if row.parent?.isLazy == true { listRow = row }
         }
-        return found
+        return listRow ?? outer
     }
 
     static func needsNoLayer(_ element: Element) -> Bool {

@@ -52,6 +52,38 @@ final class RestingRowsTests: XCTestCase {
         XCTAssertEqual(drawn(view), 1)
     }
 
+    func testAskingForNestedDrawingWakesTheOuterRow() throws {
+        let view = LoomView(document: try LoomCompiler.compile("""
+        VStack {
+            for name in ["one", "two"] key name {
+                VStack {
+                    Text(name).id(name)
+                    for part in ["child"] key part { Text(part).id(name + part) }
+                }
+            }
+        }
+        """))
+        view.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        view.updateNow()
+        let first = try XCTUnwrap(view.element(id: "one"))
+        let child = try XCTUnwrap(view.element(id: "onechild"))
+        let second = try XCTUnwrap(view.element(id: "two"))
+        XCTAssertNotNil(first.renderObject)
+        view.restRows(true)
+        XCTAssertNil(first.renderObject)
+        XCTAssertNil(child.renderObject)
+        view.drawForItself(child)
+        XCTAssertNotNil(first.renderObject)
+        XCTAssertNotNil(child.renderObject)
+        XCTAssertNil(second.renderObject)
+        view.restRows(false)
+        XCTAssertNotNil(second.renderObject)
+
+        let list = try makeList("for part in [1] key part { Text(item.name).id(item.name) }")
+        let nested = try XCTUnwrap(list.element(id: "row 1"))
+        XCTAssertEqual(LoomRestingRows.row(of: nested)?.parent?.isLazy, true)
+    }
+
     func testRowsWithControlsKeepTheirLayers() throws {
         let view = try makeList("Text(item.name); Toggle(value: false)")
         let before = drawn(view)
