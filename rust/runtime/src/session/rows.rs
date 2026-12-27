@@ -169,7 +169,7 @@ impl Turn<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn follow(
+    pub(super) fn follow(
         &mut self,
         list: u32,
         node: Node,
@@ -365,6 +365,10 @@ impl Turn<'_, '_> {
 impl Session<'_> {
     pub(crate) fn is_only_lazy_list(&self, id: InstanceId) -> bool {
         self.frame.lists.len() == 1 && self.frame.lists.contains_key(&id)
+    }
+
+    pub(crate) fn translation(&self, key: &str) -> Option<&str> {
+        self.hosts.environment.as_deref()?.translation(key)
     }
 
     pub fn lazy_rows(&self, id: InstanceId) -> Option<(u32, Range<u32>)> {

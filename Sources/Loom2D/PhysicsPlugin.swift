@@ -43,8 +43,10 @@ extension LoomPhysicsSimulation.JointRecord {
     var rope: LoomRopeShape? { drawing as? LoomRopeShape }
 }
 
-public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPageScene {
+public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
     package let usesPageScene: Bool
+    private let pointerFlags: UInt32
+    package let pagePhysicsEvents: [Value]
     weak var view: LoomView?
     private let layered: LoomGame2D
     override var game: LoomGame2D { layered }
@@ -59,12 +61,17 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPageScene {
     init(view: LoomView) {
         self.view = view
         let doc = view.runtime.document
-        usesPageScene = view.presentsPageScenes && doc.handlers.isEmpty && !doc.uses(.onTap, .onDrag, .sound, .audio) &&
-            !doc.functions.contains { $0.hasPrefix("game.") || ["p2d.keys", "p2d.watch"].contains($0) } &&
+        pagePhysicsEvents = doc.handlers.map(\.name).filter { $0.hasPrefix("physics") || ["collide", "sensor", "arrive", "settle"].contains($0) }.map(Value.string)
+        let flags: UInt32 = (view.runtime.hasHandler("tap") ? 8 : 0) | (view.runtime.hasHandler("drag") || view.runtime.hasHandler("drop") ? 16 : 0)
+        pointerFlags = flags
+        usesPageScene = view.presentsPageScenes && (flags == 0 || !doc.uses(.onTap)) && !doc.uses(.onDrag) &&
+            !doc.handlers.contains { $0.name == "fixedTick" } &&
+            !doc.functions.contains { $0.hasPrefix("game.") || $0 == "p2d.watch" } &&
             !doc.nodes.contains { node in node.props.contains { prop in
                 guard prop.key == .body else { return false }
-                guard case let .constant(.record(body)) = prop.value else { return true }
-                return body["drag"]?.isTruthy == true
+                if node.props.contains(where: { $0.key == .onTap }) { return true }
+                guard case let .constant(.record(body)) = prop.value else { return false }
+                return body["drag"]?.isTruthy == true && ["cloth", "soft", "rope", "chain", "fluid", "particles"].contains(body["type"]?.asString ?? "")
             } }
         layered = LoomGame2D()
         usesCamera = view.runtime.document.nodes.contains { n in
@@ -331,9 +338,9 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPageScene {
         focusObservers.removeAll()
     }
 
-    public func mouseDown(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool { pointerDown(at: p) }
-    public func mouseDragged(_ view: LoomView, at p: CGPoint) -> Bool { pointerDragged(to: p) }
-    public func mouseUp(_ view: LoomView, at p: CGPoint) -> Bool { pointerUp(at: p) }
+    public func mouseDown(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool { usesPageScene && view.presentsPageScenes ? view.scenePointer(pointerFlags | 4, p) != nil : pointerDown(at: p) }
+    public func mouseDragged(_ view: LoomView, at p: CGPoint) -> Bool { usesPageScene && view.presentsPageScenes ? view.scenePointer(pointerFlags | 5, p) != nil : pointerDragged(to: p) }
+    public func mouseUp(_ view: LoomView, at p: CGPoint) -> Bool { usesPageScene && view.presentsPageScenes ? view.scenePointer(pointerFlags | 6, p) != nil : pointerUp(at: p) }
 
     func drawRopes(alpha: Float) {
         for r in records {
@@ -350,12 +357,13 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPageScene {
     }
 
     public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
-        pressKey(String(event.keyCode), name: LoomPhysicsPlugin.keyName(event), isRepeat: event.isARepeat) {
+        if usesPageScene && view.presentsPageScenes { return view.sceneKey("p2d.keys", event, down: true) }
+        return pressKey(String(event.keyCode), name: LoomPhysicsPlugin.keyName(event), isRepeat: event.isARepeat) {
             view.handleTaking("key", $0, directInput: view.routesShortcutKeys)
         }
     }
 
-    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { releaseKey(String(event.keyCode)) }
+    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { usesPageScene && view.presentsPageScenes ? view.sceneKey("p2d.keys", event, down: false) : releaseKey(String(event.keyCode)) }
 
     override func drawDeformable(_ model: P2Deformable) -> Bool {
         guard let host = container?.renderObject as? LoomPluginLayer, let element = model.element, let layer = element.renderObject as? LoomPluginLayer else { return false }

@@ -1895,7 +1895,8 @@ extern "C" fn loom_page_element_into(
 #[unsafe(no_mangle)]
 extern "C" fn loom_ca_scene_asset(id: u64, width: usize, height: usize, input: *const u8, count: usize) -> bool {
     guard(false, || count <= 128 << 20 && lend(input, count, |data| {
-        data.is_some_and(|data| crate::mac_display::files::deliver(id, width, height, data))
+        data.is_some_and(|data| crate::mac_display::files::deliver(id, width, height, data)
+            || crate::mac_display::panels::deliver(id, width, height, data))
     }))
 }
 
@@ -1918,13 +1919,29 @@ extern "C" fn loom_page_scene_call(id: u64, data: *const u8, length: usize) -> L
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_page_scene_clock(id: u64, tick: bool) -> f64 {
-    guard(0., || crate::with_page_snapshot(id, |s| s.session.scene_clock(tick)).flatten().unwrap_or(0.))
+extern "C" fn loom_page_scene_fixed(id: u64, now: f64) -> f64 {
+    guard(0., || crate::with_page_snapshot(id, |s| s.session.scene_fixed(now)).flatten().unwrap_or(0.))
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_page_audio(id: u64, allowed: bool) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || crate::page::audio::orders(id, allowed))
+extern "C" fn loom_page_scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::scene_pointer(id, phase, x, y))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_scene_clock(id: u64, tick: bool) -> f64 {
+    guard(0., || crate::with_page_snapshot(id, |s| {
+        if tick && !s.session.has_scene() {
+            s.display.drawing()?.take_physics_tick()
+        } else {
+            s.session.scene_clock(tick)
+        }
+    }).flatten().unwrap_or(0.))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_audio(id: u64, allowed: u8) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::audio::orders(id, match allowed { 2 => None, n => Some(n == 1) }))
 }
 
 #[unsafe(no_mangle)]
@@ -4686,6 +4703,7 @@ mod page_tests {
         let told = |actions: &[(u32, &str)]| {
             let mut bytes = (actions.len() as u32).to_le_bytes().to_vec();
             for (index, name) in actions {
+                bytes.push(3);
                 bytes.extend(index.to_le_bytes());
                 bytes.extend((name.len() as u32).to_le_bytes());
                 bytes.extend(name.as_bytes());
@@ -4712,12 +4730,59 @@ mod page_tests {
             (3, vec![]),
             (0, vec![int(1)]),
             (4, vec![int(1)]),
+            (5, vec![int(0)]),
+            (5, vec![int(2)]),
+            (6, vec![int(0)]),
         ] {
             assert_eq!(perform(action, &fields).state, REFUSED);
         }
         assert_eq!(chosen(), "");
         assert!(read(perform(3, &[int(1)])).starts_with(b"LPF1"));
         assert_eq!(chosen(), "card 1");
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
+    fn moves_swipes_and_names_are_told_in_their_order_and_performed() {
+        let hex = include_str!("../../runtime/tests/fixtures/row-actions.txt").trim();
+        let doc: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let packed = |fields: &[Vec<u8>]| [b"LPI1".to_vec(), list(fields)].concat();
+        let read = |answer: LoomBridgeAnswer| {
+            assert_eq!(answer.state, DONE);
+            let mut bytes = vec![0; answer.length];
+            assert!(loom_bridge_read(answer.id, bytes.as_mut_ptr(), bytes.len()));
+            assert!(loom_bridge_free(answer.id));
+            bytes
+        };
+        let surface = list(&[350, 660, 0, 1, 1, 8, 4, 0].map(int));
+        let cfg = packed(&[surface, list(&[]), list(&[]), list(&[])]);
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        assert_eq!(page.state, DONE);
+        let tree = read(loom_page_accessibility(page.id));
+        let mut told = 4u32.to_le_bytes().to_vec();
+        for (action, index, name) in [(5, 1u32, "Move Down"), (4, 0, "Pin"), (4, 2, "Delete"), (3, 1, "Open")] {
+            told.push(action);
+            told.extend(index.to_le_bytes());
+            told.extend((name.len() as u32).to_le_bytes());
+            told.extend(name.as_bytes());
+        }
+        assert!(tree.windows(told.len()).any(|part| part == told));
+        let perform = |action, index| {
+            let data = packed(&[int(index)]);
+            let revision = crate::with_page_snapshot(page.id, |s| s.revision).unwrap();
+            loom_page_accessibility_action(page.id, revision, 0, action, data.as_ptr(), data.len())
+        };
+        for (action, index) in [(3, 0), (4, 1), (4, 3), (5, 0)] {
+            assert_eq!(perform(action, index).state, REFUSED);
+        }
+        for (action, index, log) in [(3, 1, "named 1"), (4, 2, "delete"), (5, 1, "0 1")] {
+            assert!(read(perform(action, index)).starts_with(b"LPF1"));
+            let shown = crate::with_page_snapshot(page.id, |s| s.session.values().text(s.session.state()[0]));
+            assert_eq!(shown.unwrap().unwrap(), log);
+        }
         assert!(loom_bridge_free(page.id));
     }
 
@@ -4900,6 +4965,41 @@ mod page_tests {
         idle.extend(0f64.to_le_bytes());
         let idle = loom_page_turn(page.id, idle.as_ptr(), idle.len());
         assert_eq!((idle.id, idle.length, idle.state), (0, 0, DONE));
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
+    fn a_host_action_changes_the_live_session_before_the_next_display() {
+        let doc = document();
+        let cfg = packet(list(&[]), list(&[list(&[int(0), int(40)])]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        let transact = |args: &[Vec<u8>]| {
+            let mut data = b"LPS1LPI1".to_vec();
+            data.extend(list(args));
+            let result = loom_page_advance(page.id, data.as_ptr(), data.len());
+            assert_eq!(result.state, DONE);
+            let mut bytes = vec![0; result.length];
+            assert!(loom_bridge_read(result.id, bytes.as_mut_ptr(), bytes.len()));
+            assert!(loom_bridge_free(result.id));
+            bytes
+        };
+        let label = |word: &[u8; 4]| [b"\x05\x04\0\0\0".as_slice(), word].concat();
+        let read = || transact(&[label(b"read"), int(0)]);
+        let send = |event| transact(&[label(b"send"), int(1), event]);
+        let revision = || crate::with_page_snapshot(page.id, |s| s.revision).unwrap();
+        let first = revision();
+        assert_eq!(read(), int(40));
+        let changed = send(list(&[int(9), int(0), list(&[])]));
+        assert_eq!(&changed[12..], &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let next = read();
+        assert_ne!(next, int(40));
+        assert_eq!(revision(), first);
+        let unchanged = send(list(&[int(0), int(0), next.clone()]));
+        assert_eq!(&unchanged[12..], &[0; 8]);
+        let empty = packet(list(&[]), list(&[]));
+        frame(loom_page_step(page.id, empty.as_ptr(), empty.len()));
+        assert_ne!(revision(), first);
+        assert_eq!(next, read());
         assert!(loom_bridge_free(page.id));
     }
 
@@ -6028,4 +6128,626 @@ extern "C" fn loom_gltf_range(id: u64, offset: usize, output: *mut u8, length: u
 #[unsafe(no_mangle)]
 extern "C" fn loom_gltf_picture(id: u64, index: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || gltf::picture(id, index))
+}
+
+use crate::scroll::{
+    self, GlideResult, ScrollBar, ScrollEdges, ScrollPress, WheelSample, WheelStep,
+};
+use loom_motion::{GlidePlan, GlideSamples};
+use loom_runtime::controls::scroll::Scroller;
+
+macro_rules! control_calls {
+    ($(fn $name:ident($($arg:ident:$ty:ty),*) -> $output:ty = $fallback:expr, $work:expr;)*) => {
+        $(#[unsafe(no_mangle)]
+        extern "C" fn $name($($arg:$ty),*) -> $output {
+            guard($fallback, || $work)
+        })*
+    };
+}
+
+control_calls! {
+    fn loom_trackpad_new(edges:ScrollEdges, origin:f64, scale:f64, event:WheelSample) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::trackpad(edges,origin,scale,event);
+    fn loom_trackpad_origin(id:u64) -> f64 = 0., scroll::observe(id, |g| g.origin());
+    fn loom_trackpad_stretched(id:u64) -> bool = false, scroll::observe(id, |g| g.is_stretched());
+    fn loom_trackpad_velocity(id:u64) -> f64 = 0., scroll::observe(id, |g| g.release_velocity());
+    fn loom_trackpad_receive(id:u64, event:WheelSample, momentum:bool) -> () = (), scroll::receive(id,event,momentum);
+    fn loom_trackpad_step(id:u64, edges:ScrollEdges, origin:f64, lift:bool) -> WheelStep = WheelStep::stationary(origin), scroll::step(id,edges,origin,lift).unwrap_or(WheelStep::stationary(origin));
+    fn loom_trackpad_freezes(id:u64, shown:f64) -> bool = false, scroll::freezes(id,shown);
+    fn loom_wheel_distance(x:f64,y:f64,precise:bool,strip:bool,offset:f64,limit:f64,horizontal_only:bool,passes:bool,rtl:bool,pager:bool) -> f64 = 0., scroll::distance(x,y,precise,strip,offset,limit,horizontal_only,passes,rtl,pager);
+    fn loom_stretch_advance(id:u64,tick:scroll::StretchTick) -> scroll::StretchStep = scroll::StretchStep::EMPTY, scroll::advance(id,tick);
+    fn loom_stretch_plan(id:u64) -> scroll::StretchPlan = scroll::StretchPlan::EMPTY, scroll::snapshot(id);
+    fn loom_stretch_settling(id:u64) -> bool = false, scroll::settling(id);
+    fn loom_stretches(track:scroll::ScrollEdges,y:f64) -> bool = false, loom_runtime::controls::stretch::stretches(track.into(),y);
+    fn loom_stretch_reaches(track:scroll::ScrollEdges,y:f64) -> bool = false, loom_runtime::controls::stretch::reaches(track.into(),y);
+    fn loom_stretch_held(track:scroll::ScrollEdges,y:f64) -> f64 = y, loom_runtime::controls::stretch::held(track.into(),y);
+    fn loom_glide_frame(target:f64,now:f64,period:f64) -> f64 = now, scroll::frame(target,now,period);
+    fn loom_glide_blends(owned:bool,divisor:isize,period:f64,tracking:bool,over:f64) -> bool = false, !owned && divisor > 1 && period > 0. && !tracking && over == 0.;
+    fn loom_glide_matches(moved:f64,requested:f64,present:bool) -> bool = false, moved.abs() > 0.5 && (!present || (moved-requested).abs()<0.5);
+    fn loom_glide_blend_start(target:f64,period:f64,divisor:isize,now:f64) -> f64 = now, (target-period/divisor as f64).max(now);
+    fn loom_glide_refresh(now:f64,interval:f64,fraction:f64,until:f64) -> bool = false, now+interval*fraction/2. >= until;
+    fn loom_glide_reach(travel:f64,speed:f64,interval:f64,remaining:f64,forward:bool) -> f64 = 0., scroll::reach(travel,speed,interval,remaining,forward);
+    fn loom_glide_shifted(moved:f64,limit:f64,previous:f64) -> bool = false, moved.abs()>1e-6 || limit!=previous;
+    fn loom_glide_rebase(old:f64,new:f64,rest:f64,next:f64,moved:f64,lazy:bool) -> scroll::Rebase = scroll::Rebase::NONE, scroll::rebase(old,new,rest,next,moved,lazy);
+    fn loom_tracking_blend(from:f64,begin:f64,duration:f64,now:f64) -> f64 = 0., scroll::blend(from,begin,duration,now);
+    fn loom_glide_new(time:f64,anchor:f64,velocity:f64,edges:ScrollEdges,scale:f64,phase:f64,period:f64) -> GlideResult = GlideResult::MISSING, scroll::glide(time,anchor,velocity,edges,scale,phase,period);
+    fn loom_glide_translate(id:u64,delta:f64,limit:f64) -> GlideResult = GlideResult::MISSING, scroll::translate(id,delta,limit);
+    fn loom_glide_offset(id:u64,time:f64) -> f64 = 0., crate::with::<GlidePlan,_>(id,|p|p.offset(time)).unwrap_or_default();
+    fn loom_glide_speed(id:u64,time:f64) -> f64 = 0., crate::with::<GlidePlan,_>(id,|p|p.speed(time)).unwrap_or_default();
+    fn loom_glide_arrival(id:u64,offset:f64) -> f64 = f64::INFINITY, crate::with::<GlidePlan,_>(id,|p|p.time_reaching(offset)).unwrap_or(f64::INFINITY);
+    fn loom_glide_momentum_end(id:u64,time:f64) -> f64 = time, crate::with::<GlidePlan,_>(id,|p|p.momentum_end_sample_time(time)).unwrap_or(time);
+    fn loom_glide_bouncing(id:u64,time:f64) -> bool = false, crate::with::<GlidePlan,_>(id,|p|p.is_bouncing(time)).unwrap_or_default();
+    fn loom_glide_samples(id:u64,start:f64,limit:f64) -> LoomBridgeAnswer = FAILED_ANSWER, scroll::samples(id,start,limit);
+    fn loom_bar_needed(bar:ScrollBar) -> bool = false, Scroller::from(bar).needed();
+    fn loom_bar_length(bar:ScrollBar,offset:f64) -> f64 = 0., Scroller::from(bar).length(offset);
+    fn loom_bar_position(bar:ScrollBar,offset:f64,length:f64) -> f64 = 0., Scroller::from(bar).position(offset,length);
+    fn loom_bar_offset(bar:ScrollBar,point:f64,grab:f64,length:f64) -> f64 = 0., Scroller::from(bar).offset(point,grab,length);
+    fn loom_bar_strength(age:f64,hold:f64,fade:f64) -> f64 = 0., Scroller::strength(age,hold,fade);
+    fn loom_bar_press(point:f64,knob:f64,length:f64,jumps:bool,page:f64) -> ScrollPress = ScrollPress{amount:0.,holds:false,moves:false}, scroll::press(point,knob,length,jumps,page);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_glide_read(id: u64, times: *mut f64, offsets: *mut f64, count: usize) -> bool {
+    guard(false, || {
+        let Some(s) = find::<GlideSamples>(id) else {
+            return false;
+        };
+        if count != s.times.len()
+            || count != s.offsets.len()
+            || overlaps(times, count, offsets, count)
+        {
+            return false;
+        }
+        lend_written(times, count, |t| {
+            lend_written(offsets, count, |o| {
+                let (Some(t), Some(o)) = (t, o) else {
+                    return false;
+                };
+                t.copy_from_slice(&s.times);
+                o.copy_from_slice(&s.offsets);
+                true
+            })
+        })
+    })
+}
+
+use crate::scroll::{ControlRect, JumpPlan};
+use loom_motion::NavigationPlan;
+
+control_calls! {
+    fn loom_scroll_jump(old:f64, shown:f64, target:f64, height:f64, limit:f64, replacing:bool, position:f64, duration:f64, now:f64) -> JumpPlan = JumpPlan::default(), scroll::jump(old,shown,target,height,limit,replacing,position,duration,now);
+    fn loom_scroll_settled(offset:f64,target:f64) -> bool = false, NavigationPlan::is_settled(offset,target);
+    fn loom_scroll_ignore(animated:bool,overscroll:f64,offset:f64,target:f64,limit:f64) -> bool = false, NavigationPlan::ignores_overscroll(animated,overscroll,offset,target,limit);
+    fn loom_scroll_displacement(from:f64,to:f64,scale:f64) -> f64 = 0., NavigationPlan::displacement(from,to,scale);
+    fn loom_scroll_clamped(offset:f64,limit:f64) -> f64 = 0., loom_motion::clamped(offset,limit);
+    fn loom_scroll_reveal(row:ControlRect,view:ControlRect,current:f64,top:f64,bottom:f64,gap:f64) -> f64 = f64::NAN, scroll::reveal(row,view,current,top,bottom,gap);
+    fn loom_scroll_target(row:ControlRect,view:ControlRect,content:ControlRect,top:f64,bottom:f64,horizontal:bool,rtl:bool,pager:bool,anchor:u32,offset:f64) -> f64 = f64::NAN, scroll::target(row,view,content,top,bottom,horizontal,rtl,pager,anchor,offset);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_scroll_anchor(name: *const u8, length: usize) -> u32 {
+    guard(0, || {
+        if length > 8 { return 0; }
+        lend(name, length, |bytes| bytes.map_or(0, scroll::anchor))
+    })
+}
+
+use crate::menu;
+use loom_runtime::controls::{menu as keyboard_menu, menu_events};
+
+control_calls! {
+    fn loom_menu_route(code:u32,context:menu::Context,interacted:bool) -> menu::Route = menu::Route::default(), menu::route(code,context,interacted);
+    fn loom_menu_handoff(blocks:bool,expanded:bool,inside:bool,parent:bool,code:u32) -> bool = false, menu_events::hands_off(blocks,expanded,inside,parent,menu::event(code));
+    fn loom_menu_monitor(same:bool,drag:bool,up:bool) -> u32 = 0, menu::monitor(same,drag,up);
+    fn loom_menu_activate(flags:u8,mouse:bool) -> u32 = 0, menu::activate(flags,mouse);
+    fn loom_popover_present(parent:bool,descendant:bool,superview:bool,anchor:bool,width:f64,height:f64) -> bool = false, keyboard_menu::can_present_popover(parent,descendant,superview,anchor,width,height);
+    fn loom_popover_clip(rect:ControlRect,bounds:ControlRect) -> ControlRect = ControlRect::default(), menu::clip(rect,bounds);
+}
+
+fn menu_rows<T>(rows: *const u8, count: usize, missing: T, work: impl FnOnce(&[u8]) -> T) -> T {
+    if count > 200_000 { return missing; }
+    lend(rows, count, |data| data.map_or(missing, work))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_press(key: menu::Key, text: *const u8, size: usize, lengths: *const u32, count: usize) -> menu::Action {
+    guard(menu::Action::PASS, || {
+        if count > 3 * 65536 + 3 { return menu::Action::PASS; }
+        shown_string(text, size, |s| {
+            lend(lengths, count, |lengths| menu::press(key, s, lengths?))
+        }).unwrap_or(menu::Action::PASS)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_arm(flags: u8, row: isize, current: isize, handles: bool) -> isize {
+    guard(-1, || menu::arm(flags, row, current, handles))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_move(hover_flags: u8, highlight_flags: u8, hovered: isize, highlighted: isize, selected: isize, child: isize) -> menu::Move {
+    guard(menu::Move::NONE, || menu::pointer(hover_flags, highlight_flags, hovered, highlighted, selected, child))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_step(rows: *const u8, count: usize, selected: isize, forward: bool, wrap: bool) -> isize {
+    guard(-1, || menu_rows(rows, count, -1, |r| menu::step(r, selected, forward, wrap)))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_size(width: f64, height: f64, min: f64, max: f64, screen_width: f64, screen_height: f64, limits: *const f64, count: usize) -> menu::Dimensions {
+    guard(menu::Dimensions::default(), || {
+        if count > 200_000 { return menu::Dimensions::default(); }
+        lend(limits, count, |data| menu::size(width, height, min, max, screen_width, screen_height, data.unwrap_or_default()))
+    })
+}
+
+use loom_runtime::controls::shown_text;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ShownRange {
+    start: isize,
+    end: isize,
+}
+
+const NO_RANGE: ShownRange = ShownRange { start: -1, end: -1 };
+
+fn shown_string<T>(text: *const u8, length: usize, work: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+    if length > 16 * 1024 * 1024 { return None; }
+    lend(text, length, |data| work(std::str::from_utf8(data?).ok()?))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shown_holds(start: isize, length: isize, limit: isize) -> bool {
+    guard(false, || shown_text::holds(start, length, limit))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shown_range(text: *const u8, count: usize, offset: isize, utf16: bool, paragraph: bool) -> ShownRange {
+    guard(NO_RANGE, || shown_string(text, count, |s| {
+        let range = if paragraph {
+            shown_text::paragraph(s, offset.max(0) as usize, utf16)
+        } else {
+            if utf16 && offset < 0 { return None; }
+            shown_text::word(s, offset.max(0) as usize, utf16)?
+        };
+        Some(ShownRange { start: range.start as isize, end: range.end as isize })
+    }).unwrap_or(NO_RANGE))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shown_copy(text: *const u8, count: usize, start: isize, end: isize, utf16: bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::bytes(|| shown_string(text, count, |s| {
+        let range = usize::try_from(start).ok()?..usize::try_from(end).ok()?;
+        Some(shown_text::copy(s, range, utf16)?.as_bytes().to_vec())
+    })))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shown_matches(text: *const u8, count: usize, query: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::bytes(|| shown_string(text, count, |s| {
+        shown_string(query, length, |q| {
+            let mut bytes = Vec::new();
+            shown_text::matches(s, q, |range| {
+                bytes.extend_from_slice(&(range.start as u32).to_le_bytes());
+                bytes.extend_from_slice(&(range.len() as u32).to_le_bytes());
+            });
+            Some(bytes)
+        })
+    })))
+}
+
+use crate::access;
+use loom_runtime::access::Role;
+
+control_calls! {
+    fn loom_access_role(kind:u8,traits:access::Traits) -> u8 = 255, access::role(kind,traits);
+    fn loom_access_text(actions:bool,parent:bool,press:bool,links:bool,single:bool) -> u8 = 255, Role::text(actions,parent,press,links,single).map_or(255,|r|r as u8);
+    fn loom_access_actions(kind:u8,disabled:bool,interactive:bool,slider:bool,press:bool,link:bool,adjust:bool) -> access::Actions = access::Actions::default(), access::actions(kind,disabled,interactive,slider,press,link,adjust);
+    fn loom_access_part(kind:u8,hidden:bool,sensitive:bool,reads:bool,owns:bool,native:bool,scroll:bool,pager:bool) -> u8 = 0, access::part(kind,hidden,sensitive,reads,owns,native,scroll,pager);
+    fn loom_access_distance(start:f64,end:f64,low:f64,high:f64) -> f64 = f64::NAN, access::distance(start,end,low,high);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_access_named(name: *const u8, length: usize) -> u8 {
+    guard(255, || {
+        if length > 32 { return 255; }
+        shown_string(name, length, Role::named).map_or(255, |r| r as u8)
+    })
+}
+
+use crate::navigation::{self as nav, DragInput};
+use loom_motion::pages::{PageMetrics, StageGeometry, SwipeTracker};
+
+control_calls! {
+    fn loom_route_kept(keep:f64,width:f64) -> f64 = 0., PageMetrics{keep_left:keep,..PageMetrics::default()}.kept_left(width);
+    fn loom_route_width(stage:nav::Stage) -> f64 = 0., StageGeometry::from(stage).slot_width();
+    fn loom_route_duration(stage:nav::Stage,base:f64) -> f64 = base, StageGeometry::from(stage).scaled(base);
+    fn loom_route_x(x:f64,width:f64,container:f64,rtl:bool) -> f64 = x, StageGeometry::new(container).page_x(x,width,rtl);
+    fn loom_route_retreat(width:f64,depth:f64,full:bool,shift:f64) -> f64 = 0., nav::retreat(width,depth,full,shift);
+    fn loom_route_transition(stage:nav::Stage,push:bool,incoming:nav::Route,outgoing:nav::Route,from:f64,interactive:f64,shift:f64) -> nav::Positions = nav::Positions::default(), nav::transition(stage,push,incoming,outgoing,from,interactive,shift);
+    fn loom_route_swipe(width:f64,depth:f64,delta:f64,active:f64,previous:f64,full:bool) -> nav::PositionsAtSwipe = nav::PositionsAtSwipe::default(), nav::swipe(width,depth,delta,active,previous,full);
+    fn loom_swipe_begins(x:f64,y:f64) -> bool = false, SwipeTracker::begins(x,y);
+    fn loom_swipe_delta(x:f64,inverted:bool,rtl:bool) -> f64 = 0., SwipeTracker::finger_delta(x,inverted,rtl);
+    fn loom_swipe_track(state:nav::Sample,delta:f64,now:f64) -> nav::Sample = state, state.track(delta,now);
+    fn loom_swipe_commit(state:nav::Sample,width:f64,now:f64,cancelled:bool,flings:bool) -> bool = false, state.tracker().should_commit(width,now,cancelled,flings);
+    fn loom_reveal_center(viewport:f64,top:f64,bottom:f64,content:f64,scale:f64,row:f64,height:f64) -> f64 = f64::NAN, nav::center(viewport,top,bottom,content,scale,row,height);
+    fn loom_reorder_lift(drag:DragInput,x:f64,y:f64) -> bool = false, drag.lift(x,y);
+    fn loom_reorder_hold(drag:DragInput,x:f64,y:f64) -> bool = false, drag.finish(x,y);
+    fn loom_reorder_position(drag:DragInput,x:f64,y:f64,ox:f64,oy:f64,cx:f64,cy:f64,start:f64) -> ControlRect = ControlRect::default(), drag.position(x,y,ox,oy,cx,cy,start);
+    fn loom_reorder_scroll(drag:DragInput,x:f64,y:f64,frame:ControlRect) -> f64 = 0., drag.scroll(x,y,frame);
+}
+
+use crate::find_text;
+
+numbers!(find_text::Glyph);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_find_segments(glyphs: *const find_text::Glyph, count: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        if count>1_048_576 { return REFUSED_ANSWER; }
+        crate::bytes(|| lend(glyphs,count,|gs| find_text::segments(gs?)))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_find_glyphs(glyphs: *const find_text::Glyph,count:usize, start:isize, length:isize, join:bool, result:*mut find_text::Glyph, capacity:usize) -> usize {
+    guard(0, || {
+        if count>1_048_576 || capacity!=count || overlaps(glyphs,count,result,capacity) {return 0;}
+        lend(glyphs,count,|gs| {
+            let Some(gs)=gs else {return 0;};
+            let found=find_text::visible(gs,start,length,join);
+            lend_written(result,capacity,|output| {
+                let Some(target)=output.and_then(|o|o.get_mut(..found.len())) else {return 0;};
+                target.copy_from_slice(&found);
+                found.len()
+            })
+        })
+    })
+}
+
+control_calls! {
+    fn loom_shown_unit(clicks:isize,whole:bool) -> u8 = 0, find_text::unit(clicks,whole);
+    fn loom_shown_extend(start:isize,end:isize,index:isize) -> ShownRange = NO_RANGE, if index < 0 {ShownRange{start,end}} else {ShownRange{start:start.min(index),end:end.max(index)}};
+    fn loom_shown_pressed(x:f64,y:f64,px:f64,py:f64) -> bool = false, find_text::pressed(x,y,px,py);
+    fn loom_shown_origin(content:ControlRect,width:f64,height:f64,center:bool,end:bool) -> ControlRect = ControlRect::default(), find_text::origin(content,width,height,center,end);
+    fn loom_find_omission(laid:bool,secret:bool,empty:bool,displayed:bool,plain:bool) -> u8 = 0, find_text::omission(laid,secret,empty,displayed,plain);
+    fn loom_find_entry(current:bool,index:isize,count:isize,start:isize,length:isize,limit:isize) -> bool = false, current && index>=0 && index<count && length>0 && shown_text::holds(start,length,limit);
+}
+
+use loom_runtime::access as spoken;
+
+control_calls! {
+    fn loom_access_chevron(point:u32) -> bool = false, char::from_u32(point).is_some_and(spoken::is_chevron);
+    fn loom_access_shown_frame(clipped:bool,offscreen:bool,trusted:bool,visible:bool) -> u8 = 0, if trusted && !clipped && (offscreen || visible) {1} else if visible {2} else {0};
+    fn loom_access_allowed(disabled:bool,hidden:bool,handler:bool,offered:bool) -> bool = false, !disabled && !hidden && handler && offered;
+    fn loom_access_slider(kind:u8,disabled:bool,interactive:bool) -> bool = false, access::actions(kind,disabled,false,interactive,false,false,false).edit;
+    fn loom_access_index(index:f64,length:usize) -> isize = -1, if index>=0. && index.fract()==0. && index<length as f64 {index as isize} else {-1};
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_access_flags(name:*const u8,length:usize) -> u8 {
+    guard(1, || {
+        if length>32 {return 0;}
+        shown_string(name,length,|s|Some(match s {
+            "none"=>1,
+            "sensitive"=>2,
+            "tabGroup"=>4,
+            _ if Role::exposes_children(s)=>12,
+            _=>0,
+        })).unwrap_or(1)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_access_trim(text:*const u8,length:usize,chevrons:bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER,|| crate::bytes(|| shown_string(text,length,|s| {
+        Some(if chevrons {spoken::trimmed(s)} else {spoken::trim_text(s.to_owned())}.into_bytes())
+    })))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_access_single_link(text:*const u8,length:usize,start:isize,count:isize) -> bool {
+    guard(false, || shown_string(text,length,|s|{
+        let from=usize::try_from(start).ok()?;
+        let end=from.checked_add(usize::try_from(count).ok()?)?;
+        Some(spoken::is_single_link(s,from..end))
+    }).unwrap_or(false))
+}
+use crate::flight;
+
+numbers!(ControlRect);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_flight_frames(viewport:flight::Viewport, lengths:*const i64, channels:usize, samples:*const f64, count:usize, output:*mut ControlRect, capacity:usize) -> bool {
+    guard(false,||{
+        if channels!=8 || capacity>65536 || count>capacity*8 || overlaps(samples,count,output,capacity) || overlaps(lengths,channels,output,capacity) {return false;}
+        lend(lengths,channels,|sizes|{
+            lend(samples,count,|data|{
+                lend_written(output,capacity,|out|{
+                    let (Some(sizes),Some(data),Some(out))=(sizes,data,out) else {return false;};
+                    viewport.project(sizes,data,out)
+                })
+            })
+        })
+    })
+}
+
+control_calls! {
+    fn loom_flight_contents(layer:ControlRect,attached:ControlRect,flipped:bool) -> ControlRect = ControlRect::default(), flight::contents(layer,attached,flipped);
+    fn loom_flight_landing(since:f64,delay:f64,duration:f64,limit:f64) -> f64 = f64::NAN, since+delay.min(limit)+duration.min(limit);
+    fn loom_flight_prune(count:isize) -> bool = false, flight::prune(count);
+    fn loom_reorder_offset(index:isize,delta:isize,low:isize,high:isize) -> isize = -1, nav::reorder_offset(index,delta,low,high);
+    fn loom_reorder_spring(drag:DragInput,followed:bool) -> bool = false, drag.springs(followed);
+}
+
+control_calls! {
+    fn loom_find_scan(total:isize,processed:isize,rows:isize,glyphs:isize,results:isize,omitted:bool) -> find_text::Scan = find_text::Scan::default(), find_text::scan(total,processed,rows,glyphs,results,omitted);
+    fn loom_find_supports(code:u8,pager:bool,width:f64,height:f64) -> bool = false, find_text::supports(code,pager,width,height);
+    fn loom_find_measure(width:f64,height:f64) -> bool = false, width.is_finite() && height.is_finite() && height>0. && height<=32768.;
+    fn loom_find_style(plain:bool,counter_empty:bool,roll_null:bool,effects:bool,frames:bool,above:bool,below:bool) -> bool = false, plain && counter_empty && roll_null && !effects && !frames && !above && !below;
+    fn loom_find_pause(processed:isize,first:isize,now:f64,deadline:f64) -> bool = true, processed>first && now>=deadline;
+    fn loom_find_keep(complete:bool,size:isize,room:isize) -> bool = false, complete && size<=room;
+    fn loom_find_notify(observed:bool,notifying:bool) -> bool = false, observed && !notifying;
+}
+
+control_calls! {
+    fn loom_selection_press(clicks:isize,shift:bool,native:bool,disabled:bool,whole:bool) -> find_text::SelectionPress = find_text::SelectionPress::default(), find_text::selection(clicks,shift,native,disabled,whole);
+    fn loom_selection_hit(x:f64,y:f64,width:f64,height:f64) -> bool = false, x>=0. && y>=0. && x<=width && y<=height;
+    fn loom_selection_word(index:isize,lower:isize,upper:isize,length:isize) -> isize = -1, index.min(upper.saturating_sub(1)).max(lower).min(length.saturating_sub(1));
+    fn loom_selection_union(a:isize,b:isize,c:isize,d:isize) -> ShownRange = NO_RANGE, ShownRange{start:a.min(c),end:b.max(d)};
+    fn loom_selection_piece(previous:ShownRange,line:isize,lower:isize,upper:isize,a:isize,i:isize,b:isize,j:isize) -> ShownRange = NO_RANGE, find_text::select_piece((previous.start,previous.end),line,(lower,upper),(a,i),(b,j)).map_or(NO_RANGE,|(start,end)|ShownRange{start,end});
+    fn loom_selection_stale(has_box:bool,unchanged:bool) -> bool = false, has_box && !unchanged;
+}
+control_calls! {
+    fn loom_scroll_fraction(view:scroll::Viewport) -> f64 = 0., view.position().scrolled_percent();
+    fn loom_scroll_page_percent(view:scroll::Viewport) -> f64 = 100., view.position().page_percent();
+    fn loom_scroll_page_length(view:scroll::Viewport) -> f64 = 1., view.position().page_length;
+    fn loom_scroll_turn(view:scroll::Viewport,direction:u8) -> f64 = f64::NAN, view.turn(direction);
+    fn loom_scroll_at_percent(view:scroll::Viewport,percent:f64) -> f64 = f64::NAN, view.position().at_percent(percent);
+    fn loom_scroll_move(view:scroll::Viewport,delta:f64) -> f64 = f64::NAN, view.motion(delta);
+    fn loom_scroll_bottom(value:f64,limit:f64) -> bool = false, value>=limit-0.5;
+    fn loom_glide_tick(id:u64,time:f64,current:f64,limit:f64,prepare:bool) -> scroll::GlideTick = scroll::GlideTick::new(current,true,current,limit,false), crate::with::<GlidePlan,_>(id,|p|scroll::GlideTick::at(p,time,current,limit,prepare)).unwrap_or_else(||scroll::GlideTick::new(current,true,current,limit,false));
+}
+control_calls! {
+    fn loom_scroll_ratio(view:scroll::Viewport) -> f64 = 0., { let p=view.position(); if p.furthest>0. { p.value/p.furthest } else {0.} };
+    fn loom_wheel_policy(phase:u64,momentum:u64,precise:bool,can_defer:bool,hold:bool) -> scroll::WheelPolicy = scroll::WheelPolicy::default(), scroll::WheelPolicy::event(phase,momentum,precise,can_defer,hold);
+    fn loom_wheel_direct(period:f64,divisor:f64,elapsed:f64) -> bool = false, scroll::steps_directly(period,divisor,elapsed);
+    fn loom_wheel_reversed(queued:f64,dy:f64) -> bool = false, scroll::reversed(queued,dy);
+    fn loom_wheel_queue(queued:f64,dy:f64,offset:f64,limit:f64) -> f64 = queued+dy, scroll::wheel_queue(queued,dy,offset,limit);
+    fn loom_wheel_idle(busy:bool,tracking:bool,elapsed:f64,gesture_hold:f64,idle_hold:f64) -> bool = false, !busy && elapsed>if tracking { gesture_hold } else { idle_hold };
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_glide_index(times:*const f64,count:usize,offsets:usize,time:f64)->isize{
+    guard(-1,|| lend(times,count.min(offsets),|values| {
+        values.and_then(|v|loom_runtime::controls::track::GlideTrack::sample_index(v,time)).map_or(-1,|i|i as isize)
+    }))
+}
+
+control_calls! {
+    fn loom_scroll_catch(value:f64,limit:f64,residual:f64) -> ControlRect = ControlRect::default(), scroll::caught(value,limit,residual);
+    fn loom_glide_value(sample:f64,translation:f64,position:f64,lead:f64) -> f64 = 0., scroll::glide_value(sample,translation,position,lead);
+}
+control_calls! {
+    fn loom_scroll_start(plan:JumpPlan,far:bool) -> f64 = 0., loom_motion::NavigationPlan::from(plan).start(far);
+    fn loom_scroll_far(plan:JumpPlan,presented:f64,settled:f64,viewport:f64) -> bool = false, loom_motion::NavigationPlan::from(plan).is_far_after_settling(presented,settled,viewport);
+    fn loom_scroll_remaining(deadline:f64,now:f64,duration:f64,has_deadline:bool) -> f64 = duration, loom_motion::NavigationPlan::remaining(has_deadline.then_some(deadline),now,duration);
+    fn loom_scroll_left(end:f64,now:f64) -> f64 = 0., (end-now).max(0.);
+    fn loom_scroll_spring(duration:f64,settle:f64) -> ControlRect = ControlRect::default(), scroll::spring_parameters(duration,settle);
+    fn loom_scroll_max(content:f64,viewport:f64) -> f64 = 0., (content-viewport).max(0.);
+    fn loom_scroll_offset(value:f64,content:f64,viewport:f64) -> f64 = 0., loom_motion::clamped(value,(content-viewport).max(0.));
+    fn loom_scroll_leading(value:f64,limit:f64,horizontal:bool,rtl:bool,pager:bool) -> f64 = value, if horizontal && rtl && !pager {limit-value} else {value};
+}
+
+control_calls! {
+    fn loom_indicator_width(style:scroll::IndicatorStyle,hover:bool) -> f64 = 3., style.width(hover);
+    fn loom_indicator_inset(style:scroll::IndicatorStyle) -> f64 = 2., style.inset();
+    fn loom_indicator_radius(style:scroll::IndicatorStyle,width:f64,hover:bool) -> f64 = 0., style.radius(width,hover);
+    fn loom_indicator_insets(style:scroll::IndicatorStyle,top:f64,bottom:f64,chrome_top:f64,chrome_bottom:f64) -> ControlRect = ControlRect::default(), style.insets(top,bottom,chrome_top,chrome_bottom);
+    fn loom_indicator_track(style:scroll::IndicatorStyle,height:f64,content:f64,top:f64,bottom:f64,chrome_top:f64,chrome_bottom:f64,margin:f64,minimum:f64) -> scroll::Track = scroll::Track::default(), scroll::indicator_track(style,height,content,top,bottom,chrome_top,chrome_bottom,margin,minimum);
+    fn loom_indicator_frame(knob:scroll::Knob,expanded:bool,scale:f64) -> ControlRect = ControlRect::default(), knob.frame(expanded,scale);
+    fn loom_indicator_contains(knob:scroll::Knob,x:f64,y:f64,top:f64,length:f64) -> bool = false, knob.contains(x,y,top,length);
+    fn loom_indicator_drag(knob:scroll::Knob,y:f64,grab:f64,scale:f64) -> f64 = 0., knob.drag(y,grab,scale);
+}
+
+use loom_motion::menu as placement;
+
+control_calls! {
+    fn loom_menu_fit(at:f64,length:f64,limit:f64,margin:f64) -> f64 = at, placement::fit(at,length,limit,margin);
+    fn loom_menu_root(trigger:ControlRect,button:ControlRect,size:ControlRect,bottom:bool,rtl:bool) -> ControlRect = ControlRect::default(), placement::root_frame(trigger.menu_point(),button.optional(),size.menu_size(),bottom,rtl).into();
+    fn loom_menu_submenu(item:ControlRect,item_size:ControlRect,size:ControlRect,rtl:bool) -> ControlRect = ControlRect::default(), placement::submenu_frame(item.menu_rect(),item_size.menu_size(),size.menu_size(),rtl).into();
+    fn loom_menu_adjust(rect:ControlRect,visible:ControlRect,full:bool,parent:ControlRect,rtl:bool) -> ControlRect = rect, placement::adjusted(rect.menu_rect(),visible.menu_rect(),full,parent.optional(),rtl).into();
+    fn loom_menu_anchor(rect:ControlRect,cursor:ControlRect,button:ControlRect) -> ControlRect = cursor, placement::anchor(rect.menu_rect(),cursor.menu_point(),button.optional()).into();
+    fn loom_menu_child_anchor(rect:ControlRect,item:ControlRect,panel:ControlRect) -> ControlRect = ControlRect::default(), placement::submenu_anchor(rect.menu_rect(),item.menu_rect(),panel.menu_rect()).into();
+    fn loom_menu_panel(menu:ControlRect,size:ControlRect,extra:f64,outer:bool) -> ControlRect = ControlRect::default(), placement::top_panel_frame(menu.menu_rect(),size.menu_size(),extra,outer).into();
+    fn loom_menu_panel_anchor(menu:ControlRect,frame:ControlRect,cursor:ControlRect) -> ControlRect = cursor, placement::top_panel_anchor(menu.menu_rect(),frame.menu_rect(),cursor.menu_point()).into();
+    fn loom_menu_origin(anchor:ControlRect,bounds:ControlRect,position:ControlRect,flipped:bool) -> ControlRect = anchor, placement::appearance_origin(anchor.menu_point(),bounds.menu_rect(),position.menu_point(),flipped).into();
+    fn loom_menu_resize(frame:ControlRect,size:ControlRect) -> ControlRect = frame, placement::resized_frame(frame.menu_rect(),size.menu_size()).into();
+    fn loom_menu_constrain(rect:ControlRect,visible:ControlRect,top:bool) -> ControlRect = rect, placement::constrained(rect.menu_rect(),visible.menu_rect(),top).into();
+}
+
+numbers!(menu::Identity);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_changes(entries:*const menu::Identity,count:usize,previous:*const menu::Identity,old_count:usize,level:usize,child:isize,selected:isize,hovered:isize)->menu::Changes {
+    guard(menu::Changes::default(),||{
+        if count>1_048_576 || old_count>1_048_576 {return menu::Changes::default();}
+        lend(entries,count,|new|lend(previous,old_count,|old| Some(menu::changes(new?,old?,level,child,selected,hovered)))).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_path(levels:*mut i64,count:usize,row:isize)->usize {
+    guard(0,|| {
+        if count>1_048_576{return 0;}
+        lend_written(levels,count,|parents| parents.map_or(0,|p|menu::path(p,row)))
+    })
+}
+
+control_calls! {
+    fn loom_menu_loaded(row:isize,flags:u8,nonempty:bool,same_source:bool,has_source:bool,same_title:bool) -> bool = false, menu::loading(row,flags,nonempty,same_source,has_source,same_title);
+    fn loom_menu_focus(row:isize,revision:isize,now:isize,hovered:isize,selected:isize) -> u8 = 0, menu::focus(row,revision,now,hovered,selected);
+    fn loom_menu_dismiss(level:isize,count:isize,selected:isize,row:isize) -> isize = -1, menu::dismiss(level,count,selected,row);
+    fn loom_menu_width(screen:f64,minimum:f64) -> f64 = f64::NAN, loom_runtime::controls::submenu::width_limit(screen,minimum).unwrap_or(f64::NAN);
+}
+
+control_calls! {
+    fn loom_access_tree(id:u64,sensitive:bool) -> LoomBridgeAnswer = FAILED_ANSWER, crate::page::spoken_tree(id,sensitive);
+}
+
+control_calls! {
+    fn loom_access_press(disabled:bool,text:bool,link:bool,handler:bool,single:bool,field:bool,toggle:bool) -> u8 = 0, access::press(disabled,text,link,handler,single,field,toggle);
+}
+
+control_calls! {
+    fn loom_bubble_duration() -> f64 = 0.2, menu::bubble_duration();
+    fn loom_menu_frames(seconds:f64,n:usize) -> usize = 2, menu::frame_count(seconds,n);
+    fn loom_bubble_open(i:usize,n:usize) -> f64 = 1., menu::open(i,n);
+    fn loom_bubble_opacity(t:f64) -> f64 = 1., menu::opacity(t);
+    fn loom_bubble_pill(r:f64,w:f64,h:f64) -> f64 = r, menu::pill(r,w,h);
+    fn loom_bubble_key(t:f64,f:f64,s:f64,p:f64,r:f64) -> menu::Bubble = menu::Bubble::default(), menu::bubble(t,f,s,p,r);
+    fn loom_bubble_frame(t:f64,s:f64,r:f64,w:f64,h:f64) -> menu::Bubble = menu::Bubble::default(), menu::frame(t,s,r,w,h);
+    fn loom_bubble_fade(t:f64) -> f64 = -1., menu::fade(t);
+    fn loom_menu_unfold(f:f64,share:f64) -> f64 = 1., menu::unfold(f,share);
+    fn loom_menu_reveal(i:usize,n:usize,r:ControlRect,l:bool,u:bool,c:bool,s:ControlRect) -> menu::Reveal = menu::Reveal::default(), menu::reveal(i,n,r,l,u,c,s);
+    fn loom_menu_fade(y:f64,upper:bool,band:f64) -> ControlRect = ControlRect::default(), menu::fade_band(y,upper,band);
+    fn loom_menu_owner(inside:bool,full:bool) -> bool = false, inside || full;
+    fn loom_menu_direction(x:f64,y:f64,shape:ControlRect) -> u8 = 0, u8::from(x<=shape.x+shape.width*0.5) | (u8::from(y<=shape.y+shape.height*0.5)<<1);
+}
+
+control_calls! {
+    fn loom_menu_row(i:isize,rect:ControlRect,x:f64,y:f64,highlight:bool,hovered:isize,highlighted:isize) -> menu::HitRow = menu::HitRow::default(), menu::hit_row(i,rect,x,y,highlight,hovered,highlighted);
+    fn loom_menu_selectable(separator:bool,inert:bool) -> bool = false, !separator && !inert;
+    fn loom_menu_has_submenu(empty:bool,loader:bool) -> bool = false, !empty || loader;
+    fn loom_menu_opens(children:bool,same:bool,source:bool,title:bool) -> bool = false, children && same && (source || title);
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_menu_match(rows:*const u8,count:usize,kind:u8,selected:isize,repeat:bool,plain:bool)->isize {
+    guard(-1, || menu_rows(rows,count,-1,|bits| menu::match_index(bits,kind,selected,repeat,plain)))
+}
+
+control_calls! {
+    fn loom_route_wheel(p:u64,m:u64,t:bool,r:bool,coasting:bool,c:bool,hit:i8) -> scroll::WheelRoute = scroll::WheelRoute::default(), scroll::route(p,m,t,r,coasting,c,hit);
+    fn loom_wheel_delta_x(x:f64,rtl:bool) -> f64 = x, if rtl {-x} else {x};
+    fn loom_scroll_destination(to:f64,shown:f64,current:f64,limit:f64,bottom:bool,aim:f64,explicit:bool) -> f64 = to, scroll::destination(to,shown,current,limit,bottom,aim,explicit);
+    fn loom_scroll_decision(target:f64,old:f64,animated:bool,duration:f64) -> scroll::ScrollDecision = scroll::ScrollDecision::default(), scroll::decision(target,old,animated,duration);
+    fn loom_scroll_install(d:f64,r:f64) -> bool = false, d!=0. && r>0.;
+    fn loom_scroll_visible(y:f64,residual:f64) -> f64 = y, y+residual;
+    fn loom_scroll_rate(rate:isize,present:bool) -> isize = 60, if present {rate} else {60};
+    fn loom_scroll_area(scroll:bool,pager:bool,limit:f64) -> bool = false, scroll && !pager && limit>0.;
+    fn loom_scroll_elastic(value:f64,limit:f64) -> f64 = 0., value-loom_motion::clamped(value,limit);
+    fn loom_scroll_settle(view:scroll::Viewport) -> i8 = -1, { let mut p=view.position(); if p.horizontal {-1} else { p.settle(p.value); i8::from(p.sticks_to_bottom) } };
+    fn loom_pin_state(held:bool,bottom:bool,sticky:bool,rtl:bool,value:f64,limit:f64,height:f64,lead:f64,top:f64,end:f64,padding:f64) -> scroll::Pin = scroll::Pin::default(), scroll::pin(held,bottom,sticky,rtl,value,limit,height,lead,top,end,padding);
+    fn loom_pin_target(value:f64,before:f64,after:f64,elastic:bool,rtl:bool,old:f64,new:f64) -> f64 = value, scroll::pin_target(value,before,after,elastic,rtl,old,new);
+    fn loom_pin_rows(edge:bool,held:bool) -> bool = false, !edge && !held;
+    fn loom_pin_bottom(edge:bool,bottom:bool,populated:bool) -> bool = false, edge && bottom && populated;
+    fn loom_pin_placed(count:isize,laid:bool,offsets:isize,heights:isize) -> bool = false, count>0 && laid && offsets==count && heights==count;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_glide_project(times:*mut f64,count:usize,offsets:*mut f64,length:usize,position:f64,hold:f64)->f64 {
+    guard(f64::NAN,||{
+        if count<2 || count>1_000_001 || length>1_000_000 || overlaps(times,count,offsets,length) {return f64::NAN;}
+        lend_written(times,count,|times|{
+            lend_written(offsets,length,|offsets|{
+                times.zip(offsets).and_then(|(times,offsets)|loom_runtime::controls::track::GlideTrack::project(times,offsets,position,hold)).unwrap_or(f64::NAN)
+            })
+        })
+    })
+}
+
+control_calls! {
+    fn loom_pin_steps(span:f64) -> usize = 1, loom_runtime::controls::track::pin_steps(span);
+    fn loom_pin_time(begin:f64,span:f64,i:usize,count:usize) -> f64 = begin, begin+span*i as f64/count as f64;
+    fn loom_pin_offset(from:f64,progress:f64) -> f64 = 0., -from*(1.-progress);
+    fn loom_glide_blend_from(moved:f64,from:f64,begin:f64,duration:f64,start:f64) -> f64 = moved, moved+scroll::blend(from,begin,duration,start);
+    fn loom_trail_match(t:f64,old:f64,y:f64,position:f64,base:f64) -> bool = false, !((t-old).abs()>0.000001 || (y+base-position).abs()>0.001);
+    fn loom_trail_span(last:f64,first:f64) -> f64 = 0., (last-first).max(1./240.);
+    fn loom_trail_step(base:f64,previous:f64) -> f64 = 0., previous-base;
+}
+
+control_calls! {
+    fn loom_find_clip(plain:bool,root:bool,clips:bool,scroll:bool,scrolled:bool,viewport:bool,radius:f64) -> find_text::Clip = find_text::Clip::default(), find_text::clip(plain,root,clips,scroll,scrolled,viewport,radius);
+    fn loom_find_cut(rect:ControlRect,clip:ControlRect,x:f64,y:f64,glyph:bool) -> ControlRect = ControlRect::default(), find_text::clipped(rect,clip,x,y,glyph);
+    fn loom_find_upright(x:f64,y:f64,xy:f64,yx:f64) -> bool = false, (xy-y).abs()<0.0001 && (yx-x).abs()<0.0001;
+    fn loom_find_visit(budget:isize,hidden:bool,opacity:f64,lazy:bool,children:isize,rows:isize,text:bool) -> find_text::Visit = find_text::Visit::default(), find_text::visit(budget,hidden,opacity,lazy,children,rows,text);
+    fn loom_find_budget(maximum:isize) -> isize = 0, maximum.clamp(0,1_048_576);
+    fn loom_find_current(pending:bool,same:bool) -> bool = false, !pending && same;
+    fn loom_find_access(trusted:bool,pending:bool,hidden:bool,blocked:bool) -> bool = false, trusted && !pending && !hidden && !blocked;
+    fn loom_find_valid(same:bool,theme:isize,previous:isize,generation:u64,initial:u64,width:f64,height:f64,w:f64,h:f64) -> bool = false, same && theme==previous && generation==initial && width==w && height==h;
+    fn loom_find_first_line(height:f64,viewport:f64,bottom:f64) -> bool = false, height>viewport-bottom;
+    fn loom_find_center(mid:f64,view:f64,content:f64,offset:f64) -> f64 = 0., find_text::center(mid,view,content,offset);
+    fn loom_find_record(i:isize,n:isize) -> bool = false, i>=0 && i<n;
+}
+
+control_calls! {
+    fn loom_find_scope(lazy:bool,inactive:bool,list:bool,grid:bool,resources:bool) -> bool = false, lazy && !inactive && list && !grid && !resources;
+    fn loom_find_visible(hidden:bool,opacity:f64,pager:bool) -> bool = false, !hidden && opacity>0. && !pager;
+    fn loom_find_moving(effects:bool,scale:f64,x:f64,y:f64,angle:f64) -> bool = true, effects || scale!=1. || x!=1. || y!=1. || angle!=0.;
+    fn loom_find_static(moves:bool,clip:bool,scroll:bool) -> bool = false, !moves && (!clip || scroll);
+    fn loom_find_row_target(row:f64,top:f64,position:f64,height:f64) -> f64 = position, row-top+position-height/2.;
+    fn loom_find_cache(observed:bool,evaluate:bool,image:bool) -> bool = false, observed && !evaluate && !image;
+}
+
+control_calls! {
+    fn loom_nav_push(animated:bool,depth:isize,clear:bool,empty:bool,immediate:bool,always:bool,primary:bool,main:bool) -> nav::Stack = nav::Stack::default(), nav::push(animated,depth,clear,empty,immediate,always,primary,main);
+    fn loom_nav_change(attached:bool,motion:bool,push:bool,swiping:bool,remove:bool,inset:f64) -> nav::Stack = nav::Stack::default(), nav::change(attached,motion,push,swiping,remove,inset);
+    fn loom_nav_back(animated:bool,empty:bool,always:bool,forced:bool) -> bool = false, forced || always || (animated && !empty);
+    fn loom_nav_key(locked:bool,covered:bool,depth:isize) -> nav::KeyRoute = nav::KeyRoute::default(), nav::key_route(locked,covered,depth);
+    fn loom_nav_depart(in_stack:bool,animated:bool,left:f64,previous:f64,known:bool) -> u8 = 1, nav::departure(in_stack,animated,left,previous,known);
+    fn loom_nav_release(shown:bool,replaced:bool,animated:bool) -> u8 = 0, if !shown || !replaced {0} else if animated {2} else {1};
+    fn loom_nav_target(close:bool,empty:bool,index:isize,specified:bool,depth:isize,locked:bool,at_root:bool) -> isize = -1, nav::target(close,empty,index,specified,depth,locked,at_root);
+    fn loom_nav_remove(root:bool,index:isize,specified:bool,depth:isize,opens:bool) -> u8 = 0, nav::removal(root,index,specified,depth,opens);
+    fn loom_nav_kept(index:isize) -> isize = 1, index.saturating_add(1);
+    fn loom_nav_frame(input:nav::Layout) -> nav::PageFrame = nav::PageFrame::default(), input.frame();
+    fn loom_nav_initial(frame:ControlRect,left:f64,top:f64) -> ControlRect = ControlRect::default(), nav::initial(frame,left,top);
+    fn loom_nav_columns(w:f64,l:f64,t:f64,k:f64,rtl:bool,own:f64,host:f64,reserved:bool,hosted:bool) -> nav::Columns = nav::Columns::default(), nav::columns(w,l,t,k,rtl,own,host,reserved,hosted);
+    fn loom_nav_advance(sample:nav::Sample,phase:u8,event:u64,x:f64,y:f64,time:f64,inverted:bool,rtl:bool,width:f64,flings:bool) -> nav::SwipeUpdate = nav::SwipeUpdate::default(), nav::advance(sample,phase,event,x,y,time,inverted,rtl,width,flings);
+    fn loom_nav_swipe(back:bool,phase:u8,moving:bool,covered:bool,claimed:bool) -> u8 = 0, if !back || (phase==1 && (moving || covered || claimed)) {0}else{phase};
+}
+
+control_calls! {
+    fn loom_nav_stage(push:bool,interactive:bool,duration:f64) -> nav::FadePlan = nav::FadePlan::default(), nav::staging(push,interactive,duration);
+    fn loom_nav_park(push:bool,attached:bool) -> bool = false, loom_motion::pages::Staging::new(push,false,0.).parks_before_attach(attached);
+    fn loom_nav_step(current:ControlRect,target:ControlRect,animated:bool,layer:bool) -> u8 = 0, nav::frame_step(current,target,animated,layer);
+    fn loom_nav_resize(y:f64,shown:ControlRect,placed_y:f64,placed:ControlRect) -> u8 = 0, nav::frame_change(y,shown,placed_y,placed);
+    fn loom_nav_back_plan(stage:nav::Stage,active:nav::Route,previous:nav::Route,shift:f64) -> nav::BackPlan = nav::BackPlan::default(), nav::back(stage,active,previous,shift);
+}
+
+control_calls! {
+    fn loom_nav_stage_change(m:f64,t:f64,r:bool,f:f64,d:f64,a:bool) -> u8 = 0, nav::stage_change(m,t,r,f,d,a);
+    fn loom_nav_header(reserved:f64,bottom:f64,height:f64,real:f64) -> nav::Header = nav::Header::default(), nav::header(reserved,bottom,height,real);
+    fn loom_nav_dismiss(top:f64,height:f64) -> f64 = f64::NAN, loom_motion::pages::HeaderRows::dismissal(top,height).unwrap_or(f64::NAN);
+    fn loom_nav_corners(bl:bool,br:bool,tr:bool,tl:bool,r:f64,s:f64) -> ControlRect = ControlRect::default(), nav::corners(bl,br,tr,tl,r,s);
+    fn loom_nav_landing(frame:ControlRect,viewport:ControlRect,area:f64,x:f64,y:f64) -> f64 = 0., nav::landing(frame,viewport,area,x,y);
+    fn loom_nav_moves(w:f64,h:f64) -> bool = false, loom_motion::modal::ModalMorphRun::moves_content(loom_motion::Size{width:w,height:h});
+    fn loom_nav_morph(reduced:bool,content:bool,control:ControlRect,modal:ControlRect) -> bool = false, loom_motion::modal::ModalMorphRun::can_start(reduced,content,control.menu_rect(),modal.menu_rect());
+    fn loom_nav_stop(g:isize,now:isize,opening:bool,lands:bool) -> u8 = 0, if g!=now{0}else if opening || lands {2}else{1};
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_row_range(index:isize,count:isize,reach:isize,first:isize,rows:*const u8,n:usize,lazy:bool,headers:*const usize,h:usize)->nav::RowRange {
+    guard(nav::NO_RANGE,||lend(rows,n,|rows|lend(headers,h,|headers|{
+        let (Some(rows),Some(headers))=(rows,headers) else{return nav::NO_RANGE};
+        nav::row_range(index,count,reach,first,rows,lazy.then_some(headers))
+    })))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_row_target(x:f64,y:f64,mirror:f64,leading:f64,top:f64,horizontal:bool,grid:bool,lazy:bool,hole:isize,slots:*const ControlRect,n:usize)->nav::RowHit {
+    guard(nav::NO_HIT,||lend(slots,n,|slots|slots.map_or(nav::NO_HIT,|slots|nav::row_target(x,y,mirror,leading,top,horizontal,grid,lazy,hole,slots))))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_lift_extent(slots:*const ControlRect,n:usize)->ControlRect {
+    guard(ControlRect::default(),||lend(slots,n,|slots|slots.map_or_else(ControlRect::default,nav::lift_extent)))
+}
+
+control_calls! {
+    fn loom_next_row(index:isize,hole:isize,low:isize,high:isize,lazy:bool) -> isize = hole, nav::next_row(index,hole,low,high,lazy);
+    fn loom_row_fate(busy:bool,current:bool,phase:u8) -> u8 = 0, nav::row_fate(busy,current,phase);
+    fn loom_row_emit(emit:bool,from:isize,to:isize,current:bool) -> bool = false, emit && from!=to && current;
+    fn loom_lift_shift(x:f64,y:f64,dx:f64,dy:f64) -> ControlRect = ControlRect::default(), ControlRect{x:x-dx,y:y-dy,..ControlRect::default()};
 }

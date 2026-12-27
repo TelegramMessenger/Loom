@@ -489,9 +489,9 @@ fn keyframes_drive_the_stroke_of_a_mask_without_drawing_a_border() {
         ("strokeEnd", end), ("lineWidth", width), ("duration", Input::Double(1.0)), ("curve", Input::Text("linear")),
     ]);
     let mut fx = page.effects.remove(&dot).unwrap();
-    std::sync::Arc::make_mut(&mut fx).mask = Some(MaskOperand::Path {
+    std::sync::Arc::make_mut(&mut fx).extra_mut().mask = Some(Box::new(MaskOperand::Path {
         trim: None, data: "M0 0 L12 12".into(), outline: vec![], stroke: 8., cap: Cap::Round, join: Join::Round, even_odd: false,
-    });
+    }));
     page.effects.insert(dot, fx);
     let size = Size { width: 420., height: 300. };
     let mut scene = Scene::default();
@@ -526,9 +526,9 @@ fn a_new_path_mask_starts_its_existing_stroke_keyframes() {
     assert!(scene.masks.is_empty());
 
     let mut fx = page.effects.remove(&dot).unwrap();
-    std::sync::Arc::make_mut(&mut fx).mask = Some(MaskOperand::Path {
+    std::sync::Arc::make_mut(&mut fx).extra_mut().mask = Some(Box::new(MaskOperand::Path {
         trim: None, data: "M0 0 L12 12".into(), outline: vec![], stroke: 4., cap: Cap::Round, join: Join::Round, even_odd: false,
-    });
+    }));
     page.effects.insert(dot, fx);
     page.repaint(dot);
     for (time, end) in [(5., 0.), (5.5, 0.5)] {
@@ -552,9 +552,9 @@ fn returning_path_mask_keeps_the_phase_of_its_repeating_stroke() {
         ("strokeEnd", end), ("duration", Input::Double(1.0)), ("repeat", Input::Bool(true)), ("curve", Input::Text("linear")),
     ]);
     let mut fx = page.effects.remove(&dot).unwrap();
-    std::sync::Arc::make_mut(&mut fx).mask = Some(MaskOperand::Path {
+    std::sync::Arc::make_mut(&mut fx).extra_mut().mask = Some(Box::new(MaskOperand::Path {
         trim: None, data: "M0 0 L12 12".into(), outline: vec![], stroke: 4., cap: Cap::Round, join: Join::Round, even_odd: false,
-    });
+    }));
     page.effects.insert(dot, fx);
     let size = Size { width: 420., height: 300. };
     page.scene_at(Stage::at(0.0), size, Grid::default(), &mut Scene::default());
@@ -927,6 +927,32 @@ fn an_offset_row_sleeps_on_both_sides_of_the_window_and_is_seen_between_them() {
 }
 
 #[test]
+fn a_dot_that_sleeps_outside_moves_again_when_its_clock_goes_back() {
+    let mut rows = Rows::new(2);
+    let (root, dots) = (rows.root, rows.dots.clone());
+    let [outer, dot] = dots[..] else { panic!() };
+    let way = [Input::Double(-600.), Input::Double(0.)];
+    for page in &mut rows.pages {
+        page.layout.tree.set_children(root, &[outer]);
+        page.layout.tree.set_children(outer, &[dot]);
+        page.layout.tree.put(outer, Frame { x: 200., y: 150., width: 12., height: 12. });
+        page.layout.tree.put(dot, Frame { x: 0., y: 600., width: 12., height: 12. });
+        animate(page, dot, &[("y", Input::List(&way)), ("duration", Input::Double(0.2))]);
+    }
+    rows.show("the start");
+    assert!(rows.draws(dot));
+    (0..30).for_each(|_| _ = rows.show("the end"));
+    assert!(!rows.draws(dot) && rows.scenes[0].wake.is_none());
+    assert!(rows.show("the end") > 0);
+    for page in &mut rows.pages {
+        page.follow_clock(outer, -0.5);
+        page.effects.insert(outer, Effects { time_offset: -0.5, ..Default::default() }.into());
+    }
+    rows.show("its clock went back");
+    assert!(rows.draws(dot) && rows.scenes[0].wake.is_some());
+}
+
+#[test]
 fn a_dot_that_wakes_its_row_lets_the_others_sleep_on() {
     let mut rows = Rows::new(8);
     let (root, dots) = (rows.root, rows.dots.clone());
@@ -971,7 +997,9 @@ fn what_has_no_sure_bounds_counts_as_near() {
     assert_eq!(posed(aside([0., 1e300])), EVERYWHERE);
     let copied = still(&|page, dot| {
         let copies = Replicas { count: 3, offset: [0.; 2], rotation: 12., scale: 1., delay: 0., opacity_step: 0. };
-        page.effects.insert(dot, Effects { replicas: Some(copies), ..eased(0.4) }.into());
+        let mut fx = eased(0.4);
+        fx.extra_mut().replicas = Some(Box::new(copies));
+        page.effects.insert(dot, fx.into());
     });
     assert_eq!(copied, EVERYWHERE);
     for (offset, near) in [([0., 200.], false), ([200., 0.], true)] {

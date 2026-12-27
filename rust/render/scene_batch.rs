@@ -116,6 +116,7 @@ struct Painter<'a> {
     departing: Vec<bool>,
     image_blur: Option<(u32, Picture, f64)>,
     blurs: usize,
+    slides: bool,
 }
 
 pub(super) struct Trace {
@@ -135,7 +136,7 @@ pub(super) fn page(
         return Err(Error::Limit);
     }
     let (mut painter, canvas) = Painter::new(frame, scene, t, alpha)?;
-    super::exit_groups::walk(batch, scene, 0..scene.body(), |batch, range| painter.walk(batch, range, canvas))?;
+    super::exit_groups::walk(batch, scene, 0..scene.body(), canvas.alpha, |batch, range| painter.walk(batch, range, canvas))?;
     if batch.hosted_depth == 0 {
         for (drawn, &(_, picture)) in painter.departing.iter().zip(frame.resources.departing_before()) {
             if !*drawn {
@@ -571,6 +572,7 @@ impl<'a> Painter<'a> {
             image_blur: None,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
+            slides: !scene.exits.slides.is_empty(),
         };
         let canvas = Canvas {
             t,
@@ -591,7 +593,7 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         canvas: Canvas,
     ) -> Result<(), Error> {
-        if batch.hosted_depth > 0 || self.scene.swap_parts().is_empty() {
+        if batch.hosted_depth > 0 || self.scene.swap_parts().is_empty() && !self.slides {
             return self.walk_steps(batch, range, canvas);
         }
         batch.marks.depth += 1;
@@ -705,26 +707,21 @@ impl Painter<'_> {
             [x * t.a + y * t.c, x * t.b + y * t.d]
         };
         let card = || {
-            let commands = &self.scene.commands[at..end];
-            let mut card = commands
-                .iter()
-                .take_while(|c| c.element == commands[0].element)
-                .find_map(|c| match c.step {
-                    Step::Fill { shell, .. }
-                    | Step::Shade { shell, .. }
-                    | Step::Group {
-                        effect: Effect::Clip(shell),
-                        ..
-                    } => Some(shape(shell)),
-                    _ => None,
-                })
-                .unwrap_or_else(|| BoxShape {
-                    frame: self.bounds(at..end),
-                    ..Default::default()
-                });
-            card.frame = canvas.t.bounds(card.frame);
-            card.radii = card.radii.map(|r| r * canvas.t.magnitude() as f32);
-            card
+            let own = self.scene.commands[at].element;
+            let (mut place, mut alpha) = (canvas.t, canvas.alpha);
+            for command in self.scene.commands[at..end].iter().take_while(|c| c.element == own) {
+                match command.step {
+                    Step::Group { effect: Effect::Transform(t), end: last } if last as usize == end => place = placed(t).then(place),
+                    Step::Group { effect: Effect::Opacity(by), end: last } if last as usize == end => alpha *= by,
+                    Step::Group { end: last, .. } if last as usize == end => {}
+                    _ => break,
+                }
+            }
+            let mut card = shape(swap.shell);
+            card.frame = place.bounds(card.frame);
+            let scale = place.magnitude();
+            card.radii = card.radii.map(|r| r * scale as f32);
+            super::swap_groups::Card { shape: card, scale, alpha }
         };
         let card = swap
             .motion
@@ -885,7 +882,7 @@ impl Painter<'_> {
         }
         let still = Affine { tx: outer.t.tx, ty: outer.t.ty, ..canvas.t };
         if stage == 1 && still == outer.t && (canvas.t.tx, canvas.t.ty) != (outer.t.tx, outer.t.ty) {
-            return super::exit_groups::walk(batch, scene, at..end, |batch, range| self.walk(batch, range, canvas));
+            return super::exit_groups::walk(batch, scene, at..end, canvas.alpha, |batch, range| self.walk(batch, range, canvas));
         }
         look.fades = canvas.alpha < outer.alpha * 0.999 && !self.is_plain(at, end, own);
         if look.blur > 0. && look.deep.is_none()
@@ -913,7 +910,7 @@ impl Painter<'_> {
     }
 
     fn is_plain(&self, at: usize, end: usize, own: u32) -> bool {
-        let command = self.scene.commands[at];
+        let Some(command) = self.scene.commands.get(at) else { return false };
         end == at + 1
             && command.element == own
             && !self.layout.is_some_and(|layout| layout.moves(own))
@@ -1102,7 +1099,7 @@ impl Painter<'_> {
             && !(uniform(t) && self.turns_exactly(range.clone()));
         if turns {
             let mut body = |batch: &mut Batch<'_>, inner: Canvas| {
-                self.inner(batch, range.start, range.end, inner)
+                self.dressed(batch, range.clone(), inner)
             };
             if turned(look.origin, None, batch, canvas, &mut body)? {
                 return Ok(());
@@ -1113,19 +1110,31 @@ impl Painter<'_> {
                 alpha: 1.,
                 ..canvas
             };
-            self.inner(batch, range.start, range.end, inner)?;
+            let before = batch.sources.len();
+            self.dressed(batch, range.clone(), inner)?;
+            super::exit_groups::preserve(&mut batch.sources[before..]);
             if layer::loom_fade_end(canvas.alpha as f32) {
                 return Ok(());
             }
+            batch.sources.truncate(before);
             #[cfg(feature = "capture")]
             {
                 let previous = std::mem::replace(&mut batch.retrying, true);
-                let result = self.inner(batch, range.start, range.end, canvas);
+                let result = self.dressed(batch, range, canvas);
                 batch.retrying = previous;
                 return result;
             }
         }
-        self.inner(batch, range.start, range.end, canvas)
+        self.dressed(batch, range, canvas)
+    }
+
+    fn dressed(&mut self, batch: &mut Batch<'_>, range: std::ops::Range<usize>, canvas: Canvas) -> Result<(), Error> {
+        let scene = self.scene;
+        let own = range.start.checked_sub(1).and_then(|at| scene.commands.get(at)).map(|look| look.element);
+        let Some(own) = own.filter(|&own| scene.exits.is_open(own)) else {
+            return self.inner(batch, range.start, range.end, canvas);
+        };
+        super::exit_groups::clipped(batch, scene, own, range, canvas.alpha, |batch, range| self.walk(batch, range, canvas))
     }
 
     fn projected(
@@ -1291,7 +1300,7 @@ impl Painter<'_> {
                         canvas.t = moved(x, y).then(canvas.t);
                     }
                     let draw = |painter: &mut Self, batch: &mut Batch<'_>| {
-                        super::exit_groups::clipped(batch, painter.scene, command.element, body.clone(), |batch, range| painter.walk(batch, range, canvas))
+                        super::exit_groups::clipped(batch, painter.scene, command.element, body.clone(), canvas.alpha, |batch, range| painter.walk(batch, range, canvas))
                     };
                     let result = match bend {
                         Some(bend) => self.bent(batch, bend, draw),

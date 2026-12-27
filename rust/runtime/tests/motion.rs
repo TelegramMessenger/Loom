@@ -105,6 +105,7 @@ fn replay(text: &str) -> usize {
             let stage = Stage::at(time);
             page.scene_at(stage, VIEWPORT, Grid::default(), &mut scene);
             assert!(scene.is_complete());
+            assert!(scene.missing.is_empty(), "{:?}", scene.missing);
             let mut elements = BTreeMap::new();
             visit(&page, &session, page.root(), &mut elements);
             loop {
@@ -159,6 +160,7 @@ fn moving_values_are_the_same_as_in_swift() {
     assert_eq!(replay(include_str!("fixtures/motion.txt")), 4 * 14 * 9);
     assert!(replay(include_str!("fixtures/motion-parts.txt")) > 700);
     assert!(replay(include_str!("fixtures/motion-updates.txt")) > 1200);
+    assert_eq!(replay(include_str!("fixtures/view-clock.txt")), 15 * 10);
     if let Ok(path) = std::env::var("MOTION") {
         println!("{} values", replay(&std::fs::read_to_string(path).unwrap()));
     }
@@ -578,5 +580,43 @@ fn a_motion_that_begins_just_outside_the_window_is_in_its_middle_when_it_comes_i
         } else {
             assert!(tones.len() == 2 && tones.iter().all(|&tone| (0.1..0.95).contains(&tone)), "{tones:?}");
         }
+    }
+}
+
+#[test]
+fn the_sides_of_a_border_move_with_their_view() {
+    let text = include_str!("fixtures/moving-sides.txt");
+    let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());
+    for (right_to_left, edge) in [(false, 0.0), (true, 136.0)] {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        page.layout.right_to_left = right_to_left;
+        let mut scene = Scene::default();
+        let mut draw = |page: &mut PageLayout, session: &mut Session<'_>, time: f64| {
+            page.show(session, &mut Cells, VIEWPORT).unwrap();
+            page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+            let mut elements = BTreeMap::new();
+            visit(page, session, page.root(), &mut elements);
+            let line = scene.commands.iter().filter(|command| command.element == elements["line"]);
+            let line: Vec<_> = line.filter_map(|command| match command.step {
+                Step::Fill { shell, .. } => Some(shell.frame),
+                _ => None,
+            }).collect();
+            let sides = scene.commands.iter().find_map(|command| match command.step {
+                Step::Path { path, .. } if command.element == elements["box"] => scene.outline(path),
+                _ => None,
+            });
+            let sides = sides.map(|sides| sides.prefix().unwrap().0.points.clone());
+            (line.last().unwrap().height, sides)
+        };
+        assert_eq!(draw(&mut page, &mut session, 1.0), (2.0, None));
+        session.step(&[Event::Handler("turn", &[Input::Int(1)])]).unwrap();
+        draw(&mut page, &mut session, 1.0);
+        let (top, sides) = draw(&mut page, &mut session, 1.5);
+        assert!((top - 4.0).abs() < 1e-9);
+        let corners = [[0.0, 59.0], [140.0, 59.0], [140.0, 65.0], [0.0, 65.0], [edge, 0.0], [edge + 4.0, 0.0], [edge + 4.0, 59.0], [edge, 59.0]];
+        let sides = sides.unwrap();
+        assert!(sides.len() == 8 && sides.iter().flatten().zip(corners.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-6), "{sides:?}");
+        assert_eq!(draw(&mut page, &mut session, 2.1), (6.0, None));
     }
 }

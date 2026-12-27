@@ -9,7 +9,7 @@ mod known_part;
 mod picture_size;
 mod idle;
 mod inspection;
-pub use inspection::{ComponentCall, DebugSymbols, SourceSite};
+pub use inspection::{ComponentCall, DebugSymbols, ExpressionSymbol, SourceSite};
 use inspection::ViewSites;
 mod lint;
 mod modifiers;
@@ -142,10 +142,12 @@ impl Scope {
     }
 
     pub(crate) fn set_local(&self, name: &str, index: i32) {
+        let name = &*loom_strings::canonical(name);
         self.0.locals.borrow_mut().insert(name.to_owned(), index);
     }
 
     pub(crate) fn set_param(&self, name: &str, value: Ast, scope: Scope) {
+        let name = &*loom_strings::canonical(name);
         self.0.params.borrow_mut().insert(name.to_owned(), (Rc::new(value), scope));
     }
 
@@ -158,6 +160,7 @@ impl Scope {
     }
 
     pub(crate) fn set_type(&self, name: &str, ty: Option<LoomType>) {
+        let name = &*loom_strings::canonical(name);
         let mut types = self.0.local_types.borrow_mut();
         match ty {
             Some(ty) => types.insert(name.to_owned(), ty),
@@ -182,6 +185,7 @@ impl Scope {
     }
 
     pub(crate) fn lookup_type(&self, name: &str) -> Option<LoomType> {
+        let name = &*loom_strings::canonical(name);
         if let Some(ty) = self.0.local_types.borrow().get(name) {
             return Some(ty.clone());
         }
@@ -212,6 +216,7 @@ impl Scope {
     }
 
     pub(crate) fn lookup_local(&self, name: &str) -> Option<i32> {
+        let name = &*loom_strings::canonical(name);
         if let Some(&l) = self.0.locals.borrow().get(name) {
             return Some(l);
         }
@@ -231,6 +236,7 @@ impl Scope {
     }
 
     pub(crate) fn declares_own(&self, name: &str) -> bool {
+        let name = &*loom_strings::canonical(name);
         if self.0.locals.borrow().contains_key(name) || self.0.params.borrow().contains_key(name) {
             return true;
         }
@@ -238,6 +244,7 @@ impl Scope {
     }
 
     pub(crate) fn lookup_param(&self, name: &str) -> Option<(Rc<Ast>, Scope)> {
+        let name = &*loom_strings::canonical(name);
         if self.0.locals.borrow().contains_key(name) {
             return None;
         }
@@ -261,16 +268,19 @@ impl Scope {
     }
 
     fn mark_let(&self, name: &str) {
+        let name = &*loom_strings::canonical(name);
         self.0.local_bindings.borrow_mut().insert(name.to_owned(), LocalBinding::Let);
     }
 
     fn declares_let(&self, name: &str) -> bool {
+        let name = &*loom_strings::canonical(name);
         if let Some(kind) = self.0.local_bindings.borrow().get(name) { return *kind == LocalBinding::Let; }
         if self.0.locals.borrow().contains_key(name) || self.0.params.borrow().contains_key(name) { return false; }
         self.0.parent.as_ref().is_some_and(|parent| parent.declares_let(name))
     }
 
     pub(crate) fn lookup_mutable(&self, name: &str) -> Option<i32> {
+        let name = &*loom_strings::canonical(name);
         if let Some(&l) = self.0.locals.borrow().get(name) {
             return (self.0.local_bindings.borrow().get(name) == Some(&LocalBinding::Var)).then_some(l);
         }
@@ -281,6 +291,7 @@ impl Scope {
     }
 
     pub(crate) fn bind_local(&self, name: &str, mutable: bool) {
+        let name = &*loom_strings::canonical(name);
         self.0.params.borrow_mut().remove(name);
         let index = self.local_count();
         self.0.locals.borrow_mut().insert(name.to_owned(), index);
@@ -293,6 +304,7 @@ impl Scope {
     }
 
     pub(crate) fn bind_constant(&self, name: &str, value: Value, constants: &Scope) {
+        let name = &*loom_strings::canonical(name);
         self.0.locals.borrow_mut().remove(name);
         self.0.local_bindings.borrow_mut().remove(name);
         self.set_param(name, Ast::Literal(value), constants.clone());
@@ -1311,9 +1323,9 @@ impl<'a> Codegen<'a> {
                 Some(
                     Stmt::Emit(..) | Stmt::Append(..) | Stmt::Remove(..) | Stmt::Toggle(..) | Stmt::CancelTimer(..),
                 ) => {
-                    if let Some(Ast::Call(callee, _, _)) = self.pure_declaration(name).map(|f| &*f.body) {
+                    if let Some(Ast::Call(callee, args, _)) = self.pure_declaration(name).map(|f| &*f.body) {
                         break self.pure_declaration(&self.symbol(callee, 0)).is_none()
-                            && self.enum_constructor(callee, &Scope::root(0)).is_none();
+                            && self.enum_constructor(callee, args, &Scope::root(0)).is_none();
                     }
                     break true;
                 }
@@ -1423,6 +1435,12 @@ impl<'a> Codegen<'a> {
         }
         for f in pure_functions.iter().filter(|f| !higher_order(&f.name)) {
             let Some(&(index, _)) = self.user_functions.get(&f.name) else { continue };
+            let module = self.origin(&f.name);
+            if self.retain_expressions
+                && let Some(sites) = &mut self.view_sites
+            {
+                sites.note_function(index, &f.name, f.loc, module);
+            }
             let index = index as usize;
             if let Some(notes) = &mut self.notes {
                 notes.within = Some(f.name.clone());
@@ -1439,7 +1457,18 @@ impl<'a> Codegen<'a> {
         if let Some(notes) = &mut self.notes {
             notes.within = None;
         }
+        if let Some(sites) = &mut self.view_sites {
+            sites.function = None;
+        }
         Ok(())
+    }
+
+    fn note_lambda(&mut self, index: i32, what: std::fmt::Arguments<'_>, loc: Location, module: i32) {
+        if self.retain_expressions
+            && let Some(sites) = &mut self.view_sites
+        {
+            sites.note_lambda(index, what, loc, module);
+        }
     }
 
     fn function_code(&mut self, f: &PureFunction) -> Result<Vec<Instr>> {

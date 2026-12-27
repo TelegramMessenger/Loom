@@ -134,6 +134,56 @@ fn measured_page_text_reaches_the_window_and_its_retained_scene() {
 }
 
 #[test]
+fn what_moves_inside_a_leaving_row_keeps_moving() {
+    assert_eq!(leaving(0, false), [[[20, 0, 30, 10], [0, 30, 40, 50]], [[40, 0, 50, 10], [0, 30, 60, 50]]]);
+}
+
+#[test]
+fn a_leaving_row_that_moves_itself_is_moved_once() {
+    assert_eq!(leaving(10, false), [[[20, 0, 30, 10], [0, 30, 40, 50]], [[45, 0, 55, 10], [5, 30, 65, 50]]]);
+}
+
+#[test]
+fn a_leaving_shape_that_moves_and_grows_is_moved_once() {
+    let none = [100, 60, 0, 0];
+    assert_eq!(leaving(20, true), [[none, [0, 0, 20, 20]], [none, [10, 0, 50, 20]]]);
+}
+
+fn leaving(shift: i64, alone: bool) -> [[[usize; 4]; 2]; 2] {
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(100., 60., 1.).unwrap();
+    let mut resources = PageResources::default();
+    let mut boxes = Vec::new();
+    leaving_row(shift, alone, |snapshot| {
+        resources.text.prepare(snapshot, |_, _| Ok(())).unwrap();
+        let scene = resources.scene(snapshot, Prepared::default());
+        let Some(shot) = capture.render(scene.revision(), scene.frame()).unwrap() else { return };
+        let pixels: Vec<_> = shot.pixels().map(|p| [p[0], p[1], p[2]].map(i32::from)).collect();
+        let area = |ink: usize| {
+            let found = pixels.iter().enumerate().filter(|(_, p)| p[ink] > p[2 - ink] + 50).map(|(at, _)| [at % 100, at / 100]);
+            found.fold([100, 60, 0, 0], |[x, y, r, b], [px, py]| [x.min(px), y.min(py), r.max(px + 1), b.max(py + 1)])
+        };
+        boxes.push([area(2), area(0)]);
+    });
+    [boxes[0], boxes[boxes.len() - 1]]
+}
+
+pub(in super::super) fn leaving_row(shift: i64, alone: bool, mut show: impl FnMut(&loom_render::runtime::Snapshot<'_, '_>)) {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+    let hex = include_str!("tests/fixtures/leaving-row.txt").trim_end();
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect();
+    let mut host = NativeHost::default();
+    let mut surface = PageSurface { viewport: Size { width: 100., height: 60. }, ..Default::default() };
+    let state = [(SlotId(2), StateInput::Int(shift)), (SlotId(3), StateInput::Bool(alone))];
+    let mut page = Page::open_bytes(&bytes, Trust::App, &state, &[], surface, &mut host).unwrap();
+    for (now, event) in [(0., None), (1., Some((0, true))), (1., Some((1, false))), (1.5, None)] {
+        surface.now = now;
+        let events: Vec<_> = event.map(|(slot, value)| PageEvent::Set(SlotId(slot), StateInput::Bool(value))).into_iter().collect();
+        show(&page.step(&events, &[], surface, &mut host).unwrap());
+    }
+}
+
+#[test]
 #[ignore = "reads the chatlist.pane binary from the shared runtime proof"]
 fn recorded_chatlist_pane_positions_and_clips_the_hosted_rows() {
     use loom_render::{
@@ -668,6 +718,54 @@ fn a_glyph_range_draws_only_its_part_of_the_text() {
     }
 }
 
+#[test]
+fn a_view_leaves_inside_a_see_through_or_blurred_container() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d040008000573686f776e08737472656e67746804736f6674072330306666303007236666303030300e7c666164652f31",
+        "2f6c696e6561720a746f704c656164696e67000301020204000000000000e03f0303000003010100010101010102000611000311",
+        "0005040a0003500b00035000110004110005050a0003280b000328330005060013000001010f0001260100010202000302000507",
+        "1601014d01020200030200010200050701040500000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let leave = |before: [f64; 2], last: [f64; 2], after: [f64; 2]| {
+        let mut capture = Capture::open(40., 40., 1.).unwrap();
+        let mut surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..Default::default() };
+        let mut host = NativeHost::default();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let mut native = NativePage::default();
+        let mut shown = |is_shown, [strength, soft]: [f64; 2], now| {
+            surface.now = now;
+            let state = [StateInput::Bool(is_shown), StateInput::Double(strength), StateInput::Double(soft)];
+            let events: Vec<_> = state.into_iter().enumerate().map(|(slot, value)| PageEvent::Set(SlotId(slot as u32), value)).collect();
+            let snapshot = page.step(&events, &[], surface, &mut host).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            let picture = capture.expose().unwrap();
+            [picture.get_pixel(8, 8).0, picture.get_pixel(32, 32).0].map(|[r, g, b, _]| [r, g, b])
+        };
+        shown(true, before, 1.);
+        shown(true, last, 2.);
+        shown(false, after, 3.);
+        [shown(false, after, 3.5), shown(false, after, 4.5)]
+    };
+    let near = |shown: [[[u8; 3]; 2]; 2], expected: [[[u8; 3]; 2]; 2]| {
+        let colors = shown.as_flattened().as_flattened().iter().zip(expected.as_flattened().as_flattened());
+        assert!(colors.into_iter().all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (half, whole) = ([0, 128, 0], [0, 255, 0]);
+    near(leave([0.5, 0.], [0.5, 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
+    near(leave([0.5, 0.], [0.5, 0.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    near(leave([1., 0.], [1., 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
+    near(leave([1., 1.], [1., 1.], [1., 1.]), [[[128, 128, 0], whole], [whole, whole]]);
+    near(leave([1., 1.], [1., 1.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    for before in [[0.5, 0.], [1., 1.]] {
+        near(leave(before, [1., 0.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    }
+}
+
 fn clicked_link(page: &mut Page<'_>, surface: PageSurface, measure: &mut DesktopMeasurer, x: f64, y: f64) -> Option<String> {
     use loom_render::runtime::{PageInput, Point, Tap, TimedInput};
     let point = Point { x, y };
@@ -717,4 +815,73 @@ fn links_are_where_swift_finds_them() {
         }
     }
     assert!(answers > 1000, "{answers}");
+}
+
+#[test]
+fn a_text_longer_than_its_field_moves_with_its_caret_and_marks() {
+    use loom_render::{
+        page_text::{field::TextEdit, field_display::FieldUpdate},
+        runtime::{PageInput, TimedInput},
+    };
+    let hex = "4c4f4f4d0900070001711c612074657874206c6f6e676572207468616e20697473206669656c64044e616d6507236666303030300723303030303030072366666666666600000101050200000001090007210005032502001d04050412000505110005060a0003c8010b00034000000000070000";
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(100., 32., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 100., height: 32. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let identity = page.snapshot().unwrap().session.instances()[0].identity;
+    let mut native = NativePage::default();
+    let mut shown = |edit: Option<&TextEdit>| {
+        surface.now += 1.;
+        let time = surface.now;
+        let focus = TimedInput { time, event: PageInput::Focus(edit.map(|_| 0)) };
+        let update = edit.map(|edit| TimedInput { time, event: PageInput::Field(FieldUpdate { identity, edit, key_window: true }) });
+        let inputs: Vec<_> = [focus].into_iter().chain(update).collect();
+        let (snapshot, _) = page.step_inputs(&[], &inputs, surface, &mut measure, |_, _, _| unreachable!()).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        capture.expose().unwrap()
+    };
+    let columns = |image: &image::RgbaImage, rows: std::ops::Range<u32>, found: fn([u8; 4]) -> bool| -> Vec<u32> {
+        (0..100).filter(|&x| rows.clone().any(|y| found(image[(x, y)].0))).collect()
+    };
+    let caret = |image: &image::RgbaImage| columns(image, 0..32, |[r, g, b, _]| r > 200 && g < 120 && b < 120);
+    let ink = |image: &image::RgbaImage| columns(image, 8..24, |[r, g, b, _]| r < 100 && g < 100 && b < 100);
+    let mut edit = TextEdit::new("a text longer than its field", 0, false);
+    let mut at = |anchor, to| {
+        edit.select(anchor, to);
+        shown(Some(&edit))
+    };
+
+    let end = at(28, 28);
+    let [right, ..] = caret(&end)[..] else { panic!("no caret at the end") };
+    assert!((86..90).contains(&right), "{right}");
+    assert!(*ink(&end).iter().rfind(|x| **x < right).unwrap() > right - 4);
+
+    let before = at(27, 27);
+    let step = right - caret(&before)[0];
+    assert!((1..12).contains(&step), "{step}");
+    let kept = |image: &image::RgbaImage| ink(image).into_iter().filter(|x| *x < right - 14).collect::<Vec<_>>();
+    assert_eq!(kept(&before), kept(&end));
+
+    let start = at(0, 0);
+    assert_eq!(caret(&start)[0], 10);
+
+    let all = at(0, 28);
+    let chosen = columns(&all, 8..24, |[r, _, b, _]| b > 200 && r < 230);
+    assert_eq!((chosen[0], *chosen.last().unwrap()), (10, right - 1));
+    assert!(caret(&all).is_empty());
+
+    edit.select(28, 28);
+    edit.mark("WW", None);
+    let marked = shown(Some(&edit));
+    let line = (0..32).find_map(|y| {
+        let dark = columns(&marked, y..y + 1, |[r, g, b, _]| r < 100 && g < 100 && b < 100);
+        (dark.len() > 20 && dark.windows(2).all(|pair| pair[1] == pair[0] + 1)).then_some(dark)
+    });
+    let line = line.expect("no line under the marked text");
+    assert!((right - 1..=right).contains(line.last().unwrap()), "{line:?} {right}");
+
+    assert_eq!(ink(&shown(None))[..3], ink(&start)[..].iter().copied().filter(|x| *x > 10).take(3).collect::<Vec<_>>()[..]);
 }

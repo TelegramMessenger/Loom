@@ -61,12 +61,15 @@ pub struct Scroll {
     pub distance: f64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccessAction {
     Press,
     Increment,
     Decrement,
     Named(u32),
+    Swipe(u32),
+    MoveBack,
+    MoveForward,
 }
 
 pub struct Snapshot<'s, 'doc> {
@@ -90,6 +93,15 @@ struct Interaction {
     revision: u64,
 }
 
+impl Drop for Page<'_> {
+    fn drop(&mut self) {
+        if self.session.has_lazy_rows() {
+            self.session.release_row_buffers();
+            self.layout.release_row_buffers();
+        }
+    }
+}
+
 pub struct Page<'doc> {
     interaction: Option<Box<Interaction>>,
     pager_turns: Vec<Turn>,
@@ -104,6 +116,7 @@ pub struct Page<'doc> {
     revision: u64,
     failed: bool,
     host_changed: bool,
+    host_timers: bool,
     looks_ahead: bool,
     media: Option<MediaTime>,
 }
@@ -131,6 +144,7 @@ impl MediaTime {
 
 #[derive(Default)]
 struct OpenConfig {
+    deferred: bool,
     scene_only: bool,
     skip_exits: bool,
     native_loops: bool,
@@ -268,6 +282,27 @@ impl<'doc> Page<'doc> {
         wallpaper: (crate::display::HostWallpaper, i64),
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
+        Self::prepare_hosted(
+            bytes, trust, initial, streamed, bindings, environment, surface, host_insets, host_rows, wallpaper,
+            false, host,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_hosted(
+        bytes: &[u8],
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        streamed: Option<crate::session::StreamedSlots<'_>>,
+        bindings: &[crate::host::NamedBinding<'_, 'doc>],
+        environment: crate::environment::Environment<'doc>,
+        surface: Surface,
+        host_insets: Option<[f64; 2]>,
+        host_rows: Vec<HostRows>,
+        wallpaper: (crate::display::HostWallpaper, i64),
+        deferred: bool,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> std::result::Result<Self, OpenError> {
         Self::open_owned_configured(
             bytes,
             trust,
@@ -280,6 +315,7 @@ impl<'doc> Page<'doc> {
                 scene_only: true,
                 skip_exits: true,
                 native_loops: true,
+                deferred,
                 host_insets,
                 host_rows,
                 wallpaper: Some(wallpaper),
@@ -304,13 +340,14 @@ impl<'doc> Page<'doc> {
         catch_unwind(AssertUnwindSafe(|| {
             let session = if trust == Trust::App {
                 let document = cached(bytes, DecodeProfile::Bundled).map_err(OpenError::Decode)?;
-                Session::open_with_environment_and_chunks(
+                Session::create(
                     document,
                     trust,
                     initial,
                     streamed,
                     bindings,
-                    environment,
+                    !config.deferred,
+                    Some(Box::new(environment)),
                 )
                 .map_err(OpenError::Runtime)?
             } else {
@@ -354,6 +391,9 @@ impl<'doc> Page<'doc> {
         display.skip_field_labels = facts.skip_field_labels;
         let reads_media = facts.reads_media;
         let mut layout = PageLayout::default();
+        if session.has_lazy_rows() {
+            layout.reuse_row_buffers();
+        }
         if config.native_loops {
             layout.set_native_loops(true);
         }
@@ -380,12 +420,33 @@ impl<'doc> Page<'doc> {
             resources: 0,
             revision: 0,
             failed: false,
-            host_changed: false,
+            host_changed: config.deferred,
+            host_timers: config.deferred,
             looks_ahead: false,
         };
+        if config.deferred {
+            if page.session.trust() != Trust::App { page.session.suspend_sources(); }
+            return Ok(page);
+        }
         catch_unwind(AssertUnwindSafe(|| page.present(surface, host, false)))
             .unwrap_or(Err(Error::PageFault))?;
         Ok(page)
+    }
+
+    pub fn with_session<T>(
+        &mut self,
+        run: impl FnOnce(&mut Session<'doc>) -> Result<T>,
+    ) -> Result<T> {
+        if self.failed {
+            return Err(Error::PageFault);
+        }
+        let before = self.session.revision();
+        let answer = catch_unwind(AssertUnwindSafe(|| run(&mut self.session)));
+        self.host_changed |= self.session.revision() != before;
+        answer.unwrap_or_else(|_| {
+            self.failed = true;
+            Err(Error::PageFault)
+        })
     }
 
     pub fn set_native_loops(&mut self) {
@@ -460,16 +521,23 @@ impl<'doc> Page<'doc> {
                 .as_ref()
                 .is_some_and(|i| i.controls.steps_move(self.surface.now))
             || self.session.scene_moving()
+            || self.display.drawing().is_some_and(|s| s.host_physics_moving())
             || wake.is_some_and(|delay| delay <= 0.0);
         let due = [
-            self.session.next_deadline(),
-            wake.filter(|&delay| delay > 0.0)
-                .map(|delay| self.surface.now + delay),
+            if self.host_timers { None } else { self.session.next_deadline() },
+            self.display.drawing().and_then(|s| s.next(self.surface.now)),
         ]
         .into_iter()
         .flatten()
         .fold(f64::INFINITY, f64::min);
         (immediate, due)
+    }
+
+    pub fn spoken_nodes(&mut self, host: &impl AccessHost) -> Result<Vec<AccessNode>> {
+        let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
+        let mut nodes = self.layout.access(&self.session, host, focus)?;
+        self.layout.mark_focus(&mut nodes, focus, host.spoken());
+        Ok(nodes)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot<'_, 'doc>> {
@@ -568,6 +636,7 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
         }
+        self.leave_unseen_focus(host)?;
         self.snapshot()
     }
 
@@ -585,7 +654,8 @@ impl<'doc> Page<'doc> {
         let Some(node) = self.access.get(row as usize) else {
             return Ok(false);
         };
-        if revision != self.revision || !node.enabled {
+        let on_control = matches!(action, AccessAction::Press | AccessAction::Increment | AccessAction::Decrement);
+        if revision != self.revision || on_control && !node.enabled {
             return Ok(false);
         }
         let instance = node.instance;
@@ -600,7 +670,7 @@ impl<'doc> Page<'doc> {
                 .targets
                 .get(instance as usize)
                 .ok_or(Error::InvalidReference)?;
-            if target.control.disabled || target.control.busy {
+            if on_control && target.control.disabled || target.control.busy {
                 return Ok(false);
             }
             let captured = state.controls.capture_instances(self.session.instances());
@@ -626,7 +696,10 @@ impl<'doc> Page<'doc> {
                     instance,
                     direction: -1,
                 }),
-                AccessAction::Named(index) => access::perform(&mut self.session, instance, index),
+                AccessAction::Named(_)
+                | AccessAction::Swipe(_)
+                | AccessAction::MoveBack
+                | AccessAction::MoveForward => access::perform(&mut self.session, &mut self.layout, instance, action),
             }?;
             if !performed {
                 return Ok(false);
@@ -640,6 +713,9 @@ impl<'doc> Page<'doc> {
         }))
         .unwrap_or(Err(Error::PageFault));
         self.failed = result.is_err();
+        if matches!(result, Ok(true)) {
+            self.leave_unseen_focus(host)?;
+        }
         result
     }
 
@@ -809,7 +885,10 @@ impl<'doc> Page<'doc> {
                 let mut redraws = false;
                 let mut chosen = Vec::new();
                 for &change in changes {
-                    changed |= matches!(change, Change::Focus(_));
+                    changed |= matches!(
+                        change,
+                        Change::Focus(_) | Change::PressLook(_) | Change::HoverColor(_) | Change::HoverContent(_)
+                    );
                     if let Change::TouchTitles { instance, touch } = change {
                         let id = session.instances()[instance as usize].identity;
                         if let Some(scene) = self.display.drawing_mut() {
@@ -867,7 +946,8 @@ impl<'doc> Page<'doc> {
         }))
         .unwrap_or(Err(Error::PageFault));
         self.failed = result.is_err();
-        result
+        result?;
+        self.leave_unseen_focus(host)
     }
 
     fn advance(
@@ -900,7 +980,7 @@ impl<'doc> Page<'doc> {
         let mut changed = std::mem::take(&mut self.host_changed)
             || scene_frame
             || prior != self.session.revision()
-            || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
+            || self.display.drawing().and_then(|s| s.next(self.surface.now)).is_some_and(|due| surface.now >= due)
             || self.slides.moving() && self.surface.now != surface.now
             || self.layout.is_moving()
             || self.layout.awaits_rows()
@@ -933,8 +1013,31 @@ impl<'doc> Page<'doc> {
         }
         if changed {
             self.present_with_field(surface, host, false, None, captured)?;
+            self.leave_unseen_focus(host)?;
         }
         Ok(())
+    }
+
+    fn leave_unseen_focus(&mut self, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        let Some(state) = &mut self.interaction else { return Ok(()) };
+        let removed = std::mem::take(&mut state.controls.focus_is_removed) && state.controls.focus.is_none();
+        let focused = state.controls.focus.and_then(|instance| self.layout.element(instance as usize));
+        if !removed && !focused.is_some_and(|e| self.layout.is_out_of_sight(e)) {
+            return Ok(());
+        }
+        self.failed = true;
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
+            state.controls.set_focus(None);
+            let captured = state.controls.capture_instances(self.session.instances());
+            self.session.project(|session| {
+                state.actions.dispatch(session, state.view.targets(), &[Change::Focus(None)], |_, _, _| Tap::default())
+            })?;
+            self.present_with_field(self.surface, host, false, None, Some(captured))
+        }))
+        .unwrap_or(Err(Error::PageFault));
+        self.failed = result.is_err();
+        result
     }
 
     fn present(
@@ -1008,6 +1111,11 @@ impl<'doc> Page<'doc> {
             ..crate::display::Stage::at(surface.now)
         };
         if let Some(state) = &mut self.interaction {
+            let pointed = match &captured {
+                Some(captured) => captured.pointed(),
+                None => state.controls.pointed(self.session.instances()),
+            };
+            self.layout.point(&self.session, pointed)?;
             self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
         }
         self.layout.outlined_at(surface.now, self.session.revision());
@@ -1025,9 +1133,7 @@ impl<'doc> Page<'doc> {
             state.controls.rebind_instances(captured, self.session.instances());
         }
         if surface.accessibility {
-            let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
-            self.access = self.layout.access(&self.session, host, focus)?;
-            self.layout.mark_focus(&mut self.access, focus, host.spoken());
+            self.access = self.spoken_nodes(host)?;
         } else {
             self.access.clear();
         }

@@ -8,6 +8,7 @@ mod shader_tests;
 #[cfg(test)]
 mod slide_tests;
 mod particles;
+pub(crate) mod panels;
 pub(crate) mod files;
 mod places;
 mod slide;
@@ -177,6 +178,8 @@ struct Presenter {
     slide: Option<slide::Plan>,
     pictures: loom_render::scene_pictures::ScenePictures,
     files: files::Files,
+    panels: panels::Panels,
+    in_panel: bool,
     scene: Scene,
     reason: String,
     spare: Tree,
@@ -212,8 +215,38 @@ fn recycle<K, V, S: Default>(map: &mut HashMap<K, V, S>) {
     }
 }
 
+type SceneBuffers = (Vec<(u64, Node)>, Vec<Place>, Vec<loom_runtime::display::Command>);
+
+thread_local! {
+    static SCENE_BUFFERS: std::cell::Cell<Option<SceneBuffers>> = const { std::cell::Cell::new(None) };
+}
+
+impl Drop for Presenter {
+    fn drop(&mut self) {
+        let tree = &mut self.previous;
+        let bytes = tree.nodes.capacity() * size_of::<(u64, Node)>()
+            + tree.places.capacity() * size_of::<Place>()
+            + self.scene.commands.capacity() * size_of::<loom_runtime::display::Command>();
+        if bytes == 0 || bytes > 256 * 1024 {
+            return;
+        }
+        tree.nodes.clear();
+        tree.places.clear();
+        self.scene.commands.clear();
+        let _ = SCENE_BUFFERS.try_with(|slot| slot.set(Some((
+            std::mem::take(&mut tree.nodes),
+            std::mem::take(&mut tree.places),
+            std::mem::take(&mut self.scene.commands),
+        ))));
+    }
+}
+
 fn open() -> LoomBridgeAnswer {
-    keep(|_| 0, || Some(Mutex::new(Presenter::default())))
+    let mut presenter = Presenter::default();
+    if let Ok(Some(buffers)) = SCENE_BUFFERS.try_with(std::cell::Cell::take) {
+        (presenter.spare.nodes, presenter.spare.places, presenter.scene.commands) = buffers;
+    }
+    keep(|_| 0, || Some(Mutex::new(presenter)))
 }
 
 pub(crate) type Sink =
@@ -528,7 +561,7 @@ struct LayerKeys {
     sides: bool,
 }
 
-fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
+pub(crate) fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
     const PLACES: u32 = 12;
     let row = |at: usize| {
         let mut found = None;
@@ -796,7 +829,9 @@ impl Presenter {
             }
         }
         self.pictures.leaves_files = !self.files.enabled;
-        if self.pictures.prepare_with_sprites(&s, scale, false, |_, _| Ok(None), |name| self.files.sprites.get(name).cloned(), |_| Ok(None)).is_err() {
+        if !self.in_panel && self.pictures.prepare_with_sprites(&s, scale, false, |instance, factor| {
+            if self.files.enabled { self.panels.texture(&s, instance, factor) } else { Ok(None) }
+        }, |name| self.files.sprites.get(name).cloned(), |_| Ok(None)).is_err() {
             self.reason = "3D scene picture unavailable".into();
             return None;
         }
@@ -860,7 +895,7 @@ impl Presenter {
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
         let mut fill_opacity: Option<(usize, f64)> = None;
-        let mut clip_borders = std::collections::HashSet::new();
+        let mut absorbed = std::collections::HashSet::new();
         let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
         let mut toggle_track: Option<(u32, f64, f64)> = None;
         let mut dust_budget = particles::PIXEL_BUDGET;
@@ -886,7 +921,7 @@ impl Presenter {
                 groups.pop();
             }
             let copy = u64::from(copies.at(i)) << COPY_SHIFT;
-            if i < painted || clip_borders.remove(&i) {
+            if i < painted || absorbed.remove(&i) {
                 continue;
             }
             let mut panel = match cmd.step {
@@ -1104,7 +1139,7 @@ impl Presenter {
                 {
                     style.args[0] = metrics.stroke(stroke.width);
                     style.args[1..5].copy_from_slice(&stroke.color);
-                    clip_borders.insert(edge);
+                    absorbed.insert(edge);
                 }
             };
             let shimmer_band = (!outside_shimmers.contains(&cmd.element))
@@ -1517,7 +1552,7 @@ impl Presenter {
                     style.color = color;
                     style.args[..4].copy_from_slice(&disc_color);
                     style.args[5] = scale;
-                    clip_borders.insert(i + 1);
+                    absorbed.insert(i + 1);
                 }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
@@ -1750,7 +1785,7 @@ impl Presenter {
                                         style.flags |= 2;
                                         style.color = bg_color;
                                     }
-                                    clip_borders.insert(i + 1);
+                                    absorbed.insert(i + 1);
                                 }
                                 if slider_linear
                                     && let Value::Record(record) = prop_value(169)
@@ -1791,7 +1826,7 @@ impl Presenter {
                                 {
                                     style.args[0] = metrics.stroke(stroke.width);
                                     style.args[1..5].copy_from_slice(&stroke.color);
-                                    clip_borders.insert(stop as usize);
+                                    absorbed.insert(stop as usize);
                                 }
                             }
                             if path_corners {
@@ -1811,6 +1846,15 @@ impl Presenter {
                             node.resource = s.resources;
                         }
                         Effect::Composite(_) => {
+                            if item.kind == Kind::RadialProgress as u8
+                                && let Some((offset, group)) = scene.commands.get(i + 1..stop as usize)?.iter()
+                                    .enumerate().find(|(_, part)| matches!(part.step, Step::Group { .. }))
+                                && group.element == cmd.element
+                                && matches!(group.step, Step::Group { effect: Effect::Mix(Mixing::DestinationOut), end } if end == stop)
+                            {
+                                absorbed.insert(i + 1 + offset);
+                                continue;
+                            }
                             style.kind = 5;
                             style.args[0] = 1.;
                         }
@@ -2453,7 +2497,9 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
             return Some((stamp, None));
         }
         let state = &mut *state;
+        if state.stamp.is_none_or(|stamp| stamp.0 != s.session_id) { state.panels = Default::default(); }
         state.files.prepare(&s, &mut state.pictures, ctx, sink);
+        state.panels.begin();
         Some((stamp, Some(state.collect(s, scale, &mut command)?)))
     });
     let Some(Some((stamp, next))) = snapshot else {
@@ -2470,6 +2516,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         return None;
     };
     let Some(mut next) = next else { return Some(0) };
+    state.panels.submit(ctx, sink);
     let slid = state.slide.take();
     let slid = |id| slid.as_ref().is_some_and(|plan| plan.moved(id));
     let state = &mut *state;
@@ -2875,6 +2922,18 @@ fn a_page_whose_keyframes_drive_a_control_is_shown() {
     let names: Vec<_> = state.previous.nodes.iter().filter(|(_, node)| node.style.kind == 9).map(|(_, node)| node.name.as_str()).collect();
     assert_eq!(names, ["A", "A"]);
     drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_page_with_a_time_offset_is_shown() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let recorded = include_str!("../../../runtime/tests/fixtures/view-clock.txt");
+    let page = crate::page::host::tests::hosted(recorded.lines().next().unwrap().strip_prefix("page ").unwrap(), 1);
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
     assert!(crate::free(id.id) && crate::free(page));
 }
 

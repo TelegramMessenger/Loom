@@ -77,6 +77,8 @@ fn control(v: Input<'_>) -> Option<Control<'_>> {
             threshold: scalar(threshold)?.max(0.),
         },
         &[Input::Int(7)] => Control::CancelPress,
+        &[Input::Int(9), Input::Bool(rolls)] => Control::RollsWheel(rolls),
+        &[Input::Int(10)] => Control::WheelFrame,
         &[Input::Int(8), x, y, clicks] => Control::DoubleTap {
             point: point(x, y)?,
             clicks: integer(clicks)?,
@@ -184,7 +186,16 @@ pub(crate) fn accessibility_action(
                 };
                 Some((action, tap))
             }
-            (3, &[index]) => Some((AccessAction::Named(integer(index)?), Tap::default())),
+            (3..=5, &[index]) => {
+                let action = match (action, integer(index)?) {
+                    (3, index) => AccessAction::Named(index),
+                    (4, place) => AccessAction::Swipe(place),
+                    (_, 0) => AccessAction::MoveBack,
+                    (_, 1) => AccessAction::MoveForward,
+                    _ => return None,
+                };
+                Some((action, Tap::default()))
+            }
             _ => None,
         })?;
         let handle = find::<PageHandle>(id)?;

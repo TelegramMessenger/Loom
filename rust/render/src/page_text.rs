@@ -1,8 +1,9 @@
 pub use loom_runtime::layout::tree::bit::RTL;
-pub use loom_runtime::controls::{field_display, field_geometry, tokens};
+pub use loom_runtime::controls::{field, field_display, field_geometry, tokens};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
+    field_view::FieldView,
     list::{Error, MAX_COMMANDS, Picture, Revision, TextLine},
     runtime::{Align, DisplayLayer, Op, Rgba},
     search_icon::IconMark,
@@ -29,6 +30,24 @@ pub fn field_clip(
         Kind::TextField | Kind::SearchField | Kind::TokenField => Some(frame),
         _ => None,
     }
+}
+
+pub fn icon_clip(
+    layout: &crate::runtime::PageLayout,
+    layer: &DisplayLayer,
+    images: &[Picture],
+    icons: &[IconMark],
+) -> Option<(std::ops::Range<usize>, Frame)> {
+    use loom_runtime::layout::tree::Kind;
+    let clipped = match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
+        Kind::SearchField => {
+            let magnifier = crate::search_field::SearchField::magnifier(images, icons)?;
+            magnifier..magnifier + 1
+        }
+        Kind::TokenField => 0..images.len() + icons.len(),
+        _ => return None,
+    };
+    Some((clipped, layer.frame))
 }
 
 pub struct TextRequest<'a> {
@@ -152,10 +171,13 @@ fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
 }
 
 impl TextRequest<'_> {
+    pub fn block_shift(&self, width: f64) -> f64 {
+        block_shift((self.inner.width - width).max(0.), self.alignment, self.smooth_fonts)
+    }
+
     pub fn block_origin(&self, size: crate::runtime::Size) -> [f64; 2] {
         let mut origin = self.origin(size.height);
-        let free = (self.inner.width - size.width).max(0.);
-        origin[0] += block_shift(free, self.alignment, self.smooth_fonts);
+        origin[0] += self.block_shift(size.width);
         origin
     }
 
@@ -213,6 +235,7 @@ pub struct TextOutput<'a> {
     first_background: usize,
     first_spoiler: usize,
     first_picture: usize,
+    first_icon: usize,
     quote: &'a mut Option<QuoteBox>,
     backgrounds: &'a mut Vec<TextBackground>,
     spoilers: &'a mut Vec<Frame>,
@@ -222,6 +245,8 @@ pub struct TextOutput<'a> {
     pictures: &'a mut Vec<Picture>,
     icons: &'a mut Vec<IconMark>,
     slides: &'a mut SearchSlides,
+    active: Option<&'a field_display::ActiveField>,
+    view_of_field: &'a mut FieldView,
     shift: &'a mut f64,
 }
 
@@ -352,6 +377,23 @@ impl TextOutput<'_> {
         self.slides.offset(id, x, focused)
     }
 
+    pub fn field_shift(
+        &mut self,
+        area: Frame,
+        size: [f64; 2],
+        shape: &impl field_geometry::ShapedField,
+        end: usize,
+        has_suffix: bool,
+    ) -> f64 {
+        self.active
+            .filter(|active| !active.edit.multiline)
+            .map_or(0., |active| self.view_of_field.shift(active, area, size, shape, end, has_suffix))
+    }
+
+    pub fn written_icons(&self) -> &[IconMark] {
+        &self.icons[self.first_icon..]
+    }
+
     pub fn shift_query(&mut self, shift: f64) {
         *self.shift = shift;
     }
@@ -393,6 +435,7 @@ pub struct PageText {
     pictures: Vec<Picture>,
     icons: Vec<IconMark>,
     slides: SearchSlides,
+    field: FieldView,
     font_slots: Vec<u16>,
 }
 
@@ -589,6 +632,7 @@ impl PageText {
                     first_background: backgrounds,
                     first_spoiler: spoilers,
                     first_picture: pictures,
+                    first_icon: icons,
                     clip: &mut clip,
                     backgrounds: &mut self.backgrounds,
                     spoilers: &mut self.spoilers,
@@ -599,6 +643,8 @@ impl PageText {
                     pictures: &mut self.pictures,
                     icons: &mut self.icons,
                     slides: &mut self.slides,
+                    active: None,
+                    view_of_field: &mut self.field,
                     shift: &mut shift,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
@@ -670,6 +716,10 @@ impl PageText {
                     s.session,
                     layer.instance,
                 )?;
+                let active = s.layout.active_field(layer.instance);
+                if active.is_none() {
+                    self.field.leave(item.identity);
+                }
                 let field =
                     loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
                         .map_err(|_| Error::Resource)?;
@@ -717,6 +767,7 @@ impl PageText {
                             first_background: backgrounds,
                             first_spoiler: spoilers,
                             first_picture: pictures,
+                            first_icon: icons,
                             clip: &mut clip,
                             backgrounds: &mut self.backgrounds,
                             spoilers: &mut self.spoilers,
@@ -727,6 +778,8 @@ impl PageText {
                             pictures: &mut self.pictures,
                             icons: &mut self.icons,
                             slides: &mut self.slides,
+                            active,
+                            view_of_field: &mut self.field,
                             shift: &mut shift,
                         },
                     )

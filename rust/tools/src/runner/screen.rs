@@ -23,6 +23,7 @@ use loom_runtime::{
     document::decode,
     environment::{Answer, Environment, FactHost, Query},
     host::{Binding, Effect, Kind},
+    identity::InstanceId,
     model::{SlotId, Trust},
     session::{EvaluatedProperty, Event, Input, Session},
 };
@@ -153,12 +154,22 @@ pub(super) struct Screen<'a> {
     pending: Vec<Pending>,
     keyboard: Option<Box<Keyboard>>,
     time: f64,
+    pub opened: std::time::Instant,
 }
 
 impl Screen<'_> {
     pub fn run<T>(
         p: &Prepared,
         scenario: &Scenario,
+        play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        Self::run_rows(p, scenario, false, play)
+    }
+
+    pub fn run_rows<T>(
+        p: &Prepared,
+        scenario: &Scenario,
+        nearest_only: bool,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         let doc = &p.compiled;
@@ -270,7 +281,9 @@ impl Screen<'_> {
                 pending: vec![],
                 keyboard: None,
                 time: 0.,
+                opened: std::time::Instant::now(),
             };
+            screen.viewport.page.nearest_rows_only = nearest_only;
             screen.record()?;
             screen.advance(0.)?;
             play(&mut screen)
@@ -290,13 +303,20 @@ impl Screen<'_> {
             .map_err(|e| error(self.doc, e))?;
         self.record()
     }
-    pub(super) fn draw(&mut self, display: &mut Display) {
+    pub(super) fn draw(&mut self, display: &mut Display) -> bool {
         let mut stage = Stage::at(self.time / 1000.);
         stage.reduces_motion = self.reduces_motion();
         let size = self.viewport.size;
         self.viewport
             .page
-            .display_at(stage, size, Grid::default(), display);
+            .display_at(stage, size, Grid::default(), display)
+    }
+    pub(super) fn follow(&self, at: usize, identity: InstanceId) -> Option<usize> {
+        let nodes = self.runtime.instances();
+        match nodes.get(at) {
+            Some(node) if node.identity == identity => Some(at),
+            _ => nodes.iter().position(|node| node.identity == identity),
+        }
     }
     pub(super) fn layout(&mut self) -> Result<(), String> {
         for _ in 0..32 {
