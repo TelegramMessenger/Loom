@@ -25,7 +25,14 @@ use loom_runtime::{
 use loom_runtime::session::Session;
 use std::{collections::HashMap, sync::Mutex};
 
+#[derive(Default)]
+struct ScrollPlaces {
+    revision: u64,
+    range: std::ops::Range<u32>,
+}
+
 struct LivePage {
+    scrolls: ScrollPlaces,
     metrics: Measurements,
     library: std::sync::Arc<library::Library>,
     page: Page<'static>,
@@ -441,6 +448,7 @@ fn configured(
                 let missing = host.missing;
                 (
                     LivePage {
+                        scrolls: ScrollPlaces::default(),
                         page,
                         surface,
                         metrics: host,
@@ -568,6 +576,7 @@ pub(crate) fn open_hosted(
                     Ok(page)
                 });
                 Some(page.map(|page| LivePage {
+                    scrolls: ScrollPlaces::default(),
                     page,
                     surface,
                     metrics,
@@ -595,27 +604,39 @@ pub(crate) fn element(id: u64, instance: u32) -> LoomBridgeAnswer {
 pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
     use loom_runtime::layout::tree::Kind as Element;
     bytes(|| {
-        with_page_snapshot(id, |snapshot| {
-            let mut w = frame::Writer(vec![snapshot.moves_on.into()]);
-            w.floats(&[snapshot.session.next_deadline().unwrap_or(f64::INFINITY)])?;
-            for (at, instance) in snapshot.session.instances().iter().enumerate() {
-                if !matches!(
-                    Element::from_code(instance.kind),
-                    Some(Element::Scroll | Element::HScroll)
-                ) {
-                    continue;
-                }
-                let Some(e) = snapshot.layout.element(at) else {
-                    continue;
-                };
-                let offset = snapshot.layout.layout.tree.offset(e);
-                w.count(at)?;
-                w.u32(instance.node.0)?;
-                w.floats(&[offset.x, offset.y])?;
+        let handle = find::<PageHandle>(id)?;
+        let mut guard = handle.try_lock().ok()?;
+        let live = guard.as_mut()?;
+        let snapshot = live.page.snapshot().ok()?;
+        let mut w = frame::Writer(vec![snapshot.moves_on.into()]);
+        w.floats(&[snapshot.session.next_deadline().unwrap_or(f64::INFINITY)])?;
+        let instances = snapshot.session.instances();
+        let revision = snapshot.session.revision();
+        let scan = if live.scrolls.revision == revision {
+            live.scrolls.range.clone()
+        } else {
+            0..u32::try_from(instances.len()).ok()?
+        };
+        let mut range = 0..0;
+        for at in scan {
+            let instance = &instances[at as usize];
+            if !matches!(Element::from_code(instance.kind), Some(Element::Scroll | Element::HScroll)) {
+                continue;
             }
-            Some(w.0)
-        })
-        .flatten()
+            if range.is_empty() {
+                range.start = at;
+            }
+            range.end = at + 1;
+            let Some(e) = snapshot.layout.element(at as usize) else {
+                continue;
+            };
+            let offset = snapshot.layout.layout.tree.offset(e);
+            w.u32(at)?;
+            w.u32(instance.node.0)?;
+            w.floats(&[offset.x, offset.y])?;
+        }
+        live.scrolls = ScrollPlaces { revision, range };
+        Some(w.0)
     })
 }
 
@@ -997,6 +1018,115 @@ fn perform(
         Output::Advance => Some(None),
         Output::Host => frame::host(snap).map(Some),
         Output::Display => frame::encode(snap).map(Some),
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    fn packet(shown: Option<bool>, scroll: Option<u32>) -> Vec<u8> {
+        let mut bytes = b"LPI1".to_vec();
+        let list = |out: &mut Vec<u8>, count: u32| {
+            out.push(6);
+            out.extend(count.to_le_bytes());
+        };
+        let int = |out: &mut Vec<u8>, value: i64| {
+            out.push(3);
+            out.extend(value.to_le_bytes());
+        };
+        list(&mut bytes, 4);
+        list(&mut bytes, 8);
+        for n in [420, 1360, 0, 1, 2, 0, 1, 1] {
+            int(&mut bytes, n);
+        }
+        list(&mut bytes, 0);
+        list(&mut bytes, u32::from(shown.is_some()));
+        if let Some(value) = shown {
+            list(&mut bytes, 3);
+            int(&mut bytes, 0);
+            int(&mut bytes, 0);
+            bytes.push(if value { 2 } else { 1 });
+        }
+        list(&mut bytes, u32::from(scroll.is_some()));
+        if let Some(instance) = scroll {
+            list(&mut bytes, 2);
+            int(&mut bytes, i64::from(instance));
+            int(&mut bytes, 23);
+        }
+        bytes
+    }
+
+    fn check(id: u64, count: usize) -> Vec<u8> {
+        use loom_runtime::layout::tree::Kind;
+        let expected = with_page_snapshot(id, |s| {
+            let mut bytes = vec![u8::from(s.moves_on)];
+            bytes.extend(s.session.next_deadline().unwrap_or(f64::INFINITY).to_le_bytes());
+            for (at, instance) in s.session.instances().iter().enumerate() {
+                if instance.kind == Kind::Scroll as u8 || instance.kind == Kind::HScroll as u8 {
+                    let e = s.layout.element(at).unwrap();
+                    let offset = s.layout.layout.offset(e);
+                    bytes.extend((at as u32).to_le_bytes());
+                    bytes.extend(instance.node.0.to_le_bytes());
+                    bytes.extend(offset.x.to_le_bytes());
+                    bytes.extend(offset.y.to_le_bytes());
+                }
+            }
+            bytes
+        }).unwrap();
+        assert_eq!(expected.len(), 9 + 24 * count);
+        for _ in 0..2 {
+            let answer = motion(id);
+            let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();
+            assert_eq!(*bytes, expected);
+            assert!(crate::free(answer.id));
+        }
+        expected
+    }
+
+    fn page(hex: &str) -> u64 {
+        let doc: Vec<_> = (0..hex.len()).step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let answer = open(Some(&doc), 2, Some(&packet(None, None)));
+        assert_eq!(answer.state, crate::DONE);
+        answer.id
+    }
+
+    #[test]
+    fn motion_finds_the_first_scroll_after_an_empty_frame() {
+        let id = page("4c4f4f4d040002000573686f776e00010101000101010000051100020a0003500b0003904e000c00010b0003e802010013000001010f0001260100010200000001030400000700");
+        let empty = check(id, 0);
+        for shown in [true, false, true] {
+            let result = step(id, Some(&packet(Some(shown), None)), Output::Advance);
+            assert_eq!(result.state, crate::DONE);
+            let bytes = check(id, usize::from(shown));
+            if !shown {
+                assert_eq!(bytes, empty);
+            }
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn motion_tracks_duplicate_scroll_nodes_across_offsets_and_branch_changes() {
+        let id = page("4c4f4f4d040002000573686f776e000101010002010100010201000a1100020a0003a01f0b000328001e00010b000350010013000001010f000126010001021100020a0003500b0003904e000c00010b0003e80201041000022700060303000302030428010101051100020a0003a01f0b000328001e00010b0003500107000000030306080900000700");
+        let before = check(id, 4);
+        let first = u32::from_le_bytes(before[9..13].try_into().unwrap());
+        let advance = |shown, at| {
+            assert_eq!(step(id, Some(&packet(shown, at)), Output::Advance).state, crate::DONE);
+        };
+        advance(None, Some(first));
+        assert_ne!(check(id, 4), before);
+        advance(Some(true), None);
+        let inserted = check(id, 5);
+        let horizontal = u32::from_le_bytes(inserted[9..13].try_into().unwrap());
+        advance(None, Some(horizontal));
+        assert_ne!(check(id, 5), inserted);
+        advance(Some(false), None);
+        check(id, 4);
+        with_page_snapshot(id, |_| assert_eq!(motion(id).state, crate::REFUSED)).unwrap();
+        assert!(crate::free(id));
+        assert_eq!(motion(id).state, crate::REFUSED);
     }
 }
 
