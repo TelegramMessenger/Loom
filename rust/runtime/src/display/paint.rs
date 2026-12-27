@@ -40,6 +40,7 @@ pub struct Paint {
     pub corners: bool,
     pub natural: bool,
     pub insets: bool,
+    pub masks: bool,
 }
 
 impl Default for Paint {
@@ -59,6 +60,7 @@ impl Default for Paint {
             corners: false,
             natural: false,
             insets: false,
+            masks: false,
         }
     }
 }

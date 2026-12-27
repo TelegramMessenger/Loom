@@ -10,8 +10,8 @@ use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
 use crate::display::{
-    EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink, MotionLimits, Movers,
-    Paint, Pose, Reach, Theme,
+    Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
+    MotionLimits, Movers, Paint, Pose, Reach, Theme,
 };
 use crate::identity::InstanceId;
 use crate::model::Value;
@@ -166,6 +166,7 @@ pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
     pub theme: Theme,
+    pub(crate) defaults: Defaults,
     pub(crate) wallpaper: (HostWallpaper, i64),
     pub(crate) spaces: GradientSpaces,
     worn: u64,
@@ -223,6 +224,7 @@ impl Default for PageLayout {
             layout: Layout::default(),
             row_keep: None,
             theme: Theme::standard(false),
+            defaults: Defaults::default(),
             wallpaper: Default::default(),
             spaces: Default::default(),
             worn: 0,
@@ -431,6 +433,7 @@ fn describe(
     if loading_chart.is_some() {
         effects.get_or_insert_default().loading_chart = loading_chart;
     }
+    paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
     Ok(Described {
         transition,
         matched_id,
@@ -617,6 +620,7 @@ impl PageLayout {
     }
 
     pub fn wear(&mut self, theme: Theme, session: &Session<'_>) -> Result<()> {
+        self.defaults = Defaults::of(&theme);
         self.theme = theme;
         self.const_inks.clear();
         self.const_inks_gen = self.theme.generation();

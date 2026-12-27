@@ -1,0 +1,16 @@
+state on = true
+state words = ""
+
+VStack(spacing: 6) {
+    HStack { Text("plain"); Text("own").color("#ff8800"); Text("named").color("accent"); Text("mixed").color("accent@0.5") }
+    Rect().frame(width: 40, height: 10).border(width: 2)
+    Rect().fill("#123456").frame(width: 40, height: 10).border("#654321", width: 2)
+    Divider()
+    Toggle($on)
+    Progress(0.4).frame(width: 90)
+    Progress(0.4).tint("#0a0b0c").frame(width: 90)
+    TextField($words, placeholder: "write").frame(width: 120)
+    SearchField($words, placeholder: "find").frame(width: 120)
+    HStack { Text("shadow") }.background("card").shadow(9)
+    HStack { Text("mask") }.background("secondary").mask { Circle().fill("black").frame(width: 20, height: 20) }
+}

@@ -6,6 +6,7 @@ use super::affine::Affine;
 use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
 use super::motion::{FRAME, Shown, ShownShadow, Stage, Tone, Turn};
 use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, Reach, crossing, empty};
+use super::defaults::{Defaults, Named};
 use super::paint::Paint;
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
@@ -465,6 +466,7 @@ impl PageLayout {
             return false;
         }
         into.clear();
+        self.defaults = Defaults::of(&self.theme);
         self.movers.time = stage.map(|stage| stage.time);
         self.movers.is_calm = stage.is_some_and(|stage| stage.reduces_motion);
         if let Some(wake) = entrance_wake {
@@ -934,16 +936,20 @@ impl Traversal<'_> {
             Some((ids, len)) => &ids[..*len],
             None => self.layout.tree.children(e),
         };
-        let first = into.order.len();
-        into.order.extend_from_slice(children);
-        if children.iter().any(|&child| self.paints[child as usize].depth != 0.0) {
-            let depth = |e: u32| self.paints[e as usize].depth;
+        let depth = |e: u32| self.paints[e as usize].depth;
+        let (first, count) = (into.order.len(), children.len());
+        let layered = children.iter().any(|&child| depth(child) != 0.0);
+        let copied = layered || pages.is_some();
+        if copied {
+            into.order.extend_from_slice(children);
+        }
+        if layered {
             into.order[first..].sort_by(|&a, &b| depth(a).total_cmp(&depth(b)));
         }
-        for at in first..into.order.len() {
-            let child = into.order[at];
-            let is_mask = self.effects.get(&child).is_some_and(|effects| effects.is_mask);
-            if !is_mask && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+        for at in 0..count {
+            let child =
+                if copied { into.order[first + at] } else { self.layout.tree.children(e)[at] };
+            if !self.paints[child as usize].masks && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
                 self.compose(child, scope, grid, into);
             }
         }
@@ -959,7 +965,7 @@ impl Traversal<'_> {
             into.depth += 1;
             for index in 0..self.layout.tree.children(mask).len() {
                 let child = self.layout.tree.children(mask)[index];
-                if self.effects.get(&child).is_some_and(|effects| effects.is_mask) {
+                if self.paints[child as usize].masks {
                     self.compose(child,scope,grid,into);
                 }
             }
@@ -1017,7 +1023,7 @@ impl PageLayout {
         if blur > 0. { pen.open(Effect::Blur(blur)); }
         let effects = effects?;
         if let Some(shadow) = effects.shadow.filter(|shadow| shadow.follows_content) {
-            let color = faded(self.theme.color(shadow.ink, "black"), shadow.opacity);
+            let color = faded(self.color(shadow.ink, Named::Black), shadow.opacity);
             if color[3] > 0.0 {
                 pen.open(Effect::Shadow { offset: shadow.offset, radius: shadow.radius, color });
             }
@@ -1056,14 +1062,14 @@ impl PageLayout {
         if let Some(shadow) = effects.and_then(|effects| effects.shadow)
             && !shadow.follows_content
         {
-            let color = faded(theme.color(shadow.ink, "black"), shadow.opacity);
+            let color = faded(self.color(shadow.ink, Named::Black), shadow.opacity);
             if color[3] > 0.0 {
                 let (offset, radius) = (shadow.offset, shadow.radius);
                 pen.put(Step::Shadow { shell, offset, radius, color });
             }
         }
         if let Some(effects) = effects && let Some(path) = &effects.path {
-            let color = theme.color(paint.border_ink, "separator");
+            let color = self.color(paint.border_ink, Named::Separator);
             let stroke = (paint.border > 0.0).then(|| {
                 let dash = stored(&mut pen.into.dashes, &effects.line.dash);
                 stroke(effects, paint.border, color, dash)
@@ -1187,7 +1193,7 @@ impl PageLayout {
     fn gradient(&self, shades: &Shades, frame: Frame, stops: &mut Vec<(f64, Rgba)>) -> SceneGradient {
         let size = [frame.width, frame.height];
         let first = stops.len();
-        let color = |ink: Ink| self.theme.color(ink, "clear");
+        let color = |ink: Ink| self.color(ink, Named::Clear);
         stops.extend(shades.stops.iter().map(|&(at, ink)| (at, color(ink))));
         let spot = |unit: [f64; 2]| [unit[0] * size[0], unit[1] * size[1]];
         let shape = match shades.shape {
@@ -1208,7 +1214,7 @@ impl PageLayout {
     }
 
     fn edge(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, shell: Shell, moved: Option<Option<Rgba>>, pen: &mut Pen<'_>) {
-        let color = moved.flatten().unwrap_or_else(|| self.theme.color(paint.border_ink, "separator"));
+        let color = moved.flatten().unwrap_or_else(|| self.color(paint.border_ink, Named::Separator));
         if let Some([top, trailing, bottom, leading]) = effects.and_then(|effects| effects.sides) {
             let (trailing, leading) = if self.swaps_sides(e) { (leading, trailing) } else { (trailing, leading) };
             let Frame { x, y, width, height } = shell.frame;
@@ -1290,7 +1296,7 @@ impl PageLayout {
             let spinner = pen.into.spinners.entry(self.identity(e)).or_default();
             let moving = self.movers.loops().is_some();
             let now = spinner.sample(self.movers.time.unwrap_or(0.), !moving);
-            let color = self.theme.color(paint.foreground.or(paint.tint), "text");
+            let color = self.color(paint.foreground.or(paint.tint), Named::Text);
             return super::spinner::fins(super::list::inset(frame, self.insets(e)), color, now, moving, pen);
         }
         if let Some(ring) = self.effects.get(&e).and_then(|fx| fx.ring) {

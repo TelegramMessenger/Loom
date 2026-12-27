@@ -1,3 +1,4 @@
+use super::defaults::{Defaults, Named};
 use super::paint::Paint;
 use super::theme::{Ink, Rgba};
 use crate::layout::box_model::{Insets, Size};
@@ -502,6 +503,7 @@ impl PageLayout {
             into.discard_field_labels(|e| self.layout.tree.nodes.get(e as usize).map(|node| node.kind));
         }
         into.turn_over(keeps);
+        self.defaults = Defaults::of(&self.theme);
         into.renumbered = into.shown.is_none_or(|(old, ..)| old[1] != stamp[1]);
         into.shown = shown;
         into.flights.clear();
@@ -1026,7 +1028,7 @@ impl PageLayout {
         if paint.border > 0.0 {
             ops.push(Op::Stroke {
                 frame: r,
-                color: theme.color(paint.border_ink, "separator"),
+                color: self.color(paint.border_ink, Named::Separator),
                 width: grid.stroke(paint.border),
                 radius: if kind == Kind::Circle { half } else { radius },
             });
@@ -1055,14 +1057,14 @@ impl PageLayout {
                 );
                 Op::Fill {
                     frame: grid.divider(inset(frame, self.insets(e)), row),
-                    color: theme.color(paint.foreground.or(paint.background), "separator"),
+                    color: self.color(paint.foreground.or(paint.background), Named::Separator),
                     radius: 0.0,
                     ellipse: false,
                 }
             }
             Kind::Text => Op::Text {
                 frame,
-                color: theme.color(foreground, "text"),
+                color: self.color(foreground, Named::Text),
                 align: match paint.align {
                     align if paint.natural || !self.layout.tree.n(e).has(bit::RTL) => align,
                     Align::Start => Align::End,
@@ -1078,7 +1080,7 @@ impl PageLayout {
             Kind::Svg if (paint.vector as usize) < self.pictures => Op::Vector {
                 frame: inset(frame, self.insets(e)),
                 picture: paint.vector,
-                color: theme.color(foreground, "text"),
+                color: self.color(foreground, Named::Text),
                 tint: paint.tint.shown().map(|ink| theme.rgba(ink)),
             },
             _ => return None,
