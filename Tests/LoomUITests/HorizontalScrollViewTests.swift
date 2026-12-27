@@ -63,9 +63,7 @@ final class HorizontalScrollViewTests: XCTestCase {
         }
         """, width: 160, height: 80)
         let point = CGPoint(x: 40, y: 40)
-        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
-            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
-        view.mouseMoved(with: move)
+        view.mouseMoved(with: event(view, .mouseMoved, point))
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+0"))
         view.scrollWheel(with: wheel(dy: -80), at: point)
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+0-0+1"))
@@ -94,9 +92,7 @@ final class HorizontalScrollViewTests: XCTestCase {
         }
         """, width: 160, height: 80)
         let point = CGPoint(x: 40, y: 40)
-        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
-            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
-        view.mouseMoved(with: move)
+        view.mouseMoved(with: event(view, .mouseMoved, point))
         func fill(_ id: String) -> CGColor? { (view.element(id: id)?.renderObject as? CALayer)?.backgroundColor }
         let highlight = try XCTUnwrap(fill("t0"))
         view.scrollWheel(with: wheel(dy: -80), at: point)
@@ -117,9 +113,7 @@ final class HorizontalScrollViewTests: XCTestCase {
         }
         """, width: 200, height: 400)
         let point = CGPoint(x: 40, y: 100)
-        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil),
-            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
-        view.mouseMoved(with: move)
+        view.mouseMoved(with: event(view, .mouseMoved, point))
         XCTAssertEqual(view.runtime.value(of: "events"), .string("+2"))
         func fill(_ id: String) -> CGColor? { (view.element(id: id)?.renderObject as? CALayer)?.backgroundColor }
         let highlight = try XCTUnwrap(fill("r2"))

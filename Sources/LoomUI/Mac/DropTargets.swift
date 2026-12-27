@@ -105,14 +105,14 @@ extension LoomView: LoomDropReceiver {
     static var dropCopy: NSDragOperation { .copy }
     var hasDropInput: Bool { documentTextInput != nil }
 
-    private func point(of drag: NSDraggingInfo) -> CGPoint { convert(drag.draggingLocation, from: nil) }
+    func dropPoint(_ drag: NSDraggingInfo) -> CGPoint { convert(drag.draggingLocation, from: nil) }
 
     func dropContents(_ drag: NSDraggingInfo) -> LoomDropContents { LoomDropContents(drag.draggingPasteboard) }
-    func dropElement(under drag: NSDraggingInfo, where accepts: (Element) -> Bool) -> Element? { hit(runtime.root, point(of: drag), accepts)?.0 }
+    func dropElement(under drag: NSDraggingInfo, where accepts: (Element) -> Bool) -> Element? { hit(runtime.root, dropPoint(drag), accepts)?.0 }
     func hostDropOperation(_ drag: NSDraggingInfo) -> NSDragOperation? { hostDropTarget(for: drag.draggingPasteboard)?.update(drag) }
     func performHostDrop(_ drag: NSDraggingInfo) -> Bool? { hostDropTarget(for: drag.draggingPasteboard)?.perform(drag) }
-    func inputDropOperation(_ drag: NSDraggingInfo) -> NSDragOperation? { documentTextInput?.dragOperation(drag, at: point(of: drag)) }
-    func performInputDrop(_ drag: NSDraggingInfo) -> Bool? { documentTextInput?.performDrop(drag, at: point(of: drag)) }
+    func inputDropOperation(_ drag: NSDraggingInfo) -> NSDragOperation? { documentTextInput?.dragOperation(drag, at: dropPoint(drag)) }
+    func performInputDrop(_ drag: NSDraggingInfo) -> Bool? { documentTextInput?.performDrop(drag, at: dropPoint(drag)) }
     func endHostDrop() { hostDrop?.exit() }
     func endInputDrop() { documentTextInput?.endDrag() }
     func relayoutDrop() { updateNow() }

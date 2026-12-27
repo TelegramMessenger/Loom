@@ -39,11 +39,8 @@ final class InteractionTests: LoomUITestCase {
     """
 
     private func pointerEvent(_ type: NSEvent.EventType, in view: LoomView, at point: CGPoint,
-                              modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        let window = try XCTUnwrap(view.window)
-        return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
-            modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+                              modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+        event(view, type, point, flags: modifiers)
     }
 
     private let volumeSlider = """
@@ -147,11 +144,11 @@ final class InteractionTests: LoomUITestCase {
         let button = try XCTUnwrap(view.element(id: "send"))
         let frame = view.renderedFrame(button)
         let point = CGPoint(x: frame.midX, y: frame.midY)
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+        view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: point))
         view.runtime.set("locked", .bool(true))
         view.updateNow()
         XCTAssertTrue(button.style.disabled)
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
+        view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: point))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "sends"), .int(0))
     }
@@ -167,11 +164,11 @@ final class InteractionTests: LoomUITestCase {
         let segments = try XCTUnwrap(view.element(id: "tabs"))
         let frame = view.renderedFrame(segments)
         let point = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+        view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: point))
         XCTAssertTrue(try XCTUnwrap(segments.renderObject as? SegmentsLayer).isTracking)
         view.runtime.set("locked", .bool(true))
         view.updateNow()
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
+        view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: point))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
     }
@@ -197,14 +194,14 @@ final class InteractionTests: LoomUITestCase {
             let layer = try XCTUnwrap(segments.renderObject as? SegmentsLayer)
             let frame = view.renderedFrame(segments)
             let point = CGPoint(x: frame.minX + layer.slotFrames[1].midX, y: frame.midY)
-            view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+            view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: point))
             XCTAssertTrue(layer.isTracking)
             view.runtime.set("later", .bool(true))
             view.updateNow()
             XCTAssertEqual(layer.isTracking, rests == 1, next + options)
             XCTAssertEqual(layer.stage.selection.frame.midX, layer.slotFrames[rests].midX, accuracy: 0.5, next + options)
             if !options.isEmpty, rests == 0 { XCTAssertFalse(layer.lens.isLifted) }
-            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
+            view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: point))
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), next + options)
             XCTAssertEqual(layer.stage.selection.frame.midX, layer.slotFrames[rests].midX, accuracy: 0.5, next + options)
@@ -226,10 +223,10 @@ final class InteractionTests: LoomUITestCase {
             let layer = try XCTUnwrap(segments.renderObject as? SegmentsLayer)
             let frame = view.renderedFrame(segments)
             let point = CGPoint(x: frame.minX + layer.slotFrames[1].midX, y: frame.midY)
-            view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+            view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: point))
             view.runtime.set("tab", .int(next))
             view.updateNow()
-            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: inside ? point : CGPoint(x: point.x, y: frame.maxY + 30)))
+            view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: inside ? point : CGPoint(x: point.x, y: frame.maxY + 30)))
             view.updateNow()
             XCTAssertEqual(view.runtime.value(of: "picks"), .string(picks), "\(start) \(next)\(options)")
             XCTAssertEqual(view.runtime.value(of: "tab"), .int(rests), "\(start) \(next)\(options)")
@@ -296,7 +293,7 @@ final class InteractionTests: LoomUITestCase {
         let frame = view.renderedFrame(slider)
         let start = CGPoint(x: frame.minX + frame.width / 4, y: frame.midY)
         let end = CGPoint(x: frame.maxX - frame.width / 4, y: frame.midY)
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
+        view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: start))
         view.updateNow()
         let held = try XCTUnwrap(view.runtime.value(of: "volume")?.asDouble)
         XCTAssertLessThan(held, 50)
@@ -304,8 +301,8 @@ final class InteractionTests: LoomUITestCase {
         view.runtime.set("locked", .bool(true))
         view.updateNow()
         XCTAssertTrue(slider.style.disabled)
-        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: end))
+        view.mouseDragged(with: pointerEvent(.leftMouseDragged, in: view, at: end))
+        view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: end))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "volume")?.asDouble, held)
     }
@@ -357,13 +354,13 @@ final class InteractionTests: LoomUITestCase {
         let frame = view.renderedFrame(slider)
         let start = CGPoint(x: frame.midX, y: frame.midY)
         let end = CGPoint(x: frame.maxX - 8, y: frame.midY)
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
+        view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: start))
         view.updateNow()
         XCTAssertEqual(events, ["start", "move"])
         view.runtime.set("locked", .bool(true))
         view.updateNow()
-        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: end))
+        view.mouseDragged(with: pointerEvent(.leftMouseDragged, in: view, at: end))
+        view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: end))
         view.updateNow()
         XCTAssertEqual(events, ["start", "move", "end"])
         XCTAssertFalse(slider.style.disabled)
@@ -382,13 +379,13 @@ final class InteractionTests: LoomUITestCase {
         view.onEmit = { _, args in values.append(args.last ?? .null) }
         let slider = try XCTUnwrap(view.element(id: "bar"))
         let frame = view.renderedFrame(slider)
-        view.mouseMoved(with: try pointerEvent(.mouseMoved, in: view, at: CGPoint(x: frame.midX, y: frame.midY)))
+        view.mouseMoved(with: pointerEvent(.mouseMoved, in: view, at: CGPoint(x: frame.midX, y: frame.midY)))
         view.updateNow()
         XCTAssertEqual(values.count, 1)
         XCTAssertNotEqual(values.first, .null)
         view.runtime.set("locked", .bool(true))
         view.updateNow()
-        view.mouseMoved(with: try pointerEvent(.mouseMoved, in: view, at: CGPoint(x: frame.midX + 4, y: frame.midY)))
+        view.mouseMoved(with: pointerEvent(.mouseMoved, in: view, at: CGPoint(x: frame.midX + 4, y: frame.midY)))
         view.updateNow()
         XCTAssertEqual(values.count, 2)
         XCTAssertEqual(values.last, .null)
@@ -496,27 +493,27 @@ final class InteractionTests: LoomUITestCase {
         let start = CGPoint(x: frame.minX + 4, y: frame.midY)
         let end = CGPoint(x: frame.minX + 45, y: frame.midY)
 
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: start))
-        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
+        view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: start))
+        view.mouseDragged(with: pointerEvent(.leftMouseDragged, in: view, at: end))
         let range = try XCTUnwrap(view.selectedTextRange)
         let generation = text.generation
         XCTAssertNotNil(text.image)
-        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
+        view.mouseDragged(with: pointerEvent(.leftMouseDragged, in: view, at: end))
         XCTAssertEqual(view.selectedTextRange, range)
         XCTAssertEqual(text.generation, generation)
 
         text.selection = (range, NSColor.systemRed.cgColor)
         XCTAssertGreaterThan(text.generation, generation)
         let recolored = text.generation
-        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: end))
+        view.mouseDragged(with: pointerEvent(.leftMouseDragged, in: view, at: end))
         XCTAssertGreaterThan(text.generation, recolored)
 
         let next = CGPoint(x: end.x + 30, y: end.y)
         let extended = text.generation
-        view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: next))
+        view.mouseDragged(with: pointerEvent(.leftMouseDragged, in: view, at: next))
         XCTAssertNotEqual(view.selectedTextRange, range)
         XCTAssertGreaterThan(text.generation, extended)
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: next))
+        view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: next))
     }
 
     func testPointerFocusOptInPreservesAnEditorWithinTheRegion() throws {
@@ -537,8 +534,8 @@ final class InteractionTests: LoomUITestCase {
         let selection = NSRange(location: 0, length: 8)
 
         func click(_ point: CGPoint, modifiers: NSEvent.ModifierFlags = []) throws {
-            view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point, modifiers: modifiers))
-            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point, modifiers: modifiers))
+            view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: point, modifiers: modifiers))
+            view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: point, modifiers: modifiers))
         }
 
         XCTAssertTrue(window.makeFirstResponder(editor))
@@ -629,10 +626,10 @@ final class InteractionTests: LoomUITestCase {
         LoomView.allowsPressScaling = false
         for host in [false, true] {
             view.scalesHostLayerOnPress = host
-            view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+            view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: point))
             XCTAssertNil(layer.animation(forKey: LoomView.pressScaleKey))
             XCTAssertNil(view.layer?.animation(forKey: LoomView.pressScaleKey))
-            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
+            view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: point))
         }
         XCTAssertEqual(taps, 2)
         XCTAssertTrue(view.pressScale(action, on: true))
@@ -669,7 +666,7 @@ final class InteractionTests: LoomUITestCase {
         }
 
         let point = CGPoint(x: 15, y: 15)
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: point))
+        view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: point))
         XCTAssertNil(trigger.animation(forKey: LoomView.pressScaleKey))
         let spring = try XCTUnwrap(source.animation(forKey: LoomView.pressScaleKey) as? CASpringAnimation)
         XCTAssertEqual(spring.keyPath, "transform")
@@ -683,7 +680,7 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertEqual(transformed.x, center.x, accuracy: 0.0001)
         XCTAssertEqual(transformed.y, center.y, accuracy: 0.0001)
 
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
+        view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: point))
         XCTAssertTrue(pressedAtActivation)
         let release = try XCTUnwrap(source.animation(forKey: LoomView.pressScaleKey) as? CASpringAnimation)
         XCTAssertTrue(release.isRemovedOnCompletion)
@@ -709,9 +706,9 @@ final class InteractionTests: LoomUITestCase {
         let inner = CGPoint(x: 91, y: 25)
 
         func release(from down: CGPoint, to up: CGPoint) throws {
-            view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: down))
-            view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: up))
-            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: up))
+            view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: down))
+            view.mouseDragged(with: pointerEvent(.leftMouseDragged, in: view, at: up))
+            view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: up))
         }
 
         try release(from: outer, to: inner)
@@ -774,13 +771,13 @@ final class InteractionTests: LoomUITestCase {
             let taps = view.runtime.value(of: "taps")?.asInt ?? 0
             let holds = view.runtime.value(of: "holds")?.asInt ?? 0
             pendingLongPress = nil
-            let down = try pointerEvent(.leftMouseDown, in: view, at: point)
+            let down = pointerEvent(.leftMouseDown, in: view, at: point)
             window.cursor = down.locationInWindow
             view.mouseDown(with: down)
             window.cursor = CGPoint(x: down.locationInWindow.x + actualDelta.x, y: down.locationInWindow.y + actualDelta.y)
             if deliverEvent {
                 let draggedPoint = view.convert(window.cursor, from: nil)
-                view.mouseDragged(with: try pointerEvent(.leftMouseDragged, in: view, at: draggedPoint))
+                view.mouseDragged(with: pointerEvent(.leftMouseDragged, in: view, at: draggedPoint))
             }
             let button = coveredByNativeButton ? NSButton(frame: CGRect(origin: .zero, size: CGSize(width: 12, height: 12))) : nil
             if let button {
@@ -798,7 +795,7 @@ final class InteractionTests: LoomUITestCase {
             }
             if !coveringRelease { button?.removeFromSuperview() }
             window.cursor = down.locationInWindow
-            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point, modifiers: releaseModifiers))
+            view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: point, modifiers: releaseModifiers))
             button?.removeFromSuperview()
             if moveWindow { window.setFrameOrigin(initialWindowOrigin) }
             let shouldTap = expectTap ?? !expectLongPress
@@ -847,7 +844,7 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertEqual(view.element(id: "plain")?.style.windowPointerPress, false)
 
         func click(_ point: CGPoint, covered: Bool) throws {
-            let down = try pointerEvent(.leftMouseDown, in: view, at: point)
+            let down = pointerEvent(.leftMouseDown, in: view, at: point)
             window.cursor = down.locationInWindow
             view.mouseDown(with: down)
             let cover = covered ? NSButton(frame: CGRect(x: 0, y: 0, width: 12, height: 12)) : nil
@@ -856,7 +853,7 @@ final class InteractionTests: LoomUITestCase {
                 cover.setFrameOrigin(CGPoint(x: local.x - 6, y: local.y - 6))
                 container.addSubview(cover)
             }
-            view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: point))
+            view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: point))
             cover?.removeFromSuperview()
         }
 
@@ -873,8 +870,8 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "plainTaps"), .int(2))
         window.cursor = .zero
-        view.mouseDown(with: try pointerEvent(.leftMouseDown, in: view, at: judgedPoint))
-        view.mouseUp(with: try pointerEvent(.leftMouseUp, in: view, at: judgedPoint))
+        view.mouseDown(with: pointerEvent(.leftMouseDown, in: view, at: judgedPoint))
+        view.mouseUp(with: pointerEvent(.leftMouseUp, in: view, at: judgedPoint))
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(2))
     }
 
@@ -923,7 +920,7 @@ final class InteractionTests: LoomUITestCase {
             view.runtime.set("disabled", .bool(false))
             view.updateNow()
             pendingLongPress = nil
-            let down = try pointerEvent(.leftMouseDown, in: view, at: point)
+            let down = pointerEvent(.leftMouseDown, in: view, at: point)
             window.cursor = down.locationInWindow
             view.mouseDown(with: down)
             transition()
@@ -1287,13 +1284,9 @@ final class InteractionTests: LoomUITestCase {
         let box = try XCTUnwrap(view.textBox(element))
         let frame = view.rect(of: element)
         let end = CGPoint(x: frame.minX + box.origins[0].x + CTLineGetOffsetForStringIndex(box.lines[0], 17, nil) - 1, y: frame.midY)
-        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(end, to: nil), modifierFlags: .shift, timestamp: 0,
-                                             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        }
         view.setTextSelection(element, NSRange(location: 0, length: 5))
-        view.mouseDown(with: try mouse(.leftMouseDown))
-        view.mouseUp(with: try mouse(.leftMouseUp))
+        view.mouseDown(with: event(view, .leftMouseDown, end, flags: .shift))
+        view.mouseUp(with: event(view, .leftMouseUp, end, flags: .shift))
         XCTAssertEqual(view.selectedText, "alpha bravo gamma")
     }
 }

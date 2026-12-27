@@ -85,10 +85,7 @@ final class TextKitEditorBidiTests: XCTestCase {
         XCTAssertFalse(editor.caretIsUpstream)
         XCTAssertEqual(view.selectedRange(), NSRange(location: end - 1, length: 0))
 
-        let point = view.convert(NSPoint(x: 85, y: firstLine.midY), to: nil)
-        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        view.mouseDown(with: click)
+        view.mouseDown(with: event(view, .leftMouseDown, NSPoint(x: 85, y: firstLine.midY)))
         XCTAssertEqual(view.selectedRange(), NSRange(location: end, length: 0))
         XCTAssertTrue(editor.caretIsUpstream)
         XCTAssertEqual(editor.caretRect(at: end).minY, firstLine.minY, accuracy: 0.5)
@@ -106,13 +103,9 @@ final class TextKitEditorBidiTests: XCTestCase {
         let lineEnd = editor.caretRect(at: end)
         let point = NSPoint(x: lineEnd.midX, y: lineEnd.midY)
         editor.select(NSRange(location: 0, length: editor.textStorage.length))
-        func event(_ type: NSEvent.EventType) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        }
-        view.mouseDown(with: try event(.leftMouseDown))
+        view.mouseDown(with: event(view, .leftMouseDown, point))
         XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: editor.textStorage.length))
-        view.mouseUp(with: try event(.leftMouseUp))
+        view.mouseUp(with: event(view, .leftMouseUp, point))
         XCTAssertEqual(view.selectedRange(), NSRange(location: end, length: 0))
         XCTAssertTrue(editor.caretIsUpstream)
         XCTAssertEqual(editor.caretRect(at: end).minY, firstLine.minY, accuracy: 0.5)

@@ -211,11 +211,11 @@ public extension LoomView {
     func autoscroll(_ element: Element, with event: LoomInputEvent) { autoscroll(element, with: event, isResting: false) }
 
     private func autoscroll(_ element: Element, with event: LoomInputEvent, isResting: Bool) {
-        LoomDragScroll.timer = nil
+        LoomDragScroll.scroller.stop()
         guard window != nil, isRendered(element), element.maxScrollOffset > 0 else { return }
         let y = convert(event.locationInWindow, from: nil).y, frame = rect(of: element), bars = element.styleScrollerInsets ?? (scrollerInsets.top, scrollerInsets.bottom)
         let top = frame.minY + max(element.contentInsetTop, bars.top), bottom = frame.maxY - max(element.contentInsetBottom, bars.bottom)
-        let past = y < top ? y - top : max(0, y - bottom)
+        let past = LoomAutoscroll.distance(from: y, to: top, bottom)
         guard past != 0 else { return }
         let before = element.scrollOffset.y
         scrollByUser(element, by: isResting ? LoomAutoscroll.step(past: past) : past)

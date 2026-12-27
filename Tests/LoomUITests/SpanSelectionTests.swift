@@ -109,15 +109,14 @@ final class SpanSelectionTests: XCTestCase {
         let element = try XCTUnwrap(view.element(id: "body"))
         let box = try XCTUnwrap(view.textBox(element))
         let frame = view.rect(of: element)
-        func mouse(_ type: NSEvent.EventType, at index: Int) throws -> NSEvent {
+        func mouse(_ type: NSEvent.EventType, at index: Int) -> NSEvent {
             let x = frame.minX + box.origins[0].x + CTLineGetOffsetForStringIndex(box.lines[0], index, nil) + 1
-            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: x, y: frame.midY), to: nil), modifierFlags: [], timestamp: 0,
-                                                    windowNumber: 0, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+            return event(view, type, CGPoint(x: x, y: frame.midY), clicks: 2)
         }
-        view.mouseDown(with: try mouse(.leftMouseDown, at: 1))
-        view.mouseDragged(with: try mouse(.leftMouseDragged, at: 14))
+        view.mouseDown(with: mouse(.leftMouseDown, at: 1))
+        view.mouseDragged(with: mouse(.leftMouseDragged, at: 14))
         XCTAssertEqual(view.selectedText, "alpha bravo gamma")
-        view.mouseUp(with: try mouse(.leftMouseUp, at: 14))
+        view.mouseUp(with: mouse(.leftMouseUp, at: 14))
         XCTAssertEqual(view.selectedText, "alpha bravo gamma")
     }
 
@@ -129,11 +128,7 @@ final class SpanSelectionTests: XCTestCase {
             let frame = view.rect(of: element)
             let span = try XCTUnwrap(box.visualSpans(box.string.range(of: emoji), in: box.lines[0]).first)
             let point = CGPoint(x: frame.minX + box.origins[0].x + (span.lowerBound + span.upperBound) / 2, y: frame.midY)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
-                                                             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
-                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-            }
+            click(view, point, clicks: 2)
             XCTAssertEqual(view.selectedText.map { Array($0.unicodeScalars) }, Array(emoji.unicodeScalars), text)
         }
     }

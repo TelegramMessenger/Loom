@@ -57,6 +57,10 @@ public struct LoomDropTargets {
 public final class LoomDropSession {
     public var contents: LoomDropContents
     private var targets = LoomDropTargets()
+    private let scroller = LoomAutoscroll()
+    private var isScrolling = false
+    private var scrollOn: (() -> Void)?
+    private weak var list: Element?
 
     public init(_ contents: LoomDropContents) {
         self.contents = contents
@@ -94,6 +98,27 @@ public final class LoomDropSession {
             if move(over: element(), in: runtime()) { relayout() }
         }
         return isTaken
+    }
+
+    public func scroll(at p: CGPoint, in frame: (Element) -> CGRect, by scroll: @escaping (Element, CGFloat) -> Void) {
+        if let over = elements.last { list = over.parent?.nearest { [.scroll, .hscroll].contains($0.kind) && $0.furthestScrollOffset > 0 } }
+        guard let list, case let step = LoomAutoscroll.step(of: list, for: p, in: frame(list)), abs(step) > 1e-6 else { return pause() }
+        scrollOn = { [weak list] in list.map { scroll($0, step) } }
+        guard !scroller.goesOn else { return }
+        scroller.goOn(after: isScrolling ? LoomAutoscroll.interval : LoomAutoscroll.patience) { [weak self] in
+            self?.isScrolling = true
+            self?.scrollOn?()
+        }
+    }
+
+    private func pause() {
+        scroller.stop()
+        (isScrolling, scrollOn) = (false, nil)
+    }
+
+    public func rest() {
+        pause()
+        list = nil
     }
 
     public func drop(on element: Element?, in runtime: LoomRuntime) -> Bool {

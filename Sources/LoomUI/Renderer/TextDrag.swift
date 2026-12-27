@@ -67,10 +67,7 @@ final class TextDrag {
     }
 
     static func pull(_ p: CGPoint, in area: CGRect) -> CGPoint {
-        func distance(_ at: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
-            let zone = min(edge, (high - low) / 4)
-            return at < low + zone ? at - low - zone : max(0, at - high + zone)
-        }
-        return CGPoint(x: distance(p.x, area.minX, area.maxX), y: distance(p.y, area.minY, area.maxY))
+        CGPoint(x: LoomAutoscroll.distance(from: p.x, to: area.minX, area.maxX, edge: edge),
+                y: LoomAutoscroll.distance(from: p.y, to: area.minY, area.maxY, edge: edge))
     }
 }

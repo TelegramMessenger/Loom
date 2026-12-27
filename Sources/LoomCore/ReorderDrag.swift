@@ -81,7 +81,7 @@ public struct ReorderDrag {
 
     public func autoscroll(at point: CGPoint, in frame: CGRect) -> CGFloat {
         let (main, start, end) = horizontal ? (point.x, frame.minX, frame.maxX) : (point.y, frame.minY, frame.maxY)
-        return main < start ? main - start : max(0, main - end)
+        return LoomAutoscroll.distance(from: main, to: start, end)
     }
 
     func destination(_ index: Int, isMovable: (Int) -> Bool) -> Int {
@@ -94,11 +94,43 @@ public struct ReorderDrag {
     }
 }
 
-public enum LoomAutoscroll {
+public final class LoomAutoscroll {
     public static let interval = 0.05
-    static let longestStep: CGFloat = 24
+    static let patience = 0.3
+    static let edge: CGFloat = 40, longestStep: CGFloat = 24
+    private var next: DispatchWorkItem? { willSet { next?.cancel() } }
+
+    public init() {}
+
+    deinit { stop() }
+
+    public var goesOn: Bool { next != nil }
+
+    public func stop() { next = nil }
+
+    public func goOn(after delay: Double = interval, _ scroll: @escaping () -> Void) {
+        let step = DispatchWorkItem { [weak self] in
+            self?.next = nil
+            scroll()
+        }
+        next = step
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: step)
+    }
+
+    public static func distance(from point: CGFloat, to start: CGFloat, _ end: CGFloat, edge: CGFloat = 0) -> CGFloat {
+        let zone = min(edge, max(0, (end - start) / 4))
+        return point < start + zone ? point - start - zone : max(0, point - end + zone)
+    }
 
     public static func step(past distance: CGFloat) -> CGFloat { min(longestStep, max(-longestStep, distance)) }
+
+    static func step(of list: Element, for p: CGPoint, in frame: CGRect) -> CGFloat {
+        guard frame.contains(p) else { return 0 }
+        let bars = list.shownScrollerInsets
+        let past = list.kind == .hscroll ? distance(from: p.x, to: frame.minX, frame.maxX, edge: edge)
+            : distance(from: p.y, to: frame.minY + max(list.contentInsetTop, bars.top), frame.maxY - max(list.contentInsetBottom, bars.bottom), edge: edge)
+        return list.clampedScrollOffset(list.scrollPosition + step(past: past * longestStep / edge)) - list.scrollPosition
+    }
 }
 
 public enum ReorderMove: CaseIterable {

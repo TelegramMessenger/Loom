@@ -41,7 +41,7 @@ extension Screen {
         var plan = LoomDropShieldPlan()
         func gather(_ e: Element) {
             if painter.look(e).hidden { return }
-            if e.style.aboveNatives, LoomDropShieldPlan.covers(e, isShown: hostRaises(e)) { plan.cover(window(e).bounds(CGRect(origin: .zero, size: e.frame.size)), kinds: e.style.dropKinds) }
+            if e.style.aboveNatives, LoomDropShieldPlan.covers(e, isShown: hostRaises(e)) { plan.cover(rect(of: e), kinds: e.style.dropKinds) }
             for child in e.children where e.hostsChosenAlternative(child) { gather(child) }
         }
         gather(runtime.root)
@@ -158,7 +158,17 @@ extension Screen {
         if !takesField { clearExternalFieldDrop() }
         if let p, !takesEditor, !takesField {
             _ = drops.hover(in: runtime, over: { hit(p, drops.accepts)?.element }, relayout: layoutChanges)
-        } else { drops.move(over: nil, in: runtime) }
+            drops.scroll(at: p, in: rect) { [weak self] list, distance in
+                guard let self else { return }
+                RenderWindows.holding(top).perform {
+                    self.scroll(list, on: distance)
+                    self.dragFiles(to: p)
+                }
+            }
+        } else {
+            drops.rest()
+            drops.move(over: nil, in: runtime)
+        }
         if p == nil { letGoOfFiles() }
         loom_host_redraw()
     }

@@ -144,8 +144,8 @@ func coreAnimationImage(of layer: CALayer) throws -> NSBitmapImageRep {
     return NSBitmapImageRep(cgImage: try XCTUnwrap(CIContext().createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: space)))
 }
 
-func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-    NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+func event(_ view: NSView, _ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
 }
 
 func fling(_ view: LoomView, step: CGFloat) throws {
@@ -336,9 +336,9 @@ func texts(_ view: LoomView) -> [String] {
     return out
 }
 
-func click(_ view: LoomView, _ p: CGPoint) {
-    view.mouseDown(with: event(view, .leftMouseDown, p))
-    view.mouseUp(with: event(view, .leftMouseUp, p))
+func click(_ view: NSView, _ p: CGPoint, clicks: Int = 1) {
+    view.mouseDown(with: event(view, .leftMouseDown, p, clicks: clicks))
+    view.mouseUp(with: event(view, .leftMouseUp, p, clicks: clicks))
 }
 
 func list(_ view: LoomView, _ name: String) -> [Value] {

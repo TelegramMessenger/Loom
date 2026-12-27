@@ -102,15 +102,14 @@ final class TextKitEditorWritingDirectionTests: XCTestCase {
         XCTAssertEqual(editor.index(at: CGPoint(x: 0.5, y: line.midY)), 0)
         XCTAssertEqual(editor.index(at: CGPoint(x: lineEnd + 20, y: line.midY)), (text as NSString).length)
 
-        func event(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: x, y: line.midY), to: nil), modifierFlags: [], timestamp: 0,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        func event(_ type: NSEvent.EventType, x: CGFloat) -> NSEvent {
+            LoomUITests.event(view, type, CGPoint(x: x, y: line.midY))
         }
         for (start, end, length) in [(0.5, lineEnd, 9), (lineEnd, 0.5, 9), (0.5, arabicLeft + 0.5, NSMaxRange(arabic))] {
             editor.select(NSRange(location: 0, length: 0))
-            view.mouseDown(with: try event(.leftMouseDown, x: start))
-            view.mouseDragged(with: try event(.leftMouseDragged, x: end))
-            view.mouseUp(with: try event(.leftMouseUp, x: end))
+            view.mouseDown(with: event(.leftMouseDown, x: start))
+            view.mouseDragged(with: event(.leftMouseDragged, x: end))
+            view.mouseUp(with: event(.leftMouseUp, x: end))
             XCTAssertEqual(editor.selection, NSRange(location: 0, length: length), "\(start) -> \(end)")
         }
     }

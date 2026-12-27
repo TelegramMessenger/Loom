@@ -60,10 +60,7 @@ test "restarts the alternation when the set changes" {
         """, width: 100, height: 100)
         let window = makeWindow(view)
         view.updateNow()
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: 50, y: 50), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-        }
+        click(view, CGPoint(x: 50, y: 50))
         XCTAssertEqual(view.runtime.value(of: "taps"), .int(1))
     }
 }

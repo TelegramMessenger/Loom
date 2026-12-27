@@ -19,6 +19,9 @@ protocol LoomDropReceiver: AnyObject {
     func endHostDrop()
     func endInputDrop()
     func relayoutDrop()
+    func dropPoint(_ drag: Drag) -> CGPoint
+    func rect(of element: Element) -> CGRect
+    func scroll(_ list: Element, on distance: CGFloat)
 }
 
 extension LoomDropReceiver {
@@ -30,7 +33,9 @@ extension LoomDropReceiver {
     }
 
     func dropMoved(_ drag: Drag) -> Operation {
-        hostDropOperation(drag) ?? inputDropOperation(drag) ?? hoverDrop(drag)
+        guard let operation = hostDropOperation(drag) ?? inputDropOperation(drag) else { return hoverDrop(drag) }
+        dropSession?.rest()
+        return operation
     }
 
     func dropEnded() {
@@ -58,7 +63,12 @@ extension LoomDropReceiver {
 
     private func hoverDrop(_ drag: Drag) -> Operation {
         guard let session = dropSession else { return [] }
-        return session.hover(in: runtime, over: { dropElement(under: drag, where: session.accepts) }, relayout: relayoutDrop) ? Self.dropCopy : []
+        let taken = session.hover(in: runtime, over: { dropElement(under: drag, where: session.accepts) }, relayout: relayoutDrop)
+        session.scroll(at: dropPoint(drag), in: rect) { [weak self] list, distance in
+            self?.scroll(list, on: distance)
+            _ = self?.hoverDrop(drag)
+        }
+        return taken ? Self.dropCopy : []
     }
 
     private func endDropSession() {

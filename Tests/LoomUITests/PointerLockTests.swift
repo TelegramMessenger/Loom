@@ -77,15 +77,13 @@ final class PointerLockTests: LoomUITestCase {
         return (view, window)
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ view: LoomView, _ p: CGPoint, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        let window = try XCTUnwrap(view.window)
-        return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: modifiers, timestamp: 0,
-                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    private func mouse(_ type: NSEvent.EventType, _ view: LoomView, _ p: CGPoint, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+        event(view, type, p, flags: modifiers)
     }
 
     private func click(_ view: LoomView, _ p: CGPoint = CGPoint(x: 150, y: 120), modifiers: NSEvent.ModifierFlags = []) throws {
-        view.mouseDown(with: try mouse(.leftMouseDown, view, p, modifiers: modifiers))
-        view.mouseUp(with: try mouse(.leftMouseUp, view, p, modifiers: modifiers))
+        view.mouseDown(with: mouse(.leftMouseDown, view, p, modifiers: modifiers))
+        view.mouseUp(with: mouse(.leftMouseUp, view, p, modifiers: modifiers))
     }
 
     private func move(_ dx: Int64, _ dy: Int64, _ type: CGEventType = .mouseMoved) throws -> NSEvent {
@@ -250,17 +248,17 @@ final class PointerLockTests: LoomUITestCase {
         XCTAssertFalse(view.pointerLocked)
 
         try click(view)
-        view.pointerLockMonitor(try mouse(.leftMouseDown, view, CGPoint(x: 150, y: 120)))
+        view.pointerLockMonitor(mouse(.leftMouseDown, view, CGPoint(x: 150, y: 120)))
         XCTAssertTrue(view.pointerLocked)
-        view.pointerLockMonitor(try mouse(.rightMouseDown, view, CGPoint(x: 150, y: 120)))
+        view.pointerLockMonitor(mouse(.rightMouseDown, view, CGPoint(x: 150, y: 120)))
         XCTAssertFalse(view.pointerLocked)
 
         try click(view)
-        view.pointerLockMonitor(try mouse(.leftMouseDown, view, CGPoint(x: 150, y: 120), modifiers: .control))
+        view.pointerLockMonitor(mouse(.leftMouseDown, view, CGPoint(x: 150, y: 120), modifiers: .control))
         XCTAssertFalse(view.pointerLocked)
 
         try click(view)
-        view.rightMouseDown(with: try mouse(.rightMouseDown, view, CGPoint(x: 150, y: 120)))
+        view.rightMouseDown(with: mouse(.rightMouseDown, view, CGPoint(x: 150, y: 120)))
         XCTAssertFalse(view.pointerLocked)
         XCTAssertEqual(unlocks, 4)
     }

@@ -1372,17 +1372,22 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func autoscroll(_ reorder: Reorder, _ p: CGPoint, isResting: Bool) {
         guard let e = reorder.scroll else { return }
-        let past = reorder.autoscroll(at: p, in: window(e).bounds(CGRect(origin: .zero, size: e.frame.size)), isResting: isResting)
-        let next = e.clampedScrollOffset(e.scrollPosition + past)
-        guard abs(next - e.scrollPosition) > 1e-6 else { return }
-        apply(ScrollStep(to: next, of: e), to: e)
-        reorder.scrollOn { [weak self, weak reorder] in
+        guard scroll(e, on: reorder.autoscroll(at: p, in: rect(of: e), isResting: isResting)) else { return }
+        reorder.scroller.goOn { [weak self, weak reorder] in
             guard let self, let reorder, self.painter.reorder === reorder else { return }
             RenderWindows.holding(top).perform {
                 self.dragRow(to: p, isResting: true)
                 loom_host_redraw()
             }
         }
+    }
+
+    @discardableResult
+    func scroll(_ e: Element, on distance: CGFloat) -> Bool {
+        let next = e.clampedScrollOffset(e.scrollPosition + distance)
+        guard abs(next - e.scrollPosition) > 1e-6 else { return false }
+        apply(ScrollStep(to: next, of: e), to: e)
+        return true
     }
 
     private func dropRow() -> Bool {

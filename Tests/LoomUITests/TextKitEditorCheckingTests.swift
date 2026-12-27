@@ -139,9 +139,7 @@ final class TextKitEditorCheckingTests: XCTestCase {
         editor.setAttributedText(NSAttributedString(string: "qwzx ok", attributes: [.font: NSFont.systemFont(ofSize: 15)]))
         editor.isContinuousSpellCheckingEnabled = true
         let word = try XCTUnwrap(editor.rect(for: NSRange(location: 0, length: 4))).rect
-        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: view.convert(NSPoint(x: word.midX, y: word.midY), to: nil), modifierFlags: [],
-                                                     timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        let menu = try XCTUnwrap(view.menu(for: event))
+        let menu = try XCTUnwrap(view.menu(for: event(view, .rightMouseDown, NSPoint(x: word.midX, y: word.midY))))
         XCTAssertEqual(Array(menu.items.prefix(5).map(\.title)), ["quiz", "quick", "", "Ignore Spelling", "Learn Spelling"])
         let spelling = try XCTUnwrap(menu.submenuItem(containing: "showGuessPanel:")?.submenu)
         XCTAssertEqual(spelling.items.first { $0.action == NSSelectorFromString("toggleContinuousSpellChecking:") }?.state, .on)

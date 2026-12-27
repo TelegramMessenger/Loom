@@ -123,11 +123,7 @@ final class TabGroupSegmentsTests: XCTestCase {
         let layer = try XCTUnwrap(element.renderObject as? SegmentsLayer)
         let slot = layer.slotFrames[index]
         let rect = view.rect(of: element)
-        let point = view.convert(CGPoint(x: rect.minX + slot.midX, y: rect.minY + slot.midY), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 1, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-        }
+        LoomUITests.click(view, CGPoint(x: rect.minX + slot.midX, y: rect.minY + slot.midY))
         return layer
     }
 

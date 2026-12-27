@@ -13,13 +13,8 @@ final class HitShapeTests: XCTestCase {
         return view
     }
 
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) throws -> NSEvent {
-        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    }
-
-    private func click(_ view: LoomView, _ p: CGPoint) throws {
-        view.mouseDown(with: try event(view, .leftMouseDown, p))
-        view.mouseUp(with: try event(view, .leftMouseUp, p))
+    private func click(_ view: LoomView, _ p: CGPoint) {
+        LoomUITests.click(view, p)
         view.updateNow()
     }
 
@@ -41,23 +36,23 @@ final class HitShapeTests: XCTestCase {
 
     func testTapsHoverAndCursorFollowTheInscribedCircle() throws {
         let view = try view(source)
-        for point in [CGPoint(x: 60, y: 50), CGPoint(x: 60, y: 2), CGPoint(x: 12, y: 50), CGPoint(x: 94, y: 84)] { try click(view, point) }
+        for point in [CGPoint(x: 60, y: 50), CGPoint(x: 60, y: 2), CGPoint(x: 12, y: 50), CGPoint(x: 94, y: 84)] { click(view, point) }
         XCTAssertEqual(value(view, "disc"), .int(4))
-        for point in [CGPoint(x: 8, y: 50), CGPoint(x: 97, y: 88), CGPoint(x: 115, y: 95)] { try click(view, point) }
+        for point in [CGPoint(x: 8, y: 50), CGPoint(x: 97, y: 88), CGPoint(x: 115, y: 95)] { click(view, point) }
         XCTAssertEqual(value(view, "disc"), .int(4))
         XCTAssertEqual(value(view, "below"), .int(3))
-        try click(view, CGPoint(x: 5, y: 5))
+        click(view, CGPoint(x: 5, y: 5))
         XCTAssertEqual(value(view, "child"), .int(1), "a child keeps its own hit area")
-        view.mouseMoved(with: try event(view, .mouseMoved, CGPoint(x: 60, y: 50)))
+        view.mouseMoved(with: event(view, .mouseMoved, CGPoint(x: 60, y: 50)))
         XCTAssertEqual(value(view, "over"), .bool(true))
-        view.mouseMoved(with: try event(view, .mouseMoved, CGPoint(x: 115, y: 95)))
+        view.mouseMoved(with: event(view, .mouseMoved, CGPoint(x: 115, y: 95)))
         XCTAssertEqual(value(view, "over"), .bool(false))
         let cursor: (Element) -> Bool = { !$0.style.cursor.isEmpty }
         XCTAssertNotNil(view.hit(view.runtime.root, CGPoint(x: 60, y: 50), cursor))
         XCTAssertNil(view.hit(view.runtime.root, CGPoint(x: 115, y: 95), cursor))
         view.runtime.set("shape", "rect")
         view.updateNow()
-        try click(view, CGPoint(x: 115, y: 95))
+        click(view, CGPoint(x: 115, y: 95))
         XCTAssertEqual(value(view, "disc"), .int(5))
     }
 
@@ -68,10 +63,10 @@ final class HitShapeTests: XCTestCase {
             Rect().frame(width: 40, height: 40).scale(2).offset(x: 60, y: 60).hitShape("circle").onTap { taps += 1 }
         }.frame(width: 200, height: 200)
         """)
-        try click(view, CGPoint(x: 80, y: 44))
-        try click(view, CGPoint(x: 106, y: 106))
+        click(view, CGPoint(x: 80, y: 44))
+        click(view, CGPoint(x: 106, y: 106))
         XCTAssertEqual(value(view, "taps"), .int(2))
-        try click(view, CGPoint(x: 114, y: 114))
+        click(view, CGPoint(x: 114, y: 114))
         XCTAssertEqual(value(view, "taps"), .int(2))
     }
 
@@ -94,14 +89,14 @@ final class HitShapeTests: XCTestCase {
         """)
         view.hostedLayers = { $0.style.image == "stripe" ? stripe : nil }
         view.updateNow()
-        try click(view, CGPoint(x: 70, y: 100))
+        click(view, CGPoint(x: 70, y: 100))
         XCTAssertEqual(value(view, "pressed"), .int(10))
         XCTAssertEqual(value(view, "below"), .int(0))
-        try click(view, CGPoint(x: 50, y: 100))
-        try click(view, CGPoint(x: 150, y: 100))
+        click(view, CGPoint(x: 50, y: 100))
+        click(view, CGPoint(x: 150, y: 100))
         XCTAssertEqual(value(view, "below"), .int(2))
         stripe.taken = 100 ... 140
-        try click(view, CGPoint(x: 150, y: 100))
+        click(view, CGPoint(x: 150, y: 100))
         XCTAssertEqual(value(view, "pressed"), .int(20))
         XCTAssertEqual(value(view, "below"), .int(2))
     }

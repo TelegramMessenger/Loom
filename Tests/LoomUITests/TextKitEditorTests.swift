@@ -555,23 +555,21 @@ final class TextKitEditorTests: XCTestCase {
         let (editor, view, window) = makeEditor()
         view.insertText("hello brave world", replacementRange: notFound)
         window.makeFirstResponder(nil)
-        func event(_ type: NSEvent.EventType, at index: Int, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        func event(_ type: NSEvent.EventType, at index: Int, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) -> NSEvent {
             let caret = editor.caretRect(at: index)
-            let point = view.convert(NSPoint(x: caret.minX + 1, y: caret.midY), to: nil)
-            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
-                                                    context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+            return LoomUITests.event(view, type, NSPoint(x: caret.minX + 1, y: caret.midY), clicks: clicks, flags: flags)
         }
-        view.mouseDown(with: try event(.leftMouseDown, at: 3))
-        view.mouseUp(with: try event(.leftMouseUp, at: 3))
+        view.mouseDown(with: event(.leftMouseDown, at: 3))
+        view.mouseUp(with: event(.leftMouseUp, at: 3))
         XCTAssertTrue(window.firstResponder === view)
         XCTAssertEqual(view.selectedRange(), NSRange(location: 3, length: 0))
-        view.mouseDown(with: try event(.leftMouseDown, at: 14, flags: .shift))
+        view.mouseDown(with: event(.leftMouseDown, at: 14, flags: .shift))
         XCTAssertEqual(view.selectedRange(), NSRange(location: 3, length: 11))
-        view.mouseDown(with: try event(.leftMouseDown, at: 8, clicks: 2))
+        view.mouseDown(with: event(.leftMouseDown, at: 8, clicks: 2))
         XCTAssertEqual(view.selectedRange(), NSRange(location: 6, length: 5))
-        view.mouseDragged(with: try event(.leftMouseDragged, at: 15, clicks: 2))
+        view.mouseDragged(with: event(.leftMouseDragged, at: 15, clicks: 2))
         XCTAssertEqual(view.selectedRange(), NSRange(location: 6, length: 11))
-        view.mouseUp(with: try event(.leftMouseUp, at: 15, clicks: 2))
+        view.mouseUp(with: event(.leftMouseUp, at: 15, clicks: 2))
     }
 
     func testADragSelectionTypesInTheStyleBeforeItsStart() throws {
@@ -580,15 +578,13 @@ final class TextKitEditorTests: XCTestCase {
         let text = NSMutableAttributedString(string: "plain ", attributes: [.font: font])
         text.append(NSAttributedString(string: "bold", attributes: [.font: bold]))
         editor.setAttributedText(text)
-        func event(_ type: NSEvent.EventType, at index: Int) throws -> NSEvent {
+        func event(_ type: NSEvent.EventType, at index: Int) -> NSEvent {
             let caret = editor.caretRect(at: index)
-            let point = view.convert(NSPoint(x: caret.minX + 0.5, y: caret.midY), to: nil)
-            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            return LoomUITests.event(view, type, NSPoint(x: caret.minX + 0.5, y: caret.midY))
         }
-        view.mouseDown(with: try event(.leftMouseDown, at: 10))
-        view.mouseDragged(with: try event(.leftMouseDragged, at: 2))
-        view.mouseUp(with: try event(.leftMouseUp, at: 2))
+        view.mouseDown(with: event(.leftMouseDown, at: 10))
+        view.mouseDragged(with: event(.leftMouseDragged, at: 2))
+        view.mouseUp(with: event(.leftMouseUp, at: 2))
         XCTAssertEqual(editor.selection, NSRange(location: 2, length: 8))
         view.insertText("x", replacementRange: notFound)
         XCTAssertEqual(editor.textStorage.attribute(.font, at: 2, effectiveRange: nil) as? NSFont, font)
@@ -597,19 +593,17 @@ final class TextKitEditorTests: XCTestCase {
     func testDoubleClickOnTheRightHalfOfTheLastLetterSelectsItsWord() throws {
         let (editor, view, window) = makeEditor()
         view.insertText("hello brave world", replacementRange: notFound)
-        func event(_ type: NSEvent.EventType, before index: Int) throws -> NSEvent {
+        func event(_ type: NSEvent.EventType, before index: Int) -> NSEvent {
             let caret = editor.caretRect(at: index)
-            let point = view.convert(NSPoint(x: caret.minX - 1, y: caret.midY), to: nil)
-            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                                    context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+            return LoomUITests.event(view, type, NSPoint(x: caret.minX - 1, y: caret.midY), clicks: 2)
         }
-        let menu = editor.standardMenu(for: try event(.leftMouseDown, before: 5))
+        let menu = editor.standardMenu(for: event(.leftMouseDown, before: 5))
         XCTAssertTrue(menu.items.contains { $0.action == NSSelectorFromString("lookUpInDictionary:") && $0.title.contains("hello") })
-        view.mouseDown(with: try event(.leftMouseDown, before: 5))
+        view.mouseDown(with: event(.leftMouseDown, before: 5))
         XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 5))
-        view.mouseDragged(with: try event(.leftMouseDragged, before: 11))
+        view.mouseDragged(with: event(.leftMouseDragged, before: 11))
         XCTAssertEqual(view.selectedRange(), NSRange(location: 0, length: 11))
-        view.mouseUp(with: try event(.leftMouseUp, before: 11))
+        view.mouseUp(with: event(.leftMouseUp, before: 11))
     }
 
     func testHostedViewDrawsTheEditorPaint() throws {

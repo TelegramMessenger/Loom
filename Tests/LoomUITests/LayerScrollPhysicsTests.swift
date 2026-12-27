@@ -838,8 +838,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         }
         """, width: 300, height: 400)
         view.layerScrollMotion.glide.now = { [unowned self] in self.clock }
-        view.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(CGPoint(x: 100, y: 100), to: nil),
-            modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0)))
+        view.mouseMoved(with: event(view, .mouseMoved, CGPoint(x: 100, y: 100)))
         XCTAssertEqual(view.runtime.value(of: "over"), .int(2))
         try flick(view, speed: 3000)
         XCTAssertTrue(view.layerScrollMotion.glide.owned)

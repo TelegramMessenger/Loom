@@ -56,6 +56,21 @@ final class DropSessionTests: XCTestCase {
         XCTAssertEqual(surface.log.suffix(2), ["sign out", "page out"])
     }
 
+    func testAListIsPulledOnlyNearAnEdgeAndOnlyWhereItCanGoOn() throws {
+        let surface = try DropSurface("""
+        ScrollView(id: "page") { VStack(spacing: 0) { for i in range(40) key i { Rect().frame(width: 400, height: 50).onDrop {} } } }
+            .contentInsets(top: 60).frame(width: 400, height: 300)
+        """), list = try XCTUnwrap(surface.runtime.root.nearest { $0.kind == .scroll }), frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        func steps(_ offset: CGFloat) -> [CGFloat] {
+            list.scrollOffset.y = offset
+            return [-1, 30, 60, 90, 100, 200, 260, 280, 299, 301].map { LoomAutoscroll.step(of: list, for: CGPoint(x: 50, y: $0), in: frame).rounded() }
+        }
+        XCTAssertEqual(steps(500), [0, -24, -24, -6, 0, 0, 0, 12, 23, 0])
+        XCTAssertEqual(steps(0), [0, 0, 0, 0, 0, 0, 0, 12, 23, 0])
+        XCTAssertEqual(steps(list.maxScrollOffset), [0, -24, -24, -6, 0, 0, 0, 0, 0, 0])
+        XCTAssertEqual(LoomAutoscroll.step(of: list, for: CGPoint(x: 401, y: 280), in: frame), 0)
+    }
+
     func testTheEndOfADragIsReportedOnce() throws {
         let surface = try DropSurface(cards), session = files("/a")
         surface.hover(session, 50, 50)

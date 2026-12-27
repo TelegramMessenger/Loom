@@ -53,10 +53,10 @@ final class RowDragTests: XCTestCase {
         for lands in [true, false] {
             let (runtime, loop) = try open()
             var drag: RowDrag? = try lift(runtime, loop), steps = 0
-            drag?.scrollOn { steps += 1 }
+            drag?.scroller.goOn { steps += 1 }
             RunLoop.main.run(until: Date() + 0.1)
             XCTAssertEqual(steps, 1)
-            drag?.scrollOn { steps += 1 }
+            drag?.scroller.goOn { steps += 1 }
             if lands { drag?.land() } else { drag = nil }
             RunLoop.main.run(until: Date() + 0.1)
             XCTAssertEqual(steps, 1)

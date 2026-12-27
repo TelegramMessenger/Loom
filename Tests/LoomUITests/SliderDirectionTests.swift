@@ -174,10 +174,7 @@ final class ControlPaddingTests: StepSliderTestCase {
     }
 
     private func click(_ view: LoomView, _ point: CGPoint) throws {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-        }
+        LoomUITests.click(view, point)
         view.updateNow()
     }
 

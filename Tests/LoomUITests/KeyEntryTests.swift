@@ -140,12 +140,14 @@ final class KeyEntryTests: XCTestCase {
         XCTAssertEqual(log(view), ["paste:7,25", "cut"])
     }
 
+    private func mouse(_ view: LoomView, _ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+        event(view, type, view.content.convert(NSPoint(x: x, y: 10), from: try entry(view)))
+    }
+
     func testClicksReportThePointAndWhetherTheEntryWasFocused() throws {
         let (window, view) = try make()
         let field = try entry(view)
-        let point = view.convert(view.content.convert(NSPoint(x: 30, y: 10), from: field), to: nil)
-        let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
+        let down = try mouse(view, .leftMouseDown, 30), up = try mouse(view, .leftMouseUp, 30)
         XCTAssertTrue(view.acceptsFirstMouse(for: down))
         view.mouseDown(with: down)
         view.mouseUp(with: up)
@@ -216,16 +218,12 @@ final class KeyEntryTests: XCTestCase {
         window.contentView = view
         view.updateNow()
         let field = try entry(view)
-        func event(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
-            let point = view.convert(view.content.convert(NSPoint(x: x, y: 10), from: field), to: nil)
-            return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        }
         func enabled(_ action: Selector) -> Bool { field.responder.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")) }
-        view.mouseDown(with: event(.leftMouseDown, 20))
+        view.mouseDown(with: try mouse(view, .leftMouseDown, 20))
         XCTAssertTrue(enabled(#selector(NSResponder.selectAll(_:))))
         view.runtime.set("saving", .bool(true))
         view.updateNow()
-        view.mouseDragged(with: event(.leftMouseDragged, 60))
+        view.mouseDragged(with: try mouse(view, .leftMouseDragged, 60))
         field.responder.insertText("7")
         field.responder.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
         field.responder.doCommand(by: #selector(NSResponder.insertNewline(_:)))
@@ -274,15 +272,11 @@ final class KeyEntryTests: XCTestCase {
     func testADragAfterThePressReportsItsPointUntilTheRelease() throws {
         let (window, view) = try make()
         let field = try entry(view)
-        func event(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
-            let point = view.convert(view.content.convert(NSPoint(x: x, y: 10), from: field), to: nil)
-            return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
-        }
-        view.mouseDown(with: event(.leftMouseDown, 20))
-        view.mouseDragged(with: event(.leftMouseDragged, 60))
-        view.mouseDragged(with: event(.leftMouseDragged, 260))
-        view.mouseUp(with: event(.leftMouseUp, 260))
-        view.mouseDragged(with: event(.leftMouseDragged, 90))
+        view.mouseDown(with: try mouse(view, .leftMouseDown, 20))
+        view.mouseDragged(with: try mouse(view, .leftMouseDragged, 60))
+        view.mouseDragged(with: try mouse(view, .leftMouseDragged, 260))
+        view.mouseUp(with: try mouse(view, .leftMouseUp, 260))
+        view.mouseDragged(with: try mouse(view, .leftMouseDragged, 90))
         let drags = edits(view).filter { $0["kind"]?.text == "drag" }
         XCTAssertEqual(drags.map { $0["x"]?.asDouble ?? -1 }, [60, 260])
         XCTAssertEqual(log(view).first, "click")

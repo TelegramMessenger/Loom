@@ -153,13 +153,9 @@ final class TextKitEditorDragTests: XCTestCase {
         window.contentView?.addSubview(view)
         editor.setAttributedText(NSAttributedString(string: "one two three", attributes: [.font: NSFont.systemFont(ofSize: 15)]))
         editor.select(NSRange(location: 4, length: 3))
-        func event(_ type: NSEvent.EventType, _ index: Int) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point(editor, index), to: nil), modifierFlags: [], timestamp: 0,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        }
-        view.mouseDown(with: try event(.leftMouseDown, 5))
+        view.mouseDown(with: event(view, .leftMouseDown, point(editor, 5)))
         XCTAssertEqual(editor.selection, NSRange(location: 4, length: 3))
-        view.mouseUp(with: try event(.leftMouseUp, 5))
+        view.mouseUp(with: event(view, .leftMouseUp, point(editor, 5)))
         XCTAssertEqual(editor.selection, NSRange(location: 5, length: 0))
     }
 
@@ -170,20 +166,17 @@ final class TextKitEditorDragTests: XCTestCase {
         window.contentView?.addSubview(scroll)
         editor.setAttributedText(NSAttributedString(string: (0..<60).map { "line \($0)" }.joined(separator: "\n"), attributes: [.font: NSFont.systemFont(ofSize: 15)]))
         editor.select(NSRange(location: 0, length: 0))
-        let start = view.convert(point(editor, 0), to: nil)
-        view.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: start, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                                              context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        let start = point(editor, 0), below = view.convert(NSPoint(x: view.convert(start, to: nil).x, y: -30), from: nil)
+        view.mouseDown(with: event(view, .leftMouseDown, start))
         let before = scroll.contentView.bounds.origin.y
-        view.mouseDragged(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDragged, location: NSPoint(x: start.x, y: -30), modifierFlags: [], timestamp: 0,
-                                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        view.mouseDragged(with: event(view, .leftMouseDragged, below))
         let first = scroll.contentView.bounds.origin.y
         XCTAssertGreaterThan(first, before)
         XCTAssertGreaterThan(editor.selection.length, 0)
-        XCTAssertNotNil(LoomDragScroll.timer)
+        XCTAssertTrue(LoomDragScroll.scroller.goesOn)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         XCTAssertGreaterThan(scroll.contentView.bounds.origin.y, first)
-        view.mouseUp(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: start.x, y: -30), modifierFlags: [], timestamp: 0,
-                                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
-        XCTAssertNil(LoomDragScroll.timer)
+        view.mouseUp(with: event(view, .leftMouseUp, below))
+        XCTAssertFalse(LoomDragScroll.scroller.goesOn)
     }
 }

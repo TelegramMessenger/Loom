@@ -170,8 +170,12 @@ extension LoomView {
         guard let s = r.scroll else { return }
         let distance = r.autoscroll(at: p, in: frameInRoot(s), isResting: isResting), start = s.scrollPosition
         guard distance != 0 else { return }
-        if r.drag.horizontal { scroll(s, byX: distance) } else { scroll(s, by: distance) }
-        if s.scrollPosition != start { r.scrollOn { [weak self, weak r] in if let self, let r, self.reorder === r { self.carryReorder(r, to: p, isResting: true) } } }
+        scroll(s, on: distance)
+        if s.scrollPosition != start { r.scroller.goOn { [weak self, weak r] in if let self, let r, self.reorder === r { self.carryReorder(r, to: p, isResting: true) } } }
+    }
+
+    func scroll(_ list: Element, on distance: CGFloat) {
+        if list.kind == .hscroll { scroll(list, byX: distance) } else { scroll(list, by: distance) }
     }
 
     private func updateHole(_ r: LoomReorder, _ p: CGPoint) {

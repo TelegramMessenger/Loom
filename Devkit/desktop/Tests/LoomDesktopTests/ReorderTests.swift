@@ -598,6 +598,45 @@ final class ReorderTests: ScreenTestCase {
         XCTAssertEqual(events, [])
     }
 
+    func testFilesHeldAtAnEdgeOfAListScrollItAndLandOnTheRowThatComes() throws {
+        let screen = try open("""
+        state over = -1
+        state dropped = -1
+        ZStack(alignment: .top) {
+            ScrollView(id: "list") { VStack(spacing: 0) {
+                for i in range(40) key i { Rect().frame(width: 200, height: 20).onDropHover { if hovering { over = i } }.onDrop { dropped = i } }
+            } }.contentInsets(top: 40).fillWidth().fillHeight()
+            Rect(color: "black").fillWidth().frame(height: 40).onTap {}
+        }.fillWidth().fillHeight()
+        """), list = try XCTUnwrap(screen.element(withId: "list"))
+        func rest(_ seconds: Double) -> CGFloat {
+            let start = list.scrollOffset.y
+            RunLoop.main.run(until: Date() + seconds)
+            return list.scrollOffset.y - start
+        }
+        func hold(_ y: CGFloat, _ seconds: Double) -> CGFloat {
+            screen.files = ["/tmp/a"]
+            screen.dragFiles(to: CGPoint(x: 50, y: y))
+            return rest(seconds)
+        }
+        func value(_ name: String) -> Int? { screen.runtime.value(of: name)?.asInt }
+        XCTAssertEqual([hold(195, 0.1), hold(100, 0.5)], [0, 0])
+        XCTAssertGreaterThan(hold(195, 1.2), 60)
+        XCTAssertEqual(value("over"), Int((list.scrollOffset.y + 155) / 20))
+        XCTAssertLessThan(hold(50, 0.6), 0)
+        XCTAssertEqual(hold(100, 0.4), 0)
+        _ = hold(20, 1.5)
+        XCTAssertEqual(list.scrollOffset.y, 0, "under the bar that covers the first rows")
+        XCTAssertGreaterThan(hold(195, 0.6), 0)
+        let row = value("over")
+        XCTAssertTrue(screen.dropFiles(at: CGPoint(x: 50, y: 195)))
+        XCTAssertEqual(value("dropped"), row)
+        XCTAssertEqual(rest(0.4), 0)
+        XCTAssertGreaterThan(hold(195, 0.6), 0)
+        screen.dragFiles(to: nil)
+        XCTAssertEqual(rest(0.4), 0)
+    }
+
     func testAControlOrADragInsideTheRowKeepsThePointer() throws {
         let screen = try open("""
         state level = 0.5

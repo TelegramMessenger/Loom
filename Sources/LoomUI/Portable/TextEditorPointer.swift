@@ -3,17 +3,15 @@ import LoomCore
 import LoomGeometry
 
 enum LoomDragScroll {
-    static var timer: Timer? { didSet { oldValue?.invalidate() } }
+    static let scroller = LoomAutoscroll()
     private static let release = LoomView.input.monitor([.primaryDown, .primaryUp, .moved]) { _ in
-        timer = nil
+        scroller.stop()
         return false
     }
 
     static func keep(_ step: @escaping () -> Void) {
         _ = release
-        let next = Timer(fire: Date(timeIntervalSinceNow: LoomAutoscroll.interval), interval: 0, repeats: false) { _ in step() }
-        RunLoop.main.add(next, forMode: .common)
-        timer = next
+        scroller.goOn(step)
     }
 }
 
@@ -40,7 +38,7 @@ extension LoomTextEditor {
             let outside = !isVisible(point)
             scrollEnclosingView(toward: event)
             autoscrollWithinBounds(toward: point)
-            LoomDragScroll.timer = nil
+            LoomDragScroll.scroller.stop()
             if outside { LoomDragScroll.keep { [weak self] in self.map { _ = $0.press(event, at: $0.location(of: event)) } } }
             extendSelection(from: origin, to: point)
             return true
@@ -51,7 +49,7 @@ extension LoomTextEditor {
                 pendingUpstream = hitIsUpstream(location(of: pending.event), pending.index)
                 move(pending.index, extending: false)
             }
-            LoomDragScroll.timer = nil
+            LoomDragScroll.scroller.stop()
             dragOrigin = nil
             return true
         default:

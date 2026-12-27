@@ -161,10 +161,10 @@ final class PortableTextEditorScrollTests: XCTestCase {
         editor.select(NSRange(location: 0, length: 0))
         pointer(.primaryDown, atHeight: 8)
         pointer(.primaryDragged, atHeight: 90)
-        XCTAssertNotNil(LoomDragScroll.timer)
+        XCTAssertTrue(LoomDragScroll.scroller.goesOn)
         editor.detach()
-        wait { LoomDragScroll.timer?.isValid != true }
-        XCTAssertNotEqual(LoomDragScroll.timer?.isValid, true)
+        wait { !LoomDragScroll.scroller.goesOn }
+        XCTAssertFalse(LoomDragScroll.scroller.goesOn)
     }
 
     func testAViewScrolledByHandStaysWhileTheCaretStands() {

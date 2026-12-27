@@ -48,6 +48,9 @@ final class DropReceiverTests: XCTestCase {
         func endHostDrop() { calls.append("host end") }
         func endInputDrop() { calls.append("input end") }
         func relayoutDrop() { _ = runtime.flush() }
+        func dropPoint(_ drag: Drag) -> CGPoint { .zero }
+        func rect(of element: Element) -> CGRect { element.frame }
+        func scroll(_ list: Element, on distance: CGFloat) { calls.append("scroll") }
     }
 
     func testADragIsFollowedAndLandsOnItsElement() throws {

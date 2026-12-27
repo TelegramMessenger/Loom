@@ -113,23 +113,16 @@ final class SearchTests: XCTestCase {
         view.onEmit = { action, _ in events.append(action) }
         let point = CGPoint(x: 20, y: 15)
 
-        func controlClick() throws {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [.control],
-                                                            timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                                                            eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
-                switch type {
-                case .leftMouseDown: view.mouseDown(with: event)
-                case .leftMouseDragged: view.mouseDragged(with: event)
-                default: view.mouseUp(with: event)
-                }
-            }
+        func controlClick() {
+            view.mouseDown(with: event(view, .leftMouseDown, point, flags: .control))
+            view.mouseDragged(with: event(view, .leftMouseDragged, point, flags: .control))
+            view.mouseUp(with: event(view, .leftMouseUp, point, flags: .control))
         }
 
-        try controlClick()
+        controlClick()
         XCTAssertEqual(events, ["menu"])
         view.onHostPrimaryPointer = { _, _ in false }
-        try controlClick()
+        controlClick()
         XCTAssertEqual(events, ["menu", "menu"])
         var intercepted: [NSEvent.EventType] = []
         view.onHostPrimaryPointer = { event, location in
@@ -138,7 +131,7 @@ final class SearchTests: XCTestCase {
             intercepted.append(event.type)
             return true
         }
-        try controlClick()
+        controlClick()
         XCTAssertEqual(events, ["menu", "menu"])
         XCTAssertEqual(intercepted, [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
     }
@@ -250,11 +243,7 @@ final class SearchTests: XCTestCase {
         v.change(state: .focus, animated: false)
         v.setString("abc")
         v.isLoading = true
-        let p = v.slot.view.convert(NSPoint(x: v.spinnerFrame.midX, y: v.spinnerFrame.midY), to: nil)
-        let down = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        let up = NSEvent.mouseEvent(with: .leftMouseUp, location: p, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
-        v.slot.view.mouseDown(with: down)
-        v.slot.view.mouseUp(with: up)
+        LoomUITests.click(v.slot.view, NSPoint(x: v.spinnerFrame.midX, y: v.spinnerFrame.midY))
         XCTAssertEqual(v.query, "")
         XCTAssertEqual(v.state, .focus)
         w.close()
@@ -295,16 +284,7 @@ final class SearchTests: XCTestCase {
         let (window, search) = make()
         defer { window.close() }
         let input = try XCTUnwrap(search.input)
-        let point = search.slot.view.convert(NSPoint(x: search.holder.frame.midX, y: search.holder.frame.midY), to: nil)
-
-        func click(_ point: NSPoint) throws {
-            let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-            let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
-            search.slot.view.mouseDown(with: down)
-            search.slot.view.mouseUp(with: up)
-        }
-
-        try click(point)
+        click(search.slot.view, NSPoint(x: search.holder.frame.midX, y: search.holder.frame.midY))
         XCTAssertTrue(window.firstResponder === input)
         search.setString("bridge")
         let other = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
@@ -313,14 +293,12 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(search.state, .focus)
         XCTAssertFalse(search.isResponder)
 
-        let magnifier = search.slot.view.convert(NSPoint(x: search.holder.frame.minX + 8, y: search.holder.frame.midY), to: nil)
-        try click(magnifier)
+        click(search.slot.view, NSPoint(x: search.holder.frame.minX + 8, y: search.holder.frame.midY))
         XCTAssertTrue(window.firstResponder === input)
         XCTAssertTrue(search.isResponder)
         XCTAssertEqual(search.query, "bridge")
 
-        let clear = search.slot.view.convert(NSPoint(x: search.clear.frame.midX, y: search.clear.frame.midY), to: nil)
-        try click(clear)
+        click(search.slot.view, NSPoint(x: search.clear.frame.midX, y: search.clear.frame.midY))
         XCTAssertEqual(search.query, "")
     }
 
@@ -440,11 +418,7 @@ final class SearchTests: XCTestCase {
         var cancels = 0
         v.onCancel = { cancels += 1 }
         v.setString("x")
-        let p = v.slot.view.convert(NSPoint(x: v.clear.frame.midX, y: v.clear.frame.midY), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            if type == .leftMouseDown { v.slot.view.mouseDown(with: event) } else { v.slot.view.mouseUp(with: event) }
-        }
+        LoomUITests.click(v.slot.view, NSPoint(x: v.clear.frame.midX, y: v.clear.frame.midY))
         XCTAssertEqual(cancels, 1)
         XCTAssertEqual(v.query, "x")
         w.close()
@@ -535,14 +509,6 @@ final class SearchTests: XCTestCase {
 
     static let fieldPage = "ZStack(alignment: .topLeading) { SearchField(\"Search\", text: $q).id(\"q\").frame(width: 300, height: 30).margin(leading: 20, top: 30) }.frame(width: 400, height: 100)"
 
-    func click(_ view: LoomView, _ window: NSWindow, at point: CGPoint) throws {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                                        context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-        }
-    }
-
     func testADocumentSearchFieldDrawsItsChromeInTheElementLayerAndHostsOnlyTheTextView() throws {
         let (window, view) = try document(Self.fieldPage)
         defer { window.close() }
@@ -568,14 +534,14 @@ final class SearchTests: XCTestCase {
         let element = try XCTUnwrap(view.element(id: "q"))
         let field = try XCTUnwrap(view.searchField(for: element))
         let frame = view.rect(of: element)
-        try click(view, window, at: CGPoint(x: frame.minX + field.holder.frame.midX, y: frame.midY))
+        click(view, CGPoint(x: frame.minX + field.holder.frame.midX, y: frame.midY))
         XCTAssertEqual(field.state, .focus)
         XCTAssertTrue(window.firstResponder === field.input)
         field.setString("bridge")
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "q"), .string("bridge"))
         let clear = field.hostRect(field.clear.frame)
-        try click(view, window, at: CGPoint(x: clear.midX, y: clear.midY))
+        click(view, CGPoint(x: clear.midX, y: clear.midY))
         XCTAssertEqual(field.query, "")
         XCTAssertEqual(field.state, .focus)
     }
@@ -590,7 +556,7 @@ final class SearchTests: XCTestCase {
         let ax = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomSearchAccessibility }.first)
         let frame = view.rect(of: element)
         let point = CGPoint(x: frame.minX + 12, y: frame.midY)
-        try click(view, window, at: point)
+        click(view, point)
         XCTAssertEqual(field.state, .none)
         XCTAssertFalse(ax.isAccessibilityEnabled())
         XCTAssertFalse(ax.accessibilityPerformPress())
@@ -599,7 +565,7 @@ final class SearchTests: XCTestCase {
 
         view.runtime.set("locked", .bool(false))
         view.updateNow()
-        try click(view, window, at: point)
+        click(view, point)
         XCTAssertTrue(window.firstResponder === field.input)
         field.setString("bridge")
         view.updateNow()
@@ -610,13 +576,13 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(field.textInput.isEditable)
         field.focus(animated: false)
         XCTAssertEqual(field.query, "bridge")
-        try click(view, window, at: CGPoint(x: clear.midX, y: clear.midY))
+        click(view, CGPoint(x: clear.midX, y: clear.midY))
         XCTAssertEqual(field.query, "bridge")
         XCTAssertEqual(view.runtime.value(of: "q"), .string("bridge"))
 
         view.runtime.set("locked", .bool(false))
         view.updateNow()
-        try click(view, window, at: point)
+        click(view, point)
         XCTAssertTrue(field.textInput.isEditable)
         XCTAssertTrue(window.firstResponder === field.input)
     }
