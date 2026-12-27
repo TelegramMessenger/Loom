@@ -3065,18 +3065,21 @@ extern "C" fn loom_pose_slerp(
 }
 
 use scene::rig::{
-    self as rig_3d, LoomRigBinding, LoomRigFrame, LoomRigHit, LoomRigJoint, LoomRigLocomotion,
-    LoomRigMotion, LoomRigOptionalFloat, LoomRigPlayback, LoomRigPose, LoomRigQuaternion,
-    LoomRigQueries, LoomRigResult, LoomRigSpring, LoomRigSpringBinding, LoomRigSpringInput,
-    LoomRigVector,
+    self as rig_3d, LoomRigBinding, LoomRigChain, LoomRigFrame, LoomRigHit, LoomRigJoint,
+    LoomRigLocomotion, LoomRigMatrix, LoomRigMotion, LoomRigOptionalFloat, LoomRigPlayback,
+    LoomRigPose, LoomRigQuaternion, LoomRigQueries, LoomRigResult, LoomRigSpring,
+    LoomRigSpringBinding, LoomRigSpringInput, LoomRigVector,
 };
 
-numbers!(LoomRigHit LoomRigJoint LoomRigPose LoomRigSpring LoomRigSpringBinding LoomRigSpringInput);
+numbers!(LoomRigChain LoomRigHit LoomRigJoint LoomRigMatrix LoomRigPose LoomRigSpring);
+numbers!(LoomRigSpringBinding LoomRigSpringInput);
 
 const _: () = {
     assert!(size_of::<LoomRigHit>() == 5 * size_of::<u32>());
     assert!(size_of::<LoomRigJoint>() == 11 * size_of::<u32>());
     assert!(size_of::<LoomRigPose>() == 10 * size_of::<u32>());
+    assert!(size_of::<LoomRigMatrix>() == 16 * size_of::<u32>());
+    assert!(size_of::<LoomRigChain>() == (4 + 11 * 6) * size_of::<u32>());
     assert!(size_of::<LoomRigSpring>() == 9 * size_of::<u32>());
     assert!(size_of::<LoomRigSpringBinding>() == (3 + 11 * 5) * size_of::<u32>());
     assert!(size_of::<LoomRigSpringInput>() == 10 * size_of::<u32>());
@@ -3591,6 +3594,20 @@ extern "C" fn loom_rig_apply(
             result
         },
     )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_rig_globals(id: u64, output: *mut LoomRigMatrix, count: usize) -> u32 {
+    fill(no_input(), 0, output, count, |_, output| {
+        rig_3d::globals(id, output)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_rig_chains(id: u64, output: *mut LoomRigChain, count: usize) -> u32 {
+    fill(no_input(), 0, output, count, |_, output| {
+        rig_3d::chains(id, output)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -4617,6 +4634,64 @@ mod page_tests {
         assert_eq!(count(), loom_runtime::model::Value::Int(3));
         assert!(loom_bridge_free(page.id));
         assert_eq!(loom_page_accessibility(page.id).state, REFUSED);
+    }
+
+    #[test]
+    fn named_actions_are_told_and_performed_by_their_place() {
+        let hex = include_str!("../../runtime/tests/fixtures/named-actions.txt").trim();
+        let doc: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let packed = |fields: &[Vec<u8>]| [b"LPI1".to_vec(), list(fields)].concat();
+        let read = |answer: LoomBridgeAnswer| {
+            assert_eq!(answer.state, DONE);
+            let mut bytes = vec![0; answer.length];
+            assert!(loom_bridge_read(answer.id, bytes.as_mut_ptr(), bytes.len()));
+            assert!(loom_bridge_free(answer.id));
+            bytes
+        };
+        let surface = list(&[350, 660, 0, 1, 1, 8, 4, 0].map(int));
+        let cfg = packed(&[surface, list(&[]), list(&[]), list(&[])]);
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        assert_eq!(page.state, DONE);
+        let tree = read(loom_page_accessibility(page.id));
+        let told = |actions: &[(u32, &str)]| {
+            let mut bytes = (actions.len() as u32).to_le_bytes().to_vec();
+            for (index, name) in actions {
+                bytes.extend(index.to_le_bytes());
+                bytes.extend((name.len() as u32).to_le_bytes());
+                bytes.extend(name.as_bytes());
+            }
+            tree.windows(bytes.len()).any(|part| part == bytes)
+        };
+        assert!(told(&[(1, "Ann")]) && told(&[(0, "Reset")]) && told(&[(1, "Second")]));
+        assert!(told(&[(0, "Call"), (1, "Write")]) && !told(&[(0, ""), (1, "Ann")]));
+        let perform = |action, fields: &[Vec<u8>]| {
+            let data = packed(fields);
+            let revision = crate::with_page_snapshot(page.id, |s| s.revision).unwrap();
+            loom_page_accessibility_action(page.id, revision, 0, action, data.as_ptr(), data.len())
+        };
+        let chosen = || {
+            crate::with_page_snapshot(page.id, |s| s.session.values().text(s.session.state()[0]))
+                .unwrap()
+                .unwrap()
+        };
+        for (action, fields) in [
+            (3, vec![int(0)]),
+            (3, vec![int(2)]),
+            (3, vec![int(-1)]),
+            (3, vec![int(1); 4]),
+            (3, vec![]),
+            (0, vec![int(1)]),
+            (4, vec![int(1)]),
+        ] {
+            assert_eq!(perform(action, &fields).state, REFUSED);
+        }
+        assert_eq!(chosen(), "");
+        assert!(read(perform(3, &[int(1)])).starts_with(b"LPF1"));
+        assert_eq!(chosen(), "card 1");
+        assert!(loom_bridge_free(page.id));
     }
 
     #[test]

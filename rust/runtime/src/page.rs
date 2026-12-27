@@ -1,5 +1,5 @@
 use crate::{
-    access::{AccessHost, AccessNode},
+    access::{self, AccessHost, AccessNode},
     binary::DecodeProfile,
     controls::{
         Point,
@@ -66,6 +66,7 @@ pub enum AccessAction {
     Press,
     Increment,
     Decrement,
+    Named(u32),
 }
 
 pub struct Snapshot<'s, 'doc> {
@@ -502,7 +503,7 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
         }
-        if self.interaction.as_ref().is_some_and(|i| i.controls.holds_steps()) {
+        if self.interaction.as_ref().is_some_and(|i| i.controls.follows_frames()) {
             let report = TimedInput {
                 time: surface.now,
                 event: crate::controls::batch::Input::ReportSteps,
@@ -583,20 +584,6 @@ impl<'doc> Page<'doc> {
             return Ok(false);
         }
         let instance = node.instance;
-        let change = match action {
-            AccessAction::Press => Change::Activate {
-                instance,
-                local: Some(tap.local),
-            },
-            AccessAction::Increment => Change::Adjust {
-                instance,
-                direction: 1,
-            },
-            AccessAction::Decrement => Change::Adjust {
-                instance,
-                direction: -1,
-            },
-        };
         let result = catch_unwind(AssertUnwindSafe(|| {
             let state = self.interaction.get_or_insert_with(Box::default);
             if state.revision != self.revision {
@@ -612,13 +599,31 @@ impl<'doc> Page<'doc> {
                 return Ok(false);
             }
             let captured = state.controls.capture_instances(self.session.instances());
-            if !state.actions.dispatch_accessibility(
-                &mut self.session,
-                scene.targets,
-                &mut state.controls,
-                change,
-                tap,
-            )? {
+            let mut dispatch = |change| {
+                state.actions.dispatch_accessibility(
+                    &mut self.session,
+                    scene.targets,
+                    &mut state.controls,
+                    change,
+                    tap,
+                )
+            };
+            let performed = match action {
+                AccessAction::Press => dispatch(Change::Activate {
+                    instance,
+                    local: Some(tap.local),
+                }),
+                AccessAction::Increment => dispatch(Change::Adjust {
+                    instance,
+                    direction: 1,
+                }),
+                AccessAction::Decrement => dispatch(Change::Adjust {
+                    instance,
+                    direction: -1,
+                }),
+                AccessAction::Named(index) => access::perform(&mut self.session, instance, index),
+            }?;
+            if !performed {
                 return Ok(false);
             }
             if self.display.show_thumbs(state.controls.thumbs(self.surface.now)) {
@@ -747,6 +752,10 @@ impl<'doc> Page<'doc> {
             .unwrap_or_default())
     }
 
+    pub fn take_unhandled_link(&mut self) -> Option<String> {
+        self.interaction.as_mut()?.actions.unhandled_link.take()
+    }
+
     fn sync_controls(&mut self) -> Result<()> {
         let interaction = self.interaction.get_or_insert_with(Box::default);
         if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
@@ -786,6 +795,7 @@ impl<'doc> Page<'doc> {
                     &mut self.layout,
                     inputs,
                     tap,
+                    |spot, session| host.text_link(spot, session),
                 )?;
                 let changes = interaction.controls.changes();
                 let mut changed = interaction.view.row_dirty || before != session.revision();

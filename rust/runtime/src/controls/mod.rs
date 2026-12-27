@@ -29,6 +29,7 @@ pub mod input_keys;
 pub mod key_entry;
 pub mod keyboard;
 pub mod limits;
+pub mod links;
 pub mod marks;
 pub mod menu;
 pub mod menu_events;
@@ -43,6 +44,7 @@ mod pose;
 pub mod reveal;
 mod row_press;
 pub mod scroll;
+mod scroll_bar;
 pub mod search;
 pub mod secret;
 pub mod seek;
@@ -92,3 +94,5 @@ fn frame_midpoint(origin: f64, length: f64) -> f64 {
 mod track_tests;
 #[cfg(test)]
 mod focus_tests;
+#[cfg(test)]
+mod scroll_bar_tests;
