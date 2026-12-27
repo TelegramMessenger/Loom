@@ -228,9 +228,9 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, m
 
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
-    Desktop.window.stopGlide()
     if kind == 1 { Desktop.stage?.changesModifiers(to: modifiers) }
     if kind == 0, Int(code) < Screen.keys.count {
+        Desktop.window.stopGlide()
         let name = Screen.keys[Int(code)]
         defer { Desktop.stage?.forgetOfferedKey() }
         if PointerLock.takesKey(name, modifiers: modifiers) { return }

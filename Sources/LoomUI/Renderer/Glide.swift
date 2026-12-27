@@ -302,33 +302,33 @@ extension Screen {
         runtime.reportPage(of: pager, position: CGFloat(pager.selectedPage), animated: true)
         loom_host_redraw()
     }
-}
 
-extension Screen {
     public static var rollsWheel = false
     private static let rollPace = 20.0
 
     func turn(_ step: ScrollStep, on e: Element, at p: CGPoint) {
         guard Self.rollsWheel, !reducesMotion, step.axis == .vertical, e.kind == .scroll else { return scrollLive(step, on: e, precise: false) }
         let distance = step.newOffset - Double(e.scrollOffset.y)
-        if let roll = wheelRoll, roll.element === e, roll.rest * distance > 0 { return wheelRoll = (e, p, distance + roll.rest, distance + roll.hidden, roll.speed, roll.time) }
-        wheelRoll = (e, p, distance, distance, 0, clock.now - 1.0 / 60)
-        rollWheel()
+        if let roll = wheelRoll, roll.element === e, roll.rest * distance > 0 { return wheelRoll = (e, distance + roll.rest, distance + roll.hidden, roll.speed, roll.time) }
+        wheelRoll = (e, distance, distance, 0, clock.now - 1.0 / 60)
+        _ = rollWheel(startingAt: p)
     }
 
     @discardableResult
-    public func rollWheel() -> Bool {
+    public func rollWheel() -> Bool { rollWheel(startingAt: nil) }
+
+    private func rollWheel(startingAt eventPoint: CGPoint?) -> Bool {
         let innerRolls = nested.values.reduce(false) { $1.rollWheel() || $0 }
-        guard let (e, p, rest, hidden, speed, time) = wheelRoll else { return innerRolls }
+        guard let (e, rest, hidden, speed, time) = wheelRoll else { return innerRolls }
         guard fieldIsVisible(e) else { wheelRoll = nil; return innerRolls }
         let past = clock.now - time, bend = Self.rollPace * rest - speed, fade = exp(-Self.rollPace * past), left = (rest + bend * past) * fade
         let part = abs(left) < 1 ? hidden : hidden - (left * scale).rounded() / scale
         let step = GlideOwner.step(Double(e.scrollOffset.y), Double(e.maxScrollOffset), by: -part)
         if part != 0 {
             scrollLive(ScrollStep(to: CGFloat(step.offset), of: e), on: e, precise: false)
-            hoverAfterScroll(p)
+            if let p = eventPoint ?? hoverPoint { hoverAfterScroll(p) }
         }
-        wheelRoll = abs(left) < 1 || part != 0 && !step.moves ? nil : (e, p, left, hidden - part, Self.rollPace * left - bend * fade, clock.now)
+        wheelRoll = abs(left) < 1 || part != 0 && !step.moves ? nil : (e, left, hidden - part, Self.rollPace * left - bend * fade, clock.now)
         return innerRolls || wheelRoll != nil
     }
 

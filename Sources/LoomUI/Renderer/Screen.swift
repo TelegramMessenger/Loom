@@ -54,6 +54,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var updates: [String: Value]
     public private(set) var size: CGSize
     private var pointer: CGPoint?
+    var hoverPoint: CGPoint? { hoveredChild == nil ? pointer : childPointer }
     private let hoverHandler = LoomHoverHandler(keepsElement: true)
     private var cursorChecks = CursorChecks()
     var shownCursor: UInt32??
@@ -102,7 +103,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var hostTooltip: (CGPoint) -> AnyObject? = { _ in nil }
     public var scrollRouter = ScrollRouter()
     var glideOwner: GlideOwner?
-    var wheelRoll: (element: Element, point: CGPoint, rest: Double, hidden: Double, speed: Double, time: Double)?
+    var wheelRoll: (element: Element, rest: Double, hidden: Double, speed: Double, time: Double)?
     var titleWheel = TitleWheel()
     var scrollModifiers: UInt32 = 0
     var passesThroughNonInteractive = false
@@ -710,7 +711,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let looksAgain = movesUnderPointer && pressedChild == nil
         if looksAgain { movesUnderPointer = false }
         let followersMoved = painter.scrollPaths?.moved == true || nested.values.contains { $0.painter.rowPins?.moved == true || $0.painter.scrollPaths?.moved == true }
-        if looksAgain || followersMoved, let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
+        if looksAgain || followersMoved, let p = hoverPoint { hoverAfterScroll(p) }
         if pinches.values.contains(where: { route in route.child.map { child in !nested.values.contains { $0 === child } } == true }) { cancelPinch() }
         if hoveredChild == nil, let pointer {
             let drawsAgainSoon = swiping || scrolling || !slides.isEmpty || [wake, painter.paced].contains { $0.map { $0 <= 1.0 / 30 } == true }
@@ -2451,7 +2452,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return Self.interactive(e) || Self.draggable(e)
         }
         let taker = above.map { screen(of: $0) } ?? under, changes = [runtime.changeCount, under?.runtime.changeCount]
-        let pointerChanged = hoveredChild !== under || (under == nil ? pointer != p : childPointer != p)
+        let pointerChanged = hoveredChild !== under || hoverPoint != p
         latchWheel(over: under, at: p)
         if let child = under {
             enterChild(child, at: p)

@@ -1,18 +1,11 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCompiler
 import LoomCore
 import XCTest
 
 final class GlideTests: ScreenTestCase {
     private let point = CGPoint(x: 100, y: 50)
     override var stepsClock: Bool { true }
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try make(source)
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
 
     private func flick(_ screen: Screen, dx: Double = 0, dy: Double = 0) -> Bool {
         for _ in 0..<4 {
@@ -145,20 +138,21 @@ final class GlideTests: ScreenTestCase {
         return host
     }
 
-    private func move(_ host: HostWindow, dx: Double = 0, dy: Double, times: Int = 12) {
+    private func move(_ host: HostWindow, dx: Double = 0, dy: Double, times: Int = 12, precise: Bool = true) {
         for _ in 0..<times {
-            time += 0.008
-            host.scrolled(point, dx: dx, dy: dy, precise: true)
-            _ = host.screen?.scroll(point, dx: dx, dy: dy, precise: true)
+            time += precise ? 0.008 : 0.016
+            host.scrolled(point, dx: dx, dy: dy, precise: precise)
+            _ = host.screen?.scroll(point, dx: dx, dy: dy, precise: precise)
         }
-        time += 0.008
+        if precise { time += 0.008 }
     }
 
-    private func run(_ host: HostWindow, frames: Int = 90) {
+    private func run(_ host: HostWindow, frames: Int = 90, afterFrame: () -> Void = {}) {
         for _ in 0..<frames {
             time += 1.0 / 60
             host.glide(at: time)
             host.screen?.frame(size, scale: 1, time: time)
+            afterFrame()
         }
     }
 
@@ -181,11 +175,7 @@ final class GlideTests: ScreenTestCase {
         let screen = try open(long), host = HostWindow(id: 9)
         host.screen = screen
         HostWindow.glidesAfterLift = true
-        for _ in 0..<5 {
-            time += 0.016
-            host.scrolled(point, dx: 0, dy: -40, precise: false)
-            _ = screen.scroll(point, dx: 0, dy: -40, precise: false)
-        }
+        move(host, dy: -40, times: 5, precise: false)
         run(host)
         XCTAssertEqual(offset(screen, "list"), 200)
         move(host, dy: -16)
@@ -237,12 +227,9 @@ final class GlideTests: ScreenTestCase {
         let host = fling(screen, dy: -32)
         run(host, frames: 3)
         screen.send("more")
-        var steps: [CGFloat] = []
-        for _ in 0..<90 {
-            let before = offset(screen, "list")
-            run(host, frames: 1)
-            steps.append(offset(screen, "list") - before)
-        }
+        var offsets = [offset(screen, "list")]
+        run(host) { offsets.append(offset(screen, "list")) }
+        let steps = zip(offsets, offsets.dropFirst()).map { $1 - $0 }
         XCTAssertEqual(steps[0], 56, accuracy: 2)
         XCTAssertTrue(zip(steps, steps.dropFirst()).allSatisfy { $1 <= $0 + 1 && $1 >= 0 })
         XCTAssertEqual(offset(screen, "list"), 12 * 32 + 1000, accuracy: 2)
@@ -251,10 +238,7 @@ final class GlideTests: ScreenTestCase {
     func testAFlickBouncesAtTheEnd() throws {
         let screen = try open("ScrollView { Rect().frame(width: 200, height: 700) }.id(\"list\")"), host = fling(screen, dy: -32)
         var furthest: CGFloat = 0
-        for _ in 0..<90 {
-            run(host, frames: 1)
-            furthest = max(furthest, offset(screen, "list"))
-        }
+        run(host) { furthest = max(furthest, offset(screen, "list")) }
         XCTAssertGreaterThan(furthest, 515)
         XCTAssertLessThan(furthest, 540)
         XCTAssertEqual(offset(screen, "list"), 500)
@@ -290,8 +274,7 @@ final class GlideTests: ScreenTestCase {
             XCTAssertEqual(flick(screen, dx: dx), dx < 0)
             XCTAssertEqual(events, page)
             XCTAssertFalse(screen.glide(point, dx: dx, dy: 0))
-            time += 1
-            screen.frame(size, scale: 1, time: time)
+            pass(screen)
             XCTAssertEqual(events, page)
         }
     }
@@ -384,18 +367,20 @@ final class GlideTests: ScreenTestCase {
         XCTAssertEqual(try element(second, "strip").scrollOffset.x, 15)
     }
 
-    func testTheListTakesAGestureWhenItsTabsGoAway() throws {
+    func testTheListTakesAGestureWhenItsTabsGoAwayOrFitAfterAResize() throws {
         for scale in [CGFloat(1), 2] {
-            let screen = try open(tabs)
-            drag(screen, dx: -8, dy: 0, steps: 2, size: size, scale: scale)
-            let removed = try element(screen, "tabs")
-            XCTAssertEqual(removed.scrollOffset.x, 16)
-            screen.runtime.set("shown", .bool(false))
-            screen.frame(size, scale: scale, time: time)
-            XCTAssertNil(find(screen, "tabs"))
-            drag(screen, dx: -1, dy: -12, steps: 3, size: size, scale: scale)
-            XCTAssertEqual(offset(screen, "list"), 36)
-            XCTAssertEqual(removed.scrollOffset.x, 16)
+            for (remove, next) in [(true, size), (false, CGSize(width: 320, height: 200))] {
+                let screen = try open(tabs)
+                drag(screen, dx: -8, dy: 0, steps: 2, size: size, scale: scale)
+                let strip = try element(screen, "tabs")
+                XCTAssertEqual(strip.scrollOffset.x, 16)
+                if remove { screen.runtime.set("shown", .bool(false)) }
+                screen.frame(next, scale: scale, time: time)
+                if remove { XCTAssertNil(find(screen, "tabs")) }
+                drag(screen, dx: -1, dy: -12, steps: 3, size: next, scale: scale)
+                XCTAssertEqual(offset(screen, "list"), 36)
+                if remove { XCTAssertEqual(strip.scrollOffset.x, 16) }
+            }
         }
     }
 
@@ -410,17 +395,6 @@ final class GlideTests: ScreenTestCase {
             drag(screen, dx: dx, dy: dy, steps: 1, size: size, scale: 1)
         }
         XCTAssertEqual(find(screen, "pages")?.scrollOffset.x, 0)
-    }
-
-    func testTheListTakesAGestureWhenItsTabsFitAfterAResize() throws {
-        let wide = CGSize(width: 320, height: 200)
-        for scale in [CGFloat(1), 2] {
-            let screen = try open(tabs)
-            drag(screen, dx: -8, dy: 0, steps: 2, size: size, scale: scale)
-            screen.frame(wide, scale: scale, time: time)
-            drag(screen, dx: -1, dy: -12, steps: 3, size: wide, scale: scale)
-            XCTAssertEqual(offset(screen, "list"), 36)
-        }
     }
 
     private func turn(_ screen: Screen, _ notches: Double = 1) {
@@ -447,6 +421,32 @@ final class GlideTests: ScreenTestCase {
             XCTAssertEqual(offset(screen, "list"), 120, accuracy: 0.001)
             XCTAssertEqual(Double(frames) / rate, 0.33, accuracy: 0.02)
         }
+    }
+
+    func testShiftAloneLetsTheNotchFinish() throws {
+        let screen = try open(long)
+        hold(Desktop.screen, screen) { Desktop.screen = $0 }
+        turn(screen)
+        key(1, 0, 1)
+        _ = rest(screen)
+        XCTAssertEqual(offset(screen, "list"), 120)
+    }
+
+    func testARollTracksThePointerUntilItLeaves() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) {
+            for row in range(10) { Rect().frame(width: 200, height: 40).onHover { emit("over", row, hovering) } }
+        } }.id("list")
+        """)
+        turn(screen)
+        screen.move(CGPoint(x: 100, y: 180), held: false)
+        time += 0.1
+        XCTAssertTrue(screen.rollWheel())
+        XCTAssertEqual(take(), ["over 1 true", "over 1 false", "over 4 true", "over 4 false", "over 6 true"])
+        screen.exit()
+        _ = rest(screen)
+        XCTAssertEqual(events, ["over 6 false"])
+        XCTAssertEqual(offset(screen, "list"), 120)
     }
 
     func testNotchesAddUpAndTheOtherWayDropsTheRest() throws {
@@ -476,8 +476,7 @@ final class GlideTests: ScreenTestCase {
     }
 
     func testAListJumpsWithReducedMotionAndAnActionHearsOneNotch() throws {
-        let still = try make(long + ".opacity(env.reduceMotion ? 1 : 0.9)", ["env.reduceMotion": .bool(true)])
-        still.frame(size, scale: 1, time: 0)
+        let still = try open(long + ".opacity(env.reduceMotion ? 1 : 0.9)", ["env.reduceMotion": .bool(true)])
         turn(still)
         XCTAssertEqual(offset(still, "list"), 120)
         let screen = try open("state heard = 0\nZStack { Rect().frame(width: 200, height: 100).onScroll { heard = heard + 1 } }")
