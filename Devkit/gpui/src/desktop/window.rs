@@ -45,6 +45,7 @@ struct Pending {
     selection: Option<String>,
     url: Option<String>,
     shield: Option<bool>,
+    rust_guarded: bool,
     title: Option<String>,
     activate: bool,
     attention: bool,
@@ -165,7 +166,7 @@ pub fn is_title_asked() -> bool {
 
 #[cfg(all(test, feature = "capture"))]
 pub fn is_shield_asked() -> bool {
-    PENDING.with_borrow(|p| p.shield == Some(true))
+    PENDING.with_borrow(|p| p.rust_guarded || p.shield == Some(true))
 }
 
 pub fn asks() -> bool {
@@ -245,17 +246,42 @@ pub fn loom_host_page_child(name: char_p::Ref<'_>, handle: u64) -> bool {
 }
 
 #[cfg(feature = "desktop")]
+fn note_rust_page_shield(guarded: bool) {
+    PENDING.with_borrow_mut(|p| {
+        if guarded {
+            p.rust_guarded = true;
+        } else {
+            p.shield = p.shield.or(Some(false));
+        }
+    });
+}
+
+#[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects:glass::loom_glass_supported() };
-    RUST_PAGE.with_borrow_mut(|page| page.draw(handle, surface).is_ok())
+    let result = RUST_PAGE.with_borrow_mut(|page| page.draw(handle, surface).map(|()| page.is_guarded()));
+    match result {
+        Ok(guarded) => {
+            note_rust_page_shield(guarded);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, background: u32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
-    RUST_PAGE.with_borrow_mut(|page| page.place(handle, surface, x, y, background).is_ok())
+    let result = RUST_PAGE.with_borrow_mut(|page| page.place(handle, surface, x, y, background).map(|()| page.is_guarded()));
+    match result {
+        Ok(guarded) => {
+            note_rust_page_shield(guarded);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 #[ffi_export]
@@ -620,7 +646,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if let Some(url) = pending.url {
         cx.open_url(&url);
     }
-    if let Some(wanted) = pending.shield {
+    if pending.rust_guarded {
+        shield::settle(window, cx, panes::shield(true));
+    } else if let Some(wanted) = pending.shield {
         shield::settle(window, cx, panes::shield(wanted));
     }
     if let Some(title) = pending.title {
@@ -863,7 +891,14 @@ impl Render for Screen {
                     },
                     |bounds, (scene, stills), window, cx| {
                         panes::enter(window);
-                        if PENDING.with_borrow_mut(|p| p.shield.take_if(|wanted| *wanted)).is_some() {
+                        if PENDING.with_borrow_mut(|p| {
+                            let shielded = p.shield.take_if(|wanted| *wanted).is_some();
+                            let guarded = p.rust_guarded;
+                            if guarded {
+                                p.shield = None;
+                            }
+                            shielded || guarded
+                        }) {
                             shield::settle(window, cx, panes::shield(true));
                         }
                         frame::fill_below(bounds, window);
@@ -3226,5 +3261,44 @@ mod tests {
         if let Ok(mut signals) = SIGNALS.lock() {
             signals.send = None;
         }
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn a_guarded_rust_page_keeps_protection_across_host_clear_until_next_unguarded_frame() {
+        extern "C" fn guarded_with_host_clear(_: f32, _: f32, _: f32, _: f64) {
+            note_rust_page_shield(true);
+            loom_host_shield(false);
+        }
+        extern "C" fn unguarded_rust(_: f32, _: f32, _: f32, _: f64) {
+            note_rust_page_shield(false);
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.run_until_parked();
+        assert!(!shield::tests::is_wanted());
+
+        install_hooks(guarded_with_host_clear, mouse, scroll, key);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            let drawn = window.draw(cx);
+            assert!(shield::tests::is_wanted());
+            drawn.clear(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(shield::tests::is_wanted());
+
+        install_hooks(unguarded_rust, mouse, scroll, key);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            let drawn = window.draw(cx);
+            drawn.clear(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!shield::tests::is_wanted());
     }
 }

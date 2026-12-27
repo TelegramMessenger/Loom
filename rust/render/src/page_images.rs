@@ -27,7 +27,7 @@ pub struct PageImages {
     assets: Vec<Option<ImageAsset>>,
     pub(crate) masks: std::collections::BTreeMap<u32, ImageAsset>,
     pub(crate) arts: Vec<Option<ImageAsset>>,
-    pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize, usize), ImageAsset>,
+    pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize), ImageAsset>,
 }
 
 impl PageImages {
@@ -165,40 +165,38 @@ impl PageImages {
                     continue;
                 };
                 let color = |token| crate::runtime::packed(snapshot.layout.theme.token(token), 1.);
-                for (tab, icons) in titles.icons.iter().enumerate() {
-                    for (index, name) in icons.iter().enumerate() {
-                        total += 1;
-                        if total > MAX_COMMANDS {
-                            return Err(Error::Limit);
-                        }
-                        let mut request = ImageRequest {
-                            identity: Default::default(),
-                            name: name.as_str().into(),
-                            shape: crate::list::BoxShape {
-                                frame: crate::Frame {
-                                    width: 18.,
-                                    height: 18.,
-                                    ..Default::default()
-                                },
+                let icons = scene.segment_icons(snapshot.layout, command.element);
+                for (index, icon) in icons.iter().enumerate() {
+                    total += 1;
+                    if total > MAX_COMMANDS {
+                        return Err(Error::Limit);
+                    }
+                    let mut request = ImageRequest {
+                        identity: Default::default(),
+                        name: icon.name.as_str().into(),
+                        shape: crate::list::BoxShape {
+                            frame: crate::Frame {
+                                width: 18.,
+                                height: 18.,
                                 ..Default::default()
                             },
-                            placement: crate::placement::Placement::Fit,
-                            sampling: Default::default(),
-                            mode: "fit".into(),
-                            tint_rgba: None,
-                            current_rgba: color(if titles.white { "white" } else { "text" }),
-                            accent_rgba: color("accent"),
-                            tint: loom_runtime::model::Value::Null,
-                            symbol: loom_runtime::model::Value::Null,
-                            grayscale: false,
-                            inline_emoji: false,
-                            original_colors: false,
-                            asked: None,
-                        };
-                        if let Some(asset) = resolve(&mut request, None)? {
-                            self.segment_icons
-                                .insert((command.element, tab, index), asset);
-                        }
+                            ..Default::default()
+                        },
+                        placement: crate::placement::Placement::Fit,
+                        sampling: Default::default(),
+                        mode: "fit".into(),
+                        tint_rgba: None,
+                        current_rgba: color(if titles.white { "white" } else { "text" }),
+                        accent_rgba: color("accent"),
+                        tint: loom_runtime::model::Value::Null,
+                        symbol: loom_runtime::model::Value::Null,
+                        grayscale: false,
+                        inline_emoji: false,
+                        original_colors: false,
+                        asked: None,
+                    };
+                    if let Some(asset) = resolve(&mut request, None)? {
+                        self.segment_icons.insert((command.element, index), asset);
                     }
                 }
             }

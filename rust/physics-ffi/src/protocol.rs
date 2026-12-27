@@ -793,6 +793,17 @@ impl<'a> Writer<'a> {
         Self { buf }
     }
 
+    fn points(&mut self, values: &[V3]) {
+        self.u32(values.len() as u32);
+        let start = self.buf.len();
+        self.buf.resize(start + values.len() * 12, 0);
+        for (slot, p) in self.buf[start..].chunks_exact_mut(12).zip(values) {
+            slot[..4].copy_from_slice(&p.x.to_le_bytes());
+            slot[4..8].copy_from_slice(&p.y.to_le_bytes());
+            slot[8..].copy_from_slice(&p.z.to_le_bytes());
+        }
+    }
+
     fn u8(&mut self, v: u8) {
         self.buf.push(v);
     }
@@ -3000,6 +3011,32 @@ pub fn deformable_read_out(handle: u64, emit: impl FnOnce(&[u8]) -> i32) -> i32 
     emit(&session.last_out)
 }
 
+#[inline(never)]
+fn plain_substeps(
+    body: &mut ParticleBody,
+    gravity: V3,
+    substeps: u32,
+    [min_x, min_y, max_x, max_y]: [f32; 4],
+) -> usize {
+    let (lo_x, lo_y) = (min_x + body.radius, min_y + body.radius);
+    let hi_x = (max_x - body.radius).max(lo_x);
+    let hi_y = (max_y - body.radius).max(lo_y);
+    let mut torn = 0;
+    for _ in 0..substeps {
+        body.step_with(
+            gravity,
+            |_, _| V3::ZERO,
+            |mut point, _, _| {
+                point.x = point.x.clamp(lo_x, hi_x);
+                point.y = point.y.clamp(lo_y, hi_y);
+                point
+            },
+        );
+        torn += body.torn;
+    }
+    torn
+}
+
 fn execute_deformable_cmd(
     body: &mut ParticleBody,
     pinned: &[bool],
@@ -3048,41 +3085,49 @@ fn execute_deformable_cmd(
             } else {
                 Vec::new()
             };
+            let plain = per_particle_accel.is_none() && !has_obs && !has_surfs;
             let mut total_torn: usize = 0;
-            for _ in 0..substeps {
-                let mut cursor: usize = 0;
-                body.step_with(
-                    gravity,
-                    |_, _| {
-                        if let Some(acc) = &per_particle_accel {
-                            let idx = unpinned_indices.get(cursor).copied();
-                            cursor += 1;
-                            idx.and_then(|i| acc.get(i).copied()).unwrap_or(V3::ZERO)
-                        } else {
-                            V3::ZERO
-                        }
-                    },
-                    |point, previous, radius| {
-                        let mut p = if has_obs {
-                            obs.project(point, previous)
-                        } else {
-                            point
-                        };
-                        if has_surfs {
-                            p = surfs.project(p);
-                        }
-                        if let Some([min_x, min_y, max_x, max_y]) = rect_clamp {
-                            let lo_x = min_x + radius;
-                            let hi_x = (max_x - radius).max(lo_x);
-                            let lo_y = min_y + radius;
-                            let hi_y = (max_y - radius).max(lo_y);
-                            p.x = p.x.clamp(lo_x, hi_x);
-                            p.y = p.y.clamp(lo_y, hi_y);
-                        }
-                        p
-                    },
-                );
-                total_torn += body.torn;
+            match rect_clamp {
+                Some(bounds) if plain => {
+                    total_torn = plain_substeps(body, gravity, substeps, bounds);
+                }
+                _ => {
+                    for _ in 0..substeps {
+                        let mut cursor: usize = 0;
+                        body.step_with(
+                            gravity,
+                            |_, _| {
+                                if let Some(acc) = &per_particle_accel {
+                                    let idx = unpinned_indices.get(cursor).copied();
+                                    cursor += 1;
+                                    idx.and_then(|i| acc.get(i).copied()).unwrap_or(V3::ZERO)
+                                } else {
+                                    V3::ZERO
+                                }
+                            },
+                            |point, previous, radius| {
+                                let mut p = if has_obs {
+                                    obs.project(point, previous)
+                                } else {
+                                    point
+                                };
+                                if has_surfs {
+                                    p = surfs.project(p);
+                                }
+                                if let Some([min_x, min_y, max_x, max_y]) = rect_clamp {
+                                    let lo_x = min_x + radius;
+                                    let hi_x = (max_x - radius).max(lo_x);
+                                    let lo_y = min_y + radius;
+                                    let hi_y = (max_y - radius).max(lo_y);
+                                    p.x = p.x.clamp(lo_x, hi_x);
+                                    p.y = p.y.clamp(lo_y, hi_y);
+                                }
+                                p
+                            },
+                        );
+                        total_torn += body.torn;
+                    }
+                }
             }
             if substeps == 0 {
                 total_torn = body.torn;
@@ -3267,31 +3312,23 @@ fn write_deformable_step_snapshot(
     let (lower, upper) = body.bounds();
     w.v3(lower);
     w.v3(upper);
-    w.u32(body.positions.len() as u32);
-    for &p in &body.positions {
-        w.v3(p);
-    }
-    w.u32(body.previous.len() as u32);
-    for &p in &body.previous {
-        w.v3(p);
-    }
+    w.points(&body.positions);
+    w.points(&body.previous);
     let edge_count = body.edges.len();
     let byte_len = edge_count.div_ceil(8);
     w.u32(edge_count as u32);
     w.u32(byte_len as u32);
-    for byte_idx in 0..byte_len {
+    for chunk in body.edges.chunks(8) {
         let mut bits: u8 = 0;
-        for bit in 0..8 {
-            let idx = byte_idx * 8 + bit;
-            if idx < edge_count && body.edges[idx].intact {
-                bits |= 1 << bit;
-            }
+        for (bit, edge) in chunk.iter().enumerate() {
+            bits |= u8::from(edge.intact) << bit;
         }
         w.u8(bits);
     }
-    let active = body.active_triangles();
+    let torn_cloth = (body.kind == ParticleKind::Cloth).then(|| body.active_triangles());
+    let active = torn_cloth.as_deref().unwrap_or(&body.triangles);
     w.u32(active.len() as u32);
-    for t in &active {
+    for t in active {
         w.u32(t[0] as u32);
         w.u32(t[1] as u32);
         w.u32(t[2] as u32);

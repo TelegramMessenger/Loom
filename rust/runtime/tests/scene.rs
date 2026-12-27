@@ -233,6 +233,7 @@ fn mask_groups_keep_path_image_and_animation_operands_through_edits() {
     assert_eq!(
         operand(&page, MaskKind::Path),
         MaskOperand::Path {
+            trim: None,
             data: "M0,0 L10,10".into(),
             outline: vec![4.],
             stroke: 0.,

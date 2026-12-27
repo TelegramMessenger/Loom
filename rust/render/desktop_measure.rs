@@ -46,6 +46,12 @@ impl DesktopMeasurer {
         pictures.natural(name, None)
     }
 
+    pub fn proof_draws_symbol(name: &str, dark: bool) -> bool {
+        let mut pictures = resources::NamedPictures::default();
+        pictures.proof_appearance = Some(dark);
+        resources::NamedPictures::is_symbol(name) && pictures.natural(name, Some((16., 400.))).is_some()
+    }
+
     pub fn proof(&mut self, dark: bool) {
         self.pictures.proof_appearance = Some(dark);
     }
@@ -90,7 +96,7 @@ impl DesktopMeasurer {
                     .is_some_and(|rest| !rest.is_empty() && rest != "\n")
         });
         let shape = Shape {
-            broke: (!laid.rows.is_empty()).then_some(cut || laid.rows.len() > 1),
+            broke: (!request.text.is_empty()).then_some(cut || laid.rows.len() > 1),
             baseline: laid.grid.baseline(0),
         };
         Some((size, shape))

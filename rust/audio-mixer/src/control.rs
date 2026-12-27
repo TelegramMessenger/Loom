@@ -236,9 +236,9 @@ impl Control {
     }
 
     fn renew(&mut self, player: Player, note: fn(&mut PlayerState) -> &mut Note, command: Command) {
-        let mailbox = self.mailbox.clone();
-        if let Some(state) = self.player(player) {
-            open(&mailbox).renew(note(state), command);
+        let state = self.players.get_mut(player.index as usize);
+        if let Some(state) = state.filter(|state| state.generation == player.generation) {
+            open(&self.mailbox).renew(note(state), command);
         }
     }
 

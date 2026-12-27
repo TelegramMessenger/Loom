@@ -1,5 +1,5 @@
 use crate::binary::DecodeProfile;
-use crate::display::effects::Replicas;
+use crate::display::effects::{Corners, Replicas};
 use crate::display::list::EVERYWHERE;
 use crate::display::motion::Motions;
 use crate::display::paint::Pose;
@@ -478,6 +478,96 @@ fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
 }
 
 #[test]
+fn keyframes_drive_the_stroke_of_a_mask_without_drawing_a_border() {
+    use crate::display::{Cap, Join, MaskOperand};
+
+    let mut page = repeaters(1);
+    let dot = page.layout.tree.children(page.root())[0];
+    let end = Input::List(&[Input::Int(0), Input::Int(1)]);
+    let width = Input::List(&[Input::Int(2), Input::Int(6)]);
+    animate(&mut page, dot, &[
+        ("strokeEnd", end), ("lineWidth", width), ("duration", Input::Double(1.0)), ("curve", Input::Text("linear")),
+    ]);
+    let mut fx = page.effects.remove(&dot).unwrap();
+    std::sync::Arc::make_mut(&mut fx).mask = Some(MaskOperand::Path {
+        trim: None, data: "M0 0 L12 12".into(), outline: vec![], stroke: 8., cap: Cap::Round, join: Join::Round, even_odd: false,
+    });
+    page.effects.insert(dot, fx);
+    let size = Size { width: 420., height: 300. };
+    let mut scene = Scene::default();
+    for (time, width) in [(0., 2.), (0.5, 4.), (1., 8.)] {
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        let MaskOperand::Path { stroke, trim, .. } = scene.masks[0] else { panic!() };
+        if time < 1. {
+            let [start, end] = trim.unwrap();
+            assert_eq!(start, 0.);
+            assert!((end - time).abs() < 1e-5);
+        } else {
+            assert_eq!(trim, None);
+        }
+        assert!((stroke - width).abs() < 1e-5, "stroke {stroke} at {time}");
+        assert!(!scene.commands.iter().any(|c| c.element == dot && matches!(c.step, Step::Border { .. })));
+    }
+}
+
+#[test]
+fn a_new_path_mask_starts_its_existing_stroke_keyframes() {
+    use crate::display::{Cap, Join, MaskOperand};
+
+    let mut page = repeaters(1);
+    let dot = page.layout.tree.children(page.root())[0];
+    let end = Input::List(&[Input::Int(0), Input::Int(1)]);
+    animate(&mut page, dot, &[
+        ("strokeEnd", end), ("duration", Input::Double(1.0)), ("curve", Input::Text("linear")),
+    ]);
+    let size = Size { width: 420., height: 300. };
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(2.), size, Grid::default(), &mut scene);
+    assert!(scene.masks.is_empty());
+
+    let mut fx = page.effects.remove(&dot).unwrap();
+    std::sync::Arc::make_mut(&mut fx).mask = Some(MaskOperand::Path {
+        trim: None, data: "M0 0 L12 12".into(), outline: vec![], stroke: 4., cap: Cap::Round, join: Join::Round, even_odd: false,
+    });
+    page.effects.insert(dot, fx);
+    page.repaint(dot);
+    for (time, end) in [(5., 0.), (5.5, 0.5)] {
+        scene = Scene::default();
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        let MaskOperand::Path { trim: Some([start, actual]), .. } = scene.masks[0] else { panic!("missing animated mask at {time}") };
+        assert_eq!(start, 0.);
+        assert!((actual - end).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn returning_path_mask_keeps_the_phase_of_its_repeating_stroke() {
+    use crate::display::{Cap, Join, MaskOperand};
+
+    let mut page = repeaters(1);
+    let root = page.root();
+    let dot = page.layout.tree.children(root)[0];
+    let end = Input::List(&[Input::Int(0), Input::Int(1)]);
+    animate(&mut page, dot, &[
+        ("strokeEnd", end), ("duration", Input::Double(1.0)), ("repeat", Input::Bool(true)), ("curve", Input::Text("linear")),
+    ]);
+    let mut fx = page.effects.remove(&dot).unwrap();
+    std::sync::Arc::make_mut(&mut fx).mask = Some(MaskOperand::Path {
+        trim: None, data: "M0 0 L12 12".into(), outline: vec![], stroke: 4., cap: Cap::Round, join: Join::Round, even_odd: false,
+    });
+    page.effects.insert(dot, fx);
+    let size = Size { width: 420., height: 300. };
+    page.scene_at(Stage::at(0.0), size, Grid::default(), &mut Scene::default());
+    page.layout.tree.set_children(root, &[]);
+    page.scene_at(Stage::at(0.5), size, Grid::default(), &mut Scene::default());
+    page.layout.tree.set_children(root, &[dot]);
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.75), size, Grid::default(), &mut scene);
+    let MaskOperand::Path { trim: Some([_, end]), .. } = scene.masks[0] else { panic!("missing animated mask") };
+    assert!((end - 0.75).abs() < 1e-5, "phase {end}");
+}
+
+#[test]
 fn either_the_parent_or_the_dot_can_move_into_view() {
     for parent in [false, true] {
         let mut page = repeaters(1);
@@ -747,6 +837,45 @@ impl Rows {
 
 fn eased(duration: f64) -> Effects {
     Effects { motions: Some(Motions { duration, ..Default::default() }), ..Default::default() }
+}
+
+#[test]
+fn rounded_clips_use_circular_corners_while_the_radii_interpolate() {
+    let mut page = repeaters(2);
+    let root = page.root();
+    let [panel, dot] = page.layout.tree.children(root)[..] else { panic!() };
+    page.layout.tree.m(panel).kind = Kind::ZStack;
+    page.layout.tree.set_children(root, &[panel]);
+    page.layout.tree.set_children(panel, &[dot]);
+    page.layout.tree.put(panel, Frame { x: 10., y: 10., width: 48., height: 48. });
+    page.layout.tree.put(dot, Frame { x: 4., y: 4., width: 12., height: 12. });
+    page.paints[panel as usize].clips = true;
+    let set_radius = |page: &mut PageLayout, radius| {
+        let corners = Corners { radii: [radius; 4], smooth: true, proportional: false };
+        page.effects.insert(panel, Effects { corners: Some(corners), ..eased(0.5) }.into());
+        page.repaint(panel);
+    };
+    let show_clip = |page: &mut PageLayout, time| {
+        let mut scene = Scene::default();
+        let size = Size { width: 420., height: 300. };
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        scene.commands.iter().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Clip(shell), .. } if command.element == panel => Some(shell),
+            _ => None,
+        }).unwrap()
+    };
+    set_radius(&mut page, 12.);
+    let rest = show_clip(&mut page, 0.);
+    assert_eq!((rest.radii, rest.smooth), ([12.; 4], true));
+
+    set_radius(&mut page, 4.);
+    let first = show_clip(&mut page, 0.1);
+    assert_eq!((first.radii, first.smooth), ([12.; 4], false));
+    let middle = show_clip(&mut page, 0.3);
+    assert!((4.0..12.0).contains(&middle.radii[0]));
+    assert!(!middle.smooth);
+    let end = show_clip(&mut page, 0.7);
+    assert_eq!((end.radii, end.smooth), ([4.; 4], true));
 }
 
 fn aside(offset: [f64; 2]) -> Pose {
@@ -1207,5 +1336,168 @@ fn a_row_that_falls_asleep_as_a_borrowed_curve_ends_draws_like_one_that_never_sl
         assert!(pair.skips.page.movers.naps.skipped > 0, "{turn}");
         pair.go(Act::Wheel(0, if turn % 2 == 0 { 120.0 } else { -200.0 }));
         pair.rest(3);
+    }
+}
+
+#[test]
+fn a_moving_effect_is_written_over_the_last_one_and_never_keeps_an_old_value() {
+    let (mut page, mut fresh) = (repeaters(1), repeaters(1));
+    let dot = page.layout.tree.children(page.root())[0];
+    let size = Size { width: 420., height: 100. };
+    let shadow = crate::display::effects::Shadow {
+        ink: crate::display::theme::Ink::UNKNOWN,
+        radius: 3.,
+        opacity: 1.,
+        offset: [0., 1.],
+        follows_content: false,
+    };
+    let own = |page: &PageLayout| page.movers.motions[&dot].followed.as_ref().map(|(_, own)| std::sync::Arc::as_ptr(own));
+    let mut kept = None;
+    for at in 0..24 {
+        for page in [&mut page, &mut fresh] {
+            if at == 0 {
+                page.layout.tree.put(dot, Frame { x: 40., y: 40., width: 12., height: 12. });
+                animate(page, dot, &[("blur", Input::List(&[Input::Int(0), Input::Int(50)])), ("repeat", Input::Bool(true))]);
+            }
+            if at == 8 || at == 16 {
+                let mut fx = page.effects.remove(&dot).unwrap();
+                std::sync::Arc::make_mut(&mut fx).shadow = (at == 8).then_some(shadow);
+                page.effects.insert(dot, fx);
+            }
+        }
+        if let Some(motion) = fresh.movers.motions.get_mut(&dot) {
+            motion.followed = None;
+        }
+        let mut drawn = [Scene::default(), Scene::default()];
+        for (page, scene) in [&mut page, &mut fresh].into_iter().zip(&mut drawn) {
+            page.scene_at(Stage::at(f64::from(at) * 0.11), size, Grid::default(), scene);
+        }
+        assert!(!drawn[0].commands.is_empty());
+        assert_eq!(format!("{:?}", drawn[0].commands), format!("{:?}", drawn[1].commands), "{at}");
+        let now = own(&page);
+        assert!(now.is_some(), "{at}");
+        let (base, _) = page.movers.motions[&dot].followed.as_ref().unwrap();
+        assert!(std::sync::Arc::ptr_eq(base, page.effects.get(&dot).unwrap()), "{at}");
+        if at % 8 != 0 {
+            assert_eq!(now, kept, "{at}");
+        }
+        kept = now;
+    }
+}
+
+#[test]
+fn fading_in_starts_child_keyframes_when_the_document_matches_views() {
+    for matches_views in [false, true] {
+        let mut page = repeaters(2);
+        let root = page.root();
+        let [panel, dot] = page.layout.tree.children(root)[..] else { panic!() };
+        page.layout.tree.m(panel).kind = Kind::ZStack;
+        page.layout.tree.set_children(root, &[]);
+        page.layout.tree.set_children(panel, &[dot]);
+        page.layout.tree.put(panel, Frame { x: 10., y: 10., width: 48., height: 48. });
+        page.layout.tree.put(dot, Frame { x: 4., y: 4., width: 12., height: 12. });
+        page.effects.insert(panel, eased(0.2).into());
+        let opacity = Input::List(&[Input::Int(0), Input::Int(1)]);
+        animate(&mut page, dot, &[("opacity", opacity), ("duration", Input::Double(1.0))]);
+        page.matching.matches_views = matches_views;
+        let size = Size { width: 420., height: 300. };
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        page.layout.tree.set_children(root, &[panel]);
+        scene = Scene::default();
+        page.entrances.inserted(panel, "fade", false);
+        page.scene_at(Stage::at(0.1), size, Grid::default(), &mut scene);
+        assert!(page.entrances.pose(panel).is_some());
+        assert!(!scene.commands.iter().any(|c| c.element == dot));
+        page.scene_at(Stage::at(0.6), size, Grid::default(), &mut scene);
+        let shown = page.movers.shown(dot).unwrap();
+        assert_eq!(shown.opacity > 0.0, matches_views);
+    }
+}
+
+#[test]
+fn fading_in_visits_the_chosen_and_visible_branch() {
+    for (y, opacity, clips, overscan, visible) in [
+        (0., 1., true, false, true),
+        (400., 1., true, false, false),
+        (0., 0., true, false, false),
+        (120., 1., true, true, false),
+        (400., 1., false, false, true),
+    ] {
+        let mut page = repeaters(5);
+        let root = page.root();
+        let [panel, group, other, clipper, dot] = page.layout.tree.children(root)[..] else { panic!() };
+        page.layout.tree.m(panel).kind = Kind::Fits;
+        page.layout.tree.m(group).kind = Kind::Group;
+        page.layout.tree.m(clipper).kind = if overscan { Kind::Scroll } else { Kind::ZStack };
+        page.layout.tree.set_children(root, &[]);
+        page.layout.tree.set_children(panel, &[group]);
+        page.layout.tree.set_children(group, &[other, clipper]);
+        page.layout.tree.set_children(clipper, &[dot]);
+        page.layout.tree.choose(panel, 1);
+        page.layout.tree.put(panel, Frame { x: 10., y: 10., width: 48., height: 48. });
+        page.layout.tree.put(clipper, Frame { x: 0., y, width: 48., height: 160. });
+        page.layout.tree.put(other, Frame { x: 4., y: 4., width: 12., height: 12. });
+        let dot_y = if overscan { 4. } else { 4. - y };
+        page.layout.tree.put(dot, Frame { x: 4., y: dot_y, width: 12., height: 12. });
+        page.paints[panel as usize].clips = true;
+        page.paints[clipper as usize].clips = clips;
+        if overscan {
+            page.look_ahead(clipper, 1.);
+        }
+        page.paints[clipper as usize].opacity = opacity;
+        page.effects.insert(panel, eased(0.2).into());
+        for child in [other, dot] {
+            let opacity = Input::List(&[Input::Int(0), Input::Int(1)]);
+            animate(&mut page, child, &[("opacity", opacity), ("duration", Input::Double(1.0))]);
+        }
+        let x = Input::List(&[Input::Int(0), Input::Int(1)]);
+        animate(&mut page, clipper, &[("x", x), ("duration", Input::Double(1.0))]);
+        page.matching.matches_views = true;
+        let size = Size { width: 420., height: 300. };
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut Scene::default());
+        page.layout.tree.set_children(root, &[panel]);
+        page.entrances.inserted(panel, "fade", false);
+        page.scene_at(Stage::at(0.1), size, Grid::default(), &mut Scene::default());
+        assert_eq!(page.entrances.pose(panel).unwrap().opacity, 0.);
+        assert!(page.movers.shown(other).is_none());
+        assert!(page.movers.shown(clipper).is_some());
+        assert_eq!(page.movers.shown(dot).is_some(), visible, "y={y} clips={clips} overscan={overscan}");
+    }
+}
+
+#[test]
+fn fading_in_advances_scene_panels_when_the_update_lends_motion() {
+    for (nested, lending) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut page = repeaters(3);
+        let root = page.root();
+        let [panel, scene3d, mesh] = page.layout.tree.children(root)[..] else { panic!() };
+        page.layout.tree.m(panel).kind = if nested { Kind::ZStack } else { Kind::Scene3D };
+        page.layout.tree.m(scene3d).kind = Kind::Scene3D;
+        page.layout.tree.set_children(root, &[]);
+        page.layout.tree.set_children(panel, &[if nested { scene3d } else { mesh }]);
+        if nested {
+            page.layout.tree.set_children(scene3d, &[mesh]);
+        }
+        let frame = Frame { x: 10., y: 10., width: 48., height: 48. };
+        for element in [panel, scene3d, mesh] {
+            page.layout.tree.put(element, frame);
+        }
+        page.effects.insert(panel, eased(0.2).into());
+        page.effects.remove(&scene3d);
+        let x = Input::List(&[Input::Int(0), Input::Int(1)]);
+        animate(&mut page, mesh, &[("x", x), ("duration", Input::Double(1.0))]);
+        page.matching.matches_views = !lending;
+        let size = Size { width: 420., height: 300. };
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut Scene::default());
+        page.layout.tree.set_children(root, &[panel]);
+        page.entrances.inserted(panel, "fade", false);
+        if lending {
+            page.movers.updates.left.insert(mesh, frame);
+            page.movers.lending = true;
+        }
+        page.scene_at(Stage::at(0.1), size, Grid::default(), &mut Scene::default());
+        assert_eq!(page.entrances.pose(panel).unwrap().opacity, 0.);
+        assert_eq!(page.movers.shown(mesh).is_some(), lending, "nested={nested}");
     }
 }

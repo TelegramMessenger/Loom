@@ -816,3 +816,45 @@ fn a_dragged_pager_shows_the_neighbor_and_glides_back_when_it_is_let_go() {
     assert!(!page.step(&[], &[], time(6.), &mut host).unwrap().moves_on);
     assert_eq!(place(&page).1, 0.);
 }
+
+#[test]
+fn a_field_is_as_high_as_the_lines_typed_in_it() {
+    use loom_runtime::{layout::tree::Kind, model::SlotId, session::{EvaluatedProperty, Input, Session}};
+
+    struct Lines;
+    impl AccessHost for Lines {}
+    impl TextHost for Lines {
+        fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+            let limit = if item.line_limit > 0 { item.line_limit as usize } else { usize::MAX };
+            let height = item.text.lines().count().min(limit) as f64 * 16.;
+            TextAnswer { size: Size { width, height }, reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+        fn field_prompt(&mut self, item: TextItem<'_>, width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
+            Some(self.text(item, width))
+        }
+    }
+    let hex = "4c4f4f4d04000900056472616674074d65737361676505410a420a4305486f75727302310a020a68084f6e65206c696e65076c656164696e67000101050000000005090003210005022502001b00030a00090004210005032502001b0003049700030000090005210005042502001b00030aa6000505af000506000900022100050725020000000002010003000200050804000102030400000700";
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut surface = surface();
+    surface.viewport.height = 600.;
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    for (draft, heights) in [
+        ("", [28., 60., 60., 28.]),
+        ("a\nb\nc", [60., 60., 92., 28.]),
+        ("1\n2\n3\n4\n5\n6\n7", [92., 60., 92., 28.]),
+        ("a", [28., 60., 60., 28.]),
+        ("a\n\n", [60., 60., 92., 28.]),
+    ] {
+        let event = Event::Set(SlotId(0), Input::Text(draft));
+        let view = page.step(&[event], &[], surface, &mut Lines).unwrap();
+        let nodes = &view.layout.layout.tree.nodes;
+        let shown: Vec<_> = nodes.iter().filter(|n| n.kind == Kind::TextField).map(|n| n.frame.height).collect();
+        assert_eq!(shown, heights, "{draft:?}");
+    }
+}

@@ -73,6 +73,7 @@ mod tests {
             height: 8.,
         };
         let mask = MaskOperand::Path {
+            trim: None,
             data: "M2 5 L18 13".into(),
             stroke: 2.,
             outline: vec![],

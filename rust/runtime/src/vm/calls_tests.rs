@@ -391,3 +391,48 @@ fn a_library_function_is_asked_once_in_a_build_and_again_after_it() {
         }
     });
 }
+
+#[test]
+fn a_handler_asks_the_library_again_after_a_build_that_panicked() {
+    use crate::{
+        document::{Action, ActionOp, Handler},
+        environment::Environment,
+        host::{Binding, Kind, PureHost},
+        model::ActionId,
+    };
+    use std::sync::atomic::{AtomicI64, Ordering};
+    struct Clock(AtomicI64);
+    impl PureHost for Clock {
+        fn reply(&self, _: &str, _: Values<'_>, _: &[Value]) -> Result<Option<Input<'_>>> {
+            let time = self.0.fetch_add(1, Ordering::Relaxed);
+            if time < 0 {
+                std::panic::resume_unwind(Box::new(()));
+            }
+            Ok(Some(Input::Int(time)))
+        }
+    }
+
+    let mut doc = costly(vec![Host(0, 0)]);
+    doc.functions = vec![StringId(0)];
+    doc.slots.extend([1, 2].map(|_| StateSlot { name: StringId(0), initial: Value::Null }));
+    doc.tree.properties.iter_mut().for_each(|property| property.key = 276);
+    doc.program.operations = [1, 2].map(|slot| ActionOp::Set(SlotId(slot), ExprId(1))).into();
+    doc.program.actions = vec![Action { ops: TableRange { start: 0, count: 2 }, exclusive: false }];
+    doc.handlers = vec![Handler { name: StringId(0), parameters: 0, action: ActionId(0) }];
+    let binding = Binding {
+        name: "n",
+        kind: Kind::Pure,
+        access: Trust::App,
+        min_arguments: 0,
+        max_arguments: 0,
+        replies: &[],
+    };
+    let clock = Clock(AtomicI64::new(0));
+    let env = Environment::default().with_pure_host(&clock);
+    let mut page = Session::open_with_environment(doc, Trust::App, &[], &[binding], env).unwrap();
+    clock.0.store(-1, Ordering::Relaxed);
+    page.step(&[Event::Set(SlotId(0), Input::Int(8))]).unwrap_err();
+    clock.0.store(5, Ordering::Relaxed);
+    page.step(&[Event::Handler("n", &[])]).unwrap();
+    assert_eq!(page.state()[1..], [Value::Int(5), Value::Int(6)]);
+}

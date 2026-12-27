@@ -1060,6 +1060,31 @@ fn blocks_wait_for_the_last_retained_window_to_release_them() {
 }
 
 #[test]
+fn a_cross_fade_with_one_empty_side_fades_the_other_side() {
+    let _guard = media::tests::exclusive();
+    let ground = "quad 0 0 40 30 0 204060ff 0 00000000";
+    let picture = "quad 8 6 20 12 4 ee8822ff 0 00000000";
+    for (before, alpha) in [(1, 0.75), (0, 0.25)] {
+        for opacity in [1., 0.5] {
+            let [faded, expected] = [
+                format!("{ground}\nopacity {opacity} 2\ncross 0.25 {before} 1\n{picture}"),
+                format!("{ground}\nopacity {} 1\n{picture}", opacity * alpha),
+            ]
+            .map(|source| {
+                let mut capture = Capture::open(40., 30., 1.).unwrap();
+                let revision = Revision {
+                    session: 1,
+                    display: 1,
+                    resources: 1,
+                };
+                capture.render(revision, Fixture::read(&source).list())
+            });
+            assert!(faded.unwrap() == expected.unwrap(), "{before} {opacity}");
+        }
+    }
+}
+
+#[test]
 fn damage_contains_every_changed_pixel_of_text_outlines_and_gradient_stops() {
     let _guard = media::tests::exclusive();
     for scale in [1., 1.5, 2.] {

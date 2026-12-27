@@ -490,7 +490,7 @@ impl<'doc> Page<'doc> {
         self.failed = true;
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
             let interaction = self.interaction.get_or_insert_with(Box::default);
-            if interaction.revision != self.revision {
+            if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
                 interaction.view.sync(&self.session, &mut self.layout)?;
                 interaction.revision = self.revision;
             }

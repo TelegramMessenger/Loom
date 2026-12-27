@@ -15,6 +15,7 @@ use content::Content;
 const MAX_NODES: usize = 200_000;
 
 mod key {
+    pub const TEXT: u16 = 0;
     pub const VALUE: u16 = 30;
     pub const PLACEHOLDER: u16 = 33;
     pub const ON_TAP: u16 = 35;
@@ -26,6 +27,7 @@ mod key {
     pub const ROLE: u16 = 69;
     pub const SPOKEN: u16 = 70;
     pub const HELP: u16 = 71;
+    pub const SPANS: u16 = 125;
     pub const CHECKMARK: u16 = 140;
     pub const CHART_TYPE: u16 = 206;
     pub const SERIES: u16 = 207;
@@ -227,9 +229,8 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(found)
     }
 
-    fn links(&self, spans: Value) -> Result<(String, Vec<Link>)> {
+    fn links(&self, spans: Value) -> Result<Vec<Link>> {
         let values = self.session.values();
-        let text = crate::layout::page::plain_text(values, spans)?;
         let mut links: Vec<Link> = Vec::new();
         let mut add = |target: Option<Value>, range: std::ops::Range<usize>| -> Result<()> {
             let target = target.map_or(Ok(String::new()), |t| values.text(t))?;
@@ -266,7 +267,18 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             }
             _ => {}
         }
-        Ok((text, links))
+        Ok(links)
+    }
+
+    fn span_text(&self, e: u32, text: String, spans: Value) -> Result<String> {
+        let source = self.properties(e)?.iter().rev().find(|p| {
+            p.action.is_none() && matches!(p.key, key::TEXT | key::BINDING | key::SPANS)
+        });
+        if source.is_some_and(|p| p.key == key::SPANS) {
+            Ok(text)
+        } else {
+            crate::layout::page::plain_text(self.session.values(), spans)
+        }
     }
 
     fn single_link(&self, e: u32, text: &str, links: &[Link]) -> Result<bool> {
@@ -308,15 +320,19 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                     }
                     return Ok(Some(Role::StaticText));
                 }
-                drop(text);
-                let (text, links) = self.links(spans)?;
-                if links.is_empty() {
+                let text = self.span_text(e, text, spans)?;
+                let links = self.links(spans)?;
+                let role = if links.is_empty() {
                     Some(Role::StaticText)
                 } else if self.single_link(e, &text, &links)? {
                     Some(Role::Link)
                 } else {
                     Some(Role::Group)
+                };
+                if !traits.has_label && !traits.describes_text {
+                    traits.plain = Some(text);
                 }
+                role
             }
             Kind::Button => Some(Role::Button),
             Kind::Toggle => Some(Role::CheckBox),
@@ -402,7 +418,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             let (text, spans) = self.page.content(self.session, instance)?;
             match spans {
                 Value::Null => text,
-                spans => crate::layout::page::plain_text(self.session.values(), spans)?,
+                spans => self.span_text(e, text, spans)?,
             }
         };
         Ok(Self::trim_text(raw))

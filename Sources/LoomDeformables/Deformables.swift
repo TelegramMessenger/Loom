@@ -121,50 +121,32 @@ private struct DeformDecoder {
     let count: Int
     var pos = 0
 
-    init(bytes: [UInt8], count: Int) {
-        self.bytes = bytes
-        self.count = count
-    }
-
     mutating func u8() -> UInt8 {
         let v = bytes[pos]
         pos += 1
         return v
     }
 
-    mutating func bool() -> Bool {
-        u8() != 0
+    mutating func bool() -> Bool { u8() != 0 }
+
+    private static func word(_ source: [UInt8], _ at: Int) -> UInt32 {
+        UInt32(source[at]) | UInt32(source[at + 1]) << 8 | UInt32(source[at + 2]) << 16 | UInt32(source[at + 3]) << 24
     }
 
     mutating func u32() -> UInt32 {
-        let b0 = UInt32(bytes[pos])
-        let b1 = UInt32(bytes[pos + 1]) << 8
-        let b2 = UInt32(bytes[pos + 2]) << 16
-        let b3 = UInt32(bytes[pos + 3]) << 24
-        pos += 4
-        return b0 | b1 | b2 | b3
+        defer { pos += 4 }
+        return Self.word(bytes, pos)
     }
 
-    mutating func i32() -> Int32 {
-        Int32(bitPattern: u32())
-    }
+    mutating func i32() -> Int32 { Int32(bitPattern: u32()) }
 
     mutating func u64() -> UInt64 {
-        let lo = UInt64(u32())
-        let hi = UInt64(u32()) << 32
-        return lo | hi
+        UInt64(u32()) | UInt64(u32()) << 32
     }
 
-    mutating func f32() -> Float {
-        Float(bitPattern: u32())
-    }
+    mutating func f32() -> Float { Float(bitPattern: u32()) }
 
-    mutating func v3() -> SIMD3<Float> {
-        let x = f32()
-        let y = f32()
-        let z = f32()
-        return SIMD3(x, y, z)
-    }
+    mutating func v3() -> SIMD3<Float> { SIMD3(f32(), f32(), f32()) }
 
     mutating func string() -> String {
         let len = Int(u32())
@@ -174,11 +156,21 @@ private struct DeformDecoder {
     }
 
     mutating func points() -> [SIMD3<Float>] {
-        let n = Int(u32())
         var result: [SIMD3<Float>] = []
-        result.reserveCapacity(n)
-        for _ in 0..<n { result.append(v3()) }
+        points(into: &result)
         return result
+    }
+
+    mutating func points(into result: inout [SIMD3<Float>]) {
+        let n = Int(u32())
+        let source = bytes
+        let start = pos
+        pos += n * 12
+        result.replaceSubrange(result.indices, with: (0..<n).lazy.map { i in
+            let at = start + i * 12
+            return SIMD3(Float(bitPattern: Self.word(source, at)), Float(bitPattern: Self.word(source, at + 4)),
+                         Float(bitPattern: Self.word(source, at + 8)))
+        })
     }
 
     mutating func edges() -> [ParticleEdge] {
@@ -221,6 +213,11 @@ private enum DeformFFI {
 
     static func exec(handle: UInt64, input: [UInt8], initialCap: Int = 4096) -> (bytes: [UInt8], count: Int) {
         var out = [UInt8](repeating: 0, count: initialCap)
+        let count = exec(handle: handle, input: input, into: &out)
+        return (out, count)
+    }
+
+    static func exec(handle: UInt64, input: [UInt8], into out: inout [UInt8]) -> Int {
         var outLen = 0
         var rc = loom_physics_deformable_exec(handle, input, input.count, &out, out.count, &outLen)
         if rc == errBufferTooSmall {
@@ -228,7 +225,7 @@ private enum DeformFFI {
             rc = loom_physics_deformable_read_out(handle, &out, out.count, &outLen)
         }
         precondition(rc == 0, "loom_physics_deformable_exec failed")
-        return (out, outLen)
+        return outLen
     }
 
     static func stateless(input: [UInt8], initialCap: Int = 256) -> (bytes: [UInt8], count: Int) {
@@ -280,6 +277,7 @@ public struct ParticleEdge {
 final class ParticleBodyStorage {
     let handle: UInt64
     var version: UInt64 = 0
+    var reply = [UInt8](repeating: 0, count: 8192)
 
     init(handle: UInt64) {
         self.handle = handle
@@ -417,8 +415,8 @@ public struct ParticleBody {
         let lower = dec.v3()
         let upper = dec.v3()
         bounds = (lower, upper)
-        positions = dec.points()
-        previous = dec.points()
+        dec.points(into: &positions)
+        dec.points(into: &previous)
         let edgeCount = Int(dec.u32())
         let byteLen = Int(dec.u32())
         let bitStart = dec.pos
@@ -622,8 +620,8 @@ public struct ParticleBody {
         if fetchVelocities {
             enc.u8(DeformOp.getVelocities)
         }
-        let res = DeformFFI.exec(handle: storage.handle, input: enc.bytes, initialCap: 8192)
-        var dec = DeformDecoder(bytes: res.bytes, count: res.count)
+        let count = DeformFFI.exec(handle: storage.handle, input: enc.bytes, into: &storage.reply)
+        var dec = DeformDecoder(bytes: storage.reply, count: count)
         _ = dec.u32()
         let sensorEvents = applyStepSnapshot(&dec)
         if fetchVelocities {

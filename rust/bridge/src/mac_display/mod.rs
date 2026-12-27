@@ -1717,6 +1717,7 @@ impl Presenter {
                                 data,
                                 even_odd,
                                 outline,
+                                trim,
                                 stroke,
                                 cap,
                                 join,
@@ -1725,10 +1726,11 @@ impl Presenter {
                                 style.kind = 21;
                                 style.rect(bounds);
                                 style.flags = u32::from(*even_odd) << 1;
-                                if *stroke > 0. {
+                                if *stroke > 0. || trim.is_some() {
                                     style.flags |= 8 | (*cap as u32) << 4 | (*join as u32) << 6;
                                     style.radii = [1.; 4];
-                                    style.args = [*stroke, 0., 1., 0., 0., 0.];
+                                    let [start, end] = trim.unwrap_or([0., 1.]);
+                                    style.args = [*stroke, start, end, 0., 0., 0.];
                                 } else {
                                     style.flags |= 4;
                                     style.color = [1.; 4];

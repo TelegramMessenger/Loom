@@ -22,6 +22,7 @@ pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, fra
 }
 
 pub struct TextRequest<'a> {
+    kind: u8,
     pub identity: InstanceId,
     pub instance: u32,
     pub text: String,
@@ -107,6 +108,7 @@ fn requested_with_font<T>(
         .values()
         .with_markdown_runs(style, text, spans, |text, spans, span_values| {
             visit(TextRequest {
+                kind: item.kind,
                 identity: item.identity,
                 instance,
                 text,
@@ -144,10 +146,15 @@ impl TextRequest<'_> {
     }
 
     pub fn origin(&self, text_height: f64) -> [f64; 2] {
-        [
-            self.inner.x,
-            self.inner.y + ((self.inner.height - text_height) * 0.5).round().max(0.),
-        ]
+        use loom_runtime::layout::tree::Kind;
+
+        let center = (self.inner.height - text_height) * 0.5;
+        let offset = if self.kind == Kind::SearchField as u8 {
+            center
+        } else {
+            center.round().max(0.)
+        };
+        [self.inner.x, self.inner.y + offset]
     }
 }
 

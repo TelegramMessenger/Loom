@@ -16,11 +16,12 @@ use std::{
 };
 
 pub(super) const FORMAT_OPS: &[u8] = &[
-    55, 56, 57, 58, 59, 60, 66, 67, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106,
+    55, 56, 57, 58, 59, 60, 66, 67, 75, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106,
 ];
 
 const HOSTED_OPS: &[u8] = &[
-    13, 55, 56, 57, 58, 59, 60, 61, 65, 66, 67, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106, 107, 112,
+    13, 55, 56, 57, 58, 59, 60, 61, 63, 65, 66, 67, 75, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106, 107,
+    112,
 ];
 
 pub(super) struct Replies<'a> {
@@ -323,4 +324,19 @@ impl FactHost for Library {
     fn resolve(&self, _: Values<'_>, _: &[Query<'_>]) -> Result<Vec<Answer<'_>>> {
         Err(Error::InvalidReference)
     }
+}
+
+#[test]
+fn accepts_native_cube_roots_for_oklch() {
+    let rgb = Input::List(&[Input::Int(0); 3]);
+    let row = [
+        Input::Int(75),
+        Input::List(&[rgb]),
+        Input::List(&[Input::Double(0.0); 6]),
+    ];
+    let replies = Replies {
+        named: &[],
+        formats: Some(&[Input::List(&row)]),
+    };
+    assert!(Library::new(replies, false).is_some());
 }

@@ -21,7 +21,7 @@ def declaration(path, start):
 
 reference = out / "main.swift"
 rate = next(line for line in source("LoomCore/SwipeRun.swift").splitlines() if "static let frameRate =" in line)
-reference.write_text("import Foundation\nimport CoreGraphics\n" +
+reference.write_text("import Foundation\n#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n" +
     declaration("LoomCore/MetalGlassControls.swift", "public struct MetalGlassSpring:") +
     source("LoomCore/SwipeMotion.swift") + "\nenum LoomSwipeRun {\n" + rate + "\n}\n" +
     source("LoomUI/Portable/PixelStepTrack.swift") + source("LoomUI/Portable/SwipeScene.swift") + (here / "swipe.swift.in").read_text())

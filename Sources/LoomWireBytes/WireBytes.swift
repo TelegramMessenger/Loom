@@ -65,19 +65,28 @@ public enum LoomWireBytes {
         #endif
     }
 
-    @available(macOS 10.14.4, *)
     @inlinable
     @inline(__always)
-    static func words<Element>(_ bytes: Span<UInt8>, width: Int, zero: Element, _ word: (Span<UInt8>, Int) -> Element) -> [Element] {
+    static func words<Element, Word: FixedWidthInteger & UnsignedInteger>(
+        _ data: Data, in range: Range<Int>, as: Word.Type, convert: (Word) -> Element
+    ) -> [Element] {
+        let width = MemoryLayout<Word>.size
+        precondition(range.lowerBound >= data.startIndex && range.upperBound <= data.endIndex && range.count % width == 0)
+        if range.isEmpty { return [] }
+        guard #available(macOS 10.14.4, *) else { return fallbackWords(data, in: range, as: Word.self, convert: convert) }
+        let bytes = data.span.extracting((range.lowerBound - data.startIndex)..<(range.upperBound - data.startIndex))
+        func word(_ source: Span<UInt8>, _ index: Int) -> Element {
+            convert(width == 2 ? Word(truncatingIfNeeded: u16(source, at: index)) : Word(truncatingIfNeeded: u32(source, at: index)))
+        }
         let count = bytes.count / width
         #if compiler(>=6.4)
-        var result = [Element](repeating: zero, count: count)
+        var result = [Element](repeating: convert(0), count: count)
         for index in 0..<count {
             result[index] = word(bytes, index &* width)
         }
         return result
         #else
-        var result = ContiguousArray(repeating: zero, count: count)
+        var result = ContiguousArray(repeating: convert(0), count: count)
         var target = result.mutableSpan
         var index = 0
         while index + 8 <= target.count {
@@ -104,45 +113,22 @@ public enum LoomWireBytes {
 
     @inlinable
     public static func words16(_ data: Data, in range: Range<Int>) -> [UInt16] {
-        precondition(range.lowerBound >= data.startIndex && range.upperBound <= data.endIndex && range.count % 2 == 0)
-        if range.isEmpty { return [] }
-        if #available(macOS 10.14.4, *) {
-            let start = range.lowerBound - data.startIndex
-            return words(data.span.extracting(start..<(start + range.count)), width: 2, zero: 0) { u16($0, at: $1) }
-        }
-        return fallbackWords(data, in: range, as: UInt16.self) { $0 }
+        words(data, in: range, as: UInt16.self) { $0 }
     }
 
     @inlinable
     public static func words32(_ data: Data, in range: Range<Int>) -> [UInt32] {
-        precondition(range.lowerBound >= data.startIndex && range.upperBound <= data.endIndex && range.count % 4 == 0)
-        if range.isEmpty { return [] }
-        if #available(macOS 10.14.4, *) {
-            let start = range.lowerBound - data.startIndex
-            return words(data.span.extracting(start..<(start + range.count)), width: 4, zero: 0) { u32($0, at: $1) }
-        }
-        return fallbackWords(data, in: range, as: UInt32.self) { $0 }
+        words(data, in: range, as: UInt32.self) { $0 }
     }
 
     @inlinable
     public static func signedWords32(_ data: Data) -> [Int32] {
-        precondition(data.count % 4 == 0)
-        if data.isEmpty { return [] }
-        if #available(macOS 10.14.4, *) {
-            return words(data.span, width: 4, zero: 0) { Int32(bitPattern: u32($0, at: $1)) }
-        }
-        return fallbackWords(data, in: data.startIndex..<data.endIndex, as: UInt32.self) { Int32(bitPattern: $0) }
+        words(data, in: data.startIndex..<data.endIndex, as: UInt32.self) { Int32(bitPattern: $0) }
     }
 
     @inlinable
     public static func floats(_ data: Data, in range: Range<Int>) -> [Float] {
-        precondition(range.lowerBound >= data.startIndex && range.upperBound <= data.endIndex && range.count % 4 == 0)
-        if range.isEmpty { return [] }
-        if #available(macOS 10.14.4, *) {
-            let start = range.lowerBound - data.startIndex
-            return words(data.span.extracting(start..<(start + range.count)), width: 4, zero: 0) { Float(bitPattern: u32($0, at: $1)) }
-        }
-        return fallbackWords(data, in: range, as: UInt32.self) { Float(bitPattern: $0) }
+        words(data, in: range, as: UInt32.self) { Float(bitPattern: $0) }
     }
 
     @inlinable

@@ -459,42 +459,16 @@ pub(super) fn call(
                 String(id) => v.string(id)?,
                 _ => return Ok(Null),
             };
-            if !matches!(
-                mode,
-                "path" | "segment" | "query" | "fragment" | "host" | "unreserved"
-            ) {
+            let Some(encoded) = loom_strings::percent_encoded(&source, mode) else {
+                return Ok(Null);
+            };
+            if encoded.len() > STRING_BYTES {
                 return Ok(Null);
             }
-            if mode == "host" || mode == "path" && source.contains(':') {
-                return Err(Error::Unsupported("Foundation URL component encoding"));
-            }
-            let allowed = |b: u8| {
-                b.is_ascii_alphanumeric()
-                    || b"-._~".contains(&b)
-                    || mode != "unreserved"
-                        && (b"!$&'()*+,;=:@".contains(&b)
-                            || b == b'/' && mode != "segment"
-                            || b == b'?' && matches!(mode, "query" | "fragment"))
-            };
-            let count = source.bytes().filter(|&b| !allowed(b)).count();
-            if count == 0 && matches!(a, String(_)) {
+            if matches!(encoded, Cow::Borrowed(_)) && matches!(a, String(_)) {
                 return Ok(a);
             }
-            if source.len() + 2 * count > STRING_BYTES {
-                return Ok(Null);
-            }
-            let mut out = std::string::String::with_capacity(source.len() + 2 * count);
-            let hex = b"0123456789ABCDEF";
-            for b in source.bytes() {
-                if allowed(b) {
-                    out.push(b as char)
-                } else {
-                    out.push('%');
-                    out.push(hex[(b >> 4) as usize] as char);
-                    out.push(hex[(b & 15) as usize] as char)
-                }
-            }
-            out
+            encoded.into_owned()
         }
         97 => {
             let items: Vec<_> = source

@@ -15,6 +15,7 @@ struct Travel {
 
 #[derive(Default)]
 pub(crate) struct Matches {
+    pub(super) matches_views: bool,
     ids: Map<u32, Arc<str>>,
     shown: Map<u32, Frame>,
     radii: Map<u32, [f64; 4]>,
@@ -27,6 +28,10 @@ pub(crate) struct Matches {
 }
 
 impl Matches {
+    pub fn configure(&mut self, properties: &[crate::model::Property]) {
+        self.matches_views = properties.iter().any(|p| p.key == super::effects::key::MATCHED_GEOMETRY);
+    }
+
     pub fn name(&mut self, e: u32, id: &str) {
         if id.is_empty() && self.ids.is_empty() {
             return;

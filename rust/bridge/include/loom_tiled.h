@@ -4,5 +4,6 @@
 #include "loom_bridge.h"
 
 LoomBridgeAnswer loom_tiled_read(const uint8_t *_Nonnull map, size_t length, const uint8_t *_Nonnull resources, size_t count);
+uint32_t loom_tiled_cells(uint64_t id, const uint8_t *_Nonnull layer, size_t count, void *_Nonnull cells, size_t length);
 
 #endif

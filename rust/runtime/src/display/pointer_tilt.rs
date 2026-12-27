@@ -269,6 +269,10 @@ impl State {
 }
 
 impl Tilts {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.states.is_empty()
+    }
+
     pub fn forget(&mut self, e: u32) {
         if !self.states.is_empty() {
             self.states.remove(&e);

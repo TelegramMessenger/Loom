@@ -2095,7 +2095,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             liveNative.reserveCapacity(natives.count)
         }
         var placedContainers = Set<ObjectIdentifier>()
-        if nativesFollowPaintOrder {
+        if nativesFollowPaintOrder, !resizeOnly {
             let order = nativePaintOrder()
             orderNatives(order, in: self)
             nativeOrder = order
@@ -2604,7 +2604,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if n.view.superview !== parent {
             if let document = parent as? LoomMediaScrollContainer.Document {
                 document.addMedia(n.view)
-            } else if parent === self, let order = nativeOrder, let index = order[id], let (neighbour, above) = paintNeighbour(index, order: order, excluding: n.view) {
+            } else if parent === self, let order = nativeOrder ?? (nativesFollowPaintOrder ? nativePaintOrder() : nil), let index = order[id], let (neighbour, above) = paintNeighbour(index, order: order, excluding: n.view) {
                 addSubview(n.view, positioned: above ? .above : .below, relativeTo: neighbour)
             } else {
                 parent.addSubview(n.view)

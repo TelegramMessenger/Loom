@@ -7,6 +7,7 @@ use crate::desktop::{glass, media, text};
 use gpui::{App, CornerCurve, Edges, Window, px, rgba};
 pub use loom_render::{Frame, TableRange, list::*};
 
+use loom_render::drawing::{SwapMove, SwapPose};
 pub use loom_render::runtime::{Bindings, Display, DisplayLayer, Input, Op, RuntimeFrame};
 
 #[cfg(feature = "capture")]
@@ -292,6 +293,7 @@ struct Batch<'a> {
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
     exit_skips: Vec<usize>,
+    exit_shadows: std::collections::BTreeMap<usize, f64>,
     lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
     joined: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
     former: Option<&'a swap_groups::Groups>,
@@ -326,6 +328,7 @@ impl<'a> Batch<'a> {
             previous: None,
             sources: Vec::new(),
             exit_skips: Vec::new(),
+            exit_shadows: Default::default(),
             lenses: Vec::new(),
             joined: Vec::new(),
             former: None,
@@ -898,16 +901,14 @@ impl<'a> Batch<'a> {
                 if progress == 1. {
                     return draw(self, new, opacity);
                 }
-                if !layer::loom_fade_begin() {
-                    return Err(Error::Effect);
+                if swap_groups::crossed(self, progress, |batch, leaving| {
+                    draw(batch, if leaving { old } else { new }, opacity)
+                })? {
+                    return Ok(());
                 }
-                draw(self, old, opacity)?;
-                if !layer::loom_fade_begin() {
-                    return Err(Error::Effect);
-                }
-                draw(self, new, opacity)?;
-                if !layer::loom_cross_end(progress) {
-                    return Err(Error::Effect);
+                for (side, pose) in [old, new].into_iter().zip(SwapMove::Fade.poses(f64::from(progress), [0.; 2])) {
+                    let pose = SwapPose { opacity: pose.opacity * opacity, ..pose };
+                    swap_groups::faded(self, pose, |batch, _, alpha| draw(batch, side, alpha))?;
                 }
                 Ok(())
             }

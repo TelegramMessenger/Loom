@@ -35,6 +35,26 @@ class ThemeNames(unittest.TestCase):
             manifest.write_text(json.dumps(dict(bundle=str(bundle), recorded=True)))
             self.assertEqual(requested(manifest), {"icon.star", "theme:Menu:white:0.8"})
 
+    def test_inventory_uses_each_recorded_projection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            bundle = base / "bundles/1"
+            bundle.mkdir(parents=True)
+            (bundle / "steps").write_text("1")
+            corpus = base / "original"
+            explicit = base / "updated"
+            for path, name in ((base / "projection/1", b"icon.local"),
+                               (corpus / "projection/1", b"icon.original"),
+                               (explicit, b"icon.updated")):
+                path.mkdir(parents=True)
+                (path / "steps.gz").write_bytes(gzip.compress(packet(b"") + packet(row(name))))
+            manifest = base / "drawing.jsonl"
+            for options, name in (({"corpus": str(corpus)}, "icon.original"),
+                                  ({"corpus": str(corpus), "projection": str(explicit)}, "icon.updated")):
+                with self.subTest(name=name):
+                    manifest.write_text(json.dumps(dict(bundle=str(bundle), recorded=True, **options)))
+                    self.assertEqual(requested(manifest), {name})
+
     def test_rejects_incomplete_and_extra_checkpoints(self):
         step = packet(b"") + packet(row(b"icon.image"))
         for data in (step[:2], step[:-1], step + step, struct.pack("<I", (256 << 20) + 1)):

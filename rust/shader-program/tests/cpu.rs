@@ -360,3 +360,44 @@ fn constants_are_worked_out_once_and_stay() {
         assert_eq!(m.run(15)[2], [time * 3. + 0.5; 4]);
     }
 }
+
+#[test]
+fn a_return_in_a_nested_branch_or_loop_leaves_the_outer_else_alone() {
+    let set = |v| Stmt::Assign(0, vec![], Expr::Float(v));
+    let early = Stmt::Branch(op(Binary::Less, x(), Expr::Float(2.)), vec![color(Expr::Float(7.))], vec![]);
+    let repeated = Stmt::Loop { slot: 1, start: 0, count: 2, step: 1, body: vec![early.clone()] };
+    for inner in [early, repeated] {
+        let p = program(
+            vec![Type::FLOAT, Type::INT],
+            vec![
+                set(0.),
+                Stmt::Branch(op(Binary::Greater, x(), Expr::Float(-1.)), vec![inner, set(1.)], vec![set(5.)]),
+                color(Expr::Local(0)),
+            ],
+        );
+        let mut m = Machine::<4>::new(&p).unwrap();
+        m.set_lanes(Input::Position, &[[0., 1., 2., 3.], [0.; 4]]);
+        assert_eq!(m.run(15)[0], [7., 7., 1., 1.]);
+    }
+}
+
+#[test]
+fn a_vector_assigned_from_its_own_swizzle_after_a_branch_keeps_every_component() {
+    let v = Expr::Local(0);
+    for order in [vec![1, 0], vec![1, 1], vec![0, 0]] {
+        let p = program(
+            vec![Type::FLOAT2],
+            vec![
+                Stmt::Assign(0, vec![], Expr::Input(Input::Position)),
+                Stmt::Branch(Expr::Bool(true), vec![], vec![]),
+                Stmt::Assign(0, vec![], Expr::Swizzle(Box::new(v.clone()), order.clone())),
+                Stmt::Result(Some(Expr::Construct(Type::FLOAT4, vec![v.clone(), v.clone()]))),
+            ],
+        );
+        let mut m = Machine::<4>::new(&p).unwrap();
+        let at = [[1., 2., 3., 4.], [5., 6., 7., 8.]];
+        m.set_lanes(Input::Position, &at);
+        let (a, b) = (at[order[0] as usize], at[order[1] as usize]);
+        assert_eq!(m.run(15), [a, b, a, b], "{order:?}");
+    }
+}

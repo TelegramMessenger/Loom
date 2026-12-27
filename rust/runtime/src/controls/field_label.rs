@@ -79,6 +79,7 @@ pub(crate) fn measure_field(
     session: &Session<'_>,
     instance: u32,
     props: &[EvaluatedProperty],
+    bound: String,
     max_width: f64,
     padding: Insets,
     host: &mut impl TextHost,
@@ -91,15 +92,14 @@ pub(crate) fn measure_field(
             .find(|p| p.key == key && p.action.is_none())
             .map(|p| p.value)
     };
-    let limit = values.integer(get(PLACEHOLDER_LINES)?)?.max(0);
-    if limit == 1 || get(LINE_LIMIT).and_then(|v| values.integer(v)).unwrap_or(1) > 1 {
-        return None;
-    }
-    let Value::String(id) = get(PLACEHOLDER)? else {
-        return None;
+    let text = |key| match get(key) {
+        Some(Value::String(id)) => values.string(id).unwrap_or_default(),
+        _ => "",
     };
-    let text = values.string(id).ok()?;
-    if text.is_empty() {
+    let lines = |key| get(key).and_then(|v| values.integer(v)).unwrap_or(1).max(0);
+    let (limit, hint_limit, hint) = (lines(LINE_LIMIT), lines(PLACEHOLDER_LINES), text(PLACEHOLDER));
+    let wraps_hint = hint_limit != 1 && !hint.is_empty();
+    if limit <= 1 && !wraps_hint {
         return None;
     }
     let width = if max_width.is_finite() {
@@ -107,16 +107,29 @@ pub(crate) fn measure_field(
     } else {
         200.
     };
-    let inner = width + padding.horizontal() - padding.leading.max(10.) - 10.;
-    let item = TextItem {
-        text,
-        line_limit: limit,
-        instance,
+    let inner = (width + padding.horizontal() - padding.leading.max(10.) - 10.).max(1.);
+    let mut high = |text: &str, line_limit| {
+        let item = TextItem { text, line_limit, instance };
+        Some(host.field_prompt(item, inner, session, props)?.size.height)
     };
-    let block = host.field_prompt(item, inner.max(1.), session, props)?;
+    let mut height = 0_f64;
+    if limit > 1 {
+        let secure = values.truth(get(SECURE).unwrap_or(Value::Null)).ok()?;
+        let affix = |key| if secure { "" } else { text(key) };
+        let mut label = affix(PREFIX).to_owned();
+        label.push_str(&if secure { mask(&bound).ok()? } else { bound });
+        label.push_str(if label.is_empty() { hint } else { affix(SUFFIX) });
+        if label.is_empty() || label.ends_with(LINE_BREAKS) {
+            label.push('\u{200b}');
+        }
+        height = high(&label, limit)?;
+    }
+    if wraps_hint {
+        height = height.max(high(hint, hint_limit)?);
+    }
     Some(Size {
         width,
-        height: field_height(block.size.height),
+        height: field_height(height),
     })
 }
 

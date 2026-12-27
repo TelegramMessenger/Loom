@@ -183,14 +183,16 @@ pub fn convolve(
     if kernel.len() > 1 {
         let before = kernel.len() / 2;
         let edges = (before, kernel.len() - 1 - before);
-        let sum = |source: &mut [Floats], target: &mut [Floats]| {
+        let sum = |strip: &mut [Floats], length: usize| {
             if extends_edges {
-                let end = before + target.len();
-                let (first, last) = (source[before], source[end - 1]);
-                source[..before].fill(first);
-                source[end..].fill(last);
+                let end = before + length;
+                let (first, last) = (strip[before], strip[end - 1]);
+                strip[..before].fill(first);
+                strip[end..].fill(last);
+            } else {
+                strip[..before].fill([[0.0; 4]; LANES]);
             }
-            weighted_sums(source, target, kernel);
+            weighted_sums(strip, length, kernel);
         };
         let pixels = pixels.as_chunks_mut().0;
         if horizontal {
@@ -202,20 +204,32 @@ pub fn convolve(
     true
 }
 
-const LANES: usize = 8;
+const LANES: usize = 4;
 
 type Floats = Block<f32, LANES>;
 
-fn weighted_sums(source: &[Floats], target: &mut [Floats], kernel: &[f32]) {
-    for (window, out) in source.windows(kernel.len()).zip(target) {
-        let mut sums = [0.0f32; LANES * 4];
-        for (block, weight) in window.iter().zip(kernel) {
-            for (sum, value) in sums.iter_mut().zip(block.as_flattened()) {
-                *sum += value * weight;
+fn weighted_sums(mut strip: &mut [Floats], length: usize, kernel: &[f32]) {
+    for _ in 0..length / 4 {
+        let sums = weighted_sum::<4>(strip, kernel);
+        strip[..4].copy_from_slice(&sums);
+        strip = &mut strip[4..];
+    }
+    for _ in 0..length % 4 {
+        strip[0] = weighted_sum::<1>(strip, kernel)[0];
+        strip = &mut strip[1..];
+    }
+}
+
+fn weighted_sum<const N: usize>(source: &[Floats], kernel: &[f32]) -> [Floats; N] {
+    let mut sums = [[[0.0; 4]; LANES]; N];
+    for (blocks, weight) in source.windows(N).zip(kernel) {
+        for (sum, block) in sums.iter_mut().zip(blocks) {
+            for (channel, value) in sum.as_flattened_mut().iter_mut().zip(block.as_flattened()) {
+                *channel += value * weight;
             }
         }
-        out.as_flattened_mut().copy_from_slice(&sums);
     }
+    sums
 }
 
 fn each_color(pixels: &mut [f32], change: impl Fn(f32) -> f32 + Sync) {

@@ -1,4 +1,7 @@
-use super::effects::Fields;
+use super::{
+    effects::Fields,
+    segment_icons::{Icons, SegmentIcon},
+};
 use crate::controls::{
     Point,
     segments::{Layout, Style},
@@ -28,6 +31,10 @@ pub struct SegmentTitles {
     pub disabled: bool,
     pub value: f64,
     pub position: Option<f64>,
+}
+
+pub(super) fn icons_width(count: usize) -> f64 {
+    2. + count as f64 * 18. + (count as f64 - 1.)
 }
 
 impl SegmentTitles {
@@ -102,7 +109,7 @@ impl SegmentTitles {
             return text;
         }
         Size {
-            width: text.width + 2. + count as f64 * 18. + (count - 1) as f64,
+            width: text.width + icons_width(count),
             height: text.height.max(18.),
         }
     }
@@ -114,7 +121,7 @@ impl SegmentTitles {
         text: Size,
         origin: Frame,
         scale: f64,
-        icon: Option<usize>,
+        icon: Option<&SegmentIcon>,
     ) -> Frame {
         let item = self.item(index, text);
         let label = Point {
@@ -122,7 +129,7 @@ impl SegmentTitles {
             y: item.height,
         };
         let frame = match icon {
-            Some(i) => layout.style.icon_frame(i, text.width, label, scale),
+            Some(icon) => icon.frame(layout.style, text.width, label, scale),
             None => layout.style.text_frame(
                 Point {
                     x: text.width,
@@ -308,12 +315,30 @@ pub(super) struct Strip {
     state: Segments,
     track: Option<Track<f64>>,
     position: Option<f64>,
+    icons: Vec<Icons>,
+    widths: Vec<f64>,
     pub drawn: bool,
 }
 
 impl Strip {
     pub fn place(&mut self, titles: &SegmentTitles, frame: Frame, rtl: bool, widths: &[f64]) {
         self.state.layout.set(titles.style(frame, rtl), widths);
+        self.widths.clear();
+        self.widths.extend_from_slice(widths);
+    }
+
+    fn move_icons(&mut self, titles: &SegmentTitles, animated: bool, time: Option<f64>) -> bool {
+        let style = self.state.layout.style;
+        self.icons.resize_with(titles.icons.len(), Icons::default);
+        let mut moves = false;
+        for (tab, (icons, wanted)) in self.icons.iter_mut().zip(&titles.icons).enumerate() {
+            icons.update(wanted, animated, time.unwrap_or_default());
+            let width = self.widths.get(tab).copied();
+            moves |= icons.advance(time, |slot| {
+                width.map(|width| titles.icon_x(style, tab, slot, width))
+            });
+        }
+        moves
     }
 
     pub fn update(&mut self, titles: &SegmentTitles, time: Option<f64>) -> bool {
@@ -333,6 +358,11 @@ impl Strip {
         let (resets, change) = self.state.follow(options, overlaps, index, count);
         self.perform(change, time);
         self.state.layout.style.overlapping = overlaps;
+        let moves = self.move_icons(
+            titles,
+            self.state.choice.index.is_some() && time.is_some(),
+            time,
+        );
         let change = self.state.apply(
             index,
             titles.position,
@@ -347,7 +377,7 @@ impl Strip {
             .as_mut()
             .zip(self.state.position)
             .map(|(track, target)| track.aim(target, None, false, time.unwrap_or_default()));
-        self.track.as_ref().is_some_and(Track::runs)
+        moves || self.track.as_ref().is_some_and(Track::runs)
     }
 
     fn touch(&mut self, touch: Touch, time: Option<f64>) {
@@ -408,6 +438,22 @@ impl super::Scene {
         self.strips
             .get(&page.identity(element))
             .map_or(0., |strip| strip.state.scroll_offset)
+    }
+
+    pub fn segment_icons(&self, page: &PageLayout, element: u32) -> Vec<SegmentIcon> {
+        let Some((titles, _)) = page.segment_titles(element) else {
+            return Vec::new();
+        };
+        if let Some(strip) = self.strips.get(&page.identity(element)) {
+            let icons = strip.icons.iter().enumerate();
+            return icons.flat_map(|(tab, icons)| icons.placed(tab)).collect();
+        }
+        let tabs = titles.icons.iter().enumerate();
+        tabs.flat_map(|(tab, names)| {
+            let names = names.iter().enumerate();
+            names.map(move |(slot, name)| SegmentIcon::resting(tab, slot, name))
+        })
+        .collect()
     }
 
     pub fn selection_pill(
@@ -505,7 +551,8 @@ fn icon_strip_extends_the_title_and_mirrors_as_one_item() {
     );
     for (rtl, x) in [(false, 32.), (true, 19.)] {
         let layout = titles.layout(Frame::default(), rtl, &[size.width]);
-        let icon = titles.contents(&layout, 0, text, Frame::default(), 2., Some(0));
+        let icon = SegmentIcon::resting(0, 0, "a");
+        let icon = titles.contents(&layout, 0, text, Frame::default(), 2., Some(&icon));
         assert_eq!((icon.x, icon.width), (x, 18.));
     }
 }
@@ -522,5 +569,57 @@ fn overlapping_pill_leaves_the_platter_visible_around_it() {
         let layout = titles.layout(frame, false, &[30.]);
         let pill = titles.selected(&layout).unwrap();
         assert_eq!((pill.x, pill.y, pill.height), (inset, inset, 34.));
+    }
+}
+
+#[test]
+fn a_new_icon_pops_in_and_an_old_one_shrinks_away_where_it_stood() {
+    let names = |icons: &[&str]| vec![vec![], icons.iter().map(|&name| name.to_owned()).collect()];
+    let text = Size { width: 30., height: 17. };
+    for rtl in [false, true] {
+        let mut titles = SegmentTitles {
+            labels: vec!["Posts".into(), "Gifts".into()],
+            icons: names(&["star"]),
+            ..Default::default()
+        };
+        let mut strip = Strip::default();
+        let shown = |strip: &mut Strip, titles: &SegmentTitles, time| {
+            let frame = Frame { width: 200., height: 40., ..Default::default() };
+            let widths = [30., titles.item(1, text).width];
+            strip.place(titles, frame, rtl, &widths);
+            let moves = strip.update(titles, time);
+            let layout = titles.layout(frame, rtl, &widths);
+            let icons: Vec<_> = strip.icons[1]
+                .placed(1)
+                .map(|icon| {
+                    let at = titles.contents(&layout, 1, text, Frame::default(), 2., Some(&icon));
+                    (icon.name, icon.opacity, at.x + at.width / 2., at.width)
+                })
+                .collect();
+            (icons, moves)
+        };
+        let icon = |name: &str, opacity, middle, width| (name.to_owned(), opacity, middle, width);
+        let at = |slot: f64, count: f64| {
+            if rtl { count * 19. - slot * 19. - 10. } else { 41. + slot * 19. }
+        };
+        assert_eq!(shown(&mut strip, &titles, Some(1.)), (vec![icon("star", 1., at(0., 1.), 18.)], false));
+
+        titles.icons = names(&["star", "new"]);
+        let (icons, moves) = shown(&mut strip, &titles, Some(2.));
+        assert_eq!((icons[0].clone(), icons[1].1, moves), (icon("star", 1., at(0., 2.), 18.), 0., true));
+        let (icons, moves) = shown(&mut strip, &titles, Some(2.1));
+        assert!((icons[1].1 - 0.5).abs() < 1e-9 && (icons[1].2 - at(1., 2.)).abs() < 1e-9, "{icons:?}");
+        assert!((icons[1].3 - 9.09).abs() < 1e-9 && moves);
+        assert_eq!(shown(&mut strip, &titles, Some(2.25)), (vec![icon("star", 1., at(0., 2.), 18.), icon("new", 1., at(1., 2.), 18.)], false));
+
+        titles.icons = names(&["new"]);
+        let (icons, moves) = shown(&mut strip, &titles, Some(3.));
+        assert_eq!((icons, moves), (vec![icon("star", 1., at(0., 2.), 18.), icon("new", 1., at(0., 1.), 18.)], true));
+        let (icons, moves) = shown(&mut strip, &titles, Some(3.125));
+        assert!(moves && (icons[0].1 - 0.5).abs() < 1e-9 && (icons[0].2 - at(0., 2.)).abs() < 1e-9, "{icons:?}");
+        assert_eq!(shown(&mut strip, &titles, Some(3.25)), (vec![icon("new", 1., at(0., 1.), 18.)], false));
+
+        titles.icons = names(&[]);
+        assert_eq!(shown(&mut strip, &titles, None), (vec![], false));
     }
 }

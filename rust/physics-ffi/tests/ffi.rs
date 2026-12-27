@@ -1926,3 +1926,51 @@ fn new_stateless_opcodes_work() {
     assert!((pb[1] - 0.05).abs() < 1e-3);
     assert_eq!(pdd.remaining(), 0);
 }
+
+#[test]
+fn deformable_step_without_colliders_matches_the_general_path() {
+    for kind in 0..5u8 {
+        for pinned in [false, true] {
+            let run = |zero_accelerations: bool| {
+                let mut spec = Enc::new();
+                spec.deformable_spec(kind, [0.0, 0.0, 0.0], [1.0, 1.0, 0.0], 24, false, pinned, 1.2);
+                let mut out = vec![0u8; 8192];
+                let mut out_len = 0;
+                let handle = loom_physics_deformable_create(
+                    spec.0.as_ptr(),
+                    spec.0.len(),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                );
+                assert_ne!(handle, 0);
+                let mut step = Enc::new();
+                step.u32(1);
+                step.u8(DEFORM_OP_STEP);
+                step.u32(4);
+                step.v3(0.0, -9.8, 0.0);
+                step.bool(zero_accelerations);
+                if zero_accelerations {
+                    step.u32(128);
+                    for _ in 0..128 {
+                        step.v3(0.0, 0.0, 0.0);
+                    }
+                }
+                step.u32(0);
+                step.u32(0);
+                step.bool(false);
+                step.bool(true);
+                for edge in [-0.75, -0.75, 0.75, 0.75] {
+                    step.f32(edge);
+                }
+                step.bool(false);
+                step.u32(0);
+                let replies: Vec<Vec<u8>> =
+                    (0..90).map(|_| deform_exec_ok(handle, &step.0)).collect();
+                assert_eq!(loom_physics_deformable_destroy(handle), LOOM_PHYSICS_OK);
+                replies
+            };
+            assert_eq!(run(false), run(true), "kind {kind} pinned {pinned}");
+        }
+    }
+}

@@ -201,6 +201,9 @@ fn optimize_block(block: &mut Vec<Fast>, num_regs: usize, live_out_result: Optio
                 for k in 0..n {
                     srcs[k] = alias[(step.a as usize) + k];
                 }
+                if (1..n).any(|k| (step.dst..step.dst + k as u16).contains(&srcs[k])) {
+                    srcs = std::array::from_fn(|k| step.a + k as u16);
+                }
                 for k in 0..n {
                     let dst = step.dst + k as u16;
                     let src = srcs[k];
@@ -368,6 +371,13 @@ fn optimize_block(block: &mut Vec<Fast>, num_regs: usize, live_out_result: Optio
     *block = out;
 }
 
+fn returns_from_inside(body: &[Op], start: usize) -> bool {
+    body.iter().enumerate().any(|(i, op)| {
+        matches!(*op, Op::Branch { end, .. } | Op::Loop { end, .. }
+            if body[i..end - start].iter().any(|op| matches!(op, Op::Result)))
+    })
+}
+
 fn compile_range(
     code: &[Op],
     range: Range<usize>,
@@ -381,6 +391,15 @@ fn compile_range(
         match code[pc] {
             Op::Gate { .. } | Op::Exit | Op::Skip => return false,
             Op::Loop { end, .. } => {
+                if !block.is_empty() {
+                    optimize_block(&mut block, num_regs, None);
+                    out.extend_from_slice(&block);
+                    block.clear();
+                }
+                out.push(Fast { op: FastOp::Fallback, dst: 0, a: pc as u16, b: end as u16, c: 0, d: 0 });
+                pc = end;
+            }
+            Op::Branch { end, .. } if returns_from_inside(&code[pc + 1..end], pc + 1) => {
                 if !block.is_empty() {
                     optimize_block(&mut block, num_regs, None);
                     out.extend_from_slice(&block);

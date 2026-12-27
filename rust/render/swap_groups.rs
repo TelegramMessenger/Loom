@@ -324,7 +324,7 @@ impl Picture {
                 else {
                     return false;
                 };
-                if alpha < 1. && !adjust_opacity(&mut shape, &mut s.frame.stops, alpha as f32) {
+                if alpha < 1. && !adjust_opacity(&mut shape, &mut s.frame.stops, alpha) {
                     return false;
                 }
                 let clip = (item.clip + by).intersect(&outer);
@@ -352,10 +352,32 @@ impl Picture {
     }
 }
 
-fn faded(
-    batch: &mut Batch<'_>,
+pub(super) fn crossed<'a>(
+    batch: &mut Batch<'a>,
+    progress: f32,
+    mut draw: impl FnMut(&mut Batch<'a>, bool) -> Result<(), Error>,
+) -> Result<bool, Error> {
+    let start = count();
+    if !layer::loom_fade_begin() {
+        return Ok(false);
+    }
+    draw(batch, true)?;
+    if layer::loom_fade_begin() {
+        draw(batch, false)?;
+        if layer::loom_cross_end(progress) {
+            return Ok(true);
+        }
+    } else {
+        layer::loom_fade_end(0.);
+    }
+    rewind(start);
+    Ok(false)
+}
+
+pub(super) fn faded<'a>(
+    batch: &mut Batch<'a>,
     pose: SwapPose,
-    mut draw: impl FnMut(&mut Batch<'_>, [f64; 2], f64) -> Result<(), Error>,
+    mut draw: impl FnMut(&mut Batch<'a>, [f64; 2], f64) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if pose.opacity <= 0. {
         return Ok(());
@@ -514,17 +536,16 @@ pub(super) fn draw<'a>(
             });
         }
         let poses = motion.movement.poses(progress, swap.size);
-        if motion.movement == SwapMove::Fade && layer::loom_fade_begin() {
-            old.paint(batch, origin, [0.; 2], 1.)?;
-            if layer::loom_fade_begin() {
-                body(batch, [0.; 2], 1., 1.)?;
-                if layer::loom_cross_end(progress as f32) {
-                    return Ok(());
+        if motion.movement == SwapMove::Fade
+            && crossed(batch, progress as f32, |batch, leaving| {
+                if leaving {
+                    old.paint(batch, origin, [0.; 2], 1.)
+                } else {
+                    body(batch, [0.; 2], 1., 1.)
                 }
-            } else {
-                layer::loom_fade_end(0.);
-            }
-            rewind(start);
+            })?
+        {
+            return Ok(());
         }
         let new_first = matches!(motion.movement, SwapMove::Push(_));
         for side in if new_first { [1, 0] } else { [0, 1] } {

@@ -207,3 +207,18 @@ fn shader_layers_follow_reachable_nodes_and_portable_shaders_carry_both_forms() 
     assert_eq!(shader.get("source").unwrap().as_str().unwrap(), program.metal_source("f").unwrap());
     assert_eq!(shader.get("program"), Some(&loom_compiler::shader::program_value(&program).unwrap()));
 }
+
+#[test]
+fn a_matrix_made_of_one_number_or_none_has_all_its_numbers() {
+    let compile = |line: &str| {
+        let source = format!("LOOM_FILL(f) {{ {line} return half4(half3(m * float3(position, 1)), 1); }}");
+        loom_compiler::shader::compile(&source, "f").unwrap()
+    };
+    let zero = compile("float3x3 m = float3x3(0, 0, 0, 0, 0, 0, 0, 0, 0);");
+    assert_eq!(compile("float3x3 m;"), zero);
+    assert_eq!(compile("float3x3 m = float3x3();"), zero);
+    let unit = compile("float3x3 m = float3x3(1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0);");
+    assert_eq!(compile("float3x3 m = float3x3(1);"), unit);
+    let once = compile("float3x3 m = float3x3(sin(position.x));");
+    assert_eq!(once.wgsl_source().unwrap().matches("sin(").count(), 1);
+}

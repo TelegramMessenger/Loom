@@ -34,7 +34,10 @@ fn main() -> Result<(), String> {
         Path::new(hosts),
         scale.into(),
         &mut measure,
-        Some(DesktopMeasurer::proof_image_size),
+        Some(session::project::Pictures {
+            size: DesktopMeasurer::proof_image_size,
+            draws_symbol: DesktopMeasurer::proof_draws_symbol,
+        }),
         Some(&mut |step, size, snapshot| {
             let mut capture = Capture::open_on(
                 size.width as f32, size.height as f32, scale as f32, background,
