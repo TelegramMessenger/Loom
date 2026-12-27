@@ -3120,7 +3120,7 @@ ZStack(alignment: .topLeading) {{
 #[test]
 fn active_pager_slide_targets_pager_rest_after_raw_scroll() {
     use loom_runtime::display::Stage;
-    use loom_runtime::layout::{slides::Slides, tree::Kind};
+    use loom_runtime::layout::{flights::Moment, slides::Slides, tree::Kind};
     use loom_runtime::model::SlotId;
     use loom_runtime::session::{Event, Input};
     let bytes = drawing_document(r#"
@@ -3136,19 +3136,106 @@ Pager(selection: page) {
     let mut slides = Slides::default();
     let mut display = Display::default();
     let size = Size { width: 320., height: 80. };
+    let moment = Moment { now: 0., reduces_motion: false };
     page.show(&mut session, &mut Lines, size).unwrap();
     slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
 
     session.step(&[Event::Set(SlotId(0), Input::Int(0))]).unwrap();
     page.show(&mut session, &mut Lines, size).unwrap();
-    slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
+    slides.start(&mut page, &mut session, &mut Lines, size, moment).unwrap();
     let pager = page.layout.tree.nodes.iter().position(|n| n.kind == Kind::HScroll).unwrap() as u32;
     assert_eq!(page.layout.offset(pager).x, 320.);
 
     page.follow_scroll(pager, 240.);
     assert_eq!(page.layout.offset(pager).x, 560.);
-    slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
+    slides.step(&mut page, moment);
     assert_eq!(page.layout.offset(pager).x, 320.);
+}
+
+#[test]
+fn a_strip_that_glides_far_has_every_row_it_shows() {
+    use loom_runtime::{
+        layout::tree::Kind,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = drawing_document(r##"
+state selected = "r0"
+state x = 0
+VStack(alignment: .leading, spacing: 0) {
+    ScrollView(.horizontal, offset: $x, reveal: "tab." + selected, justify: .center) {
+        List(.horizontal, spacing: 0) {
+            for row in range(40) key row {
+                Rect().fill("#33cc66").frame(width: 36, height: 36).id("tab.r" + row)
+            }.rowHeight(36)
+        }.frame(height: 36)
+    }.frame(width: 360, height: 36)
+    Rect().fill("#003399").frame(width: x / 4, height: 4)
+}
+"##);
+    let mut surface = Surface { viewport: Size { width: 360., height: 40. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let (mut offsets, mut widths) = (Vec::new(), Vec::new());
+    for (now, pick) in [(1., None), (2., Some("r39")), (2.05, None), (2.15, None), (3., None), (4., Some("r0")), (4.05, None), (5., None)] {
+        surface.now = now;
+        let events: Vec<_> = pick.iter().map(|&row| Event::Set(SlotId(0), Input::Text(row))).collect();
+        let shown = page.step(&events, &[], surface, &mut Lines).unwrap();
+        let tree = &shown.layout.layout.tree;
+        let strip = tree.nodes.iter().position(|node| node.kind == Kind::HScroll).unwrap() as u32;
+        let offset = tree.offset(strip).x;
+        let built: Vec<_> = shown.session.instances().iter().filter_map(|item| item.row_index).collect();
+        for row in (offset / 36.).floor() as usize..((offset + 360.) / 36.).ceil().min(40.) as usize {
+            assert!(built.iter().any(|&index| index as usize == row), "row {row} at {now}, offset {offset}");
+        }
+        offsets.push(offset);
+        let mark = tree.nodes.iter().find(|node| node.kind == Kind::Rect && node.frame.height == 4.).unwrap();
+        widths.push(mark.frame.width);
+    }
+    assert_eq!([offsets[0], offsets[1], offsets[4], offsets[5], offsets[7]], [0., 0., 1080., 1080., 0.]);
+    assert!(0. < offsets[2] && offsets[2] < offsets[3] && offsets[3] < 1080.);
+    assert!(0. < offsets[6] && offsets[6] < 1080.);
+    assert!([2, 3, 6].iter().all(|&at| (widths[at] - offsets[at] / 4.).abs() <= 1.), "{offsets:?} {widths:?}");
+    assert_eq!([widths[0], widths[1], widths[4], widths[5], widths[7]], [0., 270., 270., 0., 0.]);
+}
+
+#[test]
+fn a_wheel_takes_a_strip_out_of_its_glide() {
+    use loom_runtime::{
+        controls::{Point, actions::Tap, batch::{Input as Touch, TimedInput}, wheel::Phase},
+        layout::tree::Kind,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = drawing_document(r##"
+state selected = "r0"
+ScrollView(.horizontal, reveal: selected, justify: .center) {
+    HStack(spacing: 0) {
+        for row in range(40) key row { Rect().frame(width: 36, height: 36).id("r" + row) }
+    }.frame(height: 36)
+}.frame(width: 360, height: 36)
+"##);
+    let mut surface = Surface { viewport: Size { width: 360., height: 36. }, now: 1., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let place = |page: &Page<'_>| {
+        let shown = page.snapshot().unwrap();
+        let tree = &shown.layout.layout.tree;
+        let strip = tree.nodes.iter().position(|node| node.kind == Kind::HScroll).unwrap() as u32;
+        tree.offset(strip).x
+    };
+    page.step(&[Event::Set(SlotId(0), Input::Text("r39"))], &[], surface, &mut Lines).unwrap();
+    surface.now = 1.1;
+    page.step(&[], &[], surface, &mut Lines).unwrap();
+    let caught = place(&page);
+    assert!(0. < caught && caught < 1000., "{caught}");
+    let (point, phase, momentum) = (Point { x: 180., y: 18. }, Phase::None, Phase::None);
+    let event = Touch::Wheel { point, dx: -30., dy: 0., phase, momentum, precise: true, modifiers: 0, inverted: false };
+    page.step_inputs(&[], &[TimedInput { time: surface.now, event }], surface, &mut Lines, |_, _, _| Tap::default()).unwrap();
+    assert_eq!(place(&page), caught + 30.);
+    surface.now = 3.;
+    page.step(&[], &[], surface, &mut Lines).unwrap();
+    assert_eq!(place(&page), caught + 30.);
 }
 
 #[test]
@@ -4180,7 +4267,7 @@ LOOM_FILL(copied) {
     pictures
         .prepare_with_sprites(&snap, 1., true, |_, _| Ok(None), |_| None, |texture| {
             asked.push((texture.consumer, texture.id.to_string(), texture.is_reduced));
-            Ok(Some(ShownTexture { picture: picture.clone(), is_moving: false }))
+            Ok(Some(ShownTexture { picture: Some(picture.clone()), ..Default::default() }))
         })
         .unwrap();
     let tree = &snap.layout.layout.tree;
@@ -4190,6 +4277,54 @@ LOOM_FILL(copied) {
     assert_eq!((image.width, image.height), (8, 8));
     let row = &image.pixels[4 * 8 * 4..5 * 8 * 4];
     assert_eq!((&row[4..8], &row[24..28]), (&red[..], &blue[..]));
+}
+
+#[test]
+fn a_shader_reads_the_picture_of_the_app_that_it_names() {
+    use loom_render::scene_pictures::{FillPicture, ScenePictures, ShownTexture};
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+MetalView("copied", textures: [["asset": "giftSymbol:7"], ["asset": "nowhere", "filter": "trilinear"]])
+    .frame(width: 8, height: 4)
+
+shader copied """
+LOOM_FILL(copied) {
+    float2 uv = position / u.targetSize;
+    return half4(inputs.sample0(uv) + inputs.sample1(uv));
+}
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 8., height: 4. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+    let picture = FillPicture::new(2, 1, &[red, blue].concat(), false).unwrap();
+    let mut asked = Vec::new();
+    let mut pictures = ScenePictures::default();
+    pictures
+        .prepare_with_sprites(&snap, 1., true, |_, _| Ok(None), |_| None, |texture| {
+            asked.push((texture.id.to_string(), texture.asset, texture.is_reduced));
+            let is_known = texture.id == "giftSymbol:7";
+            Ok(Some(ShownTexture { picture: is_known.then(|| picture.clone()), is_awaited: !is_known, ..Default::default() }))
+        })
+        .unwrap();
+    assert!(pictures.awaits());
+    let size = Some([8., 4.]);
+    assert_eq!(asked, [("giftSymbol:7".to_string(), size, false), ("nowhere".to_string(), size, true)]);
+    let image = pictures.images().first().unwrap();
+    assert_eq!((image.width, image.height), (8, 4));
+    let row = &image.pixels[2 * 8 * 4..3 * 8 * 4];
+    assert_eq!((&row[4..8], &row[24..28]), (&red[..], &blue[..]));
+    let mut again = |is_there: bool| {
+        pictures
+            .prepare_with_sprites(&snap, 1., true, |_, _| Ok(None), |_| None, |_| {
+                Ok(Some(ShownTexture { picture: Some(picture.clone()), is_awaited: !is_there, ..Default::default() }))
+            })
+            .unwrap()
+    };
+    assert_eq!([again(false), again(true), again(true)], [true, true, false]);
+    assert!(!pictures.awaits());
 }
 
 #[test]
@@ -7993,3 +8128,191 @@ ZStack(alignment: .topLeading) {
         Some(base.target)
     );
 }
+
+#[test]
+fn stacked_area_percent_and_pie_preview_draw_filled_bands_and_percent_bar_grid() {
+    use loom_render::list::PathStyle;
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::page::{Page, Surface};
+    let surface = Surface {
+        viewport: Size {
+            width: 240.,
+            height: 180.,
+        },
+        ..Surface::default()
+    };
+    let bounds = Frame {
+        x: 0.,
+        y: 0.,
+        width: 240.,
+        height: 180.,
+    };
+    let label = |_: &str, _: f32, _: f32| {
+        Ok(Label {
+            block: 1,
+            width: 12.,
+            height: 12.,
+            ascent: 9.,
+        })
+    };
+    for (kind, expect_bar_grid) in [(".stackedArea", false), (".percent", true)] {
+        let source = format!(
+            r#"Chart(type: {kind}, series: [["id": "a", "values": [20, 40, 30]], ["id": "b", "values": [30, 10, 20]]], x: [1, 2, 3])"#
+        );
+        let bytes = compiled(&source);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let snap = page.snapshot().unwrap();
+        let chart = snap
+            .display
+            .drawing()
+            .unwrap()
+            .commands
+            .iter()
+            .find_map(|c| c.chart(snap.session, snap.layout).unwrap())
+            .unwrap();
+        assert_eq!(chart.uses_bar_grid(false), expect_bar_grid);
+        let step = chart.stroke_chart(bounds, 2., false).unwrap().unwrap();
+        assert_eq!(step.bands.len(), 2);
+        assert!(step.strokes.is_empty());
+        if expect_bar_grid {
+            let labels: Vec<&str> = step.vertical.iter().map(|(_, t, _, _)| t.as_str()).collect();
+            assert_eq!(labels, vec!["0", "25", "50", "75", "100"]);
+        }
+        let drawing = StepFills::step_chart(&chart, &snap, bounds, label)
+            .unwrap()
+            .expect("band chart");
+        let list = drawing.list();
+        assert_eq!(list.paths.len(), 2);
+        for path in list.paths {
+            assert!(matches!(path.style, PathStyle::Fill { even_odd: false }));
+            assert_eq!(path.verbs.slice(list.verbs).unwrap().last(), Some(&4));
+        }
+        let preview = StepFills::step_preview(&chart, &snap, Frame { height: 48., ..bounds })
+            .unwrap()
+            .expect("band preview");
+        let preview_list = preview.list();
+        assert_eq!(preview_list.paths.len(), 2);
+        for path in preview_list.paths {
+            assert!(matches!(path.style, PathStyle::Fill { even_odd: false }));
+        }
+    }
+    let pie_bytes = compiled(
+        r#"Chart(type: .pie, series: [["id": "a", "values": [20, 40, 30]], ["id": "b", "values": [30, 10, 20]]], x: [1, 2, 3])"#,
+    );
+    let pie_page = Page::open_bytes(&pie_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let pie_snap = pie_page.snapshot().unwrap();
+    let pie_chart = pie_snap
+        .display
+        .drawing()
+        .unwrap()
+        .commands
+        .iter()
+        .find_map(|c| c.chart(pie_snap.session, pie_snap.layout).unwrap())
+        .unwrap();
+    let pie_preview = StepFills::step_preview(&pie_chart, &pie_snap, Frame { height: 48., ..bounds })
+        .unwrap()
+        .expect("pie preview");
+    assert_eq!(pie_preview.list().paths.len(), 2);
+}
+
+#[test]
+fn currency_axes_draw_ton_and_xtr_icons_and_rate_converted_right_ticks() {
+    use loom_render::list::PathStyle;
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::page::{Page, Surface};
+    let surface = Surface {
+        viewport: Size {
+            width: 240.,
+            height: 180.,
+        },
+        ..Surface::default()
+    };
+    let bounds = Frame {
+        x: 0.,
+        y: 0.,
+        width: 240.,
+        height: 180.,
+    };
+    let label = |_: &str, _: f32, _: f32| {
+        Ok(Label {
+            block: 1,
+            width: 16.,
+            height: 12.,
+            ascent: 9.,
+        })
+    };
+    let ton_bytes = compiled(
+        r#"Chart(type: .line, series: [["id": "rev", "values": [1000000000, 4000000000, 8000000000]]], x: [1, 2, 3], options: ["currency": "TON", "rate": 5.0])"#,
+    );
+    let ton_page = Page::open_bytes(&ton_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let ton_snap = ton_page.snapshot().unwrap();
+    let ton_chart = ton_snap
+        .display
+        .drawing()
+        .unwrap()
+        .commands
+        .iter()
+        .find_map(|c| c.chart(ton_snap.session, ton_snap.layout).unwrap())
+        .unwrap();
+    let ton_step = ton_chart.stroke_chart(bounds, 2., false).unwrap().unwrap();
+    let left_count = ton_step.vertical.iter().filter(|(_, _, right, _)| !*right).count();
+    let right_ticks: Vec<&str> = ton_step
+        .vertical
+        .iter()
+        .filter(|(_, _, right, _)| *right)
+        .map(|(_, text, _, _)| text.as_str())
+        .collect();
+    assert!(left_count > 0);
+    assert_eq!(right_ticks.len(), left_count);
+    assert!(right_ticks.iter().any(|text| text.starts_with("~$")));
+    let ton_drawing = StepFills::step_chart(&ton_chart, &ton_snap, bounds, label)
+        .unwrap()
+        .expect("ton chart");
+    let ton_list = ton_drawing.list();
+    let icon_paths: Vec<_> = ton_list.paths.iter().skip(1).collect();
+    assert_eq!(icon_paths.len(), left_count);
+    for icon in icon_paths {
+        assert!(matches!(
+            icon.style,
+            PathStyle::Stroke {
+                width,
+                cap: 0,
+                join: 1,
+                ..
+            } if (width - 1.1).abs() < 1e-4
+        ));
+        assert_eq!(
+            icon.verbs.slice(ton_list.verbs).unwrap(),
+            &[0, 1, 3, 1, 3, 1, 3, 4, 0, 1]
+        );
+    }
+    assert!(ton_list.text.iter().any(|line| (line.x - (ton_step.plot.x + 11.5) as f32).abs() < 1e-4));
+
+    let xtr_bytes = compiled(
+        r#"Chart(type: .line, series: [["id": "stars", "values": [10, 40, 80]]], x: [1, 2, 3], options: ["currency": "XTR"])"#,
+    );
+    let xtr_page = Page::open_bytes(&xtr_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let xtr_snap = xtr_page.snapshot().unwrap();
+    let xtr_chart = xtr_snap
+        .display
+        .drawing()
+        .unwrap()
+        .commands
+        .iter()
+        .find_map(|c| c.chart(xtr_snap.session, xtr_snap.layout).unwrap())
+        .unwrap();
+    let xtr_step = xtr_chart.stroke_chart(bounds, 2., false).unwrap().unwrap();
+    let xtr_left = xtr_step.vertical.iter().filter(|(_, _, right, _)| !*right).count();
+    let xtr_drawing = StepFills::step_chart(&xtr_chart, &xtr_snap, bounds, label)
+        .unwrap()
+        .expect("xtr chart");
+    let xtr_list = xtr_drawing.list();
+    let stars: Vec<_> = xtr_list.paths.iter().skip(1).collect();
+    assert_eq!(stars.len(), xtr_left);
+    for star in stars {
+        assert_eq!(star.color, 0xffaa00ff);
+        assert!(matches!(star.style, PathStyle::Fill { even_odd: false }));
+        assert_eq!(star.verbs.slice(xtr_list.verbs).unwrap().len(), 11);
+    }
+}
+

@@ -8,6 +8,7 @@ use crate::{
         drops::{DropContents, DropShield, DropTargets, accepts, lands},
         hover::{CursorName, cursor_kind},
         page::ControlPage,
+        pickers::TimeLayout,
     },
     display::{Display, Grid, Sign},
     document::decode,
@@ -76,6 +77,8 @@ pub enum AccessAction {
     Link(u32),
     Segment(u32),
     ScrollTo(f64),
+    StepField(u32, bool),
+    SetField(u32, f64),
     MoveBack,
     MoveForward,
 }
@@ -753,6 +756,7 @@ impl<'doc> Page<'doc> {
         let on_control = matches!(
             action,
             AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_) | AccessAction::Segment(_)
+                | AccessAction::StepField(..) | AccessAction::SetField(..)
         );
         if revision != self.revision || on_control && !node.enabled {
             return Ok(false);
@@ -797,6 +801,9 @@ impl<'doc> Page<'doc> {
                 _ if node.role == access::Role::ScrollBar => Ok(target.scroll.is_some_and(|position| {
                     access::turn(&self.session, &mut self.layout, node.element, position, action)
                 })),
+                AccessAction::StepField(..) | AccessAction::SetField(..) if node.role == access::Role::TimePicker => {
+                    access::change_time(&mut self.session, instance, action)
+                }
                 _ if !node.has_actions() => Ok(false),
                 _ if let Some(target) = link => state.actions.follow_link(&mut self.session, instance, target).map(|()| true),
                 AccessAction::Press => dispatch(Change::Activate {
@@ -815,7 +822,7 @@ impl<'doc> Page<'doc> {
                     instance,
                     index: index as usize,
                 }),
-                AccessAction::Link(_) | AccessAction::ScrollTo(_) => Ok(false),
+                AccessAction::Link(_) | AccessAction::ScrollTo(_) | AccessAction::StepField(..) | AccessAction::SetField(..) => Ok(false),
                 AccessAction::Named(_)
                 | AccessAction::Swipe(_)
                 | AccessAction::MoveBack
@@ -1770,6 +1777,11 @@ impl<'doc> Page<'doc> {
         }
     }
 
+    pub fn time_frames(&self, row: u32, host: &mut impl TextHost) -> Result<Vec<Frame>> {
+        let Some(node) = self.access.get(row as usize) else { return Ok(Vec::new()) };
+        access::time_frames(&self.session, &self.layout, node, |text| host.line_size(text, TimeLayout::FONT_SIZE, TimeLayout::FONT_WEIGHT))
+    }
+
     fn sync_controls(&mut self) -> Result<()> {
         let interaction = self.interaction.get_or_insert_with(Box::default);
         if interaction.revision != self.revision || !self.layout.tilts.is_empty() {
@@ -1876,6 +1888,7 @@ impl<'doc> Page<'doc> {
                             .element(instance as usize)
                             .ok_or(Error::InvalidReference)?;
                         self.layout.cancel_scroll(e);
+                        self.slides.stop(self.layout.identity(e));
                         changed = true;
                     }
                 }
@@ -2097,6 +2110,11 @@ impl<'doc> Page<'doc> {
                 self.layout.layout.tree.invalidate_subtree(root);
             }
         }
+        let moment = Moment {
+            now: surface.now,
+            reduces_motion: surface.reduces_motion,
+        };
+        self.slides.step(&mut self.layout, moment);
         self.layout.build_more_rows();
         self.session
             .show(&mut self.layout, host, surface.viewport)?;
@@ -2105,12 +2123,11 @@ impl<'doc> Page<'doc> {
             &mut self.session,
             host,
             surface.viewport,
-            Moment {
-                now: surface.now,
-                reduces_motion: surface.reduces_motion,
-            },
+            moment,
         )?;
         self.session.dispatch_scrolls(&mut self.layout)?;
+        moved.strips.into_iter().for_each(|strip| self.slides.stop(strip));
+        self.slides.start(&mut self.layout, &mut self.session, host, surface.viewport, moment)?;
         self.layout.follow_rows(&self.session, host, surface.now, surface.reduces_motion)?;
         self.pager_turns.extend(moved.turns);
         let stage = crate::display::Stage {
@@ -2130,7 +2147,7 @@ impl<'doc> Page<'doc> {
         self.layout.outlined_at(surface.now, self.session.revision());
         self.layout.follow_press(&self.session, surface.now)?;
         self.layout.follow_signs(&self.session, surface.now)?;
-        if self.slides.display_rows(&mut self.layout, &mut self.session, host, stage, surface.viewport, surface.grid, &mut self.display)?
+        if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display)
             && !self.display.skip_field_labels
             && !self.display.flat_dirty
         {

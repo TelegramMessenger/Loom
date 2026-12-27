@@ -941,7 +941,7 @@ fn rounded_clips_use_circular_corners_while_the_radii_interpolate() {
     page.layout.tree.put(dot, Frame { x: 4., y: 4., width: 12., height: 12. });
     page.paints[panel as usize].clips = true;
     let set_radius = |page: &mut PageLayout, radius| {
-        let corners = Corners { radii: [radius; 4], smooth: true, proportional: false };
+        let corners = Corners { radii: [radius; 4], smooth: true, proportional: false, is_stroked: false };
         page.effects.insert(panel, Effects { corners: Some(corners), ..eased(0.5) }.into());
         page.repaint(panel);
     };
@@ -1735,4 +1735,21 @@ fn a_loop_outside_the_window_is_drawn_but_requests_no_frames_until_it_comes_into
     let back = draw(&[400., 600.], 455., 7.3);
     assert_eq!(back.1, Some(FRAME));
     assert_eq!(back.2, draw(&[600., 600.], 455., 7.3).2);
+}
+
+#[test]
+fn a_step_slider_drawn_by_the_mac_host_is_not_turned_a_second_time() {
+    for (kind, is_native, turned) in [(Kind::StepSlider, false, true), (Kind::StepSlider, true, false), (Kind::Toggle, true, true)] {
+        let mut page = repeaters(1);
+        let control = page.layout.tree.children(page.root())[0];
+        page.layout.tree.m(control).kind = kind;
+        page.layout.tree.m(control).bits |= bit::RTL;
+        page.effects.remove(&control);
+        page.poses.insert(control, Pose { flips: true, ..Pose::default() });
+        page.native_loops = is_native;
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.), Size { width: 420., height: 300. }, Grid::default(), &mut scene);
+        let mirrored = scene.commands.iter().any(|command| matches!(command.step, Step::Group { effect: Effect::Transform(turn), .. } if turn.a < 0.));
+        assert_eq!(mirrored, turned, "{kind:?} native={is_native}");
+    }
 }

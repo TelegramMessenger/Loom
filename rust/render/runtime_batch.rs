@@ -6,7 +6,7 @@ use loom_render::geometry::Affine;
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 
 #[path = "desktop_field.rs"]
-mod desktop_field;
+pub(super) mod desktop_field;
 
 #[path = "vector_clip.rs"]
 mod vector_clip;
@@ -483,10 +483,8 @@ pub(super) fn draw(
             } => {
                 let _clip = vector_clip::push(frame, exact);
                 if let Some((sources, trust)) = resources.vector_source(layer) {
-                    let mut plan = loom_render::vector::VectorDrawing::from_op(sources, op, trust)?;
-                    if let Some(trim) = resources.layout().and_then(|layout| layout.vector_trim(layer.element)) {
-                        plan.trim_strokes(trim)?;
-                    }
+                    let stroke = resources.layout().map(|layout| layout.vector_stroke(layer.element)).unwrap_or_default();
+                    let plan = loom_render::vector::VectorDrawing::stroked(sources, op, trust, stroke)?;
                     drawing(batch, plan.list(), opacity, exact)?;
                 } else {
                     let list = resources.vector(layer, frame, picture, color, tint)?;
@@ -580,6 +578,7 @@ pub(super) fn drawing(
     let mut nested = Batch::new(list, batch.effects);
     nested.remaining = batch.remaining;
     nested.depth = batch.depth;
+    nested.blend = batch.blend;
     nested.clips[..batch.depth].copy_from_slice(&batch.clips[..batch.depth]);
     if let Some(t) = exact {
         nested.exact(t, list.commands, opacity)?;

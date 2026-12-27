@@ -7097,6 +7097,7 @@ control_calls! {
 }
 
 control_calls! {
+    fn loom_selection_context(permission:i8,key:i8,hosted:bool,selected:bool) -> find_text::SelectionContext = find_text::SelectionContext::default(), find_text::selection_context(permission,key,hosted,selected);
     fn loom_selection_set(element:bool,permitted:bool,start:isize,length:isize,limit:isize) -> u8 = 0, find_text::set_selection(element,permitted,start,length,limit);
     fn loom_selection_active(element:bool,start:isize) -> bool = false, element && start!=isize::MAX;
     fn loom_selection_clear(same:bool,anchor:bool) -> bool = false, same || anchor;
@@ -7392,4 +7393,18 @@ control_calls! {
 
 control_calls! {
     fn loom_view_swipe(phase:u64,dx:f64,dy:f64,distance:f64,active:bool,enabled:bool,rtl:bool) -> scroll::ViewSwipe = scroll::ViewSwipe::default(), scroll::view_swipe(phase,dx,dy,distance,active,enabled,rtl);
+}
+
+numbers!(find_text::Line);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_selection_lines(input:*const find_text::Line,count:usize,width:f64,join:f64,side:f64,top:f64,bottom:f64,output:*mut ControlRect) -> bool {
+    guard(false, || {
+        if count>1_048_576 || overlaps(input,count,output,count) {return false;}
+        lend(input,count,|input|lend_written(output,count,|out|{
+            let (Some(lines),Some(rects))=(input,out) else{return false;};
+            find_text::line_rects(lines,rects,width,join,side,top,bottom);
+            true
+        }))
+    })
 }

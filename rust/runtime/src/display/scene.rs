@@ -30,7 +30,9 @@ use crate::layout::style::{Align, flag};
 use crate::layout::tree::{Kind, NIL, bit};
 use loom_motion::scroll_bend::{BAND, profile};
 use loom_motion::transforms::Matrix;
+use loom_vectors::geometry::{Rect, contour};
 use crate::model::{Frame, TableRange};
+use std::fmt::Write;
 use std::sync::Arc;
 
 const STILL: f64 = 0.3;
@@ -531,6 +533,7 @@ struct Scope<'a> {
     stage: Option<Stage>,
     presenting: bool,
     transforms: bool,
+    holding_exit: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -983,7 +986,7 @@ impl PageLayout {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let transforms = !self.poses.is_empty() || !self.watched.is_empty()
                 || self.effects.has_scroll_paths() || self.entrances.moves() || self.matching.has_transforms() || !self.row_flights.is_empty();
-            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.0; 2], shift: None, stage, presenting: stage.is_some(), transforms };
+            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.0; 2], shift: None, stage, presenting: stage.is_some(), transforms, holding_exit: false };
             let root = self.root();
             Traversal::Layout(self).compose(root, &scope, grid, into);
             self.draw_outline(into);
@@ -1039,7 +1042,8 @@ impl PageLayout {
         let Some(pose) = self.poses.get(&e) else { return Turn::STILL };
         let node = self.layout.tree.n(e);
         let [all, across, down] = pose.scale;
-        let across = if pose.flips && node.has(bit::RTL) { -across } else { across };
+        let flips = pose.flips && node.has(bit::RTL) && !(self.native_loops && node.kind == Kind::StepSlider);
+        let across = if flips { -across } else { across };
         let [x, y] = pose.offset;
         let offset = [if node.has(bit::MIRRORED) { -x } else { x }, y];
         Turn { scale: [all * across, all * down], angle: pose.rotation, offset }
@@ -1288,6 +1292,10 @@ impl PageLayout {
         self.effects.get(&element).is_some_and(|fx| fx.bends_bottom)
     }
 
+    pub fn has_path(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.path().is_some())
+    }
+
     pub fn has_wallpaper(&self, element: u32) -> bool {
         self.effects.get(&element).is_some_and(|fx| fx.wallpaper().is_some())
     }
@@ -1444,6 +1452,7 @@ impl PageLayout {
             stage: None,
             presenting: false,
             transforms: true,
+            holding_exit: false,
         };
         Traversal::Displayed(self).compose(root, &scope, grid, &mut drawing);
         drawing.is_complete().then_some((size, drawing))
@@ -1503,6 +1512,7 @@ impl PageLayout {
             stage: None,
             presenting: false,
             transforms: true,
+            holding_exit: false,
         };
         Traversal::Displayed(self).compose_layer(source, &scope, true, grid, into);
         into.is_complete().then_some(size)
@@ -1528,7 +1538,7 @@ impl PageLayout {
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
-            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.; 2], shift: None, stage: None, presenting: display.presenting, transforms: true };
+            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, cube: None, origin: [0.; 2], shift: None, stage: None, presenting: display.presenting, transforms: true, holding_exit: false };
             Traversal::Displayed(self).compose(self.root(), &scope, grid, into);
         }
         into.is_complete() && display.is_complete()
@@ -1653,6 +1663,7 @@ impl Traversal<'_> {
         if scope.cube.is_none() && (!scope.transforms || !self.entrances.affects_reach(e)) && !self.tabs.shows(e)
             && !self.reaches_into(e, reach_clip, scope.origin)
             && !(empty(own) && !self.watched.is_empty() && self.watched.contains_key(&e))
+            && !(empty(own) && into.exits.leaves_from(e))
         {
             if scope.stage.is_some() && self.may_stir(e) {
                 into.breaks += 1;
@@ -1987,7 +1998,7 @@ impl Traversal<'_> {
         let (turns, fades) = (loops(LoopPart::Turn), loops(LoopPart::Fade));
         let unseen = paint.opacity <= UNSEEN && !fades || side == Some(None);
         let transforms = scope.transforms && !is_alone;
-        let entrance = if transforms { self.entrances.pose(e) } else { None };
+        let entrance = if transforms && !scope.holding_exit { self.entrances.pose(e) } else { None };
         let keep_exit = !unseen && scope.stage.is_some()
             && (!self.matching.matches_views || self.entrances.timer_pending)
             && entrance.is_some_and(|p| p.opacity == 0. && p.offset.x == 0. && p.offset.y == 0. && p.blur(0., self.limits.blur) == 0.)
@@ -2441,9 +2452,8 @@ impl Traversal<'_> {
                     pen.into.emissions.insert(id, emission);
                     if let Some(wake) = wake && runs && self.movers.loops().is_some() { pen.again(wake); }
                 }
-                let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
                 let shades = effects.motions.as_ref().and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.shades());
-                if bends && kind == Kind::Svg || shades && self.native_loops {
+                if shades && self.native_loops {
                     pen.into.missing.push((e, key::KEYFRAMES));
                 }
                 if effects.missing != 0 && !(displacement && pen.into.native_loops && effects.missing == key::BACKDROP) {
@@ -2576,6 +2586,7 @@ impl Traversal<'_> {
                 stage: scope.stage,
                 presenting: scope.presenting,
                 transforms: scope.transforms,
+                holding_exit: scope.holding_exit || keep_exit && self.entrances.timer_pending,
             };
             pen.into.depth += 1;
             let group = glass_group.map(|spacing| {
@@ -2715,7 +2726,7 @@ impl Traversal<'_> {
             } else {
                 None
             };
-            self.edge(e, kind, &paint, effects, shell, shown.map(|shown| shown.edge.color), &mut pen);
+            self.edge(e, kind, &paint, effects, shell, shown.as_ref(), &mut pen);
         }
         if let Some((group, MaskKind::Content)) = stencil {
             self.show_stencil(group, e, mask_scope.as_ref().unwrap_or(scope), grid, pen.into);
@@ -3043,8 +3054,8 @@ impl Traversal<'_> {
         let mut path_idx = (pen.into.paths.len() > paths_before).then_some(paths_before as u32);
         let fits = !fx.original_size;
         let even_odd = fx.even_odd;
-        let cap = fx.line().cap;
-        let join = fx.line().join;
+        let cap = fx.line().cap.unwrap_or_default();
+        let join = fx.line().join.unwrap_or_default();
         let base_phase = fx.line().phase;
         let base_trim = fx.line().trim;
         let blur_limit = page.limits.blur;
@@ -3641,7 +3652,8 @@ impl PageLayout {
         SceneGradient { shape, stops: TableRange { start: first as u32, count } }
     }
 
-    fn edge(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, shell: Shell, moved: Option<Option<Rgba>>, pen: &mut Pen<'_>) {
+    fn edge(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, shell: Shell, shown: Option<&Shown>, pen: &mut Pen<'_>) {
+        let moved = shown.map(|shown| shown.edge.color);
         if let Some(sides) = effects.and_then(Effects::sides) {
             let [top, trailing, bottom, leading] = self.placed_sides(e, sides);
             let color = moved.flatten().unwrap_or_else(|| self.color(paint.border_ink, Named::Separator));
@@ -3694,7 +3706,35 @@ impl PageLayout {
             return;
         };
         let stroke = Stroke { trim: None, ..stroke(effects, paint.border, color, dash) };
-        pen.put(Step::Border { shell, stroke });
+        let is_stroked = self.paints[e as usize].border > 0.0 && effects.strokes_border(kind);
+        let moving = shown.filter(|shown| is_stroked && (shown.trim.is_some() || shown.line_width.is_some()));
+        let Some(&Shown { trim, line_width, .. }) = moving else {
+            return pen.put(Step::Border { shell, stroke });
+        };
+        let inset = paint.border / 2.0;
+        let bounds = Rect { x: inset, y: inset, width: shell.frame.width - paint.border, height: shell.frame.height - paint.border };
+        let limit = bounds.width.min(bounds.height) / 2.0;
+        if !(limit > 0.0) {
+            return;
+        }
+        let width = line_width.unwrap_or(paint.border);
+        let above = pen.into.open.len();
+        if paint.clips && width > paint.border {
+            pen.open(Effect::Clip(shell));
+        }
+        let radii = shell.radii.map(|radius| (radius - inset).max(0.0).min(limit));
+        let mut outline = String::new();
+        contour(bounds, radii, 0.5522847498307936, |verb, points| {
+            outline.push(['M', 'L', 'Q', 'C', 'Z'][usize::from(verb)]);
+            for point in points {
+                let _ = write!(outline, "{point} ");
+            }
+        });
+        let path = pen.into.paths.len() as u32;
+        pen.into.paths.push(super::PathSource::Text(outline.into()));
+        let stroke = Stroke { width, trim, cap: Cap::Butt, join: Join::Miter, ..stroke };
+        pen.put(Step::Path { path, frame: shell.frame, fits: false, fill: None, even_odd: false, stroke: Some(stroke) });
+        pen.close(above);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3946,7 +3986,8 @@ fn stored(dashes: &mut Vec<f64>, dash: &[f64]) -> TableRange {
 
 fn stroke(effects: &Effects, width: f64, color: Rgba, dash: TableRange) -> Stroke {
     let line = &effects.line();
-    Stroke { width, color, dash, phase: line.phase, trim: line.trim, cap: line.cap, join: line.join }
+    let (cap, join) = (line.cap.unwrap_or_default(), line.join.unwrap_or_default());
+    Stroke { width, color, dash, phase: line.phase, trim: line.trim, cap, join }
 }
 
 mod effect_table;

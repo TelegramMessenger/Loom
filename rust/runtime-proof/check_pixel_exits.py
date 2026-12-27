@@ -10,6 +10,28 @@ from replay import prepare
 
 
 def check(swift, native):
+    timed_fade = '''state shown = false
+on show() {
+    withAnimation(0.2) { shown = true }
+    after(1.5) { withAnimation(0.2) { shown = false } }
+}
+on hide() { shown = false }
+
+ZStack {
+    Rect().fill("#242424").frame(width: 120, height: 60)
+    if shown {
+        VStack {
+            Spacer()
+            CONTENT
+        }.fillWidth().fillHeight().transition(.fade)
+    }
+}
+'''
+    expire_fade = [{"handle": {"name": "show", "args": []}}, {"advance": 1600}]
+    replay_exit(swift, native, "a timer animates a fade without an explicit exit",
+                timed_fade.replace("CONTENT", 'Rect().fill("#336699").frame(width: 50, height: 24)'), expire_fade)
+    replay_exit(swift, native, "a timed panel keeps the text that entered with it",
+                timed_fade.replace("CONTENT", 'Text("Saved").padding(6).background("#336699").cornerRadius(8)'), expire_fade)
     replay_exit(swift, native, "successive groups", '''state phase = 0
 on change() { phase = 1 }
 on hide() { phase = 2 }
@@ -246,6 +268,8 @@ ZStack(alignment: .topLeading) {
     replay_exit(swift, native, "a view of the row before a row that leaves", steps % ("for i in (step < 2 ? [0, 1, 2, 3] : [0, 2, 3]) key i { VStack { "
                 + f"if step == 2 && i == 2 {{ {new} }}\n{hint}\nif step == 0 && i == 0 {{ {old} }} }}{row} }}"), first=twice)
     replay_exit(swift, native, "a view alone in its stack", steps % f"VStack {{ if step == 0 {{ {old} }} }}\nif step == 2 {{ {new} }}", first=twice)
+    replay_exit(swift, native, "the only view of a see-through stack", stack(f"VStack {{ if visible {{ {old} }} }}.opacity(visible ? 1 : 0.5)\n{hint}"))
+    replay_exit(swift, native, "a see-through stack that keeps another view", stack(f"VStack {{ if visible {{ {old} }}\n{hint} }}.opacity(visible ? 1 : 0.5)"))
     replay_exit(swift, native, "a row whose neighbours change places later", "state step = 0\non hide() { if step < 2 { step = step + 1 } }\n\nZStack {\n"
                 + f"for i in (step == 0 ? [0, 1, 2, 3] : step == 1 ? [0, 2, 3] : [3, 0, 2]) key i {{ {colored} }}\n"
                 + '}.frame(width: 160, height: 80).background("#242424")\n', first=[{"handle": {"name": "hide", "args": []}}])
