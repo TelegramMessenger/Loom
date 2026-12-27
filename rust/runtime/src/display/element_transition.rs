@@ -18,6 +18,7 @@ use loom_motion::{
 #[derive(Default)]
 pub(crate) struct Entrances {
     realized: std::collections::HashSet<u32>,
+    gained: std::collections::HashSet<u32>,
     paths: std::collections::HashSet<u32>,
     edits: Map<InstanceId, std::ops::Range<usize>>,
     screen: Option<(InstanceId, Size, Grid)>,
@@ -66,7 +67,9 @@ impl Entrances {
     }
 
     pub(crate) fn row(&mut self, element: u32, list: InstanceId, index: usize) {
-        if !self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) {
+        if self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) {
+            self.gained.insert(element);
+        } else {
             self.realized.insert(element);
         }
     }
@@ -82,6 +85,9 @@ impl Entrances {
         self.remove_style(e);
         if !self.realized.is_empty() {
             self.realized.remove(&e);
+        }
+        if !self.gained.is_empty() {
+            self.gained.remove(&e);
         }
         if !self.active.is_empty() {
             self.active.remove(&e);
@@ -109,6 +115,24 @@ impl Entrances {
 }
 
 impl PageLayout {
+    fn replaces_row_content(&self, e: u32) -> bool {
+        let tree = &self.layout.tree;
+        let mut row = e;
+        loop {
+            let parent = tree.n(row).parent;
+            if parent == NIL {
+                return false;
+            }
+            if tree.is_lazy(parent) {
+                return !self.entrances.gained.contains(&row);
+            }
+            if !tree.n(parent).kind.transparent() {
+                return false;
+            }
+            row = parent;
+        }
+    }
+
     fn entrance_silenced(&self, e: u32) -> bool {
         let mut at = self.layout.tree.n(e).parent;
         while at != NIL {
@@ -135,6 +159,7 @@ impl PageLayout {
         if screen != self.entrances.screen || stage.is_none_or(|s| s.reduces_motion) {
             self.entrances.pending.clear();
             self.entrances.realized.clear();
+            self.entrances.gained.clear();
             self.entrances.active.clear();
             self.entrances.screen = screen;
             return;
@@ -145,7 +170,7 @@ impl PageLayout {
         for (e, text) in std::mem::take(&mut self.entrances.pending) {
             let tree = &self.layout.tree;
             let node = tree.n(e);
-            if node.kind.transparent() || text.is_empty() && duration <= 0. {
+            if node.kind.transparent() || text.is_empty() && duration <= 0. || self.replaces_row_content(e) {
                 continue;
             }
             let mut id = e;
@@ -182,6 +207,7 @@ impl PageLayout {
             }
         }
         self.entrances.realized.clear();
+        self.entrances.gained.clear();
         for (&e, _) in self.entrances.active.iter().filter(|(_, moving)| moving.travels()) {
             let mut at = e;
             while at != NIL && self.entrances.paths.insert(at) {
@@ -377,4 +403,6 @@ fn a_second_look_at_a_list_keeps_the_rows_it_gained() {
     entrances.row(9, list, 2);
     assert!(entrances.realized.contains(&7));
     assert!(!entrances.realized.contains(&8) && !entrances.realized.contains(&9));
+    assert!(!entrances.gained.contains(&7));
+    assert!(entrances.gained.contains(&8) && entrances.gained.contains(&9));
 }
