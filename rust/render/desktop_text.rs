@@ -309,6 +309,7 @@ pub(super) fn spans<'a>(
                     inline_emoji: is_emoji,
                     original_colors: is_emoji,
                     asked: None,
+                    optional: false,
                 },
             });
         }

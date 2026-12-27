@@ -105,6 +105,9 @@ pub trait Bindings {
     fn attachments(&self, _layer: &DisplayLayer) -> Result<&[Picture], Error> {
         Ok(&[])
     }
+    fn text_icons(&self, _layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
+        Ok(&[])
+    }
     fn placed_picture(&self, _layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
         Ok(None)
     }

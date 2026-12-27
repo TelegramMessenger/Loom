@@ -18,6 +18,7 @@ pub mod page_images;
 pub mod page_paint;
 pub mod page_text;
 pub mod search_field;
+pub mod search_icon;
 mod path;
 pub mod placement;
 pub mod radial;

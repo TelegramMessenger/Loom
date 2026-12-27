@@ -4,11 +4,12 @@ use super::{
 };
 use loom_render::{
     Frame,
-    list::{BoxShape, Picture, TextLine},
+    list::TextLine,
     page_images::PageImages,
     page_text::{RTL, TextBackground, TextOutput, tokens},
     runtime::DisplayLayer,
     search_field::SearchField,
+    search_icon::SearchIcon,
     text::Value,
 };
 
@@ -71,10 +72,7 @@ pub(super) fn prepare(
         .collect::<std::collections::HashSet<_>>();
     let clear = SearchField::icon(request, "icon.searchClear", 13., Some(tint), text);
     let icons = PageImages::resolve_inline(vec![clear], resolve)?;
-    let icon = icons
-        .first()
-        .and_then(Option::as_ref)
-        .ok_or(Error::Resource)?;
+    let icon = icons.first().and_then(Option::as_ref);
     let placed = |x: f64, w: f64| left + if rtl { width - x - w } else { x };
     for (((id, label), w), point) in labels.into_iter().zip(widths).zip(flow.origins) {
         let y = top + point.y;
@@ -107,18 +105,7 @@ pub(super) fn prepare(
             width: 13.,
             height: 13.,
         };
-        output.attachment(Picture {
-            handle: icon.handle,
-            time: icon.time,
-            shape: BoxShape {
-                frame: clear,
-                ..Default::default()
-            },
-            image: clear,
-            tint: icon.tint,
-            opacity: 1.,
-            grows: icon.grows,
-        })?;
+        SearchIcon::Clear.place(icon, clear, tint, output)?;
     }
     let input = tokens::input(flow.end, width, top, rtl);
     request.inner = Frame {

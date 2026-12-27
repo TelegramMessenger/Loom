@@ -373,6 +373,9 @@ impl NamedPictures {
             image = self.symbol_fill(request, name.as_ref(), scale, element)?;
         }
         if image.id == 0 {
+            if request.optional {
+                return Ok(None);
+            }
             let name = request.name.as_ref();
             self.missing.insert(name.to_owned());
             if self.proof_appearance.is_none() && self.reported.insert(name.to_owned()) {
@@ -491,6 +494,7 @@ mod tests {
             inline_emoji: false,
             original_colors: false,
             asked: None,
+            optional: false,
         }
     }
 
