@@ -231,8 +231,6 @@ impl Timeline {
         let values = [sane(state.position_x, 0.0), sane(state.position_y, 0.0), opacity];
         let Some(index) = self.free.pop() else {
             self.layers.push(Layer { model: values, presentation: values, attached: true, generation: 0 });
-            self.last.extend([NONE; 3]);
-            self.starts.extend([f64::NAN; 3]);
             return LayerId { index: self.layers.len() as u32 - 1, generation: 0 };
         };
         let layer = &mut self.layers[index as usize];
@@ -318,7 +316,11 @@ impl Timeline {
                 finish(change.token, false, out);
                 continue;
             }
-            let from = if self.starts[slot].is_nan() { self.layers[layer].presentation[change.property.index()] } else { self.starts[slot] };
+            let from = if prepare && !self.starts[slot].is_nan() {
+                self.starts[slot]
+            } else {
+                self.layers[layer].presentation[change.property.index()]
+            };
             let to = change.property.constrained(change.destination);
             self.layers[layer].model[change.property.index()] = to;
             out.models.push(Update { layer: change.layer, property: change.property, value: to });
@@ -358,6 +360,11 @@ impl Timeline {
     }
 
     fn prepare(&mut self, changes: &[Change]) {
+        let slots = self.layers.len() * 3;
+        if self.last.len() < slots {
+            self.last.resize(slots, NONE);
+            self.starts.resize(slots, f64::NAN);
+        }
         self.valid.clear();
         self.valid.extend(changes.iter().map(Change::is_valid));
         for (index, change) in changes.iter().enumerate() {
