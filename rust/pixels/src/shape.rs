@@ -1,5 +1,6 @@
 use crate::number::{least, lower, most, sort_by_place, upper};
 use crate::strips::{share as share_out, workers};
+use std::cmp::Reverse;
 use std::ops::Range;
 
 const SAMPLES: [f64; 8] = [0.0625, 0.1875, 0.3125, 0.4375, 0.5625, 0.6875, 0.8125, 0.9375];
@@ -538,9 +539,8 @@ impl Shape {
         }
     }
 
-    fn is_near(&self, left: f64, top: f64) -> bool {
-        let frame = self.frame;
-        frame[0] <= left + 1.0 && frame[2] >= left && frame[1] <= top + 1.0 && frame[3] >= top
+    fn is_near(&self, axis: usize, at: f64) -> bool {
+        self.frame[axis] <= at + 1.0 && self.frame[axis + 2] >= at
     }
 
     fn touches(&self, corners: &[Point; 4]) -> bool {
@@ -653,27 +653,62 @@ struct Join<'a> {
     height: usize,
 }
 
+#[derive(Default)]
+struct Near<'a> {
+    y: Option<usize>,
+    line: Vec<&'a Shape>,
+    pixel: Vec<&'a Shape>,
+}
+
+struct Alive<'a> {
+    shape: &'a Shape,
+    columns: Range<usize>,
+    end: usize,
+    row: Row,
+}
+
 impl Join<'_> {
     fn fill(&self, lines: &mut [f32], top: usize) {
-        let row = |shape: &&Shape| (shape.columns(self.width), shape.row(&shape.columns(self.width)));
-        let mut rows: Vec<(Range<usize>, Row)> = self.shapes.iter().map(row).collect();
-        if let ([shape], [(columns, row)]) = (self.shapes, &mut rows[..]) {
-            let seen = shape.rows(self.height);
-            for (y, line) in (top..).zip(lines.chunks_exact_mut(self.width)).filter(|(y, _)| seen.contains(y)) {
+        let band = top..top + lines.len() / self.width;
+        let mut coming: Vec<_> = self
+            .shapes
+            .iter()
+            .map(|shape| (shape.rows(self.height), *shape))
+            .filter(|(rows, _)| rows.start < band.end && rows.end > band.start)
+            .map(|(rows, shape)| (rows.start.max(band.start)..rows.end.min(band.end), shape))
+            .collect();
+        let mut changes = vec![0; band.len() + 1];
+        for (rows, shape) in &coming {
+            let count = shape.columns(self.width).len() as isize;
+            changes[rows.start - top] += count;
+            changes[rows.end - top] -= count;
+        }
+        let mut sum = 0;
+        let limit = (lines.len() / 4).max(1 << 14) as isize;
+        if changes.iter().any(|change| {
+            sum += change;
+            sum > limit
+        }) {
+            return self.fill_one_by_one(&coming, lines, top);
+        }
+        coming.sort_unstable_by_key(|(rows, _)| Reverse(rows.start));
+        let mut alive: Vec<Alive> = Vec::new();
+        let (mut ends, mut parts) = (Vec::new(), Vec::new());
+        for (y, line) in (top..).zip(lines.chunks_exact_mut(self.width)) {
+            alive.retain(|alive| alive.end > y);
+            while let Some((rows, shape)) = coming.pop_if(|(rows, _)| rows.start == y) {
+                let columns = shape.columns(self.width);
+                alive.push(Alive { shape, end: rows.end, row: shape.row(&columns), columns });
+            }
+            if let ([_], [Alive { shape, columns, row, .. }]) = (self.shapes, &mut alive[..]) {
                 shape.fill(row, columns, y);
                 row.level();
                 line[columns.clone()].copy_from_slice(&row.values);
+                continue;
             }
-            return;
-        }
-        let (mut ends, mut parts) = (Vec::new(), Vec::new());
-        for (y, line) in (top..).zip(lines.chunks_exact_mut(self.width)) {
             ends.clear();
             parts.clear();
-            for (shape, (columns, row)) in self.shapes.iter().zip(&mut rows) {
-                if !shape.rows(self.height).contains(&y) {
-                    continue;
-                }
+            for Alive { shape, columns, row, .. } in &mut alive {
                 shape.fill(row, columns, y);
                 let mut add = |start: usize, count: usize| ends.extend([(start, 1), (start + count, -1)]);
                 add(columns.start + row.solid.start, row.solid.len());
@@ -693,12 +728,65 @@ impl Join<'_> {
         }
     }
 
+    fn fill_one_by_one(&self, shapes: &[(Range<usize>, &Shape)], lines: &mut [f32], top: usize) {
+        let mut counts = vec![[0i32; 2]; lines.len()];
+        for (rows, shape) in shapes {
+            let columns = shape.columns(self.width);
+            let mut row = shape.row(&columns);
+            for y in rows.clone() {
+                shape.fill(&mut row, &columns, y);
+                row.level();
+                let start = (y - top) * self.width + columns.start;
+                for ((&value, line), [whole, parts]) in
+                    row.values.iter().zip(&mut lines[start..]).zip(&mut counts[start..])
+                {
+                    if value == 1.0 {
+                        *whole += 1;
+                    } else if value > 0.0 {
+                        *parts += 1;
+                        *line = value;
+                    }
+                }
+            }
+        }
+        let mut near = Near::default();
+        for (index, (value, &[whole, parts])) in lines.iter_mut().zip(&counts).enumerate() {
+            let is_covered = self.is_inside(whole);
+            *value = if parts == 0 || is_covered && !self.even_odd {
+                f32::from(is_covered)
+            } else if parts > 1 {
+                self.share(index % self.width, top + index / self.width, &mut near)
+            } else if is_covered {
+                1.0 - *value
+            } else {
+                *value
+            };
+        }
+    }
+
+    fn is_inside(&self, count: i32) -> bool {
+        if self.even_odd { count % 2 == 1 } else { count > 0 }
+    }
+
+    fn share<'a>(&'a self, x: usize, y: usize, near: &mut Near<'a>) -> f32 {
+        let (left, top) = (x as f64, y as f64);
+        if near.y != Some(y) {
+            near.y = Some(y);
+            near.line.clear();
+            near.line.extend(self.shapes.iter().copied().filter(|shape| shape.is_near(1, top)));
+        }
+        near.pixel.clear();
+        near.pixel.extend(near.line.iter().copied().filter(|shape| shape.is_near(0, left)));
+        share(x, y, |x, y| {
+            self.is_inside(near.pixel.iter().filter(|shape| shape.contains(shape.place.point(x, y))).count() as i32)
+        })
+    }
+
     fn join(&self, line: &mut [f32], y: usize, ends: &mut [(usize, i32)], parts: &mut [(usize, f32)]) {
-        let is_inside = |count: i32| if self.even_odd { count % 2 == 1 } else { count > 0 };
-        let (mut from, mut count, mut near) = (0, 0, Vec::new());
+        let (mut from, mut count, mut near) = (0, 0, Near::default());
         ends.sort_unstable();
         for &mut (to, change) in ends {
-            if is_inside(count) {
+            if self.is_inside(count) {
                 line[from..to].fill(1.0);
             }
             (from, count) = (to, count + change);
@@ -713,13 +801,7 @@ impl Join<'_> {
             line[x] = match (parts.len(), is_covered) {
                 (1, false) => value,
                 (1, true) => 1.0 - value,
-                _ => {
-                    near.clear();
-                    near.extend(self.shapes.iter().copied().filter(|shape| shape.is_near(x as f64, y as f64)));
-                    share(x, y, |x, y| {
-                        is_inside(near.iter().filter(|shape| shape.contains(shape.place.point(x, y))).count() as i32)
-                    })
-                }
+                _ => self.share(x, y, &mut near),
             };
         }
     }
