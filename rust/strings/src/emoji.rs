@@ -31,7 +31,10 @@ pub fn has_emoji_style(character: &str) -> bool {
 }
 
 pub fn is_emoji(character: &str) -> bool {
+    if character.len() < 2 {
+        return false;
+    }
     let enough = if character.chars().nth(1).is_some() { EMOJI | EMOJI_PRESENTATION } else { EMOJI_PRESENTATION };
-    has_emoji_style(character)
-        || character.chars().any(|letter| !letter.is_ascii() && emoji_properties(letter) & enough != 0)
+    character.chars().any(|letter| !letter.is_ascii() && emoji_properties(letter) & enough != 0)
+        || has_emoji_style(character)
 }

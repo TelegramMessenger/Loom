@@ -34,6 +34,7 @@ impl Characters for Dictionary {
                 "❤️",
                 "1️⃣",
                 "2️⃣",
+                "1\u{fe0f}",
                 "#️⃣",
                 "*️⃣",
                 "1\u{20e3}",

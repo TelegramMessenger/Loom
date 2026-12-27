@@ -41,7 +41,7 @@ impl<'a> WordPart<'a> {
     }
 
     pub fn classified(text: &'a str, letter: bool, number: bool) -> Self {
-        let emoji = (letter || number) && loom_strings::has_emoji_style(text);
+        let emoji = text.len() > 3 && (letter || number) && loom_strings::has_emoji_style(text);
         Self { text, letter: letter && !emoji, number: number && !emoji }
     }
 
