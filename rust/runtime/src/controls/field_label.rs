@@ -127,6 +127,10 @@ pub(crate) fn measure_field(
     })
 }
 
+pub(super) const LINE_BREAKS: [char; 7] = [
+    '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
 impl FieldLines {
     pub fn measured_placeholder(kind: u8, limit: i64) -> Option<Self> {
         (Kind::from_code(kind) == Some(Kind::TextField)).then_some(Self {
@@ -145,9 +149,7 @@ impl FieldLines {
         text: &'a str,
         starts: impl Iterator<Item = u32> + 'a,
     ) -> impl Iterator<Item = bool> + 'a {
-        let mut paragraphs = text.split_inclusive([
-            '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
-        ]);
+        let mut paragraphs = text.split_inclusive(LINE_BREAKS);
         let (mut end, mut rtl) = (0, false);
         starts.map(move |start| {
             while start as usize >= end {

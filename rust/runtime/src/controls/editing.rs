@@ -243,14 +243,18 @@ impl Editing {
                 let line = geometry.line(caret);
                 if !end {
                     line.start
-                } else if line.end > line.start
-                    && line.end <= edit.length()
-                    && edit.text().encode_utf16().nth(line.end - 1) == Some(10)
-                {
-                    line.end - 1
-                } else {
-                    target.upstream = line.end < edit.length();
+                } else if line.is_empty() || line.end > edit.length() {
                     line.end
+                } else {
+                    let prefix = &edit.text()[..edit.byte(line.end)];
+                    if line.len() >= 2 && prefix.ends_with("\r\n") {
+                        line.end - 2
+                    } else if prefix.ends_with(super::field_label::LINE_BREAKS) {
+                        line.end - 1
+                    } else {
+                        target.upstream = line.end < edit.length();
+                        line.end
+                    }
                 }
             }
             "ToBeginningOfParagraph" => paragraph(edit.text(), at).0,

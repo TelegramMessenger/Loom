@@ -260,6 +260,28 @@ fn paste_is_read_only_when_editable_and_cannot_outlive_focus() {
 }
 
 #[test]
+fn end_stops_before_the_whole_line_break() {
+    for (text, end) in [
+        ("ab\r\nnext", 2),
+        ("abc\rnext", 3),
+        ("abc\nnext", 3),
+        ("abc\u{2028}next", 3),
+    ] {
+        let mut state = Editing::default();
+        let mut e = TextEdit::new(text, 0, true);
+        e.select(0, 0);
+        state.perform(&mut e, &ctx(), "moveToEndOfLine:").unwrap();
+        assert_eq!(
+            state.caret(&e),
+            Caret {
+                index: end,
+                upstream: false
+            }
+        );
+    }
+}
+
+#[test]
 fn vertical_movement_preserves_column_and_handles_soft_wraps() {
     let mut state = Editing::default();
     let mut e = TextEdit::new("abcdefghijklmnopqrstuvwx", 0, true);
