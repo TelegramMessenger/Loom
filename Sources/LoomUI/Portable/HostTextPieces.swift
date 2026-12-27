@@ -159,11 +159,19 @@ public extension LoomHostTextLayout {
     }
 
     func frames(of range: NSRange) -> [CGRect] {
-        zip(lines, origins).compactMap { line, origin in
-            guard NSIntersectionRange(line.characterRange, range).length > 0, let extent = line.glyphExtent(of: range) else { return nil }
+        var frames: [CGRect] = []
+        for (line, origin) in zip(lines, origins) where NSIntersectionRange(line.characterRange, range).length > 0 {
             let metrics = line.metrics
-            return CGRect(x: origin.x + extent.minX, y: origin.y - metrics.ascent, width: extent.maxX - extent.minX, height: metrics.ascent + metrics.descent)
+            func append(_ start: CGFloat, _ end: CGFloat) {
+                frames.append(CGRect(x: origin.x + start, y: origin.y - metrics.ascent, width: end - start, height: metrics.ascent + metrics.descent))
+            }
+            if line.mixesDirections {
+                for span in line.runSpans(range, skipsTokens: true) { append(span.lowerBound, span.upperBound) }
+            } else if let extent = line.glyphExtent(of: range) {
+                append(extent.minX, extent.maxX)
+            }
         }
+        return frames
     }
 }
 #endif

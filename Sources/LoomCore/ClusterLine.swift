@@ -216,11 +216,7 @@ public final class LoomClusterLine: LoomLineGeometry {
     public func moved(by delta: Int) -> LoomClusterLine { delta == 0 ? self : LoomClusterLine(self, movedBy: delta) }
 
     public var typographicBounds: LoomLineMetrics { metrics }
-    public var mixesDirections: Bool {
-        guard let first = glyphs.first?.isRightToLeft else { return false }
-        return glyphs.contains { $0.isRightToLeft != first }
-    }
-
+    public var mixesDirections: Bool { containsRightToLeft && glyphs.contains { !$0.isRightToLeft } }
     public var runsLeftToRight: Bool { !containsRightToLeft }
     public var glyphCount: Int { glyphs.count }
 

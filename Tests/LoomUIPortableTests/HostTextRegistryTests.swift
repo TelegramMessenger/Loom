@@ -26,8 +26,8 @@ final class HostTextRegistryTests: XCTestCase {
     override func setUp() { LoomTextShapers.current = Shaper() }
     override func tearDown() { LoomTextShapers.reset() }
 
-    private func layout(_ text: String = "one two three", width: CGFloat = 80, lineLimit: Int? = nil) throws -> LoomHostTextLayout {
-        try XCTUnwrap(LoomCoreTextBackend.Label(text, font: font, color: .black).layout(width: width, lineLimit: lineLimit))
+    private func layout(_ text: String = "one two three", width: CGFloat = 80, lineLimit: Int? = nil, truncation: LoomTextTruncation = .end) throws -> LoomHostTextLayout {
+        try XCTUnwrap(LoomCoreTextBackend.Label(text, font: font, color: .black).layout(width: width, lineLimit: lineLimit, truncation: truncation))
     }
 
     func testTheOldestTextLeavesFirstAndItsCachesHearAboutIt() throws {
@@ -92,8 +92,16 @@ final class HostTextRegistryTests: XCTestCase {
         let cut = try layout(lineLimit: 1).pieces
         XCTAssertEqual(cut.last?.text, "\u{2026}")
         XCTAssertEqual(cut.last?.isMark, true)
-        XCTAssertEqual(try layout().frames(of: NSRange(location: 4, length: 9)).map { CGRect(x: $0.minX, y: 0, width: $0.width, height: 0) },
-                       [CGRect(x: 40, y: 0, width: 40, height: 0), CGRect(x: 0, y: 0, width: 50, height: 0)])
+        XCTAssertEqual(try layout().frames(of: NSRange(location: 4, length: 9)).map { [$0.minX, $0.maxX] }, [[40, 80], [0, 50]])
+    }
+
+    func testARangeHasAFrameForEachPartOfALineThatMixesDirections() throws {
+        let mixed = try layout("אב cd 12 הו", width: 1000), cut = try layout(width: 70, lineLimit: 1, truncation: .middle)
+        let rightToLeft = try layout("אבגדהוזחט", width: 70, lineLimit: 1, truncation: .middle)
+        let shortened = try layout("abcאבגד", width: 60, lineLimit: 1)
+        let ranges = [(mixed, 5), (mixed, 11), (cut, 13), (rightToLeft, 9), (shortened, 7)]
+        let edges = ranges.map { text, length in text.frames(of: NSRange(location: 0, length: length)).map { [$0.minX, $0.maxX] } }
+        XCTAssertEqual(edges, [[[30, 50], [80, 110]], [[0, 110]], [[0, 70]], [[0, 70]], [[0, 30], [40, 60]]])
     }
 
     func testHiddenTextHasNoPieces() throws {
