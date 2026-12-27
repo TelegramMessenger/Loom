@@ -276,6 +276,10 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
                 w.floats(&[f.x, f.y, f.width, f.height])?;
             }
         }
+        [Input::Text("hoverMoves"), x, y, scroll, distance] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            w.byte(page.hover_moves(point, super::interaction::slide(scroll, distance)?).ok()?.into())?;
+        }
         [Input::Text("tooltips"), x, y, width, height, scroll, distance] => {
             let clip = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
             let slide = match scroll {
