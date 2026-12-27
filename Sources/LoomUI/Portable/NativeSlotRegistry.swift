@@ -71,7 +71,7 @@ public final class LoomNativeSlotRegistry {
     }
 
     func retireAll() { (retired, slots, adopted) = (retired + slots.values, [:], [:]) }
-    func removeRetired() { while let slot = retired.popLast() { detach(slot) } }
+    func removeRetired() { while !retired.isEmpty { detach(retired.removeLast()) } }
 
     @discardableResult
     public func mount(_ element: Element, frame: CGRect, theme: LoomTheme, animated: Bool = false) -> LoomNativeControl? {
@@ -93,9 +93,9 @@ public final class LoomNativeSlotRegistry {
             if slot.control == nil, slots[id] === slot { slots.removeValue(forKey: id) }
         }
         guard let control = slot.control, synchronizeHost(of: slot, id: id, in: parent) else { return nil }
-        if slot.takesUpdate(theme) { control.update(element, theme: theme, animated: existing != nil && (animated || animates)) }
-        guard synchronizeHost(of: slot, id: id, in: parent) else { return nil }
-        return place(slot, id: id, created: slot.host !== known)
+        let updates = slot.takesUpdate(theme)
+        if updates { control.update(element, theme: theme, animated: existing != nil && (animated || animates)) }
+        return !updates || synchronizeHost(of: slot, id: id, in: parent) ? place(slot, id: id, created: slot.host !== known) : nil
     }
 
     func isPlaced(_ element: Element, at frame: CGRect) -> Bool { slots[ObjectIdentifier(element)].map { $0.frame == frame } ?? true }

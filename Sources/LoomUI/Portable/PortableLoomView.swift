@@ -1365,14 +1365,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func mountSlots(_ live: [Element], in slots: LoomNativeSlotRegistry) {
-        if !mounted.isEmpty, !mounted.elementsEqual(live, by: ===) {
-            let kept = Set(live.lazy.map(ObjectIdentifier.init))
+        if !mounted.elementsEqual(live, by: ===) {
+            let kept = mounted.isEmpty ? [] : Set(live.lazy.map(ObjectIdentifier.init))
             for element in mounted where !kept.contains(ObjectIdentifier(element)) { unmount(element, later: true) }
+            mounted = live
         }
-        mounted = live
-        let theme = documentTheme, page = runtime
+        let theme = documentTheme, page = live.count > 1 ? runtime : nil
         for element in live {
-            guard runtime === page else { return }
+            if let page, runtime !== page { return }
             let control = slots.mount(element, frame: slotPlace(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
             clipSlot(element)
