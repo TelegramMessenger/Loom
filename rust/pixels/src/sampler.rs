@@ -157,6 +157,18 @@ impl Line<'_> {
     }
 }
 
+pub(crate) fn sampled(image: &Image, x: &Spots, y: &Spots) -> Colors {
+    let pick = |x: &[i32; LANES], y: &[i32; LANES]| -> Levels {
+        std::array::from_fn(|index| {
+            let start = y[index] as usize * image.bytes_per_row + x[index] as usize * 4;
+            image.pixels[start..].first_chunk().copied().unwrap_or_default()
+        })
+    };
+    let corners =
+        [pick(&x.first, &y.first), pick(&x.second, &y.first), pick(&x.first, &y.second), pick(&x.second, &y.second)];
+    between(&corners, &x.blend, &y.blend)
+}
+
 fn between(corners: &[Levels; 4], across: &[f32; LANES], down: &[f32; LANES]) -> Colors {
     let [a, b, c, d] = corners.each_ref().map(colors);
     let (across, down) = (spread(across), spread(down));
@@ -201,19 +213,7 @@ impl Points<'_> {
         }
         let [x, y] =
             [Spots::new(&places[0], self.width, self.is_nearest), Spots::new(&places[1], self.height, self.is_nearest)];
-        let pick = |x: &[i32; LANES], y: &[i32; LANES]| -> Levels {
-            std::array::from_fn(|index| {
-                let start = y[index] as usize * self.bytes_per_row + x[index] as usize * 4;
-                self.pixels[start..].first_chunk().copied().unwrap_or_default()
-            })
-        };
-        let corners = [
-            pick(&x.first, &y.first),
-            pick(&x.second, &y.first),
-            pick(&x.first, &y.second),
-            pick(&x.second, &y.second),
-        ];
-        between(&corners, &x.blend, &y.blend)
+        sampled(&self.image(), &x, &y)
     }
 
     fn colors_one_by_one(&self, first: usize, y: usize) -> Colors {

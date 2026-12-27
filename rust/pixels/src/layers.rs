@@ -1,9 +1,11 @@
-use crate::canvas::{Area, Canvas, over_color, over_colors};
-use crate::grid::{Color, Image, Spot, mixed, times};
+use crate::blocks::{Colors, HALVES, LANES, alphas, colors, each, padded, spread};
+use crate::canvas::{Area, Canvas, over_color, over_colors, over_levels, over_runs};
+use crate::grid::{Color, Image, Level, Spot, Spots, times};
 use crate::number::{least, most};
 use crate::outline::{Element, Pen, Point, oriented, outline, polylines, trimmed};
 use crate::round::{Round, shaped};
 use crate::runs::{Runs, fill};
+use crate::sampler::sampled;
 use crate::shape::Place;
 use std::f64::consts::PI;
 use std::ops::Range;
@@ -36,54 +38,120 @@ pub struct Gradient<'a> {
     pub places: Option<&'a [f64]>,
 }
 
-impl Canvas {
-    pub fn draw_image(&mut self, look: &Look, area: &Area, inverse: &Place, frame: &Round, clip: Option<&Round>) {
-        if !(look.size[0] > 0.0 && look.size[1] > 0.0) {
-            return;
+pub(crate) struct Picture<'a> {
+    look: &'a Look<'a>,
+    inverse: &'a Place,
+    coverage: Runs,
+    area: Area,
+    scale: Point,
+    spots: Vec<Spot>,
+    is_whole: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Mixed {
+    rows: [Option<usize>; 2],
+    lines: [Vec<Colors>; 2],
+}
+
+impl<'a> Picture<'a> {
+    pub fn new(look: &'a Look, area: &Area, inverse: &'a Place, frame: &Round, clip: Option<&Round>) -> Self {
+        let coverage = if look.size[0] > 0.0 && look.size[1] > 0.0 {
+            let shapes: Vec<&Round> = std::iter::once(frame).chain(clip).collect();
+            shaped(area, inverse, &shapes, |point| {
+                let covered = frame.coverage(point);
+                clip.map_or(covered, |clip| covered * clip.coverage(point))
+            })
+        } else {
+            Runs::new(area.rows.start)
+        };
+        let scale = [look.image.width as f64 / look.size[0], look.image.height as f64 / look.size[1]];
+        let area = coverage.area();
+        let mut result = Self { look, inverse, coverage, area, scale, spots: Vec::new(), is_whole: false };
+        if inverse.is_upright() {
+            let spot = |column: i64| {
+                let at = result.place(inverse.center(column, 0)[0], 0);
+                Spot::new(at, look.image.width, look.is_nearest)
+            };
+            result.spots = result.area.columns.clone().map(spot).collect();
+            result.is_whole = look.tint.is_none()
+                && result.spots.iter().all(|spot| spot.blend == 0.0)
+                && result.spots.windows(2).all(|pair| pair[1].first == pair[0].first + 1);
         }
-        let shapes: Vec<&Round> = std::iter::once(frame).chain(clip).collect();
-        let coverage = shaped(area, inverse, &shapes, |point| {
-            let covered = frame.coverage(point);
-            clip.map_or(covered, |clip| covered * clip.coverage(point))
-        });
-        self.paint_image(look, inverse, &coverage);
+        result
     }
 
-    pub(crate) fn paint_image(&mut self, look: &Look, inverse: &Place, coverage: &Runs) {
-        let image = &look.image;
-        let count = [image.width, image.height];
-        let scale: Point = std::array::from_fn(|axis| count[axis] as f64 / look.size[axis]);
-        let spot = |point: Point, axis: usize| {
-            let at = (point[axis] - look.corner[axis]) * scale[axis];
-            if look.is_nearest {
-                Spot::new(most(0.0, least(at, count[axis] as f64)), count[axis], true)
-            } else {
-                Spot::new(most(-1e9, least(1e9, at)), count[axis], false)
+    pub fn area(&self) -> &Area {
+        &self.area
+    }
+
+    #[inline(always)]
+    fn place(&self, at: f64, axis: usize) -> f64 {
+        let at = (at - self.look.corner[axis]) * self.scale[axis];
+        if self.look.is_nearest {
+            most(0.0, least(at, [self.look.image.width, self.look.image.height][axis] as f64))
+        } else {
+            most(-1e9, least(1e9, at))
+        }
+    }
+
+    pub fn paint(&self, state: &mut Mixed, row: i64, first: i64, out: &mut [Level]) {
+        let (image, runs) = (&self.look.image, self.coverage.row(row));
+        if !self.inverse.is_upright() {
+            return over_runs(out, first, runs, |index| self.turned(first + index as i64, row));
+        }
+        let down = Spot::new(self.place(self.inverse.center(0, row)[1], 1), image.height, self.look.is_nearest);
+        let spots = &self.spots[(first - self.area.columns.start) as usize..][..out.len()];
+        if self.is_whole && down.blend == 0.0 && !spots.is_empty() {
+            return over_levels(out, first, runs, &image.row(down.first)[spots[0].first..]);
+        }
+        for row in [down.first, down.second] {
+            if state.rows[row % 2] != Some(row) {
+                state.rows[row % 2] = Some(row);
+                let levels = image.row(row);
+                state.lines[row % 2].clear();
+                state.lines[row % 2].extend(spots.chunks(LANES).map(|spots| {
+                    let spots: [Spot; LANES] = padded(spots);
+                    let parts = spread(&spots.map(|spot| spot.blend));
+                    let left = colors(&spots.map(|spot| levels[spot.first]));
+                    let right = colors(&spots.map(|spot| levels[spot.second]));
+                    each(|index| left[index] * (1.0 - parts[index]) + right[index] * parts[index])
+                }));
             }
-        };
-        let columns = coverage.area().columns;
-        let spots: Vec<Spot> = match inverse.is_upright() {
-            true => columns.clone().map(|column| spot(inverse.center(column, 0), 0)).collect(),
-            false => Vec::new(),
-        };
-        self.change_runs(coverage, |row, first, value, out| {
-            let shade = |color: Color| times(look.tint.map_or(color, |tint| times(tint, color[3])), value);
-            if inverse.is_upright() {
-                let line = spot(inverse.center(0, row), 1);
-                let (upper, lower) = (image.row(line.first), image.row(line.second));
-                let spots = &spots[(first - columns.start) as usize..];
-                over_colors(out, spots.iter().map(|spot| shade(mixed(upper, lower, spot, line.blend))));
-            } else {
-                over_colors(
-                    out,
-                    (first..).map(|column| {
-                        let point = inverse.center(column, row);
-                        let (x, y) = (spot(point, 0), spot(point, 1));
-                        shade(mixed(image.row(y.first), image.row(y.second), &x, y.blend))
-                    }),
-                );
-            }
+        }
+        let [upper, lower] = [down.first, down.second].map(|row| &state.lines[row % 2]);
+        over_runs(out, first, runs, |index| {
+            let (upper, lower) = (&upper[index / LANES], &lower[index / LANES]);
+            self.tinted(each(|index| upper[index] * (1.0 - down.blend) + lower[index] * down.blend))
         });
+    }
+
+    fn turned(&self, first: i64, row: i64) -> Colors {
+        let (left, y) = (first as f64, row as f64 + 0.5);
+        let Place { a, b, c, d, tx, ty } = *self.inverse;
+        let image = &self.look.image;
+        let spots = |axis: usize, step: f64, shift: f64, origin: f64, count: usize| {
+            let places = HALVES.map(|half| self.place(step * (left + half) + shift + origin, axis));
+            Spots::new(&places, count, self.look.is_nearest)
+        };
+        self.tinted(sampled(image, &spots(0, a, c * y, tx, image.width), &spots(1, b, d * y, ty, image.height)))
+    }
+
+    fn tinted(&self, colors: Colors) -> Colors {
+        match self.look.tint {
+            Some(tint) => {
+                let alphas = alphas(&colors);
+                each(|index| tint[index % 4] * alphas[index])
+            }
+            None => colors,
+        }
+    }
+}
+
+impl Canvas {
+    pub fn draw_image(&mut self, look: &Look, area: &Area, inverse: &Place, frame: &Round, clip: Option<&Round>) {
+        let picture = Picture::new(look, area, inverse, frame, clip);
+        self.change_with(picture.area(), 4, |state, row, first, line| picture.paint(state, row, first, line));
     }
 
     pub fn draw_gradient(&mut self, gradient: &Gradient, area: &Area, inverse: &Place, round: &Round) {

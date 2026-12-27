@@ -2,6 +2,7 @@ use crate::canvas::Area;
 use crate::number::{least, most};
 use crate::runs::Runs;
 use crate::shape::Place;
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Round {
@@ -31,13 +32,58 @@ impl Round {
         most(0.0, least(1.0, 0.5 - distance * self.unit)) as f32
     }
 
-    fn side(&self, at: f64, axis: usize) -> usize {
-        let (middle, half) = (self.middle[axis], self.size[axis] / 2.0);
-        let is_inside = |radius: f64| {
-            let past = (at - middle).abs() - (half - radius);
-            past <= 0.0 && 0.5 - (past - radius) * self.unit >= 1.0
+    fn reach(&self, inverse: &Place, row: i64, columns: &Range<i64>) -> [Range<i64>; 2] {
+        let (y, soft) = (row as f64 + 0.5, 0.5 / self.unit);
+        let lines = [[inverse.a, inverse.c * y, inverse.tx], [inverse.b, inverse.d * y, inverse.ty]];
+        let far = most((columns.start as f64).abs(), (columns.end as f64).abs()) + 1.0;
+        let slack: [f64; 2] = std::array::from_fn(|axis| {
+            let [step, shift, origin] = lines[axis].map(f64::abs);
+            (step * far + shift + origin + self.middle[axis].abs() + self.size[axis].abs() + soft) * 1e-12
+        });
+        if !(slack[0] + slack[1]).is_finite() {
+            return [columns.clone(), columns.start..columns.start];
+        }
+        let within = |edges: [f64; 2]| {
+            (0..2).fold((f64::NEG_INFINITY, f64::INFINITY), |(low, high), axis| {
+                let [step, shift, origin] = lines[axis];
+                let (start, limit) =
+                    (step * 0.5 + shift + origin - self.middle[axis], self.size[axis] / 2.0 + edges[axis]);
+                if limit < 0.0 || step == 0.0 && start.abs() > limit {
+                    return (f64::INFINITY, f64::NEG_INFINITY);
+                }
+                if step == 0.0 {
+                    return (low, high);
+                }
+                let (from, to) = ((-limit - start) / step, (limit - start) / step);
+                (most(low, least(from, to)), least(high, most(from, to)))
+            })
         };
-        if is_inside(0.0) && is_inside(self.radius()) { if at < middle { 1 } else { 2 } } else { 0 }
+        let inside = |low: f64, high: f64| {
+            let start = (low as i64).clamp(columns.start, columns.end);
+            start..(high as i64).clamp(start, columns.end)
+        };
+        let both = slack[0] + slack[1];
+        let past = (lines[1][1] + lines[1][2] - self.middle[1]).abs() - self.size[1] / 2.0;
+        let arc = |radius: f64, edge: f64, past: f64| match (past + radius, radius + edge) {
+            (past, _) if past <= 0.0 => edge,
+            (past, reach) if reach > past => (reach * reach - past * past).sqrt() - radius,
+            _ => f64::NEG_INFINITY,
+        };
+        let radius = if self.corners == [true; 4] { self.radius() } else { 0.0 };
+        let (deep, is_upright) = (-most(self.radius(), soft), inverse.is_upright());
+        let across = if is_upright { arc(radius, soft + both, past - both) } else { soft };
+        let outer = within([across + slack[0], soft + slack[1]]);
+        let boxes = match is_upright {
+            true => [[arc(self.radius(), -soft - both, past + both), -soft]; 2],
+            false => [[deep, -soft], [-soft, deep]],
+        };
+        let inner = boxes.map(|[across, down]| {
+            let (low, high) = within([across - slack[0], down - slack[1]]);
+            inside(low.ceil() + 1.0, high.floor())
+        });
+        let [first, second] = inner;
+        let inner = if first.end - first.start > second.end - second.start { first } else { second };
+        [inside(outer.0.floor() - 1.0, outer.1.ceil() + 2.0), inner]
     }
 }
 
@@ -49,34 +95,64 @@ pub fn round_coverage(area: &Area, inverse: &Place, outer: &Round, inner: Option
 }
 
 pub(crate) fn shaped(area: &Area, inverse: &Place, shapes: &[&Round], value: impl Fn([f64; 2]) -> f32) -> Runs {
-    let part = |at: f64, axis: usize| {
-        let sides = shapes.iter().try_fold(1, |sum, shape| match shape.side(at, axis) {
-            0 => None,
-            side => Some(sum * 2 + side),
-        });
-        sides.filter(|_| inverse.is_upright()).unwrap_or(0)
-    };
-    let (mut result, mut starts, mut last) = (Runs::new(area.rows.start), Vec::new(), 0);
-    for column in area.columns.clone() {
-        let part = part(inverse.center(column, 0)[0], 0);
-        if part == 0 || part != last {
-            starts.push(column);
-        }
-        last = part;
+    let mut result = Runs::new(area.rows.start);
+    if area.is_empty() {
+        return result;
     }
-    starts.push(area.columns.end);
-    last = 0;
+    let columns = &area.columns;
     for row in area.rows.clone() {
-        let part = part(inverse.center(0, row)[1], 1);
-        if part != 0 && part == last {
-            result.repeat_row();
-            continue;
-        }
-        last = part;
-        for pair in starts.windows(2) {
-            result.add(pair[0], pair[1], value(inverse.center(pair[0], row)));
+        let reaches: Vec<[Range<i64>; 2]> = shapes.iter().map(|shape| shape.reach(inverse, row, columns)).collect();
+        let mut ends: Vec<i64> = reaches.iter().flatten().flat_map(|range| [range.start, range.end]).collect();
+        ends.extend([columns.start, columns.end]);
+        ends.sort_unstable();
+        for pair in ends.windows(2) {
+            let is_level = reaches.iter().all(|[outer, inner]| inner.contains(&pair[0]) || !outer.contains(&pair[0]));
+            if is_level && pair[0] < pair[1] {
+                result.add(pair[0], pair[1], value(inverse.center(pair[0], row)));
+            } else {
+                (pair[0]..pair[1])
+                    .for_each(|column| result.add(column, column + 1, value(inverse.center(column, row))));
+            }
         }
         result.end_row();
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Area, Place, Round, Runs, shaped};
+
+    #[test]
+    fn runs_of_a_row_are_equal_to_its_pixels_one_by_one() {
+        let mut state = 5u64;
+        let mut next = |count: u64| {
+            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            (state >> 33) % count
+        };
+        for turn in 0..20_000 {
+            let mut part = |low: f64, high: f64| low + (high - low) * next(4097) as f64 / 4096.0;
+            let mut round = || Round {
+                middle: [part(-5.0, 45.0), part(-5.0, 25.0)],
+                size: [part(0.0, 50.0), part(0.0, 30.0)],
+                radius: part(-5.0, 25.0),
+                corners: std::array::from_fn(|_| part(0.0, 1.0) < 0.8),
+                unit: [1.0, 0.5, 2.0, 1e-3][part(0.0, 3.0) as usize],
+            };
+            let shapes = [round(), round()];
+            let [across, down] = [part(-2.0, 2.0), part(-2.0, 2.0)];
+            let (b, c) = [(0.0, 0.0), (down, across), (1e-17, -1e-17), (0.0, 1e-9)][turn % 4];
+            let inverse = Place { a: across, b, c, d: down, tx: part(-9.0, 40.0), ty: part(-9.0, 30.0) };
+            let area = Area { columns: -3..45, rows: -2..7 };
+            let value = |point| shapes[0].coverage(point) * (1.0 - shapes[1].coverage(point));
+            let mut single = Runs::new(area.rows.start);
+            for row in area.rows.clone() {
+                for column in area.columns.clone() {
+                    single.add(column, column + 1, value(inverse.center(column, row)));
+                }
+                single.end_row();
+            }
+            assert_eq!(shaped(&area, &inverse, &shapes.each_ref(), value), single, "{shapes:?} {inverse:?}");
+        }
+    }
 }

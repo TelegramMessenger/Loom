@@ -1,5 +1,6 @@
+use crate::blocks::{Colors, LANES, Levels, colors, in_blocks, over as over_block, padded, put_over, rounded, same};
 use crate::grid::{Color, Level, color, levels, mix, times};
-use crate::runs::Runs;
+use crate::runs::{Run, Runs};
 use crate::strips::{share, workers};
 use std::ops::Range;
 
@@ -88,6 +89,15 @@ impl Canvas {
     }
 
     pub(crate) fn change(&mut self, area: &Area, work: impl Fn(i64, i64, &mut [Level]) + Sync) {
+        self.change_with(area, 1, |(), row, first, line| work(row, first, line));
+    }
+
+    pub(crate) fn change_with<State: Default>(
+        &mut self,
+        area: &Area,
+        effort: usize,
+        work: impl Fn(&mut State, i64, i64, &mut [Level]) + Sync,
+    ) {
         let area = self.part(area);
         if area.is_empty() {
             return;
@@ -97,12 +107,13 @@ impl Canvas {
         let rows = (area.rows.end - area.rows.start) as usize;
         let columns = self.place(self.whole.rows.start, &area.columns);
         let first = self.place(area.rows.start, &self.whole.columns).start;
-        let workers = workers(rows * columns.len(), rows);
+        let workers = workers(rows * columns.len() * effort, rows);
         let count = rows.div_ceil(workers);
         let lines = self.pixels[first..][..rows * width].chunks_mut(count * width);
         share(lines.enumerate(), workers, |(index, lines)| {
+            let mut state = State::default();
             for (row, line) in (area.rows.start + (index * count) as i64..).zip(lines.chunks_exact_mut(width)) {
-                work(row, area.columns.start, &mut line[columns.clone()]);
+                work(&mut state, row, area.columns.start, &mut line[columns.clone()]);
             }
         });
     }
@@ -135,7 +146,8 @@ impl Canvas {
 
     pub fn composite(&mut self, other: &Self, opacity: f32) {
         self.change(&other.used, |row, first, line| {
-            over_levels(line, other.line(row, &(first..first + line.len() as i64)), opacity);
+            let end = first + line.len() as i64;
+            over_levels(line, first, &[Run { start: first, end, value: opacity }], other.line(row, &(first..end)));
         });
     }
 
@@ -187,8 +199,18 @@ fn over(source: Color, under: Level) -> Level {
 pub(crate) fn over_color(out: &mut [Level], source: Color) {
     if source[3] == 1.0 {
         out.fill(levels(times(source, 255.0)));
-    } else if source[3] > 0.0 {
+    } else if source[3] > 0.0 && out.len() < LANES / 2 {
         out.iter_mut().for_each(|out| *out = over(source, *out));
+    } else if source[3] > 0.0 {
+        let mut last = [[0; 4]; LANES];
+        let source = same(source);
+        let mut result = rounded(&source);
+        in_blocks(out, |_, block| {
+            if *block != last {
+                (last, result) = (*block, rounded(&over_block(&source, &colors(block))));
+            }
+            *block = result;
+        });
     }
 }
 
@@ -198,17 +220,56 @@ pub(crate) fn over_colors(out: &mut [Level], sources: impl Iterator<Item = Color
     }
 }
 
-pub(crate) fn over_levels(out: &mut [Level], sources: &[Level], opacity: f32) {
-    if opacity == 1.0 {
-        for (out, &source) in out.iter_mut().zip(sources) {
-            *out = match source[3] {
-                255 => source,
-                0 => *out,
-                _ => over(color(source), *out),
-            };
+pub(crate) fn over_levels(out: &mut [Level], first: i64, runs: &[Run], sources: &[Level]) {
+    let (mut last, mut result) = (([[0; 4]; LANES], [0.0; LANES], [[0; 4]; LANES]), [[0; 4]; LANES]);
+    in_parts(out, first, runs, |index, parts, block| {
+        let levels = padded(&sources[index..]).map(|level: Level| {
+            let level = u32::from_le_bytes(level);
+            if level >> 24 > 0 { level.to_le_bytes() } else { [0; 4] }
+        });
+        if levels == [[0; 4]; LANES] {
+            return;
         }
-    } else {
-        over_colors(out, sources.iter().map(|&source| times(color(source), opacity)));
+        if *parts == [1.0; LANES] {
+            put_over(block, &levels, 0);
+        } else {
+            if last != (levels, *parts, *block) {
+                last = (levels, *parts, *block);
+                put_parts(block, &colors(&levels), parts);
+                result = *block;
+            }
+            *block = result;
+        }
+    });
+}
+
+pub(crate) fn over_runs(out: &mut [Level], first: i64, runs: &[Run], source: impl Fn(usize) -> Colors) {
+    in_parts(out, first, runs, |index, parts, block| put_parts(block, &source(index), parts));
+}
+
+fn in_parts(out: &mut [Level], first: i64, mut runs: &[Run], mut work: impl FnMut(usize, &[f32; LANES], &mut Levels)) {
+    in_blocks(out, |index, block| {
+        let start = first + index as i64;
+        let end = start + LANES as i64;
+        while runs.first().is_some_and(|run| run.end <= start) {
+            runs = &runs[1..];
+        }
+        let mut parts = [0.0; LANES];
+        for run in runs.iter().take_while(|run| run.start < end) {
+            parts[(run.start.max(start) - start) as usize..(run.end.min(end) - start) as usize].fill(run.value);
+        }
+        if parts != [0.0; LANES] {
+            work(index, &parts, block);
+        }
+    });
+}
+
+#[inline(always)]
+fn put_parts(out: &mut Levels, source: &Colors, parts: &[f32; LANES]) {
+    for ((out, source), &part) in out.iter_mut().zip(source.as_chunks::<4>().0).zip(parts) {
+        let source = times(*source, part);
+        let level = over(source, *out);
+        *out = if source[3] > 0.0 { level } else { *out };
     }
 }
 

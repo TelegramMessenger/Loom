@@ -1,10 +1,10 @@
 use crate::canvas::{Area, Canvas, over_levels};
-use crate::grid::{Image, Spot, mixed};
-use crate::layers::{Look, placed};
+use crate::grid::{Image, Level, Spot, mixed};
+use crate::layers::{Look, Mixed, Picture, placed};
 use crate::number::{least, most};
 use crate::outline::{Element, Line, Pen, Point, chorded, dashed, outline, polylines};
 use crate::round::Round;
-use crate::runs::{Runs, fill};
+use crate::runs::{Run, Runs, fill};
 use crate::shape::{Bounds, Path, Place};
 use std::ops::Range;
 
@@ -115,30 +115,33 @@ impl Ink {
     pub fn composite(&mut self, image: &Image, left: i64, top: i64) {
         let columns = left..left.saturating_add(image.width as i64);
         let area = self.state.area.shared(&Area { columns, rows: top..top.saturating_add(image.height as i64) });
-        self.paint(&area, |row, first, count| &image.row((row - top) as usize)[(first - left) as usize..][..count]);
+        self.paint(&area, 1, |(), row, first, runs, line| {
+            over_levels(line, first, runs, &image.row((row - top) as usize)[(first - left) as usize..]);
+        });
     }
 
     pub fn draw_image(&mut self, look: &Look, frame: [f64; 4], inverse: &Place, edge: &Round) {
         let area = self.state.area.shared(&around(frame));
-        let size = [area.columns.end - area.columns.start, area.rows.end - area.rows.start].map(|side| side as usize);
-        let Some(mut scratch) = Canvas::new(area.columns.start, area.rows.start, size[0], size[1]) else { return };
-        scratch.draw_image(look, &area, inverse, edge, None);
-        self.paint(&area, |row, first, count| scratch.line(row, &(first..first + count as i64)));
+        let picture = Picture::new(look, &area, inverse, edge, None);
+        self.paint(picture.area(), 4, |(mixed, levels): &mut (Mixed, Vec<Level>), row, first, runs, line| {
+            levels.clear();
+            levels.resize(line.len(), [0; 4]);
+            picture.paint(mixed, row, first, levels);
+            over_levels(line, first, runs, levels);
+        });
     }
 
-    fn paint<'a>(&mut self, area: &Area, source: impl Fn(i64, i64, usize) -> &'a [[u8; 4]] + Sync) {
-        let Some(cover) = &self.state.cover else {
-            return self.canvas.change(area, |row, first, line| over_levels(line, source(row, first, line.len()), 1.0));
-        };
-        self.canvas.change(&area.shared(&cover.area()), |row, first, line| {
-            let last = first + line.len() as i64;
-            for run in cover.row(row) {
-                let columns = run.start.max(first)..run.end.min(last);
-                if !columns.is_empty() {
-                    let part = &mut line[(columns.start - first) as usize..(columns.end - first) as usize];
-                    over_levels(part, source(row, columns.start, part.len()), run.value);
-                }
-            }
+    fn paint<State: Default>(
+        &mut self,
+        area: &Area,
+        effort: usize,
+        work: impl Fn(&mut State, i64, i64, &[Run], &mut [Level]) + Sync,
+    ) {
+        let cover = self.state.cover.as_ref();
+        let area = cover.map_or(area.clone(), |cover| area.shared(&cover.area()));
+        self.canvas.change_with(&area, effort, |state, row, first, line| {
+            let whole = [Run { start: first, end: first + line.len() as i64, value: 1.0 }];
+            work(state, row, first, cover.map_or(&whole, |cover| cover.row(row)), line);
         });
     }
 

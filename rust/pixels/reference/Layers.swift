@@ -34,6 +34,26 @@ struct LayerLog {
         images.append(LoomPixelGrid(image)!)
     }
 
+    mutating func add(_ picture: LoomPixelImage, in frame: CGRect, _ transform: LoomTransform) {
+        let isUpright = transform.b == 0 && transform.c == 0 && transform.a > 0 && transform.d > 0
+        var frame = frame
+        if isUpright {
+            let corner = LoomLayerRaster.apply(transform, frame.origin)
+            frame.origin = LoomLayerRaster.apply(transform.inverted(), CGPoint(x: corner.x.rounded(), y: corner.y.rounded()))
+        }
+        let box = LoomLayerRaster.box(frame, transform), left = box.minX.rounded(), top = box.minY.rounded()
+        if isUpright, [box.minX - left, box.minY - top, box.width - CGFloat(picture.width), box.height - CGFloat(picture.height)].allSatisfy({ abs($0) < 0.001 }) {
+            add(15, Double(left), Double(top))
+        } else {
+            add(16)
+            add(edges: box)
+            add(edges: frame)
+            add(transform.inverted())
+            add(round: frame, 0, .all, transform)
+        }
+        add(picture)
+    }
+
     mutating func add(_ path: LoomShapePath) {
         numbers.append(Double(path.elements.count))
         func add(_ kind: Double, _ points: CGPoint...) { numbers += [kind] + points.flatMap { [Double($0.x), Double($0.y)] } }
@@ -49,6 +69,12 @@ struct LayerLog {
 
     mutating func add(_ look: LoomShapeLayer.Look) {
         numbers += [CGFloat(look.cap.rawValue), CGFloat(look.join.rawValue), look.lineWidth, look.miterLimit].map { Double($0) }
+    }
+}
+
+extension LoomContextInkRaster {
+    func draw(_ picture: LoomPixelImage, in frame: CGRect) {
+        draw(LoomContextText(nil, pictures: [(picture, frame)], at: .zero), dirtyRect: CGRect(x: -1e30, y: -1e30, width: 2e30, height: 2e30))
     }
 }
 
@@ -86,7 +112,7 @@ extension Cases {
         return path
     }
 
-    private mutating func write(_ kind: Int, _ box: [Int], _ log: LayerLog, _ canvas: [UInt8]) {
+    mutating func write(_ kind: Int, _ box: [Int], _ log: LayerLog, _ canvas: [UInt8]) {
         output.add([kind] + box)
         output.add(log.numbers)
         output.add([log.images.count])
@@ -97,7 +123,7 @@ extension Cases {
         output.add(canvas)
     }
 
-    private func bytes(_ canvas: LoomLayerCanvas) -> [UInt8] { canvas.pixels.flatMap { [$0.x, $0.y, $0.z, $0.w] } }
+    func bytes(_ canvas: LoomLayerCanvas) -> [UInt8] { canvas.pixels.flatMap { [$0.x, $0.y, $0.z, $0.w] } }
 
     private mutating func round(_ log: inout LayerLog, _ rect: CGRect, _ transform: LoomTransform) -> LoomLayerRaster.Round {
         let radius = CGFloat(dice.pick([0, 0, 2, 7.5, 100, -3])), corners = corners()
@@ -218,6 +244,15 @@ extension Cases {
         write(5, [canvas.left, canvas.top, canvas.width, canvas.height], log, grid.pixels)
     }
 
+    private mutating func picture(on raster: LoomContextInkRaster, _ side: Double, _ log: inout LayerLog) {
+        let picture = image(), transform = raster.state.transform
+        var frame = rect(side).standardized
+        if dice.chance(60) { frame.size = CGSize(width: CGFloat(picture.width) / abs(transform.a), height: CGFloat(picture.height) / abs(transform.d)) }
+        guard isDrawable(frame, transform), LoomLayerRaster.pixelsPerUnit(transform.inverted()).isFinite else { return }
+        raster.draw(picture, in: frame)
+        log.add(picture, in: frame, transform)
+    }
+
     mutating func ink() {
         let width = dice.pick([2, 16, 40, 57]), height = dice.pick([1, 17, 38]), side = Double(max(width, height)), scale = CGFloat(dice.pick([1, 1, 2, 1.5]))
         let left = dice.pick([0, 0, -7, 12]), top = dice.pick([0, 0, -9, 5]), frame = CGRect(x: left, y: top, width: width, height: height)
@@ -226,7 +261,7 @@ extension Cases {
         var log = LayerLog()
         log.add(edges: region)
         for _ in 0 ... dice.next(9) {
-            switch dice.next(12) {
+            switch dice.next(15) {
             case 0:
                 log.add(10)
                 raster.save()
@@ -247,6 +282,7 @@ extension Cases {
                 log.add(round: rect, 0, .all, transform)
                 log.add(mask)
                 raster.clip(to: rect, mask: mask)
+            case 12, 13, 14: picture(on: raster, side, &log)
             case let kind:
                 let transform = raster.state.transform, isUpright = transform.b == 0 && transform.c == 0, rect = rect(side), path = shapePath(side)
                 guard holds(rect) else { continue }

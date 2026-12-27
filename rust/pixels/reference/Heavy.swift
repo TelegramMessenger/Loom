@@ -6,7 +6,7 @@ import LoomGeometry
 struct Heavy {
     static let names = [
         "box-small-10", "box-window-20", "box-large-20", "gauss-small-4", "gauss-window-8", "gauss-large-16", "light-window-8",
-        "photo-down", "photo-up", "photo-turned", "photo-same", "window", "icon", "avatar", "shapes",
+        "photo-down", "photo-up", "photo-turned", "photo-same", "window", "icon", "avatar", "shapes", "ink-same", "ink-scaled", "ink-turned", "layers",
     ]
 
     static let sign = "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM11 6h2v7h-2zM11 15h2v2h-2z"
@@ -33,6 +33,8 @@ struct Heavy {
         switch parts[0] {
         case "box", "gauss", "light": blur(parts[0], parts[1], Double(parts[2])!)
         case "shapes": shapes()
+        case "ink": ink(parts[1])
+        case "layers": layers()
         default: picture()
         }
     }
@@ -129,6 +131,70 @@ struct Heavy {
         func painted() -> LoomSoftwarePicture { LoomSoftwarePicture(drawing, grid: { grids[ObjectIdentifier($0)] })! }
         measure { _ = painted() }
         cases.answers.add(name, painted().pixels)
+    }
+
+    private mutating func ink(_ kind: String) {
+        let whole = CGRect(x: 0, y: 0, width: 2560, height: 1600), picture = kind == "same" ? photo(2560, 1600) : photo(1200, 750)
+        let transform = kind == "turned" ? LoomTransform(a: 0.98, b: 0.17, c: -0.17, d: 0.98, tx: 90, ty: -60) : .identity
+        func drawn() -> LoomContextInkRaster {
+            let raster = LoomContextInkRaster(canvas: LoomLayerCanvas(covering: whole)!, region: whole, scale: 1, texts: LoomContextTexts())
+            raster.concatenate(transform)
+            raster.draw(picture, in: whole)
+            return raster
+        }
+        measure { _ = drawn() }
+        var log = LayerLog()
+        log.add(edges: whole)
+        log.add(picture, in: whole, transform)
+        cases.write(6, [0, 0, 2560, 1600], log, cases.bytes(drawn().canvas))
+    }
+
+    private mutating func layers() {
+        let whole = CGRect(x: 0, y: 0, width: 2560, height: 1600), scale = LoomTransform(scaleX: 2, y: 2)
+        let avatar = photo(160, 160), text = photo(600, 40)
+        let white = LoomColor(red: 1, green: 1, blue: 1, alpha: 0.9), blue = LoomColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1)
+        var log = LayerLog(), stack: [LoomLayerCanvas] = []
+        func fill(_ rect: CGRect, _ radius: CGFloat, _ color: LoomColor) {
+            log.add(6, 0)
+            log.add(color)
+            log.add(stack[stack.count - 1].covered(LoomLayerRaster.box(rect, scale)))
+            log.add(scale.inverted())
+            log.add(round: rect, radius, .all, scale)
+            let round = LoomLayerRaster.Round(rect, radius: radius, scale)
+            stack[stack.count - 1].fill(LoomLayerRaster.premultiplied(color), over: LoomLayerRaster.coverage(rect, scale, on: stack[stack.count - 1], [round]) { round.coverage($0) })
+        }
+        func draw(_ picture: LoomPixelImage, _ rect: CGRect, _ radius: CGFloat, tint: LoomColor? = nil) {
+            log.add(7, 0, tint == nil ? 0 : 1, 1)
+            log.add(tint)
+            log.add(edges: rect)
+            log.add(stack[stack.count - 1].covered(LoomLayerRaster.box(rect, scale)))
+            log.add(scale.inverted())
+            log.add(round: rect, 0, .all, scale)
+            log.add(round: rect, radius, .all, scale)
+            log.add(picture)
+            LoomLayerRaster.draw(picture, in: rect, into: &stack[stack.count - 1], scale, nearest: false, tint: tint, clip: LoomLayerRaster.Round(rect, radius: radius, scale))
+        }
+        func drawn() -> [LoomLayerCanvas] {
+            (log, stack) = (LayerLog(), [LoomLayerCanvas(covering: whole)!])
+            fill(CGRect(x: 0, y: 0, width: 1280, height: 800), 0, LoomColor(red: 0.95, green: 0.95, blue: 0.97, alpha: 1))
+            log.add(1)
+            stack.append(stack[0].empty())
+            for row in 0 ..< 14 {
+                let top = CGFloat(row) * 56 + 8
+                draw(avatar, CGRect(x: 12, y: top, width: 48, height: 48), 24)
+                draw(text, CGRect(x: 72, y: top + 4, width: 300, height: 20), 0)
+                draw(text, CGRect(x: 72, y: top + 26, width: 300, height: 20), 0, tint: blue)
+                fill(CGRect(x: 270, y: top + 14, width: 20, height: 20), 10, blue)
+                fill(CGRect(x: 400, y: top, width: 800, height: 48), 16, white)
+            }
+            let group = stack.removeLast()
+            log.add(2, 0.9)
+            stack[0].composite(group, opacity: 0.9)
+            return stack
+        }
+        measure { _ = drawn() }
+        let canvas = drawn()[0]
+        cases.write(5, [0, 0, 2560, 1600], log, cases.bytes(canvas))
     }
 
     private mutating func shapes() {
