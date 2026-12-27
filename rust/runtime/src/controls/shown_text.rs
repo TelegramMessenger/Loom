@@ -191,11 +191,6 @@ mod tests {
             assert_eq!(results, wanted);
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::word;
 
     #[test]
     fn a_double_click_never_takes_a_part_of_a_keycap() {
@@ -204,8 +199,8 @@ mod tests {
             ("a 1️⃣", 2, 2..5, 2..9),
             ("1️⃣,2️⃣", 0, 0..3, 0..7),
         ] {
-            assert_eq!(word(text, at, true), Some(utf16), "{text}");
-            assert_eq!(word(text, at, false), Some(utf8), "{text}");
+            assert_eq!(super::word(text, at, true), Some(utf16), "{text}");
+            assert_eq!(super::word(text, at, false), Some(utf8), "{text}");
         }
     }
 }
