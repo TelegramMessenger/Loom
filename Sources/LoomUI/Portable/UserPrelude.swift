@@ -47,18 +47,20 @@ public final class LoomUserPrelude {
         let cacheDirectory: () -> URL?
         let servedKey: (String) -> String
         let screens: (@escaping ([Screen]?) -> Void) -> Void
+        let bundled: (folder: URL, abi: String)?
     }
+
+    public static func bundledABI(build: String) -> String { "bundled \(build) \(Document.formatVersion)" }
 
     private final class ModuleRecorder {
         private let lock = NSLock()
         private var hashes: [String: String] = [:]
 
-        func wrap(_ base: LoomModuleResolver?) -> LoomModuleResolver? {
+        func wrap(_ base: LoomModuleResolver?, folder: String) -> LoomModuleResolver? {
             guard let base else { return nil }
             return { path, importer in
-                let module = try base(path, importer)
-                let hash = LoomOverrideRecord.sha256(module.text)
-                self.lock.locked { self.hashes[module.id] = hash }
+                let module = try base(path, importer), hash = LoomOverrideRecord.sha256(module.text)
+                self.lock.locked { self.hashes[module.id.hasPrefix(folder) ? String(module.id.dropFirst(folder.count)) : module.id] = hash }
                 return module
             }
         }
@@ -117,7 +119,9 @@ public final class LoomUserPrelude {
         }
     }
 
-    public var maxConcurrent = 2
+    public static let bundledSigner = LoomOverrideSigner { Data(repeating: 0, count: LoomOverrideSigner.keyLength) }
+
+    public var maxConcurrent = 2, maxBackground = 1
     public var openingBudget: TimeInterval = 0.15
     public var restoresStaleLaunchIndex = false
     public var retryDelay: TimeInterval = 10
@@ -143,7 +147,7 @@ public final class LoomUserPrelude {
     private var openingDeadline: DispatchTime?
     private var late: Set<String> = []
     private let openings = DispatchGroup(), openers = DispatchSemaphore(value: 2)
-    private var unreadable: Set<String> = []
+    private var unreadable: Set<String> = [], damaged: Set<String> = []
     private var retries = 0
     private var compileCount = 0
     private var sourceRequestCount = 0
@@ -209,11 +213,12 @@ public final class LoomUserPrelude {
 
     var childScanCount: Int { locked { childScans } }
 
-    public func install(resolver: LoomScreenResolver, abi: @escaping @autoclosure () -> String, cacheDirectory: @escaping @autoclosure () -> URL?, servedKey: @escaping (String) -> String, screens: @escaping (@escaping ([Screen]?) -> Void) -> Void, warm: Bool = true) {
+    public func install(resolver: LoomScreenResolver, abi: @escaping @autoclosure () -> String, cacheDirectory: @escaping @autoclosure () -> URL?, servedKey: @escaping (String) -> String, screens: @escaping (@escaping ([Screen]?) -> Void) -> Void, warm: Bool = true, bundled: (folder: URL, build: String)? = nil) {
         var resolver = resolver
         resolver.preludeLookup = nil
         locked {
-            host = Host(resolver: resolver, abi: abi, cacheDirectory: cacheDirectory, servedKey: servedKey, screens: screens)
+            host = Host(resolver: resolver, abi: abi, cacheDirectory: cacheDirectory, servedKey: servedKey, screens: screens, bundled: bundled.map { ($0.folder, Self.bundledABI(build: $0.build)) })
+            damaged.removeAll()
             cacheSigner = nil
             environment = nil
         }
@@ -708,7 +713,7 @@ public final class LoomUserPrelude {
         func advance(_ remaining: ArraySlice<Screen>) {
             if !remaining.isEmpty, self.isCurrent(generation) {
                 let batch = remaining.prefix(8)
-                run(Array(batch), priority: .background, concurrency: 1) { ids == nil ? self.takeQueued($0.id)?() : compile($0) }
+                run(Array(batch), priority: maxBackground > 1 ? .utility : .background, concurrency: maxBackground) { ids == nil ? self.takeQueued($0.id)?() : compile($0) }
                 return self.queue.async { advance(remaining.dropFirst(batch.count)) }
             }
             defer { self.finish() }
@@ -779,11 +784,16 @@ public final class LoomUserPrelude {
             }
         }
         let keepsSensitive = skin?.keepsSensitiveActions(screen.id) == true
-        let key = build(host).cacheKey(id: screen.id, source: data, prelude: preludeKey, keepsSensitive: keepsSensitive)
-        if let cached = loadCached(key: key, id: screen.id, host: host, pass: pass) {
-            record(screen, key: key, cached, generation: generation, prewarm: pass.open.contains(screen.id) ? host : nil, into: preparation)
-            return .cached
+        func cacheKey(_ abi: String) -> String {
+            build(host, abi: abi).cacheKey(id: screen.id, source: data, prelude: preludeKey, keepsSensitive: keepsSensitive)
         }
+        let key = cacheKey(resolved(host).abi)
+        func reuse(_ key: String) -> Bool {
+            guard let cached = loadCached(key: key, screen: screen, host: host, pass: pass) else { return false }
+            record(screen, key: key, cached, generation: generation, prewarm: pass.open.contains(screen.id) ? host : nil, into: preparation)
+            return true
+        }
+        if reuse(key) || host.bundled.map({ reuse(cacheKey($0.abi)) }) == true { return .cached }
         guard preparation != nil || isCurrent(generation) else { return .stale }
         let recorder = ModuleRecorder()
         let compiled: Compiled
@@ -791,7 +801,7 @@ public final class LoomUserPrelude {
             let source = try LoomFile.source(data, fileName: screen.id + ".loom")
             let libraries = Self.libraries(for: screen.id, skin: skin, resolver: resolver)
             let trust = resolver.documentTrust
-            let bytes = try LoomCompilation.encoded(source, prelude: pass.text(prelude), libraries: libraries, trust: trust, modules: recorder.wrap(screen.modules), sourceID: screen.sourceID)
+            let bytes = try LoomCompilation.encoded(source, prelude: pass.text(prelude), libraries: libraries, trust: trust, modules: recorder.wrap(screen.modules, folder: screen.folder), sourceID: screen.sourceID)
             let summary = try Document.summary(of: bytes, limits: .bundled)
             if let problem = libraries.violation(functionNames: summary.functions, trust: trust) {
                 compiled = .failure(problem)
@@ -862,8 +872,8 @@ public final class LoomUserPrelude {
         deliver?([screen.id])
     }
 
-    private func build(_ host: Host) -> Build {
-        Build(abi: resolved(host).abi, trust: host.resolver.documentTrust, refusesSensitive: host.resolver.refusesSensitive)
+    private func build(_ host: Host, abi: String? = nil) -> Build {
+        Build(abi: abi ?? resolved(host).abi, trust: host.resolver.documentTrust, refusesSensitive: host.resolver.refusesSensitive)
     }
 
     private func resolved(_ host: Host) -> (abi: String, cacheDirectory: URL?) {
@@ -873,36 +883,40 @@ public final class LoomUserPrelude {
         return made
     }
 
-    private func signer(_ host: Host) -> LoomOverrideSigner {
+    private func signer(_ host: Host, for url: URL) -> LoomOverrideSigner {
+        if isBundled(url, host) { return Self.bundledSigner }
         if let chosen = locked({ cacheSigner }) { return chosen }
         let chosen = host.resolver.signer.flatMap { $0.signature(fileName: Self.cacheExtension, data: Data()) == nil ? nil : $0 } ?? sessionSigner
         locked { cacheSigner = chosen }
         return chosen
     }
 
+    private func isBundled(_ url: URL, _ host: Host) -> Bool { url.deletingLastPathComponent().path == host.bundled?.folder.path }
+
     private func cacheURL(key: String, host: Host) -> URL? {
-        resolved(host).cacheDirectory?.appendingPathComponent(key + "." + Self.cacheExtension)
+        let name = key + "." + Self.cacheExtension
+        if let file = host.bundled?.folder.appendingPathComponent(name), !locked({ damaged.contains(key) }), FileManager.default.fileExists(atPath: file.path) { return file }
+        return resolved(host).cacheDirectory?.appendingPathComponent(name)
     }
 
-    private func store(_ compiled: Compiled, key: String, id: String, modules: [String: String], host: Host) -> Compiled {
-        guard let url = cacheURL(key: key, host: host) else { return compiled }
-        let signer = signer(host)
-        guard let copy = Self.cacheRecord(compiled, id: id, key: key, modules: modules), let file = Self.cacheFile(copy.header, body: copy.body),
-              let signature = signer.signature(fileName: url.lastPathComponent, data: file.json) else { return compiled }
+    private func write(_ file: (json: Data, payload: Data), to url: URL, host: Host) -> Bool {
+        guard !isBundled(url, host), let signature = signer(host, for: url).signature(fileName: url.lastPathComponent, data: file.json) else { return false }
         do {
             try file.payload.write(to: url, options: .atomic)
             try LoomOverrideSigner.encode(signature).write(to: LoomScreenResolver.signatureURL(url), options: .atomic)
-        } catch {
-            return compiled
-        }
-        if case .memory = compiled { return .file }
-        return compiled
+            return true
+        } catch { return false }
     }
 
-    private func loadCached(key: String, id: String, host: Host, pass: WarmPass) -> Compiled? {
-        guard let url = cacheURL(key: key, host: host) else { return nil }
-        guard let header = Self.readHeader(url, signer: signer(host)) else { return nil }
-        return Self.compiled(in: header, id: id, key: key, moduleHash: pass.moduleHash)
+    private func store(_ compiled: Compiled, key: String, id: String, modules: [String: String], host: Host) -> Compiled {
+        guard let url = cacheURL(key: key, host: host), let copy = Self.cacheRecord(compiled, id: id, key: key, modules: modules),
+              let file = Self.cacheFile(copy.header, body: copy.body), write(file, to: url, host: host), compiled.isMemory else { return compiled }
+        return .file
+    }
+
+    private func loadCached(key: String, screen: Screen, host: Host, pass: WarmPass) -> Compiled? {
+        guard let url = cacheURL(key: key, host: host), let header = Self.readHeader(url, signer: signer(host, for: url)) else { return nil }
+        return Self.compiled(in: header, id: screen.id, key: key) { pass.moduleHash(($0 as NSString).isAbsolutePath ? $0 : screen.folder + $0) }
     }
 
     private func document(for entry: Entry, id: String, host: Host, counting: Bool) -> (Document, Int)? {
@@ -918,8 +932,8 @@ public final class LoomUserPrelude {
                 }
             }
             guard let url = cacheURL(key: entry.key, host: host) else { return nil }
-            guard let (header, body) = Self.readCache(url, signer: signer(host)), Self.describes(header, id: id, key: entry.key), Self.hasBody(header) else {
-                Self.discard(url)
+            guard let (header, body) = Self.readCache(url, signer: signer(host, for: url)), Self.describes(header, id: id, key: entry.key), Self.hasBody(header) else {
+                discard(entry.key, host: host)
                 return nil
             }
             data = body
@@ -930,13 +944,15 @@ public final class LoomUserPrelude {
             if counting { $0.decodes += 1 } else { $0.prewarms += 1 }
         }
         guard let document = try? Document(data: data, limits: .bundled) else {
-            if entry.compiled == .file, let url = cacheURL(key: entry.key, host: host) { Self.discard(url) }
+            if entry.compiled == .file { discard(entry.key, host: host) }
             return nil
         }
         return (document, data.count)
     }
 
-    private static func discard(_ url: URL) {
+    private func discard(_ key: String, host: Host) {
+        guard let url = cacheURL(key: key, host: host) else { return }
+        if isBundled(url, host) { return locked { _ = damaged.insert(key) } }
         try? FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(url))
     }
@@ -967,29 +983,24 @@ public final class LoomUserPrelude {
             return Table(key: preludeKey, url: components, entries: entries, ineligible: ineligible)
         }
         guard let table, let header = build(host).launchIndex(table), let file = Self.cacheFile(header), locked({ storedLaunchIndex != file.payload }) else { return }
-        let url = directory.appendingPathComponent(Self.launchIndexName)
-        guard let signature = signer(host).signature(fileName: url.lastPathComponent, data: file.json) else { return }
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try file.payload.write(to: url, options: .atomic)
-            try LoomOverrideSigner.encode(signature).write(to: LoomScreenResolver.signatureURL(url), options: .atomic)
-            locked { storedLaunchIndex = file.payload }
-        } catch {
-            return
-        }
+        let url = directory.appendingPathComponent(build(host).indexName(for: table.url))
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if write(file, to: url, host: host) { locked { storedLaunchIndex = file.payload } }
     }
 
     private func restoreLaunchIndex() {
-        guard let host = locked({ self.host }), locked({ components == nil }),
-              let user = activeComponents(host), let directory = resolved(host).cacheDirectory else { return }
-        let url = directory.appendingPathComponent(Self.launchIndexName)
-        guard let header = Self.readHeader(url, signer: signer(host)),
-              let table = build(host).launchTable(header, key: user.key, url: user.url, allowsOtherBuild: restoresStaleLaunchIndex, valid: LoomScreenResolver.isValidScreenId) else { return }
-        let stored = Self.cacheFile(header)?.payload
-        locked {
-            guard components == nil else { return }
-            restore(table)
-            storedLaunchIndex = stored
+        guard let host = locked({ self.host }), locked({ components == nil }), let user = activeComponents(host) else { return }
+        let own = resolved(host)
+        for (folder, abi, stale) in [(own.cacheDirectory, own.abi, false), (host.bundled?.folder, host.bundled?.abi, false), (restoresStaleLaunchIndex ? own.cacheDirectory : nil, own.abi, true)] {
+            let build = build(host, abi: abi)
+            guard let url = folder?.appendingPathComponent(build.indexName(for: user.url)), let header = Self.readHeader(url, signer: signer(host, for: url)),
+                  let table = build.launchTable(header, key: user.key, url: user.url, allowsOtherBuild: stale, valid: LoomScreenResolver.isValidScreenId) else { continue }
+            let stored = Self.cacheFile(header)?.payload
+            return locked {
+                guard components == nil else { return }
+                restore(table)
+                storedLaunchIndex = stored
+            }
         }
     }
 

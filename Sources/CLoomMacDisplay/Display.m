@@ -26,7 +26,7 @@ static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
     return image;
 }
 
-static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element) {
+static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element, CGFloat assetScale) {
     if (!handle || !loom_ca_bitmap_info || !loom_picture_read) return nil;
     BitmapInfo b = loom_ca_bitmap_info(handle,page,element);
     if (!b.width || !b.height || b.width > SIZE_MAX / 4 / b.height) return nil;
@@ -37,6 +37,7 @@ static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element) {
     CALayer *layer = CALayer.layer;
     layer.contents = (__bridge id)image;
     CGImageRelease(image);
+    if (b.sliced) layer.contentsScale = assetScale;
     layer.contentsGravity = b.sliced ? kCAGravityResize : kCAGravityResizeAspect;
     layer.contentsCenter = CGRectMake(b.center[0],b.center[1],b.center[2],b.center[3]);
     return layer;
@@ -137,18 +138,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     CGRect frame = CGRectMake(s->frame[0],s->frame[1],s->frame[2],s->frame[3]);
     switch (event) {
         case 0: {
-            if (s->kind == 18 || (s->kind == LoomMacResourcePicture && display.decodedPicture)) {
-                NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-                uint64_t handle = display.decodedPicture ? display.decodedPicture(name) : 0;
-                CALayer *image = decodedLayer(handle,s->kind == 18 ? display->_presentingPage : 0,(uint32_t)s->args[0]);
-                if (image) { display->_prepared[key] = image; return true; }
-                if (s->kind == 18) {
-                    return missingPicture(display,key,name,YES);
-                }
-            }
-            if (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl) return true;
+            BOOL mask = s->kind == 18;
+            if (!mask && s->kind != LoomMacResourceShader && s->kind != LoomMacResourceGlass && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-            CALayer *content = display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
+            CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
+            if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
+                content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
+            }
+            if (!content && mask) return missingPicture(display,key,name,YES);
             if (!content && s->kind == LoomMacResourcePicture) {
                 if (length) return missingPicture(display,key,name,NO);
                 content = CALayer.layer;
@@ -195,15 +192,20 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || (s->kind >= 25 && s->kind <= 27);
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 33 || (s->kind >= 25 && s->kind <= 27);
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
     CGColorRef color = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:s->color[3]].CGColor;
     switch (s->kind) {
-        case 28:
-            layer.edgeAntialiasingMask = 0;
-            layer.backgroundColor = color;
+        case 28: case 31:
+            layer.edgeAntialiasingMask = s->flags & 2 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
+            if (s->kind == 31) {
+                layer.borderColor = color;
+                layer.borderWidth = s->args[0];
+            } else {
+                layer.backgroundColor = color;
+            }
             layer.cornerRadius = s->radii[0];
             if (@available(macOS 10.15, *)) {
                 layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
@@ -218,6 +220,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             ink.lineWidth = s->args[0];
             break;
         }
+        case 30:
+            layer.backgroundColor = color;
+            layer.cornerRadius = s->radii[0];
+            layer.shadowColor = NSColor.blackColor.CGColor;
+            layer.shadowOffset = CGSizeMake(s->args[0],s->args[1]);
+            layer.shadowRadius = s->args[2];
+            layer.shadowOpacity = s->args[3];
+            break;
         case 3: case 7:
             layer.shadowColor = color;
             layer.shadowOpacity = 1;
@@ -229,6 +239,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             break;
         case 4: {
+            if (@available(macOS 10.15, *)) {
+                layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
+            }
+            layer.edgeAntialiasingMask = s->flags & 4 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerTopEdge | kCALayerBottomEdge;
             layer.backgroundColor = s->flags & 2 ? color : NULL;
             layer.masksToBounds = YES;
             if (s->radii[0]==s->radii[1] && s->radii[0]==s->radii[2] && s->radii[0]==s->radii[3]) {
@@ -444,6 +458,36 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             shape.lineDashPattern = dash;
             shape.lineCap = @[kCALineCapButt,kCALineCapRound,kCALineCapSquare][(s->flags >> 4) & 3];
             shape.lineJoin = @[kCALineJoinMiter,kCALineJoinRound,kCALineJoinBevel][(s->flags >> 6) & 3];
+            break;
+        }
+        case 33: {
+            CAGradientLayer *mask = (CAGradientLayer *)layer.mask ?: CAGradientLayer.layer;
+            mask.startPoint = CGPointMake(0, 0.5);
+            mask.endPoint = CGPointMake(1, 0.5);
+            mask.colors = @[(__bridge id)[NSColor colorWithWhite:0 alpha:s->color[0]].CGColor,
+                            (__bridge id)[NSColor colorWithWhite:0 alpha:s->color[1]].CGColor,
+                            (__bridge id)[NSColor colorWithWhite:0 alpha:s->color[2]].CGColor];
+            mask.locations = @[@(s->radii[0]), @(s->radii[1]), @(s->radii[2])];
+            CABasicAnimation *motion;
+            if (s->flags == 2) {
+                mask.frame = bounds;
+                motion = [CABasicAnimation animationWithKeyPath:@"locations"];
+                motion.fromValue = @[@(s->args[0]), @(s->args[1]), @(s->args[2])];
+                motion.toValue = @[@(s->args[3]), @(s->args[4]), @(s->args[5])];
+            } else {
+                mask.bounds = CGRectMake(0,0,s->args[2],s->args[3]);
+                mask.position = CGPointMake(s->args[0],s->args[1]);
+                motion = [CABasicAnimation animationWithKeyPath:@"position.x"];
+                motion.additive = YES;
+                motion.fromValue = @0;
+                motion.toValue = @(s->args[4]);
+            }
+            motion.duration = s->radii[3];
+            motion.timingFunction = [CAMediaTimingFunction functionWithName:s->flags ? kCAMediaTimingFunctionEaseInEaseOut : kCAMediaTimingFunctionEaseOut];
+            motion.repeatCount = INFINITY;
+            motion.removedOnCompletion = NO;
+            [mask addAnimation:motion forKey:@"sweep"];
+            layer.mask = mask;
             break;
         }
         case 19: {

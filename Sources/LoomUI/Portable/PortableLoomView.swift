@@ -1106,11 +1106,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         defer { withExtendedLifetime(former) {} }
         for element in mounted { slots?.host(of: element)?.hostView.map { round($0, 0); resetOpacity(of: $0) } }
         endCubeFollows()
-        slots = nil
+        if hasControls { slots?.retireAll() } else { slots = nil }
         mounted = []
         (quietSlots, nativeExits) = (true, [:])
         adoptControls()
-        guard hasControls else { return }
+        guard hasControls, slots == nil else { return }
         slots = LoomNativeSlotRegistry(host: self, factory: { [weak self] element, changed in self?.makeControl(element, changed) }, attach: { parent, child in
             guard let parent = parent.hostView, let child = child.hostView else { return }
             LoomNativeMotion.stay(child)
@@ -1143,16 +1143,16 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func recycleControls() {
         guard (slots != nil) == hasControls else { return makeSlots() }
         adoptControls()
-        mountedControls.forEach(unmount)
+        mountedControls.forEach { unmount($0) }
         mounted.removeAll { $0.kind != .media }
         slots?.forgetUpdates()
     }
 
-    private func unmount(_ element: Element) {
+    private func unmount(_ element: Element, later: Bool = false) {
         let host = slots?.host(of: element)?.hostView
         host.map { round($0, 0); resetOpacity(of: $0) }
         endCubeFollow(for: element, view: host)
-        slots?.unmount(element)
+        slots?.unmount(element, later: later)
         controlTimelines[ObjectIdentifier(element)] = nil
         housed.remove(ObjectIdentifier(element))
     }
@@ -1365,13 +1365,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func mountSlots(_ live: [Element], in slots: LoomNativeSlotRegistry) {
-        if !mounted.isEmpty, !mounted.elementsEqual(live, by: ===) {
-            let kept = Set(live.lazy.map(ObjectIdentifier.init))
-            for element in mounted where !kept.contains(ObjectIdentifier(element)) { unmount(element) }
+        if !mounted.elementsEqual(live, by: ===) {
+            let kept = mounted.isEmpty ? [] : Set(live.lazy.map(ObjectIdentifier.init))
+            for element in mounted where !kept.contains(ObjectIdentifier(element)) { unmount(element, later: true) }
+            mounted = live
         }
-        mounted = live
-        let theme = documentTheme
+        let theme = documentTheme, page = live.count > 1 ? runtime : nil
         for element in live {
+            if let page, runtime !== page { return }
             let control = slots.mount(element, frame: slotPlace(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
             clipSlot(element)
@@ -1380,6 +1381,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
                   let animated = control as? LoomNativeAnimatedControl else { continue }
             syncControlTimeline(animated, element, id: ObjectIdentifier(element))
         }
+        slots.removeRetired()
         followCubes()
     }
 
@@ -1730,6 +1732,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         guard runtime.document.uses(.aboveNatives), LoomStillPoses.foregroundHit(runtime.root, local, shape: inHitShape, isRaised: isRaisedOverAll) else { return false }
         guard let slot = mounted.first(where: { nativeView(for: $0).map(hit.isDescendant) == true }) else { return true }
         return !sequence(first: slot, next: \.parent).contains(where: isRaisedOverAll)
+    }
+
+    @_spi(LoomDesktop) public func isReached(at local: CGPoint) -> Bool {
+        guard let hit = reachedHit(at: convert(local, to: nil)) else { return false }
+        let hosts = { [self] (e: Element) in nativeView(for: e).map(hit.isDescendant) == true }
+        return contentLayer.zPosition <= 0 || sequence(first: hit, next: \.superview).first { $0 is LoomView } === self
+            || deepestElement(at: local) { hosts($0) || $0.stopsClick(interactive: isInteractive) }.map(hosts) == false
     }
 
     private func isRaisedOverAll(_ e: Element) -> Bool {

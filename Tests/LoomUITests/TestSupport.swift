@@ -69,6 +69,17 @@ extension LoomUITestCase {
     }
 }
 
+class StepSliderTestCase: LoomUITestCase {
+    var reducesMotion: Bool { false }
+
+    override func setUp() {
+        super.setUp()
+        let (lens, motion, reduces) = (LoomControlLens.enabled, LoomStepSliderMotion.reduceMotion, reducesMotion)
+        (LoomControlLens.enabled, LoomStepSliderMotion.reduceMotion) = ({ false }, { reduces })
+        addTeardownBlock { (LoomControlLens.enabled, LoomStepSliderMotion.reduceMotion) = (lens, motion) }
+    }
+}
+
 class OneWindowTestCase: LoomUITestCase {
     var window: NSWindow?
 
@@ -302,17 +313,9 @@ func settle() {
     for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
 }
 
-func element(_ view: LoomView, id: String) -> Element {
-    var found: Element?
-    view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-    return found!
-}
+func element(_ view: LoomView, id: String) -> Element { view.runtime.root.descendant(id: id)! }
 
-func layer(_ view: LoomView, id: String) throws -> LoomLayer {
-    var found: Element? = view.runtime.root.style.id == id ? view.runtime.root : nil
-    view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-    return try XCTUnwrap(found?.renderObject as? LoomLayer)
-}
+func layer(_ view: LoomView, id: String) throws -> LoomLayer { try XCTUnwrap((view.runtime.root.style.id == id ? view.runtime.root : view.runtime.root.descendant(id: id))?.renderObject as? LoomLayer) }
 
 func text(_ view: LoomView) -> Element? {
     var out: Element?

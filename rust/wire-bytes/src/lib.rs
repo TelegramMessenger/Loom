@@ -11,6 +11,9 @@ mod zstandard;
 
 pub use base64::decode as decode_base64;
 pub use checksum::{adler32, crc32};
-pub use inflate::{raw as inflate_raw, zlib as inflate_zlib};
+pub use inflate::{
+    ROOM, raw as inflate_raw, raw_into as inflate_raw_into, zlib as inflate_zlib,
+    zlib_into as inflate_zlib_into,
+};
 pub use xxhash64::digest as xxhash64;
-pub use zstandard::frames as decode_zstandard;
+pub use zstandard::{frames as decode_zstandard, frames_into as decode_zstandard_into};

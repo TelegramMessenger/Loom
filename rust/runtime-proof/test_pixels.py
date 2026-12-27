@@ -18,6 +18,104 @@ def frame(step, scale, width, height, pixels):
 
 
 class PixelComparison(unittest.TestCase):
+    def test_drawing_replies_restart_the_whole_comparison(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            recordings = []
+
+            missing_again = False
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[1] == "drawing-hosts":
+                    recordings.append(command[2])
+                    command[3].write_bytes(b"measured")
+                    yield io.BytesIO()
+                    return
+                scale = int(command[-1])
+                if command[0] == "rust" and command[2] == bundle / "hosts":
+                    raise ValueError("layout: MissingReply(3)")
+                if command[0] == "rust":
+                    self.assertEqual(command[2].read_bytes(), b"measured")
+                    if missing_again:
+                        raise ValueError("layout: MissingReply(9)")
+                data = bytearray()
+                for step in range(2):
+                    color = int(command[0] == "rust" and step == 1 and scale == 2)
+                    pixels = bytes([color, 2, 3, 4, 5, 6, 7, 8]) * scale ** 2
+                    data.extend(frame(step, scale, 2 * scale, scale, pixels))
+                yield io.BufferedReader(io.BytesIO(data))
+
+            with patch("pixels.capture", replay):
+                result = page(row, "swift", "rust", 5, bundle)
+            self.assertEqual(recordings, [bundle, bundle])
+            self.assertEqual(result["1"]["nonuniformFrames"], 2)
+            self.assertEqual(result["2"]["status"], "different")
+            self.assertEqual(result["2"]["step"], 1)
+            self.assertIn("MissingReply(3)", result["2"]["projectionError"])
+            missing_again = True
+            recordings.clear()
+            with patch("pixels.capture", replay):
+                result = page(row, "swift", "rust", 5, bundle)
+            self.assertEqual(recordings, [bundle, bundle])
+            self.assertEqual(result["status"], "unavailable")
+            for scale in ("1", "2"):
+                self.assertIn("MissingReply(3)", result[scale]["projectionError"])
+                self.assertIn("MissingReply(9)", result[scale]["error"])
+
+    def test_stale_move_requires_new_events_and_full_comparison(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            stale = bundle / "steps.gz"
+            stale.write_bytes(gzip.compress(b"old"))
+            attempts = []
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[1] == "project":
+                    attempts.append(command[2])
+                    command[3].write_bytes(b"new hosts")
+                    yield io.BytesIO(b"new events")
+                    return
+                if source == stale:
+                    raise ValueError(failure)
+                scale = int(command[-1])
+                if source:
+                    self.assertEqual(gzip.decompress(source.read_bytes()), b"new events")
+                    self.assertEqual(command[2].read_bytes(), b"new hosts")
+                pixels = bytes(range(8)) * scale ** 2
+                last = pixels[::-1] if source and scale == 2 else pixels
+                data = frame(0, scale, 2 * scale, scale, pixels) + frame(1, scale, 2 * scale, scale, last)
+                yield io.BufferedReader(io.BytesIO(data))
+
+            with patch("pixels.capture", replay):
+                failure = "unsupported event move with coordinates"
+                result = page(row, "swift", "rust", 5, bundle)
+                self.assertEqual(attempts, [bundle, bundle])
+                self.assertEqual(result["1"]["nonuniformFrames"], 2)
+                self.assertEqual(result["2"]["status"], "different")
+                self.assertEqual(result["2"]["step"], 1)
+                self.assertEqual(result["2"]["projectionError"], failure)
+                self.assertEqual(gzip.decompress(stale.read_bytes()), b"old")
+                attempts.clear()
+                failure = "hosted slot mismatch"
+                self.assertEqual(page(row, "swift", "rust", 5, bundle)["status"], "unavailable")
+                self.assertFalse(attempts)
+
     def test_every_pixel_at_both_scales(self):
         sizes = []
         for scale in (1, 2):
@@ -113,6 +211,30 @@ class PixelComparison(unittest.TestCase):
             self.assertEqual(select_pages(rows, previous, ["uniform frames", "hosted slot"]), rows[1:])
             with self.assertRaisesRegex(ValueError, "no pages"):
                 select_pages(rows, previous, ["unknown"])
+
+    def test_empty_selection_has_a_covered_region_and_nonempty_bounds(self):
+        source = 'state facts = ["regions": [], "positions": [:]]\nZStack { Text(region.ink, facts.positions) }'
+        facts = sample_state(source)["facts"]
+        region = facts["regions"][0]
+        self.assertIn(facts["positions"][region["block"]], range(facts["from"], facts["to"]))
+        self.assertGreater(region["ink"]["width"], 0)
+        self.assertGreater(region["ink"]["height"], 0)
+
+    def test_prior_projected_cause_survives_relocation_and_shorter_scripts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder) / "bundles/9"
+            projection = Path(folder) / "projection/9/steps.gz"
+            projection.parent.mkdir(parents=True)
+            projection.write_bytes(gzip.compress(struct.pack("<II", 0, 0)))
+            row = dict(page="/new/generated/tab.loom", bundle=str(bundle), recorded=True)
+            difference = dict(status="different", step=2, x=1, y=0)
+            self.assertEqual(cause(difference, bundle, 1), (2, "RGBA pixel difference"))
+            label = "RGBA pixel difference within Swift projected text bounds"
+            old = dict(page="/old/generated/tab.loom", status="different", firstCause=label,
+                       **{"1": difference, "2": difference})
+            previous = Path(folder) / "results.jsonl"
+            previous.write_text(json.dumps(old))
+            self.assertEqual(select_pages([row], previous, [label]), [row])
 
     def test_long_picture_logs_keep_the_final_error_and_checkpoint(self):
         command = [Path(sys.executable), "-c",

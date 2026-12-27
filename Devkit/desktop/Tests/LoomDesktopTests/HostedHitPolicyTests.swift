@@ -26,13 +26,8 @@ final class HostedHitPolicyTests: HostedStageTestCase {
     }
 
     private func showPage(_ slot: LoomViewSlot) throws -> LoomView {
-        let page = LoomView(document: try LoomCompiler.compile("ScrollView { VStack(spacing: 0) { ZStack { Media(\"photo\").fillWidth().fillHeight() }.fillWidth().frame(height: 300).onTap { emit(\"tap\") }.onMenu { emit(\"menu\") }.onHover { emit(\"hover\") }; Rect().frame(height: 900) } }.fillWidth().fillHeight().id(\"page\")"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: .app)
-        page.onEmit = { [weak self] event, _ in self?.heard.append("page \(event)") }
-        page.media = { _, _ in slot }
         hosted["page"]?.removeFromSuperview()
-        hosted["page"] = page
-        window.root.addSubview(page)
-        page.updateNow()
+        let page = try place("page", "ScrollView { VStack(spacing: 0) { ZStack { Media(\"photo\").fillWidth().fillHeight() }.fillWidth().frame(height: 300).onTap { emit(\"tap\") }.onMenu { emit(\"menu\") }.onHover { emit(\"hover\") }; Rect().frame(height: 900) } }.fillWidth().fillHeight().id(\"page\")", media: slot)
         draw(3)
         heard = []
         return page
@@ -54,8 +49,7 @@ final class HostedHitPolicyTests: HostedStageTestCase {
         mouse(0, x, y, 0, 1, 0)
         draw()
         for button: UInt32 in [0, 1] {
-            mouse(1, x, y, button, 1, 0)
-            mouse(2, x, y, button, 1, 0)
+            click(x, y, button: button)
             draw()
         }
         mouse(3, 0, 0, 0, 0, 0)

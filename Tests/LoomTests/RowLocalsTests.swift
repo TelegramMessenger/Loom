@@ -38,17 +38,6 @@ final class RowLocalsTests: XCTestCase {
         XCTAssertEqual(texts(runtime.root), ["First", "Final"])
     }
 
-    func texts(_ e: Element, _ out: inout [String]) {
-        if e.kind == .text { out.append(e.style.text) }
-        for c in e.children { texts(c, &out) }
-    }
-
-    func texts(_ e: Element) -> [String] {
-        var out: [String] = []
-        texts(e, &out)
-        return out
-    }
-
     func shape(_ e: Element, _ out: inout [String]) {
         out.append("\(e.kind) \(e.style.text) \(e.style.hidden) [\(Array(e.locals).map { "\($0)" }.joined(separator: ","))]")
         for c in e.children { shape(c, &out) }

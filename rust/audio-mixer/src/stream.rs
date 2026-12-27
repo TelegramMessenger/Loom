@@ -1,37 +1,5 @@
 use std::ops::Range;
 
-#[derive(Clone, Debug)]
-pub struct Inputs {
-    free: Vec<usize>,
-    count: usize,
-}
-
-impl Inputs {
-    pub fn new(count: usize) -> Self {
-        Self {
-            free: (0..count).collect(),
-            count,
-        }
-    }
-
-    pub fn is_full(&self) -> bool {
-        self.free.is_empty()
-    }
-
-    pub fn take_highest(&mut self) -> usize {
-        if self.free.is_empty() {
-            let count = (self.count * 2).max(1);
-            self.free.extend(self.count..count);
-            self.count = count;
-        }
-        self.free.pop().unwrap_or_default()
-    }
-
-    pub fn give_back(&mut self, input: usize) {
-        self.free.push(input);
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadHead {
     frames: usize,

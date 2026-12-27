@@ -1,3 +1,5 @@
+mod radial;
+mod checkmark;
 mod morphology;
 pub use morphology::{AlphaFilter, Morphology};
 mod ink;
@@ -6,6 +8,7 @@ mod backdrop;
 pub use backdrop::{BackdropFilter, Fade};
 pub use effects::Replicas;
 mod chart;
+pub(crate) mod chart_loading;
 pub use loom_vectors::path::Path as PathData;
 pub use chart::{ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage};
 mod affine;
@@ -29,12 +32,15 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+pub(crate) use scene::sprite::Note as SpriteNote;
+mod linear_bar;
 mod slider;
 mod segments;
 pub use segments::SegmentTitles;
 mod toggle;
 mod infinite;
 mod spinner;
+mod sparks;
 mod shader;
 mod shimmer;
 mod space;
@@ -61,3 +67,10 @@ pub(crate) use space::GradientSpaces;
 pub use theme::{Ink, Rgba, Theme};
 pub use timing::MotionLimits;
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
+
+impl crate::layout::page::PageLayout {
+    pub fn vector_trim(&self, element: u32) -> Option<[f64; 2]> {
+        self.movers.shown(element).and_then(|shown| shown.trim)
+            .or_else(|| self.effects.get(&element)?.line.trim)
+    }
+}

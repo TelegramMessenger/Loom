@@ -10,6 +10,7 @@ pub struct GlassTints {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassStyle {
     pub lens: bool,
+    pub baked: bool,
     pub dark: bool,
     pub follows_system: bool,
     pub radius: Option<f64>,
@@ -68,4 +69,31 @@ pub fn glass_fill(
         0.97
     };
     fill
+}
+
+impl GlassStyle {
+    pub(super) fn baked_fill(self, theme: &Theme) -> Rgba {
+        let color = if self.dark && self.tint.is_none() {
+            [0., 0., 0., 0.12 + self.strength * 0.6]
+        } else {
+            glass_fill(theme, self.dark, self.tint, self.strength, false)
+        };
+        color.map(|c| (c * 255.).round() / 255.)
+    }
+}
+
+#[test]
+fn baked_glass_quantizes_the_coat_and_uses_translucent_black_without_a_dark_tint() {
+    let theme = Theme::standard(false);
+    let mut style = GlassStyle {
+        baked: true, lens: false, dark: true, follows_system: false, radius: Some(10.),
+        tint: None, strength: 0.3, border: true, shadow: false, force_blur: false,
+        custom_tint: false, clip: false, clear: false,
+    };
+    assert_eq!(style.baked_fill(&theme), [0., 0., 0., 77. / 255.]);
+    style.tint = Some([36. / 255., 129. / 255., 204. / 255., 0.96]);
+    assert_eq!(style.baked_fill(&theme), [36., 126., 198., 240.].map(|v| v / 255.));
+    style.dark = false;
+    style.tint = Some([0., 0., 0., 0.25]);
+    assert_eq!(style.baked_fill(&theme), [191., 191., 191., 247.].map(|v| v / 255.));
 }

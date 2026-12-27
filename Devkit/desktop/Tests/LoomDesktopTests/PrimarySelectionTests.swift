@@ -76,14 +76,6 @@ final class PrimarySelectionTests: DesktopTextTestCase {
         XCTAssertEqual(offered, ["alpha beta"])
     }
 
-    func testASecretFieldOffersNothingByKey() throws {
-        let screen = try open("TextField(\"Name\", text: $shown).secure().id(\"name\").frame(width: 300, height: 40)")
-        press(screen, right)
-        screen.key("home", modifiers: 1)
-        screen.key("a", modifiers: 16)
-        XCTAssertEqual(offered, [])
-    }
-
     func testAMouseSelectionInTextIsOffered() throws {
         let screen = try open()
         let end = try XCTUnwrap(screen.type.placed(element(screen, "text")).rects(0..<10).first).maxX
@@ -129,6 +121,9 @@ final class PrimarySelectionTests: DesktopTextTestCase {
             screen.type("hidden")
             for clicks in 1...3 { press(screen, left, to: right, clicks: clicks) }
             press(screen, left, clicks: 2)
+            press(screen, right)
+            screen.key("home", modifiers: 1)
+            screen.key("a", modifiers: 16)
         }
         XCTAssertEqual(offered, [])
     }
@@ -150,7 +145,7 @@ final class PrimarySelectionTests: DesktopTextTestCase {
     }
 
     func testAMiddleClickNeedsAFieldThatTakesText() throws {
-        for body in [field + ".disabled(true)", field + ".busy(true)", "Rect().frame(width: 300, height: 40).onTap { emit(\"tap\") }", "Text(shown).selectable()"] {
+        for body in [field + ".disabled(true)", field + ".busy(true)", field + ".takesFocus(false)", "Rect().frame(width: 300, height: 40).onTap { emit(\"tap\") }", "Text(shown).selectable()"] {
             let screen = try open(body)
             press(screen, left, button: 2)
             XCTAssertFalse(screen.editing)
@@ -173,12 +168,5 @@ final class PrimarySelectionTests: DesktopTextTestCase {
         press(screen, CGPoint(x: 286, y: 20))
         XCTAssertEqual(events, ["search "])
         XCTAssertEqual(offered, ["alpha beta"])
-    }
-
-    func testAMiddleClickLeavesAFieldThatDeclinesTheFocus() throws {
-        let screen = try open("TextField(\"Name\", text: $shown).frame(width: 300, height: 40).takesFocus(false)")
-        press(screen, left, button: 2)
-        XCTAssertFalse(screen.editing)
-        XCTAssertEqual(pastes, 0)
     }
 }

@@ -210,82 +210,11 @@ impl DocumentScene {
                 .update_navigation(&mut self.driver.navigation);
         }
         let values = session.values();
-        let text = |i: usize| match *args.get(i)? {
-            Value::String(id) => values.string(id).ok(),
-            _ => None,
-        };
-        let snapshot = self.driver.scene.snapshot();
-        let named = |i| snapshot.authored(self.grid_sources.names.first(text(i)?)?.1);
-        let float = |i: usize| {
-            values
-                .double(*args.get(i)?)
-                .map(|v| v as f32)
-                .filter(|v| v.is_finite())
-        };
-        match name {
-            "g3d.clips" | "g3d.joints" => {
-                let r = named(0)
-                    .and_then(|id| snapshot.model(id))
-                    .and_then(|m| self.driver.resources.get(&m));
-                return Some(GameAnswer::Names(
-                    r.map(|a| {
-                        if name == "g3d.clips" {
-                            &a.clips
-                        } else {
-                            &a.joints
-                        }
-                    })
-                    .cloned()
-                    .unwrap_or_default(),
-                ));
-            }
-            "g3d.tickBudget" => {
-                let b = &self.driver.budget;
-                return Some(GameAnswer::TickBudget {
-                    budget_ms: b.budget_ms,
-                    last_ms: b.last_ms,
-                    max_ms: b.max_ms,
-                    frozen: b.frozen,
-                    diagnostic: b.diagnostic.clone(),
-                });
-            }
-            "g3d.time" => {
-                return Some(GameAnswer::Time(
-                    (self.driver.time * 10000.).round() / 10000.,
-                ));
-            }
-            "g3d.position" => {
-                return Some(GameAnswer::Point(rounded(xyz(snapshot
-                    .get(named(0)?)?
-                    .world[3]))));
-            }
-            "g3d.hit" => {
-                let src = named(0)?;
-                let group = self.grid_sources.tags.entries.get(text(1)?)?;
-                let hit = snapshot.hit_in(
-                    src,
-                    float(2).unwrap_or(0.),
-                    group.values().filter_map(|&key| snapshot.authored(key)),
-                )?;
-                return Some(GameAnswer::Node(self.name_of(&snapshot, hit).into()));
-            }
-            "g3d.pick" => {
-                let (projection, size) = self.driver.view?;
-                let (o, d) = projection.ray([float(0)? as f64, float(1)? as f64], size)?;
-                let (id, position) = snapshot.pick(o, d, |_| true)?;
-                let id = self.name_of(&snapshot, id).to_owned();
-                return Some(
-                    if args.get(2).is_some_and(|&v| values.truth(v) == Ok(true)) {
-                        GameAnswer::Pick {
-                            id,
-                            point: position.map(f64::from),
-                        }
-                    } else {
-                        GameAnswer::Node(id)
-                    },
-                );
-            }
-            _ => (),
+        if !matches!(
+            name,
+            "g3d.navPath" | "g3d.navNearest" | "g3d.path" | "g3d.reachable" | "g3d.nearestFree"
+        ) {
+            return self.world_query(values, name, args);
         }
         let n = |i| args.get(i).and_then(|&v| number(values, v));
         let pos = |i| Some([n(i)?, n(i + 1)?, n(i + 2)?]);
@@ -359,5 +288,86 @@ impl DocumentScene {
             .grids
             .answer(id, limits, query, n(radius).unwrap_or(0.))
             .map(GameAnswer::Grid)
+    }
+
+    pub fn world_query(
+        &self,
+        values: Values<'_>,
+        name: &str,
+        args: &[Value],
+    ) -> Option<GameAnswer> {
+        let text = |i: usize| match *args.get(i)? {
+            Value::String(id) => values.string(id).ok(),
+            _ => None,
+        };
+        let snapshot = self.driver.scene.snapshot();
+        let named = |i| snapshot.authored(self.grid_sources.names.first(text(i)?)?.1);
+        let float = |i: usize| {
+            values
+                .double(*args.get(i)?)
+                .map(|v| v as f32)
+                .filter(|v| v.is_finite())
+        };
+        match name {
+            "g3d.clips" | "g3d.joints" => {
+                let r = named(0)
+                    .and_then(|id| snapshot.model(id))
+                    .and_then(|m| self.driver.resources.get(&m));
+                Some(GameAnswer::Names(
+                    r.map(|a| {
+                        if name == "g3d.clips" {
+                            &a.clips
+                        } else {
+                            &a.joints
+                        }
+                    })
+                    .cloned()
+                    .unwrap_or_default(),
+                ))
+            }
+            "g3d.tickBudget" => {
+                let b = &self.driver.budget;
+                Some(GameAnswer::TickBudget {
+                    budget_ms: b.budget_ms,
+                    last_ms: b.last_ms,
+                    max_ms: b.max_ms,
+                    frozen: b.frozen,
+                    diagnostic: b.diagnostic.clone(),
+                })
+            }
+            "g3d.time" => Some(GameAnswer::Time(
+                (self.driver.time * 10000.).round() / 10000.,
+            )),
+            "g3d.position" => Some(GameAnswer::Point(rounded(xyz(snapshot
+                .get(named(0)?)?
+                .world[3])))),
+            "g3d.hit" => {
+                let src = named(0)?;
+                let group = self.grid_sources.tags.entries.get(text(1)?)?;
+                let hit = snapshot.hit_in(
+                    src,
+                    float(2).unwrap_or(0.),
+                    group.values().filter_map(|&key| snapshot.authored(key)),
+                )?;
+                Some(GameAnswer::Node(self.name_of(&snapshot, hit).into()))
+            }
+            "g3d.pick" => {
+                let (projection, size) = self.driver.view?;
+                let (o, d) = projection.ray([float(0)? as f64, float(1)? as f64], size)?;
+                let (id, position) = snapshot.pick(o, d, |_| true)?;
+                let id = self.name_of(&snapshot, id).to_owned();
+                Some(
+                    if args.get(2).is_some_and(|&v| values.truth(v) == Ok(true)) {
+                        GameAnswer::Pick {
+                            id,
+                            point: position.map(f64::from),
+                        }
+                    } else {
+                        GameAnswer::Node(id)
+                    },
+                )
+            }
+            _ => None,
+        }
     }
 }

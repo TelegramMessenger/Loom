@@ -191,6 +191,13 @@ fn solid_batches_validate_every_layer_and_operation() {
     assert_eq!(bound.hosted_picture(layer.instance).unwrap().handle, 1);
     assert!(bound.hosted_picture(layer.instance + 1).is_none());
     assert_eq!(Input::Runtime(bound).validated_solid_clip(), Ok(None));
+    let exit = loom_render::bindings::Prepared {
+        departing_pictures: &[(true, picture)],
+        ..Default::default()
+    };
+    assert_eq!(Input::Runtime(RuntimeFrame {
+        display: &display, resources: &exit,
+    }).validated_solid_clip(), Ok(None));
     display.layers[1].clip.x = 1.;
     assert_eq!(solid(&display), Ok(None));
     display.layers[1].clip.x = 0.;
@@ -485,6 +492,34 @@ fn display_preserves_mirrored_zero_and_directional_text_alignment() {
     assert!(left.iter().any(|&(i, x, a)| x == 0
         && a == Align::Start
         && right.contains(&(i, (-0f64).to_bits(), Align::End))));
+}
+
+#[test]
+fn entering_media_only_asks_for_visible_frames() {
+    use loom_render::page_paint::PagePaint;
+    use loom_runtime::{display::Stage, model::SlotId, session::{Event, Input}};
+
+    let hex = "4c4f4f4d060008000776697369626c65056669727374056f74686572046e6f6e650574686972641467726f7740302e312f302e322f656173654f7574137374727563747572616c416e696d6174696f6e01010700010101000101010000061700031d0005020a0003300b000330001700041d0005030a0003300b00033033000504001700041d0005050a0003300b0003303300050600130000030001020f000126010001030200000104050000080004333333333333d33f00";
+    let data: Vec<u8> = (0..hex.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i+2], 16).unwrap())
+        .collect();
+    let doc = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 100., height: 100. };
+    let mut display = Display::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    page.display_at(Stage::at(0.), size, Grid::default(), &mut display);
+    session.step(&[Event::Set(SlotId(0), Input::Bool(true))]).unwrap();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let source = PagePaint::new(&session);
+    for (time, expected) in [(0., &["other"][..]), (0.1, &["first", "other", "third"][..]), (1., &["first", "other", "third"][..])] {
+        page.display_at(Stage::at(time), size, Grid::default(), &mut display);
+        let names: Vec<_> = source.presented_media(&page, &display)
+            .map(|entry| entry.unwrap().1.source.to_string())
+            .collect();
+        assert_eq!(names, expected);
+    }
 }
 
 #[test]
@@ -867,4 +902,72 @@ fn an_idle_parent_observes_child_frames_assets_replacement_and_removal() {
     assert_ne!(replaced.resources, avatar.resources);
     let removed = clock.apply(moved, &[]).unwrap();
     assert_ne!(replaced.resources, removed.resources);
+}
+
+#[test]
+fn primary_scene_answers_world_queries_and_ticks_before_the_next_layout() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    let libraries = Libraries::standard();
+    let source = r#"
+import g3d
+state x = 0
+state elapsed = 0
+state countTicks = 0
+on tick(dt) {
+    x = g3d.position("cube")[0]
+    elapsed = g3d.time()
+    countTicks += 1
+}
+Scene3D(shadows: false) {
+    Mesh(.box).position([2, 0, 0]).id("cube")
+}.frame(width: 64, height: 64)
+"#;
+    let bytes = loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface {
+        viewport: Size {
+            width: 64.,
+            height: 64.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes
+        .prepare_frame(&page.snapshot().unwrap(), 1., true)
+        .unwrap();
+    assert_eq!(scenes.images().len(), 1);
+    for (now, ticks, time) in [
+        (0., 0., 0.),
+        (1. / 120., 0., 0.),
+        (1. / 60., 1., 0.0167),
+        (1. / 60., 1., 0.0167),
+        (2. / 60., 2., 0.0333),
+    ] {
+        let frame = page
+            .step(&[], &[], Surface { now, ..surface }, &mut Lines)
+            .unwrap();
+        let state = frame.session.state();
+        let number = |index: usize| frame.session.values().double(state[index]).unwrap();
+        assert_eq!(number(2), ticks);
+        assert_eq!(number(1), time);
+        assert_eq!(number(0), if ticks == 0. { 0. } else { 2. });
+        scenes.prepare_frame(&frame, 1., true).unwrap();
+    }
 }

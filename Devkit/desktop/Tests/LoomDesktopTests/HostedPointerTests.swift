@@ -56,8 +56,7 @@ final class HostedPointerTests: HostedStageTestCase {
 
     private func rightClick(_ x: Float, _ y: Float) -> [String] {
         heard = []
-        mouse(1, x, y, 1, 1, 0)
-        mouse(2, x, y, 1, 1, 0)
+        click(x, y, button: 1)
         draw()
         return heard.filter { !$0.contains("hover") }
     }
@@ -114,13 +113,9 @@ final class HostedPointerTests: HostedStageTestCase {
     func testARowKeepsItsHoverOverTheViewItHosts() throws {
         for kid in [Self.plain, "Media(\"deep\").fillWidth().fillHeight()"] {
             try show(Self.row, ["kid": kid, "deep": Self.plain])
-            XCTAssertEqual(move(200, 50), ["page hover true"])
-            XCTAssertEqual(move(50, 50), [])
-            XCTAssertEqual(move(60, 60), [])
-            XCTAssertEqual(move(200, 50), [])
-            XCTAssertEqual(move(50, 50), [])
-            XCTAssertEqual(move(50, 200), ["page hover false"])
-            XCTAssertEqual(move(50, 50), ["page hover true"])
+            for (x, y, change) in [(200, 50, ["true"]), (50, 50, []), (60, 60, []), (200, 50, []), (50, 50, []), (50, 200, ["false"]), (50, 50, ["true"])] as [(Float, Float, [String])] {
+                XCTAssertEqual(move(x, y), change.map { "page hover \($0)" }, "\(x) \(y)")
+            }
             heard = []
             mouse(3, 0, 0, 0, 0, 0)
             draw()
@@ -131,25 +126,17 @@ final class HostedPointerTests: HostedStageTestCase {
 
     func testTheHostedViewHearsItsOwnHoverToo() throws {
         try show(Self.row, ["kid": Self.busy])
-        XCTAssertEqual(move(200, 50), ["page hover true"])
-        XCTAssertEqual(move(50, 25), ["kid hover true"])
-        XCTAssertEqual(move(50, 75), ["kid hover false"])
-        XCTAssertEqual(move(50, 25), ["kid hover true"])
-        XCTAssertEqual(move(50, 200).sorted(), ["kid hover false", "page hover false"])
+        for (x, y, changes) in [(200, 50, ["page hover true"]), (50, 25, ["kid hover true"]), (50, 75, ["kid hover false"]), (50, 25, ["kid hover true"]), (50, 200, ["kid hover false", "page hover false"])] as [(Float, Float, [String])] {
+            XCTAssertEqual(move(x, y).sorted(), changes, "\(x) \(y)")
+        }
     }
 
     func testTheCursorOfTheRowStaysOverAViewWithoutOne() throws {
         try show(Self.row, ["kid": Self.busy])
-        _ = move(200, 50)
-        XCTAssertEqual(cursor, CursorName.kind("pointer"))
-        _ = move(50, 75)
-        XCTAssertEqual(cursor, CursorName.kind("pointer"))
-        _ = move(50, 25)
-        XCTAssertEqual(cursor, CursorName.kind("crosshair"))
-        _ = move(200, 50)
-        XCTAssertEqual(cursor, CursorName.kind("pointer"))
-        _ = move(200, 200)
-        XCTAssertEqual(cursor, 0)
+        for (x, y, name) in [(200, 50, "pointer"), (50, 75, "pointer"), (50, 25, "crosshair"), (200, 50, "pointer"), (200, 200, nil)] as [(Float, Float, String?)] {
+            _ = move(x, y)
+            XCTAssertEqual(cursor, name.map(CursorName.kind) ?? 0, "\(x) \(y)")
+        }
     }
 
     func testTheTooltipOfTheRowShowsOverAViewWithoutOne() throws {
@@ -279,6 +266,32 @@ final class HostedPointerTests: HostedStageTestCase {
         XCTAssertEqual(rightClick(200, 150), ["page card menu"])
     }
 
+    func testAPageWhoseContentLiesOverItsViewsTakesOnlyWhatItUses() throws {
+        let tap = ".onTap { emit(\"tap\") }"
+        for (z, part, taken, wheel) in [(0, tap, ["kid tap"], 30), (1, tap, ["page tap"], 0), (1, ".onMenu { emit(\"menu\") }", ["page menu"], 0), (1, "", [], 0), (1, ".hitThrough()", ["kid tap"], 30)] as [(CGFloat, String, [String], CGFloat)] {
+            let page = try show("ZStack(alignment: .topLeading) { Media(\"field\").fillWidth().fillHeight(); Rect().fill(\"#80000000\").frame(width: 20, height: 100)\(part) }.fillWidth().fillHeight()", [
+                "field": "ZStack(alignment: .topLeading) { Media(\"kid\").frame(width: 100, height: 100) }.fillWidth().fillHeight()",
+                "kid": "ScrollView { VStack(spacing: 0) { \(Self.busy)\nRect().frame(width: 100, height: 100) } }.frame(width: 100, height: 100).id(\"list\").onDrop { emit(\"drop\") }",
+            ])
+            page.contentLayer.zPosition = z
+            draw(3)
+            XCTAssertEqual(move(50, 25), ["kid hover true"], "\(z) \(part)")
+            XCTAssertEqual(cursor, CursorName.kind("crosshair"), "\(z) \(part)")
+            XCTAssertEqual(rightClick(50, 25), ["kid menu 50 25"], "\(z) \(part)")
+            XCTAssertEqual(pressAndMove(50).last, "kid tap", "\(z) \(part)")
+            XCTAssertEqual((pressAndMove(10) + rightClick(10, 75)).filter { !$0.contains("hover") }, taken, "\(z) \(part)")
+            stage.screen.files = ["/tmp/a"]
+            stage.screen.dropFiles(at: CGPoint(x: 10, y: 50))
+            XCTAssertEqual(heard.last, "kid drop", "\(z) \(part)")
+            for (x, offset) in [(10, wheel), (50, wheel + 30)] as [(Float, CGFloat)] {
+                LoomDesktop.scroll(x, 50, 0, -30, true)
+                draw()
+                XCTAssertEqual(hosted["kid"]?.element(id: "list")?.scrollOffset.y, offset, "\(z) \(part)")
+            }
+            page.removeFromSuperview()
+        }
+    }
+
     func testAHostedViewThatDeclinesThePointLeavesEverythingToTheRow() throws {
         try show(Self.row, ["kid": Self.busy])
         hosted["kid"]?.allowsHitTest = { _ in false }
@@ -289,12 +302,13 @@ final class HostedPointerTests: HostedStageTestCase {
 
     private static let tippedKid = "Rect().fillWidth().fillHeight().onTap { emit(\"tap\") }.tooltip(\"kid tip\")"
 
-    private func showList(_ kid: String, first: String? = nil) throws -> Screen {
+    private func showList(_ kid: String, first: String? = nil, row: String = "", passes: Bool = true) throws -> Screen {
         let page = try show("""
         ScrollView { VStack(spacing: 0) {
-            for i in range(8) key i { HStack(spacing: 0) { Media("kid\\(i)").frame(width: 100, height: 60); Rect().frame(width: 300, height: 60) }.tooltip("row \\(i)") }
+            for i in range(8) key i { HStack(spacing: 0) { Media("kid\\(i)").frame(width: 100, height: 60); Rect().frame(width: 300, height: 60) }\(row).tooltip("row \\(i)") }
         } }.frame(width: 400, height: 300)
         """, Dictionary(uniqueKeysWithValues: (0..<8).map { ("kid\($0)", $0 == 0 ? first ?? kid : kid) }))
+        for (name, view) in hosted where name != "page" { view.passesThroughNonInteractive = passes }
         return try XCTUnwrap(page.surface as? Screen)
     }
 
@@ -302,10 +316,15 @@ final class HostedPointerTests: HostedStageTestCase {
         stage.screen.nestedScreens.compactMap { $0.tooltip?.text }
     }
 
-    func testAReleaseOverAnotherRowShowsOnlyTheTooltipOfItsView() throws {
-        _ = try showList(Self.tippedKid)
-        _ = move(50, 30)
+    private func rest(_ x: Float, _ y: Float) -> [String] {
+        _ = move(x, y)
         draw(3, step: 0.5)
+        return tips
+    }
+
+    func testAReleaseOverAnotherRowShowsOnlyTheTooltipOfItsView() throws {
+        _ = try showList(Self.tippedKid, passes: false)
+        _ = rest(50, 30)
         mouse(1, 50, 30, 0, 1, 0)
         mouse(0, 50, 90, 1, 1, 0)
         mouse(2, 50, 90, 0, 1, 0)
@@ -315,10 +334,7 @@ final class HostedPointerTests: HostedStageTestCase {
 
     func testAWheelOverAViewWithATooltipShowsNoneOfTheRow() throws {
         _ = try showList(Self.tippedKid)
-        for (name, view) in hosted where name != "page" { view.passesThroughNonInteractive = true }
-        _ = move(50, 30)
-        draw(3, step: 0.5)
-        XCTAssertEqual(tips, ["kid tip"])
+        XCTAssertEqual(rest(50, 30), ["kid tip"])
         _ = LoomDesktop.scroll(50, 30, 0, -20, false)
         for _ in 0..<4 {
             draw(1, step: 0.5)
@@ -329,10 +345,7 @@ final class HostedPointerTests: HostedStageTestCase {
     func testAViewThatScrollsUnderTheRestingPointerIsHoveredInsteadOfItsRow() throws {
         for glides in [false, true] {
             let page = try showList(Self.tippedKid, first: Self.plain)
-            for (name, view) in hosted where name != "page" { view.passesThroughNonInteractive = true }
-            _ = move(50, 30)
-            draw(3, step: 0.5)
-            XCTAssertEqual(tips, ["row 0"])
+            XCTAssertEqual(rest(50, 30), ["row 0"])
             LoomDesktop.scroll(50, 30, 0, glides ? -6 : -40, glides)
             if glides { XCTAssertTrue(stage.screen.glide(CGPoint(x: 50, y: 30), dx: 0, dy: -34)) }
             for _ in 0..<4 {
@@ -348,7 +361,6 @@ final class HostedPointerTests: HostedStageTestCase {
 
     func testAPressKeepsItsViewWhenTheRowsMoveUnderIt() throws {
         _ = try showList(Self.tippedKid, first: Self.plain + ".onHover { emit(\"hover\", hovering) }.onTap { emit(\"tap\") }")
-        for (name, view) in hosted where name != "page" { view.passesThroughNonInteractive = true }
         XCTAssertEqual(move(50, 30), ["kid0 hover true"])
         mouse(1, 50, 30, 0, 1, 0)
         LoomDesktop.scroll(50, 30, 0, -40, false)
@@ -362,12 +374,7 @@ final class HostedPointerTests: HostedStageTestCase {
     }
 
     func testRowsThatMoveUnderAPressAreNotHoveredUntilItEnds() throws {
-        try show("""
-        ScrollView { VStack(spacing: 0) {
-            for i in range(8) key i { HStack(spacing: 0) { Media("kid\\(i)").frame(width: 100, height: 60); Rect().frame(width: 300, height: 60) }.onHover { emit("hover", i, hovering) }.tooltip("row \\(i)") }
-        } }.frame(width: 400, height: 300)
-        """, Dictionary(uniqueKeysWithValues: (0..<8).map { ("kid\($0)", Self.plain + ".onTap { emit(\"tap\") }") }))
-        for (name, view) in hosted where name != "page" { view.passesThroughNonInteractive = true }
+        _ = try showList(Self.plain + ".onTap { emit(\"tap\") }", row: ".onHover { emit(\"hover\", i, hovering) }")
         XCTAssertEqual(move(50, 30), ["page hover 0 true"])
         mouse(1, 50, 30, 0, 1, 0)
         heard = []
@@ -389,9 +396,7 @@ final class HostedPointerTests: HostedStageTestCase {
         on go() { shown = false }
         VStack(spacing: 0) { if shown { Media("kid").frame(width: 100, height: 100) }; Rect().frame(width: 100, height: 100) }.frame(width: 400, height: 300, alignment: .topLeading)
         """, ["kid": "Rect().fillWidth().fillHeight().tooltip(\"kid tip\")"])
-        _ = move(50, 50)
-        draw(3, step: 0.5)
-        XCTAssertEqual(tips, ["kid tip"])
+        XCTAssertEqual(rest(50, 50), ["kid tip"])
         var frames = 0
         let shown = try picture { frames += 1 }
         let last = frames
@@ -411,18 +416,22 @@ final class HostedPointerTests: HostedStageTestCase {
         }
     }
 
-    func testViewsThatNameEachOtherEndThePinch() throws {
+    private func showACircle() throws -> CGPoint {
         try show("Media(\"kid\").frame(width: 100, height: 100)", ["kid": Self.plain])
         let kid = try XCTUnwrap(hosted["kid"]), page = try XCTUnwrap(hosted["page"])
         kid.nextResponder = page
         page.nextResponder = kid
+        return kid.convert(CGPoint(x: 50, y: 50), to: nil)
+    }
+
+    func testViewsThatNameEachOtherEndThePinch() throws {
+        let point = try showACircle()
         for (name, view) in hosted {
             view.onHostMagnify = { [weak self] _ in
                 self?.heard.append(name)
                 return false
             }
         }
-        let point = kid.convert(CGPoint(x: 50, y: 50), to: nil)
         stage.screen.pinch(point, by: 0, .began)
         XCTAssertEqual(Array(heard.prefix(2)), ["kid", "page"])
         XCTAssertLessThanOrEqual(heard.count, 4)
@@ -431,26 +440,18 @@ final class HostedPointerTests: HostedStageTestCase {
     }
 
     func testViewsThatNameEachOtherEndTheTurn() throws {
-        try show("Media(\"kid\").frame(width: 100, height: 100)", ["kid": Self.plain])
-        let kid = try XCTUnwrap(hosted["kid"]), page = try XCTUnwrap(hosted["page"])
-        kid.nextResponder = page
-        page.nextResponder = kid
-        let point = kid.convert(CGPoint(x: 50, y: 50), to: nil)
+        let point = try showACircle()
         for phase in [Screen.Pinch.began, .changed, .ended] { stage.screen.twist(point, by: 1, phase) }
     }
 
     func testViewsThatNameEachOtherEndTheRightClick() throws {
-        try show("Media(\"kid\").frame(width: 100, height: 100)", ["kid": Self.plain])
-        let kid = try XCTUnwrap(hosted["kid"]), page = try XCTUnwrap(hosted["page"])
-        kid.nextResponder = page
-        page.nextResponder = kid
+        let point = try showACircle()
         for (name, view) in hosted {
             view.onHostSecondaryPointer = { [weak self] event, _ in
                 if event.eventKind == .secondaryDown { self?.heard.append(name) }
                 return false
             }
         }
-        let point = kid.convert(CGPoint(x: 50, y: 50), to: nil)
         let asked = rightClick(Float(point.x), Float(point.y))
         XCTAssertEqual(Array(asked.prefix(2)), ["kid", "page"])
         XCTAssertLessThanOrEqual(asked.count, 4)
@@ -459,10 +460,7 @@ final class HostedPointerTests: HostedStageTestCase {
     func testARightClickOnSelectedTextUnderAHostedViewKeepsTheSelection() throws {
         for kid in ["", "; Media(\"kid\").frame(width: 100, height: 100)"] {
             let view = try show("ZStack(alignment: .topLeading) { Text(\"wonderfulwonderfulwonderful\").fontSize(30).selectable()\(kid) }.frame(width: 400, height: 300, alignment: .topLeading)", ["kid": Self.plain])
-            for clicks: UInt32 in [1, 2] {
-                mouse(1, 200, 18, 0, clicks, 0)
-                mouse(2, 200, 18, 0, clicks, 0)
-            }
+            for clicks: UInt32 in [1, 2] { click(200, 18, clicks: clicks) }
             draw(2)
             let page = try XCTUnwrap(view.surface as? Screen)
             XCTAssertEqual(page.painter.selection?.selected, "wonderfulwonderfulwonderful")
@@ -478,10 +476,7 @@ final class HostedPointerTests: HostedStageTestCase {
         let around = "ZStack(alignment: .topLeading) { Text(\"wonderfulwonderfulwonderful\").fontSize(30).selectable(); Media(\"kid\").frame(width: 100, height: 100) }.frame(width: 400, height: 300, alignment: .topLeading)"
         for (kid, deep) in [(link, Self.plain), (Self.plain + ".onMenu { emit(\"menu\") }", Self.plain), ("ZStack(alignment: .topLeading) { \(link); Media(\"deep\").frame(width: 100, height: 100) }", Self.plain)] {
             let view = try show(around, ["kid": kid, "deep": deep])
-            for clicks: UInt32 in [1, 2] {
-                mouse(1, 200, 18, 0, clicks, 0)
-                mouse(2, 200, 18, 0, clicks, 0)
-            }
+            for clicks: UInt32 in [1, 2] { click(200, 18, clicks: clicks) }
             draw(2)
             let page = try XCTUnwrap(view.surface as? Screen), hosted = try XCTUnwrap(self.hosted["kid"]?.surface as? Screen)
             XCTAssertEqual(page.painter.selection?.selected, "wonderfulwonderfulwonderful")
@@ -489,8 +484,7 @@ final class HostedPointerTests: HostedStageTestCase {
             XCTAssertNil(page.painter.selection, kid)
             XCTAssertEqual(hosted.painter.selection?.selected, kid.contains("example.com") ? "wonderful" : nil, kid)
             XCTAssertEqual(heard, kid.contains("onMenu") ? ["kid menu"] : [])
-            mouse(1, 390, 290, 0, 1, 0)
-            mouse(2, 390, 290, 0, 1, 0)
+            click(390, 290)
             view.removeFromSuperview()
             draw(2)
         }
@@ -514,10 +508,7 @@ final class HostedPointerTests: HostedStageTestCase {
             Media("kid").frame(width: 100, height: 100)
         }.frame(width: 400, height: 300, alignment: .topLeading)
         """, ["kid": "VStack(alignment: .leading, spacing: 0) { Text(\"hosted\").fontSize(20).selectable(); Rect().frame(width: 100, height: 60) }"])
-        for clicks: UInt32 in [1, 2] {
-            mouse(1, 20, 12, 0, clicks, 0)
-            mouse(2, 20, 12, 0, clicks, 0)
-        }
+        for clicks: UInt32 in [1, 2] { click(20, 12, clicks: clicks) }
         draw(2)
         let page = try XCTUnwrap(hosted["page"]?.surface as? Screen), kid = try XCTUnwrap(hosted["kid"]?.surface as? Screen)
         XCTAssertEqual(kid.painter.selection?.selected, "hosted")

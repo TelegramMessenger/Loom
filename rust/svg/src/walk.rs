@@ -1,4 +1,7 @@
+use std::cell::Cell;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
+use std::thread::LocalKey;
 
 use crate::Error;
 use crate::build::Builder;
@@ -14,28 +17,32 @@ pub(crate) struct Visit {
     pub extra: Transform,
 }
 
+pub(crate) struct Masked {
+    pub e: usize,
+    pub target: usize,
+    pub space: Transform,
+    pub previous: Option<usize>,
+    pub start: usize,
+}
+
+pub(crate) struct Filtered {
+    pub filters: Vec<Filter>,
+    pub groups: Vec<usize>,
+    pub start: usize,
+    pub place: Transform,
+}
+
 pub(crate) enum Task {
-    Visit(Visit),
+    Visit(Box<Visit>),
     Font(f64),
     Boxed,
-    Masked {
-        e: usize,
-        target: usize,
-        space: Transform,
-        previous: Option<usize>,
-        start: usize,
-    },
-    Filtered {
-        filters: Vec<Filter>,
-        groups: Vec<usize>,
-        start: usize,
-        place: Transform,
-    },
+    Masked(Box<Masked>),
+    Filtered(Box<Filtered>),
     Closing {
         groups: Vec<usize>,
         viewport: (f64, f64),
     },
-    Group(Box<Group>),
+    Group,
 }
 
 pub(crate) struct Group {
@@ -58,37 +65,33 @@ impl<'a> Builder<'a> {
         extra: Transform,
     ) -> Result<(), Error> {
         let base = self.work.len();
-        self.work.push(Task::Visit(Visit {
-            e,
-            root,
-            parent: Rc::new(parent.clone()),
-            pending,
-            extra,
-        }));
-        self.run(base)
+        let first = self.visit(e, root, parent, pending, extra).err();
+        self.run(base, first)
     }
 
-    fn run(&mut self, base: usize) -> Result<(), Error> {
-        let mut failure = None;
+    fn run(&mut self, base: usize, mut failure: Option<Error>) -> Result<(), Error> {
         while self.work.len() > base {
-            let result = match self.work.pop() {
-                Some(Task::Visit(visit)) if failure.is_none() => self.visit(visit),
-                Some(Task::Group(mut group))
-                    if failure.is_none() && group.next < group.children.len() =>
+            let result = match self.work.last() {
+                Some(Task::Group)
+                    if failure.is_none()
+                        && self
+                            .groups
+                            .last()
+                            .is_some_and(|g| g.next < g.children.len()) =>
                 {
-                    let visit = Visit {
-                        e: group.children[group.next],
-                        root: false,
-                        parent: Rc::clone(&group.style),
-                        pending: group.pending,
-                        extra: Transform::IDENTITY,
-                    };
-                    group.next += 1;
-                    self.work.push(Task::Group(group));
-                    self.visit(visit)
+                    self.next_child()
                 }
-                Some(Task::Visit(_)) | None => Ok(()),
-                Some(task) => self.leave(task, failure.is_none()),
+                _ => match self.work.pop() {
+                    Some(Task::Visit(visit)) if failure.is_none() => self.visit(
+                        visit.e,
+                        visit.root,
+                        &visit.parent,
+                        visit.pending,
+                        visit.extra,
+                    ),
+                    Some(Task::Visit(_)) | None => Ok(()),
+                    Some(task) => self.leave(task, failure.is_none()),
+                },
             };
             if let Err(error) = result
                 && failure.is_none()
@@ -97,6 +100,16 @@ impl<'a> Builder<'a> {
             }
         }
         failure.map_or(Ok(()), Err)
+    }
+
+    fn next_child(&mut self) -> Result<(), Error> {
+        let Some(group) = self.groups.last_mut() else {
+            return Ok(());
+        };
+        let child = group.children[group.next];
+        group.next += 1;
+        let (parent, pending) = (Rc::clone(&group.style), group.pending);
+        self.visit(child, false, &parent, pending, Transform::IDENTITY)
     }
 
     fn leave(&mut self, task: Task, ok: bool) -> Result<(), Error> {
@@ -110,13 +123,14 @@ impl<'a> Builder<'a> {
                 self.box_clip_depth -= 1;
                 Ok(())
             }
-            Task::Masked {
-                e,
-                target,
-                space,
-                previous,
-                start,
-            } => {
+            Task::Masked(masked) => {
+                let Masked {
+                    e,
+                    target,
+                    space,
+                    previous,
+                    start,
+                } = *masked;
                 let mut result = Ok(());
                 if ok {
                     self.masked = None;
@@ -126,12 +140,13 @@ impl<'a> Builder<'a> {
                 self.masked = previous;
                 result
             }
-            Task::Filtered {
-                filters,
-                groups,
-                start,
-                place,
-            } => {
+            Task::Filtered(filtered) => {
+                let Filtered {
+                    filters,
+                    groups,
+                    start,
+                    place,
+                } = *filtered;
                 let mut result = Ok(());
                 if ok {
                     self.filtered = None;
@@ -155,7 +170,10 @@ impl<'a> Builder<'a> {
                 self.viewport = viewport;
                 Ok(())
             }
-            Task::Group(group) => {
+            Task::Group => {
+                let Some(group) = self.groups.pop() else {
+                    return Ok(());
+                };
                 if !ok {
                     return Ok(());
                 }
@@ -167,6 +185,62 @@ impl<'a> Builder<'a> {
                     None => Ok(()),
                 }
             }
+        }
+    }
+}
+
+const KEPT: usize = 256;
+
+thread_local! {
+    static WORK: Cell<Vec<Task>> = const { Cell::new(Vec::new()) };
+    static GROUPS: Cell<Vec<Group>> = const { Cell::new(Vec::new()) };
+}
+
+pub(crate) struct Stack<T: 'static> {
+    items: Vec<T>,
+    home: &'static LocalKey<Cell<Vec<T>>>,
+}
+
+impl<T: 'static> Stack<T> {
+    fn take(home: &'static LocalKey<Cell<Vec<T>>>) -> Self {
+        Self {
+            items: home.take(),
+            home,
+        }
+    }
+}
+
+impl Stack<Task> {
+    pub fn work() -> Self {
+        Self::take(&WORK)
+    }
+}
+
+impl Stack<Group> {
+    pub fn groups() -> Self {
+        Self::take(&GROUPS)
+    }
+}
+
+impl<T: 'static> Deref for Stack<T> {
+    type Target = Vec<T>;
+
+    fn deref(&self) -> &Vec<T> {
+        &self.items
+    }
+}
+
+impl<T: 'static> DerefMut for Stack<T> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        &mut self.items
+    }
+}
+
+impl<T: 'static> Drop for Stack<T> {
+    fn drop(&mut self) {
+        self.items.clear();
+        if self.items.capacity() <= KEPT {
+            self.home.set(std::mem::take(&mut self.items));
         }
     }
 }

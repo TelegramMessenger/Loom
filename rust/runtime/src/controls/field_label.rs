@@ -1,25 +1,43 @@
 use super::field_style::{FieldHost, FieldStyle};
 use crate::display::{Display, DisplayLayer, Op, Rgba};
 use crate::layout::{
-    box_model::Size,
-    page::PageLayout,
+    box_model::{Insets, Size},
+    page::{PageLayout, TextHost, TextItem},
     style::{Align, flag},
     text::LineGrid,
     tree::{Kind, NIL, bit},
 };
 use crate::model::{Frame, Value};
-use crate::session::Session;
+use crate::session::{EvaluatedProperty, Session};
 use crate::values::{Error, Result};
 
+const TEXT: u16 = 0;
+const BINDING: u16 = 37;
 const LINE_LIMIT: u16 = 27;
 const PLACEHOLDER: u16 = 33;
 const DISABLED: u16 = 58;
+const STEPS: u16 = 65;
 const SECURE: u16 = 63;
 const PLACEHOLDER_LINES: u16 = 151;
 const PREFIX: u16 = 166;
 const SUFFIX: u16 = 175;
 const SECRET_FIELD: u16 = 241;
 const SECRET_TEXT: u16 = 244;
+
+fn mask(text: &str) -> Result<String> {
+    let count = if let Ok(count) = crate::operations::character_count(text) {
+        count as usize
+    } else {
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        let count = loom_text_tools::clusters(&units, 0..units.len()).len();
+        units.fill(0);
+        count
+    };
+    if count > crate::values::STRING_BYTES / "•".len() {
+        return Err(Error::Limit("field mask"));
+    }
+    Ok("•".repeat(count))
+}
 
 fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
     if !multiple_lines && text.contains('\n') {
@@ -31,14 +49,129 @@ fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
 
 #[derive(Clone, Copy)]
 pub struct FieldLines {
-    search: bool,
+    masked: bool,
+    kind: Kind,
     multiline: bool,
     placeholder_limit: Option<i64>,
 }
 
+fn strong_direction(paragraph: &str) -> Option<bool> {
+    let mut isolates = 0usize;
+    for c in paragraph.chars() {
+        match c as u32 {
+            0x2066..=0x2068 => isolates += 1,
+            0x2069 => isolates = isolates.saturating_sub(1),
+            _ if isolates != 0 => continue,
+            0x200e => return Some(false),
+            0x200f | 0x61c => return Some(true),
+            _ if c.is_ascii_alphabetic() => return Some(false),
+            _ if c.is_alphabetic()
+                && loom_regex::matches(c.encode_utf8(&mut [0; 4]), r"\p{L}") == Some(true) =>
+            {
+                return Some(matches!(c as u32,
+                    0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1efff
+                ));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn field_height(text_height: f64) -> f64 {
+    (text_height.ceil() + 12.).max(28.)
+}
+
+pub(crate) fn measure_field(
+    session: &Session<'_>,
+    instance: u32,
+    props: &[EvaluatedProperty],
+    max_width: f64,
+    padding: Insets,
+    host: &mut impl TextHost,
+) -> Option<Size> {
+    let values = session.values();
+    let get = |key| {
+        props
+            .iter()
+            .rev()
+            .find(|p| p.key == key && p.action.is_none())
+            .map(|p| p.value)
+    };
+    let limit = values.integer(get(PLACEHOLDER_LINES)?)?.max(0);
+    if limit == 1 || get(LINE_LIMIT).and_then(|v| values.integer(v)).unwrap_or(1) > 1 {
+        return None;
+    }
+    let Value::String(id) = get(PLACEHOLDER)? else {
+        return None;
+    };
+    let text = values.string(id).ok()?;
+    if text.is_empty() {
+        return None;
+    }
+    let width = if max_width.is_finite() {
+        max_width
+    } else {
+        200.
+    };
+    let inner = width + padding.horizontal() - padding.leading.max(10.) - 10.;
+    let item = TextItem {
+        text,
+        line_limit: limit,
+        instance,
+    };
+    let block = host.field_prompt(item, inner.max(1.), session, props)?;
+    Some(Size {
+        width,
+        height: field_height(block.size.height),
+    })
+}
+
 impl FieldLines {
+    pub fn measured_placeholder(kind: u8, limit: i64) -> Option<Self> {
+        (Kind::from_code(kind) == Some(Kind::TextField)).then_some(Self {
+            masked: false,
+            kind: Kind::TextField,
+            multiline: false,
+            placeholder_limit: Some(limit),
+        })
+    }
+
+    pub fn editing(self) -> bool {
+        self.multiline && self.placeholder_limit.is_none()
+    }
+
+    pub fn paragraph_directions<'a>(
+        text: &'a str,
+        starts: impl Iterator<Item = u32> + 'a,
+    ) -> impl Iterator<Item = bool> + 'a {
+        let mut paragraphs = text.split_inclusive([
+            '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+        ]);
+        let (mut end, mut rtl) = (0, false);
+        starts.map(move |start| {
+            while start as usize >= end {
+                let Some(paragraph) = paragraphs.next() else {
+                    break;
+                };
+                end += paragraph.len();
+                rtl = strong_direction(paragraph).unwrap_or(rtl);
+            }
+            rtl
+        })
+    }
+
+    pub fn dots(self, size: f64, weight: f64) -> Option<DotMetrics> {
+        let boldness = (weight - 400.) / 300.;
+        self.masked.then_some(DotMetrics {
+            diameter: size * (0.426 + 0.065 * boldness),
+            kern: size * (0.159 + 0.03 * boldness),
+            rise: size * 0.3525,
+        })
+    }
+
     pub fn text_field(self) -> bool {
-        !self.search
+        self.kind == Kind::TextField
     }
 
     pub fn width(self, available: f64) -> f64 {
@@ -81,6 +214,12 @@ impl FieldLines {
     }
 }
 
+pub struct DotMetrics {
+    pub diameter: f64,
+    pub kern: f64,
+    pub rise: f64,
+}
+
 pub struct FieldLabel {
     pub lines: Option<FieldLines>,
     pub text: String,
@@ -114,7 +253,9 @@ impl FieldLabel {
             .get(layer.element as usize)
             .ok_or(Error::InvalidReference)?;
         let search = node.kind == Kind::SearchField;
-        if !search && node.kind != Kind::TextField {
+        let token = node.kind == Kind::TokenField;
+        let plain = node.kind == Kind::TextField;
+        if !search && !token && !plain {
             return Ok(None);
         }
         let instance = session
@@ -136,12 +277,16 @@ impl FieldLabel {
                 .find(|p| p.key == key && p.action.is_none())
                 .map_or(Value::Null, |p| p.value)
         };
+        if token && super::tokens::read(values, get(STEPS))?.len() != 0 {
+            return Ok(None);
+        }
         let host_field = match get(SECRET_FIELD) {
             Value::String(id) => !values.string(id)?.is_empty(),
             Value::Null | Value::Bool(false) => false,
             _ => return Ok(None),
         };
-        if (!host_field && values.truth(get(SECURE))?) || values.truth(get(SECRET_TEXT))? {
+        let secure = values.truth(get(SECURE))?;
+        if values.truth(get(SECRET_TEXT))? {
             return Ok(None);
         }
         let text = |key| match get(key) {
@@ -150,11 +295,22 @@ impl FieldLabel {
         };
         let bound = if host_field {
             String::new()
+        } else if secure {
+            let value = props
+                .iter()
+                .rev()
+                .find(|p| matches!(p.key, TEXT | BINDING) && p.action.is_none())
+                .map_or(Value::Null, |p| p.value);
+            match value {
+                Value::Null => String::new(),
+                Value::String(id) => mask(values.string(id)?)?,
+                _ => return Ok(None),
+            }
         } else {
             layout.content(session, layer.instance)?.0
         };
         let limit = values.integer(get(LINE_LIMIT)).unwrap_or(1);
-        let affixes = !search && !host_field;
+        let affixes = plain && !host_field && !secure;
         let prefix = affix(if affixes { text(PREFIX)? } else { "" }, limit > 1);
         let hint = prefix.is_empty() && bound.is_empty();
         let mut label = if hint {
@@ -201,6 +357,15 @@ impl FieldLabel {
         } else {
             Align::Start
         };
+        if token {
+            area = super::tokens::empty_input(
+                layer.frame.width,
+                padding.leading,
+                padding.trailing,
+                padding.top,
+                rtl,
+            );
+        }
         if search {
             let bare = layout
                 .layout
@@ -233,16 +398,17 @@ impl FieldLabel {
             }
             layout.theme.color(foreground, "text")
         };
-        if !search && !hint && values.truth(get(DISABLED))? {
+        if plain && !hint && values.truth(get(DISABLED))? {
             color[3] *= 0.5;
         }
         Ok(Some(Self {
             lines: Some(FieldLines {
-                search,
-                multiline: !search && limit > 1,
-                placeholder_limit: if !search && hint && style.placeholder_lines != 1 {
+                masked: secure && !hint,
+                kind: node.kind,
+                multiline: plain && limit > 1,
+                placeholder_limit: if plain && hint && style.placeholder_lines != 1 {
                     Some(style.placeholder_lines)
-                } else if !search && hint && limit > 1 {
+                } else if plain && hint && limit > 1 {
                     Some(limit)
                 } else {
                     None
@@ -261,6 +427,32 @@ impl FieldLabel {
 }
 
 impl Display {
+    pub(crate) fn discard_field_labels(&mut self, mut kind: impl FnMut(u32) -> Option<Kind>) {
+        let mut start = 0;
+        let mut write = 0;
+        for i in 0..self.layers.len() {
+            let end = self
+                .layers
+                .get(i + 1)
+                .map_or(self.ops.len(), |next| next.ops as usize);
+            let layer = &mut self.layers[i];
+            let label = start < end
+                && matches!(self.ops[end - 1], Op::Text { .. })
+                && matches!(
+                    kind(layer.element),
+                    Some(Kind::TextField | Kind::SearchField | Kind::TokenField)
+                );
+            let keep = end - usize::from(label);
+            if write != start {
+                self.ops.copy_within(start..keep, write);
+            }
+            layer.ops = write as u32;
+            write += keep - start;
+            start = end;
+        }
+        self.ops.truncate(write);
+    }
+
     pub fn append_field_labels(
         &mut self,
         layout: &PageLayout,
@@ -328,20 +520,92 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recycled_layers_keep_ordinary_text_and_rebuild_only_the_field_labels() {
+        let mut display = Display::default();
+        let frame = Frame::default();
+        let label = Op::Text {
+            frame,
+            color: [1.; 4],
+            align: Align::Center,
+        };
+        let fill = Op::Fill {
+            frame,
+            color: [0.; 4],
+            radius: 4.,
+            ellipse: false,
+        };
+        for (element, ops) in [0, 2, 2, 3, 4].into_iter().enumerate() {
+            display.layers.push(DisplayLayer {
+                element: element as u32,
+                instance: element as u32,
+                frame,
+                clip: frame,
+                opacity: 1.,
+                ops,
+            });
+        }
+        display.ops.extend([fill, label, label, label, fill, label]);
+        let kinds = [
+            Kind::SearchField,
+            Kind::TextField,
+            Kind::Text,
+            Kind::TokenField,
+            Kind::TextField,
+        ];
+        display.discard_field_labels(|e| Some(kinds[e as usize]));
+        assert_eq!(display.ops, [fill, label, fill]);
+        assert_eq!(display.ops(0), [fill]);
+        assert!(display.ops(1).is_empty());
+        assert_eq!(display.ops(2), [label]);
+        assert!(display.ops(3).is_empty());
+        assert_eq!(display.ops(4), [fill]);
+    }
+
+    #[test]
+    fn wrapped_lines_and_neutral_paragraphs_inherit_the_first_strong_letter() {
+        let text = "ABC שלום\nשלום world\n123\n\u{2067}שלום\u{2069}English";
+        let starts = [0, 4, 13, 22, 28, 32];
+        let directions: Vec<_> =
+            FieldLines::paragraph_directions(text, starts.into_iter()).collect();
+        assert_eq!(directions, [false, false, true, true, true, false]);
+    }
+
+    #[test]
+    fn masks_expose_only_one_dot_per_character() {
+        assert_eq!(mask("").unwrap(), "");
+        assert_eq!(mask("x\r\ny").unwrap(), "•••");
+        assert_eq!(mask("a\u{301}👨‍👩‍👧字").unwrap(), "•••");
+    }
+
+    #[test]
     fn only_wrapped_labels_break_at_the_available_width() {
         let mut lines = FieldLines {
-            search: true,
+            masked: false,
+            kind: Kind::SearchField,
             multiline: false,
             placeholder_limit: None,
         };
         assert_eq!(lines.width(176.), f64::INFINITY);
-        lines.search = false;
+        lines.kind = Kind::TextField;
         assert_eq!(lines.width(176.), f64::INFINITY);
         lines.placeholder_limit = Some(2);
         assert_eq!(lines.width(176.), 176.);
         lines.placeholder_limit = None;
         lines.multiline = true;
         assert_eq!(lines.width(0.), 1.);
+    }
+
+    #[test]
+    fn field_height_counts_whole_lines() {
+        assert_eq!(
+            [1., 2., 3., 4.].map(|n| field_height(n * 16.)),
+            [28., 44., 60., 76.]
+        );
+        assert_eq!(field_height(13.), 28.);
+        assert_eq!(field_height(32.25), 45.);
+        let lines = FieldLines::measured_placeholder(Kind::TextField as u8, 0).unwrap();
+        assert_eq!(lines.limit(), usize::MAX);
+        assert!(FieldLines::measured_placeholder(Kind::Text as u8, 2).is_none());
     }
 
     #[test]
@@ -355,7 +619,8 @@ mod tests {
             ..Default::default()
         };
         let mut lines = FieldLines {
-            search: false,
+            masked: false,
+            kind: Kind::TextField,
             multiline: false,
             placeholder_limit: None,
         };

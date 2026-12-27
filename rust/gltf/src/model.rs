@@ -252,13 +252,18 @@ fn maps(
     }
     average(m, o, textures, store, resolve)
 }
-fn colors(values: &[f32], count: usize) -> Vec<u8> {
+fn colors(values: &[f32], count: usize, sixteen_bit: bool) -> Vec<u8> {
     if !values.iter().any(|n| *n < 1.) {
         return Vec::new();
     }
     static TABLE: std::sync::OnceLock<[u8; 256]> = std::sync::OnceLock::new();
     let table =
         TABLE.get_or_init(|| std::array::from_fn(|i| (srgb(i as f32 / 255.) * 255. + 0.5) as u8));
+    let wide: Option<Vec<u8>> = (sixteen_bit && values.len() >= 1 << 16).then(|| {
+        (0..=65535u32)
+            .map(|n| (srgb(n as f32 / 65535.) * 255. + 0.5) as u8)
+            .collect()
+    });
     let mut out = vec![255; count * 4];
     for (parts, pixel) in values
         .chunks_exact(values.len() / count)
@@ -271,6 +276,8 @@ fn colors(values: &[f32], count: usize) -> Vec<u8> {
                 whole as u8
             } else if (level - whole as f32).abs() < 1e-3 {
                 table[whole]
+            } else if let Some(wide) = &wide {
+                wide[((v * 65535. + 0.5) as usize).min(65535)]
             } else {
                 (srgb(v) * 255. + 0.5) as u8
             }
@@ -446,7 +453,8 @@ impl Builder<'_, '_> {
                 .store
                 .floats(ci, &["VEC3", "VEC4"], &format!("{what} COLOR_0"))
         {
-            colors(&v, vc)
+            let accessor = self.store.accessors()[ci];
+            colors(&v, vc, accessor.component == 5123 && accessor.normalized)
         } else {
             Vec::new()
         };

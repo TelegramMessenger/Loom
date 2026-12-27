@@ -287,7 +287,7 @@ impl Default for Content {
 }
 
 fn coordinate(value: f32) -> bool {
-    value.is_finite() && value.abs() < 1e7
+    value.abs() < 1e7
 }
 
 impl Content {
@@ -337,7 +337,12 @@ impl Content {
                     <= limits.max_nodes + limits.max_gradients + limits.max_clips,
             "bad transforms",
         )?;
-        require(self.points.iter().all(|&v| coordinate(v)), "bad coordinate")?;
+        require(
+            self.points
+                .iter()
+                .fold(true, |good, &v| good & coordinate(v)),
+            "bad coordinate",
+        )?;
         require(
             self.transforms.iter().all(|&v| coordinate(v)),
             "bad transform",

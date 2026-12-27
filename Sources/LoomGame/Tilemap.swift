@@ -1,4 +1,6 @@
+import CLoomBridge
 import Foundation
+import LoomBridge
 import LoomSIMD
 
 public enum LoomTileCollision: UInt8, Equatable {
@@ -287,62 +289,22 @@ public struct LoomTilemap: Equatable {
     public func encodedGids(layer: Int) -> String {
         guard layers.indices.contains(layer) else { return "" }
         let gids = layers[layer].gids
-        guard !gids.isEmpty else { return "" }
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(64)
-        var index = 0
-        while index < gids.count {
-            let gid = gids[index]
-            var end = index + 1
-            while end < gids.count && gids[end] == gid { end += 1 }
-            Self.appendVarint(UInt32(end - index), to: &bytes)
-            Self.appendVarint(gid, to: &bytes)
-            index = end
-        }
-        return Data(bytes).base64EncodedString()
+        guard let text = try? loom_tile_gids_encode(gids, gids.count).bytes() else { return "" }
+        return String(decoding: text, as: UTF8.self)
     }
 
     public static func decodeGids(_ s: String, count: Int) -> [UInt32]? {
-        guard count >= 0, count <= maxCells else { return nil }
-        if count == 0 { return s.isEmpty ? [] : nil }
-        let maxEncoded = (count * 10 + 2) / 3 * 4 + 4
-        guard s.utf8.count <= maxEncoded, let data = Data(base64Encoded: s) else { return nil }
-        return decodeGids(data, count: count)
+        if let gids = canonicalGids(s, count: count) { return gids }
+        guard count > 0, count <= maxCells, s.utf8.count <= (count * 10 + 2) / 3 * 4 + 4 else { return nil }
+        guard let text = Data(base64Encoded: s)?.base64EncodedString(), text != s else { return nil }
+        return canonicalGids(text, count: count)
     }
 
-    static func decodeGids(_ bytes: Data, count: Int) -> [UInt32]? {
-        guard count >= 0, count <= maxCells, bytes.count <= count * 10 else { return nil }
-        var gids: [UInt32] = []
-        gids.reserveCapacity(min(count, bytes.count))
-        var cursor = bytes.startIndex
-        while gids.count < count {
-            guard let run = readVarint(bytes, &cursor), run > 0, Int(run) <= count - gids.count,
-                  let gid = readVarint(bytes, &cursor) else { return nil }
-            gids.append(contentsOf: repeatElement(gid, count: Int(run)))
-        }
-        return cursor == bytes.endIndex ? gids : nil
-    }
-
-    static func appendVarint(_ value: UInt32, to bytes: inout [UInt8]) {
-        var remaining = value
-        while remaining >= 0x80 {
-            bytes.append(UInt8(remaining & 0x7F) | 0x80)
-            remaining >>= 7
-        }
-        bytes.append(UInt8(remaining))
-    }
-
-    private static func readVarint(_ bytes: Data, _ cursor: inout Int) -> UInt32? {
-        var value: UInt32 = 0
-        for shift in stride(from: 0, through: 28, by: 7) {
-            guard cursor < bytes.endIndex else { return nil }
-            let byte = bytes[cursor]
-            cursor += 1
-            if shift == 28 && byte > 0x0F { return nil }
-            value |= UInt32(byte & 0x7F) << shift
-            if byte & 0x80 == 0 { return value }
-        }
-        return nil
+    package static func canonicalGids(_ text: String, count: Int) -> [UInt32]? {
+        guard count > 0, count <= maxCells, !text.isEmpty else { return count == 0 && text.isEmpty ? [] : nil }
+        let bytes = Array(text.utf8)
+        var gids = [UInt32](repeating: 0, count: count)
+        return loom_tile_gids_decode(bytes, bytes.count, &gids, count) == LOOM_BRIDGE_DONE ? gids : nil
     }
 
     static func orientedSlope(_ collision: LoomTileCollision, gid: UInt32) -> LoomTileCollision {

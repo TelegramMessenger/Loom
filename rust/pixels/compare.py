@@ -4,7 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-parser = argparse.ArgumentParser(description="Draw the same random and heavy pictures with Swift and Rust and compare every pixel.")
+parser = argparse.ArgumentParser(description="Draw the same random and heavy pictures with Swift and Rust and compare every pixel. "
+                                 "Pictures and shapes are drawn in Rust only, their answers were recorded with Swift.")
 parser.add_argument("out", type=Path, help="directory for build products")
 parser.add_argument("--cases", type=int, default=4000, help="random cases for each seed")
 parser.add_argument("--seeds", type=int, default=5)
@@ -24,23 +25,26 @@ build = ["swift", "build", "-c", "release", "--package-path", package, "--scratc
 subprocess.run(build, check=True, env=env)
 products = Path(subprocess.run([*build, "--show-bin-path"], check=True, env=env, capture_output=True, text=True).stdout.strip())
 unused = ("LoomCompiler", "LoomTiledImport", "LoomAsepriteImport", "loom")
+library = Path(env.get("LOOM_RUST_LIBRARY", package / "rust" / "target" / "release"))
+system = ["ws2_32", "userenv", "ntdll", "bcrypt", "dbghelp"] if os.name == "nt" else []
 objects = [path for path in [*products.glob("*.o"), *products.glob("*.build/**/*.o")]
            if not path.relative_to(products).parts[0].startswith(unused) and "-tool" not in str(path)]
-subprocess.run(["swiftc", "-O", "-wmo", "-I", products, "-I", products / "Modules",
-                *sorted((crate / "reference").glob("*.swift")), *objects, "-o", driver], check=True, env=env)
+subprocess.run(["swiftc", "-O", "-wmo", "-I", products, "-I", products / "Modules", "-I", package / "rust" / "bridge" / "include",
+                *sorted((crate / "reference").glob("*.swift")), *objects, "-L", library, "-lloom_bridge",
+                *(f"-l{name}" for name in system), "-o", driver], check=True, env=env)
 subprocess.run(["cargo", "build", "--release", "--offline", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                check=True, env=env)
 
-cases = out / "cases"
+cases, answers = out / "cases", crate / "reference" / "answers.txt"
 failed = False
 for seed in range(1, args.seeds + 1):
-    subprocess.run([driver, cases, str(args.cases), str(seed)], check=True)
+    failed |= subprocess.run([driver, "random", cases, answers, str(args.cases), str(seed)]).returncode != 0
     failed |= subprocess.run([rust, cases]).returncode != 0
 names = subprocess.run([driver, "names"], check=True, capture_output=True, text=True).stdout.split()
 for name in names:
     runs = str(200 if name in ("icon", "avatar") or "small" in name else 7) if args.speed else "0"
     print(name, flush=True)
-    subprocess.run([driver, "heavy", cases, name, runs], check=True)
+    failed |= subprocess.run([driver, "heavy", cases, answers, name, runs]).returncode != 0
     failed |= subprocess.run([rust, cases, runs]).returncode != 0
 cases.unlink()
 sys.exit(failed)

@@ -4,11 +4,6 @@ use crate::session::{Rearranged, Session};
 use crate::values::{Error, Result};
 use std::ops::Range;
 
-pub(super) struct Joined {
-    pub fresh: Vec<Range<usize>>,
-    lists: Vec<u32>,
-}
-
 impl PageLayout {
     pub(super) fn rearranged<'s>(&self, session: &'s Session<'_>) -> Option<&'s Rearranged> {
         let next = !self.is_all_dirty() && self.revision() + 1 == session.revision();
@@ -16,7 +11,7 @@ impl PageLayout {
         (known.before as usize == self.elements.len()).then_some(known)
     }
 
-    pub(super) fn follow(&mut self, session: &Session<'_>, news: &Rearranged) -> Result<Joined> {
+    pub(super) fn follow(&mut self, session: &Session<'_>, news: &Rearranged) -> Result<()> {
         let instances = session.instances();
         let old_len = self.elements.len();
         let new_len = instances.len();
@@ -43,7 +38,10 @@ impl PageLayout {
             }
         }
 
-        let mut fresh = Vec::new();
+        let mut fresh = std::mem::take(&mut self.scratch.joined_fresh);
+        fresh.clear();
+        let mut splice_buf = std::mem::take(&mut self.scratch.splice_buf);
+        splice_buf.clear();
         let tail = &news.order[prefix_ranges..];
         let mut can_shift_left = true;
         let mut scan_dst = prefix_dst;
@@ -70,88 +68,97 @@ impl PageLayout {
             scan_dst += len;
         }
 
-        if can_shift_left && left_ranges > 0 && suffix_kept_len * 2 <= new_len - prefix_dst {
-            let mut saved_suffix = Vec::with_capacity(suffix_kept_len);
-            for range in &tail[left_ranges..] {
-                let (start, end) = (range.start as usize, range.end as usize);
-                if start < old_len {
-                    saved_suffix.extend_from_slice(&self.elements[start..end]);
-                }
-            }
-            if new_len > self.elements.len() {
-                self.elements.resize(new_len, NIL);
-            }
-            let mut dst = prefix_dst;
-            for range in &tail[..left_ranges] {
-                let (start, end) = (range.start as usize, range.end as usize);
-                let len = end - start;
-                if start != dst {
-                    self.elements.copy_within(start..end, dst);
-                    for offset in 0..len {
-                        let e = self.elements[dst + offset];
-                        self.bound[e as usize].instance = (dst + offset) as u32;
+        let result = (|| -> Result<()> {
+            if can_shift_left && left_ranges > 0 && suffix_kept_len * 2 <= new_len - prefix_dst {
+                splice_buf.reserve(suffix_kept_len);
+                for range in &tail[left_ranges..] {
+                    let (start, end) = (range.start as usize, range.end as usize);
+                    if start < old_len {
+                        splice_buf.extend_from_slice(&self.elements[start..end]);
                     }
                 }
-                dst += len;
-            }
-            let mut saved_at = 0usize;
-            for range in &tail[left_ranges..] {
-                let (start, end) = (range.start as usize, range.end as usize);
-                let len = end - start;
-                if start < old_len {
-                    let slice = &saved_suffix[saved_at..saved_at + len];
-                    self.elements[dst..dst + len].copy_from_slice(slice);
-                    if dst != start {
-                        for (offset, &e) in slice.iter().enumerate() {
-                            self.bound[e as usize].instance = (dst + offset) as u32;
-                        }
-                    }
-                    saved_at += len;
-                } else {
-                    let built = dst..dst + len;
-                    let new = instances.get(built.clone()).ok_or(Error::InvalidReference)?;
-                    for (offset, instance) in new.iter().enumerate() {
-                        let e = self.create(instance);
-                        self.bound[e as usize].instance = (dst + offset) as u32;
-                        self.elements[dst + offset] = e;
-                    }
-                    fresh.push(built);
+                if new_len > self.elements.len() {
+                    self.elements.resize(new_len, NIL);
                 }
-                dst += len;
-            }
-            self.elements.truncate(new_len);
-        } else {
-            let tail_len = new_len - prefix_dst;
-            let mut built_tail = Vec::with_capacity(tail_len);
-            let mut dst = prefix_dst;
-            for range in tail {
-                let (start, end) = (range.start as usize, range.end as usize);
-                let len = end - start;
-                if start < old_len {
-                    built_tail.extend_from_slice(&self.elements[start..end]);
-                    if dst != start {
+                let mut dst = prefix_dst;
+                for range in &tail[..left_ranges] {
+                    let (start, end) = (range.start as usize, range.end as usize);
+                    let len = end - start;
+                    if start != dst {
+                        self.elements.copy_within(start..end, dst);
                         for offset in 0..len {
-                            let e = self.elements[start + offset];
+                            let e = self.elements[dst + offset];
                             self.bound[e as usize].instance = (dst + offset) as u32;
                         }
                     }
-                } else {
-                    let built = dst..dst + len;
-                    let new = instances.get(built.clone()).ok_or(Error::InvalidReference)?;
-                    for (offset, instance) in new.iter().enumerate() {
-                        let e = self.create(instance);
-                        self.bound[e as usize].instance = (dst + offset) as u32;
-                        built_tail.push(e);
-                    }
-                    fresh.push(built);
+                    dst += len;
                 }
-                dst += len;
+                let mut saved_at = 0usize;
+                for range in &tail[left_ranges..] {
+                    let (start, end) = (range.start as usize, range.end as usize);
+                    let len = end - start;
+                    if start < old_len {
+                        let slice = &splice_buf[saved_at..saved_at + len];
+                        self.elements[dst..dst + len].copy_from_slice(slice);
+                        if dst != start {
+                            for (offset, &e) in slice.iter().enumerate() {
+                                self.bound[e as usize].instance = (dst + offset) as u32;
+                            }
+                        }
+                        saved_at += len;
+                    } else {
+                        let built = dst..dst + len;
+                        let new = instances.get(built.clone()).ok_or(Error::InvalidReference)?;
+                        for (offset, instance) in new.iter().enumerate() {
+                            let e = self.create(instance);
+                            self.bound[e as usize].instance = (dst + offset) as u32;
+                            self.elements[dst + offset] = e;
+                        }
+                        fresh.push(built);
+                    }
+                    dst += len;
+                }
+                self.elements.truncate(new_len);
+            } else {
+                let tail_len = new_len - prefix_dst;
+                splice_buf.reserve(tail_len);
+                let mut dst = prefix_dst;
+                for range in tail {
+                    let (start, end) = (range.start as usize, range.end as usize);
+                    let len = end - start;
+                    if start < old_len {
+                        splice_buf.extend_from_slice(&self.elements[start..end]);
+                        if dst != start {
+                            for offset in 0..len {
+                                let e = self.elements[start + offset];
+                                self.bound[e as usize].instance = (dst + offset) as u32;
+                            }
+                        }
+                    } else {
+                        let built = dst..dst + len;
+                        let new = instances.get(built.clone()).ok_or(Error::InvalidReference)?;
+                        for (offset, instance) in new.iter().enumerate() {
+                            let e = self.create(instance);
+                            self.bound[e as usize].instance = (dst + offset) as u32;
+                            splice_buf.push(e);
+                        }
+                        fresh.push(built);
+                    }
+                    dst += len;
+                }
+                if new_len > self.elements.len() {
+                    self.elements.resize(new_len, NIL);
+                }
+                self.elements[prefix_dst..new_len].copy_from_slice(&splice_buf);
+                self.elements.truncate(new_len);
             }
-            if new_len > self.elements.len() {
-                self.elements.resize(new_len, NIL);
-            }
-            self.elements[prefix_dst..new_len].copy_from_slice(&built_tail);
-            self.elements.truncate(new_len);
+            Ok(())
+        })();
+
+        self.scratch.splice_buf = splice_buf;
+        if let Err(error) = result {
+            self.scratch.joined_fresh = fresh;
+            return Err(error);
         }
 
         for &e in &self.removed {
@@ -159,32 +166,115 @@ impl PageLayout {
             bound.instance = u32::MAX;
             self.by_identity.remove(&bound.identity);
         }
-        let lists = news.lists.iter().filter_map(|&id| self.live(id)).collect();
-        Ok(Joined { fresh, lists })
+        self.scratch.joined_fresh = fresh;
+        self.scratch.joined_lists.clear();
+        for &id in &news.lists {
+            if let Some(&e) = self.by_identity.get(&id) {
+                self.scratch.joined_lists.push(e);
+            }
+        }
+        Ok(())
     }
 
-    pub(super) fn join(&mut self, session: &Session<'_>, joined: Joined) -> Result<()> {
+    pub(super) fn join(
+        &mut self,
+        session: &Session<'_>,
+        fresh: &[Range<usize>],
+        lists: &[u32],
+    ) -> Result<()> {
         let instances = session.instances();
         let known = self.lists.len();
-        let mut fresh = joined.fresh.into_iter().peekable();
-        for list in joined.lists {
-            let index = self.instance_of(list);
-            while let Some(range) = fresh.next_if(|range| range.start < index as usize) {
-                self.connect(session, range)?;
+        let mut fresh_at = 0usize;
+        let mut kept_rows = std::mem::take(&mut self.scratch.join_kept);
+        let mut fresh_rows = std::mem::take(&mut self.scratch.join_fresh);
+        let mut removed_rows = std::mem::take(&mut self.scratch.join_removed);
+        let result = (|| -> Result<()> {
+            for &list in lists {
+                let index = self.instance_of(list);
+                while fresh_at < fresh.len() && fresh[fresh_at].start < index as usize {
+                    self.connect(session, fresh[fresh_at].clone())?;
+                    fresh_at += 1;
+                }
+                kept_rows.clear();
+                fresh_rows.clear();
+                removed_rows.clear();
+                let mut sorted = true;
+                let mut prev_inst = 0u32;
+                let mut has_prev = false;
+                for &child in self.layout.tree.children(list) {
+                    let inst = self.bound[child as usize].instance;
+                    if inst != u32::MAX && instances[inst as usize].parent == Some(index) {
+                        if has_prev && inst < prev_inst {
+                            sorted = false;
+                        }
+                        prev_inst = inst;
+                        has_prev = true;
+                        kept_rows.push(child);
+                    } else {
+                        removed_rows.push(child);
+                    }
+                }
+                if !sorted {
+                    let bound = &self.bound;
+                    kept_rows.sort_unstable_by_key(|&e| bound[e as usize].instance);
+                }
+                for range in &fresh[fresh_at..] {
+                    if range.start <= index as usize {
+                        continue;
+                    }
+                    if instances[range.start].parent.is_none_or(|parent| parent < index) {
+                        break;
+                    }
+                    for at in range.clone() {
+                        if instances[at].parent == Some(index) {
+                            fresh_rows.push(self.elements[at]);
+                        }
+                    }
+                }
+                self.children.clear();
+                if fresh_rows.is_empty() {
+                    self.children.extend_from_slice(&kept_rows);
+                } else if kept_rows.is_empty() {
+                    self.children.extend_from_slice(&fresh_rows);
+                } else {
+                    self.children.reserve(kept_rows.len() + fresh_rows.len());
+                    let (mut k, mut f) = (0usize, 0usize);
+                    while k < kept_rows.len() && f < fresh_rows.len() {
+                        let ke = kept_rows[k];
+                        let fe = fresh_rows[f];
+                        if self.bound[ke as usize].instance <= self.bound[fe as usize].instance {
+                            self.children.push(ke);
+                            k += 1;
+                        } else {
+                            self.children.push(fe);
+                            f += 1;
+                        }
+                    }
+                    self.children.extend_from_slice(&kept_rows[k..]);
+                    self.children.extend_from_slice(&fresh_rows[f..]);
+                }
+                self.adopt_children(list);
+                if let Some((count, _)) = session.lazy_rows(self.identity(list)) {
+                    self.fill_rows_incremental(
+                        session,
+                        index as usize,
+                        count as usize,
+                        &kept_rows,
+                        &removed_rows,
+                        &fresh_rows,
+                    )?;
+                }
             }
-            self.children.clear();
-            let below = instances.iter().zip(&self.elements).skip(index as usize + 1);
-            let below = below.take_while(|(i, _)| i.parent.is_some_and(|p| p >= index));
-            let rows = below.filter(|(i, _)| i.parent == Some(index));
-            self.children.extend(rows.map(|(_, &e)| e));
-            self.adopt_children(list);
-            if let Some((count, _)) = session.lazy_rows(self.identity(list)) {
-                self.fill_rows(session, index as usize, count as usize)?;
+            while fresh_at < fresh.len() {
+                self.connect(session, fresh[fresh_at].clone())?;
+                fresh_at += 1;
             }
-        }
-        for range in fresh {
-            self.connect(session, range)?;
-        }
+            Ok(())
+        })();
+        self.scratch.join_kept = kept_rows;
+        self.scratch.join_fresh = fresh_rows;
+        self.scratch.join_removed = removed_rows;
+        result?;
         let bound = &self.bound;
         let lists = self.lists.len();
         if !self.removed.is_empty() {

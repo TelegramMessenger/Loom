@@ -1113,3 +1113,42 @@ fn a_moving_part_is_marked_where_it_is_now() {
     assert_eq!(stand.painted().0, staged);
     WAIT.set(None);
 }
+
+#[test]
+fn a_switch_marks_both_windows_at_once_then_what_changes_and_takes_every_mark_away() {
+    let _guard = exclusive();
+    let still: Vec<Part> = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., (at / 10) as f32 * 12., 9., 9.], 2., 0x3390ec80)).collect();
+    let caret = [&still[..40], &[Part::Block([30., 30., 2., 14.], 0., 0xff0000ff)], &still[40..]].concat();
+    let plain = [&still, &caret].map(|parts| whole(parts, 2.));
+    PARTS.set(still.clone());
+    let mut stand = Stand::new(Content::Parts, 2.);
+    let (first, second) = (stand.window, stand.cx.open_headless_window(size(px(120.), px(90.)), screen).unwrap().into());
+    stand.cx.platform().window(second).unwrap().simulate_scale_factor_change(2.);
+    let mut shots = |change: &dyn Fn()| {
+        change();
+        for window in [first, second] {
+            stand.cx.update_window(window, |_, window, cx| settle(window, cx)).unwrap();
+        }
+        [first, second].map(|window| {
+            stand.window = window;
+            stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+            stand.pixels()
+        })
+    };
+    let turn = |on: bool| move || panes::loom_show_damage(on);
+    let show = |parts: &[Part]| {
+        PARTS.set(parts.to_vec());
+        panes::loom_host_redraw_window(1);
+    };
+    let (window, part) = (Some(([0, 0, 240, 180], RED)), Some(([56, 56, 68, 92], GREEN)));
+    let marks = |shots: &[Vec<u8>; 2], other: usize| [marked(&shots[0], &plain[0], 240), marked(&shots[1], &plain[other], 240)];
+    shots(&|| {});
+    assert!(shots(&|| {}) == [&plain[0], &plain[0]].map(Vec::clone), "switched off");
+    assert_eq!(marks(&shots(&turn(true)), 0), [window, window], "switched on");
+    shots(&|| show(&caret));
+    let gone = shots(&|| show(&still));
+    assert_eq!(marks(&gone, 0), [window, part], "only the second window changed");
+    let painted = painted_items();
+    assert!(shots(&|| {}) == gone && shots(&turn(true)) == gone && painted_items() == painted, "at rest");
+    assert!(shots(&turn(false)) == [&plain[0], &plain[0]].map(Vec::clone), "switched off again");
+}

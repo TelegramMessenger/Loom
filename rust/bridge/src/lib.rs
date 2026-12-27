@@ -1,15 +1,24 @@
 #![deny(unsafe_code)]
 
+mod ascii_3d;
 mod border;
 mod charts;
+mod grid_path;
 mod mac_display;
+mod nav_grid;
+mod markdown;
+mod mixer;
 mod page;
 pub use page::with_page_snapshot;
+mod pixels;
 mod radial;
 mod regex;
 mod spelling;
-mod vectors;
 mod text_tools;
+mod wire_bytes;
+mod svg;
+mod vectors;
+mod tile_gids;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};
@@ -136,3 +145,4 @@ mod picture;
 pub use picture::with_decoded_picture;
 
 mod picture_layer;
+mod clock;

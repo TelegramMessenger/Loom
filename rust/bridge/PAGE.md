@@ -69,3 +69,17 @@ Optional points are [x, y] or null. LPU1 is followed by a byte indicating an exp
 With surface flag 8 enabled, loom_page_accessibility returns LPX1, u64 session and page revision, then the same counted accessibility rows as LPF1. For each row in order it appends u64 persistent identity and a presence byte. When present, the displayed layer's frame and clip follow as two binary64 rectangles in page coordinates. A row's parent is a row index, with u32::MAX at the root. Instance indices are local to the current frame.
 
 loom_page_accessibility_action takes the page id, the LPX1 revision, the zero-based row in that snapshot, an action and an LPI1 coordinate packet [localX, localY, windowX, windowY]. Action 0 presses a control. Actions 1 and 2 increment and decrement an adjustable control. Unsupported operations, disabled controls and stale rows return REFUSED. A performed action returns its LPF1 with effects. The action uses the control's bound value and authored handlers while preserving keyboard focus.
+
+## Pages that ask their host
+
+loom_page_open_hosted opens a page whose native answers come from one callback instead of prepared tables. Its packet is [surface, bindings, slots, colors], where colors is a record of theme tokens to [red, green, blue, alpha] in sRGB. The callback receives the host's number, a kind, the id of the request and its length. Read the request with loom_bridge_read and answer with loom_page_answer before the callback returns. A request that gets no answer counts as missing. The page calls back only on the thread that opened or stepped it, while it is busy, so the callback never calls the same page.
+
+| Kind | Request | Answer (LPI1) |
+|---|---|---|
+| 0 text | binary64 offered width, i64 line limit, element rows | [width, height] |
+| 1 picture | element rows | [width, height] |
+| 2 pure library call | name, u32 arity, typed arguments | the value |
+| 3 builtin | u8 opcode, u32 arity, typed arguments | the value |
+| 4 refusal | the reason as UTF-8 | none |
+
+An element row is a u8 kind, a u32 count and that many (u16 key, typed value) properties. The first row is the element. The rows after it are its ancestors that set a font, a line height or a foreground, nearest first. loom_page_element returns the same rows for an instance of the current frame, so a host can draw one text or control. loom_page_motion returns a byte for ongoing motion, the binary64 next deadline (infinity for none), and for each scroll its u32 instance, u32 node and binary64 offsets. Step these pages with loom_page_advance and an empty measurement list. A new surface resource revision forgets the measured sizes.

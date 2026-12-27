@@ -8,6 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser(description="Compare the Rust glass crate with the Swift glass code, bit by bit.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference drivers")
 parser.add_argument("--random", type=int, default=100000, help="random cases per function group")
@@ -23,7 +26,8 @@ env = dict(os.environ, CARGO_TARGET_DIR=str(out / ("target-checked" if args.over
 if args.overflow_checks:
     env["RUSTFLAGS"] = "-C overflow-checks=on"
 swiftc = os.environ.get("SWIFTC", "swiftc")
-flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules"), "-swift-version", "5", "-package-name", "loom"]
+flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules"), "-swift-version", "5", "-package-name", "loom", *swift_bridge.include(out / "target")]
+bridge = swift_bridge.build(out / "target", [swiftc, *flags])
 chain = ["LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes"]
 objects = []
 for name in chain:
@@ -45,7 +49,7 @@ for name in ("reference", "reference_model", "reference_builder"):
     programs[name] = out / f"swift-{name}"
     if not source.exists() or source.read_text() != text or not programs[name].exists() or programs[name].stat().st_mtime < core.stat().st_mtime:
         source.write_text(text)
-        subprocess.run([swiftc, *flags, "-I", out, source, *objects, core, "-o", programs[name]], check=True, cwd=out)
+        subprocess.run([swiftc, *flags, "-I", out, source, *objects, core, *bridge, "-o", programs[name]], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--examples"], env=env, check=True)
 examples = Path(env["CARGO_TARGET_DIR"]) / "release" / "examples"
 

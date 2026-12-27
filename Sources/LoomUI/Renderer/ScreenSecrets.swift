@@ -22,7 +22,7 @@ extension Screen {
         holdsOldSecrets = false
         for known in type.secretTexts.values {
             guard let look = known.element?.renderObject as? Look else { continue }
-            if look.forgetUndrawnText(generation: type.generation, turn: painter.turn) { holdsOldSecrets = true }
+            if look.forgetUndrawnText(generation: type.looks, turn: painter.turn) { holdsOldSecrets = true }
         }
     }
 

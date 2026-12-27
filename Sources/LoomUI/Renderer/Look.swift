@@ -70,7 +70,7 @@ public final class Look {
     private let posed: Bool
     private let rounded: Bool
     private var corners: (size: CGSize, radii: Radii)?
-    private var text: Text?
+    private var text: Text?, session = 0
     private var textChanges = false
     var changes: ShownContent?
     var children: SwappedChildren?
@@ -190,6 +190,10 @@ public final class Look {
     }
 
     func forgetText() { text = nil }
+
+    func follow(session: Int) {
+        if self.session != session { (self.session, text) = (session, nil) }
+    }
 
     func forgetUndrawnText(generation: Int, turn: Int) -> Bool {
         let isOld = palette != generation || text == nil

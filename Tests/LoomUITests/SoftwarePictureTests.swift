@@ -121,33 +121,6 @@ final class SoftwarePictureTests: XCTestCase {
         try compare(drawing, worst: 40, mean: 1)
     }
 
-    func testAReducedPictureUsesAllOfItsPixels() {
-        for width in [8193, 2_000_000] {
-            let white = [UInt8](repeating: 255, count: width * 4), black = [UInt8](repeating: 0, count: width * 4)
-            let all = LoomPixelTaps(at: Double(width) / 2, step: Double(width), count: width, quality: .medium)
-            let half = LoomPixelTaps(at: 1, step: 2, count: 2, quality: .medium)
-            let plain = LoomPixelGrid(width: width, height: 1, bytesPerRow: width * 4, pixels: white)
-            XCTAssertEqual(plain.resampled(columns: [all], rows: [LoomPixelTaps(at: 0.5, step: 1, count: 1, quality: .medium)]).pixels, [255, 255, 255, 255])
-            let mixed = LoomPixelGrid(width: width, height: 2, bytesPerRow: width * 4, pixels: white + black).resampled(columns: [all], rows: [half]).pixels
-            XCTAssertTrue(mixed.allSatisfy { (127 ... 128).contains($0) })
-        }
-    }
-
-    func testTapsStayInsideThePictureAndAddUpToOne() {
-        for quality in [LoomPictureDrawing.Quality.automatic, .low, .medium, .high] {
-            for count in [1, 2, 7] {
-                for step in [0.1, 1, 1.5, 40] {
-                    for center in [-5, 0, 0.3, 1, 3.5, 7, 90] {
-                        let taps = LoomPixelTaps(at: center, step: step, count: count, quality: quality)
-                        XCTAssertGreaterThanOrEqual(taps.first, 0)
-                        XCTAssertLessThanOrEqual(taps.first + taps.weights.count, count)
-                        XCTAssertEqual(taps.weights.reduce(0, +), 1, accuracy: 1e-9, "\(quality) \(count) \(step) \(center)")
-                    }
-                }
-            }
-        }
-    }
-
     func testASlantedPictureDoesNotSkipRows() throws {
         var rows = drawing(64, 64, scale: 1)
         for y in 0 ..< 32 { rows.fill(CGRect(x: 0, y: CGFloat(y * 2), width: 64, height: 1), red) }

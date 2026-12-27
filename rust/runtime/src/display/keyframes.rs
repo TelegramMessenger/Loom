@@ -101,6 +101,7 @@ pub struct Keyframes {
     options: KeyframeOptions,
     numbers: Vec<Numbers>,
     colors: Vec<Colors>,
+    pub(super) path: Option<super::motion::path_motion::PathTrack>,
     rect_mask: Option<super::rect_mask::RectMask>,
     restart: u64,
     settle: f64,
@@ -123,7 +124,7 @@ impl Keyframes {
         let frames = |name| field(&found, name).map_or_else(|| list(alias(name)), |_| list(name));
         let mut count = 0;
         let mut numbers = Vec::new();
-        let mut is_partial = LISTS.iter().filter(|&&name| name != "maskRect").any(|name| list(name).is_some_and(|list| list.len() >= 2));
+        let mut is_partial = LISTS.iter().filter(|&&name| !matches!(name, "maskRect" | "path")).any(|name| list(name).is_some_and(|list| list.len() >= 2));
         is_partial |= field(&found, "fall").is_some();
         for name in NAMES {
             let Some(list) = frames(name) else { continue };
@@ -208,19 +209,29 @@ impl Keyframes {
                 inks,
             })
             .collect();
+        let mut path = None;
+        if let Some(items) = list("path").filter(|items| items.len() >= 2) {
+            let items = &items[..items.len().min(MOST_FRAMES)];
+            let names = items.iter().map(|&v| text(values, v)).collect::<Option<Vec<_>>>();
+            path = names.and_then(|names| super::motion::path_motion::PathTrack::new(
+                names.into_iter(), segments("path", items.len()),
+            ));
+            is_partial |= path.is_none();
+        }
         let rect_mask = list("maskRect").filter(|items| items.len() >= 2).map(|items| {
             let items = &items[..items.len().min(MOST_FRAMES)];
             super::rect_mask::RectMask::new(values, items, segments("maskRect", items.len()))
         });
         let restart = field(&found, "restart").map_or(0, |value| fingerprint(values, value).unwrap_or(1));
         Some(Self {
-            only_numbers: rect_mask.is_none() && !sampled && !rich && colors.is_empty() && !is_partial,
+            only_numbers: path.is_none() && rect_mask.is_none() && !sampled && !rich && colors.is_empty() && !is_partial,
             is_partial: is_partial || rich || sampled,
             settle: finite("settle").map_or(0.0, |settle| settle.min(60.0).min(limits.duration)),
             options,
             numbers,
             colors,
             rect_mask,
+            path,
             restart,
         })
     }

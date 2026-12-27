@@ -74,6 +74,13 @@ pub(crate) struct Edges {
 }
 
 impl Edges {
+    pub fn bytes(&self) -> usize {
+        let blur = self.blurs.iter().map(|b| b.narrow.capacity() + b.wide.capacity()).sum::<usize>();
+        let signs =
+            self.signs.iter().map(|s| s.depth.capacity() + s.facing.capacity() + s.detail.capacity()).sum::<usize>();
+        self.changes.capacity() + self.codes.capacity() + (self.light.capacity() + blur + signs) * size_of::<f32>()
+    }
+
     pub fn prepare(&mut self, f: &Frame<'_>, full: bool) -> Result<(), Error> {
         if !f.config.needs_edges() {
             self.codes.clear();

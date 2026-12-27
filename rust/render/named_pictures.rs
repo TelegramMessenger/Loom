@@ -136,7 +136,7 @@ impl NamedPictures {
             self.missing.clear();
         }
         rows.prepare_placed(page, Affine::IDENTITY, |request, instance| {
-            self.resolve(request, page.layout.layout.scale, instance.map(|i| (page, i)))
+            self.resolve(request, page.layout.layout.scale, Some((page, instance)))
         })?;
         self.revision = Some(revision);
         Ok(())
@@ -204,7 +204,7 @@ impl NamedPictures {
                 });
             }
         }
-        if image.id == 0 && let Some(dark) = self.proof_appearance {
+        if image.id == 0 && !name.starts_with('\x1f') && let Some(dark) = self.proof_appearance {
             image = self.proof(name, dark);
         }
         (image.id != 0).then_some(Size {
@@ -223,11 +223,25 @@ impl NamedPictures {
         })
     }
 
+    fn proof_frame(&mut self, name: &str, dark: bool, width: f64, height: f64) -> HostPicture {
+        if name.is_empty() || name.starts_with('\x1f') || name.len() > 120 {
+            return HostPicture::default();
+        }
+        if width.is_finite() && height.is_finite() && width > 0. && height > 0. {
+            let (w, h) = (width.to_bits(), height.to_bits());
+            let sized = self.proof(&format!("\x1f{w:x}x{h:x}\x1f{name}"), dark);
+            if sized.id != 0 {
+                return sized;
+            }
+        }
+        self.proof(name, dark)
+    }
+
     fn resolve(
         &mut self,
         request: &mut ImageRequest<'_>,
         scale: f64,
-        element: Option<(&Snapshot<'_, '_>, u32)>,
+        source: Option<(&Snapshot<'_, '_>, Option<u32>)>,
     ) -> Result<Option<ImageAsset>, Error> {
         if request.name.is_empty() {
             return Ok(None);
@@ -257,11 +271,22 @@ impl NamedPictures {
             });
         }
         if image.id == 0 && let Some(dark) = self.proof_appearance {
-            image = self.proof(request.name.as_ref(), dark);
+            #[cfg(feature = "capture")]
+            if let Some((page, _)) = source {
+                image = hosted_frames::fixture(
+                    request.name.as_ref(),
+                    frame.width.max(frame.height) * scale,
+                    page.seconds,
+                );
+            }
+            if image.id == 0 {
+                image = self.proof_frame(request.name.as_ref(), dark, frame.width, frame.height);
+            }
         }
         if image.id == 0
             && let Some(name) = name.as_ref()
         {
+            let element = source.and_then(|(page, instance)| instance.map(|i| (page, i)));
             image = self.symbol_fill(request, name.as_ref(), scale, element)?;
         }
         if image.id == 0 {
@@ -308,6 +333,25 @@ impl Drop for NamedPictures {
 mod tests {
     use super::*;
     use loom_render::{Frame, list::BoxShape, text::Value};
+
+    #[test]
+    fn requested_point_size_selects_a_recorded_host_variant() {
+        let mut pictures = NamedPictures::default();
+        for (key, id) in [
+            ("preview", 1),
+            ("\x1f4069000000000000x4046800000000000\x1fpreview", 2),
+            ("\x1f4069000000000000x404e000000000000\x1fpreview", 3),
+            ("\x1f4036400000000000x4036400000000000\x1fpreview", 4),
+        ] {
+            pictures.catalog.insert((false, key.into()), HostPicture { id, ..Default::default() });
+        }
+        assert_eq!(pictures.proof_frame("preview", false, 200., 45.).id, 2);
+        assert_eq!(pictures.proof_frame("preview", false, 200., 60.).id, 3);
+        assert_eq!(pictures.proof_frame("preview", false, 22.25, 22.25).id, 4);
+        assert_eq!(pictures.proof_frame("preview", false, 200.5, 45.).id, 1);
+        assert_eq!(pictures.proof_frame("preview", false, f64::NAN, 45.).id, 1);
+        assert_eq!(pictures.proof_frame("\x1f4069000000000000x4046800000000000\x1fpreview", false, 1., 1.).id, 0);
+    }
 
     #[test]
     fn appearance_changes_do_not_reuse_another_catalog_entry() {

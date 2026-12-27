@@ -1,4 +1,5 @@
 import Foundation
+import CLoomBridge
 import LoomSIMD
 
 struct AsciiGrid3D {
@@ -8,7 +9,7 @@ struct AsciiGrid3D {
 
     let cellPixels: SIMD2<Int>
     let grid: SIMD2<Int>
-    private(set) var sceneSize: SIMD2<Int>
+    let sceneSize: SIMD2<Int>
     var gridPixels: SIMD2<Int> { grid &* cellPixels }
     var cellBytes: Int { grid.x * grid.y * 8 }
 
@@ -38,29 +39,19 @@ struct AsciiGrid3D {
         sceneSize = SIMD2(sw, sh)
     }
 
+    private init(cellPixels: SIMD2<Int>, grid: SIMD2<Int>, sceneSize: SIMD2<Int>) {
+        self.cellPixels = cellPixels
+        self.grid = grid
+        self.sceneSize = sceneSize
+    }
+
     static func desktop(drawable: SIMD2<Int>, scale: Float, config: Ascii3DConfig, budget: Int) -> AsciiGrid3D? {
-        guard drawable.x > 0, drawable.y > 0, budget >= 1 << 18, scale.isFinite else { return nil }
-        let bytesPerPixel = 26
-        let band = RasterLane3D.bandHeight
-        let rowBytes = (band - 1) * 12 + SceneRaster3D.maxLanes * band * 4 + 5 * MemoryLayout<SIMD2<Float>>.stride
-        let imageLimit = (Float(budget) / (256 * config.cell.x * config.cell.y)).squareRoot()
-        let maxScale = min(imageLimit, 256 / max(config.cell.x, config.cell.y))
-        var scale = min(maxScale, max(0, scale))
-        while true {
-            var layout = AsciiGrid3D(drawable: drawable, scale: scale, config: config, budget: budget, bytesPerPixel: bytesPerPixel)
-            let masks = 64 * layout.cellPixels.x * layout.cellPixels.y
-            let available = budget - layout.cellBytes - masks
-            let column = layout.grid.y * bytesPerPixel + rowBytes
-            let width = min(layout.sceneSize.x, available / column)
-            if width >= layout.grid.x {
-                let height = min(layout.sceneSize.y, (available / width - rowBytes) / bytesPerPixel)
-                layout.sceneSize = SIMD2(width, height)
-                return layout
-            }
-            guard scale < maxScale else { return nil }
-            let needed = layout.grid.x * column + layout.cellBytes + masks
-            scale = min(maxScale, max(scale + 0.125, scale * (Float(needed) / Float(budget)).squareRoot()))
-        }
+        guard budget >= 1 << 18, let w = UInt32(exactly: drawable.x), let h = UInt32(exactly: drawable.y) else { return nil }
+        let settings = [w, h, scale.bitPattern, config.cell.x.bitPattern, config.cell.y.bitPattern]
+        var result = [UInt32](repeating: 0, count: 6)
+        guard loom_ascii_3d_grid(settings, settings.count, budget, &result, 6) == LOOM_BRIDGE_DONE else { return nil }
+        func pair(_ i: Int) -> SIMD2<Int> { SIMD2(Int(result[i]), Int(result[i + 1])) }
+        return AsciiGrid3D(cellPixels: pair(0), grid: pair(2), sceneSize: pair(4))
     }
 
     static func projection(gridPixels: SIMD2<Int>, view: SIMD2<Int>) -> M4 {

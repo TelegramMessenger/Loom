@@ -89,16 +89,18 @@ impl PageLayout {
     pub(super) fn follow_targets(
         &mut self,
         session: &Session<'_>,
-        fresh: Vec<Range<usize>>,
+        fresh: &[Range<usize>],
     ) -> Result<()> {
-        for instance in fresh.into_iter().flat_map(|range| &session.instances()[range]) {
+        for instance in fresh.iter().flat_map(|range| &session.instances()[range.clone()]) {
             let props = instance.properties.slice(session.properties());
             if slots(props.ok_or(Error::InvalidReference)?) != [None; 2] {
                 return self.find_targets(session);
             }
         }
-        let live = &self.by_identity;
-        self.targets.retain(|target| live.contains_key(&target.identity));
+        if !self.targets.is_empty() {
+            let live = &self.by_identity;
+            self.targets.retain(|target| live.contains_key(&target.identity));
+        }
         Ok(())
     }
 

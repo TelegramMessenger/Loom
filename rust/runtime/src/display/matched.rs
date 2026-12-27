@@ -24,6 +24,9 @@ pub(crate) struct Matches {
 
 impl Matches {
     pub fn name(&mut self, e: u32, id: &str) {
+        if id.is_empty() && self.ids.is_empty() {
+            return;
+        }
         if self.ids.get(&e).map_or("", |old| old.as_ref()) == id {
             return;
         }
@@ -34,19 +37,27 @@ impl Matches {
     }
 
     pub fn forget(&mut self, e: u32) {
-        if let (Some(id), Some(f)) = (self.ids.remove(&e), self.shown.remove(&e)) {
-            self.left.add_left(
-                &id,
-                u64::from(e),
-                MatchedPlace {
-                    frame: Rect::new(f.x, f.y, f.width, f.height),
-                    corner: 0.,
-                    retiring: None,
-                },
-            );
+        if !self.ids.is_empty() {
+            if let (Some(id), Some(f)) = (self.ids.remove(&e), self.shown.remove(&e)) {
+                self.left.add_left(
+                    &id,
+                    u64::from(e),
+                    MatchedPlace {
+                        frame: Rect::new(f.x, f.y, f.width, f.height),
+                        corner: 0.,
+                        retiring: None,
+                    },
+                );
+            }
+        } else if !self.shown.is_empty() {
+            self.shown.remove(&e);
         }
-        self.moving.remove(&e);
-        self.sampled.remove(&e);
+        if !self.moving.is_empty() {
+            self.moving.remove(&e);
+        }
+        if !self.sampled.is_empty() {
+            self.sampled.remove(&e);
+        }
     }
 
     pub fn begin(&mut self, stage: Stage, size: Size, grid: Grid) {

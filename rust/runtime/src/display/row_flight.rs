@@ -25,8 +25,11 @@ impl RowFlight {
     pub fn element(&self) -> u32 {
         self.element
     }
+    pub(crate) fn controls(&mut self) -> (&mut Row<SwipeMotion>, &SwipeLayout) {
+        (&mut self.row, &self.layout)
+    }
     pub fn moving(&self) -> bool {
-        !self.row.run.motion.is_at_rest()
+        self.row.moving()
     }
     pub fn offset(&self) -> f64 {
         self.layout.header(&self.row.run.motion).offset
@@ -61,6 +64,11 @@ impl RowFlight {
                 height: b.background.height(),
             });
             let mut color = self.colors[i];
+            if self.row.highlighted == Some(i) {
+                for component in &mut color[..3] {
+                    *component *= 0.9;
+                }
+            }
             color[3] *= b.opacity;
             let radius = (b.radius * b.scale)
                 .min(shape.width * 0.5)
@@ -197,7 +205,7 @@ impl PageLayout {
 
     pub(crate) fn tick_rows(&mut self, now: f64) {
         self.row_flights.retain_mut(|r| {
-            r.row.run.catch_up(now.max(r.row.run.time));
+            r.row.tick(now);
             r.row.run.motion.state() != SwipeState::Closed
         });
     }

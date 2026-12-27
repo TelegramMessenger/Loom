@@ -1,15 +1,16 @@
 use super::{
-    Error, Snapshot, TableRange,
-    resources::{Face, Row, ShapedText, Span},
+    Error, Snapshot, TableRange, desktop_rows,
+    resources::{Face, Paragraphs, Row, ShapedText, Span},
 };
 use loom_render::step_fills::{Label, StepFills};
 
 pub(super) fn prepare(
     steps: &mut Vec<(u32, StepFills)>,
     blocks: &mut Vec<ShapedText>,
+    paragraphs: &mut Paragraphs,
     snapshot: &Snapshot<'_, '_>,
 ) -> Result<(), Error> {
-    StepFills::prepare(steps, snapshot, |text, size, weight| {
+    let mut line = |text: &str, size, weight, width: Option<f64>| -> Result<Label, Error> {
         let face = Face {
             family: ".SystemUIFont",
             size,
@@ -32,15 +33,68 @@ pub(super) fn prepare(
             kern: 0.,
             attachment: None,
         };
+        let row = if let Some(width) = width {
+            let (rows, _, _) = desktop_rows::rows(
+                paragraphs,
+                text,
+                &[span],
+                face,
+                width,
+                1,
+                desktop_rows::Cut::End,
+            )?;
+            rows.into_iter().next().ok_or(Error::Index)?
+        } else {
+            row
+        };
         let block = ShapedText::prepare(text, face, &[span], &[row])?;
         let line = block.measured_line(0, false)?;
+        let height = (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor();
+        let ascent = if width.is_some() {
+            loom_render::text::LineGrid::new(height, (height * 0.12).floor(), 0.).baseline(0)
+        } else {
+            f64::from(metrics.ascent).floor()
+        };
         let label = Label {
             block: block.handle(),
-            width: line.width.ceil(),
-            height: (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor(),
-            ascent: f64::from(metrics.ascent).floor(),
+            width: width.map_or(line.width, |limit| line.width.min(limit).ceil()),
+            height,
+            ascent,
         };
         blocks.push(block);
         Ok(label)
-    })
+    };
+    StepFills::prepare(steps, snapshot, |text, size, weight| {
+        line(text, size, weight, None)
+    })?;
+    let Some(scene) = snapshot.display.drawing() else {
+        return Ok(());
+    };
+    let secondary = super::packed(snapshot.layout.theme.token("secondary"), 1.);
+    for command in &scene.commands {
+        let loom_render::drawing::Step::Control {
+            kind: loom_render::Kind::Chart,
+            frame,
+        } = command.step
+        else {
+            continue;
+        };
+        if frame.width <= 1. || frame.height <= 1. {
+            continue;
+        }
+        let Some(source) = command
+            .chart(snapshot.session, snapshot.layout)
+            .map_err(|_| Error::Index)?
+        else {
+            continue;
+        };
+        if let Some(message) = source.error_message().map_err(|_| Error::Index)? {
+            let label = line(message, 13., 400., Some((frame.width - 34.).max(1.)))?;
+            steps.push((
+                command.instance,
+                StepFills::chart_error(frame, label, secondary),
+            ));
+        }
+    }
+    Ok(())
 }

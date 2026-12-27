@@ -62,7 +62,7 @@ final class UserPreludeTests: XCTestCase {
 
     override func tearDown() {
         (LoomCompilation.compile, LoomCompilation.compileWithModules) = compilers
-        LoomScreenResolver.lockedScreen = nil
+        (LoomScreenResolver.lockedScreen, LoomScreenResolver.activeSkin) = (nil, nil)
         try? FileManager.default.removeItem(at: directory.deletingLastPathComponent())
         super.tearDown()
     }
@@ -104,10 +104,13 @@ final class UserPreludeTests: XCTestCase {
         }
     }
 
-    func install(_ store: LoomUserPrelude, abi: String = "abi-1", cache: Bool = true, waits: Bool = true) -> LoomScreenResolver {
-        let resolver = resolver(store)
+    func install(_ store: LoomUserPrelude, abi: String = "abi-1", cache: Bool = true, waits: Bool = true, warm: Bool = true, signer: LoomOverrideSigner? = nil,
+                 bundled: (folder: URL, build: String)? = nil, screens: ((@escaping ([LoomUserPrelude.Screen]?) -> Void) -> Void)? = nil) -> LoomScreenResolver {
+        var resolver = resolver(store)
+        if let signer { resolver.signer = signer }
         let folder: URL? = cache ? cacheDirectory : nil
-        store.install(resolver: resolver, abi: abi, cacheDirectory: folder, servedKey: { [weak self] in self?.served[$0] ?? "" }, screens: { [weak self] completion in completion(self?.screens()) })
+        store.install(resolver: resolver, abi: abi, cacheDirectory: folder, servedKey: { [weak self] in self?.served[$0] ?? "" },
+                      screens: screens ?? { [weak self] completion in completion(self?.screens()) }, warm: warm, bundled: bundled)
         if waits { XCTAssertTrue(store.waitUntilIdle()) }
         return resolver
     }
@@ -156,12 +159,7 @@ final class UserPreludeTests: XCTestCase {
         let sourceID = folder.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent("news.home.loom").path
         let modules = LoomModules.fileResolver(root: folder)
         let store = LoomUserPrelude()
-        let resolver = resolver(store)
-        let cache: URL = cacheDirectory
-        store.install(resolver: resolver, abi: "abi-1", cacheDirectory: cache, servedKey: { _ in "" }, screens: { completion in
-            completion([LoomUserPrelude.Screen(id: "news.home", sourceID: sourceID, modules: modules, source: { Data(screen.utf8) })])
-        })
-        XCTAssertTrue(store.waitUntilIdle())
+        let resolver = install(store, screens: { $0([LoomUserPrelude.Screen(id: "news.home", sourceID: sourceID, modules: modules, source: { Data(screen.utf8) })]) })
         let bundled = try LoomCompilation.document(screen, prelude: prelude, libraries: Self.libraries(), trust: .app, modules: modules, sourceID: sourceID)
         XCTAssertEqual(text(resolver.resolve(id: "news.home", bundled: bundled).0), "Old")
 
@@ -198,11 +196,7 @@ final class UserPreludeTests: XCTestCase {
 
     func testSkinPreludeExcludesLockedAndSensitiveDocumentsFromCache() throws {
         let store = LoomUserPrelude()
-        let skin = LoomScreenResolver.Skin(prelude: prelude.replacingOccurrences(of: "20", with: "33"),
-                                           source: directory.appendingPathComponent("layout.tgskin"),
-                                           isLocked: { $0 == "player" }, replacement: { _ in nil }, failed: { _ in false })
-        LoomScreenResolver.activeSkin = { skin }
-        defer { LoomScreenResolver.activeSkin = nil }
+        activateSkin(inset: 33, isLocked: { $0 == "player" })
         let resolver = install(store)
         XCTAssertEqual(store.compiles, 2)
         XCTAssertEqual(counter.counts.background, 4, "each screen the skin may change also compiles with the base prelude to see whether it does")
@@ -221,11 +215,7 @@ final class UserPreludeTests: XCTestCase {
         let store = LoomUserPrelude()
         var summary: LoomUserPrelude.Summary?
         store.onWarm = { summary = $0 }
-        let skin = LoomScreenResolver.Skin(prelude: prelude + "\ncomponent Inset() { VStack(spacing: 0) { content }.padding(h: 3) }",
-                                           source: directory.appendingPathComponent("rows.tgskin"),
-                                           isLocked: { _ in false }, replacement: { _ in nil }, failed: { _ in false })
-        LoomScreenResolver.activeSkin = { skin }
-        defer { LoomScreenResolver.activeSkin = nil }
+        activateSkin(prelude + "\ncomponent Inset() { VStack(spacing: 0) { content }.padding(h: 3) }")
         let resolver = install(store)
         XCTAssertEqual(store.compiles, 1)
         XCTAssertEqual(summary?.unaffected, 2)
@@ -238,7 +228,7 @@ final class UserPreludeTests: XCTestCase {
         }
         let rows = try bundled("settings.rows")
         let (recompiled, origin) = resolver.resolve(id: "settings.rows", bundled: rows)
-        XCTAssertEqual(origin, .userPrelude(skin.source))
+        XCTAssertEqual(origin, .userPrelude(skinFile))
         XCTAssertNotEqual(recompiled, rows)
         XCTAssertEqual(store.status(id: "pay.sheet"), .inactive)
     }
@@ -246,13 +236,8 @@ final class UserPreludeTests: XCTestCase {
     func testProtectedScreensTakeOnlyTheProtectedPreludeOfAnOfficialSkin() throws {
         sources["alerts.modal"] = "Text(pageInset)"
         servedSources = sources
-        let official = LoomScreenResolver.Skin(prelude: prelude.replacingOccurrences(of: "20", with: "33"),
-                                               protectedPrelude: prelude.replacingOccurrences(of: "20", with: "44"),
-                                               source: directory.appendingPathComponent("desk.tgskin"),
-                                               isLocked: { _ in false }, isProtected: { $0.hasPrefix("alerts.") },
-                                               replacement: { _ in nil }, failed: { _ in false })
+        let official = skin(protected: prelude.replacingOccurrences(of: "20", with: "44"), inset: 33, file: "desk", isProtected: { $0.hasPrefix("alerts.") })
         LoomScreenResolver.activeSkin = { official }
-        defer { LoomScreenResolver.activeSkin = nil }
         let resolver = install(LoomUserPrelude())
         XCTAssertEqual(text(resolver.resolve(id: "alerts.modal", bundled: try bundled("alerts.modal")).0), "44")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: try bundled("settings.main")).0), "33")
@@ -261,11 +246,7 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(locked.1, .userPrelude(official.source))
         XCTAssertEqual(resolver.resolve(id: "pay.sheet", bundled: try bundled("pay.sheet")).1, .bundled, "a sensitive screen never takes a skin")
 
-        let community = LoomScreenResolver.Skin(prelude: prelude.replacingOccurrences(of: "20", with: "33"),
-                                                source: directory.appendingPathComponent("user.tgskin"),
-                                                isLocked: { _ in false }, isProtected: { $0.hasPrefix("alerts.") },
-                                                replacement: { _ in nil }, failed: { _ in false })
-        LoomScreenResolver.activeSkin = { community }
+        activateSkin(inset: 33, isProtected: { $0.hasPrefix("alerts.") })
         let store = LoomUserPrelude()
         let plain = install(store)
         for id in ["alerts.modal", "settings.locked"] {
@@ -299,14 +280,9 @@ final class UserPreludeTests: XCTestCase {
 
     func testSkinSwitchCachesEachPreludeAndPreservesUserOverrides() throws {
         let (store, resolver) = try installed(components: nil)
-        let source = directory.appendingPathComponent("test.tgskin")
         let baseline = try bundled("settings.main")
-        defer { LoomScreenResolver.activeSkin = nil }
         func apply(_ inset: Int) {
-            let text = prelude.replacingOccurrences(of: "pageInset = 20", with: "pageInset = \(inset)")
-            LoomScreenResolver.activeSkin = {
-                LoomScreenResolver.Skin(prelude: text, source: source, isLocked: { $0 == "player" }, replacement: { _ in nil }, failed: { _ in false })
-            }
+            activateSkin(inset: inset, isLocked: { $0 == "player" })
             settle(store) { $0.componentsChanged() }
         }
         apply(23)
@@ -424,12 +400,7 @@ final class UserPreludeTests: XCTestCase {
 
     func testAMissingSourceFallsBackWithTheReason() throws {
         try writeComponents("let pageInset = 40")
-        let store = LoomUserPrelude()
-        let resolver = resolver(store)
-        store.install(resolver: resolver, abi: "abi-1", cacheDirectory: nil, servedKey: { _ in "" }, screens: { completion in
-            completion([LoomUserPrelude.Screen(id: "settings.main", source: { nil })])
-        })
-        XCTAssertTrue(store.waitUntilIdle())
+        let resolver = install(LoomUserPrelude(), cache: false, screens: { $0([LoomUserPrelude.Screen(id: "settings.main", source: { nil })]) })
         let bundled = try bundled("settings.main")
         let (document, origin) = resolver.resolve(id: "settings.main", bundled: bundled)
         XCTAssertEqual(document, bundled)
@@ -496,10 +467,8 @@ final class UserPreludeTests: XCTestCase {
         let (store, resolver) = try installed()
         for name in try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path) where name.hasSuffix(".loomc") {
             let url = cacheDirectory.appendingPathComponent(name)
-            let data = try Data(contentsOf: url)
-            let bytes = Array(data.prefix(4))
-            let length = Int(bytes[0]) << 24 | Int(bytes[1]) << 16 | Int(bytes[2]) << 8 | Int(bytes[3])
-            let stale = data.prefix(4 + length) + Data("not a document".utf8)
+            let body = try XCTUnwrap(LoomUserPrelude.readCache(url, signer: LoomOverrideSigner { [key] in key })).body
+            let stale = try Data(contentsOf: url).dropLast(body.count) + Data("not a document".utf8)
             try stale.write(to: url)
             try LoomOverrideSigner.encode(LoomOverrideSigner.mac(key: key, fileName: name, data: stale)).write(to: LoomScreenResolver.signatureURL(url))
         }
@@ -575,11 +544,9 @@ final class UserPreludeTests: XCTestCase {
     func testResolveNeverCompilesOnTheCallingThread() throws {
         try writeComponents("let pageInset = 40")
         let store = LoomUserPrelude()
-        let resolver = resolver(store)
         let bundled = try bundled("settings.main")
         let gate = DispatchSemaphore(value: 0)
-        let folder = cacheDirectory
-        store.install(resolver: resolver, abi: "abi-1", cacheDirectory: folder, servedKey: { [weak self] in self?.served[$0] ?? "" }, screens: { [weak self] completion in
+        let resolver = install(store, waits: false, screens: { [weak self] completion in
             let list = self?.screens()
             DispatchQueue.global().async {
                 gate.wait()

@@ -6,14 +6,14 @@ import LoomCore
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class HostDustTests: OpenStageTestCase {
+final class HostDustTests: LayerWindowTestCase {
     private var page: LoomView!
-    private let size = CGSize(width: 200, height: 100)
     private let dust = SpoilerDust.make()
     private let word = CGRect(x: 60, y: 40, width: 80, height: 20)
 
     override func setUp() {
         super.setUp()
+        size = CGSize(width: 200, height: 100)
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
     }
 
@@ -38,10 +38,7 @@ final class HostDustTests: OpenStageTestCase {
     }
 
     private func show(_ view: LoomHostView) throws {
-        window = LoomViewWindow(size: size)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Dust")
-        stage.show()
+        try openWindow("Dust", with: view)
         draw()
     }
 

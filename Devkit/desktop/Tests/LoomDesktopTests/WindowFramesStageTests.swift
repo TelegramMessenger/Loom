@@ -8,9 +8,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class WindowFramesStageTests: DesktopStageTestCase {
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
+final class WindowFramesStageTests: LayerWindowTestCase {
     private let isWindowActive = Screen.isWindowActive
 
     override func setUp() {
@@ -21,8 +19,6 @@ final class WindowFramesStageTests: DesktopStageTestCase {
     override func tearDown() {
         (Desktop.drivesFrames, Desktop.front, Desktop.isHidden, Desktop.frameHost) = (false, nil, loom_window_hidden, Desktop.FrameHost())
         Screen.isWindowActive = isWindowActive
-        Desktop.leaveStage()
-        (window, stage) = (nil, nil)
         super.tearDown()
     }
 
@@ -31,10 +27,7 @@ final class WindowFramesStageTests: DesktopStageTestCase {
     private func show(_ layer: SimpleLayer) throws {
         let view = LoomLayerView(layer)
         view.frame = CGRect(x: 0, y: 0, width: 50, height: 50)
-        window = LoomViewWindow(size: CGSize(width: 400, height: 300))
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Frames")
-        stage.show()
+        try openWindow("Frames", with: view)
         draw(at: 1)
     }
 

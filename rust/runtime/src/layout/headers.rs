@@ -40,7 +40,7 @@ fn inset(tree: &Tree, rows: u32) -> f64 {
 }
 
 impl Headers<'_> {
-    fn views(&self, e: u32, first: &mut Option<u32>, bottom: &mut f64, mixed: &mut bool) {
+    fn views(&self, e: u32, visit: &mut impl FnMut(u32), mixed: &mut bool) {
         let tree = &self.layout.layout.tree;
         for &child in tree.children(e) {
             if tree.style(child).has(flag::HIDDEN) {
@@ -48,13 +48,9 @@ impl Headers<'_> {
             }
             let kind = tree.n(child).kind;
             if kind.transparent() && kind != Kind::ForEach {
-                self.views(child, first, bottom, mixed);
+                self.views(child, visit, mixed);
             } else if self.nodes.contains(&self.layout.node(child)) {
-                if first.is_none() {
-                    *first = Some(child);
-                }
-                let frame = tree.n(child).frame;
-                *bottom = bottom.max(frame.y + frame.height + tree.style(child).margin.bottom);
+                visit(child);
             } else {
                 *mixed = true;
             }
@@ -82,7 +78,11 @@ impl Headers<'_> {
             return whole;
         }
         let (mut header, mut bottom, mut mixed) = (None, f64::NEG_INFINITY, false);
-        self.views(row, &mut header, &mut bottom, &mut mixed);
+        self.views(row, &mut |child| {
+            header.get_or_insert(child);
+            let frame = tree.n(child).frame;
+            bottom = bottom.max(frame.y + frame.height + tree.style(child).margin.bottom);
+        }, &mut mixed);
         let (Some(header), true, Some(first)) = (header, mixed, first_shown(tree, row)) else {
             return whole;
         };
@@ -115,10 +115,10 @@ impl PageLayout {
     }
 
     pub(super) fn pinned(&self, rows: u32, seen: &Window) -> Option<u32> {
-        self.sticking(rows, seen).and_then(|(row, moved)| moved.then_some(row))
+        self.sticking(rows, seen).and_then(|(row, moved)| (moved > 0.0).then_some(row))
     }
 
-    fn sticking(&self, rows: u32, seen: &Window) -> Option<(u32, bool)> {
+    fn sticking(&self, rows: u32, seen: &Window) -> Option<(u32, f64)> {
         let facts = &self.facts.get(&self.identity(rows))?.facts;
         let tree = &self.layout.tree;
         let list = tree.host(rows)?;
@@ -143,7 +143,42 @@ impl PageLayout {
         };
         let top = seen.top + inset(tree, rows);
         let row = headers.at(top)?;
-        let moved = top.min(end - headers.span(row).end) > state.offsets[row];
-        Some((row as u32, moved))
+        let span = headers.span(row);
+        let origin = state.offsets[row];
+        let mut y = top - span.lead;
+        if !facts.fixed {
+            let next = facts.sticky.partition_point(|&i| i <= row);
+            if let Some(&i) = facts.sticky.get(next).filter(|&&i| i < state.count()) {
+                y = y.min(state.offsets[i] + headers.span(i).lead - span.end);
+            }
+        }
+        Some((row as u32, (y.min(end - span.end) - origin).max(0.0)))
+    }
+
+    pub(crate) fn pinned_views(&self, rows: u32) -> Option<(Vec<u32>, f64)> {
+        let facts = &self.facts.get(&self.identity(rows))?.facts;
+        if facts.sticky.is_empty() {
+            return None;
+        }
+        let seen = self.window(rows, Default::default())?;
+        let (index, dy) = self.sticking(rows, &seen)?;
+        let row = *self.layout.tree.rows(rows).elements.get(index as usize)?;
+        if row == NIL || dy <= 0.0 {
+            return None;
+        }
+        let mut views = Vec::new();
+        let mut mixed = false;
+        let headers = Headers {
+            layout: self,
+            rows,
+            sticky: &facts.sticky,
+            nodes: &facts.sticky_nodes,
+        };
+        headers.views(row, &mut |child| views.push(child), &mut mixed);
+        if !mixed || views.is_empty() {
+            views.clear();
+            views.push(row);
+        }
+        Some((views, dy))
     }
 }

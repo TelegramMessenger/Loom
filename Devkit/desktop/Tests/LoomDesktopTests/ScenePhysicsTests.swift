@@ -4,16 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ScenePhysicsTests: ScreenTestCase {
+final class ScenePhysicsTests: SceneTestCase {
     override var size: CGSize { CGSize(width: 96, height: 96) }
-    override var holdsClock: Bool { true }
-
-    override func setUp() {
-        super.setUp()
-        let (measured, capturing) = (Scenes.drawTime, GlassHost.capturing)
-        (Scenes.drawTime, GlassHost.capturing) = ({ _ in 1 }, false)
-        addTeardownBlock { (Scenes.drawTime, GlassHost.capturing) = (measured, capturing) }
-    }
 
     private func open(_ source: String, size: CGSize = CGSize(width: 96, height: 96), scale: Double = 1) throws -> Screen {
         let screen = try make(source, size: size)

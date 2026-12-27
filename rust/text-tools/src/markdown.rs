@@ -36,8 +36,40 @@ pub fn needs_parsing(text: &str, bold: bool) -> bool {
             })
 }
 
+#[derive(Clone, Copy, Default)]
+pub enum MarkdownSearch {
+    #[default]
+    Standard,
+    Unicode16,
+    Unicode17,
+}
+
+impl MarkdownSearch {
+    fn joins(self, letter: char) -> bool {
+        match (self, letter as u32) {
+            (
+                Self::Unicode16,
+                0x1ACF..=0x1ADD
+                | 0x1AE0..=0x1AEB
+                | 0x10EFA..=0x10EFB
+                | 0x11B60..=0x11B67
+                | 0x1E6E3
+                | 0x1E6E6
+                | 0x1E6EE..=0x1E6EF
+                | 0x1E6F5,
+            ) => false,
+            (Self::Unicode17, 0x11B61 | 0x11B65 | 0x11B67) => false,
+            _ => unicode::joins_in_search(letter),
+        }
+    }
+}
+
 pub fn parse(text: &str, bold: bool) -> Markdown<'_> {
-    let mut writer = Writer { finds_bold: bold, ..Writer::default() };
+    parse_marked(text, bold, MarkdownSearch::Standard)
+}
+
+pub fn parse_marked(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<'_> {
+    let mut writer = Writer { finds_bold: bold, search, ..Writer::default() };
     let mut start = 0;
     each_mark(text.as_bytes(), &[], |mark| {
         if writer.links.is_empty() {
@@ -54,7 +86,10 @@ pub fn parse(text: &str, bold: bool) -> Markdown<'_> {
     });
     if writer.links.is_empty() {
         let mut stars = double_stars(text);
-        if !bold || stars.all(|(_, after)| after.is_some_and(unicode::joins_in_search)) || !needs_parsing(text, bold) {
+        if !bold
+            || stars.all(|(_, after)| after.is_some_and(|c| search.joins(c)))
+            || matches!(search, MarkdownSearch::Standard) && !needs_parsing(text, bold)
+        {
             return Markdown { text: Cow::Borrowed(text), bold: Vec::new(), links: Vec::new() };
         }
         writer.text.reserve(text.len());
@@ -68,6 +103,7 @@ struct Writer<'a> {
     text: String,
     units: usize,
     finds_bold: bool,
+    search: MarkdownSearch,
     bold_from: Option<usize>,
     bold: Vec<Range<usize>>,
     links: Vec<Link<'a>>,
@@ -130,7 +166,7 @@ impl<'a> Writer<'a> {
         if self.stars == 0 {
             return;
         }
-        let joins = self.stars.is_multiple_of(2) && next.is_some_and(unicode::joins_in_search);
+        let joins = self.stars.is_multiple_of(2) && next.is_some_and(|c| self.search.joins(c));
         let markers = self.stars / 2 - usize::from(joins);
         let (first, left) = (self.units, self.stars - markers * 2);
         for link in &mut self.links[self.links_before_stars..] {
@@ -443,6 +479,7 @@ fn pair<U: Unit>(units: &[U], from: usize, wanted: [u8; 2]) -> Option<usize> {
 }
 
 pub struct Template {
+    search: MarkdownSearch,
     prefix: String,
     values: Vec<Value>,
     remaining: usize,
@@ -457,7 +494,11 @@ impl Template {
     const LIMIT: usize = 400_000;
 
     pub fn new(unique: &str) -> Self {
-        Self { prefix: format!("LMMDVALUE{unique}"), values: Vec::new(), remaining: Self::LIMIT }
+        Self::with_search(unique, MarkdownSearch::Standard)
+    }
+
+    pub fn with_search(unique: &str, search: MarkdownSearch) -> Self {
+        Self { search, prefix: format!("LMMDVALUE{unique}"), values: Vec::new(), remaining: Self::LIMIT }
     }
 
     pub fn insert(&mut self, value: &str) -> String {
@@ -472,7 +513,11 @@ impl Template {
     }
 
     pub fn plain_runs(&self, template: &str, emphasize_links: bool) -> Vec<(String, bool)> {
-        let parsed = parse(template, true);
+        self.runs_with_markers(template, true, emphasize_links)
+    }
+
+    pub fn runs_with_markers(&self, template: &str, marked: bool, emphasize_links: bool) -> Vec<(String, bool)> {
+        let parsed = parse_marked(template, marked, self.search);
         let mut emphasis = parsed.bold;
         if emphasize_links {
             emphasis.extend(parsed.links.into_iter().map(|link| link.range));
@@ -518,7 +563,7 @@ impl Template {
             while let Some(start) = text[..search].rfind(marker.as_str()) {
                 search = start;
                 let after = start + marker.len();
-                if text[after..end].chars().next().is_some_and(unicode::joins_in_search) {
+                if text[after..end].chars().next().is_some_and(|c| self.search.joins(c)) {
                     continue;
                 }
                 let value = prefix(value, (limit + marker_units).saturating_sub(units));

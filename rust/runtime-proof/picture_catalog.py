@@ -3,7 +3,9 @@
 import argparse
 import filecmp
 from collections import defaultdict
+import gzip
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -25,6 +27,25 @@ def validate(path):
 def catalog_for(root, bundle, scale):
     local = root / "bundles" / bundle.name / str(scale)
     return local if local.is_dir() else root
+
+
+def picture_key(entry):
+    name = entry["name"].encode()
+    if not 0 < len(name) <= 120 or b"\0" in name:
+        raise ValueError("invalid picture name")
+    if "width" in entry or "height" in entry:
+        def bits(value):
+            if type(value) not in (int, float) or not 0 < value < math.inf:
+                raise ValueError("invalid requested picture dimension")
+            try:
+                return struct.unpack(">Q", struct.pack(">d", value))[0]
+            except (OverflowError, struct.error) as error:
+                raise ValueError("invalid requested picture dimension") from error
+        width, height = bits(entry.get("width")), bits(entry.get("height"))
+        name = f"\x1f{width:x}x{height:x}\x1f".encode() + name
+        if len(name) > 120:
+            raise ValueError("oversized picture variant")
+    return name.hex()
 
 
 def prepare(root, shared, packets, rows):
@@ -51,15 +72,12 @@ def prepare(root, shared, packets, rows):
             pictures = defaultdict(set)
             for entry in entries:
                 mode, scale = entry["mode"], entry["scale"]
-                key = entry["name"].encode()
                 if mode not in ("day", "night") or type(scale) is not int or scale not in (1, 2):
                     raise ValueError("invalid picture variant")
-                if not 0 < len(key) <= 120 or b"\0" in key:
-                    raise ValueError("invalid picture name")
                 path = (packets / entry["file"]).resolve(strict=True)
                 if not path.is_relative_to(packets.resolve()):
                     raise ValueError("picture outside the packet directory")
-                pictures[scale, mode, key.hex()].add(path)
+                pictures[scale, mode, picture_key(entry)].add(path)
             for (scale, mode, key), paths in pictures.items():
                 source, *alternatives = sorted(paths)
                 if source not in sources:
@@ -82,14 +100,58 @@ def prepare(root, shared, packets, rows):
         staged.rename(root)
 
 
+def prepare_recording(root, shared, packets, pages, manifest):
+    from first_causes import page_name
+
+    rows = {}
+    for record in manifest:
+        if not record["recorded"]:
+            continue
+        key = page_name(record["page"])
+        if key not in pages:
+            continue
+        bundle = Path(record["bundle"]).name
+        if bundle in rows:
+            raise ValueError("duplicate recording bundle")
+        rows[bundle] = pages[key]["images"]
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        for name in {entry["file"] for group in rows.values() for entry in group}:
+            if not name or Path(name).name != name or name in (".", ".."):
+                raise ValueError("invalid packet filename")
+            source = packets / name
+            if source.is_file():
+                if not source.resolve().is_relative_to(packets.resolve()):
+                    raise ValueError("picture outside the packet directory")
+                validate(source)
+                shutil.copyfile(source, folder / name)
+            else:
+                compressed = (packets / (name + ".gz")).resolve(strict=True)
+                if not compressed.is_relative_to(packets.resolve()):
+                    raise ValueError("picture outside the packet directory")
+                with gzip.open(compressed, "rb") as stream:
+                    data = stream.read((64 << 20) + 21)
+                if len(data) > (64 << 20) + 20:
+                    raise ValueError("oversized compressed image")
+                (folder / name).write_bytes(data)
+        prepare(root, shared, folder, rows)
+    return len(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("packets", type=Path)
     parser.add_argument("index", type=Path)
     parser.add_argument("--shared", action="append", type=Path, default=[])
+    parser.add_argument("--manifest", type=Path, help="remap a page-keyed index to the local recording bundles")
     args = parser.parse_args()
-    prepare(args.output, args.shared, args.packets, json.loads(args.index.read_text()))
+    index = json.loads(args.index.read_text())
+    if args.manifest:
+        with args.manifest.open() as manifest:
+            prepare_recording(args.output, args.shared, args.packets, index, map(json.loads, manifest))
+    else:
+        prepare(args.output, args.shared, args.packets, index)
 
 
 if __name__ == "__main__":

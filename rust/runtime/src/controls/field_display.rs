@@ -7,6 +7,7 @@ pub(crate) fn surface(kind: crate::layout::tree::Kind, ink: Ink, theme: &Theme) 
     use crate::layout::tree::Kind;
     match kind {
         Kind::TextField => Some(theme.color(ink, "surface")),
+        Kind::TokenField => Some(theme.color(Ink::NONE, "surface")),
         Kind::SearchField => Some(theme.color_or(ink, "searchField", "surface")),
         _ => None,
     }
@@ -17,6 +18,7 @@ pub(crate) fn default_radius(kind: crate::layout::tree::Kind, frame: Frame) -> f
     match kind {
         Kind::TextField => (frame.width.min(frame.height) / 2.0).clamp(0.0, 6.0),
         Kind::SearchField => frame.height / 2.0,
+        Kind::TokenField => (frame.width.min(frame.height) / 2.).clamp(0., 10.),
         _ => 0.0,
     }
 }

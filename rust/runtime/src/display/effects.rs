@@ -12,6 +12,7 @@ use crate::layout::page::input;
 use crate::layout::style::{Input, or};
 use crate::layout::tree::Kind;
 use crate::model::Value;
+use super::scene::physics;
 use crate::session::EvaluatedProperty;
 use crate::values::{Result, Values};
 use loom_motion::Curve;
@@ -50,7 +51,11 @@ pub(crate) mod key {
     pub const CONTENT_MODE: u16 = 126;
     pub const SHADER: u16 = 135;
     pub const COLOR_ANIMATION: u16 = 148;
+    pub const PHYSICS: u16 = 152;
+    pub const BODY: u16 = 153;
+    pub const JOINT: u16 = 159;
     pub const PREVENTS_CAPTURE: u16 = 164;
+    pub const GAME: u16 = 219;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
 }
 
@@ -167,6 +172,15 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(crate) loading_chart: Option<bool>,
+    pub(super) radial: Option<super::radial::Meter>,
+    pub(super) emitter: Option<Arc<super::sparks::Emitter>>,
+    pub(super) checkmark: Option<bool>,
+    pub(super) sprite: Option<Arc<super::scene::sprite::Sprite>>,
+    pub(super) game_art: Option<Arc<super::scene::game_art::GameArt>>,
+    pub(super) physics: Option<Box<physics::Config>>,
+    pub(super) body: Option<Box<physics::Body>>,
+    pub(super) spring: Option<Box<physics::Spring>>,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
     pub(super) ring: Option<super::infinite::Ring>,
     pub(super) toggle: Option<super::toggle::Toggle>,
@@ -261,7 +275,7 @@ impl<'a> Fields<'a> {
         Ok(name.text().map_or(Ink::NONE, |name| theme.ink(name, true)))
     }
 
-    fn point(&self, name: &str) -> Result<Option<[f64; 2]>> {
+    pub(super) fn point(&self, name: &str) -> Result<Option<[f64; 2]>> {
         let Some(&[x, y]) = self.list(name)? else {
             return Ok(None);
         };
@@ -472,6 +486,23 @@ fn mixing(name: &str) -> Option<Mixing> {
     })
 }
 
+fn named_glass_tint(theme: &mut Theme, name: Option<&str>) -> super::Rgba {
+    let ink = name.map_or(Ink::NONE, |s| theme.ink(s, false));
+    theme.color(ink, "card")
+}
+
+#[test]
+fn clear_glass_names_use_the_card_fallback_but_transparent_hex_is_a_color() {
+    for dark in [false, true] {
+        let mut theme = Theme::standard(dark);
+        let card = theme.token("card");
+        for name in ["clear", "none"] {
+            assert_eq!(named_glass_tint(&mut theme, Some(name)), card);
+        }
+        assert_eq!(named_glass_tint(&mut theme, Some("#00000000")), [0.; 4]);
+    }
+}
+
 fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
     let number = |key| -> Result<Option<f64>> {
         Ok(fields
@@ -513,8 +544,7 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
         }
         Some(v) => {
             let name = input(fields.values, v)?;
-            let ink = name.text().map_or(Ink::NONE, |s| theme.ink(s, true));
-            Some(theme.color(ink, "card"))
+            Some(named_glass_tint(theme, name.text()))
         }
     };
     let custom_tint = tint.is_some() && flag("customTint", false)?;
@@ -522,6 +552,7 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
         color[3] = alpha;
     }
     Ok(super::GlassStyle {
+        baked: fields.input("material")?.text() == Some("glass") && fields.input("look")?.text() == Some("baked"),
         lens: fields.input("material")?.text() == Some("glass") && fields.input("look")?.text() != Some("baked") && !flag("forceBlur", false)?,
         dark,
         follows_system: !matches!(appearance.text(), Some("dark" | "light" | "chrome")),
@@ -675,7 +706,7 @@ impl Effects {
     pub(crate) fn has(key: u16) -> bool {
         matches!(
             key,
-            key::SHADOW
+            140 | key::SHADOW
                 | key::ANIMATION
                 | key::KEYFRAMES..=key::MATCHED_GEOMETRY
                 | key::GRADIENT..=key::PATH_DATA
@@ -687,9 +718,40 @@ impl Effects {
                 | key::CONTENT_MODE
                 | key::SHADER
                 | key::COLOR_ANIMATION
+                | key::GAME
+                | key::PHYSICS | key::BODY | key::JOINT
                 | key::PREVENTS_CAPTURE
                 | key::ALPHA_MORPHOLOGY
         )
+    }
+
+    pub(crate) fn triggers(kind: Kind, key: u16, raw: Value, value: Input<'_>) -> bool {
+        if !Self::has(key) {
+            return false;
+        }
+        if matches!(
+            key,
+            key::ANIMATION | key::COLOR_ANIMATION | key::KEYFRAMES | key::MATCHED_GEOMETRY
+        ) {
+            return true;
+        }
+        if raw == Value::Null {
+            return false;
+        }
+        match key {
+            key::SCRUB => false,
+            key::SHADOW => or(value.finite(), 0.0) != 0.0,
+            key::BLUR => or(value.finite(), 0.0) > 0.0,
+            key::MASK_CONTENT | key::PREVENTS_CAPTURE => value.truthy(),
+            key::CONTENT_MODE => value.text() == Some("original"),
+            key::FILL_RULE => value.text() == Some("evenOdd"),
+            key::LINE_CAP => matches!(value.text(), Some("round" | "square")),
+            key::LINE_JOIN => matches!(value.text(), Some("round" | "bevel")),
+            key::ANCHOR => !matches!(kind, Kind::Scroll | Kind::HScroll),
+            key::PATH_DATA => value.text().is_some_and(|s| !s.is_empty()),
+            key::BLEND => value.text().is_some_and(|s| !s.is_empty() && s != "normal"),
+            _ => true,
+        }
     }
 
     pub(crate) fn follow(&mut self, shown: &Shown) {
@@ -713,10 +775,17 @@ impl Effects {
         limits: &MotionLimits,
     ) -> Result<Option<Self>> {
         let mut found = Self::default();
+        if kind == Kind::Image {
+            let property = |key| props.iter().rev().find(|p| p.key == key && p.action.is_none()).map(|p| p.value);
+            if let Some(Value::String(id)) = property(140) && !values.string(id)?.is_empty() {
+                found.checkmark = Some(property(30).and_then(|v| values.double(v)).unwrap_or_default() != 0.);
+            }
+        }
+        if kind == Kind::RadialProgress { found.radial = Some(super::radial::Meter::read(values, props)?); }
         if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
         if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
         if matches!(kind, Kind::Slider | Kind::Progress) {
-            found.slider = super::slider::Slider::read(values, props, kind)?;
+            found.slider = super::slider::Slider::read(values, props, kind, theme)?;
         }
         let (mut plain, mut radius) = (0.0, 0.0);
         let mut matrix = None;
@@ -855,10 +924,30 @@ impl Effects {
                 key::ANCHOR if !matches!(kind, Kind::Scroll | Kind::HScroll) => {
                     found.anchor = Some(anchor(&fields, value)?);
                 }
+                key::GAME => {
+                    found.game_art = super::scene::game_art::GameArt::read(&fields).map(Arc::new);
+                    let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none())
+                        .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
+                    found.sprite = super::scene::sprite::Sprite::read(&fields, id.text().unwrap_or("")).map(Arc::new);
+                }
+                key::PHYSICS => found.physics = Some(Box::new(physics::Config::read(&fields)?)),
+                key::BODY if matches!(prop.value, Value::Record(_)) => {
+                    found.body = Some(Box::new(physics::Body::read(&fields, kind == Kind::Circle)?));
+                }
+                key::JOINT => found.spring = physics::Spring::read(&fields)?.map(Box::new),
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
-                key::TRANSFORM | key::PARTICLES
+                key::PARTICLES => {
+                    let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none());
+                    let seed = match id.map(|p| p.value) {
+                        Some(Value::String(i)) => loom_terrain_particles::rules::seed(values.string(i)?.as_bytes()),
+                        _ => loom_terrain_particles::rules::seed(&[]),
+                    };
+                    found.emitter = super::sparks::Emitter::read(&fields, seed, theme, limits)?.map(Arc::new);
+                    if found.emitter.is_none() { found.missing = prop.key; }
+                }
+                key::TRANSFORM
                 | key::SPEED
                 | key::TIME_OFFSET
                 | key::BEGIN_TIME => found.missing = prop.key,
@@ -923,5 +1012,26 @@ impl Effects {
 
     pub(crate) fn roams(&self) -> bool {
         self.motions.is_some() || self.matrix.is_some() || self.replicas.is_some_and(|r| r.count > 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triggers_skips_null_and_default_effect_values_but_keeps_motion_keys() {
+        for motion in [key::ANIMATION, key::COLOR_ANIMATION, key::KEYFRAMES, key::MATCHED_GEOMETRY] {
+            assert!(Effects::triggers(Kind::VStack, motion, Value::Null, Input::Null));
+        }
+        assert!(!Effects::triggers(Kind::Image, key::CONTENT_MODE, Value::Int(1), Input::Text("fill")));
+        assert!(Effects::triggers(Kind::Image, key::CONTENT_MODE, Value::Int(1), Input::Text("original")));
+        assert!(!Effects::triggers(Kind::Rect, key::SHADOW, Value::Double(0.0), Input::Double(0.0)));
+        assert!(Effects::triggers(Kind::Rect, key::SHADOW, Value::Double(4.0), Input::Double(4.0)));
+        assert!(!Effects::triggers(Kind::Rect, key::BLUR, Value::Double(0.0), Input::Double(0.0)));
+        assert!(Effects::triggers(Kind::Rect, key::BLUR, Value::Double(2.0), Input::Double(2.0)));
+        assert!(!Effects::triggers(Kind::Rect, key::GRADIENT, Value::Null, Input::Null));
+        assert!(!Effects::triggers(Kind::Scroll, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
+        assert!(Effects::triggers(Kind::Rect, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
     }
 }

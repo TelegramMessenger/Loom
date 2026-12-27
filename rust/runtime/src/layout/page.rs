@@ -9,13 +9,17 @@ use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
-use crate::display::{EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, MotionLimits, Movers, Paint, Pose, Reach, Theme};
+use crate::display::{
+    EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink, MotionLimits, Movers,
+    Paint, Pose, Reach, Theme,
+};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
 use std::collections::hash_map::Entry;
 use crate::values::{Error, Result, Values};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const TEXT: u16 = 0;
@@ -95,6 +99,12 @@ pub(super) struct ScrollScratch {
     pub(super) built: Vec<u32>,
     pub(super) asked: Vec<Asked>,
     pub(super) reports: Vec<Report>,
+    pub(super) splice_buf: Vec<u32>,
+    pub(super) join_kept: Vec<u32>,
+    pub(super) join_fresh: Vec<u32>,
+    pub(super) join_removed: Vec<u32>,
+    pub(super) joined_fresh: Vec<Range<usize>>,
+    pub(super) joined_lists: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -140,6 +150,9 @@ pub trait TextHost {
     fn first_baseline(&mut self, _: InstanceId) -> Option<f64> {
         None
     }
+    fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
+        None
+    }
     fn field_baseline(&mut self, _: &Session<'_>, _instance: u32, _height: f64) -> Option<f64> {
         None
     }
@@ -158,6 +171,7 @@ pub struct PageLayout {
     pub theme: Theme,
     pub(crate) wallpaper: (HostWallpaper, i64),
     pub(crate) spaces: GradientSpaces,
+    pub(crate) outline: Option<super::focus_outline::FocusOutline>,
     worn: u64,
     pub(super) passes: u64,
     pub(super) rested: Option<Rest>,
@@ -168,12 +182,16 @@ pub struct PageLayout {
     pub(crate) reaches: Vec<Reach>,
     pub(crate) turn: u64,
     pub(crate) effects: EffectTable,
+    pub(crate) chart_widths: [f64; 8],
+    pub(crate) segment_widths: Map<u32, Vec<f64>>,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
+    pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
+    pub(crate) physics_trust: crate::model::Trust,
     pub(crate) limits: MotionLimits,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
@@ -193,6 +211,8 @@ pub struct PageLayout {
     pub(super) targets: Vec<Target>,
     pub(super) facts: Map<InstanceId, Learned>,
     inputs: Map<u32, RowInputs>,
+    const_inks: Vec<[Ink; 2]>,
+    const_inks_gen: u64,
     pub(super) learned: u64,
     versions: u64,
     relearned: bool,
@@ -210,6 +230,7 @@ impl Default for PageLayout {
             theme: Theme::standard(false),
             wallpaper: Default::default(),
             spaces: Default::default(),
+            outline: None,
             worn: 0,
             passes: 0,
             rested: None,
@@ -219,12 +240,16 @@ impl Default for PageLayout {
             paints: Vec::new(),
             reaches: Vec::new(),
             effects: EffectTable::default(),
+            chart_widths: [0.; 8],
+            segment_widths: Map::default(),
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
             entrances: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
+            sprite_notes: Vec::new(),
+            physics_trust: crate::model::Trust::Untrusted,
             limits: MotionLimits::TRUSTED,
             turn: 0,
             poses: Map::default(),
@@ -245,6 +270,8 @@ impl Default for PageLayout {
             targets: Vec::new(),
             facts: Map::default(),
             inputs: Map::default(),
+            const_inks: Vec::new(),
+            const_inks_gen: 0,
             learned: 0,
             versions: 0,
             relearned: false,
@@ -256,8 +283,10 @@ impl Default for PageLayout {
 
 struct Described {
     transition: Option<crate::model::StringId>,
+    matched_id: Option<crate::model::StringId>,
     effects: Option<Effects>,
     style: LayoutStyle,
+    style_touched: bool,
     content: u64,
     value: f64,
     elastic: bool,
@@ -289,6 +318,7 @@ fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
 fn describe(
     session: &Session<'_>,
     theme: &mut Theme,
+    const_inks: &mut Vec<[Ink; 2]>,
     kind: Kind,
     props: &[EvaluatedProperty],
     limits: &MotionLimits,
@@ -297,30 +327,40 @@ fn describe(
     let mut paint = Paint::default();
     let mut pose = Pose::default();
     let mut style = LayoutStyle::default();
+    let mut style_touched = false;
     let mut hasher = WordHasher::default();
     let mut transition = None;
+    let mut matched_id = None;
     let mut value = 0.0;
     let mut elastic = false;
     let mut edges = [0.0; 2];
     let mut legend = None;
+    let mut loading_chart = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
-    let mut has_effects = matches!(kind, Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::Segments);
+    let mut has_effects = matches!(kind, Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::Segments);
     let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
+        if paint.apply_color(theme, const_inks, values, prop.key, prop.value)? {
+            continue;
+        }
         let v = input(values, prop.value)?;
-        has_effects |= Effects::has(prop.key);
+        has_effects |= Effects::triggers(kind, prop.key, prop.value, v);
         is_vertical |= prop.key == VERTICAL && v.truthy();
         has_width |= prop.key == LINE_WIDTH && v.double().is_some();
         is_line |= prop.key == LINEAR && v != Input::Null;
         if Pose::has(prop.key) {
             pose.apply(prop.key, v);
         } else {
-            paint.apply(theme, prop.key, v);
+            paint.apply(prop.key, v);
         }
         match prop.key {
-            227 if kind == Kind::SearchField => style.set_flag(flag::BARE_SEARCH, v.truthy()),
+            227 if matches!(kind, Kind::SearchField | Kind::TokenField) => {
+                style.set_flag(flag::BARE_SEARCH, v.truthy());
+                style_touched = true;
+            }
             51 => transition = if let Value::String(id) = prop.value { Some(id) } else { None },
+            73 => matched_id = if let Value::String(id) = prop.value { Some(id) } else { None },
             VALUE => value = v.double().unwrap_or(0.0),
             BINDING => {
                 value = v.double().unwrap_or(0.0);
@@ -335,7 +375,7 @@ fn describe(
             }
             CHART_OPTIONS if kind == Kind::Chart => {
                 hash_value(values, prop.value, &mut hasher, 0)?;
-                legend = shapes::placeholder(values, prop.value)?;
+                (legend, loading_chart) = shapes::placeholder(values, prop.value)?;
             }
             ID => name = label(&values.text(prop.value)?).unwrap_or(NIL),
             TEXT if kind == Kind::HScroll => {
@@ -349,8 +389,10 @@ fn describe(
                 let (count, titled) = steps(values, prop.value)?;
                 style.leaf.width = count as f64;
                 style.set_flag(flag::TITLED, titled);
+                style_touched = true;
             }
-            _ if style.apply(prop.key, v) || !affects_layout(prop.key) => {}
+            _ if style.apply(prop.key, v) => style_touched = true,
+            _ if !affects_layout(prop.key) => {}
             _ => {
                 prop.key.hash(&mut hasher);
                 hash_value(values, prop.value, &mut hasher, 0)?;
@@ -377,24 +419,31 @@ fn describe(
             width: p.width as f64,
             height: p.height as f64,
         });
+        style_touched = true;
     }
     if kind == Kind::GlassWave {
         let (height, disc) = shapes::wave(values, wave)?;
         style.leaf.height = height;
         style.set_flag(flag::DISC, disc);
+        style_touched = true;
     }
     if kind == Kind::ChartLegend && legend.is_none() {
         legend = Some(Legend::default());
     }
-    let effects = if has_effects {
+    let mut effects = if has_effects {
         Effects::read(values, theme, kind, props, limits)?
     } else {
         None
     };
+    if loading_chart.is_some() {
+        effects.get_or_insert_default().loading_chart = loading_chart;
+    }
     Ok(Described {
         transition,
+        matched_id,
         effects,
-        style: style.derived(),
+        style,
+        style_touched,
         content: hasher.finish(),
         value,
         elastic,
@@ -565,6 +614,7 @@ impl PageLayout {
         width: f64,
     ) -> Result<Size> {
         let mut measurer = PageMeasurer {
+            segment_widths: None,
             session,
             bound: &self.bound,
             host,
@@ -573,8 +623,17 @@ impl PageLayout {
         measurer.answer(e, width).map(|answer| answer.size)
     }
 
+    pub(super) fn set_outline(&mut self, next: Option<super::focus_outline::FocusOutline>) {
+        if self.outline != next {
+            self.outline = next;
+            self.worn = self.worn.wrapping_add(1);
+        }
+    }
+
     pub fn wear(&mut self, theme: Theme, session: &Session<'_>) -> Result<()> {
         self.theme = theme;
+        self.const_inks.clear();
+        self.const_inks_gen = self.theme.generation();
         self.worn += 1;
         for index in 0..self.elements.len() {
             self.refresh(session, index)?;
@@ -767,17 +826,20 @@ impl PageLayout {
         if self.learned == session.revision() {
             return Ok(());
         }
-        let lists: Vec<InstanceId> = if self.dirty.all || self.dirty.rows {
-            let instances = session.instances().iter();
-            instances
+        let mut fresh = Vec::new();
+        let elements: &[u32] = if self.dirty.all || self.dirty.rows {
+            fresh = session.instances().iter()
                 .filter(|i| i.kind == Kind::ForEach as u8)
                 .map(|i| i.identity)
                 .filter(|&id| session.lazy_rows(id).is_some())
-                .collect()
+                .collect();
+            &[]
         } else {
-            self.lists.iter().map(|&e| self.identity(e)).collect()
+            self.lists.as_slice()
         };
-        for &id in &lists {
+        let known = elements.iter().map(|&e| self.bound[e as usize].identity);
+        let lists = fresh.iter().copied().chain(known);
+        for id in lists.clone() {
             let node = session.list_node(id).ok_or(Error::InvalidReference)?;
             let revision = match self.inputs.entry(node) {
                 Entry::Occupied(known) => session.newest(known.get())?,
@@ -789,7 +851,10 @@ impl PageLayout {
             }
             let edit = session.row_edit(id)?;
             let facts = session.row_facts(id)?;
-            if let Some(edit) = edit && known.is_some() && self.entrances.observes() {
+            if let Some(edit) = edit
+                && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty())
+                && self.entrances.observes()
+            {
                 self.entrances.edited(id, edit.start..edit.new_end);
             }
             if let Some(known) = known
@@ -804,8 +869,8 @@ impl PageLayout {
             let version = self.versions;
             self.facts.insert(id, Learned { facts, edit, revision, version });
         }
-        if self.facts.len() > lists.len() {
-            self.facts.retain(|id, _| lists.contains(id));
+        if self.facts.len() > fresh.len() + elements.len() {
+            self.facts.retain(|id, _| lists.clone().any(|known| known == *id));
         }
         self.learned = session.revision();
         Ok(())
@@ -821,10 +886,18 @@ impl PageLayout {
     }
 
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
+        self.physics_trust = session.trust();
         self.limits = MotionLimits::of(session.trust());
         self.note(session);
         if self.revision == session.revision() {
             return Ok(());
+        }
+        if self.revision == 0 || self.const_inks_gen != self.theme.generation() {
+            if self.revision != 0 {
+                self.worn += 1;
+            }
+            self.const_inks.clear();
+            self.const_inks_gen = self.theme.generation();
         }
         if self.revision == 0 {
             self.margins = Margins::read(session)?;
@@ -844,11 +917,14 @@ impl PageLayout {
         }
         self.layout.tree.begin_marks();
         let joined = match news {
-            Some(news) => Some(self.follow(session, news)?),
-            None => None,
+            Some(news) => {
+                self.follow(session, news)?;
+                true
+            }
+            None => false,
         };
         self.movers.updates.restructured |= !same;
-        if !same && joined.is_none() {
+        if !same && !joined {
             self.adopt(instances);
         }
         if all {
@@ -866,11 +942,20 @@ impl PageLayout {
                 }
             }
         }
-        if let Some(joined) = joined {
-            let fresh = joined.fresh.clone();
-            self.join(session, joined)?;
-            self.release();
-            self.follow_targets(session, fresh)?;
+        if joined {
+            let fresh = std::mem::take(&mut self.scratch.joined_fresh);
+            let lists = std::mem::take(&mut self.scratch.joined_lists);
+            let join_result = self.join(session, &fresh, &lists);
+            let target_result = if join_result.is_ok() {
+                self.release();
+                self.follow_targets(session, &fresh)
+            } else {
+                Ok(())
+            };
+            self.scratch.joined_fresh = fresh;
+            self.scratch.joined_lists = lists;
+            join_result?;
+            target_result?;
         } else if !same {
             self.lists.clear();
             self.connect(session, 0..instances.len())?;
@@ -917,14 +1002,27 @@ impl PageLayout {
 
     fn release(&mut self) {
         for e in self.removed.drain(..) {
-            self.keys.remove(&e);
-            self.poses.remove(&e);
-            self.effects.remove(&e);
+            if !self.keys.is_empty() {
+                self.keys.remove(&e);
+            }
+            if !self.poses.is_empty() {
+                self.poses.remove(&e);
+            }
+            if !self.effects.is_empty() {
+                self.effects.remove(&e);
+            }
+            if !self.segment_widths.is_empty() {
+                self.segment_widths.remove(&e);
+            }
             self.movers.forget(e);
-            self.row_flights.retain(|row| row.element() != e);
+            if !self.row_flights.is_empty() {
+                self.row_flights.retain(|row| row.element() != e);
+            }
             self.matching.forget(e);
             self.entrances.forget(e);
-            self.layout.legends.remove(&e);
+            if !self.layout.legends.is_empty() {
+                self.layout.legends.remove(&e);
+            }
             self.layout.tree.remove(e);
         }
         self.layout.tree.recycle();
@@ -963,10 +1061,9 @@ impl PageLayout {
             .ok_or(Error::InvalidReference)?;
         let tree = &mut self.layout.tree;
         let kind = tree.n(e).kind;
-        let next = describe(session, &mut self.theme, kind, props, &self.limits)?;
+        let next = describe(session, &mut self.theme, &mut self.const_inks, kind, props, &self.limits)?;
         let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
-        let matched = props.iter().rev().find(|p| p.key == 73 && p.action.is_none());
-        let id = match matched.map(|p| p.value) { Some(Value::String(id)) => session.values().string(id)?, _ => "" };
+        let id = next.matched_id.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         self.matching.name(e, id);
         self.entrances.style(e, transition);
         if std::mem::take(&mut self.bound[e as usize].new_for_drawing) {
@@ -976,7 +1073,9 @@ impl PageLayout {
             {
                 self.entrances.row(e, list.identity, index as usize);
             }
-            self.entrances.inserted(e, transition);
+            let animated_media = self.layout.tree.n(e).kind == Kind::Media
+                && (self.movers.updates.records || self.structural_animation > 0.0);
+            self.entrances.inserted(e, transition, animated_media);
         }
         if self.movers.updates.records {
             let owns = next.effects.as_ref().is_some_and(|effects| effects.motions.is_some());
@@ -990,7 +1089,11 @@ impl PageLayout {
         let lifts = paint.depth != next.paint.depth;
         *paint = next.paint;
         let still = next.pose.is_still();
-        let old = if still { self.poses.remove(&e) } else { self.poses.insert(e, next.pose) };
+        let old = if still {
+            if self.poses.is_empty() { None } else { self.poses.remove(&e) }
+        } else {
+            self.poses.insert(e, next.pose)
+        };
         let mut spreads = old != (!still).then_some(next.pose);
         spreads |= match next.effects {
             Some(effects) if self.effects.get(&e).is_none_or(|old| **old != effects) => {
@@ -998,30 +1101,46 @@ impl PageLayout {
                 true
             }
             Some(_) => false,
-            None => self.effects.remove(&e).is_some(),
+            None => !self.effects.is_empty() && self.effects.remove(&e).is_some(),
         };
         if let Some(legend) = next.legend {
             self.layout.legends.insert(e, legend);
-        } else if kind == Kind::Chart {
+        } else if kind == Kind::Chart && !self.layout.legends.is_empty() {
             self.layout.legends.remove(&e);
         }
         let tree = &mut self.layout.tree;
         tree.m(e).name = next.name;
-        let old = tree.style(e);
-        let restyled = *old != next.style;
-        let was_hidden = old.has(flag::HIDDEN);
-        let hides = was_hidden != next.style.has(flag::HIDDEN);
-        if hides && self.movers.updates.records {
-            self.movers.updates.hidden.push((e, was_hidden));
-        }
+        let old_id = tree.style_id(e);
+        let (restyled, new_id) = if !next.style_touched && tree.is_default_style(e) {
+            (false, old_id)
+        } else {
+            let id = if next.style_touched {
+                tree.intern_derived_style(next.style.derived())
+            } else {
+                tree.intern_default_style()
+            };
+            if id == old_id {
+                tree.release_style_id(id);
+                (false, old_id)
+            } else {
+                (true, id)
+            }
+        };
+        let mut hides = false;
         let rewritten = self.bound[e as usize].content != next.content;
         let mut layout = restyled || rewritten;
         let mut change = ParentChange::None;
         if restyled {
             let vertical = tree.host_kind(e) == Some(Kind::VStack);
-            change = old.parent_change(&next.style, vertical);
-            let spaced = old.spacing.to_bits() != next.style.spacing.to_bits();
-            tree.set_style(e, next.style);
+            let (old, new) = (tree.style_by_id(old_id), tree.style_by_id(new_id));
+            let was_hidden = old.has(flag::HIDDEN);
+            hides = was_hidden != new.has(flag::HIDDEN);
+            if hides && self.movers.updates.records {
+                self.movers.updates.hidden.push((e, was_hidden));
+            }
+            change = old.parent_change(new, vertical);
+            let spaced = old.spacing.to_bits() != new.spacing.to_bits();
+            tree.replace_style_id(e, new_id);
             if spaced && (kind == Kind::HList || kind == Kind::List && !tree.style(e).has(flag::GRID)) {
                 for &list in &self.lists {
                     if tree.host(list) == Some(e) {
@@ -1115,6 +1234,48 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(super) fn fill_rows_incremental(
+        &mut self,
+        session: &Session<'_>,
+        index: usize,
+        count: usize,
+        kept: &[u32],
+        removed: &[u32],
+        fresh: &[u32],
+    ) -> Result<()> {
+        let e = self.elements[index];
+        let instances = session.instances();
+        let learned = self.facts.get(&instances[index].identity);
+        let version = learned.map_or(0, |learned| learned.version);
+        let headers = learned.map_or(&[][..], |learned| &learned.facts.sections);
+        let tree = &mut self.layout.tree;
+        let can_reuse = tree.is_lazy(e)
+            && tree.rows(e).count() == count
+            && self.keys.get(&e).is_some_and(|(laid, _)| *laid == version)
+            && tree.rows(e).headers == headers
+            && kept.iter().all(|&row| {
+                let inst = &instances[self.bound[row as usize].instance as usize];
+                inst.row_index.unwrap_or(NIL) == tree.n(row).row
+            });
+        if !can_reuse {
+            return self.fill_rows(session, index, count);
+        }
+        for &row in removed {
+            let slot = tree.n(row).row as usize;
+            if let Some(cell) = tree.rows_mut(e).elements.get_mut(slot)
+                && *cell == row
+            {
+                *cell = NIL;
+            }
+        }
+        for &row in fresh {
+            if let Some(at) = instances[self.bound[row as usize].instance as usize].row_index {
+                tree.realized(e, at as usize, row);
+            }
+        }
+        Ok(())
+    }
+
     pub fn scroll_by(&mut self, e: u32, distance: f64) -> bool {
         let tree = &mut self.layout.tree;
         let node = tree.n(e);
@@ -1151,7 +1312,11 @@ impl PageLayout {
         if self.root == NIL {
             return Err(Error::InvalidReference);
         }
+        if self.layout.legends.values().any(|legend| legend.above == super::legend::CARD_HEIGHT && legend.letters.len() > 1) {
+            self.chart_widths = crate::display::chart_loading::measure(host);
+        }
         let mut measure = PageMeasurer {
+            segment_widths: Some(&mut self.segment_widths),
             session,
             bound: &self.bound,
             host,
@@ -1171,6 +1336,7 @@ impl PageLayout {
 }
 
 struct PageMeasurer<'a, 'd, H> {
+    segment_widths: Option<&'a mut Map<u32, Vec<f64>>>,
     session: &'a Session<'d>,
     bound: &'a [Bound],
     host: &'a mut H,
@@ -1212,10 +1378,23 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
 
 impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
     fn control(&mut self, tree: &Tree, e: u32, max_width: f64) -> Option<Size> {
+        if tree.n(e).kind == Kind::TextField {
+            let (instance, props) = self.properties(e);
+            return crate::controls::field_label::measure_field(
+                self.session, instance, props, max_width, tree.style(e).padding, self.host,
+            );
+        }
         if tree.n(e).kind != Kind::Segments { return None; }
         let (_, props) = self.properties(e);
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
-        titles.measure(tree.style(e), max_width, |label, size| self.host.segment_width(label, size))
+        let widths = self.segment_widths.as_mut()?.entry(e).or_default();
+        widths.clear();
+        for (index, label) in titles.labels.iter().enumerate() {
+            let width = self.host.segment_width(label, titles.font_size())?;
+            widths.push(titles.item(index, Size { width, height: 0. }).width);
+        }
+        let mut measured = widths.iter().copied();
+        titles.measure(tree.style(e), max_width, |_, _| measured.next())
     }
 
     fn text(&mut self, _: &Tree, e: u32, max_width: f64) -> TextAnswer {

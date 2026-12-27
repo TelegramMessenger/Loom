@@ -35,6 +35,7 @@ pub fn legend(values: Values<'_>, series: Value) -> Result<Legend> {
 
 #[derive(Default)]
 struct Stage {
+    still: bool,
     failed: bool,
     loading: bool,
     series: usize,
@@ -51,6 +52,9 @@ fn stage(values: Values<'_>, options: Value, depth: usize) -> Result<Stage> {
     if let Some(Value::String(error)) = named(values, options, "error")? {
         found.failed = !values.string(error)?.is_empty();
     }
+    if let Some(animated) = named(values, options, "animated")? {
+        found.still = !values.truth(animated)?;
+    }
     if let Some(loading) = named(values, options, "loading")? {
         found.loading = values.truth(loading)?;
     }
@@ -60,9 +64,9 @@ fn stage(values: Values<'_>, options: Value, depth: usize) -> Result<Stage> {
     Ok(found)
 }
 
-pub fn placeholder(values: Values<'_>, options: Value) -> Result<Option<Legend>> {
+pub fn placeholder(values: Values<'_>, options: Value) -> Result<(Option<Legend>, Option<bool>)> {
     let found = stage(values, options, 0)?;
-    Ok(if found.failed {
+    let legend = if found.failed {
         Some(Legend {
             above: ERROR_HEIGHT,
             letters: Vec::new(),
@@ -74,7 +78,8 @@ pub fn placeholder(values: Values<'_>, options: Value) -> Result<Option<Legend>>
         })
     } else {
         None
-    })
+    };
+    Ok((legend, (found.loading && !found.failed).then_some(!found.still)))
 }
 
 pub fn wave(values: Values<'_>, spec: Value) -> Result<(f64, bool)> {

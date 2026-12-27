@@ -1,8 +1,12 @@
 mod desktop;
 use crate::builtins::color::{Adjustment, Blend, Color};
+use crate::hashing::Map;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type Rgba = [f64; 4];
+
+static THEMES: AtomicU64 = AtomicU64::new(1);
 
 const SHADE: f64 = 0.15;
 const GAMMA: f64 = 1.8;
@@ -57,6 +61,7 @@ pub struct Ink(u32);
 impl Ink {
     pub const NONE: Ink = Ink(u32::MAX);
     pub const UNKNOWN: Ink = Ink(u32::MAX - 1);
+    pub(crate) const UNSET: Ink = Ink(u32::MAX - 2);
 
     pub fn is_none(self) -> bool {
         self == Self::NONE
@@ -74,10 +79,12 @@ impl Ink {
 #[derive(Clone)]
 pub struct Theme {
     pub dark: bool,
-    tokens: HashMap<String, Rgba>,
+    tokens: Map<String, Rgba>,
     names: HashMap<String, Ink>,
     colors: HashMap<[u64; 4], Ink>,
     palette: Vec<Rgba>,
+    clear_ink: Option<Ink>,
+    generation: u64,
 }
 
 fn unpacked(rgba: u32) -> Rgba {
@@ -207,7 +214,7 @@ fn shaded(c: Rgba, factor: f64) -> Rgba {
 
 impl Theme {
     pub fn standard(dark: bool) -> Self {
-        let mut tokens: HashMap<String, Rgba> = STANDARD
+        let mut tokens: Map<String, Rgba> = STANDARD
             .iter()
             .map(|&(name, day, night)| (name.into(), unpacked(if dark { night } else { day })))
             .collect();
@@ -215,23 +222,38 @@ impl Theme {
         for (name, base) in SYSTEM {
             tokens.insert(name.into(), tokens[base]);
         }
-        Self::new(dark, tokens)
-    }
-
-    pub fn new(dark: bool, tokens: HashMap<String, Rgba>) -> Self {
         Self {
             dark,
             tokens,
             names: HashMap::new(),
             colors: HashMap::new(),
             palette: Vec::new(),
+            clear_ink: None,
+            generation: THEMES.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
+    pub fn new(dark: bool, tokens: HashMap<String, Rgba>) -> Self {
+        Self {
+            dark,
+            tokens: tokens.into_iter().collect(),
+            names: HashMap::new(),
+            colors: HashMap::new(),
+            palette: Vec::new(),
+            clear_ink: None,
+            generation: THEMES.fetch_add(1, Ordering::Relaxed),
         }
     }
 
     pub(crate) fn with_palette(mut self, tokens: &HashMap<String, Rgba>) -> Self {
         self.tokens
             .extend(tokens.iter().map(|(name, rgba)| (name.clone(), *rgba)));
+        self.generation = THEMES.fetch_add(1, Ordering::Relaxed);
         self
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn rgba(&self, ink: Ink) -> Rgba {
@@ -267,11 +289,21 @@ impl Theme {
         self.names.clear();
         self.colors.clear();
         self.palette.clear();
+        self.clear_ink = None;
+        self.generation = THEMES.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn ink(&mut self, name: &str, clears: bool) -> Ink {
         if matches!(name, "clear" | "none") {
-            return if clears { self.intern([0.0; 4]) } else { Ink::NONE };
+            if !clears {
+                return Ink::NONE;
+            }
+            if let Some(ink) = self.clear_ink {
+                return ink;
+            }
+            let ink = self.intern([0.0; 4]);
+            self.clear_ink = Some(ink);
+            return ink;
         }
         if let Some(&ink) = self.names.get(name) {
             return ink;

@@ -204,6 +204,20 @@ impl MotionLimits {
         if trust == Trust::Untrusted { Self::UNTRUSTED } else { Self::TRUSTED }
     }
 
+    pub fn scene_animation(
+        &self,
+        values: Values<'_>,
+        props: &[crate::session::EvaluatedProperty],
+    ) -> (f64, Option<Curve>) {
+        let Some(prop) = props.iter().rev().find(|p| {
+            p.action.is_none() && p.key == super::effects::key::ANIMATION && p.value != Value::Null
+        }) else {
+            return (0., None);
+        };
+        let (duration, timing) = curve(values, prop.value);
+        (duration, timing.map(|c| self.curve(c)))
+    }
+
     pub(crate) fn curve(&self, mut curve: Curve) -> Curve {
         let playing = curve.playing_duration();
         if let CurveKind::Spring { spring_duration, .. } = &mut curve.kind

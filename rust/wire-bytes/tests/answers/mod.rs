@@ -1,6 +1,7 @@
 use loom_wire_bytes::json::{Number, NumberMode, Scanner, ValueStart};
 use loom_wire_bytes::{
-    adler32, crc32, decode_base64, decode_zstandard, inflate_raw, inflate_zlib, sha256, xxhash64,
+    ROOM, adler32, crc32, decode_base64, decode_zstandard, decode_zstandard_into, inflate_raw,
+    inflate_raw_into, inflate_zlib, inflate_zlib_into, sha256, xxhash64,
 };
 
 struct Walker<'a> {
@@ -71,8 +72,7 @@ impl Walker<'_> {
     }
 }
 
-fn walk(bytes: &[u8], options: i64) -> Option<Vec<u8>> {
-    let scanner = Scanner::new(bytes, options & 16 != 0);
+fn walk(scanner: Scanner<'_>, options: i64) -> Option<Vec<u8>> {
     let mut walker = Walker {
         scanner,
         options,
@@ -84,17 +84,39 @@ fn walk(bytes: &[u8], options: i64) -> Option<Vec<u8>> {
     walker.scanner.is_at_end().then_some(walker.output)
 }
 
+fn both_ways(
+    unpack: fn(&[u8], usize) -> Option<Vec<u8>>,
+    unpack_into: fn(&[u8], &mut [u8]) -> Option<()>,
+    bytes: &[u8],
+    expected: usize,
+) -> Option<Vec<u8>> {
+    let found = unpack(bytes, expected);
+    if expected < 1 << 24 {
+        let mut buffer = vec![0xFF; expected + ROOM];
+        let filled = unpack_into(bytes, &mut buffer).map(|()| &buffer[..expected]);
+        assert_eq!(filled, found.as_deref());
+    }
+    found
+}
+
 pub fn answer(kind: u8, option: i64, bytes: &[u8]) -> Option<Vec<u8>> {
     let size = usize::try_from(option);
     match kind {
-        b'z' => inflate_zlib(bytes, size.ok()?),
-        b'r' => inflate_raw(bytes, size.ok()?),
-        b's' => decode_zstandard(bytes, size.ok()?),
+        b'z' => both_ways(inflate_zlib, inflate_zlib_into, bytes, size.ok()?),
+        b'r' => both_ways(inflate_raw, inflate_raw_into, bytes, size.ok()?),
+        b's' => both_ways(decode_zstandard, decode_zstandard_into, bytes, size.ok()?),
         b'b' => decode_base64(bytes),
         b't' => std::str::from_utf8(bytes)
             .ok()
             .map(|text| text.as_bytes().to_vec()),
-        b'j' => walk(bytes, option),
+        b'j' => {
+            let skip_bom = option & 16 != 0;
+            let result = walk(Scanner::new(bytes, skip_bom), option);
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                assert_eq!(walk(Scanner::from_text(text, skip_bom), option), result);
+            }
+            result
+        }
         b'c' => {
             let mut sums = crc32(bytes).to_le_bytes().to_vec();
             sums.extend_from_slice(&adler32(bytes).to_le_bytes());

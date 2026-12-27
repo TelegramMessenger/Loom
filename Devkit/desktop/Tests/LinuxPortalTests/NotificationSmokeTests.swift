@@ -13,18 +13,6 @@ final class NotificationSmokeTests: XCTestCase {
         let reply = PlatformNotificationReplyAction(identifier: "reply", title: "Reply", buttonTitle: "Send", placeholder: "Message")
         center.setCategories([PlatformNotificationCategory(identifier: "message", reply: reply)])
 
-        func drive(_ step: String) throws -> String {
-            let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try Data().write(to: output)
-            defer { try? FileManager.default.removeItem(at: output) }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: driver)
-            process.arguments = [step]
-            process.standardOutput = try FileHandle(forWritingTo: output)
-            try process.run()
-            process.waitUntilExit()
-            return try String(contentsOf: output, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
         func post(_ identifier: String, _ title: String) {
             let posted = expectation(description: title)
             let request = PlatformNotificationRequest(identifier: identifier, title: title, body: "1 < 2 & 3", categoryIdentifier: "message", userInfo: ["accountId": Int64(1)])
@@ -35,7 +23,7 @@ final class NotificationSmokeTests: XCTestCase {
             wait(for: [posted], timeout: 20)
         }
         func check(_ step: String, shown: String, delivered: [String], log: [String]) throws {
-            let count = try drive("count-" + step)
+            let count = try runDriver(driver, "count-" + step)
             var identifiers: [String] = []
             let listed = expectation(description: step)
             center.delivered {
@@ -52,7 +40,7 @@ final class NotificationSmokeTests: XCTestCase {
         func respond(_ step: String) throws {
             let received = expectation(description: step)
             delegate.onResponse = { received.fulfill() }
-            _ = try drive(step)
+            _ = try runDriver(driver, step)
             wait(for: [received], timeout: 10)
         }
 
@@ -66,11 +54,11 @@ final class NotificationSmokeTests: XCTestCase {
         center.removeDelivered(identifiers: ["m2"])
         try check("clear", shown: "0", delivered: [], log: ["delivered m2"])
         post("m3", "Четвёртое")
-        _ = try drive("restart")
+        _ = try runDriver(driver, "restart")
         try check("restart", shown: "0", delivered: [], log: ["delivered m3"])
         post("m4", "Пятое")
         try check("post-after-restart", shown: "1", delivered: ["m4"], log: ["delivered m4"])
-        _ = try drive("reply-server")
+        _ = try runDriver(driver, "reply-server")
         post("m5", "Шестое")
         try respond("reply")
         try check("reply", shown: "0", delivered: [], log: ["delivered m5", "replied(\"да\") m5"])

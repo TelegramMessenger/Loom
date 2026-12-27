@@ -53,9 +53,25 @@ struct Output {
     }
 }
 
+struct Answers {
+    private(set) var made: [String] = []
+
+    mutating func add(_ name: String, _ bytes: some Sequence<UInt8>) {
+        let hash = bytes.reduce(0xCBF2_9CE4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }
+        made.append("\(name) \(String(hash >> 32, radix: 16))")
+    }
+
+    mutating func add(_ name: String, _ values: [Float]) {
+        add(name, values.lazy.flatMap { value in (0 ..< 4).map { UInt8(truncatingIfNeeded: value.bitPattern >> ($0 * 8)) } })
+    }
+
+    func wrong(in recorded: Set<String>) -> [String] { made.filter { !recorded.contains($0) } }
+}
+
 struct Cases {
     var dice: Dice
     var output = Output()
+    var answers = Answers()
     let odd: [Double] = [.nan, .infinity, -.infinity, 1e300, -1e300, 1e-300, 1e10, -1e10, 1e9, 5e-324, -0.0, 0]
 
     mutating func bytes(_ count: Int) -> [UInt8] {
@@ -93,19 +109,6 @@ struct Cases {
         output.add(source.pixels)
         output.add(result.pixels)
         output.add(LoomSoftwarePasses.rgbaBytes(result))
-    }
-
-    mutating func add(_ drawing: LoomPictureDrawing, _ picture: LoomSoftwarePicture) {
-        var program = PixelProgram()
-        let blank = LoomSoftwarePicture(LoomPictureDrawing(size: drawing.size, scale: drawing.scale, isOpaque: drawing.isOpaque), grid: { _ in nil })!
-        program.add(drawing, width: blank.width, height: blank.height)
-        write(program, picture, isOpaque: drawing.isOpaque, clip: nil, before: blank.pixels)
-    }
-
-    mutating func add(joined program: PixelProgram, _ values: [Float], _ width: Int, _ height: Int, evenOdd: Bool) {
-        output.add([4, width, height, evenOdd ? 1 : 0])
-        output.add(program.numbers)
-        output.add(values)
     }
 
     mutating func levels(_ width: Int, _ height: Int, _ row: Int) -> [UInt8] {
@@ -256,68 +259,42 @@ struct Cases {
         return drawing
     }
 
-    mutating func write(_ program: PixelProgram, _ picture: LoomSoftwarePicture, isOpaque: Bool, clip: LoomSoftwarePicture.Clip?, before: [UInt8]) {
-        output.add([3, picture.width, picture.height, picture.bytesPerRow, isOpaque ? 1 : 0, clip == nil ? 0 : 1])
-        output.add([clip?.columns.lowerBound ?? 0, clip?.columns.upperBound ?? 0, clip?.rows.lowerBound ?? 0, clip?.rows.upperBound ?? 0, clip?.isCrisp == true ? 1 : 0, clip?.mask == nil ? 0 : 1])
-        output.add(program.numbers)
-        output.add([program.images.count])
-        for image in program.images {
-            output.add([image.width, image.height, image.bytesPerRow])
-            output.add(image.pixels)
-        }
-        output.add(clip?.mask ?? [])
-        output.add(before)
-        output.add(picture.pixels)
+    mutating func picture(_ name: String) {
+        answers.add(name, LoomSoftwarePicture(drawing(), grid: { LoomPixelGrid($0) })!.pixels)
     }
 
-    mutating func picture() {
-        let drawing = drawing()
-        add(drawing, LoomSoftwarePicture(drawing, grid: { LoomPixelGrid($0) })!)
-    }
-
-    mutating func painted() {
+    mutating func painted(_ name: String) {
         var picture = LoomSoftwarePicture(drawing(), grid: { LoomPixelGrid($0) })!
         let isOpaque = stride(from: 3, to: picture.pixels.count, by: 4).allSatisfy { picture.pixels[$0] == 255 }
-        guard !isOpaque else { return painted() }
-        let before = picture.pixels, side = Double(max(picture.width, picture.height)), content = content(side), blend = dice.pick([LoomPictureDrawing.Blend.normal, .copy, .softLight, .sourceIn, .destinationIn, .destinationOut, .difference])
+        guard !isOpaque else { return painted(name) }
+        let side = Double(max(picture.width, picture.height)), content = content(side), blend = dice.pick([LoomPictureDrawing.Blend.normal, .copy, .softLight, .sourceIn, .destinationIn, .destinationOut, .difference])
         let place = transform(side), (width, height) = (picture.width, picture.height)
         let left = dice.next(width + 1) / 2, top = dice.next(height + 1) / 2, columns = left ..< width - dice.next(width - left + 1) / 2, rows = top ..< height - dice.next(height - top + 1) / 2
         let mask = dice.chance(50) ? (0 ..< width * height).map { _ in Float(dice.next(9)) / 8 } : nil
         let clip = LoomSoftwarePicture.Clip(columns: columns, rows: rows, mask: mask, isCrisp: dice.chance(30))
-        var program = PixelProgram()
-        program.add(.init(content: content, blend: blend, opacity: 1, transform: place, masks: []), transform: place, base: .identity, width: width, height: height)
         picture.paint(content, blend: blend, transform: place, clip: clip) { LoomPixelGrid($0) }
-        write(program, picture, isOpaque: false, clip: clip, before: before)
+        answers.add(name, picture.pixels)
     }
 
-    mutating func joined() {
+    mutating func joined(_ name: String) {
         let width = dice.pick([1, 4, 17, 40]), height = dice.pick([1, 5, 16, 33]), side = Double(max(width, height)), evenOdd = dice.chance(50)
-        var program = PixelProgram(), shapes: [LoomShapeCoverage] = []
+        var shapes: [LoomShapeCoverage] = []
         for _ in 0 ... dice.next(5) {
             let given = rect(side), rect = holds(given) ? given : CGRect(x: 1, y: 1, width: side, height: side), place = transform(side)
-            program.add(place)
             let shape: LoomShapeCoverage.Shape
             switch dice.next(4) {
-            case 0:
-                shape = .rect(rect)
-                program.add(0, rect, place)
-            case 1:
-                shape = .ellipse(rect)
-                program.add(1, rect, place)
-            case 2:
-                let radius = CGFloat(dice.pick([0, 2, 5.5, 90]))
-                shape = .roundedRect(rect, radius)
-                program.add(2, rect, place, radius: radius)
+            case 0: shape = .rect(rect)
+            case 1: shape = .ellipse(rect)
+            case 2: shape = .roundedRect(rect, CGFloat(dice.pick([0, 2, 5.5, 90])))
             default:
-                let data = path(), box = CGSize(width: 24, height: 24), rule = dice.chance(50), points = PathPoints(data, box: box, in: rect)
-                program.add(points, evenOdd: rule)
+                let data = path(), box = CGSize(width: 24, height: 24), rule = dice.chance(50)
                 guard let area = LoomPathArea(data, box: box, in: rect) else { continue }
                 area.evenOdd = rule
                 shape = .path(area)
             }
             if let shape = LoomShapeCoverage(shape, transform: place) { shapes.append(shape) }
         }
-        add(joined: program, LoomShapeCoverage.joined(shapes, evenOdd: evenOdd, width: width, height: height), width, height, evenOdd: evenOdd)
+        answers.add(name, LoomShapeCoverage.joined(shapes, evenOdd: evenOdd, width: width, height: height))
     }
 }
 
@@ -325,25 +302,35 @@ let arguments = CommandLine.arguments
 var cases = Cases(dice: Dice(state: 1))
 if arguments[1] == "names" {
     print(Heavy.names.joined(separator: " "))
-} else if arguments[1] == "heavy" {
-    var heavy = Heavy(name: arguments[3], runs: Int(arguments[4])!, cases: cases)
-    try heavy.run().write(to: URL(fileURLWithPath: arguments[2]))
+    exit(0)
+}
+if arguments[1] == "heavy" {
+    var heavy = Heavy(name: arguments[4], runs: Int(arguments[5])!, cases: cases)
+    heavy.run()
+    cases = heavy.cases
 } else {
-    let count = Int(arguments[2])!, seed = UInt64(arguments[3])!
+    let count = Int(arguments[4])!, seed = UInt64(arguments[5])!
     for index in 0 ..< count {
         cases.dice = Dice(state: (seed &+ UInt64(index)) &* 0x9E37_79B9_7F4A_7C15 | 1)
         for _ in 0 ..< 8 { _ = cases.dice.bits() }
-        if arguments.count > 4 { FileHandle.standardError.write(Data("\(index)\n".utf8)) }
         switch index % 10 {
         case 0: cases.box()
         case 1: cases.gauss()
-        case 2: cases.joined()
-        case 3: cases.painted()
-        case 4, 5: cases.picture()
+        case 2: cases.joined("\(index)")
+        case 3: cases.painted("\(index)")
+        case 4, 5: cases.picture("\(index)")
         case 6, 7: cases.layers()
         case 8: cases.drawnLayer()
         default: cases.ink()
         }
     }
-    try cases.output.data.write(to: URL(fileURLWithPath: arguments[1]))
+}
+try cases.output.data.write(to: URL(fileURLWithPath: arguments[2]))
+let recorded = URL(fileURLWithPath: arguments[3]), lines = try String(contentsOf: recorded, encoding: .utf8).split(separator: "\n").map(String.init)
+if arguments.count > 6 {
+    try (lines + cases.answers.made).map { $0 + "\n" }.joined().write(to: recorded, atomically: true, encoding: .utf8)
+} else if arguments[1] == "heavy" || arguments[5] == "1" {
+    let wrong = cases.answers.wrong(in: Set(lines))
+    if !cases.answers.made.isEmpty { print("pictures and shapes: \(cases.answers.made.count) compared with the recorded answers of Swift, \(wrong.count) differ", wrong.prefix(9)) }
+    exit(wrong.isEmpty ? 0 : 1)
 }

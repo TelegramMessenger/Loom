@@ -1,8 +1,12 @@
 #![allow(unsafe_code)]
 
+use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
 use crate::{
-    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, charts, find, free,
-    radial, read, regex, spelling, text_tools,
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, charts,
+    clock, find, free,
+    grid_path::{self, LoomGridPath, LoomGridQuestion},
+    nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
+    pixels, radial, read, regex, spelling, svg, text_tools, tile_gids, wire_bytes,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -21,7 +25,7 @@ macro_rules! numbers {
     ($($number:ty)*) => { $(impl Number for $number {})* };
 }
 
-numbers!(u8 u16 u32 u64 i8 i16 i32 i64 f32 f64);
+numbers!(usize u8 u16 u32 u64 i8 i16 i32 i64 f32 f64);
 
 fn guard<R>(failed: R, work: impl FnOnce() -> R) -> R {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
@@ -79,34 +83,97 @@ fn fill<I: Number, O: Number>(
     length: usize,
     work: impl FnOnce(&[I], &mut [O]) -> bool,
 ) -> u32 {
-    let none = NonNull::<u8>::dangling().as_ptr();
     fill_from_two(
         (input, count),
-        (none, 0),
+        (no_input(), 0),
         (output, length),
         |input, _, output| work(input, output),
     )
 }
 
+fn no_input() -> *const u8 {
+    NonNull::dangling().as_ptr()
+}
+
 fn fill_from_two<I: Number, J: Number, O: Number>(
-    (first, count): (*const I, usize),
-    (second, second_count): (*const J, usize),
-    (output, length): (*mut O, usize),
+    first: (*const I, usize),
+    second: (*const J, usize),
+    output: (*mut O, usize),
     work: impl FnOnce(&[I], &[J], &mut [O]) -> bool,
 ) -> u32 {
+    let work =
+        |first: &[I], second: &[J], _: [&[u8]; 0], output: &mut [O]| work(first, second, output);
+    fill_from_many(first, second, [], output, work)
+}
+
+fn fill_from_many<I: Number, J: Number, O: Number, const N: usize>(
+    first: (*const I, usize),
+    second: (*const J, usize),
+    buffers: [(*const u8, usize); N],
+    output: (*mut O, usize),
+    work: impl FnOnce(&[I], &[J], [&[u8]; N], &mut [O]) -> bool,
+) -> u32 {
+    let work = |first: &[I], second: &[J], _: &[u8], buffers: [&[u8]; N], output: &mut [O]| {
+        work(first, second, buffers, output)
+    };
+    pass(first, second, (no_input(), 0), buffers, output, true, work)
+}
+
+fn change<I: Number, J: Number, K: Number, O: Number>(
+    first: (*const I, usize),
+    second: (*const J, usize),
+    third: (*const K, usize),
+    output: (*mut O, usize),
+    work: impl FnOnce(&[I], &[J], &[K], &mut [O]) -> bool,
+) -> u32 {
+    let work = |first: &[I], second: &[J], third: &[K], _: [&[u8]; 0], output: &mut [O]| {
+        work(first, second, third, output)
+    };
+    pass(first, second, third, [], output, false, work)
+}
+
+fn pass<I: Number, J: Number, K: Number, O: Number, const N: usize>(
+    (first, count): (*const I, usize),
+    (second, second_count): (*const J, usize),
+    (third, third_count): (*const K, usize),
+    buffers: [(*const u8, usize); N],
+    (output, length): (*mut O, usize),
+    empties: bool,
+    work: impl FnOnce(&[I], &[J], &[K], [&[u8]; N], &mut [O]) -> bool,
+) -> u32 {
     guard(FAILED, || {
-        if overlaps(first, count, output, length) || overlaps(second, second_count, output, length)
+        if overlaps(first, count, output, length)
+            || overlaps(second, second_count, output, length)
+            || overlaps(third, third_count, output, length)
+            || buffers
+                .iter()
+                .any(|&(p, n)| !is_whole(p, n) || overlaps(p, n, output, length))
         {
             return REFUSED;
         }
         lend(first, count, |first| {
             lend(second, second_count, |second| {
-                let Some((first, second)) = first.zip(second) else {
-                    return REFUSED;
-                };
-                lend_mut(output, length, |output| {
-                    let is_done = output.is_some_and(|output| work(first, second, output));
-                    if is_done { DONE } else { REFUSED }
+                lend(third, third_count, |third| {
+                    let (Some(first), Some(second), Some(third)) = (first, second, third) else {
+                        return REFUSED;
+                    };
+                    let slices = buffers.map(|(p, n)| {
+                        if n == 0 {
+                            &[][..]
+                        } else {
+                            unsafe { slice::from_raw_parts(p, n) }
+                        }
+                    });
+                    let finish = |output: Option<&mut [O]>| {
+                        let is_done =
+                            output.is_some_and(|output| work(first, second, third, slices, output));
+                        if is_done { DONE } else { REFUSED }
+                    };
+                    if empties {
+                        lend_mut(output, length, finish)
+                    } else {
+                        lend_written(output, length, finish)
+                    }
                 })
             })
         })
@@ -230,9 +297,214 @@ extern "C" fn loom_bridge_free(id: u64) -> bool {
     guard(false, || free(id))
 }
 
+crate::border! {
+    fill loom_markdown_parse = crate::markdown::parse;
+    fill loom_markdown_runs = crate::markdown::runs;
+}
+
+crate::border! {
+    answer loom_markdown_template = crate::markdown::template;
+    answer loom_markdown_insert = crate::markdown::insert;
+    answer loom_markdown_substitute = crate::markdown::substitute;
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_markdown_marks(
+    text: *const u16,
+    length: usize,
+    code: *const usize,
+    count: usize,
+    output: *mut u8,
+    capacity: usize,
+) -> u32 {
+    fill_from_two(
+        (text, length),
+        (code, count),
+        (output, capacity),
+        crate::markdown::links,
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_markdown_plain_runs(
+    id: u64,
+    text: *const u8,
+    length: usize,
+    marked: bool,
+    emphasize: bool,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(text, length, |text| {
+            crate::markdown::plain_runs(id, text, marked, emphasize)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_bytes_unpack(
+    kind: u32,
+    input: *const u8,
+    count: usize,
+    expected: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(input, count, |input| {
+            wire_bytes::unpack(kind, input, expected)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_bytes_unpack_into(
+    kind: u32,
+    input: *const u8,
+    count: usize,
+    output: *mut u8,
+    length: usize,
+) -> u32 {
+    fill(input, count, output, length, |input, output| {
+        wire_bytes::unpack_into(kind, input, output)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_bytes_checksum(
+    kind: u32,
+    bytes: *const u8,
+    count: usize,
+    start: usize,
+    end: usize,
+    sum: *mut u64,
+) -> u32 {
+    fill(bytes, count, sum, 1, |bytes, sum| {
+        wire_bytes::checksum(kind, &bytes[start..end], sum)
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_words(text: *const u16, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(text, length, spelling::words))
+}
+
+fn state(done: Option<()>) -> u32 {
+    done.map_or(REFUSED, |()| DONE)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_new() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, mixer::new)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_stage(mixer: u64) -> u64 {
+    guard(0, || mixer::stage(mixer).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_render(stage: u64, output: *mut f32, length: usize) -> u32 {
+    guard(FAILED, || {
+        lend_mut(output, length, |output| state(mixer::render(stage, output)))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_add_graph(mixer: u64) -> u64 {
+    guard(0, || mixer::add_graph(mixer).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_add_player(mixer: u64, graph: u64, kind: u32) -> u64 {
+    guard(0, || {
+        mixer::add_player(mixer, graph, kind).unwrap_or_default()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_send(
+    mixer: u64,
+    order: u32,
+    target: u64,
+    values: *const f32,
+    count: usize,
+) -> u32 {
+    guard(FAILED, || {
+        lend(values, count, |values| {
+            state(mixer::send(mixer, order, target, values))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_load(mixer: u64, player: u64, clip: u64, loops: u32, offset: f64) -> u32 {
+    guard(FAILED, || {
+        state(mixer::load(mixer, player, clip, loops != 0, offset))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_bytes(mixer: u64, player: u64) -> usize {
+    guard(0, || mixer::bytes(mixer, player).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_sweep(mixer: u64, all: u32) -> bool {
+    guard(false, || mixer::sweep(mixer, all != 0).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_clip(channels: u32, rate: u32, frames: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || mixer::clip(channels, rate, frames))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_clip_add(clip: u64, samples: *const f32, count: usize) -> u32 {
+    guard(FAILED, || {
+        lend(samples, count, |samples| {
+            state(mixer::add_samples(clip, samples))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_clip_read(
+    clip: u64,
+    channel: u32,
+    start: usize,
+    samples: *mut f32,
+    count: usize,
+) -> u32 {
+    guard(FAILED, || {
+        lend_mut(samples, count, |samples| {
+            state(mixer::read(clip, channel, start, samples))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_synth(name: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(name, length, mixer::synth))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_placement(
+    pan: f32,
+    offset: LoomMixerPoint,
+    range: f32,
+    rolloff: f32,
+) -> LoomMixerPlacement {
+    guard(LoomMixerPlacement::default(), || {
+        mixer::placement(pan, offset, range, rolloff)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_mixer_point(
+    pan: f32,
+    position: LoomMixerPoint,
+    forward: LoomMixerPoint,
+    up: LoomMixerPoint,
+) -> LoomMixerPoint {
+    guard(position, || mixer::point(pan, position, forward, up))
 }
 
 #[unsafe(no_mangle)]
@@ -575,6 +847,258 @@ extern "C" fn loom_text_has_complete_link_tail(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_grid_path_new() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, grid_path::new)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grid_path_find(
+    id: u64,
+    blocked: *const u8,
+    length: usize,
+    question: LoomGridQuestion,
+) -> LoomGridPath {
+    guard(LoomGridPath::default(), || {
+        lend(blocked, length, |blocked| {
+            grid_path::find_path(id, blocked, &question)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grid_path_cells(id: u64, cells: *mut i32, length: usize) -> u32 {
+    fill(no_input(), 0, cells, length, |_, cells| {
+        grid_path::cells(id, cells)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grid_path_line_is_clear(
+    blocked: *const u8,
+    length: usize,
+    question: LoomGridQuestion,
+) -> bool {
+    guard(false, || {
+        lend(blocked, length, |blocked| {
+            grid_path::line_is_clear(blocked, &question)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_new(frame: LoomNavFrame) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || nav_grid::new(&frame))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_frame(id: u64) -> LoomNavFrame {
+    guard(LoomNavFrame::default(), || nav_grid::frame(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_update(
+    id: u64,
+    shapes: *const f32,
+    length: usize,
+    blocked: usize,
+) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        lend(shapes, length, |shapes| {
+            nav_grid::update(id, shapes, blocked)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_shapes(id: u64, open: bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || nav_grid::shapes(id, open))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_clearances(id: u64, clearances: *mut f32, length: usize) -> u32 {
+    fill(no_input(), 0, clearances, length, |_, clearances| {
+        nav_grid::clearances(id, clearances)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_clearance(id: u64, x: f32, z: f32) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || nav_grid::clearance(id, [x, z]))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_path(
+    id: u64,
+    segment: LoomNavSegment,
+    expanded: i64,
+    smoothing: i64,
+) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        nav_grid::path(id, &segment, expanded, smoothing)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_points(id: u64, points: *mut f32, length: usize) -> u32 {
+    fill(no_input(), 0, points, length, |_, points| {
+        nav_grid::points(id, points)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_reachable(id: u64, segment: LoomNavSegment) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        nav_grid::reachable(id, &segment)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_nearest_free(id: u64, x: f32, z: f32, radius: f32) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        nav_grid::nearest_free(id, [x, z], radius)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_is_clear(
+    id: u64,
+    segment: LoomNavSegment,
+    from_room: f32,
+    to_room: f32,
+) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        nav_grid::is_clear(id, &segment, [from_room, to_room])
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_cells(
+    id: u64,
+    segment: LoomNavSegment,
+    cells: *mut i32,
+    length: usize,
+) -> u32 {
+    fill(no_input(), 0, cells, length, |_, cells| {
+        nav_grid::cells(id, &segment, cells)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_svg_compile(
+    source: *const u8,
+    length: usize,
+    limits: *const u64,
+    count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(source, length, |source| {
+            lend(limits, count, |limits| svg::compile(source, limits))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_new() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, ascii_3d::make)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_bytes(id: u64) -> usize {
+    guard(0, || ascii_3d::bytes(id).unwrap_or(0))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_display(linear: f32) -> u8 {
+    guard(0, || loom_ascii_3d::display_byte(linear))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_grid(
+    settings: *const u32,
+    count: usize,
+    budget: usize,
+    output: *mut u32,
+    length: usize,
+) -> u32 {
+    fill(settings, count, output, length, |settings, output| {
+        ascii_3d::grid(settings, budget, output)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_sample(
+    pixels: *const u8,
+    size: usize,
+    width: usize,
+    height: usize,
+    u: f32,
+    v: f32,
+    output: *mut f32,
+    length: usize,
+) -> u32 {
+    fill(pixels, size, output, length, |pixels, output| {
+        ascii_3d::sample(pixels, width, height, u, v, output)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_render(
+    id: u64,
+    settings: *const u32,
+    count: usize,
+    depth: *const f32,
+    depths: usize,
+    pixels: *const u8,
+    size: usize,
+    info: *const u8,
+    info_bytes: usize,
+    alpha: *const u8,
+    alpha_bytes: usize,
+    small: *const u8,
+    small_bytes: usize,
+    parents: *const u8,
+    parent_bytes: usize,
+    children: *const u8,
+    child_bytes: usize,
+    output: *mut u8,
+    length: usize,
+) -> u32 {
+    guard(FAILED, || {
+        fill_from_many(
+            (settings, count),
+            (depth, depths),
+            [
+                (pixels, size),
+                (info, info_bytes),
+                (alpha, alpha_bytes),
+                (small, small_bytes),
+                (parents, parent_bytes),
+                (children, child_bytes),
+            ],
+            (output, length),
+            |words, depth, buffers, output| {
+                ascii_3d::render(id, words, depth, buffers, output).is_some()
+            },
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tile_gids_encode(gids: *const u32, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(gids, length, tile_gids::encode))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_tile_gids_decode(
+    text: *const u8,
+    length: usize,
+    gids: *mut u32,
+    count: usize,
+) -> u32 {
+    fill(text, length, gids, count, tile_gids::decode)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_schema(document: *const u8, length: usize, trust: u32) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         lend(document, length, |bytes| crate::page::schema(bytes, trust))
@@ -603,6 +1127,48 @@ extern "C" fn loom_page_open(
             })
         })
     })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_open_hosted(
+    document: *const u8,
+    length: usize,
+    trust: u32,
+    config: *const u8,
+    config_length: usize,
+    host: u64,
+    call: Option<extern "C" fn(u64, u32, u64, usize)>,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        let Some(call) = call else {
+            return REFUSED_ANSWER;
+        };
+        let asker = crate::page::host::Asker::new(host, call);
+        lend(document, length, |doc| {
+            lend(config, config_length, |settings| {
+                crate::page::open_hosted(doc, trust, settings, asker)
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_answer(request: u64, answer: *const u8, length: usize) -> bool {
+    guard(false, || {
+        lend(answer, length, |bytes| {
+            crate::page::host::answer(request, bytes)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_element(id: u64, instance: u32) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::element(id, instance))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_motion(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::motion(id))
 }
 
 #[unsafe(no_mangle)]
@@ -877,6 +1443,53 @@ extern "C" fn loom_radial_frames(
     })
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_draw(
+    program: *const f64,
+    count: usize,
+    images: *const u8,
+    image_length: usize,
+    mask: *const f32,
+    mask_count: usize,
+    pixels: *mut u8,
+    length: usize,
+) -> u32 {
+    change(
+        (program, count),
+        (images, image_length),
+        (mask, mask_count),
+        (pixels, length),
+        pixels::draw,
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_coverage(
+    program: *const f64,
+    count: usize,
+    mask: *const f32,
+    mask_count: usize,
+    values: *mut f32,
+    length: usize,
+) -> u32 {
+    fill_from_two(
+        (program, count),
+        (mask, mask_count),
+        (values, length),
+        pixels::coverage,
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_bounds(
+    path: *const f64,
+    count: usize,
+    bounds: *mut f64,
+    length: usize,
+) -> u32 {
+    fill(path, count, bounds, length, pixels::bounds)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1007,12 +1620,56 @@ mod tests {
     }
 
     #[test]
+    fn a_change_keeps_the_numbers_in_the_buffer() {
+        let (words, bytes, floats, mut shared) = ([1u16, 2], [3u8, 4], [0.5f32], [5u32, 6, 7]);
+        let start = shared.as_mut_ptr();
+        let add = |words: &[u16], bytes: &[u8], floats: &[f32], output: &mut [u32]| {
+            assert_ne!(bytes[0], 0, "a panic on purpose");
+            output[0] += u32::from(words[1]) + u32::from(bytes[1]);
+            output[0] = (output[0] as f32 * floats[0]) as u32;
+            floats.len() == 1
+        };
+        let (first, second, third) = (
+            (words.as_ptr(), 2),
+            (bytes.as_ptr(), 2),
+            (floats.as_ptr(), 1),
+        );
+        let output = (start, 2);
+        let overlap = start.cast_const().wrapping_add(1);
+        assert_eq!(
+            change((overlap.cast(), 2), second, third, output, add),
+            REFUSED
+        );
+        assert_eq!(
+            change(first, (overlap.cast(), 2), third, output, add),
+            REFUSED
+        );
+        assert_eq!(
+            change(first, second, (overlap.cast(), 1), output, add),
+            REFUSED
+        );
+        assert_eq!(change(first, second, (null(), 1), output, add), REFUSED);
+        assert_eq!(change(first, second, third, (null_mut(), 2), add), REFUSED);
+        assert_eq!(change(first, ([0].as_ptr(), 1), third, output, add), FAILED);
+        assert_eq!(shared, [5, 6, 7]);
+        let output = (shared.as_mut_ptr(), 2);
+        assert_eq!(change(first, second, third, output, add), DONE);
+        assert_eq!(shared, [5, 6, 7]);
+        let output = (shared.as_mut_ptr(), 2);
+        assert_eq!(
+            change(first, second, ([1.0].as_ptr(), 1), output, add),
+            DONE
+        );
+        assert_eq!(shared, [11, 6, 7]);
+    }
+
+    #[test]
     fn a_length_of_0_never_reads_the_pointer() {
         assert_eq!(state(without_provenance(1), 0), DONE);
         let empty = loom_spelling_words(without_provenance(2), 0);
         assert_eq!((empty.length, empty.state), (0, DONE));
         assert!(!loom_bridge_read(empty.id, null_mut(), 0));
-        assert!(loom_bridge_read(empty.id, 1 as *mut u8, 0));
+        assert!(loom_bridge_read(empty.id, std::ptr::dangling_mut(), 0));
         assert!(loom_bridge_free(empty.id));
     }
 
@@ -1155,6 +1812,122 @@ mod tests {
         assert!(!loom_bridge_free(fragile.id));
         assert!(find::<Fragile>(fragile.id).is_none());
         assert_eq!(state([0x61, 0x62].as_ptr(), 2), DONE);
+    }
+
+    #[test]
+    fn all_extra_buffers_are_checked_before_writing() {
+        let mut output = [9u8; 4];
+        let start = output.as_mut_ptr();
+        let input = [7u8; 4];
+        let ask = |buffers| {
+            fill_from_many(
+                ([1u32].as_ptr(), 1),
+                ([1f32].as_ptr(), 1),
+                buffers,
+                (start, 4),
+                |_, _, parts, out| {
+                    assert_eq!(parts, [&input[..]; 6]);
+                    out.copy_from_slice(parts[5]);
+                    true
+                },
+            )
+        };
+        let valid = [(input.as_ptr(), 4); 6];
+        for i in 0..6 {
+            for bad in [
+                (null(), 0),
+                (null(), 1),
+                (input.as_ptr(), usize::MAX),
+                (start.wrapping_add(3).cast_const(), 1),
+            ] {
+                let mut buffers = valid;
+                buffers[i] = bad;
+                assert_eq!(ask(buffers), REFUSED);
+                assert_eq!(output, [9; 4]);
+            }
+        }
+        assert_eq!(ask(valid), DONE);
+        assert_eq!(output, [7; 4]);
+        let failed = fill_from_many(
+            ([1u32].as_ptr(), 1),
+            ([1f32].as_ptr(), 1),
+            valid,
+            (output.as_mut_ptr(), 4),
+            |_, _, _, _| panic!("a panic on purpose"),
+        );
+        assert_eq!(failed, FAILED);
+        assert_eq!(output, [0; 4]);
+    }
+
+    #[test]
+    fn a_scene_reuses_the_pass_and_refuses_incomplete_frames_and_freed_handles() {
+        let pass = loom_ascii_3d_new();
+        assert_eq!(pass.state, DONE);
+        let mut words = [0u32; 42];
+        words[1..10].fill(1);
+        words[12] = u32::from_le_bytes([10, 6, 6, 3]);
+        words[14] = 1;
+        words[26] = 0.12f32.to_bits();
+        words[27] = 1f32.to_bits();
+        words[28] = 0.15f32.to_bits();
+        let pixels = [128, 128, 128, 255];
+        let info = [128, 0, 0, 128];
+        let alpha = [255; 32];
+        let draw = |settings: &[u32], n, out: &mut [u8]| {
+            loom_ascii_3d_render(
+                pass.id,
+                settings.as_ptr(),
+                settings.len(),
+                [0.5].as_ptr(),
+                1,
+                pixels.as_ptr(),
+                n,
+                info.as_ptr(),
+                4,
+                alpha.as_ptr(),
+                alpha.len(),
+                alpha.as_ptr(),
+                0,
+                alpha.as_ptr(),
+                0,
+                alpha.as_ptr(),
+                0,
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        let mut out = [0; 4];
+        for n in 0..words.len() {
+            assert_eq!(draw(&words[..n], 4, &mut out), REFUSED);
+        }
+        for (at, bad) in [
+            (0, 5),
+            (1, 0),
+            (2, 16385),
+            (3, 2),
+            (7, 5),
+            (12, 0),
+            (14, 512),
+            (15, 65),
+            (39, 9),
+            (40, 1),
+            (41, u32::MAX),
+        ] {
+            let mut invalid = words;
+            invalid[at] = bad;
+            assert_eq!(draw(&invalid, 4, &mut out), REFUSED);
+        }
+        assert_eq!(draw(&words, 3, &mut out), REFUSED);
+        assert_eq!(draw(&words, 4, &mut out[..3]), REFUSED);
+        assert_eq!(draw(&words, 4, &mut out), DONE);
+        assert_eq!(out, [180, 180, 180, 255]);
+        let bytes = loom_ascii_3d_bytes(pass.id);
+        assert!(bytes > 0);
+        assert_eq!(draw(&words, 4, &mut out), DONE);
+        assert_eq!(loom_ascii_3d_bytes(pass.id), bytes);
+        assert!(loom_bridge_free(pass.id));
+        assert_eq!(draw(&words, 4, &mut out), REFUSED);
+        assert_eq!(loom_ascii_3d_bytes(pass.id), 0);
     }
 }
 
@@ -2206,6 +2979,20 @@ extern "C" fn loom_picture_layer_group(id: u64, operation: u32, opacity: f32) ->
 #[unsafe(no_mangle)]
 extern "C" fn loom_picture_layer_bitmap(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::picture_layer::bitmap(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_clock_timeline_new() -> u64 {
+    guard(0, clock::create)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_clock_timeline_free(handle: u64) -> bool {
+    guard(false, || clock::destroy(handle))
+}
+
+border! {
+    fill loom_clock_timeline_step = clock::step;
 }
 
 #[cfg(test)]

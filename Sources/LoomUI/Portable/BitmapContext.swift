@@ -119,7 +119,8 @@ final class LoomBitmapContext: LoomDrawingContext {
     private func paint(_ content: LoomPictureDrawing.Content, _ transform: CGAffineTransform) {
         guard state.area.width > 0, state.area.height > 0 else { return }
         let box = state.area.integral
-        picture.paint(content, blend: state.blend, transform: transform, clip: .init(columns: Int(box.minX) ..< Int(box.maxX), rows: Int(box.minY) ..< Int(box.maxY), mask: state.mask, isCrisp: isCrisp)) { LoomPixelGrid($0) }
+        let clip = LoomSoftwarePicture.Clip(columns: Int(box.minX) ..< Int(box.maxX), rows: Int(box.minY) ..< Int(box.maxY), mask: state.mask, isCrisp: isCrisp)
+        if !picture.paint(content, blend: state.blend, transform: transform, clip: clip, grid: { LoomPixelGrid($0) }) { isWhole = false }
     }
 
     func makeImage() -> LoomPixelImage? { isWhole ? picture.grid.image : nil }
@@ -132,9 +133,8 @@ final class LoomBitmapContext: LoomDrawingContext {
         state.area = state.area.intersection(snaps ? frame.integral : frame)
         guard state.area.width > 0, state.area.height > 0 else { return state.mask = nil }
         if shapes.count == 1, case .rect = shapes[0].shape, first.b == 0 && first.c == 0 || first.a == 0 && first.d == 0, state.area == state.area.integral { return }
-        var mask = LoomShapeCoverage.joined(shapes.compactMap { LoomShapeCoverage($0.shape, transform: $0.transform) }, evenOdd: evenOdd, width: picture.width, height: picture.height)
-        if isCrisp { mask = mask.map(LoomSoftwarePicture.Clip.crisp) }
-        state.mask = state.mask.map { zip($0, mask).map { $0 * $1 } } ?? mask
+        state.mask = LoomShapeCoverage.joined(shapes.compactMap { LoomShapeCoverage($0.shape, transform: $0.transform) }, evenOdd: evenOdd,
+                                              width: picture.width, height: picture.height, isCrisp: isCrisp, within: state.mask)
     }
 }
 #endif

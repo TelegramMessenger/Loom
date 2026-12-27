@@ -124,6 +124,42 @@ final class NavigationHostTests: HeldMotionTestCase {
         XCTAssertEqual(root.view.frame.minX, 0)
     }
 
+    func testWhatAPageHoldsAtItsBottomStaysWhileABarAboveComesAndGoes() throws {
+        defer { LoomPortableInput.shared.reducesMotion = false }
+        let bar = try Screen("Player", Self.detail).document, page = try XCTUnwrap(root.page?.view), half = LoomNavigationStage.headerMotion.duration / 2
+        func held(_ top: CGFloat, line: UInt = #line) {
+            XCTAssertEqual(page.shownFrame.minY, top, accuracy: 0.5, line: line)
+            XCTAssertEqual(page.shownFrame.minY + root.view.frame.maxY, 600, accuracy: 0.5, line: line)
+        }
+        navigation.showHeader(.audio, view: bar, height: 40)
+        pass(half)
+        let shown = page.shownFrame.minY
+        XCTAssertTrue(shown > 1 && shown < 39, "\(shown)")
+        navigation.viewDidResized(navigation.view.frame.size)
+        held(shown)
+        navigation.hideHeader(.audio)
+        XCTAssertEqual(bar.shownFrame.maxY, shown, accuracy: 0.5)
+        held(shown)
+        navigation.showHeader(.audio, view: bar, height: 40)
+        pass(half)
+        _ = try open("Over", settles: false)
+        awaitMain()
+        pass(half / 4)
+        XCTAssertNotNil(page.superview)
+        settle()
+        XCTAssertEqual(page.frame.minY, 40)
+        navigation.back()
+        settle()
+        held(40)
+        navigation.hideHeader(.audio)
+        pass(half)
+        navigation.view.frame.size.width = 500
+        XCTAssertEqual(page.frame, CGRect(x: 0, y: 0, width: 500, height: 600))
+        LoomPortableInput.shared.reducesMotion = true
+        navigation.showHeader(.audio, view: bar, height: 40)
+        held(40)
+    }
+
     func testTheRoomAPageLeavesAboveItselfStillTakesClicksOfThePageBelow() throws {
         let point = try center(of: "first", in: root.document)
         let target = root.document.convert(point, to: nil)

@@ -7,9 +7,13 @@ use loom_raster_3d::Renderer;
 use loom_runtime::{
     display::{Effect, Step},
     layout::tree::Kind,
+    model::Value,
+    values::Values,
 };
 use loom_scene_3d::{DocumentScene, Driver, NoPhysics, Rest, Trust};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+mod world;
+use world::{Live, World};
 
 pub struct SceneImage {
     pub instance: u32,
@@ -18,11 +22,122 @@ pub struct SceneImage {
     pub pixels: Arc<[u8]>,
 }
 
+#[derive(Default)]
+struct SceneInputs(Vec<u8>);
+
+impl SceneInputs {
+    fn push(&mut self, bytes: &[u8]) -> Option<()> {
+        if bytes.len() > (1 << 20) - self.0.len() {
+            return None;
+        }
+        self.0.extend_from_slice(bytes);
+        Some(())
+    }
+
+    fn string(&mut self, text: &str) -> Option<()> {
+        self.push(&text.len().to_le_bytes())?;
+        self.push(text.as_bytes())
+    }
+
+    fn value(&mut self, values: Values<'_>, value: Value, depth: usize) -> Option<()> {
+        if depth == 0 {
+            return None;
+        }
+        match value {
+            Value::Null => self.push(&[0]),
+            Value::Bool(b) => self.push(&[1, b as u8]),
+            Value::Int(n) => {
+                self.push(&[2])?;
+                self.push(&n.to_le_bytes())
+            }
+            Value::Double(n) => {
+                self.push(&[3])?;
+                self.push(&n.to_le_bytes())
+            }
+            Value::String(id) => {
+                self.push(&[4])?;
+                self.string(values.string(id).ok()?)
+            }
+            Value::List(range) => {
+                let items = values.list(range).ok()?;
+                self.push(&[5])?;
+                self.push(&items.len().to_le_bytes())?;
+                for &item in items {
+                    self.value(values, item, depth - 1)?;
+                }
+                Some(())
+            }
+            Value::Record(id) => {
+                let (keys, fields) = values.record(id).ok()?;
+                self.push(&[6])?;
+                self.push(&keys.len().to_le_bytes())?;
+                for (&key, &item) in keys.iter().zip(fields) {
+                    self.string(values.string(key).ok()?)?;
+                    self.value(values, item, depth - 1)?;
+                }
+                Some(())
+            }
+            Value::Spans(_) => None,
+        }
+    }
+
+    fn capture(&mut self, snapshot: &Snapshot<'_, '_>, root: usize) -> Option<()> {
+        self.0.clear();
+        let session = snapshot.session;
+        for (index, instance) in session.instances().iter().enumerate().skip(root) {
+            if index != root && instance.parent.is_none_or(|p| (p as usize) < root) {
+                break;
+            }
+            self.push(&instance.identity.0.to_le_bytes())?;
+            self.push(&instance.parent.unwrap_or(u32::MAX).to_le_bytes())?;
+            self.push(&[instance.kind])?;
+            let props = instance.properties.slice(session.properties())?;
+            self.push(&props.len().to_le_bytes())?;
+            for prop in props {
+                if prop.key == loom_runtime::layout::style::key::PANEL3D {
+                    return None;
+                }
+                self.push(&prop.key.to_le_bytes())?;
+                self.value(session.values(), prop.value, 64)?;
+            }
+        }
+        Some(())
+    }
+}
+
+struct SceneClock {
+    last: f64,
+    interval: f64,
+}
+
+impl SceneClock {
+    fn tick(&mut self, now: f64) -> f64 {
+        let elapsed = now - self.last;
+        if elapsed < self.interval * 0.9 {
+            return 0.;
+        }
+        self.last = now;
+        elapsed
+    }
+
+    fn painted(&mut self, now: f64, seconds: f64, capture: bool) {
+        let limit = if capture { 60. } else { 0.5 / seconds.max(1e-6) };
+        let rate = [60., 30., 20., 10.]
+            .into_iter()
+            .find(|&rate| rate <= limit)
+            .unwrap_or_else(|| 10. / (10. / limit).ceil());
+        if self.interval != 1. / rate {
+            self.interval = 1. / rate;
+            self.last = now;
+        }
+    }
+}
+
 struct Retained {
+    inputs: SceneInputs,
     identity: u64,
-    document: DocumentScene,
+    world: Arc<World>,
     raster: Renderer,
-    time: f64,
 }
 
 #[derive(Default)]
@@ -30,6 +145,7 @@ pub struct ScenePictures {
     revision: Option<(Revision, u64)>,
     session: Option<u64>,
     retained: Vec<Retained>,
+    scratch: SceneInputs,
     images: Vec<SceneImage>,
 }
 
@@ -49,8 +165,12 @@ impl ScenePictures {
     }
 
     pub fn prepare(&mut self, snapshot: &Snapshot<'_, '_>, scale: f64) -> Result<bool, Error> {
+        self.prepare_frame(snapshot, scale, false)
+    }
+
+    pub fn prepare_frame(&mut self, snapshot: &Snapshot<'_, '_>, scale: f64, capture: bool) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
-        if self.revision == Some(stamp) {
+        if self.revision == Some(stamp) && !self.retained.iter().any(|r| r.raster.refining()) {
             return Ok(false);
         }
         self.revision = None;
@@ -117,22 +237,42 @@ impl ScenePictures {
                         loom_runtime::model::Trust::Untrusted => Trust::Untrusted,
                     };
                     self.retained.push(Retained {
+                        inputs: SceneInputs::default(),
                         identity,
-                        document: DocumentScene::new(trust),
                         raster: Renderer::default(),
-                        time: now,
+                        world: Arc::new(World(Mutex::new(Live {
+                            document: DocumentScene::new(trust),
+                            clock: SceneClock { last: now, interval: 0. },
+                            size: [0.; 2],
+                            moved: false,
+                            lively: false,
+                        }))),
                     });
                     self.retained.len() - 1
                 });
                 let state = &mut self.retained[i];
-                state.document.driver.raster_size = Some([width, height]);
-                let drawn = state
+                if roots.first() == Some(&(cmd.instance as usize)) {
+                    snapshot.session.bind_scene(Arc::downgrade(&state.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>).map_err(|_| Error::Resource)?;
+                }
+                let mut world = state.world.0.lock().map_err(|_| Error::Resource)?;
+                let size = [frame.width as f32, frame.height as f32];
+                let elapsed = world.clock.tick(now);
+                let refine = !std::mem::take(&mut world.moved)
+                    && !state.inputs.0.is_empty()
+                    && (elapsed == 0. || !world.lively)
+                    && size == world.size
+                    && world.document.driver.raster_size == Some([width, height])
+                    && self.scratch.capture(snapshot, cmd.instance as usize).is_some()
+                    && self.scratch.0 == state.inputs.0;
+                world.document.driver.raster_size = Some([width, height]);
+                world.size = size;
+                let drawn = world
                     .document
                     .frame(
                         snapshot,
                         cmd.instance as usize,
-                        now - state.time,
-                        [frame.width as f32, frame.height as f32],
+                        elapsed,
+                        size,
                         &mut NoPhysics,
                         &mut Rest,
                     )
@@ -140,17 +280,33 @@ impl ScenePictures {
                 if drawn.picture.view.ascii {
                     return Err(Error::Resource);
                 }
-                let image = state
-                    .raster
-                    .draw(drawn.picture, width, height)
-                    .map_err(|_| Error::Resource)?;
+                let start = std::time::Instant::now();
+                let lively = drawn.lively;
+                let refine = refine && (elapsed == 0. || !lively);
+                let image = if refine {
+                    state.raster.refine_with_sprites(drawn.picture)
+                } else {
+                    state.raster.draw_progressive(drawn.picture, width, height)
+                }
+                .map_err(|_| Error::Resource)?;
+                let duration = start.elapsed().as_secs_f64();
+                let pixels = Arc::from(image.pixels);
+                world.lively = lively;
+                if !refine || state.raster.refining() {
+                    world.clock.painted(now, duration, capture);
+                }
+                if !refine {
+                    state.inputs.0.clear();
+                    if state.raster.refining() && self.scratch.capture(snapshot, cmd.instance as usize).is_some() {
+                        std::mem::swap(&mut state.inputs, &mut self.scratch);
+                    }
+                }
                 self.images.push(SceneImage {
                     instance: cmd.instance,
                     width,
                     height,
-                    pixels: Arc::from(image.pixels),
+                    pixels,
                 });
-                state.time = now;
             }
         }
         self.retained.retain(|r| {
@@ -165,4 +321,23 @@ impl ScenePictures {
         self.revision = Some(stamp);
         Ok(true)
     }
+}
+
+#[test]
+fn scene_clock_tracks_the_drawing_budget_and_keeps_fractional_steps() {
+    let mut clock = SceneClock { last: 0., interval: 0. };
+    for (seconds, rate) in [(0.008, 60.), (0.010, 30.), (0.020, 20.), (0.035, 10.), (0.120, 10. / 3.)] {
+        clock.painted(1., seconds, false);
+        assert_eq!(clock.interval, 1. / rate);
+        assert_eq!(clock.tick(1. + 0.89 / rate), 0.);
+        assert!((clock.tick(1. + 0.91 / rate) - 0.91 / rate).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn capture_uses_the_frame_clock_independently_of_drawing_speed() {
+    let mut clock = SceneClock { last: 0., interval: 0. };
+    clock.painted(0., 0.25, true);
+    assert_eq!(clock.tick(1. / 120.), 0.);
+    assert_eq!(clock.tick(1. / 60.), 1. / 60.);
 }

@@ -228,17 +228,11 @@ final class SceneRaster3D {
         while lanes.count < count { lanes.append(RasterLane3D()) }
         if lanes.count > count { lanes.removeLast(lanes.count - count) }
         let ascii = frame.asciiSets != nil
-        for (i, lane) in lanes.enumerated() { lane.resize(width: frame.width, bands: (bands - i + count - 1) / count, ascii: ascii) }
+        for (i, lane) in lanes.enumerated() { lane.resize(width: frame.width, bands: ascii ? 1 : (bands - i + count - 1) / count, ascii: ascii) }
         let frames = frame.materials.isEmpty ? Array(repeating: frame, count: count) : materials.lanes(count, width: frame.width, isCoarse: frame.materials.contains { $0.step > 1 }).prefix(count).map { shading in
             var frame = frame
             frame.shading = shading
             return frame
-        }
-        if count == 1 {
-            lanes[0].draw(frames[0], bands: stride(from: drawn.lowerBound, to: drawn.upperBound, by: 1))
-        } else {
-            let lanes = lanes
-            DispatchQueue.concurrentPerform(iterations: count) { lanes[$0].draw(frames[$0], bands: stride(from: drawn.lowerBound + $0, to: drawn.upperBound, by: count)) }
         }
         let size = frame.width * frame.height, block = frame.width * RasterLane3D.bandHeight
         if pixels.count != size * 4 { pixels = Array(repeating: 0, count: size * 4) }
@@ -251,13 +245,24 @@ final class SceneRaster3D {
                 asciiInfo = Array(repeating: AsciiBuffer3D.clear, count: size)
             }
         }
-        for band in drawn {
-            let at = band - drawn.lowerBound, lane = lanes[at % count], from = at / count * block, to = band * block
-            let length = min(block, size - to)
-            pixels.replaceSubrange(to * 4..<(to + length) * 4, with: lane.pixels[from * 4..<(from + length) * 4])
-            if ascii {
-                asciiDepth.replaceSubrange(to..<to + length, with: lane.ascii.depth[from..<from + length])
-                asciiInfo.replaceSubrange(to..<to + length, with: lane.ascii.info[from..<from + length])
+        let lanes = lanes
+        for start in stride(from: drawn.lowerBound, to: drawn.upperBound, by: ascii ? count : max(1, bands)) {
+            let end = ascii ? min(start + count, drawn.upperBound) : drawn.upperBound
+            if count == 1 {
+                lanes[0].draw(frames[0], bands: stride(from: start, to: end, by: 1))
+            } else {
+                DispatchQueue.concurrentPerform(iterations: min(count, end - start)) { i in
+                    lanes[i].draw(frames[i], bands: stride(from: start + i, to: end, by: count))
+                }
+            }
+            for band in start..<end {
+                let at = band - start, lane = lanes[at % count], from = at / count * block, to = band * block
+                let length = min(block, size - to)
+                pixels.replaceSubrange(to * 4..<(to + length) * 4, with: lane.pixels[from * 4..<(from + length) * 4])
+                if ascii {
+                    asciiDepth.replaceSubrange(to..<to + length, with: lane.ascii.depth[from..<from + length])
+                    asciiInfo.replaceSubrange(to..<to + length, with: lane.ascii.info[from..<from + length])
+                }
             }
         }
     }

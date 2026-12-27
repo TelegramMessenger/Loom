@@ -407,6 +407,9 @@ pub struct Row<M> {
     identity: Option<crate::identity::InstanceId>,
     pub instance: Option<u32>,
     pub buttons: Buttons,
+    pub(crate) highlighted: Option<usize>,
+    close_deadline: Option<f64>,
+    animated_close: bool,
     pub options: Vec<Item>,
     pub run: Run<M>,
     pub delivered: bool,
@@ -421,6 +424,9 @@ impl<M: Motion> Row<M> {
         Self {
             identity: None,
             instance: Some(instance),
+            highlighted: None,
+            close_deadline: None,
+            animated_close: false,
             buttons: Buttons {
                 active: true,
                 count,
@@ -434,6 +440,10 @@ impl<M: Motion> Row<M> {
             refills: false,
             completion: None,
         }
+    }
+
+    pub(super) fn attached_to(&self, identity: crate::identity::InstanceId) -> bool {
+        self.instance.is_some() && self.identity == Some(identity)
     }
 
     pub fn primary(&self) -> Option<&Item> {
@@ -450,8 +460,10 @@ impl<M: Motion> Row<M> {
     }
 
     pub fn begin(&mut self) {
+        self.close_deadline = None;
         self.run.begin();
         self.buttons.pressed = None;
+        self.highlighted = None;
         self.delivered = false;
         self.buttons.tracking = true;
     }
@@ -507,7 +519,9 @@ impl<M: Motion> Row<M> {
     pub fn close(&mut self, now: f64, animated: bool) {
         self.buttons.tracking = false;
         self.completion = None;
+        self.close_deadline = None;
         self.buttons.pressed = None;
+        self.highlighted = None;
         self.run.close(now, animated);
     }
 
@@ -534,6 +548,39 @@ impl<M: Motion> Row<M> {
         } else {
             Delivery::Close
         })
+    }
+
+    pub(crate) fn activate(&mut self, delivery: Delivery, width: f64, now: f64, animated: bool) {
+        self.animated_close = animated;
+        match delivery {
+            Delivery::Close => self.close(now, animated),
+            Delivery::Update => self.close_deadline = Some(now + super::swipe::UPDATE_TIMEOUT),
+            Delivery::Fill => {
+                self.run.fill(width, now, animated);
+                self.tick(now);
+            }
+        }
+    }
+
+    pub(crate) fn tick(&mut self, now: f64) {
+        let now = now.max(self.run.time);
+        self.run.catch_up(now);
+        if self.run.motion.filling() && self.run.motion.at_rest() && self.close_deadline.is_none() {
+            self.close_deadline = Some(now + super::swipe::FILL_HOLD);
+        }
+        if self.close_deadline.is_some_and(|time| now >= time) {
+            self.close(now, self.animated_close);
+        }
+    }
+
+    pub(crate) fn moving(&self) -> bool {
+        self.close_deadline.is_some() || !self.run.motion.at_rest()
+    }
+
+    pub(crate) fn updated(&mut self) {
+        if self.close_after_update(true) {
+            self.close(self.run.time, self.animated_close);
+        }
     }
 
     pub fn finish_delivery(&mut self) {
@@ -570,6 +617,7 @@ impl<M: Motion> Row<M> {
         self.run.catch_up(now());
         std::mem::swap(&mut self.options, items);
         self.buttons.pressed = None;
+        self.highlighted = None;
         Update::Replace { close }
     }
 }

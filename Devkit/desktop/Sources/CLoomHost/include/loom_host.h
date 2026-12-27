@@ -7,6 +7,7 @@
 
 #ifdef __ANDROID__
 void loom_android_log(const char *_Nonnull text);
+void loom_android_restart(void);
 void loom_android_ime_state(uint64_t session, uint32_t flags, int32_t limit, const char *_Nonnull text, int32_t sel_start, int32_t sel_end, int32_t comp_start, int32_t comp_end, uint64_t commits, uint64_t ack_seq, bool restart);
 uint32_t loom_android_ime_text_len(void);
 uint8_t loom_android_ime_text_byte(uint32_t index);
@@ -19,6 +20,7 @@ typedef struct {
 
 #ifdef __ANDROID__
 bool loom_android_dark(void);
+void loom_android_leave(void);
 LoomHostRect loom_android_insets(void);
 #endif
 
@@ -370,6 +372,10 @@ bool loom_cross_end(float progress);
 void loom_shade_begin(void);
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color);
 void loom_snapshot_begin(void);
+void loom_snapshot_paint(uint32_t image, float x, float y, float w, float h, float opacity);
+uint64_t loom_snapshot_mark(void);
+bool loom_snapshot_previous(uint32_t image, uint64_t start, uint64_t end, float x, float y, float w, float h);
+bool loom_snapshot_children(uint32_t image, float w, float h);
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h);
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
@@ -377,6 +383,7 @@ void loom_turn_depth(float p, float q, float r);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
 typedef struct { uint32_t state, width, height; } LoomPanel;
 void loom_panel_begin(float width, float height);
+void loom_panel_crop(int32_t left, int32_t top, uint32_t width, uint32_t height);
 LoomPanel loom_panel_end(uint32_t id, float resolution);
 bool loom_panel_read(uint32_t id, LoomMaskBuffer rgba);
 static inline bool loom_panel_copy(uint32_t id, void *_Nonnull data, size_t length) {
@@ -417,7 +424,7 @@ void loom_host_on_close(bool (*_Nonnull ask)(uint32_t id));
 typedef struct { uint32_t state; float x, y, width, height; } LoomWindowPlace;
 void loom_host_on_place(void (*_Nonnull changed)(LoomWindowPlace place));
 void loom_host_on_corner(void (*_Nonnull moved)(float x, float y));
-void loom_host_on_work_area(void (*_Nonnull told)(uint32_t id, float width, float height));
+void loom_host_on_work_area(void (*_Nonnull told)(uint32_t id, LoomWindowPlace area));
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
 void loom_host_float_window(uint32_t id);
 void loom_host_bare_window(uint32_t id);
@@ -494,10 +501,12 @@ bool loom_host_page_child(const char *_Nonnull name, uint64_t handle);
 bool loom_host_page_draw(uint64_t handle, float width, float height, float scale);
 double loom_host_refresh(void);
 void loom_host_redraw_window(uint32_t id);
+void loom_show_damage(bool on);
 bool loom_host_active(void);
 bool loom_app_active(void);
 bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
+void loom_host_low_memory(void (*_Nonnull low)(void));
 void loom_host_activate(void);
 void loom_host_activate_main(void);
 void loom_host_hide(void);

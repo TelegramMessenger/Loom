@@ -132,6 +132,7 @@ impl Presenter {
         let effects = glass::loom_glass_supported();
         glass::set_window_effects(surface.effects);
         super::swap(&mut self.stage);
+        super::expect_single_frame();
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
         let compiled = match list {
@@ -433,8 +434,23 @@ impl<'a> Batch<'a> {
     }
 
     fn text(&self, t: TextLine, opacity: f64) -> Result<(), Error> {
-        if !text::batch::has_line(t.block, t.line) {
-            return Err(Error::Resource);
+        let clip = text::batch::line_clip(t.block, t.line)?;
+        if let Some(edges) = &clip {
+            let scale = f64::from(super::scale());
+            let pixel = |edge: f32| {
+                ((f64::from(t.x) + f64::from(edge) * f64::from(t.scale)) * scale).round()
+            };
+            let left = pixel(edges.start);
+            let right = pixel(edges.end);
+            if left >= right {
+                return Ok(());
+            }
+            super::loom_clip_push(
+                ((left + 0.25) / scale) as f32,
+                t.baseline - 100_000.,
+                ((right - left - 0.5) / scale) as f32,
+                200_000.,
+            );
         }
         super::loom_text_paint(
             t.block,
@@ -446,6 +462,9 @@ impl<'a> Batch<'a> {
             t.tint.is_some(),
             t.tint.unwrap_or(0),
         );
+        if clip.is_some() {
+            super::loom_clip_pop();
+        }
         Ok(())
     }
 

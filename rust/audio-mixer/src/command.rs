@@ -41,11 +41,14 @@ pub(crate) enum Command {
     Interrupt,
 }
 
+pub(crate) type Returned = (u32, Arc<Clip>);
+
 #[derive(Debug, Default)]
 pub(crate) struct Mailbox {
     pub(crate) turn: u64,
+    pub(crate) has_endings: bool,
     pub(crate) commands: Vec<Command>,
     pub(crate) next: Option<Box<Stage>>,
     pub(crate) old: Option<Box<Stage>>,
-    pub(crate) returned: Vec<Arc<Clip>>,
+    pub(crate) returned: Vec<Returned>,
 }

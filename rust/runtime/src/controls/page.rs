@@ -54,6 +54,8 @@ pub struct ControlPage {
     by_element: Vec<u32>,
     order: FocusOrder,
     ready: bool,
+    pub(crate) reduces_motion: bool,
+    pub(crate) row_dirty: bool,
 }
 
 fn read_properties(
@@ -417,9 +419,35 @@ impl ControlPage {
         if self.revision != session.revision() {
             return Err(Error::InvalidReference);
         }
+        let reduces = self.reduces_motion;
+        self.row_dirty = false;
         let mut scene = self.scene().ok_or(Error::InvalidReference)?;
-        controls.batch(&mut scene, inputs);
+        let mut dirty = false;
+        if page.row_flights.is_empty() {
+            controls.batch(&mut scene, inputs);
+        } else {
+            let mut failure = None;
+            controls.batch_with(&mut scene, inputs, |walk, scene, input, changes| {
+                if failure.is_some() {
+                    return true;
+                }
+                match super::row_press::route(page, session, scene, walk, input, reduces, changes) {
+                    Ok((handled, changed)) => {
+                        dirty |= changed;
+                        handled
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        true
+                    }
+                }
+            });
+            if let Some(error) = failure {
+                return Err(error);
+            }
+        }
         if controls.changes().is_empty() {
+            self.row_dirty = dirty;
             return Ok(controls.changes());
         }
         for &change in controls.changes() {
@@ -448,7 +476,11 @@ impl ControlPage {
         }
         let captured = controls.capture_instances(session.instances());
         actions.dispatch(session, scene.targets, controls.changes(), tap)?;
+        self.row_dirty = dirty;
         if self.revision != session.revision() {
+            for flight in &mut page.row_flights {
+                flight.controls().0.updated();
+            }
             self.ready = false;
             controls.rebind_instances(captured, session.instances());
         }
@@ -556,6 +588,150 @@ mod tests {
             window_local: None,
             cancelled: false,
         })
+    }
+
+    #[test]
+    fn released_row_button_dispatches_only_its_own_option() {
+        use crate::controls::{hit::HitWalk, reveal::Gesture, wheel::Phase};
+        let bytes: Vec<_> = include_str!("../../tests/fixtures/display-swipes.txt")
+            .trim()
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|b| u8::from_str_radix(std::str::from_utf8(b).unwrap(), 16).unwrap())
+            .collect();
+        let mut session =
+            Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size {
+            width: 420.,
+            height: 700.,
+        };
+        session.show(&mut page, &mut Measure, size).unwrap();
+        let mut view = ControlPage {
+            reduces_motion: true,
+            ..Default::default()
+        };
+        view.sync(&session, &mut page).unwrap();
+        let scene = view.scene().unwrap();
+        let instance = scene
+            .targets
+            .iter()
+            .position(|t| t.reveal_edge.is_some())
+            .unwrap() as u32;
+        let identity = scene.targets[instance as usize].identity;
+        let start = Gesture {
+            instance,
+            identity,
+            rtl: false,
+            phase: Phase::Began,
+            direction: -1.,
+            translation: 0.,
+            time: 0.,
+        };
+        assert!(page.track_row(start, &session, &mut Measure, true).unwrap());
+        let (row, layout) = page.row_flights[0].controls();
+        row.buttons.tracking = false;
+        row.run.motion.settle(
+            row.run.motion.parameters().open_distance(),
+            0.,
+            false,
+            false,
+        );
+        let header = layout.header(&row.run.motion);
+        let origin = HitWalk::default()
+            .local_point(&scene.tree, scene.root, instance, Point::default())
+            .unwrap();
+        let point = Point {
+            x: header.strip.min_x() + header.distance * 0.5 - origin.x,
+            y: layout.size.height * 0.5 - origin.y,
+        };
+        let away = Point {
+            x: 1. - origin.x,
+            y: point.y,
+        };
+        let mut controls = Controls::default();
+        let mut actions = Actions::default();
+        let mut step = |page: &mut PageLayout, batch: &[TimedInput<'_>]| {
+            let changes = view
+                .step(
+                    &mut controls,
+                    &mut actions,
+                    &mut session,
+                    page,
+                    batch,
+                    |_, _, _| unreachable!(),
+                )
+                .unwrap();
+            assert!(view.row_dirty);
+            changes.to_vec()
+        };
+        assert_eq!(
+            step(&mut page, &[input(Input::ClickPress { point, clicks: 1 })]),
+            [Change::Consumed]
+        );
+        assert_eq!(page.row_flights[0].controls().0.highlighted, Some(0));
+        assert_eq!(
+            step(
+                &mut page,
+                &[input(Input::MovePress {
+                    point: away,
+                    threshold: 1.
+                })]
+            ),
+            [Change::Consumed]
+        );
+        assert_eq!(page.row_flights[0].controls().0.highlighted, None);
+        assert_eq!(
+            step(
+                &mut page,
+                &[
+                    input(Input::MovePress {
+                        point,
+                        threshold: 1.
+                    }),
+                    input(Input::CancelPress)
+                ]
+            ),
+            [Change::Consumed, Change::Consumed]
+        );
+        assert_eq!(page.row_flights[0].controls().0.buttons.pressed, None);
+        let changes = step(&mut page, &[input(Input::Press { point }), release(point)]);
+        assert!(
+            matches!(changes.as_slice(), [Change::Consumed, Change::RevealOption(c), Change::Consumed] if c.identity == identity)
+        );
+    }
+
+    #[test]
+    fn focus_alone_adds_and_clears_the_final_stroke() {
+        let bytes = include_bytes!("../../../../Tests/Fixtures/format/format.v6.loomb");
+        let session =
+            Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        use crate::display::{Display, Grid, Stage, Step};
+        let mut view = ControlPage::default();
+        let size = Size {
+            width: 400.,
+            height: 700.,
+        };
+        page.layout(&session, &mut Measure, size).unwrap();
+        view.sync(&session, &mut page).unwrap();
+        let scene = view.scene().unwrap();
+        assert_eq!(scene.focus_order.len(), 2);
+        let row = scene.focus_order[0];
+        let mut display = Display::default();
+        let stage = Stage::at(0.);
+        let grid = Grid::default();
+        page.display_at(stage, size, grid, &mut display);
+        page.focus_outline(&session, Some(row), &mut view).unwrap();
+        assert!(page.display_at(stage, size, grid, &mut display));
+        let last = display.drawing().unwrap().commands.last().unwrap();
+        assert_eq!(last.instance, row);
+        assert!(matches!(&last.step, Step::Border { stroke, .. } if stroke.width == 2.));
+        page.focus_outline(&session, Some(row), &mut view).unwrap();
+        assert!(!page.display_at(stage, size, grid, &mut display));
+        page.focus_outline(&session, None, &mut view).unwrap();
+        assert!(page.display_at(stage, size, grid, &mut display));
+        assert!(display.drawing().is_none());
     }
 
     #[test]

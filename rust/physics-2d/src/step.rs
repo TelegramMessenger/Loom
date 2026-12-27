@@ -6,6 +6,7 @@ use crate::collision::{AABB_MARGIN, SPECULATIVE_DISTANCE};
 use crate::contact_softness::ContactSoftness;
 use crate::crew::Shift;
 use crate::joint_plan::JointPlan;
+use crate::joint_rows::JointStage;
 use crate::joints::{Joint, JointType};
 use crate::math::{PI, V2, length, length_squared, min, mul_rot, normalize, vmax, vmin};
 use crate::physics_buffer::clear_tight;
@@ -135,7 +136,7 @@ impl World {
             let (states, joints, plan) = (&self.states[..], &mut self.joints[..], &mut self.joint_plan);
             shift.solve(states, joints, plan, substeps);
             if plan.needs_the_first_order(&shift.work.states) {
-                plan.go_back(self.active_joints.as_slice(), joints);
+                plan.go_back(self.active_joints.as_slice(), joints, &shift.work.sims);
                 shift.solve(states, joints, plan, substeps);
             }
         });
@@ -293,14 +294,15 @@ impl Shift<Solving> {
         let shared = &self.work.states[..];
         shared.iter().zip(states).for_each(|(shared, state)| shared.store(state));
         self.prepare();
+        let run = self.work.settings.kernels.joints;
         for _ in 0..substeps {
             self.integrate_velocities();
-            plan.warm_start(joints, shared);
+            run(JointStage::WarmStart, plan, joints, shared);
             self.warm_start();
-            plan.solve(joints, shared, true);
+            run(JointStage::Solve(true), plan, joints, shared);
             self.push();
             self.integrate_places();
-            plan.solve(joints, shared, false);
+            run(JointStage::Solve(false), plan, joints, shared);
             self.relax();
         }
         self.restitution();

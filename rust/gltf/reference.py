@@ -4,6 +4,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser()
 parser.add_argument("out", type=Path)
 parser.add_argument("--swift-tree", type=Path, default=Path(__file__).resolve().parents[2])
@@ -116,10 +119,10 @@ if args.count == 4 {
 }
 """
 (out/"main.swift").write_text(driver)
-swift = [os.environ.get("SWIFTC","swiftc"),"-O","-j","6","-package-name","Loom","-I",out,"-module-cache-path",out/"modules"]
+swift = [os.environ.get("SWIFTC","swiftc"),"-O","-j","6","-package-name","Loom","-I",out,*swift_bridge.include(out/"target"),"-module-cache-path",out/"modules"]
 if args.target:
     swift.extend(["-target",args.target])
-objects = []
+objects = swift_bridge.build(out/"target",swift)
 modules = ["LoomSIMD","LoomWireBytes","LoomModelPayload"]
 if sys.platform!="darwin":
     modules.insert(0,"LoomPortableSIMD")

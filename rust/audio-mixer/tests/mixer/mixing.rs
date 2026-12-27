@@ -1,42 +1,93 @@
-use crate::{Noise, Scene, level, loudest, power, side, tone};
-use loom_audio_mixer::{Clip, Kind, Listener, RAMP_FRAMES, Volumes};
+use crate::{EIGHTH, Noise, Ramp, Scene, level, loudest, power, side, tone};
+use loom_audio_mixer::resampler::{FRACTION_BITS, Pace, WHOLE};
+use loom_audio_mixer::{Clip, Kind, Listener, Player, SAMPLE_RATE, Volumes};
+use std::slice::from_mut;
 use std::sync::Arc;
 
-#[derive(Clone, Copy)]
-struct Ramp {
-    now: f32,
-    step: f32,
-    goal: f32,
-    left: usize,
+struct Voice {
+    clip: Arc<Clip>,
+    kind: Kind,
+    loops: bool,
+    start: i64,
+    pace: Pace,
+    player: Player,
+    ramps: [Ramp; 2],
+    place: i64,
 }
 
-impl Ramp {
-    fn new(now: f32) -> Self {
-        Self {
-            now,
-            step: 0.0,
-            goal: now,
-            left: 0,
+impl Voice {
+    fn new(scene: &mut Scene, kind: Kind, clip: Arc<Clip>, loops: bool, start: i64) -> Self {
+        let player = scene.player(kind);
+        let offset = (start as f64 + 0.5) / f64::from(clip.rate());
+        scene.control.load(player, &clip, loops, offset);
+        scene.control.play(player);
+        let mut voice = Self {
+            pace: Pace::new(f64::from(clip.rate()) / SAMPLE_RATE, 1.0),
+            clip,
+            kind,
+            loops,
+            start,
+            player,
+            ramps: [Ramp::new(0.0); 2],
+            place: 0,
+        };
+        voice.ramps = voice.gains(1.0).map(Ramp::new);
+        voice
+    }
+
+    fn set_rate(&mut self, scene: &mut Scene, rate: f32) {
+        scene.control.set_rate(self.player, rate);
+        self.pace = Pace::new(f64::from(self.clip.rate()) / SAMPLE_RATE, rate);
+    }
+
+    fn set_volume(&mut self, scene: &mut Scene, volume: f32) {
+        scene.control.set_volume(self.player, volume);
+        let gains = self.gains(volume);
+        for (ramp, gain) in self.ramps.iter_mut().zip(gains) {
+            ramp.aim(gain);
         }
     }
 
-    fn aim(&mut self, goal: f32) {
-        if goal != self.goal {
-            let step = (goal - self.now) / RAMP_FRAMES as f32;
-            (self.goal, self.step, self.left) = (goal, step, RAMP_FRAMES);
+    fn gains(&self, volume: f32) -> [f32; 2] {
+        match self.kind {
+            Kind::Spatial => [EIGHTH.cos() * volume, EIGHTH.sin() * volume],
+            _ => [volume; 2],
         }
     }
 
-    fn next(&mut self) -> f32 {
-        if self.left > 0 {
-            self.left -= 1;
-            self.now = if self.left == 0 {
-                self.goal
-            } else {
-                self.now + self.step
-            };
+    fn frame(&self, index: i64) -> [f32; 2] {
+        let frames = self.clip.frames() as i64;
+        if index < -self.start || (!self.loops && index >= frames - self.start) {
+            return [0.0; 2];
         }
-        self.now
+        let place = ((self.start + index) % frames) as usize;
+        [0, self.clip.channels() - 1].map(|channel| self.clip.channel(channel)[place])
+    }
+
+    fn next(&mut self) -> [f32; 2] {
+        let (base, fraction) = (self.place >> FRACTION_BITS, self.place & (WHOLE - 1));
+        if !self.loops && self.start + base >= self.clip.frames() as i64 {
+            return [0.0; 2];
+        }
+        let mut heard = self.frame(base);
+        if self.pace.step() != 1.0 {
+            let half = self.pace.filter().half() as i64;
+            let window: Vec<_> = (base - half + 1..=base + half)
+                .map(|index| self.frame(index))
+                .collect();
+            let (left, right) = (side(&window, 0), side(&window, 1));
+            let [first, second] = &mut heard;
+            let outputs = [from_mut(first), from_mut(second)].map(|value| &mut value[..]);
+            let stride = self.pace.stride();
+            let filter = self.pace.filter();
+            filter.read([&left, &right], fraction, stride, outputs);
+        }
+        if self.kind == Kind::Spatial && self.clip.channels() > 1 {
+            heard = [(heard[0] + heard[1]) * 0.5; 2];
+        }
+        self.place += self.pace.stride();
+        let gains = self.ramps.each_mut().map(Ramp::next);
+        [heard[0] * gains[0], heard[1] * gains[1]]
     }
 }
 
@@ -52,61 +103,86 @@ fn a_sound_plays_on_both_sides_and_ends() {
 
 #[test]
 fn the_mix_is_exactly_the_sum_of_the_sounds() {
-    for count in 0..=11 {
+    let mut noise = Noise(41);
+    for round in 0..60 {
         let mut scene = Scene::new();
-        let mut voices: Vec<_> = (0..count)
-            .map(|index| {
-                let (channels, music) = (1 + index % 2, index % 3 == 2);
-                let clip = Noise::clip(index as u64, 700 + index * 900, channels, 48_000);
-                let kind = if music { Kind::Music } else { Kind::Stereo };
-                let player = scene.playing(kind, &clip, index % 4 != 1);
-                (player, clip, music, index % 4 != 1, Ramp::new(1.0))
+        let mut volumes = [Ramp::new(1.0); 3];
+        let mut voices: Vec<_> = (0..noise.pick(12))
+            .map(|_| {
+                let (channels, frames) = (1 + noise.pick(2), 1 + noise.pick(3_000));
+                let rate = [48_000, 48_000, 44_100, 22_050, 96_000][noise.pick(5)];
+                let clip = Noise::clip(noise.pick(1 << 20) as u64, frames, channels, rate);
+                let kind = [Kind::Stereo, Kind::Spatial, Kind::Music][noise.pick(3)];
+                let (loops, start) = (noise.pick(2) == 0, noise.pick(frames + 1) as i64);
+                let mut voice = Voice::new(&mut scene, kind, clip, loops, start);
+                if kind == Kind::Spatial {
+                    voice.set_rate(&mut scene, [1.0, 0.5, 1.3][noise.pick(3)]);
+                }
+                voice
             })
             .collect();
-        let mut volumes = [Ramp::new(1.0); 3];
-        let mut place = 0;
-        for (round, frames) in [480, 1, 480, 700, 37, 1024, 480].into_iter().enumerate() {
-            if round % 2 == 1 {
-                for (index, voice) in voices.iter_mut().enumerate() {
-                    let level = ((index * 5 + round * 3) % 7) as f32 / 6.0;
-                    scene.control.set_volume(voice.0, level);
-                    voice.4.aim(level);
+        for block in 0..8 {
+            if block % 3 == 2 {
+                let [master, effects, music] = [(); 3].map(|()| noise.next().abs() * 2.5);
+                for (ramp, goal) in volumes.iter_mut().zip([master, effects, music]) {
+                    ramp.aim(goal);
                 }
-            }
-            if round == 4 {
-                let [master, effects, music] = [0.7, 0.3, 0.9];
-                let wanted = Volumes {
+                let volumes = Volumes {
                     master,
                     effects,
                     music,
                 };
-                scene.control.set_volumes(scene.graph, wanted);
-                for (ramp, goal) in volumes.iter_mut().zip([master, effects, music]) {
-                    ramp.aim(goal);
+                scene.control.set_volumes(scene.graph, volumes);
+            }
+            if block % 3 == 1 {
+                for voice in &mut voices {
+                    voice.set_volume(&mut scene, noise.next().abs() * 2.5);
                 }
             }
-            let heard = scene.render(frames);
+            let heard = scene.render([1, 100, 480, 1_024][noise.pick(4)]);
             for (index, heard) in heard.into_iter().enumerate() {
                 let mut sums = [[0.0; 2]; 2];
-                for (_, clip, music, loops, ramp) in &mut voices {
-                    let gain = ramp.next();
-                    if place < clip.frames() || *loops {
-                        for (channel, sum) in sums[usize::from(*music)].iter_mut().enumerate() {
-                            let samples = clip.channel(channel.min(clip.channels() - 1));
-                            *sum += samples[place % clip.frames()] * gain;
-                        }
-                    }
+                for voice in &mut voices {
+                    let frame = voice.next();
+                    let sum = &mut sums[usize::from(voice.kind == Kind::Music)];
+                    *sum = [sum[0] + frame[0], sum[1] + frame[1]];
                 }
                 let [master, effects, music] = volumes.each_mut().map(Ramp::next);
                 let wanted = [0, 1].map(|side| {
                     let sum: f32 = (sums[0][side] * effects + sums[1][side] * music) * master;
                     sum.clamp(-1.0, 1.0)
                 });
-                assert_eq!(
-                    heard, wanted,
-                    "{count} sounds, round {round}, frame {index}"
-                );
-                place += 1;
+                assert_eq!(heard, wanted, "round {round}, block {block}, frame {index}");
+            }
+        }
+    }
+}
+
+#[test]
+fn short_loops_fast_pitches_and_long_blocks_read_the_same_frames() {
+    let rates = [
+        (48_000, 1.0),
+        (44_100, 1.0),
+        (96_000, 1.0),
+        (96_000, 4.0),
+        (24_000, 2.0),
+        (22_050, 0.25),
+    ];
+    for frames in [1, 2, 3, 5, 1_021, 1_022, 1_023, 1_024, 1_025, 2_047, 5_000] {
+        for (rate, pitch) in rates {
+            for loops in [false, true] {
+                let mut scene = Scene::new();
+                let clip = Noise::clip(frames as u64, frames, 2, rate);
+                let mut voice = Voice::new(&mut scene, Kind::Spatial, clip, loops, 0);
+                voice.set_rate(&mut scene, pitch);
+                for count in [700, 1, 3_000] {
+                    let heard = scene.render(count);
+                    let wanted: Vec<_> = (0..count).map(|_| voice.next()).collect();
+                    assert_eq!(
+                        heard, wanted,
+                        "{frames} at {rate}, pitch {pitch}, loops {loops}"
+                    );
+                }
             }
         }
     }

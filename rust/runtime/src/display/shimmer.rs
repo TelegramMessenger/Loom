@@ -86,6 +86,22 @@ impl Shimmer {
     }
 
     pub(super) fn draw(&self, theme: &Theme, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {
+        self.band(theme, shell, time, pen);
+        if let Some(ink) = self.outside.and_then(Ink::shown)
+            && shell.radii != [0.; 4]
+            && shell.frame.width > 0. && shell.frame.height > 0.
+        {
+            let color = theme.rgba(ink);
+            if color[3] > 0. {
+                let path = pen.store_path(surround(shell));
+                pen.put(Step::Path {
+                    path, frame: shell.frame, fits: false, fill: Some(color), even_odd: true, stroke: None,
+                });
+            }
+        }
+    }
+
+    fn band(&self, theme: &Theme, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {
         let shell = if self.outside.is_some() { Shell { radii: [0.0; 4], ..shell } } else { shell };
         let [base, shine, fill] = [self.base, self.shine, self.fill].map(|ink| theme.color(ink, "clear"));
         if base[3] > 0.0 {
@@ -142,4 +158,32 @@ fn shade(pen: &mut Pen<'_>, shell: Shell, from: [f64; 2], to: [f64; 2], colors: 
     let stops = TableRange { start: first as u32, count };
     let gradient = pen.shade(SceneGradient { shape, stops });
     pen.put(Step::Shade { shell, gradient });
+}
+
+fn surround(shell: Shell) -> String {
+    use loom_vectors::geometry::{Rect, contour};
+    use std::fmt::Write;
+
+    let bounds = Rect { x: 0., y: 0., width: shell.frame.width, height: shell.frame.height };
+    let mut path = String::new();
+    for corners in [[0.; 4], shell.radii] {
+        contour(bounds, corners, 0.5522847498, |verb, points| {
+            path.push(match verb { 0 => 'M', 1 => 'L', 3 => 'C', _ => 'Z' });
+            for point in points {
+                let _ = write!(path, " {point}");
+            }
+        });
+    }
+    path
+}
+
+#[test]
+fn surround_leaves_the_rounded_interior_open_and_uses_local_coordinates() {
+    let data = surround(Shell {
+        frame: Frame { x: 18., y: 72., width: 72., height: 40. },
+        radii: [8., 0., 8., 0.], smooth: false,
+    });
+    assert!(data.starts_with("M 0 0L 72 0L 72 40L 0 40L 0 0ZM 8 0L 72 0"));
+    assert_eq!(data.matches('C').count(), 2);
+    assert_eq!(data.matches('Z').count(), 2);
 }

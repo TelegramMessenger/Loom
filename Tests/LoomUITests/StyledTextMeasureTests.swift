@@ -20,11 +20,7 @@ final class StyledTextMeasureTests: XCTestCase {
     }
     """
 
-    private func text(_ view: LoomView, _ id: String) -> String? {
-        var found: String?
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0.style.text } }
-        return found
-    }
+    private func text(_ view: LoomView, _ id: String) -> String? { view.runtime.root.descendant(id: id)?.style.text }
 
     private func mount(_ theme: LoomTheme) throws -> LoomView {
         let document = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())

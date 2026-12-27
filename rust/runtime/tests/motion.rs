@@ -205,6 +205,36 @@ fn the_scene_shows_the_moving_values_and_rests_after_them() {
 }
 
 #[test]
+fn animated_updates_fade_a_plain_fill_without_a_local_effect() {
+    let text = include_str!("fixtures/motion-updates.txt");
+    let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());
+    let document = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+    page.scene_at(Stage::at(1.), VIEWPORT, Grid::default(), &mut scene);
+    let mut elements = BTreeMap::new();
+    visit(&page, &session, page.root(), &mut elements);
+    let target = elements["box"];
+    session.step(&[Event::Handler("color", &[Input::Int(1)])]).unwrap();
+    page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+    let duration = f64::from(session.animation_ms()) / 1000.;
+    assert!(duration > 0.);
+    let mut opacity = |time| {
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+        scene.commands.iter().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Opacity(value), .. } if command.element == target => Some(value),
+            _ => None,
+        }).unwrap_or(1.)
+    };
+    assert_eq!(opacity(1.1), 1.);
+    let midway = opacity(1.1 + duration / 2.);
+    assert!(midway > 0.8 && midway < 1.);
+    assert_eq!(opacity(1.1 + duration + 0.1), 0.8);
+}
+
+#[test]
 fn what_lies_outside_the_window_moves_too() {
     let text = include_str!("fixtures/motion-parts.txt");
     let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());

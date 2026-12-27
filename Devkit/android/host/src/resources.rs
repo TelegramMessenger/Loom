@@ -3,11 +3,13 @@ use std::{
     ffi::CStr,
     fs, io,
     path::{Path, PathBuf},
+    thread,
 };
 
 const ARCHIVE: &CStr = c"app.tar";
 const FOLDER: &str = "app";
 const UNPACKING: &str = "app.new";
+const REPLACED: &str = "app.old";
 const STAMP: &str = "app.stamp";
 
 fn remove(folder: &Path) -> io::Result<()> {
@@ -17,23 +19,37 @@ fn remove(folder: &Path) -> io::Result<()> {
     }
 }
 
+fn keep(files: &Path, installed: &str) -> io::Result<()> {
+    rustix::fs::syncfs(fs::File::open(files)?)?;
+    fs::write(files.join(STAMP), installed)
+}
+
 pub fn unpack(files: &Path) -> anyhow::Result<PathBuf> {
-    let folder = files.join(FOLDER);
-    let stamp = files.join(STAMP);
+    let [folder, stamp, unpacking, replaced] = [FOLDER, STAMP, UNPACKING, REPLACED].map(|name| files.join(name));
     let installed = gpui_platform::install_stamp();
-    if folder.is_dir() && !installed.is_empty() && fs::read_to_string(&stamp).is_ok_and(|last| last == installed) {
-        return Ok(folder);
+    let is_kept = folder.is_dir() && !installed.is_empty() && fs::read_to_string(&stamp).is_ok_and(|last| last == installed);
+    if !is_kept {
+        let _ = fs::remove_file(&stamp);
+        remove(&unpacking)?;
+        remove(&replaced)?;
+        fs::create_dir_all(&unpacking)?;
+        match gpui_platform::app().asset_manager().open(ARCHIVE) {
+            Some(mut archive) => crate::unpacking::unpack(archive.buffer()?, &unpacking).context("app.tar")?,
+            None => log::warn!("the package has no app.tar"),
+        }
+        if folder.is_dir() {
+            fs::rename(&folder, &replaced)?;
+        }
+        fs::rename(&unpacking, &folder)?;
     }
-    let _ = fs::remove_file(&stamp);
-    let unpacking = files.join(UNPACKING);
-    remove(&unpacking)?;
-    fs::create_dir_all(&unpacking)?;
-    match gpui_platform::app().asset_manager().open(ARCHIVE) {
-        Some(archive) => tar::Archive::new(archive).unpack(&unpacking).context("app.tar")?,
-        None => log::warn!("the package has no app.tar"),
+    if !is_kept || replaced.is_dir() {
+        let files = files.to_owned();
+        thread::Builder::new().name("Files".into()).spawn(move || {
+            let kept = if is_kept { Ok(()) } else { keep(&files, &installed) };
+            if let Err(error) = kept.and_then(|()| remove(&replaced)) {
+                log::warn!("files: {error}");
+            }
+        })?;
     }
-    remove(&folder)?;
-    fs::rename(&unpacking, &folder)?;
-    fs::write(stamp, installed)?;
     Ok(folder)
 }

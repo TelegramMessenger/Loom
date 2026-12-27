@@ -58,11 +58,7 @@ class PhysicsHost: LoomRuntimeDelegate, LoomPhysicsHost {
         update()
     }
 
-    func element(withId id: String) -> Element? {
-        var found = runtime.root.style.id == id ? runtime.root : nil
-        runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found
-    }
+    func element(withId id: String) -> Element? { runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id) }
 
     func place(_ id: String) throws -> CGPoint {
         guard case let .record(r) = physics.query("p2d.body", [.string(id)]) else { throw XCTSkip("no body \(id)") }

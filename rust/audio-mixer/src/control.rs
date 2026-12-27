@@ -1,5 +1,5 @@
 use crate::clip::Clip;
-use crate::command::{Command, Mailbox};
+use crate::command::{Command, Mailbox, Returned};
 use crate::reader::{Place, ratio};
 use crate::renderer::Renderer;
 use crate::resampler::Pace;
@@ -42,6 +42,7 @@ struct PlayerState {
     kind: Kind,
     clip: Option<Arc<Clip>>,
     may_rest: bool,
+    sounds: usize,
     speed: f32,
     volume: Note,
     pan: Note,
@@ -53,7 +54,7 @@ struct PlayerState {
 #[derive(Debug)]
 pub struct Control {
     mailbox: Arc<Mutex<Mailbox>>,
-    returned: Vec<Arc<Clip>>,
+    returned: Vec<Returned>,
     graphs: Vec<GraphState>,
     players: Vec<PlayerState>,
     free_graphs: Vec<u32>,
@@ -61,6 +62,41 @@ pub struct Control {
     attached: usize,
     sounds: usize,
     room: Room,
+}
+
+impl From<Graph> for u64 {
+    fn from(graph: Graph) -> Self {
+        number(graph.index, graph.generation)
+    }
+}
+
+impl From<u64> for Graph {
+    fn from(number: u64) -> Self {
+        let (index, generation) = parts(number);
+        Self { index, generation }
+    }
+}
+
+impl From<Player> for u64 {
+    fn from(player: Player) -> Self {
+        number(player.index, player.generation)
+    }
+}
+
+impl From<u64> for Player {
+    fn from(number: u64) -> Self {
+        let (index, generation) = parts(number);
+        Self { index, generation }
+    }
+}
+
+fn number(index: u32, generation: u32) -> u64 {
+    (u64::from(generation) << 32) + u64::from(index) + 1
+}
+
+fn parts(number: u64) -> (u32, u32) {
+    let place = number.wrapping_sub(1);
+    (place as u32, (place >> 32) as u32)
 }
 
 fn open(mailbox: &Mutex<Mailbox>) -> MutexGuard<'_, Mailbox> {
@@ -90,6 +126,7 @@ impl PlayerState {
             kind,
             clip: None,
             may_rest: false,
+            sounds: 0,
             speed: 1.0,
             volume: Note::default(),
             pan: Note::default(),
@@ -145,7 +182,20 @@ impl Control {
         drop(mailbox);
         drop(old);
         self.sounds -= self.returned.len();
-        self.returned.clear();
+        for (player, _) in self.returned.drain(..) {
+            self.players[player as usize].sounds -= 1;
+        }
+    }
+
+    pub fn has_endings(&self) -> bool {
+        let mailbox = open(&self.mailbox);
+        mailbox.has_endings || !mailbox.commands.is_empty()
+    }
+
+    pub fn sounds(&self, player: Player) -> usize {
+        let state = self.players.get(player.index as usize);
+        let state = state.filter(|state| state.generation == player.generation);
+        state.map_or(0, |state| state.sounds)
     }
 
     fn make_room(&mut self) {
@@ -270,7 +320,10 @@ impl Control {
         let index = match self.free_players.pop() {
             Some(index) => {
                 let state = &mut self.players[index as usize];
-                *state = PlayerState::new(kind, state.generation);
+                *state = PlayerState {
+                    sounds: state.sounds,
+                    ..PlayerState::new(kind, state.generation)
+                };
                 index
             }
             None => {
@@ -299,6 +352,7 @@ impl Control {
         (state.may_rest, state.rate) = (false, Note::default());
         let old = state.clip.replace(clip.clone());
         let pace = state.pace(clip);
+        state.sounds += 1;
         self.sounds += 1;
         self.send(Command::Load {
             player: player.index,
@@ -322,6 +376,7 @@ impl Control {
             return self.send(Command::Play(player.index));
         };
         state.rate = Note::default();
+        state.sounds += 1;
         self.sounds += 1;
         self.send(Command::Resume(player.index, clip));
     }

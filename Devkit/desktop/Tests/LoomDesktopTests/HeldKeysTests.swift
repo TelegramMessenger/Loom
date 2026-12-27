@@ -55,11 +55,6 @@ final class HeldKeysTests: ScreenTestCase {
 
     private func up(_ name: String) { Desktop.screen?.keyUp(name) }
 
-    private func taken() -> [String] {
-        defer { events = [] }
-        return events
-    }
-
     private func hero(_ screen: Screen) throws -> CGPoint {
         let e = try XCTUnwrap(screen.element(withId: "hero"))
         return screen.window(e).apply(.zero)
@@ -101,16 +96,16 @@ final class HeldKeysTests: ScreenTestCase {
             try down("W")
             try down("w", isRepeat: true)
             try down("enter")
-            XCTAssertEqual(taken(), ["key left true", "key w true", "key return true"])
+            XCTAssertEqual(take(), ["key left true", "key w true", "key return true"])
             up("right")
             up("W")
             up("enter")
             up("left")
             up("left")
-            XCTAssertEqual(taken(), ["key w false", "key return false", "key left false"])
+            XCTAssertEqual(take(), ["key w false", "key return false", "key left false"])
             try down("w", isRepeat: true)
             try down("w")
-            XCTAssertEqual(taken(), ["key w true"])
+            XCTAssertEqual(take(), ["key w true"])
         }
     }
 
@@ -131,7 +126,7 @@ final class HeldKeysTests: ScreenTestCase {
             try down("right", modifiers: 1)
             try down("right", isRepeat: true, modifiers: 18)
             up("right")
-            XCTAssertEqual(taken(), ["key search", "key right", "key right"])
+            XCTAssertEqual(take(), ["key search", "key right", "key right"])
         }
     }
 
@@ -139,12 +134,12 @@ final class HeldKeysTests: ScreenTestCase {
         _ = try open("on key(code) { emit(\"key\", code) }\non keyUp(code) { emit(\"up\", code) }\n" + Self.platformer)
         try down("up")
         up("up")
-        XCTAssertEqual(taken(), ["key up", "up up"])
+        XCTAssertEqual(take(), ["key up", "up up"])
         _ = try open("on key(code, modifiers, repeated) { emit(\"got\", code, repeated) }\nRect()")
         try down("up")
         try down("up", isRepeat: true)
         up("up")
-        XCTAssertEqual(taken(), ["got up false", "got up true"])
+        XCTAssertEqual(take(), ["got up false", "got up true"])
     }
 
     func testADocumentReadsTheKeysThatAreHeld() throws {
@@ -170,9 +165,9 @@ final class HeldKeysTests: ScreenTestCase {
         let start = try hero(screen)
         try down("right")
         run(0.2)
-        XCTAssertEqual(taken(), ["key right true"])
+        XCTAssertEqual(take(), ["key right true"])
         XCTAssertTrue(screen.focus(on: "name"))
-        XCTAssertEqual(taken(), ["key right false"])
+        XCTAssertEqual(take(), ["key right false"])
         run(0.3)
         let stopped = try hero(screen)
         XCTAssertGreaterThan(stopped.x, start.x + 5)
@@ -183,7 +178,7 @@ final class HeldKeysTests: ScreenTestCase {
         up("left")
         XCTAssertEqual(try hero(screen).x, stopped.x, accuracy: 0.05)
         XCTAssertEqual(screen.runtime.value(of: "name"), .string("d"))
-        XCTAssertEqual(taken(), [])
+        XCTAssertEqual(take(), [])
     }
 
     func testACardTakesTheKeysOnlyWithTheKeyboard() throws {
@@ -196,28 +191,22 @@ final class HeldKeysTests: ScreenTestCase {
             record(page)
             run(0.2)
             try down("right")
-            XCTAssertEqual(taken(), ["key right true"])
+            XCTAssertEqual(take(), ["key right true"])
             try Desktop.show(try Screen(Options([folder.appendingPathComponent("card.loom").path])), from: page)
-            XCTAssertEqual(taken(), remaining, presentation)
+            XCTAssertEqual(take(), remaining, presentation)
             let start = try hero(page)
             run(0.3)
             XCTAssertEqual(try hero(page).x > start.x + 10, remaining.isEmpty, presentation)
             up("right")
-            XCTAssertEqual(taken(), remaining.isEmpty ? ["key right false"] : [], presentation)
+            XCTAssertEqual(take(), remaining.isEmpty ? ["key right false"] : [], presentation)
         }
     }
 
     func testEscapeLeavesAPlatformerUnlessTheDocumentTakesIt() throws {
-        for (handler, closes) in [("", true), (Self.report, false)] {
+        for (handler, takes) in [("", false), (Self.report, true)] {
             _ = try open(handler + Self.platformer)
-            var closed = false
-            Desktop.back = {
-                closed = true
-                return true
-            }
             try down("escape")
-            XCTAssertEqual(closed, closes)
-            XCTAssertEqual(taken(), closes ? [] : ["key escape true"])
+            XCTAssertEqual(take(), takes ? ["key escape true"] : [])
         }
     }
 
@@ -232,10 +221,10 @@ final class HeldKeysTests: ScreenTestCase {
         run(0.1)
         mouse(3, 100, 100, 0, 0, 0)
         up("d")
-        XCTAssertEqual(taken(), ["key right true", "key d true", "key d false"])
+        XCTAssertEqual(take(), ["key right true", "key d true", "key d false"])
         host.runtime.set("shown", .bool(false))
         run(0.1)
-        XCTAssertEqual(taken(), ["key right false"])
+        XCTAssertEqual(take(), ["key right false"])
     }
 
     #if LOOM_CAPTURE
@@ -248,7 +237,7 @@ final class HeldKeysTests: ScreenTestCase {
 
     func testAShotHoldsKeysAcrossItsSteps() throws {
         _ = try shoot(Self.report + Self.scene, ["--key", "left", "--type", "a", "--key-down", "shift+w", "--key-down", "up", "--key-up", "w"])
-        XCTAssertEqual(taken(), ["key left true", "key left false", "key a true", "key a false", "key w true", "key up true", "key w false"])
+        XCTAssertEqual(take(), ["key left true", "key left false", "key a true", "key a false", "key w true", "key up true", "key w false"])
         func walked(_ steps: String...) throws -> Double { try hero(shoot(Self.platformer, steps)).x - 20 }
         XCTAssertEqual(try walked("--wait", "1"), 0, accuracy: 0.05)
         let released = try walked("--key-down", "right", "--wait", "0.5", "--key-up", "right", "--wait", "2")

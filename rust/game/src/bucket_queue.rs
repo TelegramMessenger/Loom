@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 const RING: usize = 1024;
 const NONE: u32 = u32::MAX;
 const NOTHING: u128 = u128::MAX;
@@ -41,6 +44,11 @@ fn key(node: u32, score: f32, cost: f32) -> u128 {
 }
 
 impl BucketQueue {
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.sorted.capacity() + self.late.capacity() + self.far.capacity() + self.heads.capacity()
+    }
+
     pub(crate) fn start(&mut self, score: f32, per_unit: f32) {
         self.held = NOTHING;
         self.sorted.clear();

@@ -1,9 +1,10 @@
+import gzip
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
 import unittest
 
-from picture_catalog import catalog_for, prepare
+from picture_catalog import catalog_for, prepare, prepare_recording
 
 
 class PictureCatalogTests(unittest.TestCase):
@@ -40,6 +41,43 @@ class PictureCatalogTests(unittest.TestCase):
         prepare(self.output, [], self.folder, {"12": rows})
         catalog = catalog_for(self.output, Path("12"), 1)
         self.assertEqual((catalog / "day" / self.key).read_bytes(), data)
+
+    def test_variants_use_requested_point_bits_before_photo_decode(self):
+        (self.folder / "other").write_bytes(self.packet)
+        rows = [dict(self.entry, width=77 + 1 / 3, height=77),
+                dict(self.entry, width=320, height=338, file="other")]
+        prepare(self.output, [self.shared], self.folder, {"12": rows})
+        day = catalog_for(self.output, Path("12"), 1) / "day"
+        for width, height, value in [(77 + 1 / 3, 77, 2), (320, 338, 1)]:
+            key = b"\x1f" + struct.pack(">d", width).hex().encode() + b"x" + struct.pack(">d", height).hex().encode() + b"\x1fpeer:1"
+            self.assertEqual((day / key.hex()).read_bytes()[-2], value)
+        self.assertEqual((day / self.key).read_bytes(), self.packet)
+
+    def test_rejects_incomplete_invalid_and_conflicting_variant_requests(self):
+        (self.folder / "other").write_bytes(self.packet)
+        entry = dict(self.entry, width=22.25, height=22)
+        for rows in ([dict(self.entry, width=22)], [dict(entry, height=0)], [dict(entry, width=True)],
+                     [dict(entry, height=float("inf"))], [dict(entry, width=float("nan"))],
+                     [dict(entry, name="a" * 120)], [entry, dict(entry, file="other")]):
+            with self.assertRaises(ValueError):
+                prepare(self.output, [], self.folder, {"12": rows})
+            self.assertFalse(self.output.exists())
+
+    def test_recording_maps_compressed_host_packets_by_source_path(self):
+        (self.folder / "stored.gz").write_bytes(gzip.compress(self.packet))
+        pages = {"generated/a.loom": dict(bundle="12", images=[dict(self.entry, file="stored")])}
+        records = [dict(recorded=False), dict(page="/new/generated/a.loom", bundle="/bundles/42", recorded=True)]
+        self.assertEqual(prepare_recording(self.output, [], self.folder, pages, records), 1)
+        self.assertEqual((self.output / "bundles/42/1/day" / self.key).read_bytes(), self.packet)
+        self.assertFalse((self.output / "bundles/12").exists())
+
+    def test_recording_rejects_ambiguous_bundles_and_escaping_paths(self):
+        record = dict(page="/new/generated/a.loom", bundle="/bundles/42", recorded=True)
+        for count, file in [(2, "host"), (1, "../host"), (1, "/host")]:
+            pages = {"generated/a.loom": dict(images=[dict(self.entry, file=file)])}
+            with self.assertRaises(ValueError):
+                prepare_recording(self.output, [], self.folder, pages, [record] * count)
+            self.assertFalse(self.output.exists())
 
     def test_rejects_conflicting_images_and_truncated_rows_atomically(self):
         (self.folder / "another").write_bytes(self.packet)

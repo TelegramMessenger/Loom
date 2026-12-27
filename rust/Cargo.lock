@@ -37,15 +37,22 @@ version = "0.1.0"
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-animation-clock",
+ "loom-ascii-3d",
+ "loom-audio-mixer",
  "loom-charts",
+ "loom-game",
  "loom-motion",
  "loom-physics-ffi",
+ "loom-pixels",
  "loom-regex",
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-svg",
  "loom-text-tools",
  "loom-vectors",
+ "loom-wire-bytes",
 ]
 
 [[package]]
@@ -141,6 +148,7 @@ version = "0.1.0"
 name = "loom-render"
 version = "0.1.0"
 dependencies = [
+ "loom-compiler",
  "loom-glass",
  "loom-pixels",
  "loom-raster-3d",
@@ -155,10 +163,14 @@ version = "0.1.0"
 dependencies = [
  "loom-animation-clock",
  "loom-charts",
+ "loom-game",
  "loom-glass",
  "loom-motion",
+ "loom-physics-2d",
  "loom-regex",
+ "loom-scene-2d",
  "loom-strings",
+ "loom-terrain-particles",
  "loom-text-tools",
  "loom-vectors",
  "loom-wire-bytes",

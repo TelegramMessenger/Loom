@@ -661,12 +661,14 @@ public protocol LoomWindowSystem: AnyObject {
     func perform(in window: LoomViewWindow, _ work: () -> Void)
     func isOpen(_ window: LoomViewWindow) -> Bool
     var isComposingText: Bool { get }
+    var isWriting: Bool { get }
 }
 
 public extension LoomWindowSystem {
     func perform(in window: LoomViewWindow, _ work: () -> Void) { work() }
     func isOpen(_ window: LoomViewWindow) -> Bool { true }
     var isComposingText: Bool { false }
+    var isWriting: Bool { false }
 }
 
 open class LoomViewWindow: NSObject, LoomHostWindow {
@@ -691,6 +693,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public var isMovable = true
     public var contentView: LoomHostView? { root }
     public var firstResponder: LoomFocusTarget? { focusTarget }
+    open var selectedText: String? { nil }
     public weak var pointerHost: LoomViewWindow?
     private static weak var underPointer: LoomViewWindow?
     private var pointer = CGPoint(x: -1, y: -1)

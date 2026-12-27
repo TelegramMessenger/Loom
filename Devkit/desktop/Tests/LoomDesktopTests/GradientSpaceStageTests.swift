@@ -6,12 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class GradientSpaceStageTests: DesktopStageTestCase {
-    override func tearDown() {
-        Desktop.leaveStage()
-        super.tearDown()
-    }
-
+final class GradientSpaceStageTests: LayerWindowTestCase {
     private func view(_ lower: String) throws -> LoomView {
         let source = "VStack(spacing: 0) { Rect().fill(\"#00ff00\").frame(width: 40, height: 30); Rect()\(lower).frame(width: 40, height: 70) }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 100), trust: .app)
@@ -20,14 +15,9 @@ final class GradientSpaceStageTests: DesktopStageTestCase {
     }
 
     private func shot(_ view: LoomView) throws -> Data {
-        let window = LoomViewWindow(size: CGSize(width: 40, height: 100))
-        window.root.addSubview(view)
-        let stage = try DesktopStage(window, title: "Spaces")
-        stage.show()
-        let file = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(stage.screen, Options(["spaces.loom", "--scale", "1", "--shot", file.path])))
-        view.removeFromSuperview()
-        return try Data(contentsOf: file)
+        try openWindow("Spaces", with: view, in: LoomViewWindow(size: CGSize(width: 40, height: 100)))
+        defer { view.removeFromSuperview() }
+        return try pictureData(stage.screen, ["--scale", "1"])
     }
 
     private func plain(_ first: Int) throws -> Data {

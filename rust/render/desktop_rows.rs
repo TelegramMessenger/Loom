@@ -172,7 +172,7 @@ pub(super) fn rows(
     width: f64,
     limit: usize,
     cut: Cut,
-) -> Result<(Vec<Row>, u32), Error> {
+) -> Result<(Vec<Row>, u32, Option<f64>), Error> {
     let cs = clusters(cache, text, spans)?;
     let byte = |i: usize| if i == 0 { 0 } else { cs[i - 1].end };
     let width = if cut == Cut::Balance && limit == usize::MAX {
@@ -181,6 +181,7 @@ pub(super) fn rows(
         width
     };
     let mut rows = Vec::new();
+    let mut cut_width = None;
     let mut token_color = spans.first().map_or(face.color, |span| span.face.color);
     let mut start = 0;
     while start < cs.len() {
@@ -250,6 +251,8 @@ pub(super) fn rows(
                         tail += 1;
                     }
                 }
+                let prefix = cs[start..head].iter().fold(0., advance);
+                cut_width = Some(cs[tail..stop].iter().fold(prefix + token, advance));
                 row = Row {
                     bytes: range(byte(start), byte(stop)),
                     cut: Some(range(byte(head), byte(tail))),
@@ -262,7 +265,7 @@ pub(super) fn rows(
         }
         start = end;
     }
-    Ok((rows, token_color))
+    Ok((rows, token_color, cut_width))
 }
 
 pub(super) struct Laid<'a> {
@@ -275,6 +278,7 @@ pub(super) struct Laid<'a> {
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
     quote: Option<super::desktop_quotes::Layout>,
+    cut_width: Option<f64>,
     height: f64,
     descent: f64,
 }
@@ -294,6 +298,11 @@ impl Laid<'_> {
         )?;
         if let Some(quote) = &self.quote {
             measured.size = quote.size;
+        } else if let Some(mut ink) = self.cut_width {
+            for index in 0..self.rows.len().saturating_sub(1) {
+                ink = ink.max(self.block.measured_line(index as u32, false)?.width);
+            }
+            measured.size.width = ink.min(width).ceil();
         }
         Ok(measured)
     }
@@ -329,6 +338,11 @@ pub(super) fn lay<'a>(
         &mut quote,
         missing,
     )?;
+    if let Some(dots) = field_lines.and_then(|field| field.dots(font.size.into(), font.weight.into())) {
+        for span in &mut spans {
+            span.kern = dots.kern as f32;
+        }
+    }
     let mut marks = Vec::new();
     if !inline.is_empty() {
         let (indices, requests): (Vec<_>, Vec<_>) = inline
@@ -409,7 +423,7 @@ pub(super) fn lay<'a>(
         limit = field.limit();
         cut = if field.wraps() { Cut::End } else { Cut::Clip };
     }
-    let (rows, token_color) = rows(
+    let (rows, token_color, cut_width) = rows(
         cache,
         &request.text,
         &spans,
@@ -447,6 +461,7 @@ pub(super) fn lay<'a>(
         .map(|q| q.layout(&block, font, line_height, grid.advance() - line_height))
         .transpose()?;
     Ok(Laid {
+        cut_width,
         block,
         rows,
         grid,
@@ -539,7 +554,51 @@ pub(super) fn shape(
     } else if let Some(field) = field_lines.filter(|lines| lines.text_field()) {
         let mut origin = measured.origin(request);
         origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
-        measured.paint_at(origin, request.alignment, request.natural, output)?;
+        if let Some(font) = spans.first().map(|span| span.face)
+            && let Some(dots) = field.dots(font.size.into(), font.weight.into())
+        {
+            let radius = dots.diameter / 2.;
+            let id = block.handle();
+            for (line, row) in rows.iter().enumerate() {
+                let y = origin[1] + laid.grid.baseline(line) - dots.rise - radius;
+                let x = |byte| f64::from(crate::desktop::text::loom_text_x(id, line as u32, byte));
+                for byte in (0..row.bytes.count).step_by("•".len()) {
+                    let left = origin[0] + (x(byte) + x(byte + "•".len() as u32)) / 2. - radius;
+                    if left >= request.inner.x + request.inner.width {
+                        break;
+                    }
+                    output.background(loom_render::page_text::TextBackground {
+                        frame: loom_render::Frame {
+                            x: left, y, width: dots.diameter, height: dots.diameter,
+                        },
+                        radius: radius as f32,
+                        color: font.color,
+                    })?;
+                }
+            }
+        } else if field.editing() {
+            let directions = loom_render::page_text::FieldLines::paragraph_directions(
+                &request.text, rows.iter().map(|row| row.bytes.start),
+            );
+            let size = measured.answer(true).size;
+            for (line, rtl) in directions.enumerate() {
+                let width = block.measured_line(line as u32, rtl)?.width;
+                let left = if rtl || request.alignment == loom_render::runtime::Align::End {
+                    request.inner.x + (request.inner.width - width).max(0.)
+                } else if request.alignment == loom_render::runtime::Align::Center {
+                    origin[0] + (size.width - width).max(0.) / 2.
+                } else {
+                    request.inner.x
+                };
+                output.line(loom_render::list::TextLine::placed(
+                    block.handle(),
+                    loom_render::text::PlacedLine { line, x: 0., baseline: laid.grid.baseline(line) },
+                    [left, origin[1]],
+                )?)?;
+            }
+        } else {
+            measured.paint_at(origin, request.alignment, request.natural, output)?;
+        }
     } else if quote.is_none() {
         measured.paint(request, output)?;
     }
@@ -581,10 +640,26 @@ mod tests {
         };
         let mut cache = Paragraphs::default();
         for cut in [Cut::End, Cut::Middle, Cut::Start] {
-            let (plan, ink) =
+            let (plan, ink, width) =
                 rows(&mut cache, source, &[span, colored], font, 90., 1, cut).unwrap();
             assert!(plan[0].cut.is_some());
             assert_eq!(ink, colored.face.color);
+            let hidden = plan[0].cut.unwrap();
+            let mark = cache
+                .clusters("…", font, 0., true)
+                .unwrap()
+                .iter()
+                .map(|cluster| f64::from(cluster.advance))
+                .sum::<f64>();
+            let mut from = 0;
+            let mut visible = mark;
+            for cluster in clusters(&mut cache, source, &[span, colored]).unwrap() {
+                if cluster.end <= hidden.start || from >= hidden.start + hidden.count {
+                    visible += cluster.advance;
+                }
+                from = cluster.end;
+            }
+            assert_eq!(width, Some(visible));
         }
     }
 
@@ -607,14 +682,14 @@ mod tests {
             attachment: None,
         }];
         let mut cache = Paragraphs::default();
-        let (plan, _) = rows(&mut cache, text, &spans, face, 500., 10, Cut::End).unwrap();
+        let (plan, _, _) = rows(&mut cache, text, &spans, face, 500., 10, Cut::End).unwrap();
         let pieces: Vec<_> = plan
             .iter()
             .map(|r| std::str::from_utf8(r.bytes.slice(text.as_bytes()).unwrap()).unwrap())
             .collect();
         assert_eq!(pieces, ["אב", "", "abcdef xyz"]);
         for cut in [Cut::End, Cut::Start, Cut::Middle, Cut::Clip] {
-            let (plan, _) = rows(&mut cache, text, &spans, face, 36., 1, cut).unwrap();
+            let (plan, _, _) = rows(&mut cache, text, &spans, face, 36., 1, cut).unwrap();
             assert_eq!(plan.len(), 1);
             assert_eq!(plan[0].cut.is_some(), cut != Cut::Clip);
             if let Some(hidden) = plan[0].cut {

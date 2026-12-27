@@ -68,6 +68,12 @@ fn sky_band(frame: &Frame<'_>, rows: &[usize]) -> bool {
 }
 
 impl Analyzer {
+    pub fn bytes(&self) -> usize {
+        self.edges.bytes()
+            + (self.columns.capacity() + self.rows.capacity()) * size_of::<usize>()
+            + self.detail.capacity() * size_of::<Cell>()
+    }
+
     pub fn analyze_cells(&mut self, frame: &Frame<'_>, glyphs: Glyphs, output: &mut [Cell]) -> Result<(), Error> {
         self.analyze_inner(frame, glyphs, None, output, false).map(|_| ())
     }
@@ -143,11 +149,29 @@ impl Analyzer {
                 *cell = pass.shade(x, row, &s, paper, &mut previous);
             }
         }
-        let edges = &self.edges.codes;
+        if let Some(g) = fine {
+            self.divide(frame, g, output)?;
+        }
+        Ok(Table { edges: &self.edges.codes, coarse: output, detail: &self.detail })
+    }
+
+    pub fn refine(&mut self, frame: &Frame<'_>, glyphs: Glyphs, parent: &[Cell]) -> Result<&[Cell], Error> {
+        frame.validate()?;
+        glyphs.validate()?;
+        if parent.len() != frame.cols * frame.rows {
+            return Err(Error::Length);
+        }
+        self.edges.prepare(frame, true)?;
+        self.detail.clear();
+        self.divide(frame, glyphs, parent)?;
+        Ok(&self.detail)
+    }
+
+    fn divide(&mut self, frame: &Frame<'_>, g: Glyphs, output: &[Cell]) -> Result<(), Error> {
         let level = frame.fine_level;
-        if let Some(g) = fine
-            && (2..=4).contains(&level)
-        {
+        if (2..=4).contains(&level) {
+            let edges = &self.edges.codes;
+            let mut previous = Light::default();
             let count = output.iter().filter(|c| c.mode == 1).count();
             if (1..=MAX_FINE_CELLS).contains(&count) {
                 let pass = Pass::new(frame, g, level);
@@ -169,7 +193,7 @@ impl Analyzer {
                 }
             }
         }
-        Ok(Table { edges, coarse: output, detail: &self.detail })
+        Ok(())
     }
 }
 

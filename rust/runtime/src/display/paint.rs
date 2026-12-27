@@ -1,5 +1,7 @@
 use super::theme::{Ink, Theme};
 use crate::layout::style::{Align, Input};
+use crate::model::Value;
+use crate::values::{DYNAMIC, Result, Values};
 
 const NONE: u32 = u32::MAX;
 
@@ -87,17 +89,57 @@ fn or(value: f64, default: f64) -> f64 {
     if value.is_nan() { default } else { value }
 }
 
-fn ink(theme: &mut Theme, value: Input<'_>, clears: bool) -> Ink {
-    value.text().map_or(Ink::NONE, |name| theme.ink(name, clears))
+fn cached_ink(
+    theme: &mut Theme,
+    cache: &mut Vec<[Ink; 2]>,
+    values: Values<'_>,
+    raw: Value,
+    clears: bool,
+) -> Result<Ink> {
+    let Value::String(id) = raw else {
+        return Ok(Ink::NONE);
+    };
+    if id.0 < DYNAMIC {
+        let idx = id.0 as usize;
+        if idx < cache.len() {
+            let found = cache[idx][clears as usize];
+            if found != Ink::UNSET {
+                return Ok(found);
+            }
+        }
+        let name = values.string(id)?;
+        let ink = theme.ink(name, clears);
+        if idx >= cache.len() {
+            cache.resize(idx + 1, [Ink::UNSET; 2]);
+        }
+        cache[idx][clears as usize] = ink;
+        return Ok(ink);
+    }
+    Ok(theme.ink(values.string(id)?, clears))
 }
 
 impl Paint {
-    pub(crate) fn apply(&mut self, theme: &mut Theme, key: u16, value: Input<'_>) {
+    #[inline(always)]
+    pub(crate) fn apply_color(
+        &mut self,
+        theme: &mut Theme,
+        cache: &mut Vec<[Ink; 2]>,
+        values: Values<'_>,
+        key: u16,
+        raw: Value,
+    ) -> Result<bool> {
         match key {
-            key::BACKGROUND => self.background = ink(theme, value, false),
-            key::FOREGROUND => self.foreground = ink(theme, value, true),
-            key::TINT => self.tint = ink(theme, value, false),
-            key::BORDER_COLOR => self.border_ink = ink(theme, value, true),
+            key::BACKGROUND => self.background = cached_ink(theme, cache, values, raw, false)?,
+            key::FOREGROUND => self.foreground = cached_ink(theme, cache, values, raw, true)?,
+            key::TINT => self.tint = cached_ink(theme, cache, values, raw, false)?,
+            key::BORDER_COLOR => self.border_ink = cached_ink(theme, cache, values, raw, true)?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn apply(&mut self, key: u16, value: Input<'_>) {
+        match key {
             key::CORNER_RADIUS => self.radius = or(value.finite(), 0.0),
             key::BORDER_WIDTH => self.border = or(value.finite(), 0.0),
             key::OPACITY => self.opacity = or(value.finite(), 1.0),

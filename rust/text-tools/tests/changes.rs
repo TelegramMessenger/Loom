@@ -185,3 +185,28 @@ fn hostile_texts_end() {
         assert!(window(&new, &old, true).old.end <= new.len());
     }
 }
+
+#[test]
+fn marks_stay_with_the_letters_of_every_script() {
+    let cases: [(&str, &[usize]); 12] = [
+        ("ที่นี่", &[3, 3]),
+        ("กำ", &[1, 1]),
+        ("ນ້ຳ", &[2, 1]),
+        ("हिन्दी", &[2, 4]),
+        ("क़लम", &[2, 1, 1]),
+        ("বাংলা", &[3, 2]),
+        ("தமிழ்", &[1, 2, 2]),
+        ("မြန်မာ", &[2, 4]),
+        ("ខ្មែរ", &[4, 1]),
+        ("བོད", &[2, 1]),
+        ("ქართული", &[1; 7]),
+        ("አማርኛ", &[1; 4]),
+    ];
+    for (text, expected) in cases {
+        let units = units(text);
+        let found = clusters(&units, 0..units.len());
+        assert_eq!(found.iter().map(|(range, _)| range.len()).collect::<Vec<_>>(), expected, "{text}");
+        assert!(found.iter().all(|&(_, kind)| kind == Kind::Word), "{text}");
+        assert_eq!(pairs(&units, &units).runs().iter().map(|run| run.count as usize).sum::<usize>(), expected.len());
+    }
+}

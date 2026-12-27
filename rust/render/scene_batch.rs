@@ -1,3 +1,7 @@
+#[path = "slider_fill.rs"]
+mod slider_fill;
+#[path = "baked_glass.rs"]
+mod baked_glass;
 #[path = "segment_titles.rs"]
 mod segment_titles;
 use super::super as host;
@@ -71,6 +75,7 @@ struct Canvas {
 
 #[derive(Default)]
 struct Look {
+    origin: [f64; 2],
     mix: Option<Mixing>,
     blur: f64,
     fades: bool,
@@ -189,13 +194,9 @@ fn join(join: Join) -> u32 {
     }
 }
 
-fn parsed(data: &str) -> Option<Trace> {
+fn parsed(data: &str, offset: [f64; 2]) -> Option<Trace> {
     let path = loom_render::scene_strokes::path_prefix(data)?;
-    let points: Vec<f32> = path
-        .points
-        .iter()
-        .flat_map(|p| p.map(|v| v as f32))
-        .collect();
+    let points = loom_render::scene_strokes::placed_points(&path.points, offset);
     let bounds = path_bounds(&path.verbs, &points, Affine::IDENTITY, true).ok()??;
     Some(Trace {
         verbs: path.verbs,
@@ -232,7 +233,8 @@ fn list(
     list: DisplayList<'_>,
     opacity: f64,
 ) -> Result<(), Error> {
-    let exact = (canvas.t != Affine::IDENTITY).then_some(canvas.t);
+    let exact = (canvas.t != Affine::IDENTITY || list.quads.iter().any(|q| q.shape.needs_contour()))
+        .then_some(canvas.t);
     runtime_batch::drawing(batch, list, opacity, exact)
 }
 
@@ -338,6 +340,8 @@ fn clipped(
 }
 
 fn turned(
+    [x, y]: [f64; 2],
+    clip: Option<BoxShape>,
     batch: &mut Batch<'_>,
     canvas: Canvas,
     body: &mut dyn FnMut(&mut Batch<'_>, Canvas) -> Result<(), Error>,
@@ -351,12 +355,12 @@ fn turned(
     } else {
         ((detail(t) * 16.).round() / 16.).max(1. / 16.)
     };
-    let turn = scaled(1. / size).then(t);
+    let turn = scaled(1. / size).then(moved(x, y)).then(t);
     if !turn.is_finite() || !host::soft::loom_turn_begin() {
         return Ok(false);
     }
     let inner = Canvas {
-        t: scaled(size),
+        t: moved(-x, -y).then(scaled(size)),
         alpha: 1.,
         flat: canvas.flat || !t.straight(),
         ..canvas
@@ -369,6 +373,11 @@ fn turned(
         let shape = clip.points(scale);
         let [x, y, w, h] = placement(shape.frame);
         let [a, b, c, d] = shape.radii;
+        host::soft::loom_turn_clip(x, y, w, h, a, b, c, d);
+    }
+    if let Some(clip) = clip {
+        let [x, y, w, h] = placement(t.bounds(clip.frame));
+        let [a, b, c, d] = clip.radii.map(|r| (f64::from(r) * t.magnitude()) as f32);
         host::soft::loom_turn_clip(x, y, w, h, a, b, c, d);
     }
     let done = host::soft::loom_turn_end(
@@ -408,6 +417,10 @@ impl Painter<'_> {
                     at = end;
                     continue;
                 }
+            }
+            if matches!(step, Step::Fill { .. }) && self.slider_fill(batch, canvas, at, range_end)? {
+                at += 2;
+                continue;
             }
             at = if let Step::Group { end, .. } = step {
                 let end = end as usize;
@@ -458,7 +471,10 @@ impl Painter<'_> {
             }
             stage = order;
             match effect {
-                Effect::Transform(t) => canvas.t = placed(t).then(canvas.t),
+                Effect::Transform(t) => {
+                    look.origin = scene.turn_origin(at);
+                    canvas.t = placed(t).then(canvas.t);
+                }
                 Effect::Mix(mix) => look.mix = Some(mix),
                 Effect::Opacity(by) => canvas.alpha *= by,
                 Effect::Blur(by) => look.blur = by,
@@ -631,7 +647,7 @@ impl Painter<'_> {
             let mut body = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.inner(batch, range.start, range.end, inner)
             };
-            if turned(batch, canvas, &mut body)? {
+            if turned(look.origin, None, batch, canvas, &mut body)? {
                 return Ok(());
             }
         }
@@ -646,6 +662,12 @@ impl Painter<'_> {
             }
         }
         self.inner(batch, range.start, range.end, canvas)
+    }
+
+    fn fractional(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
+        even(canvas.t) && self.layout.is_some_and(|layout| {
+            loom_render::clip::fractional_layer(layout, element, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)))
+        })
     }
 
     fn inner(
@@ -675,6 +697,15 @@ impl Painter<'_> {
                 }
             }
             Effect::Clip(shell) => {
+                let frame = shell.frame;
+                if !canvas.mixing && self.fractional(command.element, frame, canvas)
+                    && !self.layout.is_some_and(|layout| matches!(layout.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll))
+                {
+                    let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.walk(batch, body.clone(), inner);
+                    if turned([frame.x, frame.y], Some(shape(shell)), batch, canvas, &mut draw)? {
+                        return Ok(());
+                    }
+                }
                 clipped(batch, canvas, shape(shell), |batch| {
                     self.walk(batch, body, canvas)
                 })?;
@@ -709,7 +740,8 @@ impl Painter<'_> {
                 } else {
                     body.end
                 };
-                let operand = self.scene.masks.get(operand as usize).ok_or(Error::Index)?;
+                let index = operand;
+                let operand = self.scene.masks.get(index as usize).ok_or(Error::Index)?;
                 self.masked(
                     batch,
                     body.start..split,
@@ -718,6 +750,7 @@ impl Painter<'_> {
                     kind,
                     bounds,
                     operand,
+                    index,
                 )?;
             }
             Effect::AlphaFilter(_) | Effect::Shader { .. } => {
@@ -781,8 +814,35 @@ impl Painter<'_> {
         kind: MaskKind,
         bounds: Frame,
         operand: &MaskOperand,
+        index: u32,
     ) -> Result<(), Error> {
         let mut trace = None;
+        let mut image = None;
+        let mut kind = kind;
+        if let MaskOperand::Image { slice, asset_scale, fallback, .. } = operand {
+            if let Some(asset) = self.frame.resources.mask_image(index) {
+                use loom_render::placement::{ImageDrawing, Placement};
+                let mut drawing = ImageDrawing::default();
+                let size = if let Some(scale) = asset_scale.filter(|v| v.is_finite() && *v > 0.) {
+                    loom_render::runtime::Size {
+                        width: f64::from(host::media::loom_image_width(asset.handle)) / scale,
+                        height: f64::from(host::media::loom_image_height(asset.handle)) / scale,
+                    }
+                } else { asset.size };
+                let picture = Picture {
+                    handle: asset.handle, time: asset.time,
+                    shape: BoxShape { frame: bounds, ..Default::default() },
+                    image: bounds, tint: Some(0xffffffff), opacity: 1., grows: asset.grows,
+                };
+                drawing.prepare(picture, Placement::parse(slice.as_deref().unwrap_or("fit")).unwrap_or_default(),
+                    size, canvas.t, stage(|s| f64::from(s.scale)), asset.viewport)?;
+                image = Some(drawing);
+            } else if let Some(fallback) = fallback {
+                kind = *fallback;
+            } else {
+                return self.walk(batch, body, canvas);
+            }
+        }
         let extent = match (kind, operand) {
             (MaskKind::Sweep | MaskKind::Shimmer, _) => {
                 return self.swept(batch, body, canvas, kind, bounds, operand);
@@ -813,9 +873,28 @@ impl Painter<'_> {
                     ..
                 },
             ) => {
-                let Some(found) = parsed(data) else {
+                let Some(found) = parsed(data, [0.; 2]) else {
                     return Ok(());
                 };
+                if batch.depth == 0
+                    && canvas.alpha == 1.
+                    && even(canvas.t)
+                    && let [command] = self.scene.commands[body.clone()]
+                    && let Some(brush) = loom_render::scene_strokes::mask_gradient(
+                        self.scene,
+                        command.step,
+                        operand,
+                        bounds,
+                        found.bounds,
+                        &found.verbs,
+                        &found.points,
+                    )
+                    && let Step::Shade { shell, .. } = command.step
+                {
+                    return clipped(batch, canvas, shape(shell), |batch| {
+                        Self::path_mask(batch, canvas, bounds, operand, &found, Some(brush))
+                    });
+                }
                 let reach = outline.iter().copied().fold(*stroke, f64::max);
                 let reach = if *join == Join::Miter {
                     5. * reach
@@ -833,7 +912,7 @@ impl Painter<'_> {
                 trace = Some(found);
                 area
             }
-            (MaskKind::Image, _) => return self.walk(batch, body, canvas),
+            (MaskKind::Image, _) => canvas.t.bounds(bounds),
             _ => {
                 let Some(shell) = kind.shell(bounds) else {
                     return self.walk(batch, body, canvas);
@@ -862,8 +941,9 @@ impl Painter<'_> {
         };
         let cut = unclipped(batch, |batch| match (kind, operand, &trace) {
             (MaskKind::Content, ..) => self.walk(batch, stencil, ink),
+            (MaskKind::Image, ..) => list(batch, ink, image.as_ref().ok_or(Error::Resource)?.list(), 1.),
             (_, MaskOperand::Path { .. }, Some(trace)) => {
-                self.path_mask(batch, ink, bounds, operand, trace)
+                Self::path_mask(batch, ink, bounds, operand, trace, None)
             }
             _ => match kind.shell(bounds) {
                 Some(shell) => fill(batch, ink, shape(shell), BLACK),
@@ -877,12 +957,12 @@ impl Painter<'_> {
     }
 
     fn path_mask(
-        &mut self,
         batch: &mut Batch<'_>,
         canvas: Canvas,
         bounds: Frame,
         operand: &MaskOperand,
         trace: &Trace,
+        brush: Option<(Gradient, [ColorStop; 2])>,
     ) -> Result<(), Error> {
         let MaskOperand::Path {
             outline,
@@ -901,6 +981,7 @@ impl Painter<'_> {
         } else {
             outline.clone()
         };
+        let stops: &[ColorStop] = brush.as_ref().map_or(&[], |(_, stops)| stops);
         let mut paint = |style: PathStyle| {
             let path = Path {
                 verbs: TableRange {
@@ -913,8 +994,8 @@ impl Painter<'_> {
                 },
                 transform: place,
                 style,
-                color: 255,
-                gradient: None,
+                color: stops.first().map_or(255, |s| s.color),
+                gradient: brush.as_ref().map(|(gradient, _)| *gradient),
             };
             list(
                 batch,
@@ -924,6 +1005,7 @@ impl Painter<'_> {
                     paths: &[path],
                     verbs: &trace.verbs,
                     coordinates: &trace.points,
+                    stops,
                     ..Default::default()
                 },
                 1.,
@@ -1038,6 +1120,15 @@ impl Painter<'_> {
         let command = scene.commands[at];
         match step {
             Step::Group { .. } => Err(Error::Group),
+            Step::Fill { shell, color } if self.fractional(command.element, shell.frame, canvas) => {
+                let color = packed(color, canvas.alpha);
+                if color & 255 != 0 && shell.frame.width > 0. && shell.frame.height > 0. {
+                    let quad = Quad { shape: shape(shell), color, ..Default::default() };
+                    super::transform::contour(quad, 0., canvas.t);
+                    host::loom_path_fill(color, false);
+                }
+                Ok(())
+            }
             Step::Fill { shell, color } => fill(batch, canvas, shape(shell), color),
             Step::Shadow {
                 shell,
@@ -1079,10 +1170,11 @@ impl Painter<'_> {
                 stroke,
             } => {
                 let data = scene.paths.get(path as usize).ok_or(Error::Index)?;
-                let Some(trace) = parsed(data) else {
+                let frame = self.anchors.frame(at, frame);
+                let offset = if fits { [0.; 2] } else { [frame.x, frame.y] };
+                let Some(trace) = parsed(data, offset) else {
                     return Ok(());
                 };
-                let frame = self.anchors.frame(at, frame);
                 self.path(batch, canvas, frame, fits, fill, even_odd, stroke, &trace)
             }
             Step::Content(op) => {
@@ -1096,7 +1188,7 @@ impl Painter<'_> {
                     let layer = self.layer(command.element, command.instance, frame);
                     return self.draw(batch, &layer, &[], canvas);
                 }
-                if kind == Kind::StepSlider && let Some(fills) = self.frame.resources.step_fills(command.instance) {
+                if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart) && let Some(fills) = self.frame.resources.step_fills(command.instance) {
                     return list(batch, canvas, fills, canvas.alpha);
                 }
                 if kind == Kind::Scene3D
@@ -1105,10 +1197,7 @@ impl Painter<'_> {
                     let picture = Picture {
                         handle,
                         time: 0.,
-                        shape: BoxShape {
-                            frame,
-                            ..Default::default()
-                        },
+                        shape: self.frame.resources.scene_shape(command.instance, command.element, frame)?,
                         image: frame,
                         tint: None,
                         opacity: canvas.alpha as f32,
@@ -1127,7 +1216,7 @@ impl Painter<'_> {
                 }
                 if kind == Kind::Segments { return self.titles(batch, canvas, command.element, frame); }
                 match self.fields.get(command.instance) {
-                    Some(label) if matches!(kind, Kind::TextField | Kind::SearchField) => {
+                    Some(label) if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
                         let layer = self.layer(command.element, command.instance, frame);
                         self.draw(batch, &layer, &[label], canvas)
                     }
@@ -1202,6 +1291,20 @@ impl Painter<'_> {
     ) -> Result<(), Error> {
         let frame = ops[0].frame();
         let layer = self.layer(element, instance, frame);
+        if let [Op::Text { .. }] = ops
+            && let Some(layout) = self.layout
+            && even(canvas.t)
+            && loom_render::page_text::between_pixels(
+                layout, &layer, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)),
+            )
+        {
+            let mut draw = |batch: &mut Batch<'_>, inner: Canvas| {
+                self.draw(batch, &layer, ops, inner)
+            };
+            if turned([frame.x, frame.y], None, batch, canvas, &mut draw)? {
+                return Ok(());
+            }
+        }
         self.draw(batch, &layer, ops, canvas)
     }
 
@@ -1350,7 +1453,7 @@ impl Painter<'_> {
         let place = if fits {
             fitted(trace.bounds, frame)
         } else {
-            moved(frame.x, frame.y)
+            Affine::IDENTITY
         };
         let mut paint = |verbs: &[u8], points: &[f32], dashes: &[f32], style, color| {
             let path = Path {
@@ -1444,6 +1547,9 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         style: GlassStyle,
     ) -> Result<(), Error> {
+        if style.baked && self.scene.allows_lenses() {
+            return self.baked(batch, canvas, range, style.dark);
+        }
         if self.lens(batch, canvas, range.clone(), style) {
             return Ok(());
         }

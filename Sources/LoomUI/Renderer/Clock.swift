@@ -19,8 +19,8 @@ public final class Clock {
 
     public var uptime: () -> Double = { Shot.uptime }
     public private(set) var advanced = 0.0
-    private var advancedAt: Double?
-    private var origin: Double?
+    private var advancedAt: Double?, origin: Double?
+    @_spi(PixelProof) public func useRecordedTime() { (origin, uptime) = (0, { 0 }) }
     var mediaOffset: Double { origin ?? started }
     var media: Double { mediaOffset + now }
     public var now: Double { advanced + (advancedAt.map { uptime() - $0 } ?? 0) }

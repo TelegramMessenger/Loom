@@ -130,6 +130,7 @@ package struct FlatDrawing<Theme: FlatTheme> {
     }
 
     package mutating func paint(_ e: Element, _ s: ElementStyle, in r: CGRect, alpha: CGFloat, roundsImage: Bool, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, skipBackground: Bool = false, surface: (color: LoomColor, radius: CGFloat)? = nil) {
+        if e.kind == .searchField, s.stripWheel { return }
         func color(_ c: LoomColor) -> LoomColor { alpha < 1 ? Theme.faded(c, by: alpha) : c }
         switch e.kind {
         case .circle:

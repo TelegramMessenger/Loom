@@ -328,7 +328,7 @@ extension Screen {
 
     func canCapture(_ e: Element) -> Bool { !protects(around: e) && !protects(inside: e) }
 
-    private func protects(around e: Element) -> Bool {
+    func protects(around e: Element) -> Bool {
         isHeldFromCapture() || sequence(first: e, next: \.parent).contains { $0.style.preventsCapture } || hosting.map { $0.parent.protects(around: $0.element) } == true
     }
 

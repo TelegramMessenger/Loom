@@ -32,6 +32,7 @@ pub struct Prepared<'a> {
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
+    pub departing_pictures: &'a [(bool, Picture)],
     pub hosted_pictures: &'a [(u32, Picture)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
     pub layout: Option<&'a PageLayout>,
@@ -53,12 +54,23 @@ impl Prepared<'_> {
 }
 
 impl Bindings for Prepared<'_> {
+    fn mask_image(&self, operand: u32) -> Option<&crate::page_images::ImageAsset> {
+        self.image_rows?.0.masks.get(&operand)
+    }
+    fn segment_icon(&self, element: u32, tab: usize, index: usize) -> Option<&crate::page_images::ImageAsset> {
+        self.image_rows?.0.segment_icons.get(&(element, tab, index))
+    }
+
     fn step_fills(&self, instance: u32) -> Option<DisplayList<'_>> {
         self.steps.iter().find(|p| p.0 == instance).map(|p| p.1.list())
     }
 
     fn scene_picture(&self, instance: u32) -> Option<u32> {
         self.scene_pictures.iter().find(|p|p.0 == instance).map(|p|p.1)
+    }
+
+    fn departing_pictures(&self) -> &[(bool, Picture)] {
+        self.departing_pictures
     }
 
     fn hosted_pictures(&self) -> &[(u32, Picture)] {
@@ -122,6 +134,11 @@ impl Bindings for Prepared<'_> {
         range.slice(self.lines).ok_or(Error::Index)
     }
 
+    fn text_clip(&self, layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(None) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.clip(layer)
+    }
     fn text_backgrounds(&self, layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
@@ -215,6 +232,7 @@ impl Bindings for Prepared<'_> {
 #[derive(Default)]
 pub struct PageResources {
     pub steps: Vec<(u32, crate::step_fills::StepFills)>,
+    pub departing_pictures: Vec<(bool, Picture)>,
     pub scene_pictures: Vec<(u32,u32)>,
     pub text: crate::page_text::PageText,
     pub images: crate::page_images::PageImages,
@@ -228,6 +246,7 @@ impl PageResources {
     ) -> PageScene<'a> {
         let revision = snapshot.into();
         prepared.steps = &self.steps;
+        prepared.departing_pictures = &self.departing_pictures;
         prepared.scene_pictures = &self.scene_pictures;
         prepared.text_rows = Some((&self.text, revision));
         prepared.image_rows = Some((&self.images, revision));

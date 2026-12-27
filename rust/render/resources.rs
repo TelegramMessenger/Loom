@@ -129,6 +129,53 @@ impl ShapedText {
     }
 }
 
+pub struct TextPiece {
+    handle: u32,
+    passes: u32,
+    source: u32,
+    owner: PhantomData<Rc<()>>,
+}
+
+impl ShapedText {
+    pub fn piece(&self, bytes: TableRange, token: bool) -> Result<TextPiece, Error> {
+        let piece = text::loom_text_piece(self.handle, bytes.start, end(bytes)?, token);
+        Ok(TextPiece {
+            handle: piece.id,
+            passes: piece.count,
+            source: self.handle,
+            owner: PhantomData,
+        })
+    }
+}
+
+impl TextPiece {
+    pub fn lines(
+        &self,
+        source: &[super::TextLine],
+    ) -> impl Iterator<Item = Result<super::TextLine, Error>> {
+        (0..self.passes).map(move |index| {
+            let pass = text::loom_text_pass(self.handle, index);
+            let line = source.get(pass.line as usize).ok_or(Error::Index)?;
+            if line.block != self.source || line.line != pass.line {
+                return Err(Error::Resource);
+            }
+            Ok(super::TextLine {
+                block: self.handle,
+                line: index,
+                ..*line
+            })
+        })
+    }
+}
+
+impl Drop for TextPiece {
+    fn drop(&mut self) {
+        if self.handle != 0 {
+            text::batch::release(self.handle);
+        }
+    }
+}
+
 impl Drop for ShapedText {
     fn drop(&mut self) {
         text::batch::release(self.handle);

@@ -142,6 +142,7 @@ fn every_exported_function_catches_a_panic() {
         let start = body.split_once("{\n").unwrap().1.trim_start();
         assert!(
             [
+                "change(",
                 "guard(",
                 "fill(",
                 "fill_from_two(",

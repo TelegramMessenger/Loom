@@ -293,6 +293,7 @@ impl Frame {
             + self.cache.shapes.capacity() * size_of::<Shape>()
             + self.casters.capacity() * 12
             + self.cards.bytes()
+            + self.sample_bytes()
             + self.panels.capacity() * size_of::<crate::panel::Paint>()
             + self.emissions.capacity() * size_of::<crate::emitter::Emission>()
             + self.blends.bytes()
@@ -559,7 +560,9 @@ impl Frame {
         });
         let base = self.vertices.len();
         let vertices = object.mesh.vertices();
-        let size = if object.surface.glyph.is_some() {
+        let size = if object.surface.shader.is_some() {
+            [1.; 3]
+        } else if object.surface.glyph.is_some() {
             std::array::from_fn(|i| dot(xyz(m[i]), xyz(m[i])).sqrt())
         } else {
             [0.; 3]

@@ -246,14 +246,9 @@ final class BlendTests: XCTestCase {
     }
 
     private func pixels(of picture: Data, count: Int) throws -> [UInt8] {
-        let file = temporaryFile(".png")
-        try picture.write(to: file)
-        let id = loom_image_open(file.path)
-        defer { loom_image_close(id) }
-        var bytes = [UInt8](repeating: 0, count: count * 4), read = false
-        _ = try paintedData(CGSize(width: 10, height: 10)) { _ in if !read { read = loom_image_copy(id, &bytes, bytes.count) } }
-        XCTAssertTrue(read)
-        return bytes
+        try capturedPixels(picture, byteCount: count * 4) { read in
+            _ = try paintedData(CGSize(width: 10, height: 10)) { _ in read() }
+        }
     }
 
     private func gap(_ a: Data, _ b: Data) throws -> Int {

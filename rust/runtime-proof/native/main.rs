@@ -35,6 +35,7 @@ fn main() -> Result<(), String> {
         Path::new(hosts),
         scale.into(),
         &mut measure,
+        Some(DesktopMeasurer::proof_image_size),
         Some(&mut |step, size, snapshot| {
             if viewport != Some(size) {
                 window = Some(

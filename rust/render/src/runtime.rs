@@ -20,9 +20,31 @@ pub struct HostedPage<'a> {
 }
 
 pub trait Bindings {
+    fn mask_image(&self, _operand: u32) -> Option<&crate::page_images::ImageAsset> { None }
+    fn segment_icon(&self, _element: u32, _tab: usize, _index: usize) -> Option<&crate::page_images::ImageAsset> { None }
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
+
+    fn scene_shape(&self, instance: u32, element: u32, frame: Frame) -> Result<BoxShape, Error> {
+        let mut shape = BoxShape { frame, ..Default::default() };
+        if let Some(layout) = self.layout() {
+            if layout.element(instance as usize) != Some(element)
+                || layout.layout.tree.nodes.get(element as usize).is_none()
+            {
+                return Err(Error::Index);
+            }
+            if layout.paint(element).clips {
+                let layer = DisplayLayer { instance, element, frame, clip: frame, opacity: 1., ops: 0 };
+                (shape.radii, shape.smooth) = self.corners(&layer)?;
+            }
+        }
+        Ok(shape)
+    }
+
+    fn departing_pictures(&self) -> &[(bool, Picture)] {
+        &[]
+    }
 
     fn hosted_pictures(&self) -> &[(u32, Picture)] {
         &[]
@@ -51,6 +73,9 @@ pub trait Bindings {
         _align: Align,
     ) -> Result<&[TextLine], Error> {
         Err(Error::Resource)
+    }
+    fn text_clip(&self, _layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {
+        Ok(None)
     }
     fn text_backgrounds(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
         Ok(&[])
@@ -246,6 +271,10 @@ impl Input<'_> {
         {
             return Err(Error::Index);
         }
+        let departing = frame.resources.departing_pictures();
+        if departing.len() > MAX_COMMANDS || departing.iter().any(|(_, p)| !p.valid()) {
+            return Err(Error::Resource);
+        }
         let pictures = frame.resources.hosted_pictures();
         if pictures.len() > MAX_COMMANDS
             || pictures.windows(2).any(|p| p[0].0 >= p[1].0)
@@ -262,6 +291,7 @@ impl Input<'_> {
             .first()
             .filter(|_| {
                 pictures.is_empty()
+                    && departing.is_empty()
                     && hosts.is_empty()
                     && display.flight_groups().is_empty()
                     && display.ops.len() >= 32

@@ -13,3 +13,6 @@ loom-raster-3d = { path = "../raster-3d" }
 loom-runtime = { path = "../runtime" }
 loom-pixels = { path = "../pixels" }
 loom-vectors = { path = "../vectors" }
+
+[dev-dependencies]
+loom-compiler = { path = "../compiler" }

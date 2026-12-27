@@ -45,19 +45,23 @@ pub fn decode_gids(text: &str, count: usize) -> Option<Vec<u32>> {
     if count > MAX_CELLS {
         return None;
     }
+    let mut gids = vec![0; count];
+    decode_gids_into(text.as_bytes(), &mut gids).then_some(gids)
+}
+
+pub fn decode_gids_into(text: &[u8], gids: &mut [u32]) -> bool {
+    let count = gids.len();
     if count == 0 {
-        return text.is_empty().then(Vec::new);
+        return text.is_empty();
     }
-    if text.len() > (count * LARGEST).div_ceil(3) * 4 + 4 {
-        return None;
+    if count > MAX_CELLS || text.len() > (count * LARGEST).div_ceil(3) * 4 + 4 {
+        return false;
     }
-    let bytes = decode_base64(text.as_bytes())?;
-    if bytes.len() > count * LARGEST {
-        return None;
-    }
-    let mut gids = Vec::with_capacity(count + SHORT);
-    let mut rest = bytes.as_slice();
-    while gids.len() < count {
+    decode_base64(text).is_some_and(|bytes| fill_runs(&bytes, gids).is_some())
+}
+
+fn fill_runs(mut rest: &[u8], mut gids: &mut [u32]) -> Option<()> {
+    while !gids.is_empty() {
         let (run, gid) = match *rest {
             [run, gid, ref after @ ..] if (run | gid) < 0x80 => {
                 rest = after;
@@ -66,18 +70,16 @@ pub fn decode_gids(text: &str, count: usize) -> Option<Vec<u32>> {
             _ => (varint(&mut rest)?, varint(&mut rest)?),
         };
         let run = run as usize;
-        if run == 0 || run > count - gids.len() {
+        if run == 0 || run > gids.len() {
             return None;
         }
-        let end = gids.len() + run;
-        if run <= SHORT {
-            gids.extend_from_slice(&[gid; SHORT]);
-            gids.truncate(end);
-        } else {
-            gids.resize(end, gid);
+        match gids.first_chunk_mut::<SHORT>() {
+            Some(cells) if run <= SHORT => *cells = [gid; SHORT],
+            _ => gids[..run].fill(gid),
         }
+        gids = &mut gids[run..];
     }
-    rest.is_empty().then_some(gids)
+    rest.is_empty().then_some(())
 }
 
 fn push_run(run: usize, gid: u32, bytes: &mut Vec<u8>) {

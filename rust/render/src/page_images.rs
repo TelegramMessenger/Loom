@@ -1,3 +1,5 @@
+#[path = "scrubber.rs"]
+mod scrubber;
 use crate::{
     geometry::Affine,
     list::{DisplayList, Error, MAX_COMMANDS, Picture, Revision},
@@ -23,6 +25,8 @@ pub struct PageImages {
     drawings: Vec<ImageDrawing>,
     inline: Option<Vec<ImageRequest<'static>>>,
     assets: Vec<Option<ImageAsset>>,
+    pub(crate) masks: std::collections::BTreeMap<u32, ImageAsset>,
+    pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize, usize), ImageAsset>,
 }
 
 impl PageImages {
@@ -85,11 +89,94 @@ impl PageImages {
         let page = PagePaint::new(snapshot.session);
         let mut total = 0;
         let mut used = 0;
+        self.segment_icons.clear();
+        self.masks.clear();
+        if let Some(scene) = snapshot.display.drawing() {
+            for command in &scene.commands {
+                use loom_runtime::display::{Effect, MaskOperand, Step};
+                if let Step::Group { effect: Effect::Mask { bounds, operand, .. }, .. } = command.step
+                    && let MaskOperand::Image { name, slice, .. } = scene.masks.get(operand as usize).ok_or(Error::Index)?
+                    && !name.is_empty() && bounds.width > 0. && bounds.height > 0.
+                {
+                    total += 1;
+                    if total > MAX_COMMANDS {
+                        return Err(Error::Limit);
+                    }
+                    let mode = slice.as_deref().unwrap_or("fit");
+                    let mut request = ImageRequest {
+                        identity: Default::default(),
+                        name: name.as_ref().into(),
+                        shape: crate::list::BoxShape { frame: bounds, ..Default::default() },
+                        placement: crate::placement::Placement::parse(mode).unwrap_or_default(),
+                        sampling: Default::default(),
+                        mode: mode.into(),
+                        tint_rgba: Some(0xffffffff),
+                        current_rgba: 0xffffffff,
+                        accent_rgba: crate::runtime::packed(snapshot.layout.theme.token("accent"), 1.),
+                        tint: loom_runtime::model::Value::Null,
+                        symbol: loom_runtime::model::Value::Null,
+                        grayscale: false,
+                        original_colors: true,
+                    };
+                    if let Some(asset) = resolve(&mut request, None)? {
+                        self.masks.insert(operand, asset);
+                    }
+                    continue;
+                }
+                if !matches!(
+                    command.step,
+                    loom_runtime::display::Step::Control {
+                        kind: crate::Kind::Segments,
+                        ..
+                    }
+                ) {
+                    continue;
+                }
+                let Some((titles, _)) = snapshot.layout.segment_titles(command.element) else {
+                    continue;
+                };
+                let color = |token| crate::runtime::packed(snapshot.layout.theme.token(token), 1.);
+                for (tab, icons) in titles.icons.iter().enumerate() {
+                    for (index, name) in icons.iter().enumerate() {
+                        total += 1;
+                        if total > MAX_COMMANDS {
+                            return Err(Error::Limit);
+                        }
+                        let mut request = ImageRequest {
+                            identity: Default::default(),
+                            name: name.as_str().into(),
+                            shape: crate::list::BoxShape {
+                                frame: crate::Frame {
+                                    width: 18.,
+                                    height: 18.,
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            },
+                            placement: crate::placement::Placement::Fit,
+                            sampling: Default::default(),
+                            mode: "fit".into(),
+                            tint_rgba: None,
+                            current_rgba: color(if titles.white { "white" } else { "text" }),
+                            accent_rgba: color("accent"),
+                            tint: loom_runtime::model::Value::Null,
+                            symbol: loom_runtime::model::Value::Null,
+                            grayscale: false,
+                            original_colors: false,
+                        };
+                        if let Some(asset) = resolve(&mut request, None)? {
+                            self.segment_icons
+                                .insert((command.element, tab, index), asset);
+                        }
+                    }
+                }
+            }
+        }
         visible_ops(snapshot.display, |layer, op| {
             if !matches!(op, Op::Picture { .. }) {
                 return Ok(());
             }
-            let mut request = page.image(snapshot.layout, layer, op)?;
+            let mut request = scrubber::request(snapshot, layer).map_or_else(|| page.image(snapshot.layout, layer, op), Ok)?;
             let frame = request.shape.frame;
             if frame.width <= 0. || frame.height <= 0. {
                 self.instances.push((layer.instance, None));
@@ -101,9 +188,14 @@ impl PageImages {
                 if slot == self.drawings.len() {
                     self.drawings.push(ImageDrawing::default());
                 }
+                if let Some(rect) = snapshot.display.drawing().and_then(|s| s.scrubber_frame(layer.element, asset.size)) { request.shape.frame = rect; }
                 let place =
                     transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 let drawing = &mut self.drawings[slot];
+                let mark = page.checkmark(layer)?;
+                if let Some((_, _, clipped)) = mark {
+                    drawing.center_checkmark(&mut request, &asset, clipped);
+                }
                 drawing.prepare(
                     Picture {
                         handle: asset.handle,
@@ -120,6 +212,18 @@ impl PageImages {
                     snapshot.layout.layout.scale,
                     asset.viewport,
                 )?;
+                if let Some((name, selected, _)) = mark
+                    && let [opacity, scale] = snapshot.display.drawing()
+                        .and_then(|scene| scene.checkmark_pose(request.identity))
+                        .unwrap_or([if selected { 1. } else { 0. }, 1.])
+                    && opacity > 0.
+                {
+                    request.name = name.into();
+                    request.shape = crate::list::BoxShape { frame, ..Default::default() };
+                    if let Some(overlay) = resolve(&mut request, Some(layer.instance))? {
+                        drawing.push_checkmark(request, overlay, opacity, scale)?;
+                    }
+                }
                 total += drawing.list().commands.len();
                 if total > MAX_COMMANDS {
                     return Err(Error::Limit);

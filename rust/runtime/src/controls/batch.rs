@@ -407,8 +407,20 @@ impl Controls {
         scene: &mut Scene<'_>,
         events: &[TimedInput<'_>],
     ) -> &'a [Change] {
+        self.batch_with(scene, events, |_, _, _, _| false)
+    }
+
+    pub(super) fn batch_with(
+        &mut self,
+        scene: &mut Scene<'_>,
+        events: &[TimedInput<'_>],
+        mut intercept: impl FnMut(&mut HitWalk, &Scene<'_>, &TimedInput<'_>, &mut Vec<Change>) -> bool,
+    ) -> &[Change] {
         self.changes.clear();
         for input in events {
+            if intercept(&mut self.walk, scene, input, &mut self.changes) {
+                continue;
+            }
             match input.event {
                 Input::RevealOption(choice) => {
                     if let Some(t) = scene.targets.get(choice.instance as usize)

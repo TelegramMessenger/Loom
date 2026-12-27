@@ -1,11 +1,12 @@
 use crate::admission::{MAX_JOINTS, valid, valid_vector};
 use crate::collision::LINEAR_SLOP;
 use crate::contact_softness::ContactSoftness;
+use crate::joint_rows::{Timing, axial_mass};
 use crate::math::{PI, V2, left_perp, length, max, min, normalize, relative_angle, rotate};
 use crate::physics_buffer::push_tight;
 use crate::physics_world::PhysicsJoint;
 use crate::physics_world::body_flags::AWAKE;
-use crate::types::{BodyDef, BodyType};
+use crate::types::{BodyDef, BodySim, BodyType};
 use crate::world::World;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -141,26 +142,73 @@ pub struct Joint {
     pub linear_hertz: f32,
     pub angular_hertz: f32,
     pub local_axis_a: V2,
-    pub anchor_a: V2,
-    pub anchor_b: V2,
-    pub axis_a: V2,
-    pub delta_center: V2,
     pub delta_angle: f32,
-    pub axial_mass: f32,
-    pub m_a: f32,
-    pub i_a: f32,
-    pub m_b: f32,
-    pub i_b: f32,
     pub linear_impulse: V2,
     pub angular_impulse: f32,
     pub spring_impulse: f32,
     pub motor_impulse: f32,
     pub lower_impulse: f32,
     pub upper_impulse: f32,
+    pub h: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ready {
+    pub anchor_a: V2,
+    pub anchor_b: V2,
+    pub axis_a: V2,
+    pub delta_center: V2,
+    pub axial_mass: f32,
+    pub m_a: f32,
+    pub i_a: f32,
+    pub m_b: f32,
+    pub i_b: f32,
     pub softness: ContactSoftness,
     pub spring_softness: ContactSoftness,
     pub angular_softness: ContactSoftness,
     pub h: f32,
+}
+
+impl Default for Ready {
+    fn default() -> Self {
+        Self {
+            anchor_a: V2::ZERO,
+            anchor_b: V2::ZERO,
+            axis_a: V2::ZERO,
+            delta_center: V2::ZERO,
+            axial_mass: 0.0,
+            m_a: 0.0,
+            i_a: 0.0,
+            m_b: 0.0,
+            i_b: 0.0,
+            softness: ContactSoftness::RIGID,
+            spring_softness: ContactSoftness::RIGID,
+            angular_softness: ContactSoftness::RIGID,
+            h: 0.0,
+        }
+    }
+}
+
+impl Ready {
+    pub fn new(j: &Joint, sims: &[BodySim], Timing { soft, h }: Timing) -> Self {
+        let (a, b) = (&sims[j.body_a as usize], &sims[j.body_b as usize]);
+        let (spring_softness, angular_softness) = j.softness(soft, h);
+        Self {
+            anchor_a: a.anchor(j.local_a),
+            anchor_b: b.anchor(j.local_b),
+            axis_a: rotate(a.q, j.local_axis_a),
+            delta_center: b.c - if j.kind == JointType::Mouse { j.target } else { a.c },
+            axial_mass: axial_mass(a.inv_i, b.inv_i),
+            m_a: a.inv_mass,
+            i_a: a.inv_i,
+            m_b: b.inv_mass,
+            i_b: b.inv_i,
+            softness: soft,
+            spring_softness,
+            angular_softness,
+            h,
+        }
+    }
 }
 
 impl PhysicsJoint for Joint {
@@ -202,25 +250,13 @@ impl Joint {
             linear_hertz: max(0.0, d.linear_hertz),
             angular_hertz: max(0.0, d.angular_hertz),
             local_axis_a: normalize(d.local_axis_a),
-            anchor_a: V2::ZERO,
-            anchor_b: V2::ZERO,
-            axis_a: V2::ZERO,
-            delta_center: V2::ZERO,
             delta_angle: 0.0,
-            axial_mass: 0.0,
-            m_a: 0.0,
-            i_a: 0.0,
-            m_b: 0.0,
-            i_b: 0.0,
             linear_impulse: V2::ZERO,
             angular_impulse: 0.0,
             spring_impulse: 0.0,
             motor_impulse: 0.0,
             lower_impulse: 0.0,
             upper_impulse: 0.0,
-            softness: ContactSoftness::RIGID,
-            spring_softness: ContactSoftness::RIGID,
-            angular_softness: ContactSoftness::RIGID,
             h: 0.0,
         }
     }
@@ -247,28 +283,27 @@ impl Joint {
         (self.body_a == a && self.body_b == b) || (self.body_b == a && self.body_a == b)
     }
 
-    fn prepare_softness(&mut self, soft: ContactSoftness, h: f32) {
+    fn softness(&self, soft: ContactSoftness, h: f32) -> (ContactSoftness, ContactSoftness) {
         let or = |x: f32, default: f32| if x > 0.0 { x } else { default };
-        self.softness = soft;
-        self.spring_softness = ContactSoftness::new(self.hertz, self.damping_ratio, h);
         match self.kind {
-            JointType::Mouse => {
-                self.spring_softness = ContactSoftness::new(or(self.hertz, 5.0), or(self.damping_ratio, 0.7), h);
-                self.angular_softness = ContactSoftness::new(0.5, 0.1, h);
-            }
+            JointType::Mouse => (
+                ContactSoftness::new(or(self.hertz, 5.0), or(self.damping_ratio, 0.7), h),
+                ContactSoftness::new(0.5, 0.1, h),
+            ),
             JointType::Weld => {
                 let stiff = |hertz: f32| {
                     if hertz == 0.0 { soft } else { ContactSoftness::new(hertz, self.damping_ratio, h) }
                 };
-                self.spring_softness = stiff(self.linear_hertz);
-                self.angular_softness = stiff(self.angular_hertz);
+                (stiff(self.linear_hertz), stiff(self.angular_hertz))
             }
             JointType::Motor => {
                 let zeta = or(self.damping_ratio, 1.0);
-                self.angular_softness = ContactSoftness::new(or(self.angular_hertz, 5.0), zeta, h);
-                self.spring_softness = ContactSoftness::new(or(self.linear_hertz, 5.0), zeta, h);
+                let stiff = |hertz: f32| ContactSoftness::new(or(hertz, 5.0), zeta, h);
+                (stiff(self.linear_hertz), stiff(self.angular_hertz))
             }
-            JointType::Distance | JointType::Revolute | JointType::Prismatic | JointType::Wheel => {}
+            JointType::Distance | JointType::Revolute | JointType::Prismatic | JointType::Wheel => {
+                (ContactSoftness::new(self.hertz, self.damping_ratio, h), ContactSoftness::RIGID)
+            }
         }
     }
 }
@@ -310,6 +345,7 @@ impl World {
             push_tight(&mut self.joints, joint);
             self.joints.len() as i32 - 1
         };
+        self.joint_plan.forget();
         self.sims[ia].first_joint = id;
         self.sims[ib].first_joint = id;
         if !d.collide_connected {
@@ -465,24 +501,14 @@ impl World {
                 continue;
             }
             self.active_joints.push(i as i32);
-            let (sa, sb) = (&self.sims[a], &self.sims[b]);
             j.h = h;
-            j.m_a = sa.inv_mass;
-            j.i_a = sa.inv_i;
-            j.m_b = sb.inv_mass;
-            j.i_b = sb.inv_i;
-            j.anchor_a = rotate(sa.q, j.local_a - sa.local_center);
-            j.anchor_b = rotate(sb.q, j.local_b - sb.local_center);
-            j.axis_a = rotate(sa.q, j.local_axis_a);
-            j.delta_center = sb.c - if j.kind == JointType::Mouse { j.target } else { sa.c };
             if j.kind != JointType::Revolute || j.enable_limit {
                 let known = if j.kind == JointType::Revolute { j.delta_angle } else { 0.0 };
-                j.delta_angle = known + wrapped(relative_angle(sb.q, sa.q) - j.reference_angle - known);
+                let turned = relative_angle(self.sims[b].q, self.sims[a].q);
+                j.delta_angle = known + wrapped(turned - j.reference_angle - known);
             }
-            let k = j.i_a + j.i_b;
-            j.axial_mass = if k > 0.0 { 1.0 / k } else { 0.0 };
-            j.prepare_softness(soft, h);
         }
-        self.joint_plan.plan(self.active_joints.as_slice(), &self.joints, &self.states);
+        let bodies = (&self.sims[..], &self.states[..]);
+        self.joint_plan.plan(self.active_joints.as_slice(), &self.joints, bodies, Timing { soft, h });
     }
 }

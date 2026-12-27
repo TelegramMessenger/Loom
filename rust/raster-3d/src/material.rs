@@ -53,8 +53,8 @@ impl Frame {
     }
 }
 impl crate::Pass<'_> {
-    pub fn shade(&self, t: &Triangle, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
-        if let Some(color) = self.shader_color(t, x, y) {
+    pub fn shade(&self, index: usize, t: &Triangle, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
+        if let Some(color) = self.shader_color(index, t, x, y) {
             return color;
         }
         let v = t.corners(self);

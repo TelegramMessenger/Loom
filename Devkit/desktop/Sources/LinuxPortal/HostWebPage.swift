@@ -159,14 +159,9 @@ public final class HostWebPage: LinuxWebPage {
         loom_host_redraw()
     }
 
-    public func commit(_ text: String) {
+    public func commit(_ text: String, as action: String = "commit") {
         compose("")
-        if !text.isEmpty { send("commit", ["text": text]) }
-    }
-
-    public func insert(_ text: String) {
-        compose("")
-        if !text.isEmpty { send("insert", ["text": text]) }
+        if !text.isEmpty { send(action, ["text": text]) }
     }
 
     public func mouse(_ kind: UInt32, at point: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) {
@@ -234,9 +229,11 @@ public final class HostWebPage: LinuxWebPage {
     public var host: PlatformHost? { pane }
     public var history: (back: [PlatformWebHistoryItem], forward: [PlatformWebHistoryItem]) { (items.back, items.forward) }
 
-    public func load(_ url: URL, prefersCache: Bool) {
+    public func load(_ url: URL, prefersCache: Bool) { load(PlatformWebRequest(url, prefersCache: prefersCache)) }
+
+    public func load(_ request: PlatformWebRequest) {
         pane?.withdrawOptions()
-        if !send("load", ["url": url.absoluteString, "cached": prefersCache]) { HostMainQueue.async { [weak self] in self?.client?.receive(.crashed) } }
+        if !send("load", ["url": request.url.absoluteString, "cached": request.prefersCache, "referrer": request.referrer ?? ""]) { HostMainQueue.async { [weak self] in self?.client?.receive(.crashed) } }
     }
 
     public func reload() { pane?.withdrawOptions(); send("reload") }

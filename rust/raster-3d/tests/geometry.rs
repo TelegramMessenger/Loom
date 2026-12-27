@@ -280,3 +280,97 @@ fn repeated_flat_draws_invalidate_on_filters_errors_and_changes() {
         }
     }
 }
+
+#[derive(Debug)]
+struct ScreenCoordinates;
+impl loom_raster_3d::MaterialShader for ScreenCoordinates {
+    fn cost(&self) -> f64 { 100_000. }
+    fn shade(&self, p: loom_raster_3d::MaterialPoint) -> [f32; 4] {
+        [p.screen[0], p.screen[1], p.local[0] * 0.5 + 0.5, 1.]
+    }
+}
+
+#[test]
+fn material_samples_follow_visible_block_centers_in_every_band() {
+    let mut object = square(0.5, u32::MAX);
+    object.surface.shader = Some(std::sync::Arc::new(ScreenCoordinates));
+    let mut renderer = Renderer::default();
+    let scene = Scene { instances: vec![object], ..Default::default() };
+    for lanes in [1, 3, 6] {
+        renderer.set_lanes(lanes);
+        let image = renderer.draw(&scene, 64, 64).unwrap();
+        for (index, color) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+            let sample = |v: usize| (((v / 4 * 4 + 2) as f32 + 0.5) * 255. / 64.).round() as u8;
+            let x = sample(index % 64);
+            let y = sample(index / 64);
+            assert_eq!(*color, [x, y, x, 255], "pixel {index}, {lanes} lanes");
+        }
+    }
+}
+
+#[test]
+fn still_materials_sharpen_one_band_at_a_time_and_restart_after_a_new_draw() {
+    let mut object = square(0.5, u32::MAX);
+    object.surface.shader = Some(std::sync::Arc::new(ScreenCoordinates));
+    let scene = Scene { instances: vec![object], ..Default::default() };
+    let mut renderer = Renderer::default();
+    let rough = renderer.draw_progressive(&scene, 64, 64).unwrap().pixels.to_vec();
+    for step in 1..=4 {
+        assert!(renderer.refining());
+        let image = renderer.refine().unwrap();
+        for (i, color) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
+            if i / 64 >= step * 16 {
+                assert_eq!(color, &rough[4 * i..4 * i + 4]);
+            } else {
+                let sample = |v: usize| (((v as f32 + 0.5) * 255.) / 64.).round() as u8;
+                let x = sample(i % 64);
+                assert_eq!(*color, [x, sample(i / 64), x, 255]);
+            }
+        }
+    }
+    assert!(!renderer.refining());
+    assert_eq!(renderer.draw_progressive(&scene, 64, 64).unwrap().pixels, rough);
+    renderer.draw(&Scene::default(), 1, 1).unwrap();
+    assert!(!renderer.refining());
+}
+
+#[test]
+fn refining_another_band_does_not_blend_the_sprites_twice() {
+    let mut object = square(0.5, u32::MAX);
+    object.surface.shader = Some(std::sync::Arc::new(ScreenCoordinates));
+    let mut scene = Scene { instances: vec![object], ..Default::default() };
+    let overlay = [(0, [0.5, 0., 0., 0.5]), (4095, [0., 0., 0.5, 0.5])];
+    scene.detail.sprites_in_front = Some(loom_raster_3d::SpriteLayer::Sparse(overlay.into()));
+    let mut renderer = Renderer::default();
+    let image = renderer.draw_progressive(&scene, 64, 64).unwrap();
+    let last = image.pixels[4095 * 4..].to_vec();
+    let image = renderer.refine().unwrap();
+    assert_eq!(&image.pixels[4095 * 4..], last);
+    let first = image.pixels[..4].to_vec();
+    for _ in 0..3 {
+        assert_eq!(&renderer.refine().unwrap().pixels[..4], first);
+    }
+}
+
+#[test]
+fn advancing_sprites_keeps_the_material_refinement_in_progress() {
+    let mut object = square(0.5, u32::MAX);
+    object.surface.shader = Some(std::sync::Arc::new(ScreenCoordinates));
+    let mut scene = Scene { instances: vec![object], ..Default::default() };
+    let mut renderer = Renderer::default();
+    let start = renderer.draw_progressive(&scene, 64, 64).unwrap().pixels.to_vec();
+    let mut count = 0;
+    while renderer.refining() {
+        let index = count % 2;
+        scene.detail.sprites_in_front = Some(loom_raster_3d::SpriteLayer::Sparse(
+            [(index as u32, [1., 0., 0., 1.])].into(),
+        ));
+        let pixels = renderer.refine_with_sprites(&scene).unwrap().pixels;
+        assert_eq!(&pixels[index * 4..index * 4 + 4], &[255, 0, 0, 255]);
+        assert_ne!(&pixels[(1 - index) * 4..(1 - index) * 4 + 4], &[255, 0, 0, 255]);
+        assert_ne!(&pixels[8..], &start[8..]);
+        count += 1;
+        assert!(count <= 64);
+    }
+    assert!(count > 1);
+}
