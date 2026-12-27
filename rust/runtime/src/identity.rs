@@ -124,6 +124,7 @@ struct Known {
     node: NodeId,
     row: Option<(u32, u32)>,
     identity: InstanceId,
+    origin: u32,
 }
 
 pub(crate) struct Waiting {
@@ -161,9 +162,19 @@ impl Identities {
         self.found.map(|at| at as usize)
     }
 
+    pub(crate) fn found_origin(&self) -> Option<usize> {
+        self.found.map(|at| self.known[at as usize].origin as usize)
+    }
+
     pub(crate) fn skip(&mut self, from: usize, to: usize) {
         if !self.indexed && self.matched == from + 1 {
             self.matched = to;
+        }
+    }
+
+    pub(crate) fn skip_known(&mut self, from: usize, count: usize) {
+        if !self.indexed && self.matched == from + 1 {
+            self.matched = from + count;
         }
     }
 
@@ -191,7 +202,7 @@ impl Identities {
         ids.next = next;
         ids.known.reserve(prior.len());
         let mut left = STATE_BYTES;
-        for i in prior {
+        for (origin, i) in prior.iter().enumerate() {
             let row = match i.row_key {
                 Some(key) => {
                     let start = ids.keys.len() as u32;
@@ -205,6 +216,7 @@ impl Identities {
                 node: i.node,
                 row,
                 identity: i.identity,
+                origin: origin as u32,
             });
         }
         Ok(ids)
@@ -223,7 +235,7 @@ impl Identities {
         ids.known.reserve(total);
         let mut left = STATE_BYTES;
         for range in ranges {
-            for i in &prior[range.start as usize..range.end as usize] {
+            for (off, i) in prior[range.start as usize..range.end as usize].iter().enumerate() {
                 let row = match i.row_key {
                     Some(key) => {
                         let start = ids.keys.len() as u32;
@@ -237,6 +249,7 @@ impl Identities {
                     node: i.node,
                     row,
                     identity: i.identity,
+                    origin: range.start + off as u32,
                 });
             }
         }

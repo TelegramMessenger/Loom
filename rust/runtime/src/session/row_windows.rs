@@ -729,6 +729,7 @@ impl Session<'_> {
             prior: None,
             target: None,
             before: None,
+            patched: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,

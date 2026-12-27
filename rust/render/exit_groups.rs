@@ -110,7 +110,6 @@ pub(super) struct Source {
     joined: Vec<Rc<Lens>>,
     id: u64,
     items: Range<usize>,
-    skip: Vec<usize>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
     shadow_alphas: std::collections::BTreeMap<usize, f64>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
@@ -229,14 +228,13 @@ pub(super) fn walk(
             (start..end).contains(at) && stage(|s| s.frame.items.get(*at).and_then(|item| outline_key(&item.shape))) == Some(wave.key)
         };
         let waves = batch.waves.iter().filter(is_drawn).copied().collect();
-        let skip = batch.exit_skips.iter().copied().filter(|at| (start..end).contains(at)).collect();
         let drops = batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect();
         let shadow_alphas = batch.exit_shadows.range(start..end)
             .map(|(&at, &alpha)| (at - start, alpha))
             .collect();
         batch.sources.push(Source {
             waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end,
-            arrivals, skip, drops, shadow_alphas, fades, colors, matched, saved: None,
+            arrivals, drops, shadow_alphas, fades, colors, matched, saved: None,
         });
     }
     for source in sources().filter(|source| source.is_unseen) {
@@ -252,7 +250,7 @@ fn hold_unseen(
 ) -> Result<(), Error> {
     let marks = || stage(|s| (s.frame.items.len(), s.frame.stops.len()));
     let ((start, stops), held) = (marks(), batch.sources.len());
-    let (lenses, joined, skips) = (batch.lenses.len(), batch.joined.len(), batch.exit_skips.len());
+    let (lenses, joined) = (batch.lenses.len(), batch.joined.len());
     let (waves, arrivals, whole) = (batch.waves.len(), batch.arrivals.len(), source.start..source.end);
     draw(batch, source.start + 1..source.end)?;
     let items = start..marks().0;
@@ -265,7 +263,6 @@ fn hold_unseen(
         lenses: batch.lenses.split_off(lenses),
         joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
         id: source.id,
-        skip: batch.exit_skips.split_off(skips),
         fades: source.fades.iter().take(1).map(|(_, track)| (items.clone(), track.clone())).collect(),
         colors: source.colors.iter().filter(|(span, _)| *span == whole).map(|(_, track)| (items.clone(), track.clone())).collect(),
         matched: source.matched.iter().take(1).map(|&(_, element)| (items.clone(), element)).collect(),
@@ -345,9 +342,6 @@ pub(super) fn preserve(sources: &mut [Source]) {
             *at = shift(*at);
         }
         for (at, _) in &mut source.waves {
-            *at = shift(*at);
-        }
-        for at in &mut source.skip {
             *at = shift(*at);
         }
         source.saved = Some(frame.clone());
@@ -456,7 +450,6 @@ impl Groups {
                     batch.spend(child.record.items.len())?;
                 }
                 if geometry.is_some()
-                    && source.skip.is_empty()
                     && source.matched.is_empty()
                     && source.fades.is_empty()
                     && source.colors.is_empty()
@@ -532,9 +525,6 @@ impl Groups {
                             }
                             let Some(item) = items.get(local) else { break };
                             let index = source.items.start + local;
-                            if source.skip.contains(&index) {
-                                continue;
-                            }
                             if has_skipped
                                 && source.matched.iter().any(|(span, element)| {
                                     span.contains(&index)
@@ -1085,7 +1075,6 @@ mod tests {
             joined: Vec::new(),
             id: 7,
             items: 1..2,
-            skip: Vec::new(),
             arrivals: Vec::new(),
             drops: Default::default(),
             shadow_alphas: Default::default(),
@@ -1132,7 +1121,6 @@ mod tests {
             joined: Vec::new(),
             id: 42,
             items: 0..1,
-            skip: Vec::new(),
             fades: Vec::new(),
             matched: Vec::new(),
             saved: None,
@@ -1218,7 +1206,6 @@ mod tests {
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
-            skip: Vec::new(),
             arrivals: Vec::new(),
             shadow_alphas: Default::default(),
             fades: Vec::new(),
@@ -1261,11 +1248,6 @@ mod tests {
     }
 
     #[test]
-    fn skipped_hosted_media_items_are_not_replayed() {
-        replay_quad(0., 0., 1.);
-    }
-
-    #[test]
     fn a_leaving_quad_follows_the_difference_of_two_snapped_scroll_offsets() {
         assert_eq!(replay_quad(2.375, 1.625, 1.), gpui::px(0.));
         assert_eq!(replay_quad(2.375, 1.625, 2.), gpui::px(1.));
@@ -1290,15 +1272,8 @@ mod tests {
             Default::default(),
             Default::default(),
         );
-        let data = std::sync::Arc::new(gpui::RenderImage::from_frames(std::iter::empty()));
-        let image = Shape::Image(crate::desktop::media::Draw::fitted(
-            bounds,
-            Default::default(),
-            data,
-        ));
         host::stage(|s| {
             s.frame.items.push(Item { clip: bounds, curve: Default::default(), shape: quad });
-            s.frame.items.push(Item { clip: bounds, curve: Default::default(), shape: image });
         });
         let recorded = host::end().frame.clone().unwrap();
         let pic_frame = Frame { x: 0., y: 0., width: 24., height: 24. };
@@ -1310,8 +1285,7 @@ mod tests {
                     lenses: Vec::new(),
                     joined: Vec::new(),
                     id: 42,
-                    items: 0..2,
-                    skip: vec![1],
+                    items: 0..1,
                     arrivals: Vec::new(),
                     drops: Default::default(),
                     shadow_alphas: Default::default(),
