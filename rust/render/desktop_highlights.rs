@@ -1,6 +1,6 @@
 use super::{
     Error, TableRange,
-    resources::{Row, Span},
+    resources::{Face, Row, Span},
 };
 use loom_render::{
     Frame,
@@ -24,22 +24,31 @@ pub(super) struct Highlight {
     pub descent: f64,
 }
 
-fn line_metrics(spans: &[Span<'_>], row: &Row) -> Result<(f64, f64), Error> {
+pub(super) fn line_metrics(
+    text: &str,
+    spans: &[Span<'_>],
+    row: &Row,
+    ellipsis: Face<'_>,
+) -> Result<(f64, f64), Error> {
     let mut ascent = 0_f32;
     let mut descent = 0_f32;
+    let mut end = row.bytes.start + row.bytes.count;
+    if row.cut.is_none() && text.as_bytes().get(end as usize) == Some(&b'\n') {
+        end += 1;
+    }
     let first =
         spans.partition_point(|span| span.bytes.start + span.bytes.count <= row.bytes.start);
-    for span in spans[first..]
+    let shown = spans[first..]
         .iter()
-        .take_while(|span| span.bytes.start < row.bytes.start + row.bytes.count)
-    {
-        if row.cut.is_some_and(|cut| {
-            cut.start <= span.bytes.start
-                && span.bytes.start + span.bytes.count <= cut.start + cut.count
-        }) {
-            continue;
-        }
-        let mut face = span.face;
+        .take_while(|span| span.bytes.start < end)
+        .filter(|span| {
+            !row.cut.is_some_and(|cut| {
+                cut.start <= span.bytes.start.max(row.bytes.start)
+                    && (span.bytes.start + span.bytes.count).min(end) <= cut.start + cut.count
+            })
+        })
+        .map(|span| span.face);
+    for mut face in shown.chain(row.cut.map(|_| ellipsis)) {
         if cfg!(target_os = "macos") {
             face.family = ".SystemUIFont";
             face.flags = 0;
@@ -56,7 +65,7 @@ pub(super) fn paint(
     highlights: &[Highlight],
     block: u32,
     rows: &[Row],
-    spans: &[Span<'_>],
+    metrics: &[(f64, f64)],
     bands: &[Band],
     fixed_height: Option<f64>,
     origin_x: f64,
@@ -104,7 +113,7 @@ pub(super) fn paint(
                     )
                 }
                 Shape::Badge => {
-                    let (ascent, descent) = line_metrics(spans, row)?;
+                    let (ascent, descent) = metrics[index];
                     let height = ascent + descent + 2.;
                     let width = right - left + if to == end { 3. } else { 0. };
                     (
@@ -163,15 +172,14 @@ pub(super) struct Link<'a> {
 
 const LINK_SLOP: f64 = 1.;
 
-pub(super) struct Lines<'a, 't> {
+pub(super) struct Lines<'a> {
     pub block: u32,
     pub rows: &'a [Row],
-    pub spans: &'a [Span<'t>],
+    pub metrics: &'a [(f64, f64)],
     pub bands: &'a [Band],
-    pub token: [f64; 2],
 }
 
-impl Lines<'_, '_> {
+impl Lines<'_> {
     pub fn spoilers(
         &self,
         hidden: &[TableRange],
@@ -180,7 +188,7 @@ impl Lines<'_, '_> {
     ) -> Result<(), Error> {
         for &part in hidden {
             self.pieces(part, |index, x, width| {
-                let (_, descent) = line_metrics(self.spans, &self.rows[index])?;
+                let (_, descent) = self.metrics[index];
                 add(Frame {
                     x,
                     y: self.bands[index].origin[1] - line_height + 2.,
@@ -194,10 +202,7 @@ impl Lines<'_, '_> {
 
     pub fn link(&self, bytes: TableRange, mut add: impl FnMut(Frame)) -> Result<(), Error> {
         self.pieces(bytes, |index, x, width| {
-            let (mut ascent, mut descent) = line_metrics(self.spans, &self.rows[index])?;
-            if self.rows[index].cut.is_some() {
-                (ascent, descent) = (ascent.max(self.token[0]), descent.max(self.token[1]));
-            }
+            let (ascent, descent) = self.metrics[index];
             add(Frame {
                 x,
                 y: self.bands[index].origin[1] - ascent - LINK_SLOP,
