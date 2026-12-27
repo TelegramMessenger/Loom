@@ -2437,6 +2437,9 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
             }
         }
         send(sink, ctx, 1, 0, &empty);
+        for id in gone {
+            send(sink, ctx, 4, id, &empty);
+        }
         for (id, n) in changes {
             send(sink, ctx, 2, id, n);
         }
@@ -2448,9 +2451,6 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         }
         for (id, n) in orders {
             send(sink, ctx, 3, id, n);
-        }
-        for id in gone {
-            send(sink, ctx, 4, id, &empty);
         }
         send(sink, ctx, 5, 0, &empty);
     }

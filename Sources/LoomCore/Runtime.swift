@@ -663,6 +663,7 @@ public final class Element {
     }
     var layoutPriority: CGFloat { styleValue.rare?.v.layout?.v.priority ?? 0 }
     @inlinable public var style: ElementStyle { ElementStyle(self) }
+    @inline(__always) package func withStyle<R>(_ body: (borrowing Style) -> R) -> R { body(styleValue) }
 
     @inline(__always)
     func updateStyle(_ body: (inout Style) -> Void) {
@@ -1720,67 +1721,26 @@ public final class LoomRuntime {
         hostEnvironment = HostEnvironment(inner: environment, pure: resolved.pure)
         if sourcesStarted { startSources() }
     }
-    private var storedProfiler: LoomProfiler?
-    public var profiler: LoomProfiler? {
-        get { storedProfiler }
-        set { storedProfiler = newValue }
-    }
-    private var storedStats = Stats()
-    private var storedLiveElements = 0
-    public private(set) var stats: Stats {
-        get { storedStats }
-        set { storedStats = newValue }
-    }
-    public private(set) var liveElements: Int {
-        get { storedLiveElements }
-        set { storedLiveElements = newValue }
-    }
-    var storedHoverHandlers = false
-    var storedScrubHandlers = false
-    var storedDropTargets = false
-    var storedPressHandlers = false
-    var storedPinchHandlers = false
-    var storedScrollHandlers = false
-    var storedLookHandlers = false
-    public private(set) var hoverHandlers: Bool {
-        get { storedHoverHandlers }
-        set { storedHoverHandlers = newValue }
-    }
-    public private(set) var scrubHandlers: Bool {
-        get { storedScrubHandlers }
-        set { storedScrubHandlers = newValue }
-    }
-    public private(set) var dropTargets: Bool {
-        get { storedDropTargets }
-        set { storedDropTargets = newValue }
-    }
-    public private(set) var pressHandlers: Bool {
-        get { storedPressHandlers }
-        set { storedPressHandlers = newValue }
-    }
-    public private(set) var pinchHandlers: Bool {
-        get { storedPinchHandlers }
-        set { storedPinchHandlers = newValue }
-    }
-    public private(set) var scrollHandlers: Bool {
-        get { storedScrollHandlers }
-        set { storedScrollHandlers = newValue }
-    }
-    public private(set) var lookHandlers: Bool {
-        get { storedLookHandlers }
-        set { storedLookHandlers = newValue }
-    }
+    private var storedProfiler: LoomProfiler?, storedStats = Stats(), storedLiveElements = 0
+    public var profiler: LoomProfiler? { get { storedProfiler } set { storedProfiler = newValue } }
+    public private(set) var stats: Stats { get { storedStats } set { storedStats = newValue } }
+    public private(set) var liveElements: Int { get { storedLiveElements } set { storedLiveElements = newValue } }
+    var storedHoverHandlers = false, storedScrubHandlers = false, storedDropTargets = false, storedPressHandlers = false, storedPinchHandlers = false, storedScrollHandlers = false, storedLookHandlers = false
+    public private(set) var hoverHandlers: Bool { get { storedHoverHandlers } set { storedHoverHandlers = newValue } }
+    public private(set) var scrubHandlers: Bool { get { storedScrubHandlers } set { storedScrubHandlers = newValue } }
+    public private(set) var dropTargets: Bool { get { storedDropTargets } set { storedDropTargets = newValue } }
+    public private(set) var pressHandlers: Bool { get { storedPressHandlers } set { storedPressHandlers = newValue } }
+    public private(set) var pinchHandlers: Bool { get { storedPinchHandlers } set { storedPinchHandlers = newValue } }
+    public private(set) var scrollHandlers: Bool { get { storedScrollHandlers } set { storedScrollHandlers = newValue } }
+    public private(set) var lookHandlers: Bool { get { storedLookHandlers } set { storedLookHandlers = newValue } }
 
     public struct Stats {
-        public var elements = 0
-        public var evaluations = 0
-        public var flushes = 0
-        public var rowUpdates = 0
+        public var elements = 0, evaluations = 0, flushes = 0, rowUpdates = 0
     }
 
-    private var changedSlots = SlotSet()
-    private var deferredRustSlots = SlotSet()
-    private var activeSlotChanges = SlotSet()
+    private var changedSlots = SlotSet(), deferredRustSlots = SlotSet(), activeSlotChanges = SlotSet()
+    package var deferLazyForRust = false
+    private var deferredLazyLists: [Element] = [], pendingHydrateLazy: [Element] = []
     private var slotNodes: [Int: Int] = [:]
 
     private func noteChangedSlot(_ slot: Int) {
@@ -1791,32 +1751,16 @@ public final class LoomRuntime {
         set.insert(slot)
         swap(&set, &changedSlots)
     }
-    private var changedFields: [Int: [String]] = [:]
-    private var flushFields: [[String]?] = []
-    private var fieldsKnown = false
-    private var localPatchLocal = -1
-    private var localPatchFields: [String] = []
-    private var localPatchWhole = SlotSet()
-    private var localPatchRecords: [LocalRecordChange] = []
-    private var localPatchReads = LoomPatchedReads()
-    private var localPatchMemoLocal = -1
-    private var localPatchMemoFields: [String] = []
-    private var localPatchMemoGeneration: UInt32 = 0
-    private var localPatchMemoActive: UInt32 = 0
-    private var localPatchMemoDisabled = false
-    private var localPatchMemoResults: [UInt16] = []
+    private var changedFields: [Int: [String]] = [:], flushFields: [[String]?] = [], fieldsKnown = false
+    private var localPatchLocal = -1, localPatchFields: [String] = [], localPatchWhole = SlotSet(), localPatchRecords: [LocalRecordChange] = [], localPatchReads = LoomPatchedReads()
+    private var localPatchMemoLocal = -1, localPatchMemoFields: [String] = [], localPatchMemoGeneration: UInt32 = 0, localPatchMemoActive: UInt32 = 0, localPatchMemoDisabled = false, localPatchMemoResults: [UInt16] = []
     private var localReadSummaries: [LocalReadSummary?] = []
     private lazy var argumentReads = LoomArgumentReads(exprs)
     private let nodeReads: LoomNodeReadTable
-    private var refinedDeps: [ExprFieldDeps?] = []
-    private var hasFlushListOps = false
-    private var boundLists: [ListTarget: [ObjectIdentifier: Element]] = [:]
-    private var forEachBindings: [Int32: (target: ListTarget, itemsValueIndex: Int)?] = [:]
-    private var listKeyExtractors: [ListTarget: ListKeyExtractor] = [:]
-    private var keyIndices: [ListTarget: ChunkedKeyIndex] = [:]
-    private var pendingListOps: [ListTarget: PendingListOpBatch] = [:]
-    private var flushListOps: [ListTarget: PendingListOpBatch] = [:]
-    private var listProjections: [ObjectIdentifier: ListProjection] = [:]
+    private var refinedDeps: [ExprFieldDeps?] = [], hasFlushListOps = false
+    private var boundLists: [ListTarget: [ObjectIdentifier: Element]] = [:], forEachBindings: [Int32: (target: ListTarget, itemsValueIndex: Int)?] = [:]
+    private var listKeyExtractors: [ListTarget: ListKeyExtractor] = [:], keyIndices: [ListTarget: ChunkedKeyIndex] = [:]
+    private var pendingListOps: [ListTarget: PendingListOpBatch] = [:], flushListOps: [ListTarget: PendingListOpBatch] = [:], listProjections: [ObjectIdentifier: ListProjection] = [:]
     private static let offMainHubLock = LoomUnfairLock()
     private var _offMainHub: OffMainHub?
     private var offMainMain: OffMainMainState?
@@ -3155,7 +3099,7 @@ public final class LoomRuntime {
         self.init(document: document, trust: trust, sharesStaticStyles: sharesStaticStyles, projectionBatch: nil)
     }
 
-    private init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool, projectionBatch: TextProjectionBatch?, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil) {
+    package init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, sharesStaticStyles: Bool = true, projectionBatch: TextProjectionBatch? = nil, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil, deferLazy: Bool = false) {
         let prepared = projectionBatch == nil ? LoomDocumentCache.prepared(document) : nil
         self.prepared = prepared
         sharedKernels = prepared?.speculativeKernels() ?? []
@@ -3201,9 +3145,11 @@ public final class LoomRuntime {
         self.slots = projectionBatch?.slots ?? document.state.map { initialState[$0.name] ?? $0.initial }
         if trust < .app { resetSlotLimits(reusing: projectionBatch) }
         resolveHost()
+        deferLazyForRust = deferLazy
         meterEnter()
         self.root = instantiate(document.root, scope: LocalScope.empty, parent: nil)
         meterLeave()
+        deferLazyForRust = false
         isBuildingInitialTree = false
         var fresh = UpdateResult()
         swap(&fresh, &pending)
@@ -5120,7 +5066,8 @@ public final class LoomRuntime {
     }
 
     public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty }
-    package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty }
+    package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty || !pendingHydrateLazy.isEmpty }
+    package var hasDeferredRust: Bool { !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty }
 
     package func deferFlushForRust() {
         if sourcesStarted && !changedSlots.isEmpty && sourceDeps.intersects(changedSlots) {
@@ -5137,7 +5084,7 @@ public final class LoomRuntime {
     }
 
     package func restoreDeferredFlush() {
-        guard !deferredRustSlots.isEmpty else { return }
+        guard !deferredRustSlots.isEmpty || !deferredLazyLists.isEmpty else { return }
         for target in boundLists.keys where deferredRustSlots.contains(target.slot) {
             setBoundListValues(for: target, to: .null)
             keyIndices.removeValue(forKey: target)
@@ -5149,6 +5096,10 @@ public final class LoomRuntime {
         changedSlots.formUnion(deferredRustSlots)
         deferredRustSlots = SlotSet()
         pendingListOps.removeAll(keepingCapacity: true)
+        if !deferredLazyLists.isEmpty {
+            pendingHydrateLazy.append(contentsOf: deferredLazyLists)
+            deferredLazyLists = []
+        }
     }
 
     private func applyChangedSlots() {
@@ -5202,6 +5153,15 @@ public final class LoomRuntime {
         meterEnter()
         defer { meterLeave() }
         applyChangedSlots()
+        if !pendingHydrateLazy.isEmpty {
+            let lists = pendingHydrateLazy
+            pendingHydrateLazy = []
+            for e in lists where isInTree(e) {
+                let node = nodes[Int(e.node)]
+                reconcileLazy(e, node: node, items: forEachItems(e, node: node), changed: SlotSet(), refreshHints: false)
+                recomputeUp(e)
+            }
+        }
         if !valueChanges.isEmpty { runValueChanges() }
         var result = UpdateResult()
         swap(&result, &pending)
@@ -5522,21 +5482,29 @@ public final class LoomRuntime {
             let children = branch.map { nodes[Int($0)].kind == .group ? nodes[Int($0)].children : [$0] } ?? []
             e.children = buildElements(children) { instantiate($0, scope: e.scope, parent: e) }
         case .forEach:
-            let items = rawItems(e, node: node)
-            recordListReconciliation(e, items: items)
-            if lazyAllowed && (e.layoutParent?.kind == .list || e.layoutParent?.kind == .hlist) {
-                e.lazyRows = [Element?](repeating: nil, count: items.count)
-                e.rowHeights = hintedHeights(e, items)
-                e.children = []
+            if deferLazyForRust && lazyAllowed && (e.layoutParent?.kind == .list || e.layoutParent?.kind == .hlist) {
+                e.lazyRows = []; e.rowHeights = []; e.children = []
                 registerLazyList(e)
                 let sticky = stickyTemplate(e.node, node).deps
-                var merged = SlotSet()
-                swap(&merged, &e.deps)
-                merged.formUnion(sticky)
-                swap(&merged, &e.deps)
-                refreshSticky(e, node: node, items: items)
+                var merged = SlotSet(); swap(&merged, &e.deps); merged.formUnion(sticky); swap(&merged, &e.deps)
+                deferredLazyLists.append(e)
             } else {
-                e.children = buildElements(eager(items, node).enumerated()) { i, item in makeRow(e, node: node, item: item, index: i) }
+                let items = rawItems(e, node: node)
+                recordListReconciliation(e, items: items)
+                if lazyAllowed && (e.layoutParent?.kind == .list || e.layoutParent?.kind == .hlist) {
+                    e.lazyRows = [Element?](repeating: nil, count: items.count)
+                    e.rowHeights = hintedHeights(e, items)
+                    e.children = []
+                    registerLazyList(e)
+                    let sticky = stickyTemplate(e.node, node).deps
+                    var merged = SlotSet()
+                    swap(&merged, &e.deps)
+                    merged.formUnion(sticky)
+                    swap(&merged, &e.deps)
+                    refreshSticky(e, node: node, items: items)
+                } else {
+                    e.children = buildElements(eager(items, node).enumerated()) { i, item in makeRow(e, node: node, item: item, index: i) }
+                }
             }
         default:
             e.children = buildElements(node.children) { instantiate($0, scope: e.scope, parent: e) }
@@ -6707,7 +6675,7 @@ public final class LoomRuntime {
             let node = nodes[Int(e.node)]
             if e.isLazyGrid { e.captureGridAnchor(editing: true) }
             let handled = e.isLazy
-                ? applied == 0 && applyLazyOps(e, node: node, batch: batch, changed: changed, localsChanged: localsChanged)
+                ? !deferLazyForRust && applied == 0 && applyLazyOps(e, node: node, batch: batch, changed: changed, localsChanged: localsChanged)
                 : applied == 0 && applyEagerOps(e, node: node, batch: batch, changed: changed, localsChanged: localsChanged)
             if handled { return }
             let updatedItems = applied > 0 ? batch.activeItems : nil
@@ -7623,6 +7591,8 @@ public final class LoomRuntime {
     }
 
     private func reconcileLazy(_ e: Element, node: Node, items: [Value], changed: SlotSet, refreshHints: Bool) {
+        if !pendingHydrateLazy.isEmpty { pendingHydrateLazy.removeAll { $0 === e } }
+        if !deferredLazyLists.isEmpty { deferredLazyLists.removeAll { $0 === e } }
         var old = RowKeyQueues<(Element, CGFloat)>(capacity: e.children.count)
         var reusableCount = 0
         var oldFirst = Int.max, oldLast = -1
@@ -8712,6 +8682,11 @@ public final class LoomRuntime {
 
     private func reconcile(_ e: Element, node: Node, changed: SlotSet, localsChanged: Bool,
                            updatedItems: [Value]? = nil, previous: [Value]? = nil, edit: LazyEdit? = nil) {
+        if e.isLazy && deferLazyForRust && e.children.isEmpty {
+            if !deferredLazyLists.contains(where: { $0 === e }) { deferredLazyLists.append(e) }
+            e.lazyRows = []; e.rowHeights = []; e.offsetsValid = false
+            return
+        }
         let updated = updatedItems ?? forEachItems(e, node: node)
         let items = e.isLazy ? updated : eager(updated, node, holding: e.children.count)
         if e.isLazy {

@@ -33,20 +33,40 @@ pub(super) fn text(value: Input<'_>) -> Option<&str> {
     }
 }
 
+fn read_side(field: &[u8]) -> Option<f64> {
+    let data = field[1..9].try_into().ok()?;
+    let n = match field[0] {
+        3 => i64::from_le_bytes(data) as f64,
+        4 => f64::from_le_bytes(data),
+        _ => return None,
+    };
+    (0.0..=1e7).contains(&n).then_some(n)
+}
+
 pub(super) fn size(bytes: &[u8]) -> Option<[f64; 2]> {
-    let ([width, height], []) = bytes.strip_prefix(b"LPI1\x06\x02\0\0\0")?.as_chunks::<9>() else {
+    let rest = bytes.strip_prefix(b"LPI1\x06\x02\0\0\0")?;
+    if rest.len() != 18 {
         return None;
+    }
+    Some([read_side(&rest[0..9])?, read_side(&rest[9..18])?])
+}
+
+pub(super) fn text_size(bytes: &[u8]) -> Option<([f64; 2], Option<bool>)> {
+    if let Some(pair) = size(bytes) {
+        return Some((pair, None));
+    }
+    let rest = bytes.strip_prefix(b"LPI1\x06\x03\0\0\0")?;
+    if rest.len() != 19 {
+        return None;
+    }
+    let pair = [read_side(&rest[0..9])?, read_side(&rest[9..18])?];
+    let broke = match rest[18] {
+        0 => None,
+        1 => Some(false),
+        2 => Some(true),
+        _ => return None,
     };
-    let side = |field: &[u8; 9]| {
-        let data = field[1..].try_into().ok()?;
-        let n = match field[0] {
-            3 => i64::from_le_bytes(data) as f64,
-            4 => f64::from_le_bytes(data),
-            _ => return None,
-        };
-        (0.0..=1e7).contains(&n).then_some(n)
-    };
-    Some([side(width)?, side(height)?])
+    Some((pair, broke))
 }
 
 #[cfg(test)]
@@ -80,4 +100,22 @@ fn size_agrees_with_a_packet_of_two_numbers() {
     }
     bytes.push(0);
     check(&bytes);
+}
+
+#[cfg(test)]
+#[test]
+fn text_size_reads_optional_broke_flag() {
+    let mut bytes = b"LPI1\x06\x03\0\0\0".to_vec();
+    bytes.push(4);
+    bytes.extend(12.5f64.to_le_bytes());
+    bytes.push(4);
+    bytes.extend(20.0f64.to_le_bytes());
+    for (tag, expected) in [(0u8, None), (1, Some(false)), (2, Some(true))] {
+        bytes.truncate(27);
+        bytes.push(tag);
+        assert_eq!(text_size(&bytes), Some(([12.5, 20.0], expected)));
+    }
+    bytes.truncate(27);
+    bytes.push(3);
+    assert_eq!(text_size(&bytes), None);
 }

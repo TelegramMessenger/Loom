@@ -1574,3 +1574,65 @@ fn picture_mask_tints_a_bare_fill_without_a_group_like_swift() {
     resources.1 = Some(layout);
     assert!(drawn(&resources, 0, bounds, 0., color, false).1 > 0);
 }
+
+#[test]
+fn built_in_shader_fills_draw_without_a_document_picture() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Scene, SceneShader, Shell, Step};
+    let frame = Frame { x: 2., y: 3., width: 20., height: 18. };
+    let mut scene = Scene::default();
+    let mut shader = SceneShader {
+        name: "meshGradient".into(),
+        arguments: [[0.; 4]; 8],
+        seconds: 0.,
+        moving: false,
+        blurs: Vec::new(),
+        starts: Vec::new(),
+        columns: 0,
+        textures: [None, None],
+        instances: None,
+        glyph_atlas: None,
+    };
+    shader.arguments[0] = [1., 0., 0., 1.];
+    shader.arguments[1] = [0., 0., 1., 1.];
+    scene.shaders.push(shader);
+    scene.commands.push(SceneCommand {
+        element: 0,
+        instance: 0,
+        step: Step::Shader { shell: Shell { frame, radii: [3.; 4], smooth: false }, shader: 0 },
+    });
+    let display = Display::default();
+    let paint = |scene: &Scene| {
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 64., 64.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &() },
+            scene,
+            Affine { tx: 4., ty: 5., ..Affine::IDENTITY },
+            0.5,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built
+    };
+    for name in ["gradient", "aurora", "meshGradient"] {
+        scene.shaders[0].name = name.into();
+        let built = paint(&scene);
+        assert_eq!(built.items().len(), 1, "{name}");
+        let Shape::Image(draw) = &built.items()[0].shape else { panic!("{name}") };
+        assert_eq!(draw.bounds, rect(6., 8., 20., 18.));
+        assert_eq!(draw.image, draw.bounds);
+        assert_eq!(f32::from(draw.radii.top_left), 3.);
+    }
+    scene.shaders[0].name = "blob".into();
+    assert!(paint(&scene).items().iter().any(|i| matches!(i.shape, Shape::Path(..))));
+    scene.shaders[0].name = "custom".into();
+    assert!(paint(&scene).items().is_empty());
+    scene.shaders[0].name = "meshGradient".into();
+    scene.shaders[0].instances = Some([].into());
+    assert!(paint(&scene).items().is_empty());
+}

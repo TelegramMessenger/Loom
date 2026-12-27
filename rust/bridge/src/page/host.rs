@@ -240,16 +240,24 @@ pub(crate) fn lettered(instance: u32, copy: u8) -> Option<u32> {
 
 pub(crate) fn shown_element(page: &Snapshot<'_, '_>, instance: u32) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(512);
+    shown_element_into(page, instance, &mut bytes)?;
+    Some(bytes)
+}
+
+pub(crate) fn shown_element_into(
+    page: &Snapshot<'_, '_>,
+    instance: u32,
+    bytes: &mut Vec<u8>,
+) -> Option<()> {
     if instance & SHOWN_LETTERS == 0 {
-        element_into(page, instance, &mut bytes)?;
-        return Some(bytes);
+        return element_into(page, instance, bytes);
     }
     let copy = (instance & !SHOWN_LETTERS) >> COPY_SHIFT;
     let instance = instance & ((1 << COPY_SHIFT) - 1);
     let letters = page.layout.letters(page.layout.element(instance as usize)?)?;
     let color = if copy == 0 { None } else { Some(&*letters.color.as_ref()?.0) };
-    append_rows(page.session, instance, Some((&letters.text, color)), None, &mut bytes)?;
-    Some(bytes)
+    bytes.clear();
+    append_rows(page.session, instance, Some((&letters.text, color)), None, bytes)
 }
 
 pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
@@ -468,7 +476,24 @@ pub(crate) mod tests {
         assert!(ASKED.load(Ordering::Relaxed) > 0);
         assert_eq!(REFUSED.load(Ordering::Relaxed), 0);
         assert!(super::super::motion(page.id).length >= 9);
-        assert!(super::super::element(page.id, 0).length > 0);
+        let expected = super::super::element(page.id, 0);
+        assert!(expected.length > 0);
+        let expected_bytes = (*crate::find::<Vec<u8>>(expected.id).unwrap()).clone();
+        assert!(crate::free(expected.id));
+        let mut inline = vec![0u8; expected_bytes.len() + 16];
+        let fast = super::super::element_into(page.id, 0, &mut inline);
+        assert_eq!(fast.state, crate::DONE);
+        assert_eq!(fast.id, 0);
+        assert_eq!(fast.length, expected_bytes.len());
+        assert_eq!(&inline[..fast.length], expected_bytes.as_slice());
+        let mut tiny = [0u8; 2];
+        let spilled = super::super::element_into(page.id, 0, &mut tiny);
+        assert_eq!(spilled.state, crate::DONE);
+        assert_ne!(spilled.id, 0);
+        assert_eq!(spilled.length, expected_bytes.len());
+        assert_eq!(*crate::find::<Vec<u8>>(spilled.id).unwrap(), expected_bytes);
+        assert!(crate::free(spilled.id));
+        assert_eq!(super::super::element_into(page.id, u32::MAX, &mut inline).state, crate::REFUSED);
         assert_eq!(super::super::element(page.id, u32::MAX).state, crate::REFUSED);
         assert!(crate::free(page.id));
         assert_eq!(open(2).state, crate::REFUSED);
@@ -666,5 +691,90 @@ pub(crate) mod tests {
         send(page.id, &touch(1, 70. + 160., 214., &end));
         assert_ne!(look(Kind::StepSlider), resting_slider);
         assert!(crate::free(page.id));
+    }
+
+    fn opening_with(insets: Option<[f64; 2]>, palette: &[(&str, &[f64])]) -> Vec<u8> {
+        let mut w = Writer(b"LPI1".to_vec());
+        w.byte(6).unwrap();
+        w.count(5).unwrap();
+        w.byte(6).unwrap();
+        w.count(8 + if insets.is_some() { 2 } else { 0 }).unwrap();
+        for side in [320., 480., 0., 1., 2.] {
+            w.byte(4).unwrap();
+            w.floats(&[side]).unwrap();
+        }
+        w.byte(3).unwrap();
+        w.put(&0i64.to_le_bytes()).unwrap();
+        w.byte(0).unwrap();
+        w.byte(3).unwrap();
+        w.put(&1i64.to_le_bytes()).unwrap();
+        if let Some(edges) = insets {
+            for side in edges {
+                w.byte(4).unwrap();
+                w.floats(&[side]).unwrap();
+            }
+        }
+        for _ in 0..2 {
+            w.byte(6).unwrap();
+            w.count(0).unwrap();
+        }
+        w.byte(7).unwrap();
+        w.count(palette.len()).unwrap();
+        for &(name, rgba) in palette {
+            w.string(name).unwrap();
+            w.byte(6).unwrap();
+            w.count(rgba.len()).unwrap();
+            for &part in rgba {
+                w.byte(4).unwrap();
+                w.floats(&[part]).unwrap();
+            }
+        }
+        w.byte(6).unwrap();
+        w.count(7).unwrap();
+        for whole in [0i64, 3] {
+            w.byte(3).unwrap();
+            w.put(&whole.to_le_bytes()).unwrap();
+        }
+        for part in [0., 50., 0., 0.] {
+            w.byte(4).unwrap();
+            w.floats(&[part]).unwrap();
+        }
+        for count in [1, 4] {
+            w.byte(6).unwrap();
+            w.count(count).unwrap();
+        }
+        for part in [0.1, 0.2, 0.3, 1.] {
+            w.byte(4).unwrap();
+            w.floats(&[part]).unwrap();
+        }
+        w.0
+    }
+
+    extern "C" fn hosted_check(host: u64, kind: u32, request: u64, length: usize) {
+        if kind == REFUSAL {
+            return;
+        }
+        native(host, kind, request, length);
+    }
+
+    #[test]
+    fn hosted_open_applies_insets_and_wallpaper_in_one_pass_and_rejects_bad_inputs() {
+        let document = include_bytes!("../../../../Tests/Fixtures/format/format.v6.loomb");
+        let config = opening_with(Some([48., 32.]), &[("accent", &[0.2, 0.4, 0.6, 1.0])]);
+        let page = super::super::open_hosted(Some(document), 2, Some(&config), Asker::new(1, hosted_check));
+        assert_eq!(page.state, crate::DONE);
+        let revision = crate::with_page_snapshot(page.id, |s| s.revision);
+        assert_eq!(revision, Some(1));
+        assert!(crate::free(page.id));
+        for bad in [[-1., 0.], [f64::NAN, 0.], [1e8, 0.]] {
+            let bad_config = opening_with(Some(bad), &[]);
+            let refused = super::super::open_hosted(Some(document), 2, Some(&bad_config), Asker::new(1, hosted_check));
+            assert_eq!(refused.state, crate::REFUSED);
+        }
+        let short_color = opening_with(None, &[("accent", &[0.2, 0.4, 0.6])]);
+        assert_eq!(
+            super::super::open_hosted(Some(document), 2, Some(&short_color), Asker::new(1, hosted_check)).state,
+            crate::REFUSED
+        );
     }
 }

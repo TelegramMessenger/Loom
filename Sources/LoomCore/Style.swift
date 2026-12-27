@@ -883,100 +883,72 @@ struct RareLayout: StylePart {
 
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<Rare, T>) -> T {
         @inline(__always) get { rare?.v[keyPath: part] ?? Rare.defaults[keyPath: part] }
-        @inline(__always) set {
-            if rare == nil && newValue == Rare.defaults[keyPath: part] { return }
-            ownRare().v[keyPath: part] = newValue
-        }
+        @inline(__always) set { if rare != nil || newValue != Rare.defaults[keyPath: part] { ownRare().v[keyPath: part] = newValue } }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareFx, T>) -> T {
         @inline(__always) get { rare?.v.fx?.v[keyPath: part] ?? RareFx.defaults[keyPath: part] }
-        @inline(__always) set {
-            if rare?.v.fx == nil && newValue == RareFx.defaults[keyPath: part] { return }
-            ownFx().v[keyPath: part] = newValue
-        }
+        @inline(__always) set { if rare?.v.fx != nil || newValue != RareFx.defaults[keyPath: part] { ownFx().v[keyPath: part] = newValue } }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareText, T>) -> T {
         @inline(__always) get { rare?.v.text?.v[keyPath: part] ?? RareText.defaults[keyPath: part] }
-        @inline(__always) set {
-            if rare?.v.text == nil && newValue == RareText.defaults[keyPath: part] { return }
-            ownText().v[keyPath: part] = newValue
-        }
+        @inline(__always) set { if rare?.v.text != nil || newValue != RareText.defaults[keyPath: part] { ownText().v[keyPath: part] = newValue } }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareControl, T>) -> T {
         @inline(__always) get { rare?.v.control?.v[keyPath: part] ?? RareControl.defaults[keyPath: part] }
-        @inline(__always) set {
-            if rare?.v.control == nil && newValue == RareControl.defaults[keyPath: part] { return }
-            ownControl().v[keyPath: part] = newValue
-        }
+        @inline(__always) set { if rare?.v.control != nil || newValue != RareControl.defaults[keyPath: part] { ownControl().v[keyPath: part] = newValue } }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareAccess, T>) -> T {
         @inline(__always) get { rare?.v.access?.v[keyPath: part] ?? RareAccess.defaults[keyPath: part] }
-        @inline(__always) set {
-            if rare?.v.access == nil && newValue == RareAccess.defaults[keyPath: part] { return }
-            ownAccess().v[keyPath: part] = newValue
-        }
+        @inline(__always) set { if rare?.v.access != nil || newValue != RareAccess.defaults[keyPath: part] { ownAccess().v[keyPath: part] = newValue } }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareMotion, T>) -> T {
         @inline(__always) get { rare?.v.motion?.v[keyPath: part] ?? RareMotion.defaults[keyPath: part] }
-        @inline(__always) set {
-            if rare?.v.motion == nil && newValue == RareMotion.defaults[keyPath: part] { return }
-            ownMotion().v[keyPath: part] = newValue
-        }
+        @inline(__always) set { if rare?.v.motion != nil || newValue != RareMotion.defaults[keyPath: part] { ownMotion().v[keyPath: part] = newValue } }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareInteract, T>) -> T {
         @inline(__always) get { rare?.v.interact?.v[keyPath: part] ?? RareInteract.defaults[keyPath: part] }
-        @inline(__always) set {
-            if rare?.v.interact == nil && newValue == RareInteract.defaults[keyPath: part] { return }
-            ownInteract().v[keyPath: part] = newValue
-        }
+        @inline(__always) set { if rare?.v.interact != nil || newValue != RareInteract.defaults[keyPath: part] { ownInteract().v[keyPath: part] = newValue } }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareLayout, T>) -> T {
         @inline(__always) get { rare?.v.layout?.v[keyPath: part] ?? RareLayout.defaults[keyPath: part] }
-        @inline(__always) set {
-            if rare?.v.layout == nil && newValue == RareLayout.defaults[keyPath: part] { return }
-            ownLayout().v[keyPath: part] = newValue
-        }
+        @inline(__always) set { if rare?.v.layout != nil || newValue != RareLayout.defaults[keyPath: part] { ownLayout().v[keyPath: part] = newValue } }
     }
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareChart, T>) -> T {
         @inline(__always) get { rare?.v.control?.v.chart?.v[keyPath: part] ?? RareChart.defaults[keyPath: part] }
-        @inline(__always) set {
-            if rare?.v.control?.v.chart == nil && newValue == RareChart.defaults[keyPath: part] { return }
-            ownChart().v[keyPath: part] = newValue
-        }
+        @inline(__always) set { if rare?.v.control?.v.chart != nil || newValue != RareChart.defaults[keyPath: part] { ownChart().v[keyPath: part] = newValue } }
     }
 
-    public var tint: ColorRef? {
-        get { self[dynamicMember: \Rare.tint] }
-        set { self[dynamicMember: \Rare.tint] = newValue }
+    package var isPlainLeaf: Bool {
+        if hidden { return false }
+        guard let b = rare else { return true }
+        if let f = b.v.fx, f.v.mask != .null || hasNonShapeEffects { return false }
+        if let c = b.v.control, c.v.glassGroup >= 0 || c.v.reveal != .null { return false }
+        if let m = b.v.motion, m.v.keyframes != nil { return false }
+        if let i = b.v.interact, i.v.hoverColor != nil || i.v.pressColor != nil || i.v.ripple != nil || !i.v.hoverImage.isEmpty || !i.v.pressImage.isEmpty || i.v.hoverTint != nil || i.v.pressTint != nil { return false }
+        return true
     }
-    public var markdown: String {
-        get { self[dynamicMember: \RareText.markdown] }
-        set { self[dynamicMember: \RareText.markdown] = newValue }
+    package var isDirectText: Bool {
+        guard isPlainLeaf else { return false }
+        guard let t = rare?.v.text else { return true }
+        return t.v.counter.isEmpty && t.v.roll == .null && t.v.alongPath == .null && t.v.glyphRange == .null
     }
-    public var markdownInk: ColorRef? {
-        get { self[dynamicMember: \RareText.markdownInk] }
-        set { self[dynamicMember: \RareText.markdownInk] = newValue }
+    package var hasCounter: Bool { !(rare?.v.text?.v.counter.isEmpty ?? true) }
+    package var leafText: (spans: Value, strike: Bool, underline: Bool, legacyStrike: Bool, smooth: Bool, firstLineIndent: CGFloat, secretText: String, secretFormat: String, markdownLinkInk: ColorRef?, markdown: String, markdownInk: ColorRef?, markdownLink: String, truncation: UInt8, kerning: CGFloat)? {
+        rare?.v.text.map { ($0.v.spans, $0.v.strikethrough, $0.v.underline, $0.v.legacyStrike, $0.v.smoothFonts, $0.v.firstLineIndent, $0.v.secretText, $0.v.secretFormat, $0.v.markdownLinkInk, $0.v.markdown, $0.v.markdownInk, $0.v.markdownLink, $0.v.truncation, $0.v.kerning) }
     }
-    public var markdownLink: String {
-        get { self[dynamicMember: \RareText.markdownLink] }
-        set { self[dynamicMember: \RareText.markdownLink] = newValue }
+    package var leafImage: (mode: String, symbol: Value, checkmark: String, linearGray: Bool, originalColors: Bool, greyTint: Bool) {
+        guard let b = rare else { return ("", .null, "", false, false, false) }
+        return (b.v.text?.v.contentMode ?? "", b.v.symbol, b.v.control?.v.checkmark ?? "", b.v.linearGray, b.v.originalColors, b.v.greyTint)
     }
-    public var truncation: UInt8 {
-        get { self[dynamicMember: \RareText.truncation] }
-        set { self[dynamicMember: \RareText.truncation] = newValue }
-    }
-    public var kerning: CGFloat {
-        get { self[dynamicMember: \RareText.kerning] }
-        set { self[dynamicMember: \RareText.kerning] = newValue }
-    }
-    public var linear: Value {
-        get { self[dynamicMember: \RareControl.linear] }
-        set { self[dynamicMember: \RareControl.linear] = newValue }
-    }
-    public var playback: Value {
-        get { self[dynamicMember: \RareControl.playback] }
-        set { self[dynamicMember: \RareControl.playback] = newValue }
-    }
+
+    public var tint: ColorRef? { get { self[dynamicMember: \Rare.tint] } set { self[dynamicMember: \Rare.tint] = newValue } }
+    public var markdown: String { get { self[dynamicMember: \RareText.markdown] } set { self[dynamicMember: \RareText.markdown] = newValue } }
+    public var markdownInk: ColorRef? { get { self[dynamicMember: \RareText.markdownInk] } set { self[dynamicMember: \RareText.markdownInk] = newValue } }
+    public var markdownLink: String { get { self[dynamicMember: \RareText.markdownLink] } set { self[dynamicMember: \RareText.markdownLink] = newValue } }
+    public var truncation: UInt8 { get { self[dynamicMember: \RareText.truncation] } set { self[dynamicMember: \RareText.truncation] = newValue } }
+    public var kerning: CGFloat { get { self[dynamicMember: \RareText.kerning] } set { self[dynamicMember: \RareText.kerning] = newValue } }
+    public var linear: Value { get { self[dynamicMember: \RareControl.linear] } set { self[dynamicMember: \RareControl.linear] = newValue } }
+    public var playback: Value { get { self[dynamicMember: \RareControl.playback] } set { self[dynamicMember: \RareControl.playback] = newValue } }
 
     public var pushesContent: Bool {
         guard let f = rare?.v.fx, !f.v.contentTransition.isEmpty else { return false }
@@ -1138,7 +1110,9 @@ struct RareLayout: StylePart {
 
     public init() {}
 
-    mutating func applyFont(_ key: PropKey, _ v: Value) {
+    mutating func applyFont(_ key: PropKey, _ v: Value) { Style.applyFont(key, v, to: &font) }
+
+    static func applyFont(_ key: PropKey, _ v: Value, to font: inout FontSpec) {
         switch key {
         case .font:
             if let size = v.asDouble, v.asString == nil { font.size = Style.fontSize(size) } else { font.style = v == .null ? nil : v.text }
@@ -1147,13 +1121,20 @@ struct RareLayout: StylePart {
         case .fontDesign: font.design = FontSpec.designCode(v)
         case .fontFeatures: font.featureSet = LoomFontFeatures.set(of: v)
         default:
-            if v.asString == "digits" {
-                font.monospaced = false
-                font.digits = true
-            } else {
-                font.monospaced = v == .null ? nil : v.isTruthy
-                font.digits = nil
-            }
+            if v.asString == "digits" { font.monospaced = false; font.digits = true }
+            else { font.monospaced = v == .null ? nil : v.isTruthy; font.digits = nil }
+        }
+    }
+
+    package static func applyInherited(_ key: PropKey, _ v: Value, font: inout FontSpec, fontSet: inout Bool, foreground: inout ColorRef?) {
+        switch key {
+        case .foreground: foreground = ColorRef.operand(v)
+        case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures: fontSet = true; applyFont(key, v, to: &font)
+        case .lineHeight, .lineHeightPoints:
+            fontSet = true
+            let n = v.asDouble.map { CGFloat($0) }.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+            if key == .lineHeight { font.lineHeightMultiple = n } else { font.lineHeightPoints = n }
+        default: break
         }
     }
 
@@ -1204,7 +1185,7 @@ struct RareLayout: StylePart {
         }
     }
 
-    mutating func apply(_ key: PropKey, _ v: Value) {
+    package mutating func apply(_ key: PropKey, _ v: Value) {
         switch key {
         case .text: text = v.text
         case .spacing: spacing = Style.finite(v)

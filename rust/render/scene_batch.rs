@@ -112,9 +112,9 @@ struct Painter<'a> {
     departing: Vec<bool>,
 }
 
-struct Trace {
-    verbs: Vec<u8>,
-    points: Vec<f32>,
+pub(super) struct Trace {
+    pub(super) verbs: Vec<u8>,
+    pub(super) points: Vec<f32>,
     bounds: Frame,
 }
 
@@ -232,7 +232,7 @@ fn parsed_key(text: &str, offset: [u64; 2]) -> u64 {
     hasher.finish()
 }
 
-fn build_trace(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<std::rc::Rc<Trace>> {
+pub(super) fn build_trace(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<std::rc::Rc<Trace>> {
     let path = loom_render::scene_strokes::path_prefix(data)?;
     let points = loom_render::scene_strokes::placed_points(&path.points, offset);
     let bounds = path_bounds(&path.verbs, &points, Affine::IDENTITY, true).ok()??;
@@ -1083,6 +1083,25 @@ impl Painter<'_> {
         canvas
     }
 
+    fn leaving_wave(
+        &self,
+        batch: &Batch<'_>,
+        at: usize,
+        item: usize,
+        offset: [f64; 2],
+        t: Affine,
+    ) -> Option<(usize, super::exit_groups::Wave)> {
+        if batch.hosted_depth != 0 || self.scene.exits.sources.is_empty() {
+            return None;
+        }
+        let key = stage(|s| s.frame.items.get(item).and_then(|item| super::exit_groups::outline_key(&item.shape)))?;
+        let element = self.scene.commands.get(at)?.element;
+        let before = self.scene.commands[..at].iter().rev();
+        let layer = before.take_while(|c| c.element == element && matches!(c.step, Step::Path { .. })).count();
+        let id = self.layout?.identity(element).0;
+        Some((item, super::exit_groups::Wave { id, layer, offset, t, key }))
+    }
+
     fn anchored(&self, element: u32, origin: [f64; 2], mut canvas: Canvas) -> Canvas {
         if canvas.transformed != Some(element)
             && even(canvas.t)
@@ -1898,7 +1917,12 @@ impl Painter<'_> {
                 let Some(trace) = parsed(data, offset) else {
                     return Ok(());
                 };
-                self.path(batch, canvas, frame, fits, fill, even_odd, stroke, &trace)
+                let item = stage(|s| s.frame.items.len());
+                self.path(batch, canvas, frame, fits, fill, even_odd, stroke, &trace)?;
+                if kind == Some(Kind::VoiceBlob) {
+                    batch.waves.extend(self.leaving_wave(batch, at, item, offset, canvas.t));
+                }
+                Ok(())
             }
             Step::Content(op) => {
                 if matches!(op, Op::Fill { color, .. } if color[3] * canvas.alpha <= 0.) {

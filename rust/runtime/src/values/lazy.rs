@@ -145,16 +145,25 @@ fn skip_bytes(cur: &mut &[u8]) -> Option<()> {
 
 #[inline(always)]
 fn skip_value_inline(cur: &mut &[u8]) -> Option<()> {
-    let (&tag, rest) = cur.split_first()?;
-    *cur = rest;
-    match tag {
-        0..=2 => Some(()),
-        3 | 4 => {
-            *cur = cur.get(8..)?;
+    match *cur {
+        [0..=2, rest @ ..] => {
+            *cur = rest;
             Some(())
         }
-        5 => skip_bytes(cur),
-        _ => skip_compound(tag, cur),
+        [3 | 4, rest @ ..] => {
+            *cur = rest.get(8..)?;
+            Some(())
+        }
+        [5, b0, b1, b2, b3, rest @ ..] => {
+            let n = u32::from_le_bytes([*b0, *b1, *b2, *b3]) as usize;
+            *cur = rest.get(n..)?;
+            Some(())
+        }
+        [tag, rest @ ..] => {
+            *cur = rest;
+            skip_compound(*tag, cur)
+        }
+        [] => None,
     }
 }
 
@@ -207,51 +216,75 @@ impl LazyBacking {
 }
 
 #[inline(always)]
+fn skip_fields<'a>(
+    cur: &mut &'a [u8],
+    backing: &LazyBacking,
+    from: usize,
+    to: usize,
+) -> Option<()> {
+    if backing.shaped_wire {
+        for _ in from..to {
+            skip_value_inline(cur)?;
+        }
+    } else {
+        for &klen in &backing.key_wire_lens[from..to] {
+            *cur = cur.get(klen as usize..)?;
+            skip_value_inline(cur)?;
+        }
+    }
+    Some(())
+}
+
+#[inline(always)]
 pub(crate) fn peek_two_slices<'a>(
     backing: &'a LazyBacking,
     row_index: usize,
     pos_a: Option<usize>,
     pos_b: Option<usize>,
 ) -> Option<(Option<&'a [u8]>, Option<&'a [u8]>)> {
-    let limit = match (pos_a, pos_b) {
-        (Some(a), Some(b)) => a.max(b),
-        (Some(a), None) => a,
-        (None, Some(b)) => b,
-        (None, None) => return Some((None, None)),
-    };
     let start = *backing.offsets.get(row_index)? as usize;
     let end = *backing.offsets.get(row_index + 1)? as usize;
     let mut cur = backing.bytes.get(start + 5..end)?;
-    let mut out_a = None;
-    let mut out_b = None;
-    if backing.shaped_wire {
-        for i in 0..=limit {
-            if pos_a == Some(i) {
-                out_a = Some(cur);
+    match (pos_a, pos_b) {
+        (None, None) => Some((None, None)),
+        (Some(a), None) => {
+            skip_fields(&mut cur, backing, 0, a)?;
+            if !backing.shaped_wire {
+                cur = cur.get(backing.key_wire_lens[a] as usize..)?;
             }
-            if pos_b == Some(i) {
-                out_b = Some(cur);
-            }
-            if i < limit {
-                skip_value_inline(&mut cur)?;
-            }
+            Some((Some(cur), None))
         }
-    } else {
-        let lens = &backing.key_wire_lens;
-        for (i, &klen) in lens[..=limit].iter().enumerate() {
-            cur = cur.get(klen as usize..)?;
-            if pos_a == Some(i) {
-                out_a = Some(cur);
+        (None, Some(b)) => {
+            skip_fields(&mut cur, backing, 0, b)?;
+            if !backing.shaped_wire {
+                cur = cur.get(backing.key_wire_lens[b] as usize..)?;
             }
-            if pos_b == Some(i) {
-                out_b = Some(cur);
+            Some((None, Some(cur)))
+        }
+        (Some(a), Some(b)) => {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            skip_fields(&mut cur, backing, 0, lo)?;
+            if !backing.shaped_wire {
+                cur = cur.get(backing.key_wire_lens[lo] as usize..)?;
             }
-            if i < limit {
+            let s_lo = cur;
+            let s_hi = if hi == lo {
+                s_lo
+            } else {
                 skip_value_inline(&mut cur)?;
+                skip_fields(&mut cur, backing, lo + 1, hi)?;
+                if !backing.shaped_wire {
+                    cur = cur.get(backing.key_wire_lens[hi] as usize..)?;
+                }
+                cur
+            };
+            if a <= b {
+                Some((Some(s_lo), Some(s_hi)))
+            } else {
+                Some((Some(s_hi), Some(s_lo)))
             }
         }
     }
-    Some((out_a, out_b))
 }
 
 #[inline(always)]

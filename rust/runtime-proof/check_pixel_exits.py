@@ -65,14 +65,14 @@ ZStack {
 '''
 
 
-def replay_exit(swift, native, name, body):
+def replay_exit(swift, native, name, body, first=()):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         source = root / "exit.loom"
         source.write_text(body)
         source.with_suffix(".mock.json").write_text(json.dumps(dict(
             width=160, height=80,
-            actions=[{"advance": 300}, {"handle": {"name": "hide", "args": []}},
+            actions=[{"advance": 300}, *first, {"handle": {"name": "hide", "args": []}},
                      {"advance": 50}, {"advance": 100}, {"advance": 150}, {"advance": 200}])))
         bundle = root / "0"
         subprocess.run([swift, "prepare", source, bundle], check=True)
