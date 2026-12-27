@@ -188,6 +188,7 @@ final class SpellingDictionaryTests: XCTestCase {
     func testIgnoredLettersStayInConditions() throws {
         let dictionary = try SpellingSamples.dictionary("SET UTF-8\nIGNORE ()]\nSFX S Y 2\nSFX S 0 en [^r]r\nSFX S 0 s [rn]\n", "2\nmeer/S\ntafel/S\nvaar\n")
         check(dictionary, right: "meers meeren va(ar)", wrong: "vaaren tafels tafelen")
+        check(try SpellingSamples.dictionary("SET UTF-8\nPFX P Y 2\nPFX P in im in[ao]\nPFX P 0 un [^i]\n", "2\ninact/P\nable/P\n"), right: "imact unable", wrong: "uninact imable act")
     }
 
     func testFlagsAreBytesNotLetters() throws {
