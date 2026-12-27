@@ -1,0 +1,323 @@
+state a = 1
+state b = 2
+state chosen = 0
+state open = true
+state items = [["id": 1, "name": "x"], ["id": 2, "name": "two"], ["id": 3, "name": "z"]]
+state log = []
+state s0 = 0
+state s1 = 1
+state s2 = 2
+state s3 = 3
+state s4 = 4
+state s5 = 5
+state s6 = 6
+state s7 = 7
+state s8 = 8
+state s9 = 9
+state s10 = 10
+state s11 = 11
+state s12 = 12
+state s13 = 13
+state s14 = 14
+state s15 = 15
+state s16 = 16
+state s17 = 17
+state s18 = 18
+state s19 = 19
+state s20 = 20
+state s21 = 21
+state s22 = 22
+state s23 = 23
+state s24 = 24
+state s25 = 25
+state s26 = 26
+state s27 = 27
+state s28 = 28
+state s29 = 29
+state s30 = 30
+state s31 = 31
+state s32 = 32
+state s33 = 33
+state s34 = 34
+state s35 = 35
+state s36 = 36
+state s37 = 37
+state s38 = 38
+state s39 = 39
+state s40 = 40
+state s41 = 41
+state s42 = 42
+state s43 = 43
+state s44 = 44
+state s45 = 45
+state s46 = 46
+state s47 = 47
+state s48 = 48
+state s49 = 49
+state s50 = 50
+state s51 = 51
+state s52 = 52
+state s53 = 53
+state s54 = 54
+state s55 = 55
+state s56 = 56
+state s57 = 57
+state s58 = 58
+state s59 = 59
+state s60 = 60
+state s61 = 61
+state s62 = 62
+state s63 = 63
+state s64 = 64
+state s65 = 65
+state s66 = 66
+state s67 = 67
+state s68 = 68
+state s69 = 69
+state s70 = 70
+state s71 = 71
+state s72 = 72
+state s73 = 73
+state s74 = 74
+state s75 = 75
+state s76 = 76
+state s77 = 77
+state s78 = 78
+state s79 = 79
+func twice(n) = "\(n)\(n)"
+func either(n) = open ? "\(n) \(a)" : "\(n) \(b)"
+func deep(n) = twice(n) + either(n)
+func size(name, left) = left > 0 ? size(name, left - 1) : "\(imageSize(name))"
+VStack(spacing: b) {
+    let first = "\(a)!"
+    let second = first + "\(b)"
+    let third = twice(second)
+    let fourth = chosen > 2 ? first : "\(chosen)"
+    HStack(spacing: chosen) {
+        Text(either(1)).opacity(b / 10)
+        Text(deep(first)).offset(x: a)
+        Text(twice(fourth) + third).padding(b).onChange(of: fourth) { log = slice(log + [first], -4) }
+        Text(join(["p", "q"].map(t => t + first + either(t)), " ")).offset(x: chosen)
+        if open { Text(twice(a) + first).frame(width: b) } else { Text(twice(b)).frame(width: a) }
+    }
+    .opacity(a / 10)
+    .onTap { log = slice(log + [second, chosen], -4) }
+    for item, i in items key item.id {
+        let label = "\(i) \(item.name)"
+        HStack(spacing: chosen) {
+            Text(label + first).opacity(b / 10)
+            Text(twice(label)).offset(x: a)
+            Text(either(item.name)).padding(chosen)
+            Text("\(imageSize(item.name))").padding(chosen)
+            Text(size(item.name, 2)).padding(chosen)
+            if open && i > 0 { Text(second).offset(x: chosen) }
+        }
+        .onTap { log = slice(log + [label, third], -4) }
+    }
+    if count(items) > 2 { Text("many \(count(items))").offset(x: a) } else { Text("few \(b)").offset(x: chosen) }
+    List { for item in items.filter(item => item.id > chosen) key item.id { Text("\(item.name) \(a)").offset(x: b) } }
+    VStack {
+        let w0 = "\(a)"
+        let w1 = "\(b) 1"
+        let w2 = "\(a) 2"
+        let w3 = w2 + "-"
+        let w4 = "\(a) 4"
+        let w5 = "\(b) 5"
+        let w6 = w5 + "-"
+        let w7 = "\(b) 7"
+        let w8 = "\(a) 8"
+        let w9 = w8 + "-"
+        let w10 = "\(a) 10"
+        let w11 = "\(b) 11"
+        let w12 = w11 + "-"
+        let w13 = "\(b) 13"
+        let w14 = "\(a) 14"
+        let w15 = w14 + "-"
+        let w16 = "\(a) 16"
+        let w17 = "\(b) 17"
+        let w18 = w17 + "-"
+        let w19 = "\(b) 19"
+        let w20 = "\(a) 20"
+        let w21 = w20 + "-"
+        let w22 = "\(a) 22"
+        let w23 = "\(b) 23"
+        let w24 = w23 + "-"
+        let w25 = "\(b) 25"
+        let w26 = "\(a) 26"
+        let w27 = w26 + "-"
+        let w28 = "\(a) 28"
+        let w29 = "\(b) 29"
+        let w30 = w29 + "-"
+        let w31 = "\(b) 31"
+        let w32 = "\(a) 32"
+        let w33 = w32 + "-"
+        let w34 = "\(a) 34"
+        let w35 = "\(b) 35"
+        let w36 = w35 + "-"
+        let w37 = "\(b) 37"
+        let w38 = "\(a) 38"
+        let w39 = w38 + "-"
+        let w40 = "\(a) 40"
+        let w41 = "\(b) 41"
+        let w42 = w41 + "-"
+        let w43 = "\(b) 43"
+        let w44 = "\(a) 44"
+        let w45 = w44 + "-"
+        let w46 = "\(a) 46"
+        let w47 = "\(b) 47"
+        let w48 = w47 + "-"
+        let w49 = "\(b) 49"
+        let w50 = "\(a) 50"
+        let w51 = w50 + "-"
+        let w52 = "\(a) 52"
+        let w53 = "\(b) 53"
+        let w54 = w53 + "-"
+        let w55 = "\(b) 55"
+        let w56 = "\(a) 56"
+        let w57 = w56 + "-"
+        let w58 = "\(a) 58"
+        let w59 = "\(b) 59"
+        let w60 = w59 + "-"
+        let w61 = "\(b) 61"
+        let w62 = "\(a) 62"
+        let w63 = w62 + "-"
+        let w64 = "\(a) 64"
+        let w65 = "\(b) 65"
+        let w66 = w65 + "-"
+        let w67 = "\(b) 67"
+        let w68 = "\(a) 68"
+        let w69 = w68 + "-"
+        let w70 = "\(a) 70"
+        let w71 = "\(b) 71"
+        let w72 = w71 + "-"
+        let w73 = "\(b) 73"
+        let w74 = "\(a) 74"
+        let w75 = w74 + "-"
+        let w76 = "\(a) 76"
+        let w77 = "\(b) 77"
+        let w78 = w77 + "-"
+        let w79 = "\(b) 79"
+        let w80 = "\(a) 80"
+        let w81 = w80 + "-"
+        let w82 = "\(a) 82"
+        let w83 = "\(b) 83"
+        let w84 = w83 + "-"
+        let w85 = "\(b) 85"
+        let w86 = "\(a) 86"
+        let w87 = w86 + "-"
+        let w88 = "\(a) 88"
+        let w89 = "\(b) 89"
+        let w90 = w89 + "-"
+        let w91 = "\(b) 91"
+        let w92 = "\(a) 92"
+        let w93 = w92 + "-"
+        let w94 = "\(a) 94"
+        let w95 = "\(b) 95"
+        let w96 = w95 + "-"
+        let w97 = "\(b) 97"
+        let w98 = "\(a) 98"
+        let w99 = w98 + "-"
+        let w100 = "\(a) 100"
+        let w101 = "\(b) 101"
+        let w102 = w101 + "-"
+        let w103 = "\(b) 103"
+        let w104 = "\(a) 104"
+        let w105 = w104 + "-"
+        let w106 = "\(a) 106"
+        let w107 = "\(b) 107"
+        let w108 = w107 + "-"
+        let w109 = "\(b) 109"
+        let w110 = "\(a) 110"
+        let w111 = w110 + "-"
+        let w112 = "\(a) 112"
+        let w113 = "\(b) 113"
+        let w114 = w113 + "-"
+        let w115 = "\(b) 115"
+        let w116 = "\(a) 116"
+        let w117 = w116 + "-"
+        let w118 = "\(a) 118"
+        let w119 = "\(b) 119"
+        let w120 = w119 + "-"
+        let w121 = "\(b) 121"
+        let w122 = "\(a) 122"
+        let w123 = w122 + "-"
+        Text(w0 + w62 + w63 + w64 + w123).offset(x: chosen)
+        VStack {
+            let p = w1 + "p"
+            Text(p + w123).offset(x: chosen)
+            VStack {
+                let q = p + "\(a)"
+                Text(q + p).offset(x: chosen)
+                VStack {
+                    let r = q + "\(b)"
+                    Text(r + q + p).offset(x: chosen)
+                    VStack {
+                        let s = r + "s"
+                        Text(s + r).offset(x: chosen)
+                        VStack {
+                            let t = s + "\(a)"
+                            Text(join([t, w2].map(u => u + s + w1), " ")).offset(x: chosen)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    VStack {
+        let x0 = "\(s0) \(s1)"
+        let x1 = "\(s2) \(s3)"
+        let x2 = "\(s4) \(s5)"
+        let x3 = "\(s6) \(s7)"
+        let x4 = "\(s8) \(s9)"
+        let x5 = "\(s10) \(s11)"
+        let x6 = "\(s12) \(s13)"
+        let x7 = "\(s14) \(s15)"
+        let x8 = "\(s16) \(s17)"
+        let x9 = "\(s18) \(s19)"
+        let x10 = "\(s20) \(s21)"
+        let x11 = "\(s22) \(s23)"
+        let x12 = "\(s24) \(s25)"
+        let x13 = "\(s26) \(s27)"
+        let x14 = "\(s28) \(s29)"
+        let x15 = "\(s30) \(s31)"
+        let x16 = "\(s32) \(s33)"
+        let x17 = "\(s34) \(s35)"
+        let x18 = "\(s36) \(s37)"
+        let x19 = "\(s38) \(s39)"
+        let x20 = "\(s40) \(s41)"
+        let x21 = "\(s42) \(s43)"
+        let x22 = "\(s44) \(s45)"
+        let x23 = "\(s46) \(s47)"
+        let x24 = "\(s48) \(s49)"
+        let x25 = "\(s50) \(s51)"
+        let x26 = "\(s52) \(s53)"
+        let x27 = "\(s54) \(s55)"
+        let x28 = "\(s56) \(s57)"
+        let x29 = "\(s58) \(s59)"
+        let x30 = "\(s60) \(s61)"
+        let x31 = "\(s62) \(s63)"
+        let x32 = "\(s64) \(s65)"
+        let x33 = "\(s66) \(s67)"
+        let x34 = "\(s68) \(s69)"
+        let x35 = "\(s70) \(s71)"
+        let x36 = "\(s72) \(s73)"
+        let x37 = "\(s74) \(s75)"
+        let x38 = "\(s76) \(s77)"
+        let x39 = "\(s78) \(s79)"
+        if open { Text(x0).offset(x: chosen) } else { Text(x1).offset(x: chosen) }
+        Text(x31 + x32).offset(x: chosen)
+        Text(x39).offset(x: chosen)
+    }
+}
+on first(n) { a = n }
+on second(n) { b = n }
+on chooses(n) { chosen = n % 5 }
+on opens(n) { open = n % 2 == 0 }
+on renames(n) { items[n % count(items)].name = "n\(n)" }
+on copies(n) { items = items.map(item => ["id": item.id, "name": item.name]) }
+on turns(n) { items = reverse(items) }
+on grows(n) { items = slice([["id": 10 + n, "name": "g\(n)"]] + items.filter(item => item.id != 10 + n), 0, 5) }
+on drops(n) { if count(items) > 1 { items = slice(items, 1) } }
+on both(n) { a = b; b = n; open = !open }
+on marks(n) { s0 = n; s62 = n; s63 = n + 1; s64 = n % 2 }
+on ends(n) { s1 = n % 3; s79 = n }

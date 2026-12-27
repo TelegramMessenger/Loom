@@ -138,7 +138,9 @@ impl<'a> Environment<'a> {
         colors: impl IntoIterator<Item = (&'s str, crate::display::Rgba)>,
     ) -> Result<Self> {
         let mut remaining = STATE_BYTES;
-        let mut palette = HashMap::new();
+        let colors = colors.into_iter();
+        let (lower, _) = colors.size_hint();
+        let mut palette = HashMap::with_capacity(lower.min(COLLECTION_LIMIT));
         for (name, rgba) in colors {
             if palette.len() == COLLECTION_LIMIT {
                 return Err(Error::Limit("theme entries"));

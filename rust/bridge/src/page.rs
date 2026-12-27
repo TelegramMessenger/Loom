@@ -13,6 +13,7 @@ use loom_runtime::{
     display::Grid,
     hashing::Map,
     host::{Kind, NamedBinding},
+    identity::InstanceId,
     layout::{
         box_model::Size,
         engine::TextAnswer,
@@ -34,6 +35,7 @@ struct ScrollPlaces {
 
 struct LivePage {
     scrolls: ScrollPlaces,
+    element_scratch: Vec<u8>,
     metrics: Measurements,
     library: std::sync::Arc<library::Library>,
     page: Page<'static>,
@@ -118,10 +120,11 @@ struct Hosted {
     asker: host::Asker,
     resources: u64,
     bytes: usize,
-    texts: Map<Box<[u8]>, TextAnswer>,
+    texts: Map<Box<[u8]>, (TextAnswer, Option<bool>)>,
     pictures: Map<Box<[u8]>, Size>,
     controls: Map<Box<[u8]>, Option<Size>>,
     scratch: Vec<u8>,
+    last_broke: Option<(InstanceId, Option<bool>)>,
 }
 
 impl Hosted {
@@ -133,6 +136,10 @@ impl Hosted {
 
     fn sizes(&self, kind: u32, request: Vec<u8>) -> Option<[f64; 2]> {
         input::size(&self.asker.ask(kind, request)?)
+    }
+
+    fn text_sizes(&self, request: Vec<u8>) -> Option<([f64; 2], Option<bool>)> {
+        input::text_size(&self.asker.ask(host::TEXT, request)?)
     }
 
     fn charge(&mut self, size: usize) {
@@ -158,17 +165,20 @@ impl Hosted {
         self.scratch.extend_from_slice(&width.to_le_bytes());
         self.scratch.extend_from_slice(&item.line_limit.to_le_bytes());
         host::append_element(session, item.instance, &mut self.scratch)?;
-        if let Some(&known) = self.texts.get(self.scratch.as_slice()) {
-            return Some(known);
+        let id = session.instances().get(item.instance as usize).map(|i| i.identity);
+        if let Some(&(answer, broke)) = self.texts.get(self.scratch.as_slice()) {
+            self.last_broke = id.map(|id| (id, broke));
+            return Some(answer);
         }
-        let [width, height] = self.sizes(host::TEXT, self.scratch.clone())?;
+        let ([width, height], broke) = self.text_sizes(self.scratch.clone())?;
         let answer = TextAnswer {
             size: Size { width, height },
             reusable: true,
         };
         let key: Box<[u8]> = self.scratch.as_slice().into();
         self.charge(key.len());
-        self.texts.insert(key, answer);
+        self.texts.insert(key, (answer, broke));
+        self.last_broke = id.map(|id| (id, broke));
         Some(answer)
     }
 
@@ -177,13 +187,22 @@ impl Hosted {
         self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
         self.scratch.extend_from_slice(&1i64.to_le_bytes());
         host::append_title(title, size, weight, &mut self.scratch)?;
-        if let Some(&known) = self.texts.get(self.scratch.as_slice()) {
+        if let Some(&(known, _)) = self.texts.get(self.scratch.as_slice()) {
             return Some(known.size.width);
         }
-        let [width, height] = self.sizes(host::TEXT, self.scratch.clone())?;
+        let ([width, height], broke) = self.text_sizes(self.scratch.clone())?;
         let key: Box<[u8]> = self.scratch.as_slice().into();
         self.charge(key.len());
-        self.texts.insert(key, TextAnswer { size: Size { width, height }, reusable: true });
+        self.texts.insert(
+            key,
+            (
+                TextAnswer {
+                    size: Size { width, height },
+                    reusable: true,
+                },
+                broke,
+            ),
+        );
         Some(width)
     }
 
@@ -378,6 +397,22 @@ impl TextHost for Measurements {
         self.hosted.is_some()
     }
 
+    fn page_text_uses_session(&self) -> bool {
+        self.hosted.is_some()
+    }
+
+    fn page_image_uses_session(&self) -> bool {
+        self.hosted.is_some()
+    }
+
+    fn text_broke(&mut self, id: InstanceId) -> Option<bool> {
+        self.hosted
+            .as_ref()?
+            .last_broke
+            .filter(|&(known, _)| known == id)
+            .and_then(|(_, broke)| broke)
+    }
+
     fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _: loom_runtime::model::Value) -> TextAnswer {
         if let Some(answer) = self.hosted.as_mut().and_then(|h| h.text(&item, width, session)) {
             return answer;
@@ -544,6 +579,7 @@ fn configured(
                 (
                     LivePage {
                         scrolls: ScrollPlaces::default(),
+                        element_scratch: Vec::new(),
                         page,
                         surface,
                         metrics: host,
@@ -566,14 +602,14 @@ fn wallpaper(value: Input<'_>) -> Option<(loom_runtime::display::HostWallpaper, 
     let &[kind, phase, rotation, intensity, width, height, colors] = list(value)? else {
         return None;
     };
+    let unit = |n| number(n).filter(|n| (0.0..=1.0).contains(n));
     let colors = list(colors)?
         .iter()
         .map(|&color| {
-            let parts = list(color)?
-                .iter()
-                .map(|&n| number(n).filter(|n| (0.0..=1.0).contains(n)))
-                .collect::<Option<Vec<_>>>()?;
-            parts.try_into().ok()
+            let &[r, g, b, a] = list(color)? else {
+                return None;
+            };
+            Some([unit(r)?, unit(g)?, unit(b)?, unit(a)?])
         })
         .collect::<Option<Vec<[f64; 4]>>>()?;
     let finite = |n| number(n).filter(|n| n.is_finite());
@@ -635,11 +671,10 @@ pub(crate) fn open_hosted(
                 let colors = colors
                     .iter()
                     .map(|&(name, color)| {
-                        let parts = list(color)?
-                            .iter()
-                            .map(|&n| number(n))
-                            .collect::<Option<Vec<_>>>()?;
-                        Some((name, parts.try_into().ok()?))
+                        let &[r, g, b, a] = list(color)? else {
+                            return None;
+                        };
+                        Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
                     })
                     .collect::<Option<Vec<(&str, [f64; 4])>>>()?;
                 let (backdrop, phase) = wallpaper(backdrop)?;
@@ -653,30 +688,24 @@ pub(crate) fn open_hosted(
                         pictures: Map::default(),
                         controls: Map::default(),
                         scratch: Vec::with_capacity(512),
+                        last_broke: None,
                     }),
                     ..Default::default()
                 };
-                let page = Page::open_scene_only_with_environment(
+                let page = Page::open_hosted_with_environment(
                     document,
                     access,
                     &initial,
                     &bindings,
                     library.environment().with_palette(colors).ok()?,
                     surface,
+                    edges,
+                    (backdrop, phase),
                     &mut metrics,
-                )
-                .and_then(|mut page| {
-                    page.set_native_loops();
-                    page.set_host_insets(edges).map_err(loom_runtime::session::OpenError::Runtime)?;
-                    if edges.is_some() || backdrop != loom_runtime::display::HostWallpaper::Plain {
-                        page.set_wallpaper(backdrop, phase);
-                        page.step(&[], &[], surface, &mut metrics)
-                            .map_err(loom_runtime::session::OpenError::Runtime)?;
-                    }
-                    Ok(page)
-                });
+                );
                 Some(page.map(|page| LivePage {
                     scrolls: ScrollPlaces::default(),
+                    element_scratch: Vec::new(),
                     page,
                     surface,
                     metrics,
@@ -699,6 +728,41 @@ pub(crate) fn element(id: u64, instance: u32) -> LoomBridgeAnswer {
     bytes(|| {
         with_page_snapshot(id, |snapshot| host::shown_element(&snapshot, instance)).flatten()
     })
+}
+
+pub(crate) fn element_into(id: u64, instance: u32, dst: &mut [u8]) -> LoomBridgeAnswer {
+    let Some(handle) = find::<PageHandle>(id) else {
+        return super::REFUSED_ANSWER;
+    };
+    let Ok(mut guard) = handle.try_lock() else {
+        return super::REFUSED_ANSWER;
+    };
+    let Some(live) = guard.as_mut() else {
+        return super::REFUSED_ANSWER;
+    };
+    let mut scratch = std::mem::take(&mut live.element_scratch);
+    let ok = live
+        .page
+        .snapshot()
+        .ok()
+        .and_then(|snapshot| host::shown_element_into(&snapshot, instance, &mut scratch))
+        .is_some();
+    if !ok {
+        live.element_scratch = scratch;
+        return super::REFUSED_ANSWER;
+    }
+    if scratch.len() <= dst.len() {
+        let length = scratch.len();
+        dst[..length].copy_from_slice(&scratch);
+        live.element_scratch = scratch;
+        return LoomBridgeAnswer {
+            id: 0,
+            length,
+            state: super::DONE,
+        };
+    }
+    drop(guard);
+    bytes(|| Some(scratch))
 }
 
 pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
@@ -1119,10 +1183,12 @@ fn perform(
             hosted.texts.clear();
             hosted.pictures.clear();
             hosted.controls.clear();
+            hosted.last_broke = None;
         }
         hosted.asker
     });
     live.page.set_scene_only(!matches!(output, Output::Display));
+    live.page.set_skip_exits(!matches!(output, Output::Display));
     let snap = live
         .page
         .step(events, scrolls, surface, &mut live.metrics)
