@@ -279,7 +279,8 @@ extension LoomTextEditor {
     }
 
     func hitIsUpstream(_ point: CGPoint, _ index: Int) -> Bool {
-        isSoftLineStart(index) && point.y - textOriginY < caretRectInContainer(at: index).minY
+        let at = inContainer(point), caret = caretRectInContainer(at: index), other = caretRectInContainer(at: index, upstream: true)
+        return isSoftLineStart(index) ? at.y < caret.minY : abs(at.x - other.minX) < abs(at.x - caret.minX)
     }
 
     public func rect(for proposedRange: NSRange) -> (rect: CGRect, range: NSRange)? {

@@ -421,6 +421,24 @@ final class PortableTextEditorTests: XCTestCase {
         }
     }
 
+    func testAClickPutsTheCaretBesideTheLetterWhereDirectionsMeet() {
+        for text in ["we met דוד ורות today", "שלום we met ורות", "שלום 2026 עולם abc", "abc שלום def", "one two three four five six שלום עולם seven eight nine ten טוב"] {
+            editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))
+            for index in 0..<editor.length where (text as NSString).character(at: index) != 32 {
+                let box = editor.lines.segments(of: NSRange(location: index, length: 1))[0].bounds.offsetBy(dx: editor.textInset.width, dy: editor.textOriginY)
+                for x in [box.minX + box.width * 0.2, box.maxX - box.width * 0.2] {
+                    let point = CGPoint(x: x, y: box.midY), found = editor.index(at: point), upstream = editor.hitIsUpstream(point, found)
+                    let caret = editor.caretRectInContainer(at: found, upstream: upstream).offsetBy(dx: editor.textInset.width, dy: editor.textOriginY)
+                    XCTAssertLessThanOrEqual(abs(caret.midX - x), box.width * 0.5 + 1, "\(text) \(index) \(x - box.minX)")
+                    XCTAssertEqual(caret.midY, box.midY, accuracy: 2, "\(text) \(index) \(x - box.minX)")
+                }
+            }
+        }
+        editor.setAttributedText(NSAttributedString(string: "hello\n", attributes: editor.typingAttributes))
+        let below = CGPoint(x: 150, y: editor.caretRect(at: 6).midY)
+        XCTAssertEqual([editor.index(at: below), editor.hitIsUpstream(below, 6) ? 1 : 0], [6, 0])
+    }
+
     func testTheViewShowsTextSelectionAndCaret() throws {
         XCTAssertNil(drawn)
         XCTAssertEqual(shapes.map(\.frame), [editor.caretRect(at: 0)])
