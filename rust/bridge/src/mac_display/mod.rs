@@ -236,6 +236,7 @@ impl Presenter {
         let mut occurrences = HashMap::new();
         let mut stencil_starts = HashMap::new();
         let mut clip_fill = None;
+        let mut toggle_shadow = None;
         let page = PagePaint::new(s.session);
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
@@ -354,6 +355,16 @@ impl Presenter {
                     ];
                     node.pixels = Some(image.clone());
                 }
+                Step::Fill { shell, color } if item.kind == Kind::Toggle as u8
+                    && shell.radii.iter().all(|&radius| radius == shell.radii[0]) =>
+                {
+                    style.kind = 30;
+                    style.shell(shell);
+                    style.color = color;
+                    if let Some((_, shadow)) = toggle_shadow.take().filter(|(index, _)| *index == i) {
+                        style.args = shadow;
+                    }
+                }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::TextField as u8
                         && color == s.layout.theme.token("surface")
@@ -408,6 +419,17 @@ impl Presenter {
                     offset,
                     radius,
                 } => {
+                    if item.kind == Kind::Toggle as u8
+                        && color[..3] == [0.; 3]
+                        && shell.radii.iter().all(|&radius| radius == shell.radii[0])
+                        && scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Fill { shell: fill, .. } if fill == shell)
+                        })
+                    {
+                        toggle_shadow = Some((i + 1, [offset[0], -offset[1], radius, color[3], 0., 0.]));
+                        continue;
+                    }
                     style.kind = 3;
                     style.shell(shell);
                     style.color = color;

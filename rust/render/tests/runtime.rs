@@ -191,6 +191,13 @@ fn solid_batches_validate_every_layer_and_operation() {
     assert_eq!(bound.hosted_picture(layer.instance).unwrap().handle, 1);
     assert!(bound.hosted_picture(layer.instance + 1).is_none());
     assert_eq!(Input::Runtime(bound).validated_solid_clip(), Ok(None));
+    let exit = loom_render::bindings::Prepared {
+        departing_pictures: &[(true, picture)],
+        ..Default::default()
+    };
+    assert_eq!(Input::Runtime(RuntimeFrame {
+        display: &display, resources: &exit,
+    }).validated_solid_clip(), Ok(None));
     display.layers[1].clip.x = 1.;
     assert_eq!(solid(&display), Ok(None));
     display.layers[1].clip.x = 0.;

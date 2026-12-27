@@ -213,7 +213,9 @@ impl TextHost for DesktopMeasurer {
                 (size, weight)
             });
             if let Some(size) = self.pictures.natural(name, look) {
-                return size;
+                let mark = loom_render::page_paint::checkmark_name(session.values(), props)
+                    .and_then(|name| self.pictures.natural(name, None));
+                return loom_render::placement::checkbox_size(size, mark);
             }
         }
         let side = || {

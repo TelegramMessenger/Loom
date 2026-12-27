@@ -214,6 +214,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             ink.lineWidth = s->args[0];
             break;
         }
+        case 30:
+            layer.backgroundColor = color;
+            layer.cornerRadius = s->radii[0];
+            layer.shadowColor = NSColor.blackColor.CGColor;
+            layer.shadowOffset = CGSizeMake(s->args[0],s->args[1]);
+            layer.shadowRadius = s->args[2];
+            layer.shadowOpacity = s->args[3];
+            break;
         case 3: case 7:
             layer.shadowColor = color;
             layer.shadowOpacity = 1;

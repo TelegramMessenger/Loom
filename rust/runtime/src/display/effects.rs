@@ -522,6 +522,7 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
         color[3] = alpha;
     }
     Ok(super::GlassStyle {
+        baked: fields.input("material")?.text() == Some("glass") && fields.input("look")?.text() == Some("baked"),
         lens: fields.input("material")?.text() == Some("glass") && fields.input("look")?.text() != Some("baked") && !flag("forceBlur", false)?,
         dark,
         follows_system: !matches!(appearance.text(), Some("dark" | "light" | "chrome")),

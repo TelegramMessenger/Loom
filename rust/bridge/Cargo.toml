@@ -22,3 +22,4 @@ loom-vectors = { path = "../vectors" }
 loom-text-tools = { path = "../text-tools" }
 loom-shader-program = { path = "../shader-program" }
 loom-wire-bytes = { path = "../wire-bytes" }
+loom-svg = { path = "../svg" }

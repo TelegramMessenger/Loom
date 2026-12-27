@@ -220,6 +220,12 @@ pub(super) fn crossing(a: Frame, b: Frame) -> Frame {
     Frame { x, y, width, height }
 }
 
+fn layer_clip(frame: Frame) -> Frame {
+    let right = frame.x + frame.width;
+    let bottom = frame.y + frame.height;
+    Frame { width: right - frame.x, height: bottom - frame.y, ..frame }
+}
+
 fn crossing_axis(a: f64, a_size: f64, b: f64, b_size: f64) -> (f64, f64) {
     let a_end = a + a_size;
     let b_end = b + b_size;
@@ -238,6 +244,17 @@ fn crossing_axis(a: f64, a_size: f64, b: f64, b_size: f64) -> (f64, f64) {
 mod crossing_tests {
     use super::{crossing, empty};
     use crate::model::Frame;
+
+    #[test]
+    fn layer_clip_uses_the_distance_between_absolute_edges() {
+        let viewport = Frame { x: 0., y: 0., width: 1024., height: 2048. };
+        let frame = Frame { x: 590., y: 1235., width: 180. * 0.33, height: 12.6 };
+        let bounded = crossing(viewport, frame);
+        assert_eq!(bounded.width.to_bits(), frame.width.to_bits());
+        let clip = super::layer_clip(bounded);
+        assert_eq!(clip.width.to_bits(), (649.4_f64 - 590.).to_bits());
+        assert_eq!(clip.height.to_bits(), (1247.6_f64 - 1235.).to_bits());
+    }
 
     #[test]
     fn crossing_preserves_the_smallest_positive_width() {
@@ -542,7 +559,7 @@ impl PageLayout {
                 let instance = self.instance_of(e);
                 swipe.buttons(frame, |clip,shell,color| {
                     if into.layers.len() >= MAX_LAYERS { into.overflow=true; return; }
-                    into.layers.push(DisplayLayer {element:e,instance,frame:shell.frame,clip:crossing(scope.clip,clip),opacity:1.,ops:into.ops.len() as u32});
+                    into.layers.push(DisplayLayer {element:e,instance,frame:shell.frame,clip:layer_clip(crossing(scope.clip,clip)),opacity:1.,ops:into.ops.len() as u32});
                     into.ops.push(Op::Fill {frame:shell.frame,color,radius:shell.radii[0],ellipse:false});
                 });
                 let shift=super::Affine::moved(swipe.offset(),0.);
@@ -665,7 +682,7 @@ impl PageLayout {
         for (layer, place) in into.layers[held..].iter_mut().zip(&mut into.places[held..]) {
             place.at = [place.at[0] + by[0], place.at[1] + by[1]];
             let [x, y] = along(place.at, above);
-            (layer.frame.x, layer.frame.y, layer.clip) = (x, y, scope.clip);
+            (layer.frame.x, layer.frame.y, layer.clip) = (x, y, layer_clip(scope.clip));
             layer.ops = (op - from + start) as u32;
             if into.renumbered {
                 layer.instance = self.instance_of(layer.element);
@@ -687,7 +704,7 @@ impl PageLayout {
                     let clipper = clipper as usize - first + held;
                     let around = into.layers[clipper];
                     into.places[at].clipper = clipper as u32;
-                    into.layers[at].clip = crossing(around.clip, around.frame);
+                    into.layers[at].clip = layer_clip(crossing(around.clip, around.frame));
                 }
             }
         } else if scope.clipper != NIL {
@@ -731,7 +748,7 @@ impl PageLayout {
                 element: e,
                 instance: self.instance_of(e),
                 frame,
-                clip,
+                clip: layer_clip(clip),
                 opacity: paint.opacity,
                 ops: into.ops.len() as u32,
             });

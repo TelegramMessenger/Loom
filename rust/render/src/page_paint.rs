@@ -57,6 +57,19 @@ impl<'a> PagePaint<'a> {
             .ok_or(Error::Index)
     }
 
+    pub(crate) fn checkmark(
+        &self,
+        layer: &DisplayLayer,
+    ) -> Result<Option<(&'a str, bool, bool)>, Error> {
+        let props = self.properties(layer)?;
+        let Some(name) = checkmark_name(self.values, props) else {
+            return Ok(None);
+        };
+        let selected = self.values.double(last(props, 30)).unwrap_or_default() != 0.;
+        let clipped = self.values.truth(last(props, 42)).map_err(|_| Error::Index)?;
+        Ok(Some((name, selected, clipped)))
+    }
+
     pub fn image_name(&self, layer: &DisplayLayer) -> Result<Option<&'a str>, Error> {
         match last(self.properties(layer)?, 29) {
             Value::String(id) => self.values.string(id).map(Some).map_err(|_| Error::Index),
@@ -315,6 +328,13 @@ impl<'a> PagePaint<'a> {
         }
         fitted(layer.frame, radii, curve)
     }
+}
+
+pub fn checkmark_name<'a>(values: Values<'a>, props: &[EvaluatedProperty]) -> Option<&'a str> {
+    let Value::String(id) = last(props, 140) else {
+        return None;
+    };
+    values.string(id).ok().filter(|name| !name.is_empty())
 }
 
 fn last(props: &[EvaluatedProperty], key: u16) -> Value {

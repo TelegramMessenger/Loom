@@ -84,9 +84,16 @@ fn animation(name: &str, edge: u32, seconds: f64) -> Option<(u32, u32, Vec<u8>)>
     let mut parts = name.strip_prefix("lottie:")?.split(':');
     let file = parts.next()?;
     let (mut menu, mut once, mut still_frame, mut looping) = (false, false, false, false);
-    for (index, flag) in parts.enumerate() {
+    let mut flags = parts.enumerate();
+    while let Some((index, flag)) = flags.next() {
         match flag {
             "menu" if index == 0 => menu = true,
+            "recolor" => {
+                flags.next()?.1.parse::<u32>().ok()?;
+                if flags.next().is_some() {
+                    return None;
+                }
+            }
             "once" => once = true,
             "still" => still_frame = true,
             "loop" => looping = true,

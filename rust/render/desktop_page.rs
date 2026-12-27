@@ -36,6 +36,7 @@ pub struct NativePage {
     blocks: Vec<resources::ShapedText>,
     pictures: resources::NamedPictures,
     slots: Vec<(u32, super::Picture)>,
+    exits: loom_render::hosted_exit::Exits,
 }
 
 fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
@@ -92,6 +93,8 @@ impl NativePage {
 
     fn prepare_slots(
         slots: &mut Vec<(u32, super::Picture)>,
+        exits: &mut loom_render::hosted_exit::Exits,
+        leaving: &mut Vec<(bool, super::Picture)>,
         pictures: &mut resources::NamedPictures,
         snapshot: &Snapshot<'_, '_>,
         mut missing: impl FnMut(&str) -> Result<(), String>,
@@ -99,7 +102,9 @@ impl NativePage {
     ) -> Result<(), String> {
         use loom_render::{geometry::Affine, placement::Placement, runtime::Size};
         slots.clear();
+        leaving.clear();
         pictures.begin_slots();
+        exits.begin(snapshot).map_err(|e| format!("hosted exits: {e:?}"))?;
         let paint = PagePaint::new(snapshot.session);
         let scale = snapshot.layout.layout.scale;
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
@@ -119,6 +124,22 @@ impl NativePage {
             };
             let style = snapshot.layout.paint(layer.element);
             let current = packed(snapshot.layout.theme.color(style.foreground, "text"), 1.);
+            let index = layer.instance as usize;
+            let mut remember = |picture| {
+                if let Some(departure) = snapshot.layout.departure(index, index, 0.) {
+                    let saved = loom_render::hosted_exit::MediaFrame {
+                        source: slot.source.to_string(),
+                        mode: mode.to_string(),
+                        current,
+                        width: frame.width,
+                        height: frame.height,
+                        picture,
+                        sinks: departure.sinks,
+                    };
+                    exits.remember(departure, saved).map_err(|e| format!("hosted exits: {e:?}"))?;
+                }
+                Ok::<_, String>(())
+            };
             let image = super::media::named_pictures::slot_picture(
                 &slot.source,
                 mode,
@@ -129,6 +150,7 @@ impl NativePage {
                 current,
             );
             if image.id == 0 {
+                remember(None)?;
                 missing(&slot.source)?;
                 continue;
             }
@@ -174,9 +196,23 @@ impl NativePage {
                 return Err(format!("hosted placement {}", slot.source));
             }
             if let Some(picture) = picture {
+                remember(Some(picture))?;
                 slots.push((layer.instance, picture));
             }
         }
+        exits.sample(|saved, picture| {
+            let image = super::media::named_pictures::slot_picture(
+                &saved.source, &saved.mode, saved.width, saved.height, scale, snapshot.seconds, saved.current,
+            );
+            if image.id == 0 {
+                return missing(&saved.source);
+            }
+            pictures.retain_host_image(image);
+            let mut picture = picture.ok_or_else(|| format!("hosted exit {}", saved.source))?;
+            picture.handle = image.id;
+            leaving.push((saved.sinks, picture));
+            Ok(())
+        })?;
         slots.sort_unstable_by_key(|p| p.0);
         Ok(())
     }
@@ -188,8 +224,11 @@ impl NativePage {
     ) -> Result<(), Error> {
         self.prepare_resources(snapshot, false)
             .map_err(|(_, error)| error)?;
+        if self.public.is_some() {
+            self.exits = Default::default();
+        }
         let visible = protection::snapshot(snapshot, self.public.as_ref());
-        Self::prepare_slots(&mut self.slots, &mut self.pictures, &visible, |_| Ok(()), bound)
+        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.pictures, &visible, |_| Ok(()), bound)
             .map_err(|_| Error::Resource)
     }
 
@@ -210,7 +249,7 @@ impl NativePage {
         if self.public.is_some() {
             return Err("protected capture".into());
         }
-        Self::prepare_slots(&mut self.slots, &mut self.pictures, snapshot, missing, |_| false)?;
+        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.pictures, snapshot, missing, |_| false)?;
         Ok(self.resources.scene(
             snapshot,
             Prepared {

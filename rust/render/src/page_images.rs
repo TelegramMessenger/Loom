@@ -157,6 +157,10 @@ impl PageImages {
                 let place =
                     transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 let drawing = &mut self.drawings[slot];
+                let mark = page.checkmark(layer)?;
+                if let Some((_, _, clipped)) = mark {
+                    drawing.center_checkmark(&mut request, &asset, clipped);
+                }
                 drawing.prepare(
                     Picture {
                         handle: asset.handle,
@@ -173,6 +177,13 @@ impl PageImages {
                     snapshot.layout.layout.scale,
                     asset.viewport,
                 )?;
+                if let Some((name, true, _)) = mark {
+                    request.name = name.into();
+                    request.shape = crate::list::BoxShape { frame, ..Default::default() };
+                    if let Some(overlay) = resolve(&mut request, Some(layer.instance))? {
+                        drawing.push_checkmark(request, overlay)?;
+                    }
+                }
                 total += drawing.list().commands.len();
                 if total > MAX_COMMANDS {
                     return Err(Error::Limit);

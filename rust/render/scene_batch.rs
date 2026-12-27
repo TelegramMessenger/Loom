@@ -1,5 +1,7 @@
 #[path = "slider_fill.rs"]
 mod slider_fill;
+#[path = "baked_glass.rs"]
+mod baked_glass;
 #[path = "segment_titles.rs"]
 mod segment_titles;
 use super::super as host;
@@ -1463,6 +1465,9 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         style: GlassStyle,
     ) -> Result<(), Error> {
+        if style.baked && self.scene.allows_lenses() {
+            return self.baked(batch, canvas, range, style.dark);
+        }
         if self.lens(batch, canvas, range.clone(), style) {
             return Ok(());
         }
