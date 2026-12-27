@@ -371,7 +371,9 @@ impl PageLayout {
     pub(crate) fn watch(&mut self, element: u32, next: Option<Watched>) {
         match next {
             Some(next) => {
-                self.watched.insert(element, next);
+                if self.watched.insert(element, next).is_none() {
+                    self.layout.tree.forget_reach(element);
+                }
             }
             None if self.watched.is_empty() => {}
             None => {

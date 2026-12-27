@@ -498,3 +498,49 @@ fn symbols_keep_their_picture_while_a_page_scrolls() {
     let back = show(surface, -200.);
     assert_eq!((back.len(), back.intersection(&sharp).count()), (2, 1));
 }
+
+#[test]
+fn a_roll_turns_the_digits_in_and_ends_as_the_plain_text() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d04000c0006616d6f756e740524312e32350770656e64696e67026174066c696e656172086475726174696f6e0574",
+        "75726e730563757276650a6d6f6e6f73706163656407236666303030300a746f704c656164696e6700030105020301040300",
+        "000201010006010101020003040003040005050c050304060708000203000600010019000328ac0005091200050a1b000302",
+        "ad0101000200030200050b0a0003c8010b00035001000100000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(100., 40., 2.).unwrap();
+    let mut measure = DesktopMeasurer::new(2.);
+    let mut surface = PageSurface { viewport: Size { width: 100., height: 40. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut native = NativePage::default();
+    let mut shown = |amount: &str, pending, at, now| {
+        surface.now = now;
+        let state = [StateInput::Text(amount), StateInput::Bool(pending), StateInput::Double(at)];
+        let events: Vec<_> = state.into_iter().enumerate().map(|(slot, value)| PageEvent::Set(SlotId(slot as u32), value)).collect();
+        let snapshot = page.step(&events, &[], surface, &mut measure).unwrap();
+        let moves_on = snapshot.moves_on;
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        (capture.expose().unwrap(), moves_on)
+    };
+    let (zeros, _) = shown("$0.00", false, 0., 1.);
+    let (plain, _) = shown("$1.25", false, 0., 2.);
+    let (other, _) = shown("$1.26", false, 0., 3.);
+    assert!(shown("$1.25", true, 0., 4.) == (zeros.clone(), false));
+    assert!(shown("$1.25", false, 5., 5.) == (zeros.clone(), true));
+    let (rolling, moves_on) = shown("$1.25", false, 5., 6.);
+    assert!(moves_on && rolling != plain && rolling != zeros);
+    assert!((0..80).all(|y| (0..24).all(|x| rolling.get_pixel(x, y) == plain.get_pixel(x, y))));
+    assert!(shown("$1.25", false, 5., 7.) == (plain.clone(), false));
+    assert!(shown("$1.25", false, 8., 9.).0 == rolling);
+    assert!(shown("$1.26", false, 8., 9.1).0 == other);
+    assert!(shown("$1.26", false, 8., 9.2).0 == other);
+    assert!(shown("$1.25", false, 11., 12.).0 == rolling);
+    let mut hosted = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    hosted.set_native_loops();
+    let start = [PageEvent::Set(SlotId(2), StateInput::Double(surface.now))];
+    assert!(!hosted.step(&start, &[], surface, &mut measure).unwrap().moves_on);
+}

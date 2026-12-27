@@ -656,15 +656,17 @@ pub(crate) fn open_hosted(
                     .copied()
                     .map(binding)
                     .collect::<Option<Vec<_>>>()?;
-                let initial = list(slots)?
-                    .iter()
-                    .map(|&slot| {
-                        let &[id, value] = list(slot)? else {
-                            return None;
-                        };
-                        Some((SlotId(integer(id)?), value))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
+                let mut initial = Vec::new();
+                let mut streamed = Vec::new();
+                for &slot in list(slots)? {
+                    match list(slot)? {
+                        &[id, value] => initial.push((SlotId(integer(id)?), value)),
+                        &[id, Input::Null, total] => {
+                            streamed.push((SlotId(integer(id)?), integer(total)?))
+                        }
+                        _ => return None,
+                    }
+                }
                 let Input::Record(colors) = colors else {
                     return None;
                 };
@@ -692,17 +694,49 @@ pub(crate) fn open_hosted(
                     }),
                     ..Default::default()
                 };
-                let page = Page::open_hosted_with_environment(
-                    document,
-                    access,
-                    &initial,
-                    &bindings,
-                    library.environment().with_palette(colors).ok()?,
-                    surface,
-                    edges,
-                    (backdrop, phase),
-                    &mut metrics,
-                );
+                let env = library.environment().with_palette(colors).ok()?;
+                let page = if streamed.is_empty() {
+                    Page::open_hosted_with_environment(
+                        document,
+                        access,
+                        &initial,
+                        &bindings,
+                        env,
+                        surface,
+                        edges,
+                        (backdrop, phase),
+                        &mut metrics,
+                    )
+                } else {
+                    let mut fetch =
+                        |slot: SlotId, start: usize, count: usize, buf: &mut Vec<u8>| -> bool {
+                            let (Ok(start), Ok(count)) =
+                                (u32::try_from(start), u32::try_from(count))
+                            else {
+                                return false;
+                            };
+                            let mut req = Vec::with_capacity(12);
+                            req.extend_from_slice(&u32::from(slot.0).to_le_bytes());
+                            req.extend_from_slice(&start.to_le_bytes());
+                            req.extend_from_slice(&count.to_le_bytes());
+                            asker.ask_into(host::SLOT_CHUNK, req, buf)
+                        };
+                    Page::open_hosted_with_chunks(
+                        document,
+                        access,
+                        &initial,
+                        Some(loom_runtime::session::StreamedSlots {
+                            slots: &streamed,
+                            fetch: &mut fetch,
+                        }),
+                        &bindings,
+                        env,
+                        surface,
+                        edges,
+                        (backdrop, phase),
+                        &mut metrics,
+                    )
+                };
                 Some(page.map(|page| LivePage {
                     scrolls: ScrollPlaces::default(),
                     element_scratch: Vec::new(),

@@ -9,6 +9,8 @@ mod desktop_quotes;
 mod desktop_counter;
 #[path = "desktop_letters.rs"]
 mod desktop_letters;
+#[path = "desktop_roll.rs"]
+mod desktop_roll;
 #[path = "desktop_morph.rs"]
 mod desktop_morph;
 #[path = "desktop_rows.rs"]
@@ -50,6 +52,7 @@ pub struct NativePage {
     palette: Option<(u64, loom_render::runtime::Theme)>,
     labels: desktop_morph::Labels,
     letters: desktop_letters::Letters,
+    rolls: desktop_roll::Rolls,
     counters: desktop_counter::Counters,
     pictures: resources::NamedPictures,
     slots: Vec<(u32, super::Picture)>,
@@ -354,6 +357,7 @@ impl NativePage {
             self.text_cache.begin(env);
             self.labels.begin(env);
             self.letters.begin();
+            self.rolls.begin(snapshot.session_id);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, snapshot).map_err(|e| ("step labels".into(), e))?;
             let theme_gen = snapshot.layout.theme.generation();
@@ -370,7 +374,7 @@ impl NativePage {
                     snapshot,
                     &mut caches,
                     |(text_cache, labels), layer, fast_key, output| {
-                        if snapshot.layout.text_path(layer.element).is_some() {
+                        if snapshot.layout.text_path(layer.element).is_some() || snapshot.layout.text_roll(layer.element).is_some() {
                             return Ok(false);
                         }
                         if text_cache.reuse_fast(fast_key, output)? {
@@ -383,7 +387,7 @@ impl NativePage {
                             output,
                         )
                     },
-                    |(text_cache, _), key, output| Ok(snapshot.layout.text_path(key.fast.element).is_none() && text_cache.reuse(key, output)?),
+                    |(text_cache, _), key, output| Ok(snapshot.layout.text_path(key.fast.element).is_none() && snapshot.layout.text_roll(key.fast.element).is_none() && text_cache.reuse(key, output)?),
                     |(text_cache, labels), layer, field_lines, mut request, cache_key, output| {
                     if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
                         desktop_tokens::prepare(snapshot, layer, &mut request, output, &mut self.blocks, &mut self.paragraphs, |batch| self.pictures.prepare(batch, snapshot))?;
@@ -424,7 +428,7 @@ impl NativePage {
                             Ok(())
                         },
                     ) {
-                        Ok(block) if field_lines.is_none() && !used_inline && output.written_backgrounds().is_empty()
+                        Ok((block, _)) if field_lines.is_none() && !used_inline && output.written_backgrounds().is_empty()
                             && output.written_spoilers().is_empty() && output.current_quote().is_none()
                             && snapshot.layout.text_path(layer.element).is_some() =>
                         {
@@ -435,7 +439,13 @@ impl NativePage {
                             }
                             self.blocks.push(block);
                         }
-                        Ok(block) if field_lines.is_none() && desktop_morph::Labels::tracked(&request) => {
+                        Ok((block, spans)) if field_lines.is_none() && snapshot.layout.text_roll(layer.element).is_some() => {
+                            if let Some(roll) = snapshot.layout.text_roll(layer.element) {
+                                self.rolls.prepare(&request, roll, &spans, &block, output)?;
+                            }
+                            self.blocks.push(block);
+                        }
+                        Ok((block, _)) if field_lines.is_none() && desktop_morph::Labels::tracked(&request) => {
                             let fast_key = (!used_inline && search.is_none())
                                 .then(|| cache_key.map(|k| &k.fast))
                                 .flatten();
@@ -450,7 +460,7 @@ impl NativePage {
                                 output,
                             )?;
                         }
-                        Ok(block) if field_lines.is_none() && desktop_counter::Counters::tracked(&request)? => {
+                        Ok((block, _)) if field_lines.is_none() && desktop_counter::Counters::tracked(&request)? => {
                             self.counters.prepare(
                                 &mut self.paragraphs,
                                 &request,
@@ -461,7 +471,7 @@ impl NativePage {
                                 output,
                             )?;
                         }
-                        Ok(block) => {
+                        Ok((block, _)) => {
                             if let Some(cache_key) = cache_key
                                 && !used_inline
                                 && search.is_none()
@@ -495,6 +505,7 @@ impl NativePage {
             self.text_cache.finish();
             self.labels.finish();
             self.counters.finish();
+            self.rolls.finish();
             prepared.map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
         }
         let mut panel_resource = None;

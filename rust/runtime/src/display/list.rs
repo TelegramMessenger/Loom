@@ -1,4 +1,4 @@
-use super::defaults::{Defaults, Named};
+use super::defaults::Named;
 use super::paint::Paint;
 use super::theme::{Ink, Rgba};
 use crate::identity::InstanceId;
@@ -413,8 +413,9 @@ pub(crate) struct Reach {
     pub(super) still: [f32; 4],
     pub(super) nap: u32,
     seen: u32,
-    layered: bool,
-    ordered: bool,
+    pub(super) scene_seen: u32,
+    pub(super) layered: bool,
+    pub(super) ordered: bool,
     stirs: Option<bool>,
 }
 
@@ -424,13 +425,14 @@ impl Reach {
         still: EVERYWHERE,
         nap: NIL,
         seen: NIL,
+        scene_seen: NIL,
         layered: false,
         ordered: false,
         stirs: None,
     };
 
     pub(crate) fn forget_seen(&mut self) {
-        (self.seen, self.nap) = (NIL, NIL);
+        (self.seen, self.scene_seen, self.nap) = (NIL, NIL, NIL);
     }
 }
 
@@ -507,6 +509,7 @@ impl PageLayout {
         let ticks = self.text_morphs.tick(stage)
             | self.counters.tick(stage)
             | self.text_paths.tick(stage)
+            | (!self.native_loops && self.text_rolls.tick(stage))
             | self.image_fades.tick(stage)
             | self.step_scales.tick(&self.layout.tree, stage);
         let flat = if skip_flat {
@@ -591,7 +594,7 @@ impl PageLayout {
             into.discard_field_labels(|e| self.layout.tree.nodes.get(e as usize).map(|node| node.kind));
         }
         into.turn_over(keeps);
-        self.defaults = Defaults::of(&self.theme);
+        self.refresh_defaults();
         into.renumbered = into.shown.is_none_or(|(old, ..)| old[1] != stamp[1]);
         into.shown = shown;
         into.flights.clear();
@@ -1010,7 +1013,7 @@ impl PageLayout {
         self.matching.watches() || self.entrances.moves() || !self.row_flights.is_empty()
     }
 
-    fn in_view(&self, e: u32, [_, y, _, down]: [f64; 4]) -> Range<usize> {
+    pub(super) fn in_view(&self, e: u32, [_, y, _, down]: [f64; 4]) -> Range<usize> {
         let children = self.layout.tree.children(e);
         let sides = |e: u32| self.reaches[e as usize].sides.map(f64::from);
         let first = children.partition_point(|&child| sides(child)[3] < y);
@@ -1020,10 +1023,17 @@ impl PageLayout {
 
     fn is_ordered(&self, e: u32) -> bool {
         let children = self.layout.tree.children(e);
-        children.windows(2).all(|pair| {
-            let [above, below] = [0, 1].map(|at| self.reaches[pair[at] as usize].sides);
-            below[1] >= above[1] && below[3] >= above[3]
-        })
+        let finite_unwatched = |c: u32| {
+            let sides = self.reaches[c as usize].sides;
+            sides[1].is_finite()
+                && sides[3].is_finite()
+                && (self.watched.is_empty() || !empty(self.layout.tree.n(c).frame) || !self.watched.contains_key(&c))
+        };
+        children.first().is_some_and(|&c| finite_unwatched(c))
+            && children.windows(2).all(|pair| {
+                let [above, below] = [0, 1].map(|at| self.reaches[pair[at] as usize].sides);
+                finite_unwatched(pair[1]) && below[1] >= above[1] && below[3] >= above[3]
+            })
     }
 
     pub(super) fn is_layered(&self, e: u32) -> bool {
@@ -1199,7 +1209,7 @@ impl PageLayout {
         self.layout.tree.has_reached = true;
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
-        self.reaches[e as usize] = Reach { sides, still, layered, ordered, stirs: None, seen: NIL, nap: NIL };
+        self.reaches[e as usize] = Reach { sides, still, layered, ordered, stirs: None, seen: NIL, scene_seen: NIL, nap: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

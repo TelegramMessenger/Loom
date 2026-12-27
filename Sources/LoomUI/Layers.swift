@@ -906,18 +906,16 @@ final class TextRasterizer {
     }
 
     private struct Job {
-        let plan: Plan
-        let box: TextBox
-        let color: CGColor
-        let scale: CGFloat
-        let streamed: StreamedText?
-        let banded: Bool
-        let store: Bool
-        let completion: (Drawing?) -> Void
-
+        let plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, streamed: StreamedText?, banded: Bool, store: Bool
+        var completion: ((Drawing?) -> Void)?, layer: CALayer?
+        var isActive: Bool { completion != nil || layer != nil }
         func draw() -> Drawing? {
             if banded, let bands = streamed?.drawBands(box, plan) { return .bands(bands) }
             return TextRasterizer.raster(plan, box: box, color: color, scale: scale, streamed: streamed).map(Drawing.image)
+        }
+        func deliver(_ drawing: Drawing?) {
+            if let completion { completion(drawing) }
+            else if let layer { if case .image(let image) = drawing { layer.contents = image } else { layer.contents = nil } }
         }
     }
 
@@ -1000,11 +998,13 @@ final class TextRasterizer {
         swap(&taken, &syncJobs)
         var live: [LiveJob] = []
         swap(&live, &liveJobs)
+        if !taken.allSatisfy(\.isActive) { taken.removeAll { !$0.isActive } }
+        if taken.isEmpty, live.isEmpty { return }
         if taken.count == 1, live.isEmpty {
             let job = taken[0]
             let drawing = LoomParallel.mapOffMain(1, queue: queue) { _ in job.draw() }[0]
             if job.store { keep(drawing, job.plan.key, box: job.box) }
-            job.completion(drawing)
+            job.deliver(drawing)
             return
         }
         let jobs = taken
@@ -1037,7 +1037,7 @@ final class TextRasterizer {
         for (k, i) in first.enumerated() where jobs[i].store {
             keep(drawings[k], jobs[i].plan.key, box: jobs[i].box)
         }
-        for (i, j) in jobs.enumerated() { j.completion(drawings[slot[i]]) }
+        for (i, j) in jobs.enumerated() { j.deliver(drawings[slot[i]]) }
         for (i, l) in live.enumerated() {
             guard case .image(let image) = drawings[shared + liveSlot[i]] else {
                 l.layer.finishContents(nil, version: l.version)
@@ -1077,29 +1077,31 @@ final class TextRasterizer {
         }
     }
 
-    func draw(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, async: Bool, streamed: StreamedText? = nil, banded: Bool = false, store: Bool = true, completion: @escaping (Drawing?) -> Void) {
-        rendered += 1
-        _ = takeAhead(plan.key)
-        let job = Job(plan: plan, box: box, color: color, scale: scale, streamed: streamed, banded: banded, store: store, completion: completion)
-        let background = async && !box.rastersOnMain
-        if !background && syncDepth > 0 && !box.rastersOnMain {
-            var jobs: [Job] = []
-            swap(&jobs, &syncJobs)
-            jobs.append(job)
-            swap(&jobs, &syncJobs)
-            return
-        }
-        if !background {
-            let drawing = job.draw()
-            if store { keep(drawing, plan.key, box: box) }
-            completion(drawing)
-            return
-        }
-        drawing.insert(plan.key)
+    private func appendSync(_ job: Job) -> Int {
         var jobs: [Job] = []
-        swap(&jobs, &batch)
+        swap(&jobs, &syncJobs)
+        let index = jobs.count
         jobs.append(job)
-        swap(&jobs, &batch)
+        swap(&jobs, &syncJobs)
+        return index
+    }
+
+    func deferDirect(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, store: Bool) -> Int? {
+        rendered += 1; _ = takeAhead(plan.key)
+        guard syncDepth > 0, !box.rastersOnMain else { return nil }
+        return appendSync(Job(plan: plan, box: box, color: color, scale: scale, streamed: nil, banded: false, store: store, completion: nil, layer: nil))
+    }
+
+    func bindDeferred(_ index: Int, to layer: CALayer) { if syncJobs.indices.contains(index) { syncJobs[index].layer = layer } }
+
+    func draw(_ plan: Plan, box: TextBox, color: CGColor, scale: CGFloat, async: Bool, streamed: StreamedText? = nil, banded: Bool = false, store: Bool = true, completion: @escaping (Drawing?) -> Void) {
+        rendered += 1; _ = takeAhead(plan.key)
+        let job = Job(plan: plan, box: box, color: color, scale: scale, streamed: streamed, banded: banded, store: store, completion: completion, layer: nil)
+        let background = async && !box.rastersOnMain
+        if !background && syncDepth > 0 && !box.rastersOnMain { _ = appendSync(job); return }
+        if !background { let drawing = job.draw(); if store { keep(drawing, plan.key, box: box) }; completion(drawing); return }
+        drawing.insert(plan.key)
+        var jobs: [Job] = []; swap(&jobs, &batch); jobs.append(job); swap(&jobs, &batch)
     }
 
     func flushBatch() {
@@ -1122,7 +1124,7 @@ final class TextRasterizer {
                 }
                 for job in jobs { self.drawing.remove(job.plan.key) }
                 LoomFrameCommit.deliver(refreshingShaders: true) {
-                    for (i, j) in jobs.enumerated() { j.completion(drawings[slot[i]]) }
+                    for (i, j) in jobs.enumerated() { j.deliver(drawings[slot[i]]) }
                     for (l, drawing) in zip(live, drawings[shared...]) {
                         guard case .image(let image) = drawing else {
                             l.layer.finishContents(nil, version: l.version)

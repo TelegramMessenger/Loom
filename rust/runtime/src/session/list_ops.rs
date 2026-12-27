@@ -174,7 +174,7 @@ impl Keys {
         )
     }
 
-    fn find(
+    pub(super) fn find(
         &mut self,
         turn: &mut Turn<'_, '_>,
         rows: &[Value],

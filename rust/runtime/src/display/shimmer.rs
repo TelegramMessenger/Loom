@@ -96,7 +96,7 @@ impl Shimmer {
         {
             let color = theme.rgba(ink);
             if color[3] > 0. {
-                let path = pen.store_path(surround(shell));
+                let path = pen.trace(|tracer| trace_surround(shell, tracer));
                 pen.put(Step::Path {
                     path, frame: shell.frame, fits: false, fill: Some(color), even_odd: true, stroke: None,
                 });
@@ -188,6 +188,23 @@ fn shade(pen: &mut Pen<'_>, shell: Shell, from: [f64; 2], to: [f64; 2], colors: 
     pen.put(Step::Shade { shell, gradient });
 }
 
+fn trace_surround(shell: Shell, tracer: &mut super::outline::Tracer<'_>) {
+    use loom_vectors::geometry::{Rect, contour};
+
+    let bounds = Rect { x: 0., y: 0., width: shell.frame.width, height: shell.frame.height };
+    for corners in [[0.; 4], shell.radii] {
+        contour(bounds, corners, 0.5522847498, |verb, points| match verb {
+            0 if points.len() >= 2 => tracer.start([points[0], points[1]]),
+            1 if points.len() >= 2 => tracer.line([points[0], points[1]]),
+            3 if points.len() >= 6 => {
+                tracer.curve([points[0], points[1]], [points[2], points[3]], [points[4], points[5]])
+            }
+            _ => tracer.close(),
+        });
+    }
+}
+
+#[cfg(test)]
 fn surround(shell: Shell) -> String {
     use loom_vectors::geometry::{Rect, contour};
     use std::fmt::Write;
@@ -203,6 +220,27 @@ fn surround(shell: Shell) -> String {
         });
     }
     path
+}
+
+#[test]
+fn traced_surround_matches_parsed_svg_surround() {
+    use super::outline::Outline;
+    use super::scene::Scene;
+
+    let shell = Shell {
+        frame: Frame { x: 18., y: 72., width: 72., height: 40. },
+        radii: [8., 0., 8., 4.],
+        smooth: false,
+    };
+    let text = surround(shell);
+    let (expected_path, expected_whole) = Outline::Text(&text).prefix().unwrap();
+    let mut scene = Scene::default();
+    let mut pen = scene.pen(0, 0);
+    let path = pen.trace(|tracer| trace_surround(shell, tracer));
+    let (actual_path, actual_whole) = scene.outline(path).unwrap().prefix().unwrap();
+    assert_eq!(actual_path.verbs, expected_path.verbs);
+    assert_eq!(actual_path.points, expected_path.points);
+    assert_eq!(actual_whole, expected_whole);
 }
 
 #[test]

@@ -595,6 +595,7 @@ final class LoomRustPage {
         display.wallpaperImage = { [weak view] _, use in if case let .pattern(image, _, _, _, _)? = view?.renderer.theme.currentWallpaper.mode { use(image) } }
         display.shaderSource = { ($0.sublayers?.first as? LoomLayer)?.shader?.source }
         display.resourceContent = { [weak self] kind, identity, instance, frame in self?.resource(kind, identity, instance, frame) }
+        display.bindDeferredPaint = { TextRasterizer.shared.bindDeferred($0, to: $1) }
         LoomRustPage.pages[host] = Unowned(page: self)
         root.show = { [weak self] in self?.flushPendingSync() }
     }
@@ -628,15 +629,9 @@ final class LoomRustPage {
                 (size, broke) = withExtendedLifetime(made.ancestors) { (view.textSystem.measureText(made.element, maxWidth: maxWidth), view.textSystem.textBrokeLines(made.element)) }
             }
             var out = LoomRustPacket.size(size); out[5] = 3; out.append(broke == true ? 2 : broke == false ? 1 : 0); return out
-        case 1:
-            var style = Style()
-            return request.readLeaf(into: &style).map { LoomRustPacket.size(view.textSystem.imageSize(style, font: $0.font)) }
-        case 2:
-            guard let name = request.text(), let args = request.values(), let value = view.runtime.answer(function: name, args) ?? (name == "time.media" ? .double(LoomTraceClock.uptime()) : nil) else { return nil }
-            return LoomRustPacket(value).bytes
-        case 3:
-            guard let code = request.byte(), let args = request.values(), let value = view.runtime.answer(builtin: code, args) else { return nil }
-            return LoomRustPacket(value).bytes
+        case 1: var style = Style(); return request.readLeaf(into: &style).map { LoomRustPacket.size(view.textSystem.imageSize(style, font: $0.font)) }
+        case 2: guard let name = request.text(), let args = request.values(), let value = view.runtime.answer(function: name, args) ?? (name == "time.media" ? .double(LoomTraceClock.uptime()) : nil) else { return nil }; return LoomRustPacket(value).bytes
+        case 3: guard let code = request.byte(), let args = request.values(), let value = view.runtime.answer(builtin: code, args) else { return nil }; return LoomRustPacket(value).bytes
         case 5:
             guard let width = request.double(), let height = request.double(), let node = request.integer(4), let index = request.count(),
                   let rows = request.rows(), let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true) else { return nil }
@@ -651,6 +646,10 @@ final class LoomRustPage {
                   let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true), view.nativeKinds.contains(made.element.kind),
                   let size = withExtendedLifetime(made.ancestors, { view.textSystem.measureControl(made.element, maxWidth: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude) }) else { return nil }
             return LoomRustPacket.size(size)
+        case 7:
+            guard let slot = request.count(), let start = request.count(), let count = request.count(), slot < sent.count,
+                  case let .list(items) = sent[slot], start <= items.count else { return nil }
+            return LoomRustPacket(.list(Array(items[start ..< min(start + count, items.count)]))).bytes
         default: return nil
         }
     }
@@ -670,15 +669,11 @@ final class LoomRustPage {
             let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: LoomRasterSpace.sRGB)
             let gravity = TextRasterizer.Plan.gravity(plan.mode)
             if let cached = TextRasterizer.shared.hit(plan.key, box: box) { return LoomMacPaintImage(cached, scale, gravity, false, ImageLayer.fullCenter, true) }
-            return LoomMacPaint { layer in
-                if layer.contentsScale != scale { layer.contentsScale = scale }
-                if layer.contentsGravity != gravity { layer.contentsGravity = gravity }
-                if layer.masksToBounds { layer.masksToBounds = false }
-                if layer.contentsCenter != ImageLayer.fullCenter { layer.contentsCenter = ImageLayer.fullCenter }
-                TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: false, store: !TextLayer.storable(box)) {
-                    if case let .image(image) = $0 { layer.contents = image } else { layer.contents = nil }
-                }
-            }
+            let store = !TextLayer.storable(box)
+            if let job = TextRasterizer.shared.deferDirect(plan, box: box, color: color, scale: scale, store: store) { return LoomMacPaintDeferred(job, scale, gravity) }
+            let image = TextRasterizer.raster(plan, box: box, color: color, scale: scale)
+            if store, let image { TextRasterizer.shared.store(plan.key, image, box: box) }
+            return LoomMacPaintImage(image, scale, gravity, false, ImageLayer.fullCenter, true)
         }
         guard kind == .picture, s.isPlainLeaf else { return nil }
         let img = s.leafImage
@@ -792,17 +787,18 @@ final class LoomRustPage {
         let runtime = view.runtime, theme = view.renderer.theme
         scrollBranches = LoomRustPage.scrollBranches(runtime.document.nodes)
         let document = [UInt8](runtime.document.withoutBehaviour().encoded())
-        var bindings: [Value] = []
+        var bindings: [Value] = [], colors: [String: Value] = [:]
         for name in runtime.document.functions {
             for function in runtime.functions(named: name) where view.trust.allows(function.access) {
                 bindings.append(.list([.string(name), .int(Int(function.kind.rawValue)), .int(Int(function.access.rawValue)), .int(function.arity.lowerBound), .int(function.arity.upperBound)]))
             }
         }
-        var colors: [String: Value] = [:]
         for (name, color) in theme.colors { colors[name] = LoomTheme.srgbComponents(color).map { .list($0.map { .double(min(1, max(0, $0))) }) } }
-        let current = currentSurface()
-        sent = runtime.slots; surface = current
-        let slots = Value.list(sent.enumerated().map { .list([.int($0.offset), $0.element]) })
+        let current = currentSurface(); sent = runtime.slots; surface = current
+        let slots = Value.list(sent.enumerated().map {
+            if case let .list(items) = $0.element, items.count >= 256 { return .list([.int($0.offset), .null, .int(items.count)]) }
+            return .list([.int($0.offset), $0.element])
+        })
         let packet = LoomRustPacket(.list([.list(surfaceValues(current)), .list(bindings), slots, .record(colors), wallpaper()]))
         page = LoomRustHandle(LoomRustOpenPage(document, document.count, UInt32(view.trust.rawValue), packet.bytes, packet.bytes.count, host, LoomRustPage.ask))
         return page != nil
