@@ -1570,7 +1570,7 @@ final class Renderer {
 
     private func startDrawing(_ asyncText: Bool, scroll: Bool, animation: Double, explicit: Bool, flushCurve: LoomCurve?, caller: StaticString = #function) {
         let view = hostView as? LoomView
-        if view?.renderer === self { view?.traceSwift(scroll ? "draw.scroll" : initial ? "draw.open" : "draw.update", caller) }
+        if view?.renderer === self { view?.traceSwift(scroll ? "draw.scroll" : view?.committed == true ? "draw.update" : "draw.open", caller) }
         view?.invalidateRenderedText()
         view?.dropStaleTextSelection()
         if !shiftedLayers.isEmpty {
@@ -3548,7 +3548,7 @@ final class Renderer {
         if s.cube != .null || (!cubes.isEmpty && cubes[ObjectIdentifier(l)] != nil) { applyCube(e, l) }
         if LoomCubeGeometry.container(of: e) != nil { applyCubeFace(e, l) }
         if e.kind == .svg { applyVector(l, e) }
-        if s.glassGroup >= 0 || l.surface?.glassGroup != nil { applyGlassGroup(l, e) }
+        if s.glassGroup >= 0 || l.surface?.glassGroup != nil { applyGlassGroup(l, spacing: s.glassGroup) }
         if s.hasSurface || e.kind == .segments || e.kind == .scene3D || e.kind == .particles || l.surface != nil || l.customTiming { applySurface(l, e) }
         if let i = l as? ImageLayer { i.source = images } else if e.kind == .segments, let sg = l as? SegmentsLayer {
             if sg.images !== images { sg.images = images }

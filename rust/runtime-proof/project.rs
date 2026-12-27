@@ -839,8 +839,9 @@ impl Report {
             if *n <= 0 || *n as usize > expected - self.index {
                 return Err("invalid script length".into());
             }
-            let window = |points: f64| if capture.is_some() { (points * scale).round() / scale } else { points };
-            let size = Size {
+            let pixel_grid = capture.is_some();
+            let window = |points: f64| if pixel_grid { (points * scale).round() / scale } else { points };
+            let mut size = Size {
                 width: window(*w),
                 height: window(*h),
             };
@@ -944,6 +945,7 @@ impl Report {
             }
             let mut environment = Some(env);
             let mut display = Display::default();
+            let active = capture.is_some() && std::env::var("LOOM_PROOF_ACTIVE").as_deref() == Ok("1");
             let mut slides = loom_runtime::layout::slides::Slides::default();
             let mut outline = keyboard_outline::KeyboardOutline::default();
             for at in 0..*n {
@@ -1018,7 +1020,13 @@ impl Report {
                         &asked,
                         consumed,
                         capture.is_some(),
-                        |s| {
+                        |s, viewport| {
+                            let resized = viewport.is_some_and(|(w, h)| {
+                                let next = Size { width: window(w), height: window(h) };
+                                let changed = next != size;
+                                size = next;
+                                changed
+                            });
                             host.collect(s, &reader)?;
                             if at == 0 && *rtl {
                                 let doc = s.document();
@@ -1038,7 +1046,7 @@ impl Report {
                             page.build_more_rows();
                             for pass in 0..16 {
                                 let prior = s.effects().len();
-                                if capture.is_some() {
+                                if capture.is_some() || resized {
                                     s.show(&mut page, measure, size)
                                 } else {
                                     s.arrange(&mut page, measure, size)
@@ -1078,11 +1086,12 @@ impl Report {
                     let s = session.as_ref().ok_or("missing session")?;
                     if let Some(capture) = capture {
                         let stage = loom_runtime::display::Stage {
-                            active: false,
+                            active,
                             ..loom_runtime::display::Stage::at(host.now / 1000.0)
                         };
                         let grid = loom_runtime::display::Grid { factor: 1., backing: scale };
                         outline.update(&mut page, s)?;
+                        if active { display.request_animation_frame(); }
                         if slides.display(&mut page, stage, size, grid, &mut display) {
                             display.append_field_labels(&page, s).map_err(|e| format!("field labels: {e:?}"))?;
                         }

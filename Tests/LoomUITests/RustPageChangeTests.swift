@@ -43,7 +43,7 @@ final class RustPageChangeTests: XCTestCase {
         return try body()
     }
 
-    func testSwiftOffReportsLiveLayoutRequester() throws {
+    private func withTrialLog(_ body: (URL) throws -> Void) throws {
         try withRustUI {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             let old = ProcessInfo.processInfo.environment["TG_RUST_UI_LOG"], trial = LoomSwiftTrial.enabled
@@ -55,11 +55,49 @@ final class RustPageChangeTests: XCTestCase {
                 try? FileManager.default.removeItem(at: url)
                 try? FileManager.default.removeItem(atPath: url.path + ".names")
             }
+            try body(url)
+        }
+    }
+
+    func testGlassDoesNotRequestSwiftDrawing() throws {
+        try withTrialLog { url in
+            let (view, _) = try makeHostedView(Self.fixture("rust-page-glass"), state: [:], size: CGSize(width: 240, height: 64))
+            XCTAssertEqual(view.rustPage?.isLive, true)
+            XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("\tdraw.glass"))
+        }
+    }
+
+    func testSwiftOffReportsLiveLayoutRequester() throws {
+        try withTrialLog { url in
             let (view, _) = try makeHostedView("Rect().id(\"trial\")", state: [:], size: CGSize(width: 80, height: 60))
             XCTAssertEqual(view.rustPage?.isLive, true)
+            XCTAssertEqual(view.renderPasses, 0)
             XCTAssertNotNil(view.element(id: "trial")); XCTAssertTrue(view.rustDeferredLayout)
             view.wakeSwiftLayout()
             XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).contains("\t\(#function)\tlayout."))
+        }
+    }
+
+    func testRustScrollDeliversCallbacks() throws {
+        try withRustUI {
+            let (view, _) = try makeHostedView("state y = 0\non liveScroll(phase, offset, id, time) { y = offset }\nScrollView { List { for i in range(200) key i { Text(\"item\").frame(height: 44) } } }", state: [:], size: CGSize(width: 200, height: 120))
+            let scroll = try XCTUnwrap(view.firstScroll())
+            var seen: [CGFloat] = []
+            view.onScroll = { seen.append($0.scrollPosition) }
+            view.addScrollObserver { seen.append($0.scrollPosition) }
+            view.notifyLiveScroll(scroll, started: true)
+            view.scroll(scroll, toOffset: 200, animated: false); flush(view)
+            XCTAssertEqual(seen, [200, 200]); XCTAssertEqual(view.runtime.value(of: "y")?.asInt, 200)
+            XCTAssertTrue(view.rustDeferredLayout); XCTAssertEqual(realizedCount(in: view), 0)
+        }
+    }
+
+    func testRustRowAppearance() throws {
+        try withRustUI {
+            let (view, _) = try makeHostedView("state inside = false\nScrollView { List { for i in range(200) key i { Text(\"item\").frame(height: 44).onAppear { if i == 0 { inside = true } }.onDisappear { if i == 0 { inside = false } } } } }", state: [:], size: CGSize(width: 200, height: 120))
+            XCTAssertEqual(view.runtime.value(of: "inside"), .bool(true))
+            view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 1800, animated: false); flush(view)
+            XCTAssertEqual(view.runtime.value(of: "inside"), .bool(false)); XCTAssertTrue(view.rustDeferredLayout)
         }
     }
 
@@ -157,14 +195,7 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testLivePageAnswersHitFrameAndStyleAfterADeferredChange() throws {
-        let source = """
-        state wide = false
-        HStack(spacing: 10) {
-            Rect().frame(width: 30, height: 40)
-            Rect().frame(width: wide ? 120 : 40, height: 30).opacity(wide ? 0.75 : 0.25).onTap { }.id("target")
-        }
-        """
-        try comparePages(source) { reference, page in
+        try comparePages(Self.fixture("rust-page-changing-width")) { reference, page in
             for wide in [false, true] {
                 for view in [reference, page] {
                     LoomRustPage.isOn = view === page
@@ -243,14 +274,7 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testLazyTapUsesTheRustRowAndKeepsSwiftRowsAsleep() throws {
-        let source = """
-        state rows = []
-        state picked = -1
-        ScrollView { List { for item in rows key item.id {
-            HStack { Text(item.body) }.frame(height: 40).fillWidth().onTap { picked = item.id }.id("r\\(item.id)")
-        } } }
-        """
-        try comparePages(source, state: ["rows": Self.rows]) { reference, page in
+        try comparePages(Self.fixture("rust-page-keyed-buttons"), state: ["rows": Self.rows]) { reference, page in
             for view in [reference, page] {
                 LoomRustPage.isOn = view === page
                 view.scroll(try XCTUnwrap(firstScroll(in: view.runtime.root)), toOffset: 920, animated: false)
@@ -294,14 +318,7 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     func testReadingVisibleRowsDoesNotHydrateTheSwiftList() throws {
-        let source = """
-        state rows = []
-        state picked = -1
-        ScrollView { List { for item in rows key item.id {
-            HStack { Text(item.body) }.frame(height: 40).fillWidth().onTap { picked = item.id }.id("r\\(item.id)")
-        } } }
-        """
-        try comparePages(source, state: ["rows": Self.rows]) { reference, page in
+        try comparePages(Self.fixture("rust-page-keyed-buttons"), state: ["rows": Self.rows]) { reference, page in
             func spoken(_ view: LoomView) throws -> [NSAccessibilityElement] {
                 let area = try XCTUnwrap(view.accessibilityChildren()?.first as? NSAccessibilityElement)
                 XCTAssertEqual(area.accessibilityRole(), .scrollArea)
