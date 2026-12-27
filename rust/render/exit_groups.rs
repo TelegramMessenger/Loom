@@ -725,13 +725,13 @@ impl Groups {
                                 .peek()
                                 .filter(|(span, _)| geometry.is_none() && span.contains(&index))
                                 .map(|(_, slide)| slide.at(sample.time));
-                            if cuts_anew && let Some(whole) = whole(index) {
+                            let masks_only = masks.iter().any(|part| part.contains(&local));
+                            if cuts_anew && !masks_only && let Some(whole) = whole(index) {
                                 if index == whole.items.start {
                                     batch.quad(s, whole.placed(scale, by), whole.opacity * fade * opacity)?;
                                 }
                                 continue;
                             }
-                            let masks_only = masks.iter().any(|part| part.contains(&local));
                             if scale != 1. && matches!(item.shape, Shape::Backdrop(_))
                                 && let Some(drop) = source.drops.get(&local)
                                 && let Some(seen) = &seen
