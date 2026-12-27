@@ -128,7 +128,11 @@ final class SceneRaster3D {
             rest = view.ascii ? nil : roughRest()
         }
         untouched = isRough && (view.vignette > 0 || !scene.spriteNodes.isEmpty) ? pixels : []
-        if !view.ascii, !scene.spriteNodes.isEmpty { drawSprites(scene, points: points ?? SIMD2(Float(width), Float(height))) }
+        if !view.ascii, !scene.spriteNodes.isEmpty, !drawSprites(scene, points: points ?? SIMD2(Float(width), Float(height))) {
+            rest = nil
+            untouched = []
+            return false
+        }
         if !view.ascii && view.vignette > 0 {
             SceneVignette3D.apply(view.vignette, width: width, height: height, pixels: &pixels, gains: vignette)
         } else if vignette.bytes > 0 {
@@ -137,9 +141,9 @@ final class SceneRaster3D {
         return true
     }
 
-    private func drawSprites(_ scene: Scene3DModel, points: SIMD2<Float>) {
+    private func drawSprites(_ scene: Scene3DModel, points: SIMD2<Float>) -> Bool {
         let width = frame.width, height = frame.height, time = Float(scene.time.truncatingRemainder(dividingBy: 3600))
-        guard pixels.count == width * height * 4 else { return }
+        guard pixels.count == width * height * 4 else { return false }
         for front in [false, true] {
             var jobs: [(sprites: Sprites3D, fragment: LoomShaderMachine, placer: LoomShaderMachine)] = []
             for node in scene.spriteNodes where node.shown {
@@ -162,19 +166,21 @@ final class SceneRaster3D {
             }
             if sparse, let layer = LoomPlacedSpriteLayer(width: width, height: height) {
                 for (sprites, fragment, placer) in jobs {
-                    LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,
-                                           time: time, arguments: sprites.shown, into: layer)
+                    guard LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width,
+                                                 height: height, time: time, arguments: sprites.shown, into: layer) else { return false }
                 }
                 layer.forEachPixel(mix)
-            } else if width * height <= 16 << 20 {
+            } else {
+                guard width * height <= 16 << 20 else { return false }
                 var layer = [SIMD4<Float>](repeating: .zero, count: width * height)
                 for (sprites, fragment, placer) in jobs {
-                    LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,
-                                           time: time, arguments: sprites.shown, into: &layer)
+                    guard LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width,
+                                                 height: height, time: time, arguments: sprites.shown, into: &layer) else { return false }
                 }
                 for (at, v) in layer.enumerated() where v.w > 0 || v.x > 0 || v.y > 0 || v.z > 0 { mix(at, v) }
             }
         }
+        return true
     }
 
     private func needsShadows(_ scene: Scene3DModel, _ panels: [PanelQuad3D], ambient: Float, ascii: Bool) -> Bool {

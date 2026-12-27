@@ -59,6 +59,22 @@ final class ShaderBridgeTests: XCTestCase {
         XCTAssertEqual(m.place(), saved)
     }
 
+    func testOverlappingSpritesRemainVisibleWhenMovementStops() throws {
+        let f = try LoomShaderMachine(LoomShaderLanguage.compile("LOOM_INSTANCE(s) { return half4(1, 0, 0, 1); }", name: "s"))
+        let source = "LOOM_PLACE(p) { return float4x4(float4(u.size * 0.5, u.size.x, 0), float4(0), float4(0), float4(1)); }"
+        let p = try LoomShaderMachine(LoomShaderLanguage.compile(source, name: "p"))
+        for side in [128, 384] {
+            var pixels = [SIMD4<Float>](repeating: .zero, count: side * side)
+            XCTAssertTrue(LoomPlacedSprites.draw(fragment: f, placer: p, count: 114, size: SIMD2(384, 384), width: side, height: side,
+                                                 time: 0, arguments: [], into: &pixels))
+            XCTAssertTrue(pixels.allSatisfy { $0 == SIMD4(1, 0, 0, 1) })
+        }
+        let layer = try XCTUnwrap(LoomPlacedSpriteLayer(width: 384, height: 384))
+        XCTAssertFalse(LoomPlacedSprites.draw(fragment: f, placer: f, count: 1, size: SIMD2(384, 384), width: 384, height: 384,
+                                              time: 0, arguments: [], into: layer))
+        XCTAssertEqual(layer.allocatedPixels, 0)
+    }
+
     func testPackedInstancesUseTheirCellAndBlendInOrder() throws {
         let source = "LOOM_INSTANCE(s) { return half4(instance.cellUV, instance.index, 0.5); }"
         let m = try LoomShaderMachine(LoomShaderLanguage.compile(source, name: "s"))

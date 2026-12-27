@@ -179,8 +179,8 @@ final class PortableFills {
         let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, place: place, count: count)
         if held.key == key { return (held.bgra, width) }
         var color = [SIMD4<Float>](repeating: .zero, count: width * height)
-        LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: count, size: SIMD2(Float(size.width), Float(size.height)), width: width, height: height,
-                               time: time, arguments: arguments.values, into: &color)
+        guard LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: count, size: SIMD2(Float(size.width), Float(size.height)),
+                                     width: width, height: height, time: time, arguments: arguments.values, into: &color) else { return nil }
         let bgra = InstanceRaster.bgra(color)
         held.key = key
         held.bgra = bgra

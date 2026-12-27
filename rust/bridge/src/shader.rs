@@ -410,7 +410,9 @@ impl Sprites {
             return false;
         }
         let budget = MAX_WORK - placer.cost() * (count * 2) as f64;
-        let limit = ((budget / fragment.cost().max(1.)) as usize).min(MAX_PIXELS);
+        // Sprites can cover the same storage many times.
+        let coverage_limit = width.saturating_mul(height).saturating_mul(512);
+        let limit = ((budget / fragment.cost().max(1.)) as usize).min(coverage_limit);
         let Some(mut coverage) = Coverage::for_draw(width, height, size, limit) else {
             return false;
         };

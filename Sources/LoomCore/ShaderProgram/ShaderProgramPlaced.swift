@@ -131,30 +131,32 @@ package struct LoomPlacedSpriteCoverage {
 }
 
 public enum LoomPlacedSprites {
+    @discardableResult
     public static func draw(fragment: LoomShaderMachine, placer: LoomShaderMachine, count: Int, size: SIMD2<Float>, width: Int, height: Int,
-                            time: Float, arguments: [SIMD4<Float>], into color: inout [SIMD4<Float>]) {
-        guard (1...16_384).contains(width), (1...16_384).contains(height), color.count == width * height, color.count <= 16 << 20 else { return }
-        color.withUnsafeMutableBytes {
+                            time: Float, arguments: [SIMD4<Float>], into color: inout [SIMD4<Float>]) -> Bool {
+        guard (1...16_384).contains(width), (1...16_384).contains(height), color.count == width * height, color.count <= 16 << 20 else { return false }
+        return color.withUnsafeMutableBytes {
             draw(fragment, placer, count, size, width, height, time, arguments, 0, $0.bindMemory(to: Float.self).baseAddress, $0.count / 4)
         }
     }
 
+    @discardableResult
     public static func draw(fragment: LoomShaderMachine, placer: LoomShaderMachine, count: Int, size: SIMD2<Float>, width: Int, height: Int,
-                            time: Float, arguments: [SIMD4<Float>], into layer: LoomPlacedSpriteLayer) {
-        guard width == layer.width, height == layer.height else { return }
-        withExtendedLifetime(layer) { draw(fragment, placer, count, size, width, height, time, arguments, layer.object.id, nil, 0) }
+                            time: Float, arguments: [SIMD4<Float>], into layer: LoomPlacedSpriteLayer) -> Bool {
+        guard width == layer.width, height == layer.height else { return false }
+        return withExtendedLifetime(layer) { draw(fragment, placer, count, size, width, height, time, arguments, layer.object.id, nil, 0) }
     }
 
     private static func draw(_ fragment: LoomShaderMachine, _ placer: LoomShaderMachine, _ count: Int, _ size: SIMD2<Float>, _ width: Int,
-                             _ height: Int, _ time: Float, _ arguments: [SIMD4<Float>], _ layer: UInt64, _ pixels: UnsafeMutablePointer<Float>?, _ length: Int) {
-        guard count > 0, count <= LoomShaderCode.maxAppInstances, fragment.cost.isFinite, placer.cost.isFinite else { return }
-        withExtendedLifetime((fragment, placer)) {
+                             _ height: Int, _ time: Float, _ arguments: [SIMD4<Float>], _ layer: UInt64, _ pixels: UnsafeMutablePointer<Float>?, _ length: Int) -> Bool {
+        guard count > 0, count <= LoomShaderCode.maxAppInstances, fragment.cost.isFinite, placer.cost.isFinite else { return false }
+        return withExtendedLifetime((fragment, placer)) {
             arguments.withUnsafeBytes { data in
                 var empty: Float = 0
-                withUnsafePointer(to: &empty) { spare in
-                    _ = loom_shader_sprites(fragment.worker.id, placer.worker.id, count, width, height, size.x, size.y, time,
+                return withUnsafePointer(to: &empty) { spare in
+                    loom_shader_sprites(fragment.worker.id, placer.worker.id, count, width, height, size.x, size.y, time,
                                             data.bindMemory(to: Float.self).baseAddress ?? spare, min(arguments.count, 8) * 4,
-                                            layer, pixels, length, fragment.callback, fragment.context)
+                                            layer, pixels, length, fragment.callback, fragment.context) == LOOM_BRIDGE_DONE
                 }
             }
         }
