@@ -142,11 +142,13 @@ fn tab_goes_to_the_first_control_after_the_focus_has_left() {
 }
 
 #[test]
-fn a_removed_button_is_not_pressed() {
+fn a_removed_button_is_not_pressed_and_leaves_no_ring() {
     let mut page = opened(REMOVED);
     tab(&mut page, 400.);
     assert_eq!(input(&mut page, Input::Key("space"), 400.), ["accept"]);
     show(&mut page, Some(Given::Bool(true)), 400.);
+    assert_eq!(rings(&page), 0);
+    assert!(!page.snapshot().unwrap().access.iter().any(|node| node.focused));
     assert_eq!(input(&mut page, Input::Key("space"), 400.), [""; 0]);
 }
 

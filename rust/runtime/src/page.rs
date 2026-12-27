@@ -949,8 +949,7 @@ impl<'doc> Page<'doc> {
         let Some(state) = &mut self.interaction else { return Ok(()) };
         let removed = std::mem::take(&mut state.controls.focus_is_removed) && state.controls.focus.is_none();
         let focused = state.controls.focus.and_then(|instance| self.layout.element(instance as usize));
-        let unseen = focused.is_some_and(|e| self.layout.is_out_of_sight(e));
-        if !removed && !unseen {
+        if !removed && !focused.is_some_and(|e| self.layout.is_out_of_sight(e)) {
             return Ok(());
         }
         self.failed = true;
@@ -958,13 +957,10 @@ impl<'doc> Page<'doc> {
             let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
             state.controls.set_focus(None);
             let captured = state.controls.capture_instances(self.session.instances());
-            let renamed = self.session.project(|session| {
+            self.session.project(|session| {
                 state.actions.dispatch(session, state.view.targets(), &[Change::Focus(None)], |_, _, _| Tap::default())
             })?;
-            if unseen || renamed {
-                self.present_with_field(self.surface, host, false, None, Some(captured))?;
-            }
-            Ok(())
+            self.present_with_field(self.surface, host, false, None, Some(captured))
         }))
         .unwrap_or(Err(Error::PageFault));
         self.failed = result.is_err();
