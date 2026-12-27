@@ -13,6 +13,7 @@ use crate::{
         box_model::Size,
         flights::{Moment, Turn},
         page::{PageLayout, TextHost},
+        tree::Kind,
     },
     model::{SlotId, Trust},
     session::{Event, Input, OpenError, Session},
@@ -192,13 +193,17 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Self> {
         surface.validate()?;
+        let mut display = Display::default();
+        display.skip_field_labels = !session.document().tree.nodes.iter().any(|node| {
+            matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
+        });
         let mut page = Self {
             interaction: None,
             pager_turns: Vec::new(),
             slides: Default::default(),
             session,
             layout: PageLayout::default(),
-            display: Display::default(),
+            display,
             access: Vec::new(),
             surface,
             session_id: NEXT_ID
@@ -583,7 +588,9 @@ impl<'doc> Page<'doc> {
         if let Some(state) = &mut self.interaction {
             self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
         }
-        if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display) {
+        if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display)
+            && !self.display.skip_field_labels
+        {
             self.display.append_field_labels(&self.layout, &self.session)?;
         }
         if !self.display.is_complete() {

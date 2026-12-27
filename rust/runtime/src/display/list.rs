@@ -157,6 +157,7 @@ pub struct Display {
     pub ops: Vec<Op>,
     drawing: Option<Box<super::Scene>>,
     pub(super) presenting: bool,
+    pub(crate) skip_field_labels: bool,
     places: Vec<Place>,
     seen: Vec<Seen>,
     last: Written,
@@ -518,7 +519,7 @@ impl PageLayout {
         into.rests = into.rests.saturating_sub(1);
         let known = same && into.turn == self.turn && into.pictures == self.pictures;
         let keeps = records && known && !into.overflow;
-        if keeps {
+        if keeps && !into.skip_field_labels {
             into.discard_field_labels(|e| self.layout.tree.nodes.get(e as usize).map(|node| node.kind));
         }
         into.turn_over(keeps);

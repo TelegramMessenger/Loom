@@ -344,6 +344,7 @@ fn document_scrolls_apply_once_after_layout_and_reach_lazy_rows() {
         assert!(!shot.moves_on);
         assert!(shot.session.effects().is_empty());
         assert_eq!(scroll_place(&shot).1, expected, "{name}");
+        assert!(shot.display.ops.iter().any(|op| matches!(op, loom_runtime::display::Op::Text { .. })));
         let revision = shot.revision;
         let idle = page
             .step(
@@ -536,6 +537,26 @@ fn a_layout_proposal_preserves_viewport_state_until_a_window_shows_it() {
     assert_eq!(session.state(), initial);
     session.show(&mut layout, &mut host, proposal).unwrap();
     assert_eq!(session.state(), &[Value::Int(400), Value::Int(300)]);
+}
+
+#[test]
+fn a_field_that_first_appears_after_open_gets_its_label() {
+    use loom_runtime::{display::Op, model::SlotId, session::Input};
+
+    let hex = "4c4f4f4d040005000573686f776e05717565727906736561726368055469746c65000201010205030001010100000503000100000504000900022502010a0003f0010013000001010f000126010001020000000200030400000700";
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let labels = |ops: &[Op]| ops.iter().filter(|op| matches!(op, Op::Text { .. })).count();
+    assert_eq!(labels(&page.snapshot().unwrap().display.ops), 1);
+    for shown in [true, false, true] {
+        let event = Event::Set(SlotId(0), Input::Bool(shown));
+        let view = page.step(&[event], &[], surface(), &mut host).unwrap();
+        assert_eq!(labels(&view.display.ops), 1 + usize::from(shown));
+    }
 }
 
 #[test]
