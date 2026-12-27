@@ -191,6 +191,7 @@ impl<'doc> Page<'doc> {
             bytes,
             trust,
             initial,
+            None,
             bindings,
             environment,
             surface,
@@ -212,6 +213,7 @@ impl<'doc> Page<'doc> {
             bytes,
             trust,
             initial,
+            None,
             bindings,
             environment,
             surface,
@@ -235,10 +237,38 @@ impl<'doc> Page<'doc> {
         wallpaper: (crate::display::HostWallpaper, i64),
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
+        Self::open_hosted_with_chunks(
+            bytes,
+            trust,
+            initial,
+            None,
+            bindings,
+            environment,
+            surface,
+            host_insets,
+            wallpaper,
+            host,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_hosted_with_chunks(
+        bytes: &[u8],
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        streamed: Option<crate::session::StreamedSlots<'_>>,
+        bindings: &[crate::host::NamedBinding<'_, 'doc>],
+        environment: crate::environment::Environment<'doc>,
+        surface: Surface,
+        host_insets: Option<[f64; 2]>,
+        wallpaper: (crate::display::HostWallpaper, i64),
+        host: &mut (impl TextHost + AccessHost),
+    ) -> std::result::Result<Self, OpenError> {
         Self::open_owned_configured(
             bytes,
             trust,
             initial,
+            streamed,
             bindings,
             environment,
             surface,
@@ -258,6 +288,7 @@ impl<'doc> Page<'doc> {
         bytes: &[u8],
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
+        streamed: Option<crate::session::StreamedSlots<'_>>,
         bindings: &[crate::host::NamedBinding<'_, 'doc>],
         environment: crate::environment::Environment<'doc>,
         surface: Surface,
@@ -268,20 +299,22 @@ impl<'doc> Page<'doc> {
         catch_unwind(AssertUnwindSafe(|| {
             let session = if trust == Trust::App {
                 let document = cached(bytes, DecodeProfile::Bundled).map_err(OpenError::Decode)?;
-                Session::open_with_environment(
+                Session::open_with_environment_and_chunks(
                     document,
                     trust,
                     initial,
+                    streamed,
                     bindings,
                     environment,
                 )
                 .map_err(OpenError::Runtime)?
             } else {
                 let document = shared(bytes, DecodeProfile::Standard).map_err(OpenError::Decode)?;
-                Session::start_restricted(
+                Session::start_restricted_with_chunks(
                     document,
                     trust,
                     initial,
+                    streamed,
                     bindings,
                     environment,
                 )?

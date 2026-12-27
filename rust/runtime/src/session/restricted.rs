@@ -85,6 +85,17 @@ impl<'a> Session<'a> {
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         environment: Environment<'a>,
     ) -> std::result::Result<Self, OpenError> {
+        Self::start_restricted_with_chunks(doc, trust, initial, None, bindings, environment)
+    }
+
+    pub(crate) fn start_restricted_with_chunks(
+        doc: impl Into<std::sync::Arc<Document<'a>>>,
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        streamed: Option<StreamedSlots<'_>>,
+        bindings: &[crate::host::NamedBinding<'_, 'a>],
+        environment: Environment<'a>,
+    ) -> std::result::Result<Self, OpenError> {
         let doc = doc.into();
         if doc.sources.len() > 32 {
             return Err(OpenError::Runtime(Error::Limit("source subscriptions")));
@@ -93,6 +104,7 @@ impl<'a> Session<'a> {
             doc,
             trust,
             initial,
+            streamed,
             bindings,
             true,
             Some(Box::new(environment)),

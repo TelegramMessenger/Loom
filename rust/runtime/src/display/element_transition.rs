@@ -206,6 +206,7 @@ impl PageLayout {
             let moving = Moving::entering(Side::read(&text, crate::number::parse_double), context, stage.time);
             if moving.moves(stage.time) {
                 self.entrances.active.insert(e, moving);
+                self.repaint(e);
             }
         }
         self.entrances.realized.clear();

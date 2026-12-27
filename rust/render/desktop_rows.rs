@@ -758,10 +758,10 @@ pub(super) fn lay<'a>(
     })
 }
 
-pub(super) fn shape(
+pub(super) fn shape<'a>(
     cache: &mut Paragraphs,
     headers: &mut Vec<resources::ShapedText>,
-    request: &loom_render::page_text::TextRequest<'_>,
+    request: &loom_render::page_text::TextRequest<'a>,
     output: &mut loom_render::page_text::TextOutput<'_>,
     theme: &mut loom_render::runtime::Theme,
     field_lines: Option<loom_render::page_text::FieldLines>,
@@ -769,7 +769,7 @@ pub(super) fn shape(
     scale: f64,
     mut resolve: impl FnMut(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
     missing: impl FnMut(&str, &str) -> Result<(), Error>,
-) -> Result<resources::ShapedText, Error> {
+) -> Result<(resources::ShapedText, Vec<Span<'a>>), Error> {
     let laid = lay(cache, request, theme, field_lines, &mut resolve, missing)?;
     let mut widths = Vec::new();
     let room = if search.is_some() { f64::INFINITY } else { request.inner.width };
@@ -917,7 +917,7 @@ pub(super) fn shape(
     if let Some(header) = laid.quote.and_then(|quote| quote.header) {
         headers.push(header);
     }
-    Ok(laid.block)
+    Ok((laid.block, laid.spans))
 }
 
 #[cfg(all(test, feature = "capture"))]

@@ -1,3 +1,4 @@
+use super::effects::Effects;
 use super::keyframes::{Channel, Keyframes, Playing, Settling};
 use super::letters::{Moment, ShownLetters, Timeline};
 use super::theme::{Ink, Rgba, Theme};
@@ -363,7 +364,7 @@ impl Motion {
         [x - width / 2.0, y - height / 2.0]
     }
 
-    pub fn new(shown: &Shown, traits: &Traits) -> Self {
+    pub fn new(shown: &Shown, traits: &Traits<'_>) -> Self {
         let Frame { x, y, width, height } = shown.frame;
         Self {
             keyed_path: None,
@@ -372,7 +373,7 @@ impl Motion {
             followed: None,
             keyed_matrix: None,
             letters: None,
-            path: traits.path.as_ref().map(path_motion::Outline::new),
+            path: traits.path.map(path_motion::Outline::new),
             paint: 0,
             lent: false,
             shown: None,
@@ -406,7 +407,7 @@ impl Motion {
         self.repeating().is_some() && !self.runs() && self.settling.is_none()
     }
 
-    pub fn rests_at(&self, model: &Shown, traits: &Traits) -> bool {
+    pub fn rests_at(&self, model: &Shown, traits: &Traits<'_>) -> bool {
         let Frame { x, y, width, height } = model.frame;
         !(self.runs() || self.settling.is_some())
             && self.center.target == [x + width / 2.0, y + height / 2.0]
@@ -474,7 +475,7 @@ impl Motion {
         shown
     }
 
-    fn aim(&mut self, model: &Shown, traits: &Traits, by: &Paces, now: f64, tail: f64) -> Shown {
+    fn aim(&mut self, model: &Shown, traits: &Traits<'_>, by: &Paces, now: f64, tail: f64) -> Shown {
         let Paces { slide, dress: move_by, tint: color_by, keeps } = *by;
         let mut shown = *model;
         let Frame { x, y, width, height } = model.frame;
@@ -627,7 +628,7 @@ impl Movers {
         motion.center.runs().then_some(motion.center)
     }
 
-    pub(super) fn exit_geometry(&self, e: u32, traits: &Traits) -> Option<ExitGeometry> {
+    pub(super) fn exit_geometry(&self, e: u32, traits: &Traits<'_>) -> Option<ExitGeometry> {
         let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
         let straight = |turn: Turn| turn.angle == 0. && turn.scale.into_iter().all(|v| v.is_finite() && v > 0.);
         if self.lag != 0. || self.tail != 0. || motion.settling.is_some()
@@ -713,8 +714,8 @@ impl ExitGeometry {
     }
 }
 
-pub(crate) struct Traits {
-    path: Option<Arc<str>>,
+pub(crate) struct Traits<'a> {
+    path: Option<&'a Arc<str>>,
     pub is_shape: bool,
     pub is_path: bool,
     pub is_svg: bool,
@@ -728,7 +729,7 @@ pub(crate) struct Traits {
     pub trim: [f64; 2],
 }
 
-impl Traits {
+impl Traits<'_> {
     fn sees(&self, channel: Channel, has_shadow: bool) -> bool {
         match channel {
             Channel::ShadowOpacity => has_shadow,
@@ -765,55 +766,108 @@ fn keyframe_turn(turn: &mut Turn, sample: impl Fn(Channel) -> Option<f64>, flips
     }
 }
 
-fn play(playing: &Playing, traits: &Traits, shown: &mut Shown, theme: &Theme, blur_limit: f64, progress: f64) -> bool {
+fn play(playing: &Playing, traits: &Traits<'_>, shown: &mut Shown, theme: &Theme, blur_limit: f64, progress: f64) -> bool {
     let has_shadow = shown.shadow.is_some();
-    let glides = |channel| playing.source.is_sampled && matches!(channel, Channel::Opacity | Channel::X | Channel::Y);
-    let sees = |channel| traits.sees(channel, has_shadow) && !glides(channel);
+    let is_sampled = playing.source.is_sampled;
     let has_colors = playing.has_colors(traits.is_shape);
-    if shown.window.is_none() && !has_colors && !playing.source.turns() && !playing.has(sees) {
+    let mut dash_phase = None;
+    let mut shadow_opacity = None;
+    let mut stroke_start = None;
+    let mut stroke_end = None;
+    let mut scale = None;
+    let mut scale_x = None;
+    let mut scale_y = None;
+    let mut width = None;
+    let mut height = None;
+    let mut line_width = None;
+    let mut blur = None;
+    let mut rotation = None;
+    let mut offset_x = None;
+    let mut offset_y = None;
+    let mut radius = None;
+    let mut opacity = None;
+    let seen_any = playing.visit_values(
+        progress,
+        |channel| {
+            !(is_sampled && matches!(channel, Channel::Opacity | Channel::X | Channel::Y))
+                && traits.sees(channel, has_shadow)
+        },
+        |channel, value| match channel {
+            Channel::LineWidth => line_width = Some(value),
+            Channel::DashPhase => dash_phase = Some(value),
+            Channel::StrokeStart => stroke_start = Some(value),
+            Channel::StrokeEnd => stroke_end = Some(value),
+            Channel::Blur => blur = Some(value),
+            Channel::ShadowOpacity => shadow_opacity = Some(value),
+            Channel::Rotation => rotation = Some(value),
+            Channel::Scale => scale = Some(value),
+            Channel::ScaleX => scale_x = Some(value),
+            Channel::ScaleY => scale_y = Some(value),
+            Channel::X => offset_x = Some(value),
+            Channel::Y => offset_y = Some(value),
+            Channel::Width => width = Some(value),
+            Channel::Height => height = Some(value),
+            Channel::CornerRadius => radius = Some(value),
+            Channel::Opacity => opacity = Some(value),
+        },
+    );
+    if shown.window.is_none() && !has_colors && !playing.source.turns() && !seen_any {
         return false;
     }
-    let sample = |channel| if sees(channel) { playing.value(channel, progress) } else { None };
     if traits.is_line {
-        if let Some(width) = sample(Channel::LineWidth) {
+        if let Some(value) = line_width {
             if traits.is_path {
-                shown.border = width.max(0.0);
+                shown.border = value.max(0.0);
             } else {
-                shown.line_width = Some(width.max(0.0));
+                shown.line_width = Some(value.max(0.0));
             }
         }
-        shown.phase = sample(Channel::DashPhase);
-        let (start, end) = (sample(Channel::StrokeStart), sample(Channel::StrokeEnd));
-        if start.is_some() || end.is_some() {
+        shown.phase = dash_phase;
+        if stroke_start.is_some() || stroke_end.is_some() {
             let base = if traits.is_path || traits.is_svg { traits.trim } else { WHOLE };
             let [from, to] = shown.trim.unwrap_or(base);
-            shown.trim = Some([start.unwrap_or(from), end.unwrap_or(to)]);
+            shown.trim = Some([stroke_start.unwrap_or(from), stroke_end.unwrap_or(to)]);
         }
     }
-    if let Some(blur) = sample(Channel::Blur) {
-        shown.blur = Some(blur.clamp(0.0, blur_limit));
+    if let Some(value) = blur {
+        shown.blur = Some(value.clamp(0.0, blur_limit));
     }
-    shown.shadow_opacity = sample(Channel::ShadowOpacity).map(|opacity| opacity.clamp(0.0, 1.0));
-    keyframe_turn(&mut shown.turn, sample, traits.flips, traits.is_mirrored);
+    shown.shadow_opacity = shadow_opacity.map(|value| value.clamp(0.0, 1.0));
+    if let Some(angle) = rotation {
+        shown.turn.angle = angle;
+    }
+    if let Some(across) = scale_x.or(scale) {
+        shown.turn.scale[0] = if traits.flips { -across } else { across };
+    }
+    if let Some(down) = scale_y.or(scale) {
+        shown.turn.scale[1] = down;
+    }
+    if let Some(across) = offset_x {
+        shown.turn.offset[0] = if traits.is_mirrored { -across } else { across };
+    }
+    if let Some(down) = offset_y {
+        shown.turn.offset[1] = down;
+    }
     playing.slide_with_matrix(&mut shown.turn, progress);
-    let (width, height) = (sample(Channel::Width), sample(Channel::Height));
-    let Frame { x, y, .. } = shown.frame;
-    let (x, across) = held(x, shown.frame.width, width, traits.anchor[0], traits.moves_anchor);
-    let (y, down) = held(y, shown.frame.height, height, traits.anchor[1], traits.moves_anchor);
-    shown.frame = Frame { x, y, width: across, height: down };
-    if let Some(radius) = sample(Channel::CornerRadius) {
-        shown.radii = [radius.max(0.0); 4];
+    if width.is_some() || height.is_some() {
+        let Frame { x, y, .. } = shown.frame;
+        let (x, across) = held(x, shown.frame.width, width, traits.anchor[0], traits.moves_anchor);
+        let (y, down) = held(y, shown.frame.height, height, traits.anchor[1], traits.moves_anchor);
+        shown.frame = Frame { x, y, width: across, height: down };
+    }
+    if let Some(value) = radius {
+        shown.radii = [value.max(0.0); 4];
     }
     if has_colors && let Some(color) = playing.color(traits.is_shape, progress, theme) {
         shown.fill.color = Some(color);
     }
-    if let Some(opacity) = sample(Channel::Opacity) {
-        shown.opacity = opacity.clamp(0.0, 1.0);
+    if let Some(value) = opacity {
+        shown.opacity = value.clamp(0.0, 1.0);
     }
     true
 }
 
-fn glide(playing: &Playing, traits: &Traits, shown: &mut Shown, moment: Moment) -> bool {
+fn glide(playing: &Playing, traits: &Traits<'_>, shown: &mut Shown, moment: Moment) -> bool {
     let [opacity, across, down] = [Channel::Opacity, Channel::X, Channel::Y].map(|channel| playing.sampled(channel, moment));
     if let Some(opacity) = opacity {
         shown.opacity = opacity.clamp(0.0, 1.0);
@@ -869,9 +923,12 @@ impl PageLayout {
         self.effects.get(&e).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()).is_some_and(|keys| keys.only_drives_control())
     }
 
-    pub(crate) fn traits(&self, e: u32, kind: Kind) -> Traits {
+    pub(crate) fn traits(&self, e: u32, kind: Kind) -> Traits<'_> {
+        self.traits_with(e, kind, self.effects.get(&e).map(Arc::as_ref))
+    }
+
+    fn traits_with<'a>(&self, e: u32, kind: Kind, effects: Option<&'a Effects>) -> Traits<'a> {
         let node = self.layout.tree.n(e);
-        let effects = self.effects.get(&e);
         let paint = &self.paints[e as usize];
         let is_path = effects.is_some_and(|effects| effects.path.is_some());
         let is_svg = kind == Kind::Svg && (paint.vector as usize) < self.pictures;
@@ -880,7 +937,7 @@ impl PageLayout {
         let line = effects.map(|effects| &effects.line);
         let has_dash = line.is_some_and(|line| !line.dash.is_empty());
         Traits {
-            path: effects.and_then(|effects| effects.path.clone()),
+            path: effects.and_then(|effects| effects.path.as_ref()),
             is_shape: matches!(kind, Kind::Rect | Kind::Circle | Kind::Divider) || is_path,
             is_path,
             is_svg,
@@ -911,11 +968,6 @@ impl PageLayout {
     }
 
     fn advance(&mut self, e: u32, kind: Kind, model: &Shown, stage: &Stage) -> Option<(Shown, Option<f64>)> {
-        let effects = self.effects.get(&e).cloned().unwrap_or_default();
-        let owns = effects.motions.is_some();
-        let defaults = Motions::default();
-        let motions = effects.motions.as_ref().unwrap_or(&defaults);
-        let traits = self.traits(e, kind);
         let now = stage.time;
         let (lag, tail) = (self.movers.lag, self.movers.tail);
         let played = now - lag;
@@ -923,19 +975,33 @@ impl PageLayout {
         let known = self.movers.motions.contains_key(&e);
         let left = if known { None } else { self.movers.updates.left.get(&e).copied() };
         if let Some(old) = left {
-            let mut motion = Motion::new(&self.model(e, kind, &self.paints[e as usize], &effects, old), &traits);
+            let empty = Effects::default();
+            let effects = self.effects.get(&e).map_or(&empty, Arc::as_ref);
+            let traits = self.traits_with(e, kind, Some(effects));
+            let mut motion = Motion::new(&self.model(e, kind, &self.paints[e as usize], effects, old), &traits);
             motion.lent = true;
             self.movers.add(e, motion);
         }
         let is_new = !known && left.is_none();
-        let is_hollow = !is_new && self.movers.lending && {
-            self.is_hollow(e, kind, &self.paints[e as usize], &effects)
+        let defaults = Motions::default();
+        let is_hollow = !is_new && lag == 0.0 && self.movers.lending && {
+            let empty = Effects::default();
+            let effects = self.effects.get(&e).map_or(&empty, Arc::as_ref);
+            self.is_hollow(e, kind, &self.paints[e as usize], effects)
         };
-        let is_in_list = !is_new && self.is_in_list(e);
-        let is_carried = self.movers.updates.scrolled.carry != [0.0; 2] && self.is_carried(e);
+        let is_in_list = !is_new && lag == 0.0 && self.movers.updates.scrolled.moved && self.is_in_list(e);
+        let is_carried = !is_new && lag == 0.0 && self.movers.updates.scrolled.carry != [0.0; 2] && self.is_carried(e);
         let limits = self.limits;
         let blur_limit = limits.blur;
-        let timeline = motions.keyframes.as_ref().filter(|keys| keys.follows_timeline()).and_then(|_| self.timeline(e));
+        let timeline = self.effects.get(&e)
+            .and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref())
+            .filter(|keys| keys.follows_timeline())
+            .and_then(|_| self.timeline(e));
+        let empty = Effects::default();
+        let effects = self.effects.get(&e).map_or(&empty, Arc::as_ref);
+        let owns = effects.motions.is_some();
+        let motions = effects.motions.as_ref().unwrap_or(&defaults);
+        let traits = self.traits_with(e, kind, Some(effects));
         let (theme, movers) = (&self.theme, &mut self.movers);
         let update = movers.updates.now;
         let paint = movers.paint;
@@ -987,7 +1053,7 @@ impl PageLayout {
                     keeps: motion.lent && !lands,
                 };
                 shown = motion.aim(model, &traits, &by, played, tail);
-                if let Some(data) = traits.path.as_ref() {
+                if let Some(data) = traits.path {
                     let path = motion.path.get_or_insert_with(|| path_motion::Outline::new(data));
                     path.aim_after(data, !effects.original_size, shown.frame, by.dress, by.keeps, played, tail);
                 } else {
