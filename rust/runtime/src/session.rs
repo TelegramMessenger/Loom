@@ -272,6 +272,7 @@ struct FrameState {
     leaving: usize,
     reused: Vec<Range<u32>>,
     lists: HashMap<InstanceId, rows::List>,
+    moved_lists: HashMap<(u32, u32), Value>,
     animation_ms: u32,
     pending: pending::Pending,
     timers: timers::Timers,
@@ -1678,8 +1679,11 @@ impl<'a> Session<'a> {
         let mut remaining = next.arena.limit();
         for &v in self.state() {
             self.values().charge_state(v, &mut remaining, 0)?;
-            next.slots
-                .push(self.values().transfer(v, &mut next.arena, 0)?);
+            let moved = self.values().transfer(v, &mut next.arena, 0)?;
+            if let Value::List(range) = v && !self.frame.lists.is_empty() {
+                next.moved_lists.insert((range.start, range.count), moved);
+            }
+            next.slots.push(moved);
         }
         Ok(next)
     }

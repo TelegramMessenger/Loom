@@ -154,6 +154,7 @@ impl FrameState {
         prior: Option<Values<'_>>,
         constants: &Constants<'_>,
     ) -> Result<()> {
+        let moved = std::mem::take(&mut self.moved_lists);
         for (id, list) in &mut self.lists {
             let Some((seen, count)) = before.get(id).and_then(|old| old.seen) else {
                 continue;
@@ -169,6 +170,10 @@ impl FrameState {
             list.seen = if count == list.count && same(prior, seen, now, list.items, 0) == Some(true)
             {
                 Some((list.items, count))
+            } else if let Value::List(range) = seen
+                && let Some(&items) = moved.get(&(range.start, range.count))
+            {
+                Some((items, count))
             } else {
                 Some((prior.transfer(seen, &mut self.arena, 0)?, count))
             };

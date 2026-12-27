@@ -312,3 +312,31 @@ fn a_splice_replaces_rows_by_position_and_refuses_what_does_not_fit() {
     assert!(splice(3, 1, &[]).is_none());
     assert!(splice(usize::MAX, 2, &[]).is_none());
 }
+
+#[test]
+fn inserting_after_compaction_keeps_the_last_displayed_list() {
+    let data = fixture(1);
+    let text = "x".repeat(1 << 20);
+    let fields: Vec<_> = (1..=33)
+        .map(|i| [("id", Input::Int(i)), ("a", Input::Text(&text))])
+        .collect();
+    let rows: Vec<_> = fields.iter().map(|r| Input::Record(r)).collect();
+    let mut page = Session::open_with_state(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(SlotId(0), Input::List(&rows))],
+    ).unwrap();
+    let id = page.instances().iter().find(|i| page.lazy_rows(i.identity).is_some()).unwrap().identity;
+    assert_eq!(page.row_edit(id).unwrap(), None);
+    page.step(&[
+        Event::Refresh,
+        Event::ListOps {
+            slot: SlotId(0),
+            field: None,
+            generation: None,
+            ops: &[ListOp::Insert { at: 0, record: Input::Record(&[("id", Input::Int(0))]) }],
+        },
+    ]).unwrap();
+    let edit = page.row_edit(id).unwrap().unwrap();
+    assert_eq!((edit.start, edit.old_end, edit.new_end), (0, 0, 1));
+}
