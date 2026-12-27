@@ -1,16 +1,19 @@
 @testable import LoomSpelling
 import XCTest
 
-private final class Service: LoomSpellingService {
+final class Service: LoomSpellingService {
     var onNews: ((LoomSpellingNews) -> Void)?
     var asked: [String] = []
+    var searched: [String] = []
+    var guesses: [String]?
     var learned: [String] = []
     var keeps = true
 
     func check(_ word: String, _ script: LoomSpellingScript) { asked.append(word) }
 
     func suggestions(for word: String, _ script: LoomSpellingScript, limit: Int, isWanted: @escaping @Sendable () -> Bool, done: @escaping ([String]) -> Void) {
-        done(["\(word) \(script) \(limit) \(isWanted())"])
+        searched.append(word)
+        done(guesses ?? ["\(word) \(script) \(limit) \(isWanted())"])
     }
 
     func learn(_ word: String, _ script: LoomSpellingScript, done: @escaping (Bool) -> Void) {

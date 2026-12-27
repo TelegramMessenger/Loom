@@ -32,21 +32,15 @@ final class SpellingReader {
 
     func stem(_ reading: Reading) -> UInt32 { dictionary.words.flags(reading.word) }
 
-    func each(_ word: [UInt16], _ range: Range<Int>, _ search: inout some SpellingSearch) {
+    func each(_ word: [UInt16], _ range: Range<Int>, hash: SpellingHash? = nil, _ search: inout some SpellingSearch) {
         var left = left
-        _ = dictionary.each(word, range, &left, &search)
+        _ = dictionary.each(word, range, hash: hash, &left, &search)
         self.left = left
     }
 
-    func look(_ word: [UInt16], capitals: Bool = false) -> (answer: Answer, reading: Reading?) {
-        look(word, hash: SpellingHash(word, word.indices), capitals: capitals)
-    }
-
-    func look(_ word: [UInt16], hash: SpellingHash, capitals: Bool = false) -> (answer: Answer, reading: Reading?) {
+    func look(_ word: [UInt16], hash: SpellingHash? = nil, capitals: Bool = false) -> (answer: Answer, reading: Reading?) {
         var search = Look(dictionary: dictionary, capitals: capitals)
-        var left = left
-        _ = dictionary.each(word, word.indices, hash: hash, &left, &search)
-        self.left = left
+        each(word, word.indices, hash: hash, &search)
         return search.reading.map { (.known, $0) } ?? (search.isForbidden ? .forbidden : .unknown, nil)
     }
 

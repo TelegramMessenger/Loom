@@ -1,12 +1,7 @@
 extension LoomSpellingWord {
     public static func finished(in letters: [UInt16]) -> (word: LoomSpellingWord, startsSentence: Bool)? {
         guard let last = letters.last, isSpace(last) else { return nil }
-        let end = letters.count - 1
-        var start = end
-        while start > 0, !isSpace(letters[start - 1]) {
-            guard end - start < longestRun else { return nil }
-            start -= 1
-        }
+        let end = letters.count - 1, start = surroundings(of: end ..< end, in: letters).lowerBound
         guard let word = words(in: letters, start ..< end).last, word.parts.isEmpty,
               letters[start ..< word.range.lowerBound].allSatisfy(opens), letters[word.range.upperBound ..< end].allSatisfy(closes) else { return nil }
         let before = letters[..<start].last { !isSpace($0) && !isQuote($0) && $0 != 0x29 && $0 != 0x5D }

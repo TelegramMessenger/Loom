@@ -38,7 +38,8 @@ public final class LoomSpellingChecker {
             if served.contains(word.script) { parts.forEach { _ = accepts($0) } }
             guard !accepts(word) else { return [] }
             let wrong = parts.filter { !accepts($0) }
-            return wrong.isEmpty ? [word.range] : wrong.map(\.range)
+            guard !wrong.isEmpty else { return word.hasSigns ? [] : [word.range] }
+            return word.text.contains("·") ? [word.range] : wrong.map(\.range)
         }
     }
 
