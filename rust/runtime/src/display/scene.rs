@@ -1463,9 +1463,12 @@ impl Traversal<'_> {
                 && (shown.blur.is_some() || shown.shadow.is_some() || base.shadow.is_some()
                     || shown.trim.is_some() || shown.phase.is_some())
             {
-                let mut cloned = Arc::clone(base);
-                Arc::make_mut(&mut cloned).follow(shown);
-                owned_effects = Some(cloned);
+                let base = Arc::clone(base);
+                let motion = match self {
+                    Self::Layout(page) => page.movers.motions.get_mut(&e),
+                    Self::Displayed(_) => None,
+                };
+                owned_effects = Some(motion.map_or_else(|| base.following(shown), |motion| motion.follow(&base, shown)));
             }
         }
         if is_alone {

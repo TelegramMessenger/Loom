@@ -294,6 +294,7 @@ pub(crate) struct Motion {
     playing: Option<Playing>,
     settling: Option<Settling>,
     settled: bool,
+    pub(super) followed: Option<(Arc<super::Effects>, Arc<super::Effects>)>,
 }
 
 const WHOLE: [f64; 2] = [0.0, 1.0];
@@ -319,6 +320,7 @@ impl Motion {
         let Frame { x, y, width, height } = shown.frame;
         Self {
             keyed_path: None,
+            followed: None,
             letters: None,
             path: traits.path.as_ref().map(path_motion::Outline::new),
             paint: 0,
@@ -383,6 +385,19 @@ impl Motion {
             || self.path.as_ref().is_some_and(|path| path.running())
             || self.trim.runs()
             || self.shadow.runs()
+    }
+
+    pub(super) fn follow(&mut self, base: &Arc<super::Effects>, shown: &Shown) -> Arc<super::Effects> {
+        if let Some((known, own)) = &mut self.followed
+            && Arc::ptr_eq(known, base)
+            && let Some(effects) = Arc::get_mut(own)
+        {
+            effects.follow(base, shown);
+            return Arc::clone(own);
+        }
+        let own = base.following(shown);
+        self.followed = Some((Arc::clone(base), Arc::clone(&own)));
+        own
     }
 
     fn look(&self, model: &Shown, now: f64) -> Shown {

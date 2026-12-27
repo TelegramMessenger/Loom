@@ -1209,3 +1209,49 @@ fn a_row_that_falls_asleep_as_a_borrowed_curve_ends_draws_like_one_that_never_sl
         pair.rest(3);
     }
 }
+
+#[test]
+fn a_moving_effect_is_written_over_the_last_one_and_never_keeps_an_old_value() {
+    let (mut page, mut fresh) = (repeaters(1), repeaters(1));
+    let dot = page.layout.tree.children(page.root())[0];
+    let size = Size { width: 420., height: 100. };
+    let shadow = crate::display::effects::Shadow {
+        ink: crate::display::theme::Ink::UNKNOWN,
+        radius: 3.,
+        opacity: 1.,
+        offset: [0., 1.],
+        follows_content: false,
+    };
+    let own = |page: &PageLayout| page.movers.motions[&dot].followed.as_ref().map(|(_, own)| std::sync::Arc::as_ptr(own));
+    let mut kept = None;
+    for at in 0..24 {
+        for page in [&mut page, &mut fresh] {
+            if at == 0 {
+                page.layout.tree.put(dot, Frame { x: 40., y: 40., width: 12., height: 12. });
+                animate(page, dot, &[("blur", Input::List(&[Input::Int(0), Input::Int(50)])), ("repeat", Input::Bool(true))]);
+            }
+            if at == 8 || at == 16 {
+                let mut fx = page.effects.remove(&dot).unwrap();
+                std::sync::Arc::make_mut(&mut fx).shadow = (at == 8).then_some(shadow);
+                page.effects.insert(dot, fx);
+            }
+        }
+        if let Some(motion) = fresh.movers.motions.get_mut(&dot) {
+            motion.followed = None;
+        }
+        let mut drawn = [Scene::default(), Scene::default()];
+        for (page, scene) in [&mut page, &mut fresh].into_iter().zip(&mut drawn) {
+            page.scene_at(Stage::at(f64::from(at) * 0.11), size, Grid::default(), scene);
+        }
+        assert!(!drawn[0].commands.is_empty());
+        assert_eq!(format!("{:?}", drawn[0].commands), format!("{:?}", drawn[1].commands), "{at}");
+        let now = own(&page);
+        assert!(now.is_some(), "{at}");
+        let (base, _) = page.movers.motions[&dot].followed.as_ref().unwrap();
+        assert!(std::sync::Arc::ptr_eq(base, page.effects.get(&dot).unwrap()), "{at}");
+        if at % 8 != 0 {
+            assert_eq!(now, kept, "{at}");
+        }
+        kept = now;
+    }
+}
