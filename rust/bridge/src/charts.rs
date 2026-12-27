@@ -2,8 +2,8 @@
 
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_charts::{
-    ChartData, ChartKind, PlotInput, PlotLayout, Series, Shape, Size, Span, decimate_stacked,
-    y_range,
+    ChartData, ChartKind, PlotInput, PlotLayout, Samples, Series, Shape, Size, Span,
+    decimate_stacked, y_range,
 };
 use std::{
     mem::take,
@@ -47,15 +47,19 @@ fn write(output: &mut [f64], numbers: &[f64]) -> bool {
 
 pub(crate) fn series(values: Option<&[f64]>) -> LoomBridgeAnswer {
     keep(
-        |series: &Series| series.values().len(),
-        || Some(Series::new("", values?.to_vec())),
+        |_| values.map_or(0, <[f64]>::len),
+        || Some(Samples::new(values?.to_vec())),
     )
+}
+
+fn kept_series(id: u64) -> Option<Series> {
+    find::<Samples>(id).map(Series::from)
 }
 
 pub(crate) fn data(x: Option<&[f64]>, series: Option<&[u64]>) -> LoomBridgeAnswer {
     let kept = |&id: &u64| match id {
         0 => Some(Series::new("", Vec::new())),
-        id => find::<Series>(id).map(|series| (*series).clone()),
+        id => kept_series(id),
     };
     keep(
         |_| 0,
@@ -105,9 +109,9 @@ pub(crate) fn samples(
     endpoints: bool,
     output: &mut [usize],
 ) -> usize {
-    let series = find::<Series>(series);
+    let series = kept_series(series);
     loom_charts::sample_runs(
-        series.as_deref(),
+        series.as_ref(),
         y,
         runs.iter().map(|run| run.first..run.end),
         endpoints,
@@ -222,7 +226,7 @@ pub(crate) fn spreads(
     output: &mut [f64],
 ) -> bool {
     let (rows, rest) = output.as_chunks_mut();
-    let Some(series) = find::<Series>(series).filter(|_| size > 0 && first <= end) else {
+    let Some(series) = kept_series(series).filter(|_| size > 0 && first <= end) else {
         return false;
     };
     let is_whole = rows.len() == (end - first).div_ceil(size) && rest.is_empty();
@@ -241,7 +245,7 @@ pub(crate) fn spreads(
 mod tests {
     use super::*;
     use crate::{DONE, REFUSED, free};
-    use std::thread::scope;
+    use std::{sync::Arc, thread::scope};
 
     fn keep_data(x: &[f64], rows: &[Vec<f64>]) -> u64 {
         let ids: Vec<u64> = rows.iter().map(|row| series(Some(row)).id).collect();
@@ -303,6 +307,16 @@ mod tests {
             assert!(free(id));
             assert!(!limits(id, 3, 0, 2, false, weights, &mut output));
         }
+    }
+
+    #[test]
+    fn a_chart_holds_the_kept_numbers_themselves() {
+        let id = series(Some(&[3.0, 5.0])).id;
+        let kept = find::<Samples>(id).unwrap();
+        let charts = [(); 2].map(|_| data(Some(&[1.0, 2.0]), Some(&[id])).id);
+        assert_eq!(Arc::strong_count(&kept), 4);
+        assert!(free(id) && charts.into_iter().all(free));
+        assert_eq!(Arc::strong_count(&kept), 1);
     }
 
     #[test]

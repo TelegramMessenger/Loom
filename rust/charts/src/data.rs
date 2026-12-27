@@ -17,15 +17,37 @@ pub struct Series {
 }
 
 #[derive(Debug)]
-struct Samples {
+pub struct Samples {
     values: Vec<f64>,
+    only_group: OnceLock<Vec<Block>>,
     groups: Vec<OnceLock<Vec<Block>>>,
+}
+
+impl Samples {
+    pub fn new(values: Vec<f64>) -> Self {
+        let count = values.len().div_ceil(GROUP * BLOCK);
+        let groups = if count > 1 { vec![OnceLock::new(); count] } else { Vec::new() };
+        Self { values, only_group: OnceLock::new(), groups }
+    }
+
+    #[cold]
+    fn fill<'a>(&self, group: &'a OnceLock<Vec<Block>>, index: usize) -> &'a [Block] {
+        group.get_or_init(|| {
+            let start = index * GROUP * BLOCK;
+            self.values[start..self.values.len().min(start + GROUP * BLOCK)].chunks(BLOCK).map(Block::new).collect()
+        })
+    }
+}
+
+impl From<Arc<Samples>> for Series {
+    fn from(samples: Arc<Samples>) -> Self {
+        Self { name: String::new(), samples }
+    }
 }
 
 impl Series {
     pub fn new(name: impl Into<String>, values: Vec<f64>) -> Self {
-        let groups = vec![OnceLock::new(); values.len().div_ceil(GROUP * BLOCK)];
-        Self { name: name.into(), samples: Arc::new(Samples { values, groups }) }
+        Self { name: name.into(), samples: Arc::new(Samples::new(values)) }
     }
 
     pub fn name(&self) -> &str {
@@ -38,13 +60,19 @@ impl Series {
 
     #[inline]
     pub(crate) fn block(&self, index: usize) -> Block {
-        let group = index / GROUP;
-        let Samples { values, groups } = &*self.samples;
-        let blocks = groups[group].get_or_init(|| {
-            let start = group * GROUP * BLOCK;
-            values[start..values.len().min(start + GROUP * BLOCK)].chunks(BLOCK).map(Block::new).collect()
-        });
-        blocks[index % GROUP]
+        match self.samples.groups.get(index / GROUP) {
+            Some(_) => self.group(index / GROUP)[index % GROUP],
+            None => self.group(0)[index],
+        }
+    }
+
+    #[inline(always)]
+    fn group(&self, index: usize) -> &[Block] {
+        let group = self.samples.groups.get(index).unwrap_or(&self.samples.only_group);
+        match group.get() {
+            Some(blocks) => blocks,
+            None => self.samples.fill(group, index),
+        }
     }
 
     pub(crate) fn is_positive(&self, range: &Range<usize>) -> bool {
@@ -67,13 +95,17 @@ impl Series {
         }
         let mut spread = Spread::EMPTY;
         while index < end {
-            let next = end.min((index / BLOCK + 1) * BLOCK);
-            spread.add(if next - index == BLOCK {
-                self.block(index / BLOCK).spread
-            } else {
-                Spread::signed(&values[index..next])
-            });
-            index = next;
+            let block = index / BLOCK;
+            let next = end.min((block + 1) * BLOCK);
+            if next - index < BLOCK {
+                spread.add(Spread::signed(&values[index..next]));
+                index = next;
+                continue;
+            }
+            let blocks = &self.group(block / GROUP)[block % GROUP..];
+            let blocks = &blocks[..blocks.len().min(end / BLOCK - block)];
+            blocks.iter().for_each(|block| spread.add(block.spread));
+            index += blocks.len() * BLOCK;
         }
         (spread.low.is_finite() && spread.high.is_finite()).then_some((spread.low, spread.high))
     }
