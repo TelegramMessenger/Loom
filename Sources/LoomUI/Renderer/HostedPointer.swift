@@ -12,7 +12,7 @@ extension Screen {
 
     var tooltip: (text: String, at: CGPoint)? {
         if let drag = painter.textDrag, drag.isActive { return (drag.label, placement.apply(drag.pointer)) }
-        if !isUnderMenu, let tip = tooltips.current(in: runtime.root) { return (tip.text, placement.apply(tip.at)) }
+        if !isUnderMenu, let tip = tooltips.current(in: self) { return (tip.text, placement.apply(tip.at)) }
         return underPointer.lazy.filter(isNested).compactMap(\.tooltip).first ?? nested.values.lazy.compactMap(\.tooltip).first
     }
 
@@ -47,6 +47,14 @@ extension Screen {
 
     func hoverAround(_ p: CGPoint, cause: LoomHoverHandler.Cause = .move) {
         for holder in hoveredHolders { holder.hover(holder.local(p), cause: cause, redraws: false) }
+    }
+
+    func lookAgain(at p: CGPoint?) {
+        stirred = false
+        let child = p.flatMap { self.child($0) }, kept = child === hoveredChild ? p : nil
+        if let hoveredChild { hoveredChild.lookAgain(at: kept.map(hoveredChild.local)) }
+        for holder in hoveredHolders { holder.hover(kept.map(holder.local), cause: nil, redraws: false) }
+        hover(child == nil ? p : nil, cause: nil, redraws: false)
     }
 
     private var aimsTooltip: Bool { tooltips.isAimed || hoveredChild?.aimsTooltip == true }
@@ -106,6 +114,7 @@ extension Screen {
 
     func hoverAfterScroll(_ p: CGPoint) {
         parent?.movesUnderPointer = true
+        stirred = false
         if let parent, parent.hoveredChild !== self { return parent.pressedChild == nil && parent.hoveredHolders.contains { $0 === self } ? hover(p) : () }
         if let child = child(p) {
             enterChild(child, at: p)

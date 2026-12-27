@@ -91,6 +91,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var pressedWord: Range<Int>?
     private var pressClicks = 1
     private var hoveredRows = 0
+    private var drawnPlaces = (0, 0, false)
+    var stirred = false
     private var composed: (text: String, session: UInt64)?
     private var selectingText = false
     private var selectionGrew = false
@@ -696,6 +698,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             child.releaseKeys()
         }
         nestedBefore = [:]
+        let places = (runtime.changeCount, session.engine.moveCount, painter.moves || scrolling)
+        if places != drawnPlaces || places.2 { rootScreen.stirred = true }
+        drawnPlaces = places
         let rowsChanged = hoveredRows != session.rowGeneration || landed
         hoveredRows = session.rowGeneration
         landed = false
@@ -712,10 +717,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let followersMoved = painter.scrollPaths?.moved == true || nested.values.contains { $0.painter.rowPins?.moved == true || $0.painter.scrollPaths?.moved == true }
         if looksAgain || followersMoved, let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
         if pinches.values.contains(where: { route in route.child.map { child in !nested.values.contains { $0 === child } } == true }) { cancelPinch() }
-        if hoveredChild == nil, let pointer {
+        if let p = hoveredChild == nil ? tooltips.pointer ?? pointer : childPointer {
             let drawsAgainSoon = swiping || scrolling || !slides.isEmpty || [wake, painter.paced].contains { $0.map { $0 <= 1.0 / 30 } == true }
-            if cursorChecks.isDue(at: pointer, time: time, drawsAgainSoon: drawsAgainSoon) {
-                shownCursor = .some(cursor(at: pointer))
+            if cursorChecks.isDue(at: p, time: time, drawsAgainSoon: drawsAgainSoon) {
+                if pointer != nil { shownCursor = .some(cursor(at: p)) }
+                if stirred, pressedChild == nil, restsUnderPointer, top.painter.menu == nil { lookAgain(at: p) }
             }
         }
         if parent == nil, pointer != nil || hoveredChild != nil { RenderWindows.current.show(cursor: pointerCursorKind) }
@@ -1042,14 +1048,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return name.isEmpty ? nil : CursorName.kind(name)
     }
 
-    private var pointerLook: PointerLook { PointerLook(painter, at: pointer, tooltip: tooltips.current(in: runtime.root)?.at) }
+    private var pointerLook: PointerLook { PointerLook(painter, at: pointer, tooltip: tooltips.current(in: self)?.at) }
 
     var pointerChangesPicture: Bool {
         guard pointerLook == drawnPointer, (clock.next ?? .infinity) >= (drawnDue ?? .infinity) else { return true }
         return pointer.map { shownCursor != .some(cursor(at: $0)) } == true
     }
 
-    func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil, cause: LoomHoverHandler.Cause = .content, redraws: Bool = true, relights: Bool = true) {
+    func hover(_ point: CGPoint?, leavingAt: CGPoint? = nil, cause: LoomHoverHandler.Cause? = .content, redraws: Bool = true, relights: Bool = true) {
         if point == nil { shownCursor = nil } else if !hearsPointer, painter.pressed == nil { return aimTooltip(at: point) }
         var acted = redraws
         pointer = point
@@ -1071,23 +1077,25 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
         }
         let p = showBar(barHits) ? nil : point
-        hoverTextAction(at: p)
         if p == nil { (tooltipHit, topHit, found) = (nil, nil, LoomHoverTargets()) }
         found.drop(where: isBusy)
         if hoverSegments(p, found.segments?.element) { acted = true }
-        if hoverScrub(found.scrub, at: p) { acted = true }
         tooltips.aim(at: tooltipHit.flatMap { !isBusy($0.element) ? $0.element : nil } ?? (showsTooltip ? p.flatMap(hostTooltip) : nil), p)
         painter.hovered = topHit.flatMap { !isBusy($0.element) ? $0.element : nil }
-        #if !LOOM_ANDROID_DEMO
-        if scenes?.hover(p) == true { acted = true }
-        #endif
         painter.hoveredChart = found.chart?.element
         if let chart = found.chart { painter.chartPointer = chart.local }
         if relights { (painter.hoverColored, painter.hoverContent) = (found.color?.element, found.content?.element) }
-        if hoverHandler.update(found.action, cause: cause, leavingAt: { old in
-            guard let point = p ?? leavingAt, LoomLazyAnchor.isAttached(old, in: runtime) else { return nil }
-            return inside(point, of: old)
-        }, perform: { runtime.perform(action: $0, on: $1, arguments: $2) }, searchAgain: { if point != nil { hover(point) } }) { acted = true }
+        if let cause {
+            hoverTextAction(at: p)
+            if hoverScrub(found.scrub, at: p) { acted = true }
+            #if !LOOM_ANDROID_DEMO
+            if scenes?.hover(p) == true { acted = true }
+            #endif
+            if hoverHandler.update(found.action, cause: cause, leavingAt: { old in
+                guard let point = p ?? leavingAt, LoomLazyAnchor.isAttached(old, in: runtime) else { return nil }
+                return inside(point, of: old)
+            }, perform: { runtime.perform(action: $0, on: $1, arguments: $2) }, searchAgain: { if point != nil { hover(point) } }) { acted = true }
+        }
         if !awaitsFrame { awaitsFrame = acted || pointerChangesPicture }
         if awaitsFrame { loom_host_redraw() }
     }

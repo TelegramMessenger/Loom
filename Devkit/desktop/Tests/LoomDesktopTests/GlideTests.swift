@@ -8,12 +8,6 @@ final class GlideTests: ScreenTestCase {
     private let point = CGPoint(x: 100, y: 50)
     override var stepsClock: Bool { true }
 
-    private func open(_ source: String) throws -> Screen {
-        let screen = try make(source)
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
     private func flick(_ screen: Screen, dx: Double = 0, dy: Double = 0) -> Bool {
         for _ in 0..<4 {
             time += 0.01

@@ -390,6 +390,21 @@ final class HostedPointerTests: HostedStageTestCase {
         XCTAssertEqual(tips, ["row 1"])
     }
 
+    func testAHostedViewThatMovesUnderTheRestingPointerShowsTheTooltipThere() throws {
+        for (space, tip) in [(20, "low"), (40, "high"), (80, "New")] {
+            let page = try show("""
+            state space = 0
+            VStack(spacing: 0) { Rect().frame(width: 400, height: space).tooltip("New"); Media("kid").frame(width: 400, height: 80); Spacer() }
+            """, ["kid": "VStack(spacing: 0) { Rect().fillWidth().frame(height: 40).tooltip(\"high\"); Rect().fillWidth().frame(height: 40).tooltip(\"low\") }"])
+            XCTAssertEqual(rest(50, 70), ["low"])
+            page.runtime.set("space", .int(space))
+            draw(4, step: 0.5)
+            XCTAssertEqual(stage.screen.tooltip?.text, tip)
+            page.removeFromSuperview()
+            draw(2)
+        }
+    }
+
     func testTheTooltipOfARemovedViewIsNotPaintedAgain() throws {
         let page = try show("""
         state shown = true

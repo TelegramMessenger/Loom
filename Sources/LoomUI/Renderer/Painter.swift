@@ -225,6 +225,7 @@ public final class Painter {
     var confetti: ((Element, Canvas) -> Void)?
     var physicsLetters: ((Element, Typesetter.Placed, Canvas, Area) -> Bool)?
     private(set) var wake: Double?
+    private(set) var moves = false
     private(set) var paced: Double?
     private var stands: [String: Stand] = [:]
     var voiceBlobs: UInt64 = 0
@@ -325,7 +326,7 @@ public final class Painter {
     func paint(_ root: Element, size: CGSize, background: Ink, on canvas: Canvas = Canvas(), visible: Area = .everywhere) -> Double? {
         images.beginFrame()
         defer { images.endFrame() }
-        (wake, paced) = (nil, nil)
+        (wake, paced, moves) = (nil, nil, false)
         followPresented()
         (showsGuarded, isGuarded) = (false, false)
         if !beganAhead { strips.removeAll(keepingCapacity: true) }
@@ -1631,6 +1632,7 @@ public final class Painter {
             return (nil, nil)
         }
         animations.play(e, rest, opacity: shown.look.opacity)
+        if shown.running, animations.moves(e) { moves = true }
         if shown.running, !animations.stands(e), !animations.isPaused(e) {
             let wake = max(1.0 / 60, animations.pause(of: e) ?? 0)
             if deferringWake, animations.canSleepWhenCulled(e) { return (shown.look, wake) }

@@ -5,15 +5,13 @@ import XCTest
 
 final class TooltipTests: ScreenTestCase {
     private func buttons() throws -> Screen {
-        let screen = try make("""
+        try open("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 50).tooltip("First").onTap { emit("tap") }
             Rect().frame(width: 200, height: 50).help("Second")
             Rect().frame(width: 200, height: 100)
         }
         """)
-        screen.frame(size, scale: 1, time: 0)
-        return screen
     }
 
     func testATooltipShowsAfterThePointerRests() throws {
@@ -49,12 +47,11 @@ final class TooltipTests: ScreenTestCase {
     }
 
     func testAViewThatMovesAwayFromThePointerTakesItsTooltip() throws {
-        let screen = try make("""
+        let screen = try open("""
         state down = 0
         on move() { down = 100 }
         VStack(spacing: 0) { Rect().frame(width: 200, height: down); Rect().frame(width: 200, height: 50).tooltip("First"); Spacer() }
         """)
-        screen.frame(size, scale: 1, time: 0)
         screen.move(CGPoint(x: 20, y: 20), held: false)
         screen.frame(size, scale: 1, time: 1.1)
         XCTAssertEqual(screen.tooltip?.text, "First")
@@ -62,6 +59,35 @@ final class TooltipTests: ScreenTestCase {
         screen.frame(size, scale: 1, time: 1.2)
         screen.frame(size, scale: 1, time: 1.3)
         XCTAssertNil(screen.tooltip)
+    }
+
+    func testTheViewThatComesUnderARestingPointerHasTheTooltipAndTheHoverColor() throws {
+        for (opens, change, name) in [false, true].flatMap({ opens in [("added", "New"), ("gone", "Second"), ("down", "First")].map { (opens, $0, $1) } }) {
+            let screen = try open("""
+            state row = ""
+            VStack(spacing: 0) {
+                if row == "down" { Rect().frame(width: 200, height: 10) }
+                if row == "added" { Rect().frame(width: 200, height: 50).tooltip("New").hoverColor(.red).onHover { emit("hover") } }
+                if row != "gone" { Rect().frame(width: 200, height: 50).tooltip("First").hoverColor(.red) }
+                Rect().frame(width: 200, height: 50).tooltip("Second").hoverColor(.red)
+                Spacer()
+            }
+            """)
+            screen.move(CGPoint(x: 20, y: 20), held: false)
+            pass(screen, opens ? 1.1 : 0.5)
+            XCTAssertEqual(screen.tooltip?.text, opens ? "First" : nil)
+            screen.runtime.set("row", .string(change))
+            pass(screen, 0.02)
+            XCTAssertTrue(screen.tooltip == nil || screen.tooltip?.text == name, "\(change)")
+            pass(screen, 0.02)
+            XCTAssertEqual(screen.tooltip?.text, opens ? name : nil, change)
+            XCTAssertEqual(screen.painter.hoverColored?.style.tooltip, name)
+            pass(screen, 1.1)
+            XCTAssertEqual(screen.tooltip?.text, name, "\(opens)")
+            pass(screen, 0.02)
+            XCTAssertFalse(screen.awaitsFrame, change)
+            XCTAssertEqual(events, [])
+        }
     }
 
     func testAPressHidesATooltipUntilThePointerLeaves() throws {
@@ -82,12 +108,11 @@ final class TooltipTests: ScreenTestCase {
     }
 
     func testATooltipLeavesWithItsHiddenContainer() throws {
-        let screen = try make("""
+        let screen = try open("""
         state gone = false
         on hide() { gone = true }
         VStack { Rect().frame(width: 200, height: 200).tooltip("First") }.hidden(gone)
         """)
-        screen.frame(size, scale: 1, time: 0)
         screen.move(CGPoint(x: 20, y: 100), held: false)
         screen.frame(size, scale: 1, time: 1.1)
         XCTAssertEqual(screen.tooltip?.text, "First")
