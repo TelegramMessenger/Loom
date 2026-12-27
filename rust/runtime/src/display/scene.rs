@@ -583,7 +583,7 @@ impl PageLayout {
         (turn != Turn::STILL).then(|| self.turned(e, turn, frame))
     }
 
-    fn turn(&self, e: u32) -> Turn {
+    pub(super) fn turn(&self, e: u32) -> Turn {
         let Some(pose) = self.poses.get(&e) else { return Turn::STILL };
         let node = self.layout.tree.n(e);
         let [all, across, down] = pose.scale;
@@ -593,11 +593,15 @@ impl PageLayout {
         Turn { scale: [all * across, all * down], angle: pose.rotation, offset }
     }
 
-    pub(super) fn turned(&self, e: u32, turn: Turn, frame: Frame) -> Affine {
+    pub(super) fn pivot(&self, e: u32, frame: Frame) -> [f64; 2] {
         let is_mirrored = self.layout.tree.n(e).has(bit::RTL);
         let anchor = self.effects.get(&e).and_then(|effects| effects.anchor);
         let [x, y] = anchor.map_or([0.5; 2], |anchor| anchor.unit(is_mirrored));
-        let center = [frame.x + frame.width * x, frame.y + frame.height * y];
+        [frame.x + frame.width * x, frame.y + frame.height * y]
+    }
+
+    pub(super) fn turned(&self, e: u32, turn: Turn, frame: Frame) -> Affine {
+        let center = self.pivot(e, frame);
         let turned = Affine::moved(-center[0], -center[1]).then(Affine::turned(turn.angle.to_radians()));
         let scaled = turned.then(Affine::scaled(turn.scale[0], turn.scale[1]));
         scaled.then(Affine::moved(center[0] + turn.offset[0], center[1] + turn.offset[1]))
@@ -676,18 +680,26 @@ impl PageLayout {
         moving.map_or((model, false), |(shown, wake)| (shown, wake.is_some()))
     }
 
-    fn moved(&mut self, e: u32, kind: Kind, own: Frame, stage: Option<Stage>, wake: &mut Option<f64>) -> Option<Shown> {
-        let known = self.effects.get(&e).filter(|effects| effects.motions.is_some()).cloned();
-        if known.is_none() && !self.movers.covers(e) {
+    fn moved(&mut self, e: u32, kind: Kind, own: Frame, scope: &Scope, wake: &mut Option<f64>) -> Option<Shown> {
+        let effects = self.effects.get(&e);
+        let motions = effects.and_then(|effects| effects.motions.as_ref());
+        if motions.is_none() && !self.movers.covers(e) {
             return None;
         }
-        let effects = known.or_else(|| self.effects.get(&e).cloned()).unwrap_or_default();
-        let is_scrubbed = effects.motions.as_ref().is_some_and(|motions| motions.scrub.is_some());
-        let stage = stage.or(is_scrubbed.then(|| Stage::at(0.0)))?;
-        let model = self.model(e, kind, &self.paints[e as usize], &effects, own);
+        let stage = scope.stage.or_else(|| motions?.scrub.map(|_| Stage::at(0.0)))?;
+        let model = |fx: &Effects| self.model(e, kind, &self.paints[e as usize], fx, own);
+        let model = effects.map_or_else(|| model(&Effects::default()), |fx| model(fx));
         let (shown, again) = self.moving(e, kind, &model, &stage)?;
-        if let Some(again) = again {
-            *wake = Some(wake.map_or(again, |wake: f64| wake.min(again)));
+        if let Some(again) = again
+            && wake.is_none_or(|old| again < old)
+            && !(self.cycle_is_far(e, scope.clip, scope.origin)
+                && scope.physics.is_none()
+                && !self.entrances.affects_reach(e)
+                && self.matching.arriving_frame(e).is_none()
+                && self.row_flight(e).is_none()
+                && self.movers.motions.get(&e).is_some_and(|motion| motion.only_repeats()))
+        {
+            *wake = Some(again);
         }
         Some(shown)
     }
@@ -846,9 +858,9 @@ impl Traversal<'_> {
         is_near || self.layout.tree.n(e).has(bit::ROAMS)
     }
 
-    fn moved(&mut self, e: u32, kind: Kind, own: Frame, stage: Option<Stage>, wake: &mut Option<f64>) -> Option<Shown> {
+    fn moved(&mut self, e: u32, kind: Kind, own: Frame, scope: &Scope, wake: &mut Option<f64>) -> Option<Shown> {
         match self {
-            Self::Layout(page) => page.moved(e, kind, own, stage, wake),
+            Self::Layout(page) => page.moved(e, kind, own, scope, wake),
             Self::Displayed(page) => page.movers.shown(e),
         }
     }
@@ -938,10 +950,13 @@ impl Traversal<'_> {
         let mut paint = self.paints[e as usize];
         let mut effects = self.effects.get(&e).cloned();
         let layer = self.layer(e, own);
-        let shown = if transparent { None } else { self.moved(e, kind, layer, scope.stage, &mut into.wake) };
+        let shown = if transparent { None } else { self.moved(e, kind, layer, &scope, &mut into.wake) };
         if let Some(shown) = &shown {
             (paint.opacity, paint.border) = (shown.opacity, shown.border);
-            if let Some(effects) = &mut effects {
+            if let Some(effects) = &mut effects
+                && (shown.blur.is_some() || shown.shadow.is_some() || effects.shadow.is_some()
+                    || shown.trim.is_some() || shown.phase.is_some())
+            {
                 Arc::make_mut(effects).follow(shown);
             }
         }

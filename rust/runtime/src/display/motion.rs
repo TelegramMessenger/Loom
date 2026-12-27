@@ -319,6 +319,15 @@ impl Motion {
         std::mem::replace(&mut self.paint, paint) != paint
     }
 
+    fn repeating(&self) -> Option<&Arc<Keyframes>> {
+        let keys = &self.playing.as_ref()?.source;
+        keys.repeats().then_some(keys)
+    }
+
+    pub(super) fn only_repeats(&self) -> bool {
+        self.repeating().is_some() && !self.runs() && self.settling.is_none()
+    }
+
     pub fn rests_at(&self, model: &Shown, traits: &Traits) -> bool {
         let Frame { x, y, width, height } = model.frame;
         !(self.lent || self.runs() || self.settling.is_some())
@@ -424,11 +433,13 @@ impl Movers {
         self.time.filter(|_| !self.is_calm)
     }
 
-    pub fn begin(&mut self, size: [f64; 2], mut dropped: impl FnMut(u32)) {
+    pub fn begin(&mut self, size: [f64; 2], effects: &super::EffectTable, mut dropped: impl FnMut(u32)) {
         if self.painted < self.motions.len() {
             let paint = self.paint;
             self.motions.retain(|&e, motion| {
-                let stays = motion.paint == paint;
+                let stays = motion.paint == paint || motion.repeating().is_some_and(|keys| {
+                    effects.get(&e).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()) == Some(keys)
+                });
                 if !stays && motion.lent {
                     dropped(e);
                 }
@@ -648,7 +659,8 @@ impl PageLayout {
     fn advance(&mut self, e: u32, kind: Kind, model: &Shown, stage: &Stage) -> Option<(Shown, Option<f64>)> {
         let effects = self.effects.get(&e).cloned().unwrap_or_default();
         let owns = effects.motions.is_some();
-        let motions = effects.motions.clone().unwrap_or_default();
+        let defaults = Motions::default();
+        let motions = effects.motions.as_ref().unwrap_or(&defaults);
         let traits = self.traits(e, kind);
         let now = stage.time;
         let lands = self.movers.is_still || stage.is_tracking;
@@ -780,6 +792,6 @@ impl PageLayout {
 
     pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {
         let tree = &mut self.layout.tree;
-        self.movers.begin(size, |e| tree.forget_reach(e));
+        self.movers.begin(size, &self.effects, |e| tree.forget_reach(e));
     }
 }

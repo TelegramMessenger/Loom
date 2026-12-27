@@ -87,6 +87,7 @@ struct Numbers {
     channel: Channel,
     values: Vec<f64>,
     segments: Segments,
+    peak: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,6 +111,14 @@ pub struct Keyframes {
 }
 
 impl Keyframes {
+    pub(super) fn repeats(&self) -> bool {
+        self.options.repeat_count > 1.0 && !self.is_partial
+    }
+
+    pub(super) fn peaks(&self) -> impl Iterator<Item = (Channel, f64)> {
+        self.numbers.iter().map(|n| (n.channel, n.peak))
+    }
+
     pub(crate) fn read(values: Values<'_>, theme: &mut Theme, value: Value, limits: &MotionLimits) -> Option<Self> {
         let found = fields(values, value)?;
         let list = |name: &str| match field(&found, name) {
@@ -186,19 +195,28 @@ impl Keyframes {
         };
         let sampled = field(&found, "sampled").is_some_and(|value| truthy(values, value));
         limits.options(&mut options);
-        let segments = |name: &'static str, count: usize| {
-            let own = curve(&format!("{name}Curve")).or_else(|| match alias(name) {
+        let own_curve = |name: &'static str| {
+            curve(&format!("{name}Curve")).or_else(|| match alias(name) {
                 other if other != name && !has(&format!("{name}Curve")) => curve(&format!("{other}Curve")),
                 _ => None,
-            });
-            Segments::new(count, &options, own)
+            })
         };
+        let segments = |name, count| Segments::new(count, &options, own_curve(name));
+        let overshoot = |curve: Timing| {
+            let [_, a, _, b] = curve.control_points();
+            0.0_f64.max(-a).max(-b).max(a - 1.0).max(b - 1.0)
+        };
+        let extra = options.curves.iter().copied().map(overshoot).fold(overshoot(options.timing), f64::max);
         let numbers: Vec<_> = numbers
             .into_iter()
             .map(|(name, channel, played)| {
                 let property = Property::named(name);
                 let values: Vec<_> = played.iter().map(|&v| property.played(v, limits.blur)).collect();
-                Numbers { channel, segments: segments(name, values.len()), values }
+                let own = own_curve(name);
+                let segments = Segments::new(values.len(), &options, own);
+                let largest = values.iter().map(|v| v.abs()).fold(0.0, f64::max);
+                let peak = largest * (1.0 + 2.0 * own.map_or(extra, overshoot));
+                Numbers { channel, segments, values, peak }
             })
             .collect();
         let colors: Vec<_> = colors
@@ -420,6 +438,7 @@ fn departure_track(channel: Channel) -> Playing {
         numbers: vec![Numbers {
             channel,
             values: vec![1., 0.],
+            peak: 1.,
             segments: Segments::new(2, &options, None),
         }],
         options,

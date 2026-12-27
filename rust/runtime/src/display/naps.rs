@@ -1,4 +1,5 @@
 use super::Scene;
+use super::keyframes::{Channel, Keyframes};
 use super::list::{around, framed, joined, widened};
 use super::motion::Stage;
 use crate::layout::page::PageLayout;
@@ -70,16 +71,21 @@ impl PageLayout {
         let node = self.layout.tree.n(e);
         let effects = self.effects.get(&e);
         let transparent = node.kind.transparent();
-        let falls = effects.is_some_and(|effects| effects.physics.is_some());
+        let unbounded = effects.is_some_and(|fx| {
+            fx.physics.is_some() || fx.matrix.is_some() || fx.replicas.is_some_and(|copies| copies.count > 1)
+        });
         let strays = self.poses.get(&e).is_some_and(|pose| {
             pose.rotation % 180.0 != 0.0 || self.layout.right_to_left && pose.offset[0] != 0.0
         });
-        if falls || strays || self.movers.covers(e) {
+        if unbounded || strays || self.movers.covers(e) {
             return f32::INFINITY;
         }
         if !transparent {
             still = widened(still, effects.map_or(0.0, |effects| effects.spread()));
-            if let Some(pose) = self.posed(e, node.frame) {
+            let keys = effects.and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref());
+            if let Some(keys) = keys.filter(|keys| keys.repeats()) {
+                still = self.cycle_bounds(e, still, keys);
+            } else if let Some(pose) = self.posed(e, node.frame) {
                 still = joined(still, around(pose.bounds(framed(still))));
             }
         }
@@ -88,14 +94,63 @@ impl PageLayout {
         if over.iter().all(|over| over.is_finite()) { spill } else { f32::INFINITY }
     }
 
-    fn is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
+    fn cycle_bounds(&self, e: u32, still: [f32; 4], keys: &Keyframes) -> [f32; 4] {
+        let frame = self.layer(e, self.layout.tree.n(e).frame);
+        let turn = self.turn(e);
+        let mut scale = turn.scale.map(f64::abs);
+        let mut offset = turn.offset.map(f64::abs);
+        let mut rotates = turn.angle != 0.;
+        let mut resize = 0.;
+        let mut grow = self.effects.get(&e).and_then(|fx| fx.shadow).map_or(0., |shadow| {
+            let [x, y] = shadow.offset.map(f64::abs);
+            x.max(y) + 3. * shadow.radius.abs()
+        });
+        for (channel, peak) in keys.peaks() {
+            match channel {
+                Channel::Scale => scale = [peak; 2],
+                Channel::ScaleX => scale[0] = peak,
+                Channel::ScaleY => scale[1] = peak,
+                Channel::X => offset[0] = peak,
+                Channel::Y => offset[1] = peak,
+                Channel::Rotation => rotates = true,
+                Channel::Blur => grow += 3. * peak,
+                Channel::LineWidth => grow += peak,
+                Channel::Width => resize += peak.max(frame.width),
+                Channel::Height => resize += peak.max(frame.height),
+                _ => {}
+            }
+        }
+        let center = self.pivot(e, frame);
+        let sides = widened(still, grow + resize).map(f64::from);
+        let mut radius = [0, 1].map(|i| (center[i] - sides[i]).max(sides[i + 2] - center[i]));
+        if rotates {
+            radius = [radius[0].hypot(radius[1]); 2];
+        }
+        let [x, y] = center;
+        let [dx, dy] = [0, 1].map(|i| radius[i] * scale[i] + offset[i] + resize);
+        joined(still, around(Frame { x: x - dx, y: y - dy, width: 2. * dx, height: 2. * dy }))
+    }
+
+    pub(super) fn cycle_is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
         let reach = self.reaches[e as usize];
-        if !reach.spill.is_finite() {
+        if !reach.spill.is_finite() || !outside(reach.sides, clip, origin) {
             return false;
         }
-        let [left, top, right, bottom] = widened(reach.sides, f64::from(reach.spill)).map(f64::from);
-        let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
-        right < x || bottom < y || left > x + clip.width || top > y + clip.height
+        if self.is_far(e, clip, origin) {
+            return true;
+        }
+        if self.layout.tree.n(e).kids.count != 0 {
+            return false;
+        }
+        let Some(fx) = self.effects.get(&e) else { return false };
+        let Some(keys) = fx.motions.as_ref().and_then(|m| m.keyframes.as_ref()) else { return false };
+        let spread = 3. * fx.blur + fx.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur);
+        outside(self.cycle_bounds(e, widened(reach.sides, spread), keys), clip, origin)
+    }
+
+    fn is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
+        let reach = self.reaches[e as usize];
+        reach.spill.is_finite() && outside(widened(reach.sides, f64::from(reach.spill)), clip, origin)
     }
 
     fn naps_on(&mut self, e: u32) -> bool {
@@ -169,6 +224,12 @@ impl PageLayout {
             self.reaches[e as usize].nap = NIL;
         }
     }
+}
+
+fn outside(sides: [f32; 4], clip: Frame, origin: [f64; 2]) -> bool {
+    let [left, top, right, bottom] = sides.map(f64::from);
+    let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
+    right < x || bottom < y || left > x + clip.width || top > y + clip.height
 }
 
 #[cfg(test)]
