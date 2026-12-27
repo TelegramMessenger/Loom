@@ -190,8 +190,7 @@ extension VM {
             default: return .null
             }
         case .oklch:
-            guard let rgb = colorComponents(first) else { return .null }
-            return .list(oklch(rgb).map(Value.double))
+            return oklch(first).map(Value.list) ?? .null
         case .oklchToRGB:
             guard let lch = colorComponents(first) else { return .null }
             let steps = args.count > 1 ? Swift.min(Swift.max(args[1].asInt ?? -1, -1), 64) : 40
@@ -520,9 +519,8 @@ extension VM {
 
     private static func colorComponents(_ value: Value) -> [Double]? {
         guard let items = value.asList, items.count == 3 else { return nil }
-        let numbers = items.compactMap(\.asDouble)
-        guard numbers.count == 3, numbers.allSatisfy(\.isFinite) else { return nil }
-        return numbers
+        let numbers = items.compactMap(\.asFiniteDouble)
+        return numbers.count == 3 ? numbers : nil
     }
 
     private static func luma(_ rgb: [Double]) -> Value {
@@ -530,17 +528,20 @@ extension VM {
         return .double(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
     }
 
-    private static func oklch(_ rgb: [Double]) -> [Double] {
+    static func oklch(_ value: Value, nativeFields: Bool = false) -> [Value]? {
+        guard let rgb = colorComponents(value) else { return nil }
         let linear = rgb.map { value -> Double in
             let c = Swift.min(Swift.max(value, 0), 1)
             return c <= 0.04045 ? c / 12.92 : Foundation.pow((c + 0.055) / 1.055, 2.4)
         }
-        let l = cbrt(0.4122214708 * linear[0] + 0.5363325363 * linear[1] + 0.0514459929 * linear[2])
-        let m = cbrt(0.2119034982 * linear[0] + 0.6806995451 * linear[1] + 0.1073969566 * linear[2])
-        let s = cbrt(0.0883024619 * linear[0] + 0.2817188376 * linear[1] + 0.6299787005 * linear[2])
+        let x = 0.4122214708 * linear[0] + 0.5363325363 * linear[1] + 0.0514459929 * linear[2]
+        let y = 0.2119034982 * linear[0] + 0.6806995451 * linear[1] + 0.1073969566 * linear[2]
+        let z = 0.0883024619 * linear[0] + 0.2817188376 * linear[1] + 0.6299787005 * linear[2]
+        let l = cbrt(x), m = cbrt(y), s = cbrt(z)
+        if nativeFields { return [.double(x), .double(y), .double(z), .double(l), .double(m), .double(s)] }
         let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
         let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
-        return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, hypot(a, b), atan2(b, a)]
+        return [.double(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s), .double(hypot(a, b)), .double(atan2(b, a))]
     }
 
     private static func oklabLinear(_ lightness: Double, _ chroma: Double, _ hue: Double) -> [Double] {
@@ -596,7 +597,7 @@ extension VM {
         return String(decoding: out, as: UTF8.self)
     }
 
-    private static func localizedFormat(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
+    static func localizedFormat(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
         guard let input = args.first, let value = input.asDouble, value.isFinite else { return .null }
         let option = args.count > 1 ? args[1] : .null
         let locale = env?.loomLocale ?? LoomEnvironmentDefaults.locale
