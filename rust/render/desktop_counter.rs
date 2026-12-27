@@ -88,6 +88,9 @@ impl Counters {
         origin: f64,
     ) -> Result<Option<CounterLine>, Error> {
         let [line] = lines else { return Ok(None) };
+        if text::loom_text_right_to_left(line.block, line.line) {
+            return Ok(None);
+        }
         let count = match property(request, 132) {
             Value::Null => None,
             other => Some(request.values.text(other).map_err(|_| Error::Index)?),
@@ -229,5 +232,48 @@ impl Counters {
             },
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_render::{
+        list::Trust,
+        page_text::PageText,
+        runtime::{Page, PageEvent, PageSurface, Size},
+    };
+
+    #[test]
+    fn a_counter_rolls_only_between_lines_without_right_to_left_letters() {
+        crate::desktop::text::tests::install_bundled();
+        let hex = "4c4f4f4d04000900016e05476966742008d8a3d8b2d8b1d98205506561636808d8a3d8add985d8b109d987d8afd98ad8a9200e4769667420d987d8afd98ad8a92002676f000101030200070300050201000a020701000003020605080600050307070005040701000003020605080600050407070005030701000003020605080600050307070005050300050601000a020300050701000a02010003040101000006070300030001001900031a830002000300030001011900031a830002000300030001021900031a830002000300030001031900031a830002000300030001041900031a830002000300030001051900031a8300020000000101000308060001020304050601080000000700";
+        let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let surface = |now| PageSurface { viewport: Size { width: 300., height: 200. }, now, ..PageSurface::default() };
+        let mut measure = super::super::DesktopMeasurer::new(1.);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut measure).unwrap();
+        let mut counters = Counters::default();
+        let mut cache = Paragraphs::default();
+        for (now, turn, latin) in [(1., false, false), (2., true, true), (9., false, false)] {
+            let events = [PageEvent::Handler("go", &[])];
+            page.step(&events[..usize::from(turn)], &[], surface(now), &mut measure).unwrap();
+            let snapshot = page.snapshot().unwrap();
+            let mut rolls = Vec::new();
+            counters.begin(snapshot.session_id);
+            PageText::default()
+                .prepare_layers(&snapshot, |layer, field, request, output| {
+                    let mut theme = snapshot.layout.theme.clone();
+                    let block = super::super::desktop_rows::shape(
+                        &mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., |_| Ok(()), |_, _| Ok(()),
+                    )?;
+                    let whole = block.handle();
+                    counters.prepare(&mut cache, &request, layer.frame, layer.frame, snapshot.layout.counter_time(), block, output)?;
+                    rolls.push(output.written_lines().iter().all(|line| line.block != whole));
+                    Ok(())
+                })
+                .unwrap();
+            counters.finish();
+            assert_eq!(rolls, [latin, false, false, false, false, false], "{now}");
+        }
     }
 }
