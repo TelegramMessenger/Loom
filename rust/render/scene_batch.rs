@@ -23,7 +23,7 @@ use super::{
 use loom_render::{
     Kind,
     drawing::{
-        self, BackdropFilter, Cap, Effect, GlassStyle, GradientShape, Join, MaskKind, MaskOperand,
+        self, BackdropFilter, Cap, Cover, Effect, GlassStyle, GradientShape, Join, MaskKind, MaskOperand,
         Mixing, Replicas, Scene, Shell, Step, Stroke, effect_reach,
     },
 };
@@ -1059,7 +1059,7 @@ impl Painter<'_> {
         let [Draw::Picture(index)] = list.commands else { return Ok(None) };
         list.validate()?;
         let picture = list.pictures[*index as usize];
-        Ok((picture.shape.frame == layer.frame && picture.shape.radii == [0.; 4]).then_some(picture))
+        Ok((picture.shape.radii == [0.; 4]).then_some(picture))
     }
 
     fn softened(
@@ -1649,7 +1649,8 @@ impl Painter<'_> {
                 if stencil.is_empty() {
                     return Ok(());
                 }
-                let inner = Edges::frame(self.bounds(stencil.clone()));
+                let mask = self.layout.and_then(|layout| layout.mask_frame(owner));
+                let inner = Edges::frame(mask.map_or(bounds, |mask| moved(bounds.x, bounds.y).bounds(mask)));
                 let whole = Edges::frame(bounds);
                 canvas.t.bounds(
                     Edges {
@@ -2640,11 +2641,11 @@ impl Painter<'_> {
             blur,
             saturation,
             brightness,
-            fade: None,
             tone,
             darken: clear,
             tint: tint.unwrap_or(clear),
-            plate: None,
+            cover: Cover::Plain(clear),
+            corner: 0.,
         }
     }
 
@@ -2655,12 +2656,12 @@ impl Painter<'_> {
         shell: Shell,
         filter: BackdropFilter,
     ) -> Result<(), Error> {
-        if self.frosted(batch, canvas, shell, filter) {
+        if filter.blurs() && self.frosted(batch, canvas, shell, filter) {
             return Ok(());
         }
         filter
-            .plate
-            .map_or(Ok(()), |plate| fill(batch, canvas, shape(shell), plate))
+            .covered(shell, false)
+            .map_or(Ok(()), |(shell, color)| fill(batch, canvas, shape(shell), color))
     }
 
     fn frosted(
@@ -2687,7 +2688,7 @@ impl Painter<'_> {
             return true;
         }
         let [a, b, c, d] = own.radii;
-        let edge = filter.fade.map_or(0., |fade| {
+        let edge = filter.fade().map_or(0., |fade| {
             let edge = fade.edge.max(1.).min(shell.frame.height) * magnitude;
             if fade.rises { -edge } else { edge }
         });
@@ -2739,3 +2740,7 @@ impl Frost {
         loom_backdrop(x, y, w, h, a, b, c, d, look, FADE_LEVELS.as_slice().into())
     }
 }
+
+#[cfg(test)]
+#[path = "cover_tests.rs"]
+mod cover_tests;

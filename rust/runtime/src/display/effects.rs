@@ -108,6 +108,7 @@ pub enum Shape {
 pub struct Shades {
     pub shape: Shape,
     pub stops: Vec<(f64, Ink)>,
+    pub(super) given: Option<Box<[(f64, Ink)]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -487,8 +488,13 @@ fn gradient(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shades>> {
         places = (0..inks.len()).map(|at| at as f64 / last).collect();
     }
     let mut stops: Vec<_> = places.into_iter().zip(inks).collect();
+    let given = (!stops.is_sorted_by_key(|stop| stop.0)).then(|| stops.clone().into());
+    in_order(&mut stops);
+    Ok(Some(Shades { shape, stops, given }))
+}
+
+pub(super) fn in_order<Color>(stops: &mut [(f64, Color)]) {
     stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    Ok(Some(Shades { shape, stops }))
 }
 
 fn surface_matrix(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms::Matrix>> {
@@ -1355,7 +1361,6 @@ impl Effects {
                     if kind == Kind::Segments && prop.value != Value::Null
                         || fields.input("material")?.text() == Some("glass")
                         || value.text() == Some("glass")
-                        || (fields.find("material")?.is_none() && fields.find("tint")?.is_some())
                     {
                         let mut panel = glass(&fields, theme)?;
                         if kind == Kind::Segments {
@@ -1365,10 +1370,12 @@ impl Effects {
                         }
                         found.extra_mut().glass = Some(Box::new(panel));
                     } else if prop.value != Value::Null {
-                        if let Some(backdrop) = BackdropFilter::read(&fields, prop.value, theme, limits.blur)? {
-                            found.extra_mut().backdrop = Some(Box::new(backdrop));
-                        } else {
+                        let filter = BackdropFilter::read(&fields, prop.value, theme, limits.blur)?;
+                        if found.bends_below || !filter.blurs() {
                             found.missing = key::BACKDROP;
+                        }
+                        if !found.bends_below {
+                            found.extra_mut().backdrop = Some(Box::new(filter));
                         }
                     }
                 }

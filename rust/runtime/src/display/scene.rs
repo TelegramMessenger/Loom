@@ -169,6 +169,7 @@ pub struct Scene {
     pub paths: Vec<super::PathSource>,
     pub(super) traces: super::outline::Traces,
     pub glass_groups: Vec<(TableRange, f64)>,
+    pub glass_group_hosts: Vec<(u32, Frame)>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
     pub tabs: Vec<super::TabLook>,
     pub gradients: Vec<SceneGradient>,
@@ -189,6 +190,8 @@ pub struct Scene {
     waves_shown: Vec<(u32, u64)>,
     pub waves_leaving: Vec<super::LeavingWave>,
     timer_wall: Option<f64>,
+    timer_wall_override: Option<f64>,
+    pub(crate) timer_events: Vec<super::fire_timer::TimerEvent>,
     timers: Map<InstanceId, super::fire_timer::Motion>,
     meters: Map<InstanceId, super::radial::Motion>,
     pickers: Map<InstanceId, super::color_picker::Picker>,
@@ -239,8 +242,56 @@ impl Scene {
         self.wake.map(|wake| shown_at + if wake > FRAME { wake } else { wake.min(FRAME - EARLY) })
     }
 
+    pub fn blending_group(&self, session: &crate::session::Session<'_>, at: usize, glass: &super::GlassStyle) -> Option<usize> {
+        use super::paint::key as paint;
+        use crate::model::Value;
+        const PRESS_COLOR: u16 = 59;
+        const RASTERIZE: u16 = 113;
+        const HOVER_COLOR: u16 = 115;
+        const PAGER: u16 = 192;
+        const ABOVE_NATIVES: u16 = 201;
+        const BELOW_NATIVES: u16 = 237;
+        const ROW_PIN: u16 = 292;
+        if self.glass_groups.is_empty() || glass.baked || glass.clip { return None; }
+        let end = self.glass_groups.partition_point(|(range, _)| range.start as usize <= at);
+        let index = self.glass_groups[..end].iter().rposition(|(range, _)| at < (range.start + range.count) as usize)?;
+        if self.glass_groups[index].1 <= 0. { return None; }
+        let owner = self.glass_group_hosts.get(index)?.0;
+        let instance = self.commands.get(at)?.instance;
+        let mut next = instance;
+        while next != owner {
+            let item = session.instances().get(next as usize)?;
+            match Kind::from_code(item.kind)? {
+                Kind::List | Kind::HList | Kind::Scroll | Kind::HScroll | Kind::Particles => return None,
+                Kind::Rect | Kind::Circle | Kind::Image | Kind::Svg | Kind::Divider if next != instance => return None,
+                _ => {}
+            }
+            for p in item.properties.slice(session.properties())? {
+                if p.action.is_some() || p.value == Value::Null { continue; }
+                let blocked = match p.key {
+                    paint::BACKGROUND | PRESS_COLOR | HOVER_COLOR | key::GRADIENT | key::SHADOW_STYLE | key::ROTATION_3D |
+                    key::MASK | key::PATH_DATA | key::PARTICLES | key::REPLICATE | key::TRANSFORM | key::ANCHOR |
+                    key::BLEND | key::STROKE | key::DASH | key::BORDER_SIDES | RASTERIZE | key::SHADER | key::PHYSICS |
+                    key::BODY | key::CUBE | ROW_PIN | key::SCROLL_PATH => true,
+                    paint::BORDER_WIDTH | key::SHADOW | paint::ROTATION | key::BLUR => session.values().double(p.value) != Some(0.),
+                    paint::OPACITY | paint::SCALE | paint::SCALE_X | paint::SCALE_Y => session.values().double(p.value) != Some(1.),
+                    paint::CLIP | key::MASK_CONTENT | ABOVE_NATIVES | BELOW_NATIVES | PAGER => session.values().truth(p.value).ok()?,
+                    key::BACKDROP => next != instance,
+                    _ => false,
+                };
+                if blocked { return None; }
+            }
+            next = item.parent?;
+        }
+        Some(index)
+    }
+
     pub fn wave(&self, instance: u32) -> Option<&super::glass_wave::Sample> {
         self.waves.values().find(|wave| wave.drawn && wave.instance == instance).map(|wave| &wave.sample)
+    }
+
+    pub(crate) fn preview_bar(&mut self, id: InstanceId, fraction: Option<f64>) -> bool {
+        self.bars.get_mut(&id).is_some_and(|bar| bar.preview(fraction))
     }
 
     pub fn checkmark_pose(&self, id: InstanceId) -> Option<[f64; 2]> {
@@ -330,8 +381,14 @@ impl Scene {
             .map_or([0.; 2], |index| self.turn_origins[index].1)
     }
 
+    pub fn set_timer_wall(&mut self, wall: Option<f64>) {
+        self.timer_wall_override = wall;
+        self.shown = None;
+    }
+
     fn clear(&mut self) {
         self.timer_wall = None;
+        self.timer_events.clear();
         self.swaps.clear();
         self.sprite_notes.clear();
         self.game.clear();
@@ -349,6 +406,7 @@ impl Scene {
         self.waves_shown.clear();
         self.waves_leaving.clear();
         self.glass_groups.clear();
+        self.glass_group_hosts.clear();
         self.glass.clear();
         self.tabs.clear();
         self.masks.clear();
@@ -1074,6 +1132,11 @@ impl PageLayout {
                     && !fx.has_gradient && fx.backdrop().is_none() && fx.glass().is_none() && fx.shader().is_none() && fx.mixing.is_none()
                     && fx.emitter().is_none() && !matches!(fx.missing, key::BACKDROP | key::PARTICLES)
             })
+    }
+
+    pub fn mask_frame(&self, owner: u32) -> Option<Frame> {
+        let children = self.layout.tree.children(owner).iter();
+        children.copied().find(|&child| self.paints[child as usize].masks).map(|mask| self.layout.tree.n(mask).frame)
     }
 
     pub fn is_bare_stroke_fill(&self, element: u32) -> bool {
@@ -1816,7 +1879,9 @@ impl Traversal<'_> {
             if let Self::Layout(page) = self && page.tilts.follow(e, &tilt, scope.stage, around(own), scope.transform()) {
                 into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
             }
-            let look = self.tilts.look(e, &tilt, [layer.width, layer.height], grid.backing.max(1.));
+            let unit = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
+                .and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(self.layout.tree.n(e).has(bit::RTL)));
+            let look = self.tilts.look(e, &tilt, [layer.width, layer.height], grid.backing.max(1.), unit);
             if !look.is_visible {
                 return;
             }
@@ -2168,7 +2233,8 @@ impl Traversal<'_> {
                     self.put_dust(e, dust.clone(), frame, clip, scope.stage, &mut pen);
                 }
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
-                if bends && kind == Kind::Svg {
+                let shades = effects.motions.as_ref().and_then(|motions| motions.keyframes.as_ref()).is_some_and(|keys| keys.shades());
+                if bends && kind == Kind::Svg || shades && self.native_loops {
                     pen.into.missing.push((e, key::KEYFRAMES));
                 }
                 if effects.missing != 0 && !(displacement && pen.into.native_loops && effects.missing == key::BACKDROP) {
@@ -2186,8 +2252,7 @@ impl Traversal<'_> {
             self.put_content(e, kind, &paint, effects, content, ink, grid, clip, &mut pen);
         }
         if clips && !(leaf && is_plain(kind)) {
-            let clip_shell = effects.and_then(|fx| fx.glass()).filter(|g| g.clip).map_or(shell, |g| g.shell(shell));
-            pen.open(Effect::Clip(clip_shell));
+            pen.open(Effect::Clip(shell));
         }
         if shows && !clips_itself(kind) {
             self.put_content(e, kind, &paint, effects, content, ink, grid, clip, &mut pen);
@@ -2294,6 +2359,7 @@ impl Traversal<'_> {
                 let index = pen.into.glass_groups.len();
                 let start = pen.into.commands.len() as u32;
                 pen.into.glass_groups.push((TableRange { start, count: 0 }, spacing));
+                pen.into.glass_group_hosts.push((pen.instance, frame));
                 index
             });
             let above = pen.level();
@@ -2451,6 +2517,7 @@ impl Traversal<'_> {
         if is_flat {
             pen.into.cut_commands(first as u32);
             pen.into.glass_groups.truncate(first_group);
+            pen.into.glass_group_hosts.truncate(first_group);
             pen.into.glass.truncate(first_glass);
             pen.into.tabs.retain(|tab| (tab.command as usize) < first);
             pen.into.turn_origins.truncate(first_turn);
@@ -2987,9 +3054,6 @@ impl PageLayout {
     }
 
     pub(crate) fn clips_children_with(&self, e: u32, kind: Kind, effects: Option<&Effects>) -> bool {
-        if effects.is_some_and(|fx| fx.glass().is_some_and(|g| g.clip)) {
-            return true;
-        }
         let is_glass = effects.is_some_and(|fx| fx.glass().is_some_and(|g| g.lens || g.baked));
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let clips = scrolls || (self.paints[e as usize].clips || kind == Kind::InfiniteProgress) && !is_glass;
@@ -3245,8 +3309,9 @@ impl PageLayout {
             pen.into.glass.push((TableRange { start, count }, glass));
         } else if let Some(filter) = effects.backdrop() {
             if pen.into.reduced_transparency {
-                let color = filter.plate.unwrap_or_else(|| theme.color_or(Ink::NONE, "elevatedBackground", "card"));
-                pen.put(Step::Fill { shell, color });
+                if let Some((shell, color)) = filter.covered(shell, true) {
+                    pen.put(Step::Fill { shell, color });
+                }
             } else {
                 pen.put(Step::Backdrop { shell, filter: filter.clone() });
             }
@@ -3292,7 +3357,7 @@ impl PageLayout {
         }
         if let Some(shades) = effects.and_then(|effects| effects.gradient.as_ref()) {
             let gradient = pen.into.gradients.len() as u32;
-            let found = self.gradient(shades, shell.frame, &mut pen.into.stops);
+            let found = self.gradient(pen.element, shades, shell.frame, &mut pen.into.stops);
             pen.into.gradients.push(found);
             return pen.put(Step::Shade { shell, gradient });
         }
@@ -3302,11 +3367,13 @@ impl PageLayout {
         }
     }
 
-    fn gradient(&self, shades: &Shades, frame: Frame, stops: &mut Vec<(f64, Rgba)>) -> SceneGradient {
+    fn gradient(&self, e: u32, shades: &Shades, frame: Frame, stops: &mut Vec<(f64, Rgba)>) -> SceneGradient {
         let size = [frame.width, frame.height];
         let first = stops.len();
         let color = |ink: Ink| self.color(ink, Named::Clear);
-        stops.extend(shades.stops.iter().map(|&(at, ink)| (at, color(ink))));
+        if self.movers.keyed_stops(e, shades, &self.theme, stops).is_none() {
+            stops.extend(shades.stops.iter().map(|&(at, ink)| (at, color(ink))));
+        }
         let spot = |unit: [f64; 2]| [unit[0] * size[0], unit[1] * size[1]];
         let shape = match shades.shape {
             Shape::Conic { center, angle } => GradientShape::Conic { center, angle },
@@ -3435,10 +3502,19 @@ impl PageLayout {
                 return sample.draw(frame, self.theme.color(paint.foreground.or(paint.tint), "accent"), pen);
             }
             if kind == Kind::FireTimer && let Some(timer) = effects.timer().as_deref() {
-                let wall = *pen.into.timer_wall.get_or_insert_with(super::fire_timer::wall);
-                let state = pen.into.timers.entry(self.identity(e)).or_default().sample(timer, wall);
+                let wall = *pen
+                    .into
+                    .timer_wall
+                    .get_or_insert_with(|| pen.into.timer_wall_override.unwrap_or_else(super::fire_timer::wall));
+                let id = self.identity(e);
+                let mut motion = pen.into.timers.remove(&id).unwrap_or_default();
                 let fallback = self.theme.color(paint.foreground.or(paint.tint), "accent");
-                return timer.draw(state, frame, wall, grid, fallback, pen);
+                let trusted = self.physics_trust == crate::model::Trust::App;
+                let now = self.movers.time.unwrap_or_default();
+                let instance = pen.instance;
+                timer.draw(&mut motion, instance, id, trusted, frame, now, wall, grid, fallback, pen);
+                pen.into.timers.insert(id, motion);
+                return;
             }
             if kind == Kind::RadialProgress && let Some(meter) = effects.radial().cloned() {
                 let now = self.movers.loops();
