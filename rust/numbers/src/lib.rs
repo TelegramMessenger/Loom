@@ -67,6 +67,59 @@ impl Number {
     }
 }
 
+pub fn even_tie(value: f64, scientific: &mut String) {
+    let Some(end) = scientific.find('e') else {
+        return;
+    };
+    let count = end - usize::from(scientific[..end].contains('.'));
+    if count < 16 || scientific.as_bytes()[end - 1] % 2 == 0 {
+        return;
+    }
+    let bits = value.to_bits();
+    let power = (bits >> 52 & 0x7ff) as i32;
+    let Ok(exponent) = scientific[end + 1..].parse::<i32>() else {
+        return;
+    };
+    let fraction = bits & ((1 << 52) - 1) | 1 << 52;
+    let zeros = fraction.trailing_zeros();
+    let odd = fraction >> zeros;
+    let last = exponent - (count as i32 - 1);
+    if power - 1075 + zeros as i32 != last - 1 {
+        return;
+    }
+    let Some(five) = 5u64.checked_pow(last.unsigned_abs()) else {
+        return;
+    };
+    let twice = if last < 0 {
+        odd.checked_mul(five)
+    } else {
+        (odd % five == 0).then(|| odd / five)
+    };
+    let digits = scientific[..end]
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .fold(0u64, |sum, digit| sum * 10 + u64::from(digit - b'0'));
+    let Some(other) = twice.and_then(|twice| twice.checked_sub(digits)) else {
+        return;
+    };
+    let digit = scientific.as_bytes()[end - 1];
+    let even = match (other.checked_sub(digits), digits.checked_sub(other)) {
+        (Some(1), _) if digit < b'9' => digit + 1,
+        (_, Some(1)) => digit - 1,
+        _ => return,
+    };
+    let mut even_text = [0; 4];
+    let even_text = char::from(even).encode_utf8(&mut even_text);
+    if odd == 1 {
+        let mut candidate = scientific.clone();
+        candidate.replace_range(end - 1..end, even_text);
+        if candidate.parse() != Ok(value.abs()) {
+            return;
+        }
+    }
+    scientific.replace_range(end - 1..end, even_text);
+}
+
 #[inline]
 pub fn exact(d: f64) -> Option<i64> {
     (d.trunc() == d && (-9223372036854775808.0..9223372036854775808.0).contains(&d)).then_some(d as i64)

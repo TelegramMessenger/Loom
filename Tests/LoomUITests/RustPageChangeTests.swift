@@ -129,6 +129,47 @@ final class RustPageChangeTests: XCTestCase {
                                                                           7, 2, 0, 0, 0, 1, 0, 0, 0, 97, 5, 0, 0, 0, 0, 1, 0, 0, 0, 98, 3, 0, 1, 0, 0, 0, 0, 0, 0])
         XCTAssertEqual(LoomRustPacket(.double(-0.0)).bytes, Array("LPI1".utf8) + [4, 0, 0, 0, 0, 0, 0, 0, 128])
         XCTAssertEqual(LoomRustPacket(.spans(LoomParsedSpans(plain: "hi"))).bytes, LoomRustPacket(.list([.record(["text": .string("hi")])])).bytes)
+        XCTAssertEqual(LoomRustPacket(value).bytes, LoomRustPacket.encodeFallback(value))
+        for size in [CGSize(width: 0, height: 0), CGSize(width: -0.0, height: 123.5), CGSize(width: 412.25, height: 9999.75)] {
+            XCTAssertEqual(LoomRustPacket.size(size), LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height))])).bytes)
+        }
+    }
+
+    func testFastPacketMatchesFallbackOnShapesStringsDoublesAndSpans() {
+        let bridged = (NSString(string: "héllo 😀 world!") as String)
+        let strings = (0 ... 34).map { String(repeating: "x", count: $0) } + ["", "a", "é", "😀", bridged]
+        var cases: [Value] = strings.map { .string($0) }
+        for count in [0, 1, 2, 7, 8, 9, 15, 16, 17, 60] {
+            let doubles = (0 ..< count).map { Value.double(Double($0) * 0.125 - 1.0) }
+            cases.append(.list(doubles))
+            cases.append(.list(doubles + [.string("tail"), .null]))
+            cases.append(.list([.int(1)] + doubles))
+        }
+        for keyLen in [0, 1, 3, 4, 5, 11, 12, 13, 25] {
+            cases.append(.record([String(repeating: "k", count: keyLen): .null]))
+        }
+        let shared = LoomShape.of(["a", "b", "longKeyNameHere", "s", "w"])
+        let alt = LoomShape.of(["id", "z"])
+        let rows: [Value] = (0 ..< 24).map { i in
+            if i % 3 == 0 {
+                return .record(LoomRecord(shape: alt, values: [.int(i), .spans(LoomParsedSpans(plain: "span \(i)"))]))
+            }
+            return .record(LoomRecord(shape: shared, values: [
+                .string(strings[i % strings.count]),
+                .bool(i % 2 == 0),
+                .double(Double(i)),
+                .spans(LoomParsedSpans(plain: "msg \(i)")),
+                .list((0 ..< (i % 18)).map { .double(Double($0)) }),
+            ]))
+        }
+        cases.append(.list(rows))
+        let wide = LoomRecord(pairs: (0 ..< 80).map { ("field_\($0)", .int($0)) })
+        cases.append(.list([.record(wide), .record(wide)]))
+        for sent in cases {
+            let fast = LoomRustPacket(sent).bytes
+            let fallback = LoomRustPacket.encodeFallback(sent)
+            XCTAssertEqual(fast, fallback)
+        }
     }
 
     func testRandomValuesComeBackFromAPacket() {
@@ -148,7 +189,9 @@ final class RustPageChangeTests: XCTestCase {
         }
         for _ in 0 ..< 500 {
             let sent = value(0)
-            var reader = LoomRustReader(Array(LoomRustPacket(sent).bytes.dropFirst(4)))
+            let bytes = LoomRustPacket(sent).bytes
+            XCTAssertEqual(bytes, LoomRustPacket.encodeFallback(sent))
+            var reader = LoomRustReader(Array(bytes.dropFirst(4)))
             XCTAssertEqual(reader.value(), sent)
             XCTAssertTrue(reader.isAtEnd)
         }

@@ -253,16 +253,12 @@ final class CharacterRig3D {
     private var lookPitch: Float = 0
     private var lookWeight: Float = 0
     private var springClock: Float = 0
-    static let springStep: Float = 1 / 120
-    static let maxSpringSteps = 8
 
     private(set) var velocity = F3.zero
     private(set) var speed: Float = 0
     private(set) var moving = false
     private(set) var heading: Float = 0
     private(set) var yawOffset: Float = 0
-    private var leanRoll: Float = 0
-    private var leanPitch: Float = 0
     private var walkClip = -1
     private var runClip = -1
     private var idleClip = -1
@@ -430,8 +426,6 @@ final class CharacterRig3D {
         moving = output.moving != 0
         heading = output.heading
         yawOffset = output.yaw_offset
-        leanRoll = output.lean_roll
-        leanPitch = output.lean_pitch
         if output.playback.changed != 0 { playbackPlayer = player }
         updatePlayback(output.playback, player: player)
     }
