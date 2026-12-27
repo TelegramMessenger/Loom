@@ -111,6 +111,18 @@ struct Presenter {
     spare: Tree,
     counts: Map<(u64, u32), u32>,
     routes: Vec<u64>,
+    first_child: Map<(usize, u32), (usize, u64)>,
+    by_place: Map<tree::Key, usize>,
+    by_id: Map<u64, usize>,
+    inside: HashMap<u64, bool>,
+}
+
+fn recycle<K, V, S: Default>(map: &mut HashMap<K, V, S>) {
+    if map.capacity() > 2048 {
+        *map = HashMap::default();
+    } else {
+        map.clear();
+    }
 }
 
 fn open() -> LoomBridgeAnswer {
@@ -587,7 +599,8 @@ impl Presenter {
         let mut pins = Pins::default();
         let mut groups = vec![(scene.commands.len(), 0usize, 0usize)];
         self.counts.clear();
-        let (mut near, mut all) = (tree.nodes.len(), None);
+        let mut near = tree.nodes.len();
+        let mut all = std::mem::take(&mut self.by_place);
         let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
             let ordinal = self.counts.entry((identity, kind)).or_insert(0);
             let key = (identity, kind, *ordinal);
@@ -604,7 +617,7 @@ impl Presenter {
         };
         let mut stencil_starts = HashMap::new();
         let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
-        let mut first_child = Map::default();
+        let mut first_child = std::mem::take(&mut self.first_child);
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
         let mut fill_opacity: Option<(usize, f64)> = None;
@@ -2070,6 +2083,10 @@ impl Presenter {
             }
             tree.add(id, node, place);
         }
+        recycle(&mut first_child);
+        self.first_child = first_child;
+        recycle(&mut all);
+        self.by_place = all;
         Some(tree)
     }
 }
@@ -2129,7 +2146,9 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
     let Some(mut next) = next else { return Some(0) };
     let slid = state.slide.take();
     let slid = |id| slid.as_ref().is_some_and(|plan| plan.moved(id));
-    places::follow(&state.previous, &mut next);
+    let state = &mut *state;
+    places::follow(&state.previous, &mut next, &mut state.by_id);
+    recycle(&mut state.by_id);
     let old = &state.previous.nodes;
     let mut gone = vec![true; old.len()];
     let renewed = state.stamp.is_some_and(|old| old.0 != stamp.0);

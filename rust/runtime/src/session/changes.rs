@@ -65,6 +65,7 @@ impl FrameState {
         prior: &mut Self,
         constants: &crate::binary::Constants<'_>,
         fresh: u64,
+        places: &mut HashMap<InstanceId, usize>,
     ) {
         let values = Values {
             constants,
@@ -75,7 +76,6 @@ impl FrameState {
         changed.clear();
         let mut same_shape = self.instances.len() == prior.instances.len()
             && self.properties.len() == prior.properties.len();
-        let mut places: Option<HashMap<InstanceId, usize>> = None;
         let mut next = 0;
         let mut index = 0;
         let mut kept = self.kept.iter().peekable();
@@ -100,10 +100,10 @@ impl FrameState {
                 if current.identity.0 >= fresh {
                     continue;
                 }
-                let places = places.get_or_insert_with(|| {
+                if places.is_empty() {
                     let rest = prior.instances.iter().enumerate().skip(next);
-                    rest.map(|(at, old)| (old.identity, at)).collect()
-                });
+                    places.extend(rest.map(|(at, old)| (old.identity, at)));
+                }
                 let Some(&at) = places.get(&current.identity) else {
                     return;
                 };
@@ -211,7 +211,7 @@ impl Turn<'_, '_> {
                 self.sources(None, 0, Some((&subscriptions, None)))?;
             }
             prior = self.state.observed();
-            self.ids = Identities::resume(self.ids.next(), &self.state.instances, self.values())?;
+            self.ids = Identities::resume(self.ids.next(), &self.state.instances, self.values(), None)?;
             self.prior = None;
             self.before = None;
             self.windows = self
