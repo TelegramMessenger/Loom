@@ -561,6 +561,48 @@ mod tests {
     }
 
     #[test]
+    fn missing_intermediate_stem_still_allows_two_suffixes() {
+        let rules = b"SET UTF-8\nSFX A Y 1\nSFX A 0 x/B .\nSFX B Y 1\nSFX B 0 s .\n";
+        let words = format!("4096\nroot/A\n{}", "pad\n".repeat(4095));
+        let dictionary = Dictionary::read(rules, words.as_bytes()).unwrap();
+        let middle: Vec<_> = "rootx".encode_utf16().collect();
+        assert!(!dictionary.words.might_contain(Hash::of(&middle)));
+        assert!(dictionary.accepts("rootx"));
+        assert!(dictionary.accepts("rootxs"));
+    }
+
+    #[test]
+    fn only_complete_compound_misses_are_reused_at_the_original_cost() {
+        let dictionary = Dictionary::read(
+            b"SET UTF-8\nCOMPOUNDMIN 3\nCOMPOUNDFLAG C\n",
+            b"2\ncat/C\nhat/C\n",
+        )
+        .unwrap();
+        let mut reader = Reader::new(&dictionary);
+        let miss: Vec<_> = "ahghat".encode_utf16().collect();
+        let hit: Vec<_> = "cathat".encode_utf16().collect();
+        for _ in 0..2 {
+            reader.rest();
+            assert!(!reader.joins(&miss, false));
+            assert_eq!(reader.left, EFFORT - 2);
+        }
+        let mask = reader.misses.len() - 1;
+        assert_eq!(
+            Hash::of(&hit[..3]).slot() & mask,
+            Hash::of(&miss[..3]).slot() & mask
+        );
+        reader.left = 2;
+        assert!(!reader.joins(&hit, false));
+        for _ in 0..2 {
+            reader.rest();
+            assert!(reader.joins(&hit, false));
+        }
+        let mut fast = Reader::fast(&dictionary);
+        assert!(fast.joins(&hit, false));
+        assert!(fast.misses.is_empty());
+    }
+
+    #[test]
     fn broken_utf16_and_exact_effort_counts() {
         let dict = Dictionary::read(
             b"SET UTF-8\nSFX S Y 1\nSFX S 0 s .\nFORBIDDENWORD F\n",

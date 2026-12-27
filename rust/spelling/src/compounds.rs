@@ -243,7 +243,53 @@ impl CheckedCache {
     }
 }
 
+const MISS_SLOTS: usize = 64;
+
+#[derive(Clone)]
+pub(crate) struct Miss {
+    word: [u16; LONGEST_WORD],
+    len: usize,
+    cost: usize,
+}
+
 impl Reader<'_> {
+    fn each_part(
+        &mut self,
+        word: &[u16],
+        hash: Hash,
+        mode: SearchMode,
+        take: &mut impl FnMut(Reading) -> bool,
+    ) {
+        let slot = self.misses.get_mut(hash.slot() & (MISS_SLOTS - 1));
+        if let Some(miss) = &slot
+            && &miss.word[..miss.len] == word
+        {
+            self.left = self.left.saturating_sub(miss.cost);
+            return;
+        }
+        let before = self.left;
+        let mut found = false;
+        self.dictionary.each_mode(
+            word,
+            hash,
+            &mut self.left,
+            mode,
+            &mut self.skipped_bound,
+            &mut |reading| {
+                found = true;
+                take(reading)
+            },
+        );
+        if let Some(miss) = slot
+            && !found
+            && self.left > 0
+        {
+            miss.word[..word.len()].copy_from_slice(word);
+            miss.len = word.len();
+            miss.cost = before - self.left;
+        }
+    }
+
     pub(crate) fn joins(&mut self, word: &[u16], capital: bool) -> bool {
         let dictionary = self.dictionary;
         let rules = &dictionary.rules;
@@ -253,6 +299,14 @@ impl Reader<'_> {
             || word.len() > LONGEST_WORD
         {
             return false;
+        }
+        if self.exact_effort && self.misses.is_empty() {
+            let empty = Miss {
+                word: [0; LONGEST_WORD],
+                len: 0,
+                cost: 0,
+            };
+            self.misses.resize(MISS_SLOTS, empty);
         }
         self.checked.clear();
         if rules.compound != 0 || rules.compound_first != 0 || rules.compound_last != 0 {
@@ -375,18 +429,12 @@ impl Reader<'_> {
                 Place::Alone | Place::Opening => (true, true),
             }
         };
-        dictionary.each_mode(
-            word,
-            start..end,
-            hash,
-            &mut self.left,
-            SearchMode {
-                suffix: allow_suffix,
-                prefix: allow_prefix,
-                prefixed_suffix: allow_suffix,
-            },
-            &mut self.skipped_bound,
-            &mut |reading| {
+        let mode = SearchMode {
+            suffix: allow_suffix,
+            prefix: allow_prefix,
+            prefixed_suffix: allow_suffix,
+        };
+        self.each_part(&word[start..end], hash, mode, &mut |reading| {
             let set = dictionary.words.flags(reading.word);
             let is_plain = reading.prefix.is_none() && reading.suffix.is_none();
             let entry = Reading {
@@ -721,7 +769,12 @@ impl Reader<'_> {
         loop {
             let is_last = end == word.len();
             let mut next = 0u64;
-            dictionary.each(word, start..end, hash, &mut self.left, &mut |reading| {
+            let mode = SearchMode {
+                suffix: true,
+                prefix: true,
+                prefixed_suffix: true,
+            };
+            self.each_part(&word[start..end], hash, mode, &mut |reading| {
                 let set = dictionary.words.flags(reading.word);
                 if reading.prefix.is_some()
                     || (reading.suffix.is_some() && !is_last)

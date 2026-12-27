@@ -1,5 +1,5 @@
 use crate::{
-    compounds::CheckedCache,
+    compounds::{CheckedCache, Miss},
     dictionary::Dictionary,
     flags::{self, PLAIN_FORBIDDEN, PLAIN_HIDDEN, PLAIN_KNOWN},
     hash::Hash,
@@ -36,6 +36,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) dictionary: &'a Dictionary,
     pub(crate) left: usize,
     pub(crate) checked: CheckedCache,
+    pub(crate) misses: Vec<Miss>,
     pub(crate) is_open: bool,
     pub(crate) exact_effort: bool,
     pub(crate) skipped_bound: usize,
@@ -47,6 +48,7 @@ impl<'a> Reader<'a> {
             dictionary,
             left: EFFORT,
             checked: CheckedCache::new(),
+            misses: Vec::new(),
             is_open: false,
             exact_effort: true,
             skipped_bound: 0,
@@ -55,12 +57,8 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn fast(dictionary: &'a Dictionary) -> Self {
         Self {
-            dictionary,
-            left: EFFORT,
-            checked: CheckedCache::new(),
-            is_open: false,
             exact_effort: false,
-            skipped_bound: 0,
+            ..Self::new(dictionary)
         }
     }
 
@@ -112,7 +110,6 @@ impl<'a> Reader<'a> {
             || dictionary.hints.profile.has_suffix_first(word[0]);
         dictionary.each_mode(
             word,
-            0..word.len(),
             hash,
             &mut self.left,
             SearchMode {

@@ -586,6 +586,16 @@ impl Words {
         None
     }
 
+    #[inline(always)]
+    pub(crate) fn might_contain(&self, hash: Hash) -> bool {
+        if self.bloom.is_empty() {
+            return true;
+        }
+        let block = (hash.0 >> 20) as usize & (self.bloom.len() - 1);
+        let bits = bloom_bits(hash);
+        self.bloom[block] & bits == bits
+    }
+
     #[inline]
     pub(crate) fn next(
         &self,
@@ -594,13 +604,19 @@ impl Words {
         head: &[u16],
         tail: &[u16],
     ) -> Option<u32> {
-        if *steps == 0 && !self.bloom.is_empty() {
-            let block = (hash.0 >> 20) as usize & (self.bloom.len() - 1);
-            let bits = bloom_bits(hash);
-            if self.bloom[block] & bits != bits {
-                return None;
-            }
+        if *steps == 0 && !self.might_contain(hash) {
+            return None;
         }
+        self.probe(hash, steps, head, tail)
+    }
+
+    pub(crate) fn probe(
+        &self,
+        hash: Hash,
+        steps: &mut usize,
+        head: &[u16],
+        tail: &[u16],
+    ) -> Option<u32> {
         let mark = u32::from(hash.mark());
         let mask = self.table.len() - 1;
         let mut slot = hash.slot().wrapping_add(*steps) & mask;

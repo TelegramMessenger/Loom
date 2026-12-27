@@ -1,5 +1,3 @@
-use std::ops::Range;
-
 use crate::{
     affixes::Group,
     dictionary::Dictionary,
@@ -155,12 +153,13 @@ impl<F: FnMut(Reading) -> bool> Search<'_, F> {
                 if !self.spend(cost) {
                     return false;
                 }
-                let strip = suffixes.strip(group);
-                if rest.is_empty() && (!rules.strips_fully || strip.is_empty()) {
+                if rest.is_empty() && (!rules.strips_fully || suffixes.strip(group).is_empty()) {
                     continue;
                 }
                 let group_hash = start.followed_by(group.tail);
-                if self.ends(rest, group, group_hash, prefixes) {
+                if self.dictionary.words.might_contain(group_hash)
+                    && self.ends(rest, group, group_hash, prefixes)
+                {
                     return true;
                 }
                 if *self.left == 0 {
@@ -184,6 +183,7 @@ impl<F: FnMut(Reading) -> bool> Search<'_, F> {
                 if outer.is_empty() {
                     continue;
                 }
+                let strip = suffixes.strip(group);
                 let matched = if strip.is_empty() {
                     self.twice(rest, group_hash, outer.as_slice(), outer_mask, prefixes)
                 } else {
@@ -216,7 +216,7 @@ impl<F: FnMut(Reading) -> bool> Search<'_, F> {
         let members = dictionary.rules.suffixes.members(group);
         let cost = members.len().saturating_mul(prefixes.len().max(1));
         let mut steps = 0;
-        while let Some(stem) = dictionary.words.next(hash, &mut steps, rest, strip) {
+        while let Some(stem) = dictionary.words.probe(hash, &mut steps, rest, strip) {
             if !self.spend(cost) {
                 return false;
             }
@@ -385,34 +385,9 @@ pub(crate) struct SearchMode {
 }
 
 impl Dictionary {
-    pub(crate) fn each(
-        &self,
-        word: &[u16],
-        range: Range<usize>,
-        hash: Hash,
-        left: &mut usize,
-        take: &mut impl FnMut(Reading) -> bool,
-    ) -> bool {
-        let mut skipped = 0;
-        self.each_mode(
-            word,
-            range,
-            hash,
-            left,
-            SearchMode {
-                suffix: true,
-                prefix: true,
-                prefixed_suffix: true,
-            },
-            &mut skipped,
-            take,
-        )
-    }
-
     pub(crate) fn each_mode(
         &self,
         word: &[u16],
-        range: Range<usize>,
         hash: Hash,
         left: &mut usize,
         mode: SearchMode,
@@ -426,7 +401,7 @@ impl Dictionary {
             allow_prefixed_suffix: mode.prefixed_suffix,
             take,
         }
-        .run(&word[range], hash, mode.suffix, mode.prefix)
+        .run(word, hash, mode.suffix, mode.prefix)
     }
 
     #[inline(always)]

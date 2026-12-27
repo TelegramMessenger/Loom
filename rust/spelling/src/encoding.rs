@@ -98,7 +98,15 @@ fn append_utf8(bytes: &[u8], letters: &mut Vec<u16>) {
                 letters.push(byte.into());
                 continue;
             }
-            0xC2..0xE0 => 1,
+            0xC2..0xE0 => {
+                if let [tail @ 0x80..=0xBF, next @ ..] = rest {
+                    letters.push((u16::from(byte & 0x1F) << 6) | u16::from(tail & 0x3F));
+                    rest = next;
+                } else {
+                    letters.push(0xFFFD);
+                }
+                continue;
+            }
             0xE0..0xF0 => 2,
             0xF0..0xF5 => 3,
             _ => {
@@ -250,3 +258,16 @@ static UPPER: [(&str, &str); 16] = [
     ("CP1251", "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u{fffd}™љ›њќћџ\u{a0}ЎўЈ¤Ґ¦§Ё©Є«¬\u{ad}®Ї°±Ііґµ¶·ё№є»јЅѕїАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя"),
     ("TIS620", "\u{fffd}กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรฤลฦวศษสหฬอฮฯะ\u{e31}าำ\u{e34}\u{e35}\u{e36}\u{e37}\u{e38}\u{e39}\u{e3a}\u{fffd}\u{fffd}\u{fffd}\u{fffd}฿เแโใไๅๆ\u{e47}\u{e48}\u{e49}\u{e4a}\u{e4b}\u{e4c}\u{e4d}\u{e4e}๏๐๑๒๓๔๕๖๗๘๙๚๛\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::Encoding;
+
+    #[test]
+    fn two_byte_letters_consume_only_valid_continuations() {
+        let bytes = b"\xC2\x80\xDF\xBF\xD0!\xD0\xC2\xA2\xDF";
+        let expected = "\u{80}\u{7FF}\u{FFFD}!\u{FFFD}\u{A2}\u{FFFD}";
+        let letters = Encoding::Utf8.letters(bytes);
+        assert!(letters.into_iter().eq(expected.encode_utf16()));
+    }
+}
