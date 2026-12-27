@@ -315,6 +315,26 @@ impl Motion {
         }
     }
 
+    pub fn stamp(&mut self, paint: u32) -> bool {
+        std::mem::replace(&mut self.paint, paint) != paint
+    }
+
+    pub fn rests_at(&self, model: &Shown, traits: &Traits) -> bool {
+        let Frame { x, y, width, height } = model.frame;
+        !(self.lent || self.runs() || self.settling.is_some())
+            && self.center.target == [x + width / 2.0, y + height / 2.0]
+            && self.size.target == Lengths([width, height])
+            && self.opacity.target == model.opacity
+            && self.turn.target == model.turn
+            && self.radii.target == Lengths(model.radii)
+            && (self.fill.target, self.fill.target.color) == (model.fill, model.fill.color)
+            && self.border.target == model.border
+            && (self.edge.target, self.edge.target.color) == (model.edge, model.edge.color)
+            && self.blur.target == traits.blur
+            && self.trim.target == traits.trim
+            && self.shadow.plan == model.shadow
+    }
+
     fn runs(&self) -> bool {
         self.center.runs()
             || self.size.runs()
@@ -389,13 +409,14 @@ impl Paces {
 pub(crate) struct Movers {
     pub motions: Map<u32, Box<Motion>>,
     pub paint: u32,
-    painted: usize,
+    pub(super) painted: usize,
     size: [f64; 2],
     pub is_still: bool,
     pub lending: bool,
     pub time: Option<f64>,
     pub is_calm: bool,
     pub updates: Updates,
+    pub naps: super::Naps,
 }
 
 impl Movers {
@@ -696,6 +717,7 @@ impl PageLayout {
         let mut wake = motion.runs().then_some(FRAME);
         if stage.reduces_motion {
             (motion.playing, motion.settling, motion.settled) = (None, None, false);
+            movers.naps.visit(e);
             return wake.is_some().then_some((shown, wake));
         }
         let aimed = shown;
@@ -752,6 +774,7 @@ impl PageLayout {
         if motion.settling.is_some() {
             wake = Some(FRAME);
         }
+        movers.naps.visit(e);
         (wake.is_some() || is_scrubbed || shown.rect_mask.is_some()).then_some((shown, wake))
     }
 

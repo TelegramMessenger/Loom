@@ -340,13 +340,13 @@ fn beyond(value: f64) -> f32 {
     (value + value.abs() * 1e-6 + 0.01) as f32
 }
 
-fn around(frame: Frame) -> [f32; 4] {
+pub(super) fn around(frame: Frame) -> [f32; 4] {
     let (right, bottom) = (frame.x + frame.width, frame.y + frame.height);
     let sides = [below(frame.x), below(frame.y), beyond(right), beyond(bottom)];
     if sides.iter().any(|side| side.is_nan()) { EVERYWHERE } else { sides }
 }
 
-fn joined(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub(super) fn joined(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
@@ -364,12 +364,12 @@ fn moved(reach: [f32; 4], by: [f64; 2]) -> [f32; 4] {
     if sides.iter().any(|side| side.is_nan()) { EVERYWHERE } else { sides }
 }
 
-fn widened([left, top, right, bottom]: [f32; 4], by: f64) -> [f32; 4] {
+pub(super) fn widened([left, top, right, bottom]: [f32; 4], by: f64) -> [f32; 4] {
     let by = by as f32;
     [left - by, top - by, right + by, bottom + by]
 }
 
-fn framed(reach: [f32; 4]) -> Frame {
+pub(super) fn framed(reach: [f32; 4]) -> Frame {
     let [x, y, right, bottom] = reach.map(f64::from);
     Frame { x, y, width: right - x, height: bottom - y }
 }
@@ -377,6 +377,8 @@ fn framed(reach: [f32; 4]) -> Frame {
 #[derive(Clone, Copy)]
 pub(crate) struct Reach {
     pub(super) sides: [f32; 4],
+    pub(super) spill: f32,
+    pub(super) nap: u32,
     seen: u32,
     layered: bool,
     ordered: bool,
@@ -385,13 +387,15 @@ pub(crate) struct Reach {
 impl Reach {
     pub(crate) const UNKNOWN: Self = Self {
         sides: NOWHERE,
+        spill: f32::INFINITY,
+        nap: NIL,
         seen: NIL,
         layered: false,
         ordered: false,
     };
 
     pub(crate) fn forget_seen(&mut self) {
-        self.seen = NIL;
+        (self.seen, self.nap) = (NIL, NIL);
     }
 }
 
@@ -923,7 +927,7 @@ impl PageLayout {
         !(right < x || bottom < y || left > across || top > down)
     }
 
-    fn flies(&self) -> bool {
+    pub(super) fn flies(&self) -> bool {
         self.matching.watches() || self.entrances.moves() || !self.row_flights.is_empty()
     }
 
@@ -984,14 +988,20 @@ impl PageLayout {
             around(frame)
         };
         let (mut roams, mut ordered) = (false, false);
+        let mut still = if hidden || transparent { NOWHERE } else { joined(sides, around(frame)) };
+        let mut far = false;
         let layered = count > MANY && self.is_layered(e);
         if !hidden && !scrolls && !(self.paints[e as usize].clips && self.clips_children(e, kind)) {
             let by = if transparent { [0.0; 2] } else { [frame.x, frame.y] };
             for at in 0..count {
                 let child = self.layout.tree.children(e)[at];
-                let inner = self.reached(child, depth + 1).sides;
+                let Reach { sides: inner, spill, .. } = *self.reached(child, depth + 1);
                 roams |= self.layout.tree.n(child).has(bit::ROAMS);
                 sides = joined(sides, moved(inner, by));
+                far |= spill == f32::INFINITY;
+                if inner != NOWHERE && spill.is_finite() {
+                    still = joined(still, moved(widened(inner, f64::from(spill)), by));
+                }
             }
             ordered = count > MANY && self.is_ordered(e);
         }
@@ -1005,9 +1015,14 @@ impl PageLayout {
                 sides = joined(sides, around(pose.bounds(framed(sides))));
             }
         }
+        let spill = match (roams, far) {
+            (false, _) => 0.0,
+            (true, true) => f32::INFINITY,
+            (true, false) => self.spill(e, sides, still),
+        };
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
-        self.reaches[e as usize] = Reach { sides, layered, ordered, seen: NIL };
+        self.reaches[e as usize] = Reach { sides, spill, layered, ordered, seen: NIL, nap: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

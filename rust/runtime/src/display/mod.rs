@@ -55,6 +55,8 @@ mod shimmer;
 mod space;
 mod theme;
 mod defaults;
+mod naps;
+pub(crate) use naps::Naps;
 pub(crate) use defaults::Defaults;
 mod timing;
 mod update;

@@ -494,6 +494,7 @@ impl PageLayout {
         if stage.is_some() {
             self.begin_motion([viewport.width, viewport.height]);
         }
+        self.begin_naps(stage);
         into.shown = shown;
         into.begin_wallpapers();
         into.sprites.retain(|_, item| std::mem::take(&mut item.drawn));
@@ -525,6 +526,7 @@ impl PageLayout {
         }
         into.exits.update(self, stage, viewport, grid, &into.commands, &mut into.wake);
         self.movers.updates.end();
+        self.movers.naps.close();
         into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });
         into.drawn = now;
         true
@@ -748,6 +750,31 @@ impl Traversal<'_> {
         match self {
             Self::Layout(page) => page.moved(e, kind, own, stage, wake),
             Self::Displayed(page) => page.movers.shown(e),
+        }
+    }
+
+    #[inline(always)]
+    fn follow(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
+        if self.may_nap(e) {
+            self.follow_mover(e, scope, grid, into);
+        } else {
+            self.compose(e, scope, grid, into);
+        }
+    }
+
+    fn follow_mover(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
+        let visit = match self {
+            Self::Layout(page) if scope.physics.is_none() && !page.has_inside(e, scope.pinned) => {
+                page.far_visit(e, scope.clip, scope.origin, into)
+            }
+            _ => None,
+        };
+        if let Some(None) = visit {
+            return;
+        }
+        self.compose(e, scope, grid, into);
+        if let (Self::Layout(page), Some(Some(visit))) = (self, visit) {
+            page.end_visit(e, visit, into);
         }
     }
 
@@ -1063,7 +1090,7 @@ impl Traversal<'_> {
             let child =
                 if copied { into.order[first + at] } else { self.layout.tree.children(e)[at] };
             if !self.paints[child as usize].masks && !inner.pinned.contains(&child) && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
-                self.compose(child, inner, grid, into);
+                self.follow(child, inner, grid, into);
             }
         }
         into.order.truncate(first);
