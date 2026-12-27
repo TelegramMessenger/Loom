@@ -5,10 +5,11 @@ use loom_animation_clock::{
     Timeline, Timing,
 };
 use std::{
-    cell::RefCell,
-    collections::HashMap,
-    rc::Rc,
-    sync::atomic::{AtomicU64, Ordering},
+    collections::BTreeMap,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 static LAST: AtomicU64 = AtomicU64::new(0);
@@ -35,8 +36,10 @@ struct Held {
     changes: Vec<Change>,
 }
 
-thread_local! {
-    static HELD: RefCell<HashMap<u64, Held>> = RefCell::default();
+static HELD: Mutex<BTreeMap<u64, Held>> = Mutex::new(BTreeMap::new());
+
+fn held<R>(work: impl FnOnce(&mut BTreeMap<u64, Held>) -> R) -> R {
+    work(&mut HELD.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 struct Words<'a>(std::slice::Iter<'a, [u8; 8]>);
@@ -87,7 +90,7 @@ impl Words<'_> {
         ))
     }
 
-    fn frames(&mut self, flags: u64) -> Option<Rc<Frames>> {
+    fn frames(&mut self, flags: u64) -> Option<Arc<Frames>> {
         let mut keyframes = Vec::new();
         for _ in 0..self.count(2)? {
             keyframes.push(Keyframe {
@@ -115,7 +118,7 @@ impl Words<'_> {
             }
             Some(segments)
         };
-        Some(Rc::new(Frames {
+        Some(Arc::new(Frames {
             keyframes,
             segments,
         }))
@@ -150,17 +153,17 @@ impl Words<'_> {
 
 pub(crate) fn create() -> u64 {
     let handle = LAST.fetch_add(1, Ordering::Relaxed) + 1;
-    let held = Held {
+    let made = Held {
         timeline: Timeline::new(),
         out: Output::default(),
         changes: Vec::new(),
     };
-    HELD.with_borrow_mut(|all| all.insert(handle, held));
+    held(|all| all.insert(handle, made));
     handle
 }
 
 pub(crate) fn destroy(handle: u64) -> bool {
-    HELD.with_borrow_mut(|all| all.remove(&handle).is_some())
+    held(|all| all.remove(&handle).is_some())
 }
 
 pub(crate) fn words_for(running: usize, changes: usize) -> usize {
@@ -218,7 +221,7 @@ pub(crate) fn step(handle: u64, input: &[u8], output: &mut [u8]) -> bool {
     if !rest.is_empty() {
         return false;
     }
-    HELD.with_borrow_mut(|all| {
+    held(|all| {
         let Some(held) = all.get_mut(&handle) else {
             return false;
         };
@@ -361,18 +364,18 @@ mod tests {
     }
 
     #[test]
-    fn a_timeline_is_refused_on_any_other_thread() {
-        let handle = create();
+    fn a_timeline_made_on_one_thread_runs_on_any_other() {
+        let handle = std::thread::spawn(create).join().unwrap();
         let id = layer_of(handle);
-        let (other, refused) = std::thread::spawn(move || {
-            let refused = raw(handle, &[REMOVE, id], words_for(0, 0)).is_none() && !destroy(handle);
-            (create(), refused)
+        let other = std::thread::spawn(move || {
+            assert!(step_of(handle, &[REMOVE, id], 0, 0).is_some());
+            assert!(destroy(handle));
+            create()
         })
         .join()
         .unwrap();
-        assert!(refused);
-        assert!(other != 0 && other != handle);
-        assert!(step_of(handle, &[REMOVE, id], 0, 0).is_some());
-        assert!(destroy(handle));
+        assert!(!destroy(handle));
+        assert!(other != handle);
+        assert!(destroy(other));
     }
 }

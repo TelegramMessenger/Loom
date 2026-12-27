@@ -3,7 +3,7 @@
 
 #include "loom_bridge.h"
 
-/* A timeline lives in a table of the thread that made it: a call from another thread is refused (step answers LOOM_BRIDGE_REFUSED, free answers false). */
+/* All threads share one table of timelines: any thread may make, step and free one. Calls on the same timeline are made one at a time. */
 uint64_t loom_clock_timeline_new(void);
 bool loom_clock_timeline_free(uint64_t handle);
 /* input and output are arrays of 64-bit words, count and length are in bytes */

@@ -2,7 +2,7 @@ use loom_animation_clock::{
     Change, Completion, Easing, FrameClockRegistry, FramePacer, Frames, Keyframe, Kind, LayerId, LayerState, Output, Preset, Property,
     Segment, StrokeKeyframes, Timeline, Timing,
 };
-use std::rc::Rc;
+use std::sync::Arc;
 
 fn linear(duration: f64) -> Timing {
     Timing::new(Kind::Timing(Preset::Linear), duration, 0.0)
@@ -109,7 +109,7 @@ fn a_timeline_refuses_what_cannot_play() {
     assert_eq!(out.completions, [Completion { token: 7, finished: false }]);
     out.clear();
     let keyframes = vec![Keyframe { time: 0.6, value: 1.0 }, Keyframe { time: 0.4, value: 2.0 }];
-    let change = Change { frames: Some(Rc::new(Frames { keyframes, segments: None })), ..move_to(layer, 1.0, linear(1.0), 8) };
+    let change = Change { frames: Some(Arc::new(Frames { keyframes, segments: None })), ..move_to(layer, 1.0, linear(1.0), 8) };
     timeline.commit(0.0, &[change], &mut out);
     assert_eq!(out.completions, [Completion { token: 8, finished: false }]);
     assert!(!timeline.has_animations());
@@ -133,7 +133,7 @@ fn a_subscriber_removed_during_a_delivery_still_gets_its_turn() {
 fn short_keyframe_move(layer: LayerId, token: u64) -> Change {
     let keyframes = vec![Keyframe { time: 0.5, value: 3.0 }];
     let segments = Some(vec![Segment::Linear, Segment::Hold]);
-    Change { frames: Some(Rc::new(Frames { keyframes, segments })), ..move_to(layer, 10.0, linear(0.01), token) }
+    Change { frames: Some(Arc::new(Frames { keyframes, segments })), ..move_to(layer, 10.0, linear(0.01), token) }
 }
 
 #[test]

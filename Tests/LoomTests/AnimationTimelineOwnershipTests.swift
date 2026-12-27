@@ -85,4 +85,39 @@ final class AnimationTimelineOwnershipTests: XCTestCase {
         timeline.advance(to: 2)
         XCTAssertEqual(order, [0, 1, 2])
     }
+
+    func testATimelineMadeAndFirstChangedOnAnotherThreadRunsHere() {
+        var made: (LoomAnimationTimeline, LoomAnimationLayer)?
+        let ready = DispatchSemaphore(value: 0)
+        let linear = linear
+        Thread.detachNewThread {
+            let timeline = LoomAnimationTimeline()
+            let layer = timeline.makeLayer()
+            timeline.commit(at: 0) { $0.set(layer, .positionX, to: 10, timing: linear) }
+            made = (timeline, layer)
+            ready.signal()
+        }
+        ready.wait()
+        guard let (timeline, layer) = made else { return XCTFail("no timeline") }
+        timeline.advance(to: 0.5)
+        XCTAssertEqual(layer.presentation.positionX, 5)
+    }
+
+    func testLayersDroppedOnOtherThreadsGiveTheirPlacesBack() {
+        let timeline = LoomAnimationTimeline()
+        var layers: [LoomAnimationLayer] = (0 ..< 2000).map { _ in timeline.makeLayer() }
+        timeline.commit(at: 0) { for layer in layers { $0.set(layer, .opacity, to: 0.5) } }
+        let made = timeline.placesMade
+        let boxes = layers.map { Box($0) }
+        layers = []
+        DispatchQueue.concurrentPerform(iterations: boxes.count) { boxes[$0].layer = nil }
+        let next = timeline.makeLayer()
+        timeline.commit(at: 1) { $0.set(next, .opacity, to: 0.5) }
+        XCTAssertEqual(timeline.placesMade, made)
+    }
+
+    private final class Box: @unchecked Sendable {
+        var layer: LoomAnimationLayer?
+        init(_ layer: LoomAnimationLayer) { self.layer = layer }
+    }
 }

@@ -5,7 +5,7 @@ use loom_animation_clock::{
 };
 use std::fmt::Write as _;
 use std::io::{self, BufRead, BufWriter, Write};
-use std::rc::Rc;
+use std::sync::Arc;
 
 struct Fields<'a>(std::str::Split<'a, char>);
 
@@ -264,7 +264,7 @@ fn animation(mut fields: Fields, out: &mut String) -> Result<(), Box<dyn std::er
                     .into_iter()
                     .filter_map(|(layer, property, destination, timing, keyframes, segments, token)| {
                         let segments = segments?;
-                        let frames = (!keyframes.is_empty() || segments.is_some()).then(|| Rc::new(Frames { keyframes, segments }));
+                        let frames = (!keyframes.is_empty() || segments.is_some()).then(|| Arc::new(Frames { keyframes, segments }));
                         Some(Change { layer, property, destination, timing, frames, token })
                     })
                     .collect();

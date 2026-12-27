@@ -1,7 +1,7 @@
 use crate::stroke::Segment;
 use crate::swift;
 use crate::timing::Timing;
-use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Property {
@@ -91,7 +91,7 @@ pub struct Change {
     pub property: Property,
     pub destination: f64,
     pub timing: Option<Timing>,
-    pub frames: Option<Rc<Frames>>,
+    pub frames: Option<Arc<Frames>>,
     pub token: Option<u64>,
 }
 
@@ -149,7 +149,7 @@ struct Track {
     from: f64,
     to: f64,
     token: Option<u64>,
-    frames: Option<Rc<Frames>>,
+    frames: Option<Arc<Frames>>,
     hint: u32,
     layer: u32,
     property: Property,

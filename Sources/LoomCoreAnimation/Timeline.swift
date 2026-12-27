@@ -1,4 +1,5 @@
 import CLoomBridge
+import Foundation
 
 private struct Change {
     let layer: LoomAnimationLayer
@@ -61,6 +62,7 @@ public final class LoomAnimationTimeline {
     private var running = 0
     private var tokens: [UInt64: (layer: LoomAnimationLayer?, done: ((Bool) -> Void)?)] = [:]
     private var released: [UInt64] = []
+    private let releasing = NSLock()
     private var lastToken: UInt64 = 0
     private var reply: [UInt64] = []
     private var shown: [LoomAnimationUpdate] = []
@@ -150,7 +152,17 @@ public final class LoomAnimationTimeline {
     }
 
     func forget(_ place: UInt64) {
+        releasing.lock()
+        defer { releasing.unlock() }
         released.append(place)
+    }
+
+    private func takeReleased() -> [UInt64] {
+        releasing.lock()
+        defer { releasing.unlock() }
+        var taken: [UInt64] = []
+        swap(&taken, &released)
+        return taken
     }
 
     private func letGo(_ layer: LoomAnimationLayer) {
@@ -158,13 +170,14 @@ public final class LoomAnimationTimeline {
     }
 
     private func giveBackDroppedPlaces() {
+        let dropped = takeReleased()
+        guard !dropped.isEmpty else { return }
         var scratch = [UInt64](repeating: 0, count: 5 + 4 * running)
-        for place in released { _ = loom_clock_timeline_step(handle, [1, place], 16, &scratch, scratch.count * 8) }
-        released.removeAll()
+        for place in dropped { _ = loom_clock_timeline_step(handle, [1, place], 16, &scratch, scratch.count * 8) }
     }
 
     private func step(_ input: [UInt64], changes: Int) -> (id: UInt64, completions: [(token: UInt64, finished: Bool)]) {
-        if !released.isEmpty { giveBackDroppedPlaces() }
+        giveBackDroppedPlaces()
         let capacity = 5 + 4 * running + 6 * changes
         if reply.count < capacity { reply = [UInt64](repeating: 0, count: capacity) }
         guard loom_clock_timeline_step(handle, input, input.count * 8, &reply, capacity * 8) == LOOM_BRIDGE_DONE else {

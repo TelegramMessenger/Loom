@@ -2,7 +2,7 @@ use loom_animation_clock::{
     Change, Curve, Frames, Easing, FrameClockRegistry, FramePacer, Key, Keyframe, Kind, LayerId, LayerState, Output, Preset,
     Property, ScalarTrack, Segment, StrokeKeyframes, Timeline, Timing, Values,
 };
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 struct Rng(u64);
@@ -50,7 +50,7 @@ struct Made {
     property: Property,
     destination: f64,
     timing: Timing,
-    frames: Option<Rc<Frames>>,
+    frames: Option<Arc<Frames>>,
 }
 
 fn make_change(rng: &mut Rng, layers: &[LayerId], index: usize, keyed: usize, shared: usize, group: &mut Option<Timing>) -> Made {
@@ -89,7 +89,7 @@ fn make_change(rng: &mut Rng, layers: &[LayerId], index: usize, keyed: usize, sh
         let count = 200;
         let keyframes = (1..=count).map(|n| Keyframe { time: n as f64 / (count + 1) as f64, value: rng.unit() * 100.0 }).collect();
         let segments = Some((0..=count).map(|_| [Segment::Linear, Segment::Hold, Segment::Eased(Easing::EASE_IN_OUT)][rng.below(3)]).collect());
-        frames = Some(Rc::new(Frames { keyframes, segments }));
+        frames = Some(Arc::new(Frames { keyframes, segments }));
     }
     let destination = if property == Property::Opacity { rng.unit() } else { rng.unit() * 500.0 };
     Made { layer, property, destination, timing, frames }
