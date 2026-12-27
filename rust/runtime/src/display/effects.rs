@@ -57,6 +57,7 @@ pub(crate) mod key {
     pub const PREVENTS_CAPTURE: u16 = 164;
     pub const ALONG_PATH: u16 = 265;
     pub const BACKFACE: u16 = 182;
+    pub const CUBE: u16 = 183;
     pub const GAME: u16 = 219;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
 }
@@ -225,6 +226,7 @@ pub struct Effects {
     pub guarded: bool,
     pub(crate) text_path: Option<Box<super::TextPath>>,
     pub(super) one_sided: bool,
+    pub(super) cube: Option<Box<super::cube::Cube>>,
     pub missing: u16,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
@@ -815,6 +817,7 @@ impl Effects {
                 | key::PREVENTS_CAPTURE
                 | key::ALONG_PATH
                 | key::BACKFACE
+                | key::CUBE
                 | key::ALPHA_MORPHOLOGY
         )
     }
@@ -1076,6 +1079,9 @@ impl Effects {
                 }
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::BACKFACE => found.one_sided = !value.truthy(),
+                key::CUBE if matches!(prop.value, Value::Record(_)) => {
+                    found.cube = Some(Box::new(super::cube::Cube::read(&fields)?));
+                }
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
                 key::PARTICLES => {
@@ -1163,7 +1169,7 @@ impl Effects {
     }
 
     pub(crate) fn roams(&self) -> bool {
-        self.motions.is_some() || self.matrix.is_some() || self.tilt.is_some() || self.body.is_some() || self.soft.is_some() || self.replicas.is_some_and(|r| r.count > 1)
+        self.motions.is_some() || self.matrix.is_some() || self.cube.is_some() || self.tilt.is_some() || self.body.is_some() || self.soft.is_some() || self.replicas.is_some_and(|r| r.count > 1)
     }
 }
 

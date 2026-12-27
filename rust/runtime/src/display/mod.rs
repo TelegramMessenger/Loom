@@ -1,4 +1,6 @@
 mod counters;
+mod cube;
+pub(crate) use cube::Cubes;
 pub(crate) use counters::Counters;
 mod image_fade;
 pub(crate) use image_fade::ImageFades;

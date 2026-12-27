@@ -1645,6 +1645,31 @@ pub fn world_exec_decoded(
     decoded: Result<Vec<WorldCommand>, i32>,
     emit: impl FnOnce(&[u8]) -> i32,
 ) -> i32 {
+    run_world(handle, decoded, |bytes, _, _| emit(bytes))
+}
+
+pub fn world_update(handle: u64, input: &[u8], output: &mut [u8]) -> usize {
+    let mut length = 0;
+    run_world(handle, decode_world_batch(input), |bytes, records, dirty| {
+        length = bytes.len();
+        if let Some(out) = output.get_mut(..length) {
+            out[..records.start].copy_from_slice(&bytes[..records.start]);
+            if !dirty.is_empty() {
+                let changed = records.start + dirty.start..records.start + dirty.end;
+                out[changed.clone()].copy_from_slice(&bytes[changed]);
+            }
+            out[records.end..].copy_from_slice(&bytes[records.end..]);
+        }
+        LOOM_PHYSICS_OK
+    });
+    length
+}
+
+fn run_world(
+    handle: u64,
+    decoded: Result<Vec<WorldCommand>, i32>,
+    emit: impl FnOnce(&[u8], Range<usize>, Range<usize>) -> i32,
+) -> i32 {
     let session_arc = {
         let Ok(table) = worlds().lock() else {
             return LOOM_PHYSICS_ERR_PANIC;
@@ -1678,6 +1703,7 @@ pub fn world_exec_decoded(
         && edits.iter().all(|cmd| edited_body(cmd).is_some())
     {
         let (dt, substeps) = (*dt, *substeps);
+        let mut dirty = world.sims.len() * BODY_BYTES..0;
         for cmd in cmds.into_iter().take(count - 1) {
             let body = edited_body(&cmd);
             execute_world_cmd(world, cmd, &mut overlap_buf, &mut w);
@@ -1685,21 +1711,26 @@ pub fn world_exec_decoded(
                 && world.is_valid(id)
                 && !world.is_awake(id)
             {
-                update_body(world, &mut w.buf[range.clone()], id);
+                update_body(world, &mut w.buf[range.clone()], id, &mut dirty);
             }
         }
         let before = world.step_count;
         world.step(dt, substeps);
         let reusable = previous.filter(|_| world.step_count != before);
-        *step_records = Some(write_step_snapshot(world, reusable, count, &mut w));
-        return emit(last_out);
+        let records = write_step_snapshot(world, reusable.as_ref(), count, &mut w, &mut dirty);
+        let kept = reusable.filter(|range| *range == records);
+        *step_records = Some(records);
+        return match kept {
+            Some(range) => emit(last_out, range, dirty),
+            None => emit(last_out, 0..0, 0..0),
+        };
     }
     w.buf.clear();
     w.u32(count as u32);
     for cmd in cmds {
         execute_world_cmd(world, cmd, &mut overlap_buf, &mut w);
     }
-    emit(last_out)
+    emit(last_out, 0..0, 0..0)
 }
 
 pub fn world_read_out(handle: u64, emit: impl FnOnce(&[u8]) -> i32) -> i32 {
@@ -2388,11 +2419,12 @@ fn edited_body(cmd: &WorldCommand) -> Option<i32> {
 
 fn write_step_snapshot(
     world: &World,
-    previous: Option<Range<usize>>,
+    previous: Option<&Range<usize>>,
     count: usize,
     w: &mut Writer<'_>,
+    dirty: &mut Range<usize>,
 ) -> Range<usize> {
-    w.buf.truncate(previous.as_ref().map_or(0, |r| r.end));
+    w.buf.truncate(previous.map_or(0, |r| r.end));
     let end = w.buf.len();
     w.u32(count as u32);
     write_snapshot_header(world, SNAP_ALL, w);
@@ -2401,7 +2433,7 @@ fn write_step_snapshot(
     if previous.is_some_and(|r| r.start == start) {
         w.buf.truncate(end);
         if !world.awake.is_empty() {
-            update_bodies(world, &mut w.buf[start..]);
+            update_bodies(world, &mut w.buf[start..], dirty);
         }
     } else {
         w.buf.truncate(start);
@@ -2412,7 +2444,14 @@ fn write_step_snapshot(
     records
 }
 
-fn update_bodies(world: &World, records: &mut [u8]) {
+fn update_bodies(world: &World, records: &mut [u8], dirty: &mut Range<usize>) {
+    if world.awake.len() == world.sims.len() {
+        *dirty = 0..world.sims.len() * BODY_BYTES;
+        for (i, slot) in records[..dirty.end].chunks_exact_mut(BODY_BYTES).enumerate() {
+            slot.copy_from_slice(&body_record(world, i));
+        }
+        return;
+    }
     let contacts = world.solved_contacts.iter().map(|&id| {
         let c = &world.contacts[id as usize];
         [c.body_a, c.body_b]
@@ -2425,13 +2464,15 @@ fn update_bodies(world: &World, records: &mut [u8]) {
         !world.is_awake(id) && world.sims[id as usize].is_dynamic()
     });
     for body in world.awake.iter().copied().chain(sleeping) {
-        update_body(world, records, body);
+        update_body(world, records, body, dirty);
     }
 }
 
-fn update_body(world: &World, records: &mut [u8], body: i32) {
+fn update_body(world: &World, records: &mut [u8], body: i32, dirty: &mut Range<usize>) {
     let i = body as usize;
     let offset = i * BODY_BYTES;
+    dirty.start = dirty.start.min(offset);
+    dirty.end = dirty.end.max(offset + BODY_BYTES);
     records[offset..offset + BODY_BYTES].copy_from_slice(&body_record(world, i));
 }
 

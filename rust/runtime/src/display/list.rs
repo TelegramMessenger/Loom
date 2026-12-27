@@ -1,6 +1,7 @@
 use super::defaults::{Defaults, Named};
 use super::paint::Paint;
 use super::theme::{Ink, Rgba};
+use crate::identity::InstanceId;
 use crate::layout::box_model::{Insets, Size};
 use crate::layout::page::PageLayout;
 use crate::layout::style::{Align, flag};
@@ -156,6 +157,7 @@ pub struct Display {
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
     drawing: Option<Box<super::Scene>>,
+    thumbs: Vec<(InstanceId, f64)>,
     pub(super) presenting: bool,
     pub(crate) skip_field_labels: bool,
     places: Vec<Place>,
@@ -198,10 +200,18 @@ impl Display {
         self.drawing.as_deref()
     }
 
-    pub(crate) fn scroll_titles(&mut self, id: crate::identity::InstanceId, offset: f64) {
-        if let Some(scene) = &mut self.drawing {
-            scene.scroll_titles(id, offset);
-        }
+    pub(crate) fn drawing_mut(&mut self) -> Option<&mut super::Scene> {
+        self.drawing.as_deref_mut()
+    }
+
+    pub(crate) fn show_thumbs(&mut self, thumbs: Vec<(InstanceId, f64)>) -> bool {
+        let changed = self.thumbs != thumbs;
+        self.thumbs = thumbs;
+        changed
+    }
+
+    pub fn thumb(&self, id: InstanceId) -> Option<f64> {
+        self.thumbs.iter().find(|t| t.0 == id).map(|t| t.1)
     }
 
     pub fn ops(&self, layer: usize) -> &[Op] {

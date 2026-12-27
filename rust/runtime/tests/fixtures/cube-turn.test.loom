@@ -1,0 +1,35 @@
+test "every angle in both directions" {
+    set(progress: 0.01)
+    set(progress: 0.25)
+    set(progress: 0.5)
+    set(progress: 0.8)
+    set(progress: 0.99)
+    set(progress: 1)
+    handle("flip")
+    set(progress: 0.7)
+    set(progress: 0.3)
+    set(progress: 0)
+}
+
+test "settling" {
+    handle("turn")
+    advance(50)
+    advance(50)
+    advance(50)
+    advance(50)
+    advance(100)
+    handle("turn")
+    advance(120)
+    set(progress: 0.4, settle: false)
+}
+
+test "no side, one side and three" {
+    set(sides: 0)
+    set(progress: 0.5)
+    set(sides: 1)
+    set(progress: 1)
+    set(progress: 0.4)
+    set(sides: 3)
+    set(progress: 0)
+    set(progress: 1)
+}

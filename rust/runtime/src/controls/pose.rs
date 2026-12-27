@@ -6,6 +6,7 @@ use crate::{
     session::EvaluatedProperty,
     values::{Result, Values},
 };
+use loom_motion::transforms::Matrix;
 
 fn anchor(values: Values<'_>, value: Value, rtl: bool) -> Result<Point> {
     let mut p = Point { x: 0.5, y: 0.5 };
@@ -92,6 +93,22 @@ pub(super) fn project(
             y: frame.y + frame.height * center.y,
         },
     ))
+}
+
+pub(super) fn cube_side(matrix: Option<Matrix>, frame: Frame) -> ProjectivePose {
+    let m = matrix.map_or([0.; 16], |matrix| matrix.0);
+    ProjectivePose {
+        center: Point { x: frame.x + frame.width / 2., y: frame.y + frame.height / 2. },
+        xx: m[0],
+        xy: m[1],
+        xw: m[3],
+        yx: m[4],
+        yy: m[5],
+        yw: m[7],
+        tx: m[12],
+        ty: m[13],
+        tw: m[15],
+    }
 }
 
 fn matrix(pose: Pose, center: Point) -> ProjectivePose {

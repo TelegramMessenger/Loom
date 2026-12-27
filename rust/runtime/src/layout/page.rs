@@ -230,6 +230,7 @@ pub struct PageLayout {
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
     pub(crate) tilts: crate::display::pointer_tilt::Tilts,
+    pub(crate) cubes: crate::display::Cubes,
     pub(crate) step_scales: crate::display::StepScales,
     pub(crate) counters: crate::display::Counters,
     pub(crate) image_fades: crate::display::ImageFades,
@@ -314,6 +315,7 @@ impl Default for PageLayout {
             row_flights: Vec::new(),
             matching: Default::default(),
             tilts: Default::default(),
+            cubes: Default::default(),
             step_scales: Default::default(),
             counters: Default::default(),
             image_fades: Default::default(),
@@ -627,12 +629,20 @@ pub(crate) fn fingerprint(values: Values<'_>, value: Value) -> Result<u64> {
 }
 
 pub(crate) fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
-    let items = match value {
-        Value::Spans(id) => return Ok(values.string(values.spans(id)?.text)?.to_owned()),
-        Value::List(range) => values.list(range)?,
-        _ => return Ok(String::new()),
-    };
     let mut out = String::new();
+    plain_text_into(values, value, &mut out)?;
+    Ok(out)
+}
+
+fn plain_text_into(values: Values<'_>, value: Value, out: &mut String) -> Result<()> {
+    let items = match value {
+        Value::Spans(id) => {
+            out.push_str(values.string(values.spans(id)?.text)?);
+            return Ok(());
+        }
+        Value::List(range) => values.list(range)?,
+        _ => return Ok(()),
+    };
     for &item in items.iter().take(MAX_SPANS) {
         let text = match item {
             Value::Record(id) => {
@@ -647,12 +657,19 @@ pub(crate) fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
             }
             other => other,
         };
-        out += &values.text(text)?;
+        if let Value::String(id) = text
+            && let part = values.string(id)?
+            && part.len() <= crate::values::STRING_BYTES
+        {
+            out.push_str(part);
+        } else {
+            out.push_str(&values.text(text)?);
+        }
         if out.len() > crate::values::STRING_BYTES {
             return Err(Error::Limit("span text"));
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 fn last(props: &[EvaluatedProperty], keys: &[u16]) -> Option<Value> {
@@ -707,11 +724,17 @@ fn watched(
 
 fn content(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Result<(String, Value)> {
     let mut text = String::new();
+    let spans = content_into(values, kind, props, &mut text)?;
+    Ok((text, spans))
+}
+
+fn content_into(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty], text: &mut String) -> Result<Value> {
+    text.clear();
     let mut spans = Value::Null;
     for prop in props.iter().filter(|p| p.action.is_none()) {
         match prop.key {
-            TEXT => text = values.text(prop.value)?,
-            BINDING if writes_text(kind) || is_field(kind) => text = values.text(prop.value)?,
+            TEXT => values.write_text(prop.value, text)?,
+            BINDING if writes_text(kind) || is_field(kind) => values.write_text(prop.value, text)?,
             SPANS => {
                 spans = prop.value;
                 text.clear();
@@ -720,17 +743,23 @@ fn content(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Resul
         }
     }
     if text.is_empty() && !matches!(spans, Value::Null) {
-        text = plain_text(values, spans)?;
+        plain_text_into(values, spans, text)?;
     }
-    Ok((text, spans))
+    Ok(spans)
 }
 
 impl PageLayout {
     pub fn content(&self, session: &Session<'_>, instance: u32) -> Result<(String, Value)> {
+        let mut text = String::new();
+        let spans = self.content_into(session, instance, &mut text)?;
+        Ok((text, spans))
+    }
+
+    pub fn content_into(&self, session: &Session<'_>, instance: u32, text: &mut String) -> Result<Value> {
         let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
         let props = instance.properties.slice(session.properties());
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
-        content(session.values(), kind, props.ok_or(Error::InvalidReference)?)
+        content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)
     }
 
     pub fn text_size<H: TextHost>(
@@ -850,6 +879,10 @@ impl PageLayout {
         let changed = self.tilts.point_at(point);
         self.worn += u64::from(changed);
         changed
+    }
+
+    pub(crate) fn redraw(&mut self) {
+        self.worn += 1;
     }
 
     pub(crate) fn stamp(&self) -> [u64; 5] {
@@ -1364,6 +1397,7 @@ impl PageLayout {
             }
             self.movers.forget(e);
             self.tilts.forget(e);
+            self.cubes.forget(e);
             if has_row_flights {
                 self.row_flights.retain(|row| row.element() != e);
             }

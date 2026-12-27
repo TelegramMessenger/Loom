@@ -1125,6 +1125,7 @@ impl Painter<'_> {
                     }
                 }
                 clipped(batch, Canvas { mixing: mixes, ..canvas }, shape(shell), |batch| {
+                    let outer = batch.scroll_snap;
                     let mut canvas = Canvas { shifted: false, ..canvas };
                     if let Some(layout) = self.layout
                         && layout.layout.tree.nodes.get(command.element as usize)
@@ -1133,9 +1134,12 @@ impl Painter<'_> {
                         let offset = layout.layout.tree.offset(command.element);
                         let scale = stage(|s| f64::from(s.scale));
                         let [x, y] = loom_render::clip::scroll_shift(canvas.t, [offset.x, offset.y], scale);
+                        batch.scroll_snap = [outer[0] + x, outer[1] + y];
                         canvas.t = moved(x, y).then(canvas.t);
                     }
-                    super::exit_groups::clipped(batch, self.scene, command.element, body, |batch, range| self.walk(batch, range, canvas))
+                    let result = super::exit_groups::clipped(batch, self.scene, command.element, body, |batch, range| self.walk(batch, range, canvas));
+                    batch.scroll_snap = outer;
+                    result
                 })?;
             }
             Effect::Shadow {

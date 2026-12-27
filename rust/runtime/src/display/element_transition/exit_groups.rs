@@ -340,6 +340,14 @@ impl ExitGroups {
             {
                 continue;
             }
+            let mut origin = source.parent_origin;
+            if let Some((parent, key)) = source.parent
+                && page.present(parent, key)
+            {
+                let carried = page.exit_carry(parent);
+                origin[0] -= carried[0];
+                origin[1] -= carried[1];
+            }
             let data = (
                 source.element,
                 source.frame,
@@ -347,7 +355,7 @@ impl ExitGroups {
                 source.host,
                 source.scale.take(),
                 source.parent,
-                source.parent_origin,
+                origin,
                 followers(&places, source),
             );
             if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(update), data, now) {
