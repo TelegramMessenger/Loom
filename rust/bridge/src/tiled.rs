@@ -1,11 +1,14 @@
 #![forbid(unsafe_code)]
 
-use crate::{LoomBridgeAnswer, bytes};
+use crate::{LoomBridgeAnswer, bytes, find, keep};
 use loom_tiled_import::{Tilemap, parse, parse_with_resources};
 use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 
 const REFUSED: u8 = 0;
 const READ: u8 = 1;
+
+type Layers = Vec<Mutex<Vec<u32>>>;
 
 struct Reply(Vec<u8>);
 
@@ -28,6 +31,9 @@ impl Reply {
         self.0.extend_from_slice(text.as_bytes())
     }
     fn map(&mut self, map: Tilemap) {
+        let id = self.0.len();
+        self.0.extend_from_slice(&0u64.to_le_bytes());
+        let mut cells = Vec::with_capacity(map.layers.len());
         self.words(&[
             map.width,
             map.height,
@@ -79,8 +85,7 @@ impl Reply {
                 layer.parallax[1],
             ]);
             self.word(layer.gids.len() as u32);
-            self.0
-                .extend(layer.gids.iter().flat_map(|gid| gid.to_le_bytes()));
+            cells.push(Mutex::new(layer.gids));
         }
         self.word(map.objects.len() as u32);
         for object in map.objects {
@@ -93,6 +98,10 @@ impl Reply {
                 self.text(&name);
                 self.text(&value)
             }
+        }
+        if !cells.is_empty() {
+            let kept = keep(|_| 0, || Some(cells));
+            self.0[id..id + 8].copy_from_slice(&kept.id.to_le_bytes());
         }
     }
 }
@@ -139,6 +148,26 @@ pub(crate) fn read(map: Option<&[u8]>, resources: Option<&[u8]>) -> LoomBridgeAn
     bytes(|| answer(map?, resources?))
 }
 
+pub(crate) fn cells(id: u64, layer: &[u8], output: &mut [u8]) -> bool {
+    let Ok(layer) = layer.try_into().map(u32::from_le_bytes) else {
+        return false;
+    };
+    let Some(kept) = find::<Layers>(id) else {
+        return false;
+    };
+    let Some(cells) = kept.get(layer as usize) else {
+        return false;
+    };
+    let mut cells = cells.lock().unwrap_or_else(PoisonError::into_inner);
+    if output.len() != cells.len() * 4 {
+        return false;
+    }
+    for (bytes, cell) in output.chunks_exact_mut(4).zip(std::mem::take(&mut *cells)) {
+        bytes.copy_from_slice(&cell.to_le_bytes());
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,11 +191,17 @@ mod tests {
         let files = resources(&[b"level.tmj", b"a.tsj", br#"{"tilewidth":8,"tileheight":8}"#]);
         let out = answer(MAP, &files).unwrap();
         assert_eq!(out[0], READ);
-        assert_eq!(out[1..5], 2u32.to_le_bytes());
-        assert!(
-            out.windows(8)
-                .any(|w| w == [1, 0, 0, 0, 255, 255, 255, 255])
-        );
+        assert_eq!(out[9..13], 2u32.to_le_bytes());
+        let id = u64::from_le_bytes(out[1..9].try_into().unwrap());
+        let mut read = [0; 8];
+        assert!(!cells(id, &0u32.to_le_bytes(), &mut read[..4]));
+        assert!(cells(id, &0u32.to_le_bytes(), &mut read));
+        assert_eq!(read, [1, 0, 0, 0, 255, 255, 255, 255]);
+        assert!(!cells(id, &0u32.to_le_bytes(), &mut read));
+        assert!(!cells(id, &1u32.to_le_bytes(), &mut read));
+        assert!(!cells(id, &[0], &mut read));
+        assert!(crate::free(id));
+        assert!(!cells(id, &0u32.to_le_bytes(), &mut read));
     }
 
     #[test]

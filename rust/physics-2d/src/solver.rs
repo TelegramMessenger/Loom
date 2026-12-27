@@ -731,16 +731,18 @@ pub(crate) enum Stage<'a> {
     Restitution(&'a Restitution),
 }
 
+pub(crate) type PartRun = fn(Stage, &mut Part, &[SharedState]);
+
 #[derive(Clone, Copy, Debug)]
 pub struct Kernels {
-    run: fn(Stage, &mut Part, &[SharedState]),
+    pub(crate) run: Option<PartRun>,
     pub(crate) bodies: BodyRun,
     pub(crate) joints: JointRun,
 }
 
 impl Default for Kernels {
     fn default() -> Self {
-        Self { run: run::<F4>, bodies: body_steps::run, joints: joint_rows::run }
+        Self { run: None, bodies: body_steps::run, joints: joint_rows::run }
     }
 }
 
@@ -749,13 +751,13 @@ impl Kernels {
         if part.bounces.is_empty() && matches!(stage, Stage::Restitution(_)) {
             return;
         }
-        (self.run)(stage, part, states);
+        self.run.unwrap_or(run::<F4>)(stage, part, states);
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2,fma")]
     pub fn fused() -> Self {
-        Self { run: run_fused, bodies: fused::bodies, joints: joint_rows::run_fused }
+        Self { run: Some(run_fused), bodies: fused::bodies, joints: joint_rows::run_fused }
     }
 }
 
@@ -801,7 +803,7 @@ fn fused_groups<const P: usize>(stage: Stage, part: &mut Part, states: &[SharedS
     }
 }
 
-#[inline(always)]
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(crate) fn run_local(stage: Stage, part: &mut Part, states: &mut [LocalState]) {
     if part.bounces.is_empty() && matches!(stage, Stage::Restitution(_)) {
         return;
@@ -816,7 +818,7 @@ pub(crate) fn run_local(stage: Stage, part: &mut Part, states: &mut [LocalState]
 }
 
 #[inline(always)]
-fn run<T: Lanes>(stage: Stage, part: &mut Part, mut states: &[SharedState]) {
+pub(crate) fn run<T: Lanes>(stage: Stage, part: &mut Part, mut states: &[SharedState]) {
     match stage {
         Stage::WarmStart => run_kernel::<T, _>(&WarmStart, part, &mut states),
         Stage::Solve(solve) => run_kernel::<T, _>(solve, part, &mut states),

@@ -139,7 +139,7 @@ macro_rules! gather {
 
 macro_rules! scatter {
     ($motion:expr, $held:expr, $writes:expr) => {
-        scatter!($motion, $held, $writes, set_words)
+        scatter!($motion, $held, $writes, set_velocity_words)
     };
     ($motion:expr, $held:expr, $writes:expr, $set:ident) => {{
         let (motion, held, writes): (Motion, _, u8) = ($motion, $held, $writes);
@@ -208,7 +208,7 @@ pub fn rows([x, y, w, flags]: [F4; LANES]) -> [[u64; 2]; LANES] {
 
 macro_rules! motion {
     ($held:expr) => {{
-        let ((x, y), (w, flags)) = (gather!(0, $held), gather!(1, $held));
+        let ((x, y), (w, flags)) = (gather!(0, $held), gather!(4, $held));
         Motion { x, y, w, flags }
     }};
 }
@@ -561,9 +561,11 @@ pub fn bodies(stage: BodyStage, bodies: &[i32], speeds: &[Speeds], states: &[Sha
         ids[..bodies.len()].copy_from_slice(bodies);
         let held = ids.map(|i| states.get(i as usize).unwrap_or(&NOBODY));
         let writes = (0xff_u32 >> (2 * LANES - bodies.len())) as u8;
-        let Motion { x: vx, y: vy, w, flags } = motion!(held);
+        let Motion { x: vx, y: vy, w, .. } = motion!(held);
         match stage {
             BodyStage::Velocities { most_linear, most_angular } => {
+                let [a, b, c, d, e, f, g, h] = held.map(|body| body.flags() as i32);
+                let flags = _mm256_castsi256_ps(_mm256_setr_epi32(a, b, c, d, e, f, g, h));
                 let Some([first, rest @ ..]) = speeds.next() else { return };
                 let second = rest.first().copied().unwrap_or_default();
                 let step = |field: fn(&Speeds) -> F4| both(field(first), field(&second));

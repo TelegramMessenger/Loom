@@ -96,9 +96,12 @@ impl Translations {
 pub struct Environment<'a> {
     pub(crate) palette: HashMap<String, crate::display::Rgba>,
     integers: Option<&'a LocaleInteger>,
+    symbols: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
     pub(crate) source_host: Option<&'a dyn crate::host::SourceHost>,
     pub(crate) millisecond_clock: bool,
     pub(crate) synchronous_sources: bool,
+    pub(crate) has_table: bool,
+    pub(crate) snapshot: Option<std::sync::Arc<crate::session::SnapshotRead>>,
     pub(crate) opening_sources: Option<std::sync::Arc<dyn crate::host::LibraryHost>>,
     pub(crate) library_host: Option<std::sync::Arc<dyn crate::host::LibraryHost>>,
     pub(crate) forms: Option<std::sync::Arc<Forms>>,
@@ -111,6 +114,11 @@ pub struct Environment<'a> {
 }
 
 impl<'a> Environment<'a> {
+    pub fn with_snapshot(mut self, read: std::sync::Arc<crate::session::SnapshotRead>) -> Self {
+        self.snapshot = Some(read);
+        self
+    }
+
     pub fn new(strings: &[(&'a str, &'a str)], facts: &[Fact<'a>]) -> Result<Self> {
         let mut env = Self::default();
         let mut budget = STATE_BYTES;
@@ -137,7 +145,9 @@ impl<'a> Environment<'a> {
         colors: impl IntoIterator<Item = (&'s str, crate::display::Rgba)>,
     ) -> Result<Self> {
         let mut remaining = STATE_BYTES;
-        let mut palette = HashMap::new();
+        let colors = colors.into_iter();
+        let (lower, _) = colors.size_hint();
+        let mut palette = HashMap::with_capacity(lower.min(COLLECTION_LIMIT));
         for (name, rgba) in colors {
             if palette.len() == COLLECTION_LIMIT {
                 return Err(Error::Limit("theme entries"));
@@ -159,7 +169,7 @@ impl<'a> Environment<'a> {
         self
     }
 
-    fn translation(&self, key: &str) -> Option<&str> {
+    pub(crate) fn translation(&self, key: &str) -> Option<&str> {
         self.strings
             .get(key)
             .copied()
@@ -205,6 +215,11 @@ impl<'a> Environment<'a> {
         self
     }
 
+    pub fn with_symbols(mut self, symbols: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
+        self.symbols = Some(symbols);
+        self
+    }
+
     pub(crate) fn local_translation(&self, op: u8) -> bool {
         matches!(op, 13 | 61) && !self.supplied(op) && !self.facts.contains_key(&op)
     }
@@ -235,6 +250,11 @@ impl<'a> Environment<'a> {
 
     pub fn with_synchronous_sources(mut self) -> Self {
         self.synchronous_sources = true;
+        self
+    }
+
+    pub fn with_table(mut self) -> Self {
+        self.has_table = true;
         self
     }
 
@@ -334,6 +354,7 @@ impl<'a> Environment<'a> {
 
     pub(crate) fn handles(&self, op: u8) -> bool {
         op == 55 && self.integers.is_some()
+            || op == 106 && self.symbols.is_some()
             || matches!(op, 13 | 61)
                 && (!self.strings.is_empty()
                     || self.translations.as_ref().is_some_and(|t| !t.0.is_empty()))
@@ -347,6 +368,13 @@ impl<'a> Environment<'a> {
         a: &mut Arena,
         req: Request<'_>,
     ) -> Result<Option<Value>> {
+        if req.opcode == 106
+            && let Some(draws) = self.symbols
+            && let Some(&Value::String(id)) = req.arguments.first()
+        {
+            let values = Values { constants: c, arena: a };
+            return Ok(Some(Value::Bool(draws(values.string(id)?))));
+        }
         let Some(host) = self
             .library_host
             .as_ref()
@@ -601,6 +629,28 @@ mod image_size_tests {
     use crate::host::PureHost;
 
     struct Pictures;
+
+    impl FactHost for Pictures {
+        fn resolve(&self, _: Values<'_>, queries: &[Query<'_>]) -> Result<Vec<Answer<'_>>> {
+            Ok(vec![Answer::Value(Input::Bool(false)); queries.len()])
+        }
+    }
+
+    #[test]
+    fn symbol_availability_uses_the_drawing_host_before_the_locale_host() {
+        let c = Constants::default();
+        let mut arena = Arena::default();
+        let screen = Environment::default().with_symbols(&|name| name == "star.fill");
+        assert!(screen.handles(106));
+        let env = screen.with_fact_host(&[106], &Pictures);
+        for (name, available) in [("star.fill", true), ("missing", false)] {
+            let value = Input::Text(name).value(&c, &mut arena).unwrap();
+            let request = Request { opcode: 106, arguments: &[value] };
+            let mut answers = Vec::new();
+            crate::builtins::batch::evaluate(&c, &mut arena, &[request], &mut &env, &mut answers).unwrap();
+            assert_eq!(answers, [Value::Bool(available)]);
+        }
+    }
 
     impl PureHost for Pictures {
         fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>> {

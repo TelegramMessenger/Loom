@@ -141,6 +141,17 @@ impl Phase {
         }
     }
 
+    pub fn flags(self) -> super::swipe_wheel::EventPhase {
+        super::swipe_wheel::EventPhase(match self {
+            Self::None => 0,
+            Self::MayBegin => 32,
+            Self::Began => 1,
+            Self::Changed => 4,
+            Self::Ended => 8,
+            Self::Cancelled => 16,
+        })
+    }
+
     fn ends(self) -> bool {
         matches!(self, Self::Ended | Self::Cancelled)
     }
@@ -174,6 +185,19 @@ pub struct ScrollRoute {
 }
 
 impl ScrollRoute {
+    pub fn from_bindings(target: Option<u32>, resolved: bool, momentum_target: Option<u32>, claims_momentum: bool) -> Self {
+        Self { target, resolved, momentum_target, claims_momentum }
+    }
+
+    pub fn bindings(self) -> (Option<u32>, bool, Option<u32>, bool) {
+        (self.target, self.resolved, self.momentum_target, self.claims_momentum)
+    }
+
+    pub fn needs_hit(self, phase: Phase, momentum: Phase) -> bool {
+        momentum == Phase::None && (phase == Phase::None ||
+            (phase != Phase::MayBegin && !phase.ends() && (phase == Phase::Began || !self.resolved)))
+    }
+
     pub fn forget(&mut self, instance: u32) {
         if self.target == Some(instance) {
             self.target = None;
@@ -214,7 +238,7 @@ impl ScrollRoute {
         let target = if phase == Phase::None {
             hit()
         } else {
-            if !phase.ends() && (phase == Phase::Began || !self.resolved) {
+            if self.needs_hit(phase, momentum) {
                 self.resolved = true;
                 self.claims_momentum = false;
                 self.momentum_target = None;

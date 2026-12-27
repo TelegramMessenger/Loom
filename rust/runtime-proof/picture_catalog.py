@@ -120,12 +120,28 @@ def unpack_packet(packets, name, output):
         output.write_bytes(data)
 
 
-def prepare_recording(root, shared, packets, pages, manifest, samples=()):
+def prepare_recording(root, shared, packets, pages, manifest, samples=(), corpus=None):
     from first_causes import page_name, recording_path
+    from picture_requests import page_requests
 
     catalogs = [(packets, pages)]
     for source in samples:
-        catalogs.append((source, json.loads((source / "page-keys.json").read_text())))
+        index = source / "page-keys.json"
+        if not index.exists():
+            index = source / "images.json"
+        catalogs.append((source, json.loads(index.read_text())))
+    named = defaultdict(list)
+    by_page = []
+    for source, index in catalogs:
+        if isinstance(index, dict):
+            by_page.append((source, index))
+            continue
+        for entry in index:
+            mode, key = entry["mode"], picture_key(entry)
+            if mode not in ("day", "night"):
+                raise ValueError("invalid picture variant")
+            if not any((base / mode / key).is_file() for base in shared):
+                named[entry["name"]].append((source, entry))
     rows = {}
     files = {}
     for record in manifest:
@@ -135,13 +151,19 @@ def prepare_recording(root, shared, packets, pages, manifest, samples=()):
         bundle = PurePosixPath(recording_path(record["bundle"])).name
         if bundle in rows:
             raise ValueError("duplicate recording bundle")
-        for source, index in catalogs:
-            if key not in index:
-                continue
-            images = rows.setdefault(bundle, [])
-            for entry in index[key]["images"]:
-                local = files.setdefault((source, entry["file"]), str(len(files)))
-                images.append(dict(entry, file=local))
+        entries = []
+        for source, index in by_page:
+            if key in index:
+                rows[bundle] = []
+                entries.extend((source, entry) for entry in index[key]["images"])
+        if named:
+            requests = page_requests(record, corpus or Path(record["bundle"]).parent.parent)
+            names = {r["name"] for r in requests["requests"]}.union(requests["inline"])
+            for name in sorted(names & named.keys()):
+                entries.extend(named[name])
+        for source, entry in entries:
+            local = files.setdefault((source, entry["file"]), str(len(files)))
+            rows.setdefault(bundle, []).append(dict(entry, file=local))
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         for (source, name), local in files.items():
@@ -156,16 +178,17 @@ def main():
     parser.add_argument("packets", type=Path)
     parser.add_argument("index", type=Path)
     parser.add_argument("--shared", action="append", type=Path, default=[])
-    parser.add_argument("--manifest", type=Path, help="remap a page-keyed index to the local recording bundles")
+    parser.add_argument("--manifest", type=Path, help="match page keys or projected image names to local recording bundles")
     parser.add_argument("--samples", action="append", type=Path, default=[],
-                        help="additional recorded host packets with page-keys.json, repeatable")
+                        help="additional host packets with page-keys.json or images.json, repeatable")
     args = parser.parse_args()
     if args.samples and not args.manifest:
         parser.error("--samples requires --manifest")
     index = json.loads(args.index.read_text())
     if args.manifest:
         with args.manifest.open() as manifest:
-            prepare_recording(args.output, args.shared, args.packets, index, map(json.loads, manifest), args.samples)
+            prepare_recording(args.output, args.shared, args.packets, index, map(json.loads, manifest),
+                              args.samples, args.manifest.resolve().parent)
     else:
         prepare(args.output, args.shared, args.packets, index)
 

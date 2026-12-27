@@ -82,6 +82,7 @@ impl SharedState {
         match AT {
             0 => self.xy.load(Relaxed),
             1 => u64::from(self.w.load(Relaxed)) | u64::from(self.flags.load(Relaxed)) << 32,
+            4 => u64::from(self.w.load(Relaxed)),
             2 => self.dp.load(Relaxed),
             _ => self.dq.load(Relaxed),
         }
@@ -102,6 +103,12 @@ impl SharedState {
         self.xy.store(first, Relaxed);
         self.w.store(second as u32, Relaxed);
         self.flags.store((second >> 32) as u32, Relaxed);
+    }
+
+    #[inline(always)]
+    pub fn set_velocity_words(&self, [first, second]: [u64; 2]) {
+        self.xy.store(first, Relaxed);
+        self.w.store(second as u32, Relaxed);
     }
 
     #[inline(always)]

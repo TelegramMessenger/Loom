@@ -1,7 +1,7 @@
 use super::numeric::parse_double;
 use crate::binary::Constants;
 use crate::model::Value;
-use crate::number::double_text;
+use crate::number::{description, double_text};
 use crate::values::{Arena, Error, Result, Values};
 
 #[derive(Clone)]
@@ -23,6 +23,34 @@ pub(crate) enum Blend {
     Premultiplied,
     Rgb,
     Hsb,
+}
+
+impl std::fmt::Display for Color<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const PART: &str = "LoomCore.ColorRef.";
+        match self {
+            Self::Token(name) => write!(f, "token({name:?})"),
+            Self::Rgba(packed) => write!(f, "rgba({packed})"),
+            Self::Pair(pair) => write!(f, "themed({PART}{}, {PART}{})", pair.0, pair.1),
+            Self::Adjust(base, kind, amount) => {
+                let name = match kind {
+                    Adjustment::Shade => "shade",
+                    Adjustment::Opacity => "alpha",
+                    Adjustment::Fixed => "fixed",
+                };
+                write!(f, "{name}({PART}{base}, {})", description(*amount))
+            }
+            Self::Mix(pair, mode, t) => {
+                let name = match mode {
+                    Blend::Premultiplied => "mix",
+                    Blend::Rgb => "mixColors",
+                    Blend::Hsb => "mixHSB",
+                };
+                let t = description(*t);
+                write!(f, "{name}({PART}{}, {PART}{}, {t})", pair.0, pair.1)
+            }
+        }
+    }
 }
 
 fn joins_marker(c: char) -> bool {
@@ -425,7 +453,7 @@ pub(super) fn oklch([l, m, s]: [f64; 3]) -> [f64; 3] {
     let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
     [
         0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-        a.hypot(b),
+        (a * a + b * b).sqrt(),
         b.atan2(a),
     ]
 }

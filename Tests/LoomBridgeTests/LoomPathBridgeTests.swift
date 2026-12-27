@@ -17,6 +17,11 @@ final class LoomPathBridgeTests: XCTestCase {
         LoomGridQuestion(width: width, height: height, max_expanded: .max, from_x: 0, from_y: 0, to_x: to, to_y: to, diagonal: true, smooth: true)
     }
 
+    private func find(_ id: UInt64, _ blocked: [UInt8], _ question: LoomGridQuestion, room: Int = 4) -> (answer: LoomGridPath, cells: [Int32]) {
+        var cells = [Int32](repeating: 7, count: room)
+        return (loom_grid_path_find(id, blocked, blocked.count, question, &cells, room), cells)
+    }
+
     func testAGridWithBrokenNumbersOrTooManyCellsIsRefused() throws {
         for bad in [frame(size: .nan), frame(size: -1), frame(size: .infinity), frame(cell: 0), frame(cell: .nan), frame(maxCells: 63), frame(maxCells: 0), frame(maxCells: .min)] {
             XCTAssertThrowsError(try LoomBridgeObject(loom_nav_grid_new(bad))) { XCTAssertEqual($0 as? LoomBridgeError, .refused) }
@@ -41,6 +46,7 @@ final class LoomPathBridgeTests: XCTestCase {
         let kept = try LoomBridgeObject(loom_nav_grid_new(frame()))
         let path = loom_nav_grid_path(kept.id, LoomNavSegment(from_x: 1, from_z: 1, to_x: 7, to_z: 7, radius: 0), 100, 100)
         XCTAssertEqual(path.count, 2)
+        XCTAssertEqual([path.x, path.z, path.to_x, path.to_z], [1, 1, 7, 7])
         for length in [0, 3, 5] {
             var points = [Float](repeating: 7, count: length)
             XCTAssertEqual(loom_nav_grid_points(kept.id, &points, length), LOOM_BRIDGE_REFUSED)
@@ -55,14 +61,38 @@ final class LoomPathBridgeTests: XCTestCase {
         let finder = try LoomBridgeObject(loom_grid_path_new())
         let cells = [UInt8](repeating: 0, count: 16)
         for (width, height) in [(Int64(0), Int64(16)), (4, 5), (-4, -4), (.max, .max), (.min, 1), (1 << 32, 1 << 32), (16, 0)] {
-            XCTAssertEqual(loom_grid_path_find(finder.id, cells, cells.count, question(width, height, to: 3)).state, LOOM_BRIDGE_REFUSED)
+            XCTAssertEqual(find(finder.id, cells, question(width, height, to: 3)).answer.state, LOOM_BRIDGE_REFUSED)
             XCTAssertFalse(loom_grid_path_line_is_clear(cells, cells.count, question(width, height, to: 3)))
         }
         for end in [Int32.min, -1, 4, .max] {
-            XCTAssertEqual(loom_grid_path_find(finder.id, cells, cells.count, question(4, 4, to: end)).state, LOOM_BRIDGE_REFUSED)
+            XCTAssertEqual(find(finder.id, cells, question(4, 4, to: end)).answer.state, LOOM_BRIDGE_REFUSED)
             XCTAssertFalse(loom_grid_path_line_is_clear(cells, cells.count, question(4, 4, to: end)))
         }
-        XCTAssertEqual(loom_grid_path_find(finder.id, cells, cells.count, question(4, 4, to: 3)).count, 2)
+        XCTAssertEqual(find(finder.id, cells, question(4, 4, to: 3)).answer.count, 2)
+    }
+
+    func testAPathComesWithTheAnswerWhenItFits() throws {
+        let finder = try LoomBridgeObject(loom_grid_path_new())
+        let cells = [UInt8](repeating: 0, count: 16)
+        for (room, path) in [(4, [0, 0, 3, 3]), (6, [0, 0, 3, 3, 0, 0]), (3, [0, 0, 0]), (0, [])] as [(Int, [Int32])] {
+            let found = find(finder.id, cells, question(4, 4, to: 3), room: room)
+            XCTAssertEqual(found.answer.count, 2)
+            XCTAssertEqual(found.answer.state, LOOM_BRIDGE_DONE)
+            XCTAssertEqual(found.cells, path)
+        }
+        var kept = [Int32](repeating: 0, count: 4)
+        XCTAssertEqual(loom_grid_path_cells(finder.id, &kept, 4), LOOM_BRIDGE_DONE)
+        XCTAssertEqual(kept, [0, 0, 3, 3])
+    }
+
+    func testLongAndShortPathsOfOneFinderAreWhole() {
+        let finder = LoomGridPathfinder()
+        var path: [SIMD2<Int32>] = []
+        for length in [2, 32, 33, 500, 1, 34, 501, 3] {
+            let row = [UInt8](repeating: 0, count: length)
+            XCTAssertTrue(finder.findPath(width: length, height: 1, blocked: row, from: [0, 0], to: [Int32(length) - 1, 0], into: &path))
+            XCTAssertEqual(path, (0..<Int32(length)).map { [$0, 0] })
+        }
     }
 
     func testTheCallersPathKeepsItsMemory() {
@@ -84,6 +114,21 @@ final class LoomPathBridgeTests: XCTestCase {
         XCTAssertEqual(path.capacity, capacity)
     }
 
+    func testRoutesOfOneTwoAndManyPointsAreWhole() throws {
+        let grid = try grid()
+        XCTAssertEqual(grid.path(from: [2, 2], to: [2, 2], radius: 0.4), LoomNavPath(points: [[2, 2]], reached: true))
+        XCTAssertEqual(grid.path(from: [2, 2], to: [40, 2], radius: 0.4), LoomNavPath(points: [[2, 2], [32, 2]], reached: false))
+        let walls = (0..<7).compactMap { LoomNavShape(boxX: $0 % 2 == 0 ? 14 : 18, z: Float($0) * 4 + 4, width: 28, depth: 0.5) }
+        grid.update(blocked: walls, open: [])
+        for _ in 0..<2 {
+            let far = try XCTUnwrap(grid.path(from: [2, 2], to: [2, 30], radius: 0.4))
+            XCTAssertGreaterThan(far.points.count, 14)
+            XCTAssertEqual([far.points.first, far.points.last], [[2, 2], [2, 30]])
+            XCTAssertEqual(Set(far.points).count, far.points.count)
+            XCTAssertEqual(grid.path(from: [2, 2], to: [5, 2.5], radius: 0.4)?.points, [[2, 2], [5, 2.5]])
+        }
+    }
+
     func testAFreedObjectOrOneOfAnotherKindFails() throws {
         var freed: UInt64 = 0
         do {
@@ -99,7 +144,7 @@ final class LoomPathBridgeTests: XCTestCase {
             XCTAssertEqual(loom_nav_grid_reachable(id, ahead).state, LOOM_BRIDGE_FAILED)
             XCTAssertEqual(loom_nav_grid_update(id, [], 0, 0).state, LOOM_BRIDGE_FAILED)
         }
-        XCTAssertEqual(loom_grid_path_find(freed, [0], 1, question(1, 1, to: 0)).state, LOOM_BRIDGE_FAILED)
+        XCTAssertEqual(find(freed, [0], question(1, 1, to: 0)).answer.state, LOOM_BRIDGE_FAILED)
     }
 
     func testAGridIsFreedWithItsSwiftObject() throws {

@@ -101,6 +101,7 @@ impl VelocityFilter {
         is_old
     }
 
+    #[inline]
     pub fn add(&mut self, delta: f64, timestamp: f64) {
         let interval = timestamp - self.last_timestamp;
         if interval > Self::STALE {
@@ -150,6 +151,7 @@ impl AxisFilter {
         horizontal.reset_if_out_of_date(timestamp) | vertical.reset_if_out_of_date(timestamp)
     }
 
+    #[inline]
     pub fn filter(&mut self, [x, y]: [f64; 2], timestamp: f64) -> [f64; 2] {
         let kept = match self.mode {
             AxisMode::Passthrough => [x, y],
@@ -203,6 +205,7 @@ impl GestureVelocity {
         self.delta_is_accelerated
     }
 
+    #[inline]
     pub fn monitor(&mut self, event: &ScrollEvent) {
         let (phase, momentum) = (event.phase, event.momentum_phase);
         if phase == Phase::NONE && momentum == Phase::NONE {
@@ -247,6 +250,7 @@ impl GestureVelocity {
         self.pending = [0.0; 2];
     }
 
+    #[inline]
     pub fn consume(&mut self) -> Consumed {
         let consumed = Consumed { delta: self.pending, velocity: self.velocity };
         self.discard_pending();
@@ -303,6 +307,7 @@ impl TrackpadGesture {
         self.is_stretched
     }
 
+    #[inline]
     pub fn receive(&mut self, event: &ScrollEvent) {
         self.monitor.monitor(event);
     }
@@ -321,6 +326,7 @@ impl TrackpadGesture {
         self.origin = origin;
     }
 
+    #[inline]
     pub fn synchronize(&mut self) -> TrackpadTick {
         let consumed = self.monitor.consume();
         let applied = self.band.synchronize(self.origin, self.geometry, consumed.delta, consumed.velocity[1]);

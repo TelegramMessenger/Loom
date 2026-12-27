@@ -22,7 +22,7 @@ fn quoted(s: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if index == 0 && crate::text::extends(c) => {
+            c if s[..index].chars().next_back().is_none_or(char::is_control) && crate::text::extends(c) => {
                 let code = c as u32;
                 if code <= 0xffff {
                     let _ = write!(out, "\\u{{{code:04X}}}");
@@ -38,6 +38,11 @@ fn quoted(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[test]
+fn a_mark_after_a_control_is_escaped() {
+    assert_eq!(quoted("\r\u{301}"), "\"\\r\\u{0301}\"");
 }
 
 fn array(items: impl Iterator<Item = String>) -> String {

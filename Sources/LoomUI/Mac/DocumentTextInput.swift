@@ -176,6 +176,7 @@ extension LoomView: NSTextInputClient, NSUserInterfaceValidations {
     }
 
     public override func selectAll(_ sender: Any?) {
+        prepareInput()
         if documentTextInput?.performCommand(#selector(selectAll(_:)), sender: sender) == true { return }
         passToNextResponder(#selector(selectAll(_:)), sender: sender)
     }
@@ -392,7 +393,8 @@ extension LoomView: LoomGestureHost {
     }
 
     func gestureScroll(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
-        gestureScroll(at: p, phase: event.eventPhase, momentum: event.eventMomentum, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+        let page = loomRustControls && rustPage?.isLive == true ? rustPage : nil
+        return gestureScroll(at: p, find: page.map { page in { page.wheelTarget(at: p) } }, phase: event.eventPhase, momentum: event.eventMomentum, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
                       timestamp: event.timestamp, precise: event.hasPreciseScrollingDeltas, modifiers: event.eventModifiers, inverted: event.isDirectionInvertedFromDevice)
     }
 }

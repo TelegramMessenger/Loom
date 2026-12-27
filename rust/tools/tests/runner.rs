@@ -55,6 +55,42 @@ test "query" { expect(!element("absent").exists) }
 }
 
 #[test]
+fn computed_translation_keys_use_scenario_strings_before_the_catalog() {
+    let dir = std::env::temp_dir().join(format!("loom-test-strings-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("sidebar.loom");
+    fs::write(
+        &path,
+        r#"state item = "New"
+Text(l10n("Sidebar." + item)).id("title")"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"custom":{"strings":{"Sidebar.New":"Start"}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "override" {
+    scenario("custom")
+    expect(element("title").text == "Start")
+    set(item: "More")
+    expect(element("title").text == "Show more")
+}
+test "original" { expect(element("title").text == "New chat") }"#,
+    )
+    .unwrap();
+    let mut env = Environment::default();
+    env.strings.insert("Sidebar.New".into(), "New chat".into());
+    env.strings
+        .insert("Sidebar.More".into(), "Show more".into());
+    let report = runner::run(&dir, &env, None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "2 passed, 0 failed");
+}
+
+#[test]
 fn fixture_only_calls_keep_local_and_imported_functions_without_exposing_handlers() {
     let dir = std::env::temp_dir().join(format!("loom-test-functions-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -197,6 +233,58 @@ test "mock" { scenario("fixed") advance(1000) handle("read") expect(instant == 7
 }
 
 #[test]
+fn motion_curves_have_values_and_a_scenario_can_replace_them() {
+    let dir = std::env::temp_dir().join(format!("loom-motion-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let window = dir.join("window.loom");
+    fs::write(
+        &window,
+        include_str!("../../../Tests/Fixtures/window-transition.loom"),
+    )
+    .unwrap();
+    fs::write(
+        window.with_extension("test.loom"),
+        r#"test "opening" {
+    expect("\(samples(source, frame).count) \(fixed(samples(source, frame).duration, 6))" == "72 0.583333")
+    expect(fixed(samples(source, frame).rows[10].cx, 6) == "121.409627")
+    expect(fixed(samples(source, frame).rows[10].w, 6) == "273.639149")
+    expect(fixed(samples(source, frame).rows[10].h, 6) == "338.066621")
+    expect(fixed(samples(source, frame).rows[10].o, 6) == "0.514587")
+    expect(fixed(reveal(samples(source, frame).rows, 0.5).scale[40], 6) == "1.027242")
+}
+test "closing" {
+    set(opening: false)
+    expect("\(samples(frame, source).count) \(fixed(samples(frame, source).duration, 6))" == "55 0.441667")
+    expect(fixed(samples(frame, source).rows[10].w, 6) == "191.112108")
+    expect(fixed(reveal(samples(frame, source).rows, 0.5).scale[60], 6) == "1.024586")
+}
+"#,
+    )
+    .unwrap();
+    let ease = dir.join("ease.loom");
+    fs::write(
+        &ease,
+        "import motion\nText(fixed(motion.ease(0.25, \"easeInOut\"), 6)).id(\"ease\")",
+    )
+    .unwrap();
+    fs::write(
+        ease.with_extension("test.loom"),
+        r#"test "own" { expect(element("ease").text == "0.129162") }
+test "mock" { scenario("half") expect(element("ease").text == "0.500000") }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        ease.with_extension("mock.json"),
+        r#"{"scenarios":{"half":{"libraries":{"motion.ease":0.5}}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(report.summary(), "4 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
 fn typing_extends_the_shown_text_and_opacity_hides_descendants() {
     let dir = std::env::temp_dir().join(format!("loom-field-opacity-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -262,4 +350,317 @@ VStack {
     let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn a_repeated_timer_fires_on_the_millisecond_it_is_due() {
+    let dir = std::env::temp_dir().join(format!("loom-repeated-timer-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ticks.loom");
+    let page = "state ticks = 0\non start() { every(0.01) { ticks += 1 } }\nText(ticks)\n";
+    fs::write(&path, page).unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "at once" { handle("start") advance(60) expect(ticks == 6) }
+test "in steps" { handle("start") advance(50) expect(ticks == 5) advance(9.5) expect(ticks == 5) advance(0.5) expect(ticks == 6) }
+test "long" { handle("start") advance(40000) expect(ticks == 4000) }
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unicode_text_digits_and_number_run_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-unicode-digits-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("digits.loom");
+    fs::write(
+        &path,
+        r#"import text
+state a = ""
+state b = ""
+state c = 0
+on compute(x, y) {
+    a = text.digits(x)
+    b = text.digits(y)
+    c = text.number(x)
+}
+Text(a)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "unicode digits" {
+    handle("compute", args: ["۵۰", "Цена: 1,234 ₽"])
+    expect(a == "50")
+    expect(b == "1234")
+    expect(c == 50)
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn text_right_to_left_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-rtl-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rtl.loom");
+    fs::write(
+        &path,
+        r#"import text
+state label = ""
+Text(label).id("label").disabled(text.rightToLeft(label))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"direction\" {\n\
+            set(label: \"שלום עולם\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"12 עוד\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"Show more\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\u{200F}more\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"\u{200E}\u{05D0}\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\u{2067}\u{05D0}\u{2069} more\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\u{10D00}\u{10D01}\")\n\
+            expect(element(\"label\").disabled)\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_glyph_count_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-glyph-count-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("glyph.loom");
+    fs::write(
+        &path,
+        r#"import text
+state label = ""
+Text(label).id("label").disabled(text.glyphCount(label) == 1)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"skin tones\" {\n\
+            set(label: \"\u{1F44D}\u{1F3FB}\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"\u{270C}\u{1F3FB}\")\n\
+            expect(element(\"label\").disabled)\n\
+            set(label: \"\u{2764}\u{1F3FB}\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"\u{1F9D1}\u{1F3FB}\u{200D}\u{1F91D}\u{1F3FB}\u{200D}\u{1F9D1}\")\n\
+            expect(!element(\"label\").disabled)\n\
+            set(label: \"a\u{1F3FB}\")\n\
+            expect(!element(\"label\").disabled)\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_without_emoji_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-without-emoji-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("emoji.loom");
+    fs::write(
+        &path,
+        r#"import text
+state label = ""
+Text(text.withoutEmoji(label)).id("label")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"without emoji\" {\n\
+            set(label: \"Hello 123 #tag *star*\")\n\
+            expect(element(\"label\").text == \"Hello 123 #tag *star*\")\n\
+            set(label: \"Hi 😀🚀 world\")\n\
+            expect(element(\"label\").text == \"Hi  world\")\n\
+            set(label: \"A❤️B👨‍👩‍👧‍👦C🇺🇸D\")\n\
+            expect(element(\"label\").text == \"ABCD\")\n\
+            set(label: \"1️⃣2#️⃣3©️4©5\")\n\
+            expect(element(\"label\").text == \"234©5\")\n\
+            set(label: \"Привет 🌍\")\n\
+            expect(element(\"label\").text == \"Привет \")\n\
+            set(label: \"A\u{261D}\u{1F3FD}B\u{270C}\u{1F3FB}C\u{270D}\u{1F3FF}D\")\n\
+            expect(element(\"label\").text == \"ABCD\")\n\
+            set(label: \"1\u{1F3FD}\")\n\
+            expect(element(\"label\").text == \"1\u{1F3FD}\")\n\
+            set(label: \"A\u{303D}\u{FE0F}B\u{1FAEB}C\u{1FAF9}\u{1F3FD}D\")\n\
+            expect(element(\"label\").text == \"ABCD\")\n\
+            set(label: \"A\u{303D}B\")\n\
+            expect(element(\"label\").text == \"A\u{303D}B\")\n\
+            set(label: \"A\u{1F9D4}\u{200D}\u{2642}B\u{1F469}\u{1F3FD}\u{200D}\u{2695}C\")\n\
+            expect(element(\"label\").text == \"ABC\")\n\
+            set(label: \"A\u{2642}B\u{2764}C\")\n\
+            expect(element(\"label\").text == \"A\u{2642}B\u{2764}C\")\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_find_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-find-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("find.loom");
+    fs::write(
+        &path,
+        r#"import text
+state source = ""
+state needle = ""
+Text(text.find(source, needle) ?? -1).id("offset")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"find\" {\n\
+            set(source: \"a\\n\\n\\nb\", needle: \"\\n\\n\\n\")\n\
+            expect(element(\"offset\").text == \"1\")\n\
+            set(source: \"Привет мир\", needle: \"мир\")\n\
+            expect(element(\"offset\").text == \"7\")\n\
+            set(source: \"😀x\", needle: \"x\")\n\
+            expect(element(\"offset\").text == \"2\")\n\
+            set(source: \"a\r\nb\", needle: \"\\n\")\n\
+            expect(element(\"offset\").text == \"-1\")\n\
+            set(source: \"a\r\nb\", needle: \"\r\n\")\n\
+            expect(element(\"offset\").text == \"1\")\n\
+            set(source: \"caf\u{00E9}\", needle: \"e\u{0301}\")\n\
+            expect(element(\"offset\").text == \"3\")\n\
+            set(source: \"abc\", needle: \"\")\n\
+            expect(element(\"offset\").text == \"-1\")\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_trim_characters_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-trim-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("trim.loom");
+    fs::write(
+        &path,
+        r#"import text
+state label = ""
+Text(text.trimCharacters(label) ?? "").id("label")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"trim\" {\n\
+            set(label: \"x \u{301}\")\n\
+            expect(element(\"label\").text == \"x\")\n\
+            set(label: \"\u{2028}a\u{2028}\")\n\
+            expect(element(\"label\").text == \"a\")\n\
+            set(label: \"a\u{2028}b\")\n\
+            expect(element(\"label\").text == \"a\\nb\")\n\
+            set(label: \"x \u{301}\u{302}\")\n\
+            expect(element(\"label\").text == \"x\")\n\
+            set(label: \"  \u{301}  \")\n\
+            expect(element(\"label\").text == \"\u{301}\")\n\
+            set(label: \"\u{3000}日本\u{3000}\")\n\
+            expect(element(\"label\").text == \"日本\")\n\
+            set(label: \"a\u{200B}\")\n\
+            expect(element(\"label\").text == \"a\")\n\
+            set(label: \"\u{FEFF}a\")\n\
+            expect(element(\"label\").text == \"\u{FEFF}a\")\n\
+            set(label: \"🇺🇸 \u{301}\")\n\
+            expect(element(\"label\").text == \"🇺🇸\")\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
+}
+
+#[test]
+fn text_replacing_runs_natively_without_mocks() {
+    let dir = std::env::temp_dir().join(format!("loom-replacing-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("replacing.loom");
+    fs::write(
+        &path,
+        r#"import text
+state source = ""
+state needle = ""
+state replacement = ""
+Text(text.replacing(source, needle, replacement) ?? "").id("result")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        "test \"replacing\" {\n\
+            set(source: \"caf\u{00E9}\", needle: \"e\u{0301}\", replacement: \"e\")\n\
+            expect(element(\"result\").text == \"cafe\")\n\
+            set(source: \"Привет мир\", needle: \"мир\", replacement: \"всем\")\n\
+            expect(element(\"result\").text == \"Привет всем\")\n\
+            set(source: \"a\r\nb\", needle: \"\\n\", replacement: \" \")\n\
+            expect(element(\"result\").text == \"a\r\nb\")\n\
+            set(source: \"a\r\nb\", needle: \"\r\n\", replacement: \" \")\n\
+            expect(element(\"result\").text == \"a b\")\n\
+            set(source: \"👨‍👩‍👧 👨\", needle: \"👨\", replacement: \"M\")\n\
+            expect(element(\"result\").text == \"👨‍👩‍👧 M\")\n\
+            set(source: \"🇺🇸🇺🇸\", needle: \"🇸🇺\", replacement: \"X\")\n\
+            expect(element(\"result\").text == \"🇺🇸🇺🇸\")\n\
+            set(source: \"ééé\", needle: \"e\u{0301}e\u{0301}\", replacement: \"x\")\n\
+            expect(element(\"result\").text == \"xé\")\n\
+            set(source: \"aaa\", needle: \"aa\", replacement: \"ba\")\n\
+            expect(element(\"result\").text == \"baa\")\n\
+            set(source: \"abc\", needle: \"\", replacement: \"x\")\n\
+            expect(element(\"result\").text == \"abc\")\n\
+        }\n",
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None).unwrap();
+    let summary = report.summary();
+    let json = report.json();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(summary, "1 passed, 0 failed", "{json}");
 }

@@ -115,17 +115,23 @@ pub fn parse(text: &str, bold: bool) -> Markdown<'_> {
 }
 
 pub fn parse_marked(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<'_> {
-    if bold
-        && let [b'*', b'*', _, .., b'*', b'*'] = text.as_bytes()
-        && let Some((body, units)) = single_bold_run(&text[2..text.len() - 2], search)
-    {
+    if let Some((body, units)) = single_bold(text, bold, search) {
         return Markdown { text: Cow::Borrowed(body), bold: std::iter::once(0..units).collect(), links: Vec::new() };
     }
     parse_marked_text(text, bold, search)
 }
 
+#[inline]
+pub fn single_bold(text: &str, bold: bool, search: MarkdownSearch) -> Option<(&str, usize)> {
+    if bold && let [b'*', b'*', _, .., b'*', b'*'] = text.as_bytes() {
+        single_bold_run(&text[2..text.len() - 2], search)
+    } else {
+        None
+    }
+}
+
 #[inline(never)]
-fn parse_marked_text(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<'_> {
+pub fn parse_marked_text(text: &str, bold: bool, search: MarkdownSearch) -> Markdown<'_> {
     let mut writer = Writer { finds_bold: bold, search, ..Writer::default() };
     let mut start = 0;
     each_mark(text.as_bytes(), &[], |mark| {
@@ -215,15 +221,17 @@ impl<'a> Writer<'a> {
     }
 
     fn write_escaped(&mut self, piece: &str) {
-        if let Some(next) = piece.chars().next() {
-            self.end_stars(Some(next));
+        if !piece.is_empty() {
+            if self.stars != 0 {
+                self.end_stars(piece.chars().next());
+            }
             self.append(piece);
         }
     }
 
     fn append(&mut self, piece: &str) {
         self.text.push_str(piece);
-        self.units += length(piece);
+        self.units += if piece.is_ascii() { piece.len() } else { length(piece) };
     }
 
     fn end_bold(&mut self, start: usize) {
@@ -255,7 +263,10 @@ impl<'a> Writer<'a> {
             let is_bold = self.bold_from.is_some() == markers.is_multiple_of(2);
             self.bold_from = is_bold.then_some(self.units);
         }
-        self.append(&"**"[..left]);
+        if left != 0 {
+            self.text.push_str(&"**"[..left]);
+            self.units += left;
+        }
     }
 
     fn finish(mut self) -> Markdown<'a> {
@@ -293,7 +304,15 @@ pub fn marks<U: Unit>(units: &[U], code: &[Range<usize>]) -> Vec<Mark> {
     found
 }
 
-fn each_mark<U: Unit>(units: &[U], code: &[Range<usize>], mut found: impl FnMut(Mark)) {
+pub fn each_mark_with_edges<U: Unit>(units: &[U], code: &[[usize; 2]], found: impl FnMut(Mark)) {
+    scan_marks(units, code, found);
+}
+
+fn each_mark<U: Unit>(units: &[U], code: &[Range<usize>], found: impl FnMut(Mark)) {
+    scan_marks(units, code, found);
+}
+
+fn scan_marks<U: Unit, C: CodeSpan>(units: &[U], code: &[C], mut found: impl FnMut(Mark)) {
     let source = Source { units, code };
     let mut parentheses = Parentheses::default();
     let (mut from, mut start) = (0, 0);
@@ -320,12 +339,28 @@ fn each_mark<U: Unit>(units: &[U], code: &[Range<usize>], mut found: impl FnMut(
     }
 }
 
-struct Source<'a, U> {
-    units: &'a [U],
-    code: &'a [Range<usize>],
+trait CodeSpan {
+    fn edges(&self) -> [usize; 2];
 }
 
-impl<U: Unit> Source<'_, U> {
+impl CodeSpan for Range<usize> {
+    fn edges(&self) -> [usize; 2] {
+        [self.start, self.end]
+    }
+}
+
+impl CodeSpan for [usize; 2] {
+    fn edges(&self) -> [usize; 2] {
+        *self
+    }
+}
+
+struct Source<'a, U, C> {
+    units: &'a [U],
+    code: &'a [C],
+}
+
+impl<U: Unit, C: CodeSpan> Source<'_, U, C> {
     fn open(&self, start: usize, close: usize) -> Option<usize> {
         let mut depth = 0;
         for at in (start..close).rev() {
@@ -357,8 +392,8 @@ impl<U: Unit> Source<'_, U> {
     }
 
     fn is_code(&self, at: usize) -> bool {
-        let next = self.code.partition_point(|span| span.end <= at);
-        self.code.get(next).is_some_and(|span| span.start <= at)
+        let next = self.code.partition_point(|span| span.edges()[1] <= at);
+        self.code.get(next).is_some_and(|span| span.edges()[0] <= at)
     }
 
     fn is_escaped(&self, at: usize) -> bool {
@@ -450,7 +485,7 @@ struct Parentheses {
 }
 
 impl Parentheses {
-    fn end<U: Unit>(&mut self, source: &Source<U>, open: usize, first: usize) -> usize {
+    fn end<U: Unit>(&mut self, source: &Source<U, impl CodeSpan>, open: usize, first: usize) -> usize {
         if !source.units[open + 1..first].contains(&b'('.into()) {
             return first;
         }
@@ -460,7 +495,7 @@ impl Parentheses {
         self.pairs.binary_search_by_key(&open, |pair| pair.start).map_or(first, |found| self.pairs[found].end)
     }
 
-    fn pair<U: Unit>(&mut self, source: &Source<U>, open: usize) {
+    fn pair<U: Unit>(&mut self, source: &Source<U, impl CodeSpan>, open: usize) {
         self.pairs.clear();
         self.opens.clear();
         self.read = source.units.len();

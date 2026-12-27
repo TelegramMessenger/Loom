@@ -1,44 +1,48 @@
 import argparse
-import io
 import os
 import re
+import shutil
 import statistics
 import subprocess
-import tarfile
+import sys
 from pathlib import Path
 
-parser = argparse.ArgumentParser(description="Run the Swift and the Rust clock benchmarks alternately on one core and print the medians.")
+from swift_clock import build_swift_clock
+
+parser = argparse.ArgumentParser(description="Run the Swift and the Rust clock benchmarks alternately on one core where possible and print the medians.")
 parser.add_argument("out", type=Path, help="directory for build products")
 parser.add_argument("--runs", type=int, default=3)
-parser.add_argument("--core", default=str(min(os.sched_getaffinity(0))), help="core for taskset")
+parser.add_argument("--core", help="core for taskset (default: first available CPU)")
 args = parser.parse_args()
+taskset = shutil.which("taskset") if sys.platform.startswith("linux") else None
+core = args.core
+if taskset and core is None and hasattr(os, "sched_getaffinity"):
+    core = str(min(os.sched_getaffinity(0)))
+if not taskset or core is None:
+    print("Running without CPU pinning")
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-last_with_swift_timeline = "f4b8d98af"
-archive = subprocess.check_output(["git", "archive", last_with_swift_timeline, "Sources/LoomGeometry", "Sources/LoomCoreAnimation"], cwd=crate.parents[1])
-tarfile.open(fileobj=io.BytesIO(archive)).extractall(out / "swift", filter="data")
-sources = out / "swift" / "Sources"
-env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
-swiftc = os.environ.get("SWIFTC", "swiftc")
-module, obj, swift_program = out / "LoomGeometry.swiftmodule", out / "geometry.o", out / "swift-bench"
+swift_program = build_swift_clock(out, "bench.swift", "swift-bench")
 rust_program = out / "target" / "release" / "examples" / "bench"
-flags = ["-O", "-wmo", "-package-name", "Loom", "-module-cache-path", str(out / "modules")]
-subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", "LoomGeometry",
-                "-emit-module-path", module, *sorted((sources / "LoomGeometry").glob("*.swift")), "-o", obj], check=True, cwd=out)
-(out / "main.swift").write_text((crate / "bench.swift").read_text())
-subprocess.run([swiftc, *flags, "-I", out, *sorted((sources / "LoomCoreAnimation").glob("*.swift")), out / "main.swift", obj, "-o", swift_program],
-               check=True, cwd=out)
+env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "bench"], env=env, check=True)
 
 
 def run(program):
-    done = subprocess.run(["taskset", "-c", args.core, program], capture_output=True, text=True)
-    if done.returncode and "affinity" in done.stderr:
-        print("could not pin to core", args.core, ": running without taskset")
+    prefix = [taskset, "-c", core] if taskset and core is not None else []
+    if sys.platform == "darwin":
+        prefix = ["/usr/bin/time", "-l", *prefix]
+    done = subprocess.run([*prefix, program], capture_output=True, text=True)
+    if taskset and core is not None and done.returncode and "affinity" in done.stderr:
+        print("could not pin to core", core, ": running without taskset")
         done = subprocess.run([program], capture_output=True, text=True)
     if done.returncode:
         raise SystemExit(f"{program.name} stopped with {done.returncode}: {done.stderr[:400]}")
+    if sys.platform == "darwin":
+        peak = re.search(r"(\d+)\s+maximum resident set size", done.stderr)
+        if peak:
+            print(f"{program.name} process peak RSS: {int(peak[1]) / 2**20:.1f} MiB")
     rows = {}
     for line in done.stdout.splitlines():
         name, *rest = [part.strip() for part in line.split("|")]
@@ -48,7 +52,8 @@ def run(program):
 
 results = {"swift": [], "rust": []}
 for _ in range(args.runs):
-    print("load", open("/proc/loadavg").read().strip())
+    if Path("/proc/loadavg").is_file():
+        print("load", Path("/proc/loadavg").read_text().strip())
     results["swift"].append(run(swift_program))
     results["rust"].append(run(rust_program))
 
@@ -58,7 +63,7 @@ def figures(rest):
     found = {}
     for key, pattern in {"median": r"median ([\d.]+) ms", "p99": r"p99 ([\d.]+) ms", "worst": r"worst ([\d.]+) ms", "peak": r"peak ([\d.]+) MB", "each": r"([\d.]+) ns each"}.items():
         match = re.search(pattern, text)
-        if match:
+        if match and (key != "peak" or float(match.group(1)) > 0):
             found[key] = float(match.group(1))
     return found
 
@@ -74,5 +79,6 @@ for name in results["swift"][0]:
     keys = ["each"] if "each" in figures(results["swift"][0][name]) else ["median", "p99", "worst", "peak"]
     unit = " ns" if keys == ["each"] else " ms"
     cells = {system: [f"{middle(system, name, key):.4g}" if middle(system, name, key) is not None else "" for key in keys] + [""] * (4 - len(keys)) for system in results}
-    ratio = middle("swift", name, keys[0]) / max(1e-12, middle("rust", name, keys[0]))
-    print(f"| {name}{unit} | " + " | ".join(cells["swift"]) + " | " + " | ".join(cells["rust"]) + f" | {ratio:.1f} |")
+    swift, rust = (middle(system, name, keys[0]) for system in results)
+    ratio = f"{swift / rust:.1f}" if swift and rust else ""
+    print(f"| {name}{unit} | " + " | ".join(cells["swift"]) + " | " + " | ".join(cells["rust"]) + f" | {ratio} |")

@@ -1,12 +1,15 @@
 use super::{
     box_model::Size,
-    page::PageLayout,
+    flights::Moment,
+    page::{PageLayout, TextHost},
     tree::{Kind, Tree, bit},
 };
 use crate::{
     controls::paging::SETTLE_DURATION,
     display::{Display, Grid, Stage},
     identity::InstanceId,
+    session::Session,
+    values::Result,
 };
 use loom_motion::{Curve, REVEAL_DURATION, clamped, slide_curve};
 
@@ -23,6 +26,24 @@ impl Slide {
         (elapsed >= 0. && elapsed < self.curve.duration)
             .then(|| target + self.distance * (1. - self.curve.progress(elapsed)))
     }
+
+    fn place(&self, tree: &mut Tree, e: u32, moment: Moment) -> bool {
+        let pager = tree.is_pager(e);
+        let target = if pager { tree.pager_rest(e) } else { self.target };
+        let (width, rtl) = (tree.n(e).frame.width, tree.n(e).has(bit::RTL));
+        let position = self.position(moment.now, target).filter(|_| !moment.reduces_motion);
+        let state = tree.own_scroll(e);
+        state.offset.x = clamped(position.unwrap_or(target), (state.content.width - width).max(0.));
+        if pager {
+            state.pager_offset = if rtl { state.offset.x - target } else { target - state.offset.x };
+        }
+        position.is_some()
+    }
+}
+
+fn strip(page: &PageLayout, id: InstanceId) -> Option<u32> {
+    let tree = &page.layout.tree;
+    page.live(id).filter(|&e| tree.n(e).kind == Kind::HScroll && tree.scroll(e).is_some())
 }
 
 #[derive(Default)]
@@ -54,6 +75,56 @@ impl Slides {
         }
     }
 
+    pub fn step(&mut self, page: &mut PageLayout, moment: Moment) {
+        for (id, slide) in &mut self.strips {
+            let Some(active) = slide else { continue };
+            let Some(e) = strip(page, *id) else { continue };
+            let moment = Moment { reduces_motion: moment.reduces_motion || page.is_out_of_sight(e), ..moment };
+            let tree = &mut page.layout.tree;
+            if !tree.own_scroll(e).reveal_from.is_nan() || !active.place(tree, e, moment) {
+                *slide = None;
+            }
+        }
+    }
+
+    pub fn start(
+        &mut self,
+        page: &mut PageLayout,
+        session: &mut Session<'_>,
+        host: &mut impl TextHost,
+        viewport: Size,
+        moment: Moment,
+    ) -> Result<()> {
+        let mut started = false;
+        for (id, slide) in &mut self.strips {
+            let Some(e) = strip(page, *id) else { continue };
+            let tree = &mut page.layout.tree;
+            let (pager, width) = (tree.is_pager(e), tree.n(e).frame.width);
+            let state = tree.own_scroll(e);
+            let from = std::mem::replace(&mut state.reveal_from, f64::NAN);
+            if from.is_finite() {
+                let target = state.offset.x;
+                let distance = clamped(from, (state.content.width - width).max(0.)) - target;
+                let begun = Slide {
+                    target,
+                    distance,
+                    start: moment.now,
+                    curve: slide_curve(if pager { SETTLE_DURATION } else { REVEAL_DURATION }),
+                };
+                *slide = (distance != 0. && begun.place(tree, e, moment)).then_some(begun);
+                started |= slide.is_some();
+            }
+            let state = tree.own_scroll(e);
+            if pager && state.pager_offset == 0. {
+                state.pager_keep = -1;
+            }
+        }
+        if started {
+            session.project(|session| page.show_again(session, host, viewport))?;
+        }
+        Ok(())
+    }
+
     pub fn display(
         &mut self,
         page: &mut PageLayout,
@@ -62,73 +133,43 @@ impl Slides {
         grid: Grid,
         display: &mut Display,
     ) -> bool {
-        for (id, slide) in &mut self.strips {
-            let Some(e) = page.live(*id) else { continue };
-            let tree = &mut page.layout.tree;
-            let node = tree.n(e);
-            if node.kind != Kind::HScroll || tree.scroll(e).is_none() {
-                continue;
-            }
-            let pager = tree.is_pager(e);
-            let rtl = node.has(bit::RTL);
-            let width = node.frame.width;
-            let rest = if pager { tree.pager_rest(e) } else { 0. };
-            let state = tree.own_scroll(e);
-            let end = (state.content.width - width).max(0.);
-            let from = std::mem::replace(&mut state.reveal_from, f64::NAN);
-            if from.is_finite() {
-                let distance = clamped(from, end) - state.offset.x;
-                *slide = (distance != 0.).then(|| Slide {
-                    target: state.offset.x,
-                    distance,
-                    start: stage.time,
-                    curve: slide_curve(if pager {
-                        SETTLE_DURATION
-                    } else {
-                        REVEAL_DURATION
-                    }),
-                });
-            }
-            if let Some(active) = slide {
-                let target = if pager { rest } else { active.target };
-                let position = active
-                    .position(stage.time, target)
-                    .filter(|_| !stage.reduces_motion);
-                state.offset.x = clamped(position.unwrap_or(target), end);
-                if pager {
-                    state.pager_offset = if rtl {
-                        state.offset.x - rest
-                    } else {
-                        rest - state.offset.x
-                    };
-                }
-                if position.is_none() {
-                    *slide = None;
-                }
-            }
-            if pager && state.pager_offset == 0. {
-                state.pager_keep = -1;
-            }
-        }
         let changed = page.display_at(stage, viewport, grid, display);
         if changed {
+            if display.flat_dirty
+                && self.strips.is_empty()
+                && display.drawing().is_none_or(|scene| scene.hscrolls.is_empty())
+            {
+                return true;
+            }
             let prior = std::mem::take(&mut self.strips);
             let mut active: crate::hashing::Map<_, _> = prior
                 .into_iter()
                 .filter_map(|(id, slide)| slide.map(|s| (id, s)))
                 .collect();
-            for layer in &display.layers {
-                let e = layer.element;
-                if page.layout.tree.n(e).kind == Kind::HScroll {
-                    let id = page.identity(e);
-                    if let Some(state) = page.layout.tree.scroll(e)
-                        && !state.reveal_from.is_nan()
-                    {
-                        page.layout.tree.own_scroll(e).reveal_from = f64::NAN;
+            let mut track = |page: &mut PageLayout, e: u32| {
+                let id = page.identity(e);
+                if let Some(state) = page.layout.tree.scroll(e)
+                    && !state.reveal_from.is_nan()
+                {
+                    page.layout.tree.own_scroll(e).reveal_from = f64::NAN;
+                }
+                self.strips.push((id, active.remove(&id)));
+            };
+            if display.flat_dirty {
+                if let Some(scene) = display.drawing() {
+                    for &e in &scene.hscrolls {
+                        track(page, e);
                     }
-                    self.strips.push((id, active.remove(&id)));
+                }
+            } else {
+                for layer in &display.layers {
+                    if page.layout.tree.n(layer.element).kind == Kind::HScroll {
+                        track(page, layer.element);
+                    }
                 }
             }
+            let unseen = active.into_iter().filter(|(id, _)| page.live(*id).is_some_and(|e| page.layout.tree.scroll(e).is_some()));
+            self.strips.extend(unseen.map(|(id, slide)| (id, Some(slide))));
         }
         changed
     }

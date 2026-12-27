@@ -3,6 +3,23 @@ use super::{Affine, Batch, Canvas, Frame, GlassStyle, Painter, Step, stage};
 use crate::desktop::{glass, window};
 
 impl Painter<'_> {
+    pub(super) fn lens_zoom(&self, batch: &Batch<'_>, canvas: Canvas) -> Option<f64> {
+        let zoom = if (canvas.t.a - 1.).abs() < 1e-6 {
+            1.
+        } else {
+            canvas.t.a
+        };
+        let is_drawn = batch.effects
+            && self.scene.allows_lenses()
+            && !canvas.flat
+            && canvas.t.straight()
+            && (canvas.t.a - canvas.t.d).abs() < 1e-6
+            && zoom > 1e-3
+            && glass::loom_glass_supported()
+            && std::env::var_os("LOOM_GLASS").is_none_or(|value| value != "flat");
+        is_drawn.then_some(zoom)
+    }
+
     pub(super) fn lens(
         &self,
         batch: &mut Batch<'_>,
@@ -10,23 +27,9 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         style: GlassStyle,
     ) -> bool {
-        let zoom = if (canvas.t.a - 1.).abs() < 1e-6 {
-            1.
-        } else {
-            canvas.t.a
-        };
-        if !style.lens
-            || !batch.effects
-            || !self.scene.allows_lenses()
-            || canvas.flat
-            || !canvas.t.straight()
-            || (canvas.t.a - canvas.t.d).abs() >= 1e-6
-            || zoom <= 1e-3
-            || !glass::loom_glass_supported()
-            || std::env::var_os("LOOM_GLASS").is_some_and(|value| value == "flat")
-        {
+        let Some(zoom) = self.lens_zoom(batch, canvas).filter(|_| style.lens) else {
             return false;
-        }
+        };
         let Some((lens, screen)) = self.single_lens(canvas.t, canvas.alpha, zoom, range, style) else {
             return false;
         };

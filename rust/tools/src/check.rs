@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-mod sites;
+pub(crate) mod localization;
 use crate::repair::{Change, Findings, Fix, repair};
 
 #[derive(Clone, Debug)]
@@ -453,7 +453,7 @@ impl Environment {
         if is_mock {
             if previous.as_ref().is_none_or(|(p, _)| p != &screen) {
                 let source = fs::read_to_string(&screen)
-                    .map_err(|e| Issue::new(file, "error", e.to_string()))?;
+                    .map_err(|e| Issue::new(file, "error", crate::files::read_error(&screen, e)))?;
                 match crate::files::compile_checked(
                     source.strip_prefix('\u{feff}').unwrap_or(&source),
                     &options,
@@ -480,7 +480,15 @@ impl Environment {
             return Ok(());
         }
         *previous = None;
-        let compiled = match crate::files::compile_checked(text, &options) {
+        let compiled = match loom_compiler::check_with_assets(
+            text,
+            &options,
+            &|name| crate::files::text_resource(file, name),
+            &|name, importer| {
+                crate::files::module_file(root, name, importer).map(|(_, bytes)| bytes)
+            },
+            &mut || localization::check(text, file, &self.strings, report),
+        ) {
             Ok(c) => c,
             Err(e)
                 if e.message == "no views" && e.file.is_none() && crate::files::is_module(text) =>
@@ -497,8 +505,10 @@ impl Environment {
                 .map(|e| Issue::compiler(file, if e.strict { "error" } else { "warning" }, e)),
         );
         report.nodes += compiled.document.nodes.len();
-        let sites = sites::collect(file, text, &compiled.document, &resolve);
-        let cost = Cost::estimate(&compiled.document, |i| sites.get(i).cloned().flatten());
+        let cost = Cost::estimate(&compiled.document, |i| {
+            let site = compiled.symbols.as_ref()?.node_sites.get(&(i as i32))?;
+            Some(crate::cost::Site::new(site, file))
+        });
         let presentation = compiled
             .document
             .meta
@@ -666,18 +676,4 @@ impl Findings for Report {
     fn fixes(&self) -> Vec<&Fix> {
         self.issues.iter().filter_map(|i| i.fix.as_ref()).collect()
     }
-}
-
-pub(crate) fn locations(
-    file: &Path,
-    source: &str,
-    doc: &loom_compiler::Document,
-    resolve: loom_compiler::Resolver<'_>,
-) -> Vec<Option<crate::Value>> {
-    sites::collect_paths(file, source, doc, resolve, true)
-        .into_iter()
-        .map(|site| {
-            site.map(|s| crate::Value::string(&format!("{}:{}:{}", s.file, s.line, s.column)))
-        })
-        .collect()
 }

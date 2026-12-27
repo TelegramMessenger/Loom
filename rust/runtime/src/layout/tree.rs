@@ -41,6 +41,10 @@ impl Kind {
         matches!(self, Kind::HStack | Kind::Button | Kind::HList)
     }
 
+    pub fn is_input(self) -> bool {
+        matches!(self, Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField | Kind::KeyEntry)
+    }
+
     fn scrolls_rows(self) -> bool {
         matches!(self, Kind::Scroll | Kind::HScroll | Kind::List | Kind::HList)
     }
@@ -820,6 +824,10 @@ impl Tree {
 
     pub fn is_lazy(&self, e: u32) -> bool {
         self.n(e).kind == Kind::ForEach && self.scroll(e).is_some_and(|s| s.rows != NIL)
+    }
+
+    pub(super) fn largest_rows(&mut self) -> Option<&mut super::rows::Rows> {
+        self.rows.items.iter_mut().max_by_key(|rows| rows.elements.capacity())
     }
 
     pub fn make_lazy(&mut self, e: u32) -> &mut super::rows::Rows {

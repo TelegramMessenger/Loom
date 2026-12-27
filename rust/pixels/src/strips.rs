@@ -37,37 +37,30 @@ fn start<'scope>(scope: &'scope Scope<'scope, '_>, work: impl FnOnce() + Send + 
     Builder::new().spawn_scoped(scope, work).map(drop)
 }
 
-pub(crate) struct Strip<T, const LANES: usize> {
-    before: usize,
-    source: Vec<Block<T, LANES>>,
-    target: Vec<Block<T, LANES>>,
-}
-
-impl<T: Copy + Default, const LANES: usize> Strip<T, LANES> {
-    fn new(length: usize, before: usize, after: usize) -> Self {
-        let empty = [[T::default(); 4]; LANES];
-        Self { before, source: vec![empty; before + length + after], target: vec![empty; length] }
-    }
+fn strip_workers(pixels: usize, lines: usize, taps: usize) -> usize {
+    let work = pixels.saturating_mul(2 + taps / 8);
+    let strips = (pixels / (AREA_PER_WORKER / 2)).max(1);
+    workers(work, lines.min(2 * strips))
 }
 
 pub(crate) fn across<T: Copy + Default + Send, const LANES: usize>(
     pixels: &mut [[T; 4]],
     width: usize,
     (before, after): (usize, usize),
-    work: impl Fn(&mut [Block<T, LANES>], &mut [Block<T, LANES>]) + Sync,
+    work: impl Fn(&mut [Block<T, LANES>], usize) + Sync,
 ) {
     let height = pixels.len() / width;
-    let workers = workers(pixels.len() * 2, height.div_ceil(LANES));
+    let workers = strip_workers(pixels.len(), height.div_ceil(LANES), before + 1 + after);
     let share_of_lines = height.div_ceil(LANES).div_ceil(workers) * LANES;
     share(pixels.chunks_mut(share_of_lines * width), workers, |part| {
-        let mut strip = Strip::<T, LANES>::new(width, before, after);
+        let mut strip = vec![[[T::default(); 4]; LANES]; before + width + after];
         for lines in part.chunks_mut(LANES * width) {
             for (lane, line) in lines.chunks_exact(width).enumerate() {
-                strip.source[strip.before..].iter_mut().zip(line).for_each(|(block, &pixel)| block[lane] = pixel);
+                strip[before..].iter_mut().zip(line).for_each(|(block, &pixel)| block[lane] = pixel);
             }
-            work(&mut strip.source, &mut strip.target);
+            work(&mut strip, width);
             for (lane, line) in lines.chunks_exact_mut(width).enumerate() {
-                line.iter_mut().zip(&strip.target).for_each(|(pixel, block)| *pixel = block[lane]);
+                line.iter_mut().zip(&strip).for_each(|(pixel, block)| *pixel = block[lane]);
             }
         }
     });
@@ -77,26 +70,33 @@ pub(crate) fn down<T: Copy + Default + Send, const LANES: usize>(
     pixels: &mut [[T; 4]],
     width: usize,
     (before, after): (usize, usize),
-    work: impl Fn(&mut [Block<T, LANES>], &mut [Block<T, LANES>]) + Sync,
+    work: impl Fn(&mut [Block<T, LANES>], usize) + Sync,
 ) {
     let height = pixels.len() / width;
-    let workers = workers(pixels.len() * 2, width.div_ceil(LANES));
+    let workers = strip_workers(pixels.len(), width.div_ceil(LANES), before + 1 + after);
     let share_of_columns = width.div_ceil(LANES).div_ceil(workers) * LANES;
     let mut parts: Vec<Vec<&mut [[T; 4]]>> = Vec::new();
     parts.resize_with(width.div_ceil(share_of_columns), || Vec::with_capacity(height));
     for line in pixels.chunks_exact_mut(width) {
         parts.iter_mut().zip(line.chunks_mut(share_of_columns)).for_each(|(part, piece)| part.push(piece));
     }
+    let copy = |out: &mut [[T; 4]], input: &[[T; 4]]| {
+        if let (Some(out), Some(input)) = (out.first_chunk_mut::<LANES>(), input.first_chunk()) {
+            *out = *input;
+        } else {
+            out.copy_from_slice(input);
+        }
+    };
     share(parts.into_iter(), workers, |mut part| {
-        let mut strip = Strip::<T, LANES>::new(height, before, after);
+        let mut strip = vec![[[T::default(); 4]; LANES]; before + height + after];
         for left in (0..part[0].len()).step_by(LANES) {
             let columns = left..(left + LANES).min(part[0].len());
-            for (block, line) in strip.source[strip.before..].iter_mut().zip(&part) {
-                block[..columns.len()].copy_from_slice(&line[columns.clone()]);
+            for (block, line) in strip[before..].iter_mut().zip(&part) {
+                copy(&mut block[..columns.len()], &line[columns.clone()]);
             }
-            work(&mut strip.source, &mut strip.target);
-            for (line, block) in part.iter_mut().zip(&strip.target) {
-                line[columns.clone()].copy_from_slice(&block[..columns.len()]);
+            work(&mut strip, height);
+            for (line, block) in part.iter_mut().zip(&strip) {
+                copy(&mut line[columns.clone()], &block[..columns.len()]);
             }
         }
     });

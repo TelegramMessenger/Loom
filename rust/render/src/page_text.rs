@@ -1,27 +1,58 @@
 pub use loom_runtime::layout::tree::bit::RTL;
-pub use loom_runtime::controls::{field_display, field_geometry, tokens};
+pub use loom_runtime::controls::{caret_places, field, field_display, field_geometry, tokens};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
+    field_view::FieldView,
     list::{Error, MAX_COMMANDS, Picture, Revision, TextLine},
-    runtime::{Align, DisplayLayer, Op, Rgba},
+    runtime::{Align, DisplayLayer, Op, Rgba, Size},
+    search_icon::IconMark,
+    search_slide::SearchSlides,
 };
 use loom_runtime::{
+    display::{Command, Step},
     identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
 };
 
-pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, frame: Frame, images: &[Picture]) -> Option<Frame> {
+pub fn field_clip(
+    layout: &crate::runtime::PageLayout,
+    layer: &DisplayLayer,
+    frame: Frame,
+    images: &[Picture],
+    icons: &[IconMark],
+) -> Option<Frame> {
     use loom_runtime::layout::tree::{Kind, bit};
+    let shows_prompt = layout.active_field(layer.instance).is_some_and(|field| field.edit.text().is_empty());
     match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
-        Kind::SearchField if !images.is_empty() => Some(crate::search_field::SearchField::clip(
-            layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), images,
+        Kind::SearchField if shows_prompt => Some(layer.frame),
+        Kind::SearchField if images.len() + icons.len() > 0 => Some(crate::search_field::SearchField::clip(
+            layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), layout.search_is_loading(layer.element), images, icons,
         )),
         Kind::TextField | Kind::SearchField | Kind::TokenField => Some(frame),
         _ => None,
     }
 }
 
+pub fn icon_clip(
+    layout: &crate::runtime::PageLayout,
+    layer: &DisplayLayer,
+    images: &[Picture],
+    icons: &[IconMark],
+) -> Option<(std::ops::Range<usize>, Frame)> {
+    use loom_runtime::layout::tree::Kind;
+    let clipped = match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
+        Kind::SearchField => {
+            let magnifier = crate::search_field::SearchField::magnifier(images, icons)?;
+            magnifier..magnifier + 1
+        }
+        Kind::TokenField => 0..images.len() + icons.len(),
+        _ => return None,
+    };
+    Some((clipped, layer.frame))
+}
+
 pub struct TextRequest<'a> {
+    kind: u8,
     pub identity: InstanceId,
     pub instance: u32,
     pub text: String,
@@ -36,6 +67,9 @@ pub struct TextRequest<'a> {
     pub suffix: Option<(usize, Rgba)>,
     pub alignment: Align,
     pub natural: bool,
+    pub indents_from_right: bool,
+    pub is_keyframed: bool,
+    pub uncovered: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -45,6 +79,8 @@ pub struct TextPlace {
     pub suffix: Option<(usize, Rgba)>,
     pub alignment: Align,
     pub natural: bool,
+    pub indents_from_right: bool,
+    pub uncovered: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -61,6 +97,8 @@ pub struct TextFastKey {
     pub color: Rgba,
     pub alignment: Align,
     pub natural: bool,
+    pub indents_from_right: bool,
+    pub uncovered: f64,
 }
 
 pub struct TextLayerKey<'a> {
@@ -83,6 +121,13 @@ pub fn requested<T>(
     requested_with_font(session, instance, properties, font, text, spans, place, visit)
 }
 
+fn smooth_fonts(session: &Session<'_>, properties: &[EvaluatedProperty]) -> Result<bool, Error> {
+    let smooth = properties.iter().rev()
+        .find(|p| p.key == 145 && p.action.is_none())
+        .map(|p| session.values().truth(p.value));
+    Ok(smooth.transpose().map_err(|_| Error::Index)?.unwrap_or(false))
+}
+
 fn requested_with_font<T>(
     session: &Session<'_>,
     instance: u32,
@@ -99,14 +144,12 @@ fn requested_with_font<T>(
         .rev()
         .find(|p| p.key == 67 && p.action.is_none())
         .map_or(Value::Null, |p| p.value);
-    let smooth_fonts = properties.iter().rev()
-        .find(|p| p.key == 145 && p.action.is_none())
-        .map(|p| session.values().truth(p.value))
-        .transpose().map_err(|_| Error::Index)?.unwrap_or(false);
+    let smooth_fonts = smooth_fonts(session, properties)?;
     session
         .values()
         .with_markdown_runs(style, text, spans, |text, spans, span_values| {
             visit(TextRequest {
+                kind: item.kind,
                 identity: item.identity,
                 instance,
                 text,
@@ -121,6 +164,9 @@ fn requested_with_font<T>(
                 suffix: place.suffix,
                 alignment: place.alignment,
                 natural: place.natural,
+                indents_from_right: place.indents_from_right,
+                is_keyframed: false,
+                uncovered: place.uncovered,
             })
         })
         .map_err(|_| Error::Resource)
@@ -136,18 +182,26 @@ fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
 }
 
 impl TextRequest<'_> {
+    pub fn block_shift(&self, width: f64) -> f64 {
+        block_shift((self.inner.width - width).max(0.), self.alignment, self.smooth_fonts)
+    }
+
     pub fn block_origin(&self, size: crate::runtime::Size) -> [f64; 2] {
         let mut origin = self.origin(size.height);
-        let free = (self.inner.width - size.width).max(0.);
-        origin[0] += block_shift(free, self.alignment, self.smooth_fonts);
+        origin[0] += self.block_shift(size.width);
         origin
     }
 
     pub fn origin(&self, text_height: f64) -> [f64; 2] {
-        [
-            self.inner.x,
-            self.inner.y + ((self.inner.height - text_height) * 0.5).round().max(0.),
-        ]
+        use loom_runtime::layout::tree::Kind;
+
+        let center = (self.inner.height - text_height) * 0.5;
+        let offset = if self.kind == Kind::SearchField as u8 {
+            center
+        } else {
+            center.round().max(0.)
+        };
+        [self.inner.x, self.inner.y + offset]
     }
 }
 
@@ -156,6 +210,7 @@ pub struct TextBackground {
     pub frame: Frame,
     pub radius: f32,
     pub color: u32,
+    pub covers_text: bool,
 }
 
 impl TextBackground {
@@ -168,7 +223,7 @@ impl TextBackground {
 pub struct QuoteBox {
     pub frame: Frame,
     pub fill: u32,
-    pub color: u32,
+    pub bar: crate::quote_bar::QuoteBar,
     pub header: Option<u32>,
 }
 
@@ -185,6 +240,13 @@ pub struct TextBody {
     pub rows: Vec<[f64; 2]>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextFade {
+    pub before: usize,
+    pub progress: f32,
+    pub clips: [Option<Frame>; 2],
+}
+
 pub struct TextOutput<'a> {
     first_line: usize,
     view: Frame,
@@ -192,13 +254,21 @@ pub struct TextOutput<'a> {
     first_background: usize,
     first_spoiler: usize,
     first_picture: usize,
-    quote: &'a mut Option<QuoteBox>,
+    first_icon: usize,
+    first_quote: usize,
+    quotes: &'a mut Vec<QuoteBox>,
     backgrounds: &'a mut Vec<TextBackground>,
     spoilers: &'a mut Vec<Frame>,
     lines: &'a mut Vec<TextLine>,
     turns: &'a mut Vec<TurnedLine>,
     body: TextBody,
     pictures: &'a mut Vec<Picture>,
+    icons: &'a mut Vec<IconMark>,
+    slides: &'a mut SearchSlides,
+    active: Option<&'a field_display::ActiveField>,
+    view_of_field: &'a mut FieldView,
+    shift: &'a mut f64,
+    fade: &'a mut Option<TextFade>,
 }
 
 fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
@@ -223,7 +293,11 @@ fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>
     })
 }
 
-impl TextOutput<'_> {
+impl<'a> TextOutput<'a> {
+    pub fn active_field(&self) -> Option<&'a field_display::ActiveField> {
+        self.active
+    }
+
     pub fn take_lines(&mut self) -> Vec<TextLine> {
         self.lines.split_off(self.first_line)
     }
@@ -261,8 +335,8 @@ impl TextOutput<'_> {
         &self.pictures[self.first_picture..]
     }
 
-    pub fn current_quote(&self) -> Option<QuoteBox> {
-        *self.quote
+    pub fn written_quotes(&self) -> &[QuoteBox] {
+        &self.quotes[self.first_quote..]
     }
 
     pub fn current_clip(&self) -> Option<Frame> {
@@ -281,7 +355,10 @@ impl TextOutput<'_> {
         if !crate::list::frame_ok(quote.frame) {
             return Err(Error::Geometry);
         }
-        *self.quote = Some(quote);
+        if self.quotes.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        self.quotes.push(quote);
         Ok(())
     }
 
@@ -323,6 +400,50 @@ impl TextOutput<'_> {
         self.pictures.push(picture);
         Ok(())
     }
+
+    pub fn slide_search(&mut self, id: InstanceId, x: f64, focused: bool) -> f64 {
+        self.slides.offset(id, x, focused)
+    }
+
+    pub fn field_shift(
+        &mut self,
+        area: Frame,
+        size: Size,
+        shape: &impl field_geometry::ShapedField,
+        lines: &[field_geometry::Line],
+        height: [f64; 2],
+        has_suffix: bool,
+    ) -> [f64; 2] {
+        self.active
+            .map_or([0.; 2], |active| self.view_of_field.shift(active, area, size, shape, lines, height, has_suffix))
+    }
+
+    pub fn written_icons(&self) -> &[IconMark] {
+        &self.icons[self.first_icon..]
+    }
+
+    pub fn shift_query(&mut self, shift: f64) {
+        *self.shift = shift;
+    }
+
+    pub fn fade(&mut self, fade: TextFade) {
+        *self.fade = Some(fade);
+    }
+
+    pub fn take_fade(&mut self) -> Option<TextFade> {
+        self.fade.take()
+    }
+
+    pub fn icon(&mut self, icon: IconMark) -> Result<(), Error> {
+        if !icon.valid() {
+            return Err(Error::Geometry);
+        }
+        if self.icons.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        self.icons.push(icon);
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -331,21 +452,45 @@ struct Entry {
     lines: TableRange,
     turns: TableRange,
     pictures: TableRange,
+    icons: TableRange,
     backgrounds: TableRange,
     spoilers: TableRange,
-    quote: Option<QuoteBox>,
+    quotes: TableRange,
     clip: Option<Frame>,
+    shift: f64,
+    fade: Option<TextFade>,
+}
+
+#[derive(Clone, Copy)]
+struct Letters {
+    instance: u32,
+    copy: u8,
+    lines: TableRange,
+    offset: f64,
+    tint: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+pub struct ShownLetters<'a> {
+    pub lines: &'a [TextLine],
+    pub offset: f64,
+    pub tint: Option<u32>,
 }
 
 #[derive(Default)]
 pub struct PageText {
     revision: Option<Revision>,
+    letters: Vec<Letters>,
     backgrounds: Vec<TextBackground>,
     spoilers: Vec<Frame>,
+    quotes: Vec<QuoteBox>,
     entries: Vec<Entry>,
     lines: Vec<TextLine>,
     turns: Vec<TurnedLine>,
     pictures: Vec<Picture>,
+    icons: Vec<IconMark>,
+    slides: SearchSlides,
+    field: FieldView,
     font_slots: Vec<u16>,
 }
 
@@ -364,9 +509,10 @@ pub struct TextLayer<'a> {
     pub lines: &'a [TextLine],
     pub turns: &'a [TurnedLine],
     pub attachments: &'a [Picture],
+    pub icons: &'a [IconMark],
     pub backgrounds: &'a [TextBackground],
     pub spoilers: &'a [Frame],
-    pub quote: Option<QuoteBox>,
+    pub quotes: &'a [QuoteBox],
     pub clip: Option<Frame>,
 }
 
@@ -419,12 +565,16 @@ impl PageText {
         }
         self.revision = None;
         self.entries.clear();
+        self.letters.clear();
+        self.quotes.clear();
         self.backgrounds.clear();
         self.spoilers.clear();
         self.lines.clear();
         self.turns.clear();
         self.pictures.clear();
+        self.icons.clear();
         self.font_slots.clear();
+        self.slides.begin(s.layout);
         let mut fonts = Vec::with_capacity(8);
         let session_revision = s.session.revision();
         let reused = if s.session.rearranged().is_some() {
@@ -461,7 +611,19 @@ impl PageText {
             .map_err(|_| Error::Resource)?
             {
                 let empty = TableRange { start: 0, count: 0 };
-                self.entries.push(Entry { instance: layer.instance, lines: empty, turns: empty, pictures: empty, backgrounds: empty, spoilers: empty, quote: None, clip: None });
+                self.entries.push(Entry {
+                    instance: layer.instance,
+                    lines: empty,
+                    turns: empty,
+                    pictures: empty,
+                    icons: empty,
+                    backgrounds: empty,
+                    spoilers: empty,
+                    quotes: empty,
+                    clip: None,
+                    shift: 0.,
+                    fade: None,
+                });
                 return Ok(());
             }
             let node = s.layout.layout.tree.n(layer.element);
@@ -473,11 +635,16 @@ impl PageText {
             let lines = self.lines.len();
             let turns = self.turns.len();
             let pictures = self.pictures.len();
+            let icons = self.icons.len();
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
-            let mut quote = None;
+            let quotes = self.quotes.len();
             let mut clip = None;
+            let mut shift = 0.;
+            let mut fade = None;
             let natural = s.layout.paint(layer.element).natural;
+            let indents_from_right = s.layout.indents_from_right(layer.element);
+            let uncovered = s.layout.uncovered(layer.element);
             let is_field = matches!(
                 node.kind,
                 loom_runtime::layout::tree::Kind::TextField
@@ -517,6 +684,8 @@ impl PageText {
                     color,
                     alignment: align,
                     natural,
+                    indents_from_right,
+                    uncovered,
                 };
                 let mut output = TextOutput {
                     first_line: lines,
@@ -524,24 +693,35 @@ impl PageText {
                     first_background: backgrounds,
                     first_spoiler: spoilers,
                     first_picture: pictures,
+                    first_icon: icons,
                     clip: &mut clip,
                     backgrounds: &mut self.backgrounds,
                     spoilers: &mut self.spoilers,
-                    quote: &mut quote,
+                    first_quote: quotes,
+                    quotes: &mut self.quotes,
                     lines: &mut self.lines,
                     turns: &mut self.turns,
                     body: TextBody::default(),
                     pictures: &mut self.pictures,
+                    icons: &mut self.icons,
+                    slides: &mut self.slides,
+                    active: None,
+                    view_of_field: &mut self.field,
+                    shift: &mut shift,
+                    fade: &mut fade,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
                     self.entries.push(Entry {
                         instance: layer.instance,
                         lines: appended(lines, self.lines.len())?, turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
+                        icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
-                        quote,
+                        quotes: appended(quotes, self.quotes.len())?,
                         clip,
+                        shift,
+                        fade,
                     });
                     return Ok(());
                 }
@@ -566,10 +746,13 @@ impl PageText {
                         lines: appended(lines, self.lines.len())?,
                 turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
+                        icons: appended(icons, self.icons.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
-                        quote,
+                        quotes: appended(quotes, self.quotes.len())?,
                         clip,
+                        shift,
+                        fade,
                     });
                     return Ok(());
                 }
@@ -583,6 +766,8 @@ impl PageText {
                     suffix: None,
                     alignment: align,
                     natural,
+                    indents_from_right,
+                    uncovered,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
                     shape(cache, layer, None, request, Some(&key), &mut output)
@@ -597,6 +782,10 @@ impl PageText {
                     s.session,
                     layer.instance,
                 )?;
+                let active = s.layout.active_field(layer.instance);
+                if active.is_none() {
+                    self.field.leave(item.identity);
+                }
                 let field =
                     loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
                         .map_err(|_| Error::Resource)?;
@@ -629,6 +818,8 @@ impl PageText {
                     suffix,
                     alignment: align,
                     natural,
+                    indents_from_right,
+                    uncovered,
                 };
                 requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
                     shape(
@@ -643,14 +834,22 @@ impl PageText {
                             first_background: backgrounds,
                             first_spoiler: spoilers,
                             first_picture: pictures,
+                            first_icon: icons,
                             clip: &mut clip,
                             backgrounds: &mut self.backgrounds,
                             spoilers: &mut self.spoilers,
-                            quote: &mut quote,
+                            first_quote: quotes,
+                            quotes: &mut self.quotes,
                             lines: &mut self.lines,
                     turns: &mut self.turns,
                     body: TextBody::default(),
                             pictures: &mut self.pictures,
+                            icons: &mut self.icons,
+                            slides: &mut self.slides,
+                            active,
+                            view_of_field: &mut self.field,
+                            shift: &mut shift,
+                            fade: &mut fade,
                         },
                     )
                 })??;
@@ -660,10 +859,13 @@ impl PageText {
                 lines: appended(lines, self.lines.len())?,
                 turns: appended(turns, self.turns.len())?,
                 pictures: appended(pictures, self.pictures.len())?,
+                icons: appended(icons, self.icons.len())?,
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
                 spoilers: appended(spoilers, self.spoilers.len())?,
-                quote,
+                quotes: appended(quotes, self.quotes.len())?,
                 clip,
+                shift,
+                fade,
             });
             Ok(())
         })?;
@@ -671,11 +873,119 @@ impl PageText {
         if self.entries.windows(2).any(|pair| pair[0].instance == pair[1].instance) {
             return Err(Error::Index);
         }
+        self.prepare_letters(s, |layer, request, output| shape(cache, layer, None, request, None, output))?;
         self.revision = Some(stamp);
         Ok(true)
     }
+
+    fn prepare_letters(
+        &mut self,
+        s: &Snapshot<'_, '_>,
+        mut shape: impl FnMut(&DisplayLayer, TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Some(scene) = s.display.drawing().filter(|scene| !scene.letters.is_empty()) else { return Ok(()) };
+        let mut last: Option<(u32, TableRange, Rgba)> = None;
+        for &Command { element, instance, step } in &scene.commands {
+            let Step::Letters { text, copy, frame, color, align } = step else { continue };
+            let offset = match copy {
+                0 => 0.,
+                _ => {
+                    let copies = &s.layout.letters(element).ok_or(Error::Index)?.copies;
+                    copies.get(usize::from(copy) - 1).ok_or(Error::Index)?[0]
+                }
+            };
+            let (lines, ink) = match last {
+                Some((known, lines, ink)) if known == text => (lines, ink),
+                _ => {
+                    let frame = Frame { y: frame.y - offset, ..frame };
+                    let item = s.session.instances().get(instance as usize).ok_or(Error::Index)?;
+                    if s.layout.element(instance as usize) != Some(element) {
+                        return Err(Error::Index);
+                    }
+                    let properties = item.properties.slice(s.session.properties()).ok_or(Error::Index)?;
+                    let own = s.layout.layout.tree.n(element).frame;
+                    let layer = DisplayLayer { element, instance, frame, clip: frame, opacity: 1., ops: 0 };
+                    let padding = s.layout.insets(element);
+                    let request = TextRequest {
+                        kind: item.kind,
+                        identity: item.identity,
+                        instance,
+                        text: scene.letters.get(text as usize).ok_or(Error::Index)?.to_string(),
+                        spans: Value::Null,
+                        properties,
+                        font: crate::page_font::PageFont::read(s.session, instance)?,
+                        smooth_fonts: smooth_fonts(s.session, properties)?,
+                        span_values: s.session.values(),
+                        values: s.session.values(),
+                        inner: Frame {
+                            x: frame.x + padding.leading,
+                            y: frame.y + padding.top,
+                            width: (own.width - padding.horizontal()).max(0.),
+                            height: (own.height - padding.vertical()).max(0.),
+                        },
+                        color,
+                        suffix: None,
+                        alignment: align,
+                        natural: s.layout.paint(element).natural,
+                        indents_from_right: s.layout.indents_from_right(element),
+                        is_keyframed: true,
+                        uncovered: 0.,
+                    };
+                    let first = self.lines.len();
+                    shape(&layer, request, &mut TextOutput {
+                        first_line: first,
+                        view: frame,
+                        clip: &mut None,
+                        first_background: self.backgrounds.len(),
+                        first_spoiler: self.spoilers.len(),
+                        first_picture: self.pictures.len(),
+                        first_icon: self.icons.len(),
+                        first_quote: 0,
+                        quotes: &mut Vec::new(),
+                        backgrounds: &mut self.backgrounds,
+                        spoilers: &mut self.spoilers,
+                        lines: &mut self.lines,
+                        turns: &mut self.turns,
+                        body: TextBody::default(),
+                        pictures: &mut self.pictures,
+                        icons: &mut self.icons,
+                        slides: &mut self.slides,
+                        active: None,
+                        view_of_field: &mut FieldView::default(),
+                        shift: &mut 0.,
+                        fade: &mut None,
+                    })?;
+                    let lines = appended(first, self.lines.len())?;
+                    last = Some((text, lines, color));
+                    (lines, color)
+                }
+            };
+            let tint = (color != ink).then(|| crate::runtime::packed(color, 1.));
+            self.letters.push(Letters { instance, copy, lines, offset, tint });
+        }
+        self.letters.sort_unstable_by_key(|item| (item.instance, item.copy));
+        if self.letters.windows(2).any(|pair| (pair[0].instance, pair[0].copy) == (pair[1].instance, pair[1].copy)) {
+            return Err(Error::Index);
+        }
+        Ok(())
+    }
+
+    pub fn letters(&self, instance: u32, copy: u8) -> Result<ShownLetters<'_>, Error> {
+        self.revision.ok_or(Error::Resource)?;
+        let found = self.letters.binary_search_by_key(&(instance, copy), |item| (item.instance, item.copy));
+        let letters = self.letters[found.map_err(|_| Error::Resource)?];
+        Ok(ShownLetters {
+            lines: letters.lines.slice(&self.lines).ok_or(Error::Index)?,
+            offset: letters.offset,
+            tint: letters.tint,
+        })
+    }
+
     pub fn revision(&self) -> Option<Revision> {
         self.revision
+    }
+    pub fn forget(&mut self) {
+        self.revision = None;
     }
     fn entry(&self, layer: &DisplayLayer) -> Result<Entry, Error> {
         self.revision.ok_or(Error::Resource)?;
@@ -690,12 +1000,13 @@ impl PageText {
             lines: entry.lines.slice(&self.lines).ok_or(Error::Index)?,
             turns: entry.turns.slice(&self.turns).ok_or(Error::Index)?,
             attachments: entry.pictures.slice(&self.pictures).ok_or(Error::Index)?,
+            icons: entry.icons.slice(&self.icons).ok_or(Error::Index)?,
             backgrounds: entry
                 .backgrounds
                 .slice(&self.backgrounds)
                 .ok_or(Error::Index)?,
             spoilers: entry.spoilers.slice(&self.spoilers).ok_or(Error::Index)?,
-            quote: entry.quote,
+            quotes: entry.quotes.slice(&self.quotes).ok_or(Error::Index)?,
             clip: entry.clip,
         })
     }
@@ -708,8 +1019,8 @@ impl PageText {
     pub fn backgrounds(&self, layer: &DisplayLayer) -> Result<&[TextBackground], Error> {
         self.entry(layer)?.backgrounds.slice(&self.backgrounds).ok_or(Error::Index)
     }
-    pub fn quote(&self, layer: &DisplayLayer) -> Result<Option<QuoteBox>, Error> {
-        Ok(self.entry(layer)?.quote)
+    pub fn quotes(&self, layer: &DisplayLayer) -> Result<&[QuoteBox], Error> {
+        self.entry(layer)?.quotes.slice(&self.quotes).ok_or(Error::Index)
     }
     pub fn spoilers(&self, layer: &DisplayLayer) -> Result<&[Frame], Error> {
         self.entry(layer)?.spoilers.slice(&self.spoilers).ok_or(Error::Index)
@@ -719,6 +1030,15 @@ impl PageText {
             .pictures
             .slice(&self.pictures)
             .ok_or(Error::Index)
+    }
+    pub fn shift(&self, layer: &DisplayLayer) -> Result<f64, Error> {
+        Ok(self.entry(layer)?.shift)
+    }
+    pub fn fade(&self, layer: &DisplayLayer) -> Result<Option<TextFade>, Error> {
+        Ok(self.entry(layer)?.fade)
+    }
+    pub fn icons(&self, layer: &DisplayLayer) -> Result<&[IconMark], Error> {
+        self.entry(layer)?.icons.slice(&self.icons).ok_or(Error::Index)
     }
 }
 
@@ -746,6 +1066,7 @@ mod text_clipping_tests {
             frame: Frame { y: 13.5, ..view },
             color: 0xff,
             radius: 2.,
+            covers_text: false,
         };
         let cut = text_clip(view, bounds, std::iter::empty(), &[mark]);
         assert_eq!(cut, Some(Frame { x: 8., y: 13., width: 84., height: 30. }));

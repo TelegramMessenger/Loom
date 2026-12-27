@@ -105,6 +105,7 @@ fn replay(text: &str) -> usize {
             let stage = Stage::at(time);
             page.scene_at(stage, VIEWPORT, Grid::default(), &mut scene);
             assert!(scene.is_complete());
+            assert!(scene.missing.is_empty(), "{:?}", scene.missing);
             let mut elements = BTreeMap::new();
             visit(&page, &session, page.root(), &mut elements);
             loop {
@@ -159,9 +160,88 @@ fn moving_values_are_the_same_as_in_swift() {
     assert_eq!(replay(include_str!("fixtures/motion.txt")), 4 * 14 * 9);
     assert!(replay(include_str!("fixtures/motion-parts.txt")) > 700);
     assert!(replay(include_str!("fixtures/motion-updates.txt")) > 1200);
+    assert_eq!(replay(include_str!("fixtures/view-clock.txt")), 15 * 10);
+    assert_eq!(replay(include_str!("fixtures/view-timing.txt")), 20 * 11);
     if let Ok(path) = std::env::var("MOTION") {
         println!("{} values", replay(&std::fs::read_to_string(path).unwrap()));
     }
+}
+
+#[test]
+fn a_clock_elsewhere_on_the_page_keeps_the_movement_of_a_view_that_can_leave() {
+    let data = bytes(include_str!("fixtures/clocks-apart.txt").trim_end());
+    let fades = |first: &'static str| {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        let mut draw = |session: &mut Session<'_>, time| {
+            page.show(session, &mut Cells, VIEWPORT).unwrap();
+            page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+            scene.exits.sources.iter().map(|exit| exit.fades.len()).sum::<usize>()
+        };
+        draw(&mut session, 1.);
+        session.step(&[Event::Handler(first, &[])]).unwrap();
+        draw(&mut session, 1.1)
+    };
+    assert_eq!([fades("rest"), fades("clock")], [1, 1]);
+}
+
+#[test]
+fn a_clock_elsewhere_on_the_page_asks_for_no_frames_of_a_view_that_waits_or_is_not_seen() {
+    let data = bytes(include_str!("fixtures/clocks-apart.txt").trim_end());
+    let wake = |calls: &[&'static str]| {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        for (at, call) in ["still"].iter().chain(calls).enumerate() {
+            session.step(&[Event::Handler(call, &[])]).unwrap();
+            page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+            page.scene_at(Stage::at(1. + at as f64 * 0.1), VIEWPORT, Grid::default(), &mut scene);
+        }
+        page.scene_at(Stage::at(2.), VIEWPORT, Grid::default(), &mut scene);
+        scene.wake
+    };
+    assert!(wake(&["wait"]).is_some_and(|wake| wake > 3.));
+    assert_eq!(wake(&["clock", "wait"]), wake(&["rest", "wait"]));
+    assert_eq!(wake(&["roll", "wait"]), wake(&["rest", "wait"]));
+    assert_eq!([wake(&["lurk"]), wake(&["clock", "lurk"]), wake(&["roll", "lurk"])], [None; 3]);
+}
+
+#[test]
+fn a_repeat_that_was_not_seen_comes_back_where_its_clock_is() {
+    let data = bytes(include_str!("fixtures/clocks-away.txt").trim_end());
+    let places = |away: Option<(&'static str, [i64; 2])>| {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        let calls = [away.map(|(name, n)| (name, n[0])), away.map(|(name, n)| (name, n[1]))];
+        let steps = [(1., Some(("run", 50))), (2.3, Some(("run", 0))), (2.5, calls[0]), (3.1, None), (9.4, calls[1]), (9.7, None)];
+        for (time, call) in steps {
+            if let Some((name, n)) = call {
+                session.step(&[Event::Handler(name, &[Input::Int(n)])]).unwrap();
+            }
+            page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+            page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+        }
+        let mut elements = BTreeMap::new();
+        visit(&page, &session, page.root(), &mut elements);
+        ["held", "half", "inside", "low", "lower"].map(|id| page.shown(elements[id], &Stage::at(9.7)).0.turn.offset[0])
+    };
+    let seen = places(None);
+    for (at, place) in [85., 17.5, 32.5, 85., 17.5].into_iter().enumerate() {
+        assert!((seen[at] - place).abs() < 1e-9, "{seen:?}");
+    }
+    assert_eq!([("see", [0, 1]), ("away", [3000, 0])].map(|away| places(Some(away))), [seen; 2]);
+}
+
+#[test]
+fn a_repeat_under_a_clock_is_not_left_to_the_host() {
+    let data = bytes(include_str!("fixtures/clocks-away.txt").trim_end());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    page.set_native_loops(true);
+    page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+    for step in 0..40 {
+        page.scene_at(Stage::at(1. + f64::from(step) * 0.1), VIEWPORT, Grid::default(), &mut scene);
+    }
+    assert!(scene.wake.is_some());
 }
 
 #[test]
@@ -321,6 +401,102 @@ fn a_one_sided_element_is_drawn_only_from_its_front() {
 }
 
 #[test]
+fn matrix_keyframes_move_a_layer_through_its_own_matrix_and_hide_its_back() {
+    fn list(numbers: &[f64]) -> Vec<Input<'_>> {
+        numbers.iter().copied().map(Input::Double).collect()
+    }
+    let data = bytes(include_str!("fixtures/matrix-keyframes.txt").trim_end());
+    let shown = |frames: &[&[f64]], own: &[f64], across: &[f64], time: f64| {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let frames: Vec<_> = frames.iter().map(|frame| list(frame)).collect();
+        let frames: Vec<_> = frames.iter().map(|frame| Input::List(frame)).collect();
+        let (own, across) = (list(own), list(across));
+        session.step(&[
+            Event::Set(SlotId(0), Input::List(&frames)),
+            Event::Set(SlotId(1), Input::List(&own)),
+            Event::Set(SlotId(2), Input::List(&across)),
+        ]).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(1.0), VIEWPORT, Grid::default(), &mut scene);
+        page.scene_at(Stage::at(1.0 + time), VIEWPORT, Grid::default(), &mut scene);
+        assert!(scene.is_complete());
+        let moved = scene.commands.iter().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Transform(pose), .. } => Some(pose.tx),
+            _ => None,
+        });
+        let fills = scene.commands.iter().any(|command| matches!(command.step, Step::Fill { .. }));
+        let matrices: Vec<_> = scene.matrices.iter().map(|matrix| matrix.0).collect();
+        (matrices, moved, fills)
+    };
+    let still = [1., 0., 0., 1., 0., 0.];
+    let grown = [2., 0., 0., 2., 30., 40.];
+    let half = [1.5, 0., 0., 0., 0., 1.5, 0., 0., 0., 0., 1., 0., 15., 20., 0., 1.];
+    assert_eq!(shown(&[&still, &grown], &[], &[], 1.0), (vec![half], None, true));
+    assert_eq!(shown(&[&still, &grown], &[], &[], 2.5), (vec![], None, true));
+    assert_eq!(shown(&[&still, &grown], &[], &[0., 10.], 1.0), (vec![half], Some(5.), true));
+
+    let shifted = [1., 0., 0., 1., 7., 0.];
+    let mut turned = half;
+    turned[12] = 22.;
+    assert_eq!(shown(&[&still, &grown], &shifted, &[], 1.0).0, [turned]);
+    let base = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 7., 0., 0., 1.];
+    assert_eq!(shown(&[&still, &grown], &shifted, &[], 2.5).0, [base]);
+
+    let flat = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.];
+    let mut deep = half;
+    (deep[7], deep[11]) = (-0.002, -0.004);
+    let mut middle = deep;
+    (middle[0], middle[5], middle[12], middle[13]) = (1.25, 1.25, 7.5, 10.);
+    (middle[7], middle[11]) = (-0.001, -0.002);
+    assert_eq!(shown(&[&flat, &deep], &[], &[], 1.0).0, [middle]);
+
+    let away = [-1., 0., 0., 0., 0., 1., 0., 0., 0., 0., -1., 0., 0., 0., 0., 1.];
+    assert!(shown(&[&flat, &away], &[], &[], 0.5).2);
+    assert!(!shown(&[&flat, &away], &[], &[], 1.5).2);
+    assert!(shown(&[&flat, &away], &[], &[], 2.5).2);
+    assert!(!shown(&[&flat, &flat], &away, &[], 1.0).2);
+    assert!(shown(&[&away, &away], &away, &[], 1.0).2);
+}
+
+#[test]
+fn a_turn_in_depth_and_a_matrix_move_with_the_animation_of_their_element() {
+    let data = bytes(include_str!("fixtures/leaning.txt").trim_end());
+    let scene = |calls: &[(f64, &str, f64)], time: f64| {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(0.), VIEWPORT, Grid::default(), &mut scene);
+        for &(at, handler, to) in calls {
+            session.step(&[Event::Handler(handler, &[Input::Double(to)])]).unwrap();
+            page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+            page.scene_at(Stage::at(at), VIEWPORT, Grid::default(), &mut scene);
+        }
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+        scene
+    };
+    let matrices = |calls: &[(f64, &str, f64)], time: f64| {
+        let scene = scene(calls, time);
+        let numbers = scene.matrices.iter().flat_map(|matrix| matrix.0);
+        numbers.map(|number| (number * 1e6).round()).collect::<Vec<_>>()
+    };
+    let turned = |angle| matrices(&[(1., "turn", angle)], 2.);
+    assert_eq!(matrices(&[(1., "turn", 60.)], 1.), []);
+    assert_eq!(matrices(&[(1., "turn", 60.)], 1.2), turned(30.));
+    assert_eq!(matrices(&[(1., "turn", 60.), (1.2, "turn", 0.)], 1.4), turned(15.));
+    assert_eq!(matrices(&[(1., "turn", 60.), (2., "turn", 0.)], 2.1), turned(45.));
+    assert_eq!(matrices(&[(1., "turn", 60.), (2., "turn", 0.)], 2.5), []);
+    assert_eq!(matrices(&[(1., "turn", 60.), (1.2, "grow", 2.)], 1.4), turned(45.));
+    assert_eq!(matrices(&[(1., "turn", 60.), (1.2, "pin", 1.)], 1.4), turned(45.));
+    let widened = |to| matrices(&[(1., "widen", to)], 2.);
+    assert_eq!(matrices(&[(1., "widen", 3.)], 1.2), widened(2.));
+    assert_eq!(matrices(&[(1., "widen", 3.), (2., "widen", 1.)], 2.1), widened(2.5));
+    let draws = |calls: &[(f64, &str, f64)], times: [f64; 3]| times.map(|time| !scene(calls, time).commands.is_empty());
+    assert_eq!(draws(&[(1., "widen", -1.)], [1.1, 1.2, 1.3]), [true, false, true]);
+    assert_eq!(draws(&[(0.5, "hide", 1.), (1., "turn", 180.)], [1.1, 1.3, 1.5]), [true, false, false]);
+}
+
+#[test]
 fn an_animated_insertion_moves_its_neighbours() {
     let data = bytes(include_str!("fixtures/animated-insert.txt").trim_end());
     let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
@@ -391,6 +567,41 @@ fn an_animated_removal_fades_below_the_neighbour_that_follows_it() {
     assert_eq!(leaving.before, Some(scene.commands.len() - 1));
     draw(&mut session, &mut scene, 2.5);
     assert!(scene.exits.samples.is_empty());
+}
+
+#[test]
+fn an_element_removed_while_it_moves_finishes_its_way() {
+    let data = bytes(include_str!("fixtures/leaving-strip.txt").trim_end());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    let size = Size { width: 1800.0, height: 1360.0 };
+    let mut draw = |session: &mut Session<'_>, frame: u32| {
+        page.show(session, &mut Cells, size).unwrap();
+        page.scene_at(Stage::at(1.0 + f64::from(frame) / 60.0), size, Grid::default(), &mut scene);
+        let left = |exit: &loom_runtime::display::ExitSample| {
+            let frame = exit.geometry.map_or(exit.frame, |geometry| geometry.frame);
+            (frame.x + exit.pose.offset.x).round()
+        };
+        scene.exits.samples.iter().map(left).collect::<Vec<_>>()
+    };
+    let turn = |session: &mut Session<'_>, name: &str, to: i64| {
+        session.step(&[Event::Handler(name, &[Input::Int(to)])]).unwrap();
+    };
+    draw(&mut session, 0);
+    turn(&mut session, "show", 6);
+    for frame in 0..=26 {
+        assert!(draw(&mut session, frame).is_empty());
+    }
+    turn(&mut session, "turn", 11);
+    for frame in 26..=32 {
+        assert!(draw(&mut session, frame).is_empty());
+    }
+    turn(&mut session, "turn", 12);
+    assert_eq!(draw(&mut session, 32), [746.0]);
+    assert_eq!(draw(&mut session, 33), [729.0]);
+    assert_eq!(draw(&mut session, 38), [683.0]);
+    assert_eq!(draw(&mut session, 43), [683.0]);
+    assert!(draw(&mut session, 45).is_empty());
 }
 
 #[test]
@@ -484,5 +695,95 @@ fn a_motion_that_begins_just_outside_the_window_is_in_its_middle_when_it_comes_i
         } else {
             assert!(tones.len() == 2 && tones.iter().all(|&tone| (0.1..0.95).contains(&tone)), "{tones:?}");
         }
+    }
+}
+
+#[test]
+fn a_checkbox_ticked_up_to_sixty_points_outside_the_window_grows_its_tick_in_sight() {
+    let data = bytes(include_str!("fixtures/edge-marks.txt").trim_end());
+    let window = Size { width: 100.0, height: 100.0 };
+    for (gap, grows) in [(59.0, true), (60.0, true), (60.01, false)] {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        for (time, slot, input) in [(1.0, 0, Input::Double(gap)), (1.1, 1, Input::Bool(true)), (1.2, 2, Input::Bool(true))] {
+            session.step(&[Event::Set(SlotId(slot), input)]).unwrap();
+            page.show(&mut session, &mut Cells, window).unwrap();
+            page.scene_at(Stage::at(time), window, Grid::default(), &mut scene);
+        }
+        let views = (0..session.instances().len()).filter_map(|index| page.element(index));
+        let marks = views.filter_map(|e| scene.checkmark_pose(page.identity(e)));
+        let growing: Vec<_> = marks.map(|[opacity, _]| opacity < 1.0).collect();
+        assert_eq!(growing, [grows; 4], "{gap}");
+    }
+}
+
+#[test]
+fn the_sides_of_a_border_move_with_their_view() {
+    let text = include_str!("fixtures/moving-sides.txt");
+    let data = bytes(text.lines().next().unwrap().strip_prefix("page ").unwrap());
+    for (right_to_left, edge) in [(false, 0.0), (true, 136.0)] {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        page.layout.right_to_left = right_to_left;
+        let mut scene = Scene::default();
+        let mut draw = |page: &mut PageLayout, session: &mut Session<'_>, time: f64| {
+            page.show(session, &mut Cells, VIEWPORT).unwrap();
+            page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+            let mut elements = BTreeMap::new();
+            visit(page, session, page.root(), &mut elements);
+            let line = scene.commands.iter().filter(|command| command.element == elements["line"]);
+            let line: Vec<_> = line.filter_map(|command| match command.step {
+                Step::Fill { shell, .. } => Some(shell.frame),
+                _ => None,
+            }).collect();
+            let sides = scene.commands.iter().find_map(|command| match command.step {
+                Step::Path { path, .. } if command.element == elements["box"] => scene.outline(path),
+                _ => None,
+            });
+            let sides = sides.map(|sides| sides.prefix().unwrap().0.points.clone());
+            (line.last().unwrap().height, sides)
+        };
+        assert_eq!(draw(&mut page, &mut session, 1.0), (2.0, None));
+        session.step(&[Event::Handler("turn", &[Input::Int(1)])]).unwrap();
+        draw(&mut page, &mut session, 1.0);
+        let (top, sides) = draw(&mut page, &mut session, 1.5);
+        assert!((top - 4.0).abs() < 1e-9);
+        let corners = [[0.0, 59.0], [140.0, 59.0], [140.0, 65.0], [0.0, 65.0], [edge, 0.0], [edge + 4.0, 0.0], [edge + 4.0, 59.0], [edge, 59.0]];
+        let sides = sides.unwrap();
+        assert!(sides.len() == 8 && sides.iter().flatten().zip(corners.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-6), "{sides:?}");
+        assert_eq!(draw(&mut page, &mut session, 2.1), (6.0, None));
+    }
+}
+
+#[test]
+fn key_frames_move_the_stroke_of_a_dashed_or_uneven_border() {
+    let text = include_str!("fixtures/stroked-borders.txt");
+    let data = bytes(text.trim_end().strip_prefix("page ").unwrap());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene, mut elements) = (PageLayout::default(), Scene::default(), BTreeMap::new());
+    for time in [1.0, 1.5] {
+        page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+        session.step(&[Event::Handler("turn", &[Input::Int(1)])]).unwrap();
+    }
+    visit(&page, &session, page.root(), &mut elements);
+    let border = |id: &str| {
+        let mut own = scene.commands.iter().filter(|command| command.element == elements[id]).map(|command| command.step);
+        let is_clipped = own.clone().any(|step| matches!(step, Step::Group { effect: Effect::Clip(_), .. }));
+        own.find_map(|step| match step {
+            Step::Border { stroke, .. } => Some((stroke.width, stroke.trim, is_clipped, Vec::new())),
+            Step::Path { path, stroke: Some(stroke), .. } => {
+                let corners = scene.outline(path)?.prefix()?.0.points[..2].to_vec();
+                Some((stroke.width, stroke.trim, is_clipped, corners))
+            }
+            _ => None,
+        }).unwrap()
+    };
+    let uneven = vec![[12.0, 1.0], [79.0, 1.0]];
+    assert_eq!(border("uneven"), (4.0, Some([0.0, 0.5]), false, uneven.clone()));
+    assert_eq!(border("clipped"), (4.0, None, true, uneven));
+    assert_eq!(border("dashed"), (2.0, Some([0.5, 1.0]), false, vec![[8.0, 1.0], [72.0, 1.0]]));
+    for id in ["even", "later"] {
+        assert_eq!(border(id), (2.0, None, false, Vec::new()), "{id}");
     }
 }

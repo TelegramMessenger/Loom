@@ -662,6 +662,14 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let v = values.into_iter().next().ok_or_else(|| loc.error("expected a value"))?;
                 let literal = t.is_scalar() && v.literal;
                 let s = scalar(v, t.scalar);
+                if t.is_matrix() {
+                    let diagonal = self.parts(Typed::new(s, Type::FLOAT), t.columns, loc)?;
+                    let mut numbers = vec![E::Float(0.); t.components()];
+                    for (column, number) in diagonal.into_iter().enumerate() {
+                        numbers[column * (t.size as usize + 1)] = number;
+                    }
+                    return Ok(Typed::new(E::Construct(t, numbers), t));
+                }
                 return Ok(Typed { e: if t.is_scalar() { s } else { E::Construct(t, vec![s]) }, t, literal });
             }
             if source.is_vector()

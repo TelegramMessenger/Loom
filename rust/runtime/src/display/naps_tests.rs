@@ -1,5 +1,5 @@
 use crate::binary::DecodeProfile;
-use crate::display::effects::Replicas;
+use crate::display::effects::{Corners, Replicas};
 use crate::display::list::EVERYWHERE;
 use crate::display::motion::Motions;
 use crate::display::paint::Pose;
@@ -477,6 +477,186 @@ fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
     page.layout.tree.forget_reach(e);
 }
 
+fn shaded(stops: &[(f64, &str)], fields: &[(&str, Input<'_>)]) -> (PageLayout, u32) {
+    use crate::display::effects::{Shades, Shape};
+
+    let mut page = repeaters(1);
+    let dot = page.layout.tree.children(page.root())[0];
+    animate(&mut page, dot, fields);
+    let given: Vec<_> = stops.iter().map(|&(at, name)| (at, page.theme.ink(name, true))).collect();
+    let mut sorted = given.clone();
+    crate::display::effects::in_order(&mut sorted);
+    let mut fx = page.effects.remove(&dot).unwrap();
+    std::sync::Arc::make_mut(&mut fx).gradient = Some(Shades {
+        shape: Shape::Conic { center: [0.5; 2], angle: 0. }, stops: sorted, given: Some(given.into()),
+    });
+    page.effects.insert(dot, fx);
+    (page, dot)
+}
+
+fn shown_stops(page: &mut PageLayout, scene: &mut Scene, time: f64) -> Vec<(f64, [f64; 4])> {
+    page.scene_at(Stage::at(time), Size { width: 420., height: 300. }, Grid::default(), scene);
+    let [gradient] = scene.gradients[..] else { panic!("one gradient") };
+    let stops = gradient.stops.slice(&scene.stops).unwrap();
+    stops.iter().map(|&(at, color)| (at, color.map(|part| (part * 1000.).round() / 1000.))).collect()
+}
+
+const RED: [f64; 4] = [1., 0., 0., 1.];
+const BLUE: [f64; 4] = [0., 0., 1., 1.];
+const CLEAR_GREEN: [f64; 4] = [0., 1., 0., 0.];
+
+#[test]
+fn keyframes_mix_the_straight_colors_of_a_gradient_and_give_them_back() {
+    let [first, second] = [["#ff0000", "#0000ff"], ["#00ff0000", "#ff0000"]].map(|row| row.map(Input::Text));
+    let frames = [Input::List(&first), Input::List(&second)];
+    let (mut page, _) = shaded(&[(0., "#0000ff"), (1., "#0000ff")], &[
+        ("gradientColors", Input::List(&frames)), ("duration", Input::Double(1.)), ("curve", Input::Text("linear")),
+    ]);
+    let mut scene = Scene::default();
+    assert_eq!(shown_stops(&mut page, &mut scene, 0.), [(0., RED), (1., BLUE)]);
+    assert!(scene.missing.is_empty());
+    assert_eq!(shown_stops(&mut page, &mut scene, 0.5), [(0., [0.5, 0.5, 0., 0.5]), (1., [0.5, 0., 0.5, 1.])]);
+    assert!(scene.wake.is_some_and(|wake| wake <= FRAME));
+    assert_eq!(shown_stops(&mut page, &mut scene, 1.), [(0., BLUE), (1., BLUE)]);
+    assert_eq!(scene.wake, None);
+}
+
+#[test]
+fn moving_gradient_stops_keep_their_own_colors_when_they_pass_each_other() {
+    let rows = [[0., 1.], [1., 0.]].map(|row| row.map(Input::Double));
+    let frames = [Input::List(&rows[0]), Input::List(&rows[1])];
+    let (mut page, _) = shaded(&[(0.8, "#ff0000"), (0.2, "#0000ff")], &[
+        ("gradientStops", Input::List(&frames)), ("duration", Input::Double(1.)), ("curve", Input::Text("linear")),
+    ]);
+    let mut scene = Scene::default();
+    assert_eq!(shown_stops(&mut page, &mut scene, 0.), [(0., RED), (1., BLUE)]);
+    assert_eq!(shown_stops(&mut page, &mut scene, 0.75), [(0.25, BLUE), (0.75, RED)]);
+    assert_eq!(shown_stops(&mut page, &mut scene, 2.), [(0.2, BLUE), (0.8, RED)]);
+}
+
+#[test]
+fn gradient_frames_that_do_not_fit_the_gradient_change_nothing() {
+    let colors = ["#ff0000", "#0000ff", "#ff0000"].map(Input::Text);
+    let uneven = [Input::List(&colors[..2]), Input::List(&colors)];
+    let longer = [Input::List(&colors), Input::List(&colors)];
+    for frames in [&uneven, &longer] {
+        let (mut page, _) = shaded(&[(0., "#ff0000"), (1., "#0000ff")], &[
+            ("gradientColors", Input::List(frames)), ("duration", Input::Double(1.)),
+        ]);
+        assert_eq!(shown_stops(&mut page, &mut Scene::default(), 0.5), [(0., RED), (1., BLUE)]);
+    }
+}
+
+#[test]
+fn a_still_repeating_gradient_requests_no_frames_and_the_mac_plays_its_own() {
+    let colors = ["#00ff0000", "#ff0000"].map(Input::Text);
+    let other = ["#ff0000", "#ff0000"].map(Input::Text);
+    let still = [Input::List(&colors), Input::List(&colors)];
+    let moving = [Input::List(&colors), Input::List(&other)];
+    let page = |frames: &[Input<'_>]| shaded(&[(0., "#ff0000"), (1., "#0000ff")], &[
+        ("gradientColors", Input::List(frames)), ("duration", Input::Double(1.)), ("repeat", Input::Bool(true)),
+    ]);
+    let mut scene = Scene::default();
+    let (mut quiet, _) = page(&still);
+    assert_eq!(shown_stops(&mut quiet, &mut scene, 0.5), [(0., CLEAR_GREEN), (1., RED)]);
+    assert_eq!(scene.wake, None);
+    let (mut native, dot) = page(&moving);
+    native.set_native_loops(true);
+    let mut scene = Scene::default();
+    assert_eq!(shown_stops(&mut native, &mut scene, 0.5), [(0., RED), (1., BLUE)]);
+    assert_eq!((scene.wake, &scene.missing[..]), (None, &[(dot, crate::display::effects::key::KEYFRAMES)][..]));
+}
+
+#[test]
+fn keyframes_drive_the_stroke_of_a_mask_without_drawing_a_border() {
+    use crate::display::{Cap, Join, MaskOperand};
+
+    let mut page = repeaters(1);
+    let dot = page.layout.tree.children(page.root())[0];
+    let end = Input::List(&[Input::Int(0), Input::Int(1)]);
+    let width = Input::List(&[Input::Int(2), Input::Int(6)]);
+    animate(&mut page, dot, &[
+        ("strokeEnd", end), ("lineWidth", width), ("duration", Input::Double(1.0)), ("curve", Input::Text("linear")),
+    ]);
+    let mut fx = page.effects.remove(&dot).unwrap();
+    std::sync::Arc::make_mut(&mut fx).extra_mut().mask = Some(Box::new(MaskOperand::Path {
+        trim: None, data: "M0 0 L12 12".into(), outline: vec![], stroke: 8., cap: Cap::Round, join: Join::Round, even_odd: false,
+    }));
+    page.effects.insert(dot, fx);
+    let size = Size { width: 420., height: 300. };
+    let mut scene = Scene::default();
+    for (time, width) in [(0., 2.), (0.5, 4.), (1., 8.)] {
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        let MaskOperand::Path { stroke, trim, .. } = scene.masks[0] else { panic!() };
+        if time < 1. {
+            let [start, end] = trim.unwrap();
+            assert_eq!(start, 0.);
+            assert!((end - time).abs() < 1e-5);
+        } else {
+            assert_eq!(trim, None);
+        }
+        assert!((stroke - width).abs() < 1e-5, "stroke {stroke} at {time}");
+        assert!(!scene.commands.iter().any(|c| c.element == dot && matches!(c.step, Step::Border { .. })));
+    }
+}
+
+#[test]
+fn a_new_path_mask_starts_its_existing_stroke_keyframes() {
+    use crate::display::{Cap, Join, MaskOperand};
+
+    let mut page = repeaters(1);
+    let dot = page.layout.tree.children(page.root())[0];
+    let end = Input::List(&[Input::Int(0), Input::Int(1)]);
+    animate(&mut page, dot, &[
+        ("strokeEnd", end), ("duration", Input::Double(1.0)), ("curve", Input::Text("linear")),
+    ]);
+    let size = Size { width: 420., height: 300. };
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(2.), size, Grid::default(), &mut scene);
+    assert!(scene.masks.is_empty());
+
+    let mut fx = page.effects.remove(&dot).unwrap();
+    std::sync::Arc::make_mut(&mut fx).extra_mut().mask = Some(Box::new(MaskOperand::Path {
+        trim: None, data: "M0 0 L12 12".into(), outline: vec![], stroke: 4., cap: Cap::Round, join: Join::Round, even_odd: false,
+    }));
+    page.effects.insert(dot, fx);
+    page.repaint(dot);
+    for (time, end) in [(5., 0.), (5.5, 0.5)] {
+        scene = Scene::default();
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        let MaskOperand::Path { trim: Some([start, actual]), .. } = scene.masks[0] else { panic!("missing animated mask at {time}") };
+        assert_eq!(start, 0.);
+        assert!((actual - end).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn returning_path_mask_keeps_the_phase_of_its_repeating_stroke() {
+    use crate::display::{Cap, Join, MaskOperand};
+
+    let mut page = repeaters(1);
+    let root = page.root();
+    let dot = page.layout.tree.children(root)[0];
+    let end = Input::List(&[Input::Int(0), Input::Int(1)]);
+    animate(&mut page, dot, &[
+        ("strokeEnd", end), ("duration", Input::Double(1.0)), ("repeat", Input::Bool(true)), ("curve", Input::Text("linear")),
+    ]);
+    let mut fx = page.effects.remove(&dot).unwrap();
+    std::sync::Arc::make_mut(&mut fx).extra_mut().mask = Some(Box::new(MaskOperand::Path {
+        trim: None, data: "M0 0 L12 12".into(), outline: vec![], stroke: 4., cap: Cap::Round, join: Join::Round, even_odd: false,
+    }));
+    page.effects.insert(dot, fx);
+    let size = Size { width: 420., height: 300. };
+    page.scene_at(Stage::at(0.0), size, Grid::default(), &mut Scene::default());
+    page.layout.tree.set_children(root, &[]);
+    page.scene_at(Stage::at(0.5), size, Grid::default(), &mut Scene::default());
+    page.layout.tree.set_children(root, &[dot]);
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.75), size, Grid::default(), &mut scene);
+    let MaskOperand::Path { trim: Some([_, end]), .. } = scene.masks[0] else { panic!("missing animated mask") };
+    assert!((end - 0.75).abs() < 1e-5, "phase {end}");
+}
+
 #[test]
 fn either_the_parent_or_the_dot_can_move_into_view() {
     for parent in [false, true] {
@@ -749,6 +929,45 @@ fn eased(duration: f64) -> Effects {
     Effects { motions: Some(Motions { duration, ..Default::default() }), ..Default::default() }
 }
 
+#[test]
+fn rounded_clips_use_circular_corners_while_the_radii_interpolate() {
+    let mut page = repeaters(2);
+    let root = page.root();
+    let [panel, dot] = page.layout.tree.children(root)[..] else { panic!() };
+    page.layout.tree.m(panel).kind = Kind::ZStack;
+    page.layout.tree.set_children(root, &[panel]);
+    page.layout.tree.set_children(panel, &[dot]);
+    page.layout.tree.put(panel, Frame { x: 10., y: 10., width: 48., height: 48. });
+    page.layout.tree.put(dot, Frame { x: 4., y: 4., width: 12., height: 12. });
+    page.paints[panel as usize].clips = true;
+    let set_radius = |page: &mut PageLayout, radius| {
+        let corners = Corners { radii: [radius; 4], smooth: true, proportional: false, is_stroked: false };
+        page.effects.insert(panel, Effects { corners: Some(corners), ..eased(0.5) }.into());
+        page.repaint(panel);
+    };
+    let show_clip = |page: &mut PageLayout, time| {
+        let mut scene = Scene::default();
+        let size = Size { width: 420., height: 300. };
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        scene.commands.iter().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Clip(shell), .. } if command.element == panel => Some(shell),
+            _ => None,
+        }).unwrap()
+    };
+    set_radius(&mut page, 12.);
+    let rest = show_clip(&mut page, 0.);
+    assert_eq!((rest.radii, rest.smooth), ([12.; 4], true));
+
+    set_radius(&mut page, 4.);
+    let first = show_clip(&mut page, 0.1);
+    assert_eq!((first.radii, first.smooth), ([12.; 4], false));
+    let middle = show_clip(&mut page, 0.3);
+    assert!((4.0..12.0).contains(&middle.radii[0]));
+    assert!(!middle.smooth);
+    let end = show_clip(&mut page, 0.7);
+    assert_eq!((end.radii, end.smooth), ([4.; 4], true));
+}
+
 fn aside(offset: [f64; 2]) -> Pose {
     Pose { offset, ..Default::default() }
 }
@@ -798,6 +1017,32 @@ fn an_offset_row_sleeps_on_both_sides_of_the_window_and_is_seen_between_them() {
 }
 
 #[test]
+fn a_dot_that_sleeps_outside_moves_again_when_its_clock_goes_back() {
+    let mut rows = Rows::new(2);
+    let (root, dots) = (rows.root, rows.dots.clone());
+    let [outer, dot] = dots[..] else { panic!() };
+    let way = [Input::Double(-600.), Input::Double(0.)];
+    for page in &mut rows.pages {
+        page.layout.tree.set_children(root, &[outer]);
+        page.layout.tree.set_children(outer, &[dot]);
+        page.layout.tree.put(outer, Frame { x: 200., y: 150., width: 12., height: 12. });
+        page.layout.tree.put(dot, Frame { x: 0., y: 600., width: 12., height: 12. });
+        animate(page, dot, &[("y", Input::List(&way)), ("duration", Input::Double(0.2))]);
+    }
+    rows.show("the start");
+    assert!(rows.draws(dot));
+    (0..30).for_each(|_| _ = rows.show("the end"));
+    assert!(!rows.draws(dot) && rows.scenes[0].wake.is_none());
+    assert!(rows.show("the end") > 0);
+    for page in &mut rows.pages {
+        page.follow_clock(outer, -0.5);
+        page.effects.insert(outer, Effects { time_offset: -0.5, ..Default::default() }.into());
+    }
+    rows.show("its clock went back");
+    assert!(rows.draws(dot) && rows.scenes[0].wake.is_some());
+}
+
+#[test]
 fn a_dot_that_wakes_its_row_lets_the_others_sleep_on() {
     let mut rows = Rows::new(8);
     let (root, dots) = (rows.root, rows.dots.clone());
@@ -842,7 +1087,9 @@ fn what_has_no_sure_bounds_counts_as_near() {
     assert_eq!(posed(aside([0., 1e300])), EVERYWHERE);
     let copied = still(&|page, dot| {
         let copies = Replicas { count: 3, offset: [0.; 2], rotation: 12., scale: 1., delay: 0., opacity_step: 0. };
-        page.effects.insert(dot, Effects { replicas: Some(copies), ..eased(0.4) }.into());
+        let mut fx = eased(0.4);
+        fx.extra_mut().replicas = Some(Box::new(copies));
+        page.effects.insert(dot, fx.into());
     });
     assert_eq!(copied, EVERYWHERE);
     for (offset, near) in [([0., 200.], false), ([200., 0.], true)] {
@@ -1207,5 +1454,355 @@ fn a_row_that_falls_asleep_as_a_borrowed_curve_ends_draws_like_one_that_never_sl
         assert!(pair.skips.page.movers.naps.skipped > 0, "{turn}");
         pair.go(Act::Wheel(0, if turn % 2 == 0 { 120.0 } else { -200.0 }));
         pair.rest(3);
+    }
+}
+
+#[test]
+fn a_moving_effect_is_written_over_the_last_one_and_never_keeps_an_old_value() {
+    let (mut page, mut fresh) = (repeaters(1), repeaters(1));
+    let dot = page.layout.tree.children(page.root())[0];
+    let size = Size { width: 420., height: 100. };
+    let shadow = crate::display::effects::Shadow {
+        ink: crate::display::theme::Ink::UNKNOWN,
+        radius: 3.,
+        opacity: 1.,
+        offset: [0., 1.],
+        follows_content: false,
+    };
+    let own = |page: &PageLayout| page.movers.motions[&dot].followed.as_ref().map(|(_, own)| std::sync::Arc::as_ptr(own));
+    let mut kept = None;
+    for at in 0..24 {
+        for page in [&mut page, &mut fresh] {
+            if at == 0 {
+                page.layout.tree.put(dot, Frame { x: 40., y: 40., width: 12., height: 12. });
+                animate(page, dot, &[("blur", Input::List(&[Input::Int(0), Input::Int(50)])), ("repeat", Input::Bool(true))]);
+            }
+            if at == 8 || at == 16 {
+                let mut fx = page.effects.remove(&dot).unwrap();
+                std::sync::Arc::make_mut(&mut fx).shadow = (at == 8).then_some(shadow);
+                page.effects.insert(dot, fx);
+            }
+        }
+        if let Some(motion) = fresh.movers.motions.get_mut(&dot) {
+            motion.followed = None;
+        }
+        let mut drawn = [Scene::default(), Scene::default()];
+        for (page, scene) in [&mut page, &mut fresh].into_iter().zip(&mut drawn) {
+            page.scene_at(Stage::at(f64::from(at) * 0.11), size, Grid::default(), scene);
+        }
+        assert!(!drawn[0].commands.is_empty());
+        assert_eq!(format!("{:?}", drawn[0].commands), format!("{:?}", drawn[1].commands), "{at}");
+        let now = own(&page);
+        assert!(now.is_some(), "{at}");
+        let (base, _) = page.movers.motions[&dot].followed.as_ref().unwrap();
+        assert!(std::sync::Arc::ptr_eq(base, page.effects.get(&dot).unwrap()), "{at}");
+        if at % 8 != 0 {
+            assert_eq!(now, kept, "{at}");
+        }
+        kept = now;
+    }
+}
+
+#[test]
+fn fading_in_starts_child_keyframes_when_the_document_matches_views() {
+    for matches_views in [false, true] {
+        let mut page = repeaters(2);
+        let root = page.root();
+        let [panel, dot] = page.layout.tree.children(root)[..] else { panic!() };
+        page.layout.tree.m(panel).kind = Kind::ZStack;
+        page.layout.tree.set_children(root, &[]);
+        page.layout.tree.set_children(panel, &[dot]);
+        page.layout.tree.put(panel, Frame { x: 10., y: 10., width: 48., height: 48. });
+        page.layout.tree.put(dot, Frame { x: 4., y: 4., width: 12., height: 12. });
+        page.effects.insert(panel, eased(0.2).into());
+        let opacity = Input::List(&[Input::Int(0), Input::Int(1)]);
+        animate(&mut page, dot, &[("opacity", opacity), ("duration", Input::Double(1.0))]);
+        page.matching.matches_views = matches_views;
+        let size = Size { width: 420., height: 300. };
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        page.layout.tree.set_children(root, &[panel]);
+        scene = Scene::default();
+        page.entrances.inserted(panel, "fade", false);
+        page.scene_at(Stage::at(0.1), size, Grid::default(), &mut scene);
+        assert!(page.entrances.pose(panel).is_some());
+        assert!(!scene.commands.iter().any(|c| c.element == dot));
+        page.scene_at(Stage::at(0.6), size, Grid::default(), &mut scene);
+        let shown = page.movers.shown(dot).unwrap();
+        assert_eq!(shown.opacity > 0.0, matches_views);
+    }
+}
+
+#[test]
+fn fading_in_visits_the_chosen_and_visible_branch() {
+    for (y, opacity, clips, overscan, visible) in [
+        (0., 1., true, false, true),
+        (400., 1., true, false, false),
+        (0., 0., true, false, false),
+        (120., 1., true, true, false),
+        (400., 1., false, false, true),
+    ] {
+        let mut page = repeaters(5);
+        let root = page.root();
+        let [panel, group, other, clipper, dot] = page.layout.tree.children(root)[..] else { panic!() };
+        page.layout.tree.m(panel).kind = Kind::Fits;
+        page.layout.tree.m(group).kind = Kind::Group;
+        page.layout.tree.m(clipper).kind = if overscan { Kind::Scroll } else { Kind::ZStack };
+        page.layout.tree.set_children(root, &[]);
+        page.layout.tree.set_children(panel, &[group]);
+        page.layout.tree.set_children(group, &[other, clipper]);
+        page.layout.tree.set_children(clipper, &[dot]);
+        page.layout.tree.choose(panel, 1);
+        page.layout.tree.put(panel, Frame { x: 10., y: 10., width: 48., height: 48. });
+        page.layout.tree.put(clipper, Frame { x: 0., y, width: 48., height: 160. });
+        page.layout.tree.put(other, Frame { x: 4., y: 4., width: 12., height: 12. });
+        let dot_y = if overscan { 4. } else { 4. - y };
+        page.layout.tree.put(dot, Frame { x: 4., y: dot_y, width: 12., height: 12. });
+        page.paints[panel as usize].clips = true;
+        page.paints[clipper as usize].clips = clips;
+        if overscan {
+            page.look_ahead(clipper, 1.);
+        }
+        page.paints[clipper as usize].opacity = opacity;
+        page.effects.insert(panel, eased(0.2).into());
+        for child in [other, dot] {
+            let opacity = Input::List(&[Input::Int(0), Input::Int(1)]);
+            animate(&mut page, child, &[("opacity", opacity), ("duration", Input::Double(1.0))]);
+        }
+        let x = Input::List(&[Input::Int(0), Input::Int(1)]);
+        animate(&mut page, clipper, &[("x", x), ("duration", Input::Double(1.0))]);
+        page.matching.matches_views = true;
+        let size = Size { width: 420., height: 300. };
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut Scene::default());
+        page.layout.tree.set_children(root, &[panel]);
+        page.entrances.inserted(panel, "fade", false);
+        page.scene_at(Stage::at(0.1), size, Grid::default(), &mut Scene::default());
+        assert_eq!(page.entrances.pose(panel).unwrap().opacity, 0.);
+        assert!(page.movers.shown(other).is_none());
+        assert!(page.movers.shown(clipper).is_some());
+        assert_eq!(page.movers.shown(dot).is_some(), visible, "y={y} clips={clips} overscan={overscan}");
+    }
+}
+
+#[test]
+fn fading_in_advances_scene_panels_when_the_update_lends_motion() {
+    for (nested, lending, is_native) in [
+        (false, true, true), (true, true, true),
+        (false, true, false), (true, true, false),
+        (false, false, false), (true, false, false),
+    ] {
+        let mut page = repeaters(3);
+        let root = page.root();
+        let [panel, scene3d, mesh] = page.layout.tree.children(root)[..] else { panic!() };
+        page.layout.tree.m(panel).kind = if nested { Kind::ZStack } else { Kind::Scene3D };
+        page.layout.tree.m(scene3d).kind = Kind::Scene3D;
+        page.layout.tree.set_children(root, &[]);
+        page.layout.tree.set_children(panel, &[if nested { scene3d } else { mesh }]);
+        if nested {
+            page.layout.tree.set_children(scene3d, &[mesh]);
+        }
+        let frame = Frame { x: 10., y: 10., width: 48., height: 48. };
+        for element in [panel, scene3d, mesh] {
+            page.layout.tree.put(element, frame);
+        }
+        page.effects.insert(panel, eased(0.2).into());
+        page.effects.remove(&scene3d);
+        let x = Input::List(&[Input::Int(0), Input::Int(1)]);
+        animate(&mut page, mesh, &[("x", x), ("duration", Input::Double(1.0))]);
+        page.matching.matches_views = !lending;
+        page.native_loops = is_native;
+        let size = Size { width: 420., height: 300. };
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut Scene::default());
+        page.layout.tree.set_children(root, &[panel]);
+        page.entrances.inserted(panel, "fade", false);
+        if lending {
+            page.movers.updates.left.insert(mesh, frame);
+            page.movers.lending = true;
+        }
+        page.scene_at(Stage::at(0.1), size, Grid::default(), &mut Scene::default());
+        assert_eq!(page.entrances.pose(panel).unwrap().opacity, 0.);
+        assert_eq!(page.movers.shown(mesh).is_some(), lending && is_native, "nested={nested} native={is_native}");
+    }
+}
+
+fn view_with_a_turning_dot() -> (PageLayout, [u32; 3]) {
+    let mut page = repeaters(3);
+    let root = page.root();
+    let [outer, panel, dot] = page.layout.tree.children(root)[..] else { panic!() };
+    for e in [outer, panel] {
+        page.layout.tree.m(e).kind = Kind::ZStack;
+        page.layout.tree.put(e, Frame { x: 0., y: 0., width: 48., height: 48. });
+        page.effects.remove(&e);
+    }
+    page.layout.tree.put(dot, Frame { x: 4., y: 4., width: 12., height: 12. });
+    page.layout.tree.set_children(root, &[outer]);
+    page.layout.tree.set_children(outer, &[]);
+    page.layout.tree.set_children(panel, &[dot]);
+    let turn = Input::List(&[Input::Int(0), Input::Int(360)]);
+    animate(&mut page, dot, &[
+        ("rotation", turn), ("duration", Input::Double(1.0)), ("repeat", Input::Bool(true)), ("curve", Input::Text("linear")),
+    ]);
+    (page, [outer, panel, dot])
+}
+
+#[test]
+fn a_loop_in_an_entering_view_starts_when_the_view_is_first_seen() {
+    for (leaves, leaves_with_outer, lends, is_native, matches_views, starts_unseen) in [
+        (true, false, false, false, false, false),
+        (false, true, false, false, false, false),
+        (false, false, true, false, false, false),
+        (true, true, true, false, false, false),
+        (false, true, false, true, false, true),
+        (false, false, true, true, false, true),
+        (false, true, false, false, true, true),
+    ] {
+        let (mut page, [outer, panel, dot]) = view_with_a_turning_dot();
+        page.native_loops = is_native;
+        page.matching.matches_views = matches_views;
+        for (e, _) in [(panel, leaves), (outer, leaves_with_outer)].iter().filter(|(_, leaves)| *leaves) {
+            page.entrances.style(*e, "|fade/0.2");
+        }
+        let size = Size { width: 420., height: 300. };
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut Scene::default());
+        page.layout.tree.set_children(outer, &[panel]);
+        page.entrances.inserted(panel, "fade/0.2", false);
+        if lends {
+            page.movers.updates.left.insert(outer, page.layout.n(outer).frame);
+            page.movers.lending = true;
+        }
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.1), size, Grid::default(), &mut scene);
+        assert_eq!(page.entrances.pose(panel).unwrap().opacity, 0.);
+        page.scene_at(Stage::at(0.2), size, Grid::default(), &mut scene);
+        let angle = page.movers.shown(dot).unwrap().turn.angle;
+        let expected = if starts_unseen { 36. } else { 0. };
+        let case = format!("itself={leaves} outer={leaves_with_outer} lends={lends} native={is_native} matches={matches_views}");
+        assert!((angle - expected).abs() < 1e-6, "{case}: {angle}");
+        page.scene_at(Stage::at(0.3), size, Grid::default(), &mut scene);
+        let angle = page.movers.shown(dot).unwrap().turn.angle;
+        assert!((angle - expected - 36.).abs() < 1e-6, "{case}: {angle}");
+    }
+}
+
+#[test]
+fn a_loop_in_a_view_hidden_by_its_keyframes_starts_when_the_view_is_first_seen() {
+    for (leaves, is_native, expected) in [(false, false, 0.), (true, false, 0.), (true, true, 216.)] {
+        let (mut page, [outer, panel, dot]) = view_with_a_turning_dot();
+        page.native_loops = is_native;
+        page.layout.tree.set_children(outer, &[panel]);
+        let opacity = Input::List(&[Input::Int(0), Input::Int(0), Input::Int(1)]);
+        animate(&mut page, panel, &[("opacity", opacity), ("duration", Input::Double(1.0)), ("curve", Input::Text("linear"))]);
+        if leaves {
+            page.entrances.style(panel, "|fade/0.2");
+        }
+        let size = Size { width: 420., height: 300. };
+        let mut scene = Scene::default();
+        for tick in 0..=5 {
+            page.scene_at(Stage::at(f64::from(tick) * 0.1), size, Grid::default(), &mut scene);
+        }
+        page.scene_at(Stage::at(0.6), size, Grid::default(), &mut scene);
+        let angle = page.movers.shown(dot).unwrap().turn.angle;
+        assert!((angle - expected).abs() < 1e-6, "leaves={leaves} native={is_native}: {angle}");
+    }
+}
+
+fn view_with_a_ring(is_native: bool) -> (PageLayout, u32) {
+    let (mut page, [outer, panel, ring]) = view_with_a_turning_dot();
+    page.native_loops = is_native;
+    page.layout.tree.set_children(outer, &[panel]);
+    page.layout.tree.m(ring).kind = Kind::InfiniteProgress;
+    let mut effects = Effects::default();
+    effects.extra_mut().ring = Some(Default::default());
+    page.effects.insert(ring, effects.into());
+    (page, panel)
+}
+
+fn arc_at(tick: u32, page: &mut PageLayout, scene: &mut Scene) -> Option<String> {
+    let time = f64::from(tick) * 0.1;
+    page.scene_at(Stage::at(time), Size { width: 420., height: 300. + time }, Grid::default(), scene);
+    scene.commands.iter().find_map(|command| match command.step {
+        Step::Path { path, .. } => Some(format!("{:?}", scene.outline(path))),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_ring_goes_on_while_its_view_is_hidden() {
+    for is_native in [false, true] {
+        let [(mut page, panel), (mut reference, _)] = [is_native; 2].map(view_with_a_ring);
+        let [mut scene, mut always] = std::array::from_fn(|_| Scene::default());
+        for tick in 0..=8 {
+            let is_away = (2..=5).contains(&tick);
+            page.paints[panel as usize].opacity = f64::from(u8::from(!is_away));
+            let expected = arc_at(tick, &mut reference, &mut always);
+            assert_eq!(expected.is_some(), tick > 0);
+            assert_eq!(arc_at(tick, &mut page, &mut scene), expected.filter(|_| !is_away), "native={is_native} at {tick}");
+        }
+    }
+}
+
+#[test]
+fn a_ring_in_a_view_hidden_by_its_keyframes_starts_when_the_view_is_first_seen() {
+    for is_native in [false, true] {
+        let [alone, leaving] = [false, true].map(|leaves| {
+            let (mut page, panel) = view_with_a_ring(is_native);
+            let opacity = Input::List(&[Input::Int(0), Input::Int(0), Input::Int(1)]);
+            animate(&mut page, panel, &[("opacity", opacity), ("duration", Input::Double(0.8)), ("curve", Input::Text("linear"))]);
+            if leaves {
+                page.entrances.style(panel, "|fade/0.2");
+            }
+            let mut scene = Scene::default();
+            (0..=8).map(|tick| arc_at(tick, &mut page, &mut scene)).last().flatten()
+        });
+        assert!(alone.is_some());
+        assert_eq!(alone == leaving, !is_native);
+    }
+}
+
+#[test]
+fn a_loop_outside_the_window_is_drawn_but_requests_no_frames_until_it_comes_into_view() {
+    let bytes = bytes(include_str!("../../tests/fixtures/drawn-outlines.txt"));
+    let draw = |heights: &[f64], y: f64, time: f64| {
+        let mut shown = Shown::open(&bytes, true);
+        shown.size.height = 10000.;
+        shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+        let count = shown.session.instances().len();
+        let ring = (0..count).filter_map(|i| shown.page.element(i))
+            .find(|&e| shown.page.layout.n(e).kind == Kind::InfiniteProgress).unwrap();
+        let mut page = shown.page;
+        page.layout.tree.set_children(page.root(), &[ring]);
+        page.layout.tree.put(ring, Frame { x: 10., y, width: 30., height: 30. });
+        let mut scene = Scene::default();
+        for (at, &height) in heights.iter().enumerate() {
+            let now = time * (at + 1) as f64 / heights.len() as f64;
+            page.scene_at(Stage::at(now), Size { width: 420., height }, Grid::default(), &mut scene);
+        }
+        (scene.commands.len(), scene.wake, format!("{:?}", scene.commands))
+    };
+    for below in [405., 455.] {
+        let (commands, wake, _) = draw(&[400.], below, 0.);
+        assert!(commands > 0);
+        assert_eq!(wake, None, "at {below}");
+    }
+    assert_eq!(draw(&[400.], 385., 0.).1, Some(FRAME));
+    let back = draw(&[400., 600.], 455., 7.3);
+    assert_eq!(back.1, Some(FRAME));
+    assert_eq!(back.2, draw(&[600., 600.], 455., 7.3).2);
+}
+
+#[test]
+fn a_step_slider_drawn_by_the_mac_host_is_not_turned_a_second_time() {
+    for (kind, is_native, turned) in [(Kind::StepSlider, false, true), (Kind::StepSlider, true, false), (Kind::Toggle, true, true)] {
+        let mut page = repeaters(1);
+        let control = page.layout.tree.children(page.root())[0];
+        page.layout.tree.m(control).kind = kind;
+        page.layout.tree.m(control).bits |= bit::RTL;
+        page.effects.remove(&control);
+        page.poses.insert(control, Pose { flips: true, ..Pose::default() });
+        page.native_loops = is_native;
+        let mut scene = Scene::default();
+        page.scene_at(Stage::at(0.), Size { width: 420., height: 300. }, Grid::default(), &mut scene);
+        let mirrored = scene.commands.iter().any(|command| matches!(command.step, Step::Group { effect: Effect::Transform(turn), .. } if turn.a < 0.));
+        assert_eq!(mirrored, turned, "{kind:?} native={is_native}");
     }
 }

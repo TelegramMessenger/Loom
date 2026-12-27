@@ -2,7 +2,8 @@ mod answers;
 
 use loom_wire_bytes::json::{Number, NumberMode, Scanner};
 use loom_wire_bytes::{
-    adler32, crc32, decode_base64, decode_zstandard, inflate_raw, inflate_zlib, sha256, xxhash64,
+    InflateScratch, adler32, crc32, decode_base64, decode_zstandard, inflate_raw, inflate_zlib,
+    sha256, xxhash64,
 };
 
 const ZLIB: &str =
@@ -117,6 +118,21 @@ fn long_and_short_streams_unpack_to_the_same_bytes() {
         assert_eq!(output[135..], vec![0; usize::from(count)]);
     }
     assert_eq!(inflate_raw(&stored(400), 10), None);
+}
+
+#[test]
+fn inflate_scratch_reuses_tables_across_valid_and_refused_streams() {
+    let zlib = decode_base64(ZLIB.as_bytes()).unwrap();
+    let run = decode_base64(LONG_RUN.as_bytes()).unwrap();
+    let raw_block = [decode_base64(BLOCK.as_bytes()).unwrap().as_slice(), &stored(0)].concat();
+    let mut scratch = InflateScratch::default();
+    for _ in 0..3 {
+        assert_eq!(scratch.zlib(&zlib, 96), Some(cells()));
+        assert_eq!(scratch.zlib(&zlib[..zlib.len() - 1], 96), None);
+        assert_eq!(scratch.zlib(&run, 1 << 16), Some(vec![0; 1 << 16]));
+        assert_eq!(scratch.raw(&raw_block, 135).map(|b| crc32(&b)), Some(0xD019_5129));
+        assert_eq!(scratch.raw(&[0xFF; 8], 16), None);
+    }
 }
 
 #[test]

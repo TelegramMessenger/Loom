@@ -20,8 +20,11 @@ suppression and detail. Tints are Oklab plus strength. Packed colours store
 red in the low byte.
 
 Call `Analyzer::analyze_cells` for the coarse grid alone. It traces only
-sampled rows and keeps eight rows of edge codes. When the grid uses at most
-one third of a row, only sampled columns need a gradient.
+sampled rows and keeps eight rows of edge codes per band. On machines with two or more cores,
+a grid with at least 1,024 cells and two rows can use one helper thread.
+Each half reads the original raster, including the rows across the split
+needed by the blur and gradient. The two halves write disjoint rows.
+When the grid uses at most one third of a row, only sampled columns need a gradient.
 `Analyzer::analyze_detail` adds fine cells from the same eight rows. It traces
 the full map only if they sample other rows or columns. For the full edge map,
 call `Analyzer::analyze`. All take glyph counts after font filtering
@@ -37,7 +40,7 @@ have zero coverage. The caller supplies four bytes per output pixel.
 Keep the analyzer, composer and output buffers across frames. Scratch
 storage grows on demand. After a full analysis the analyzer retains
 space for the full edge map. A standalone coarse analyzer needs only
-eight rows of codes.
+eight rows of codes per band.
 
 ## Swift buffers
 

@@ -233,6 +233,20 @@ fn far_row(name: &str, id: &str, rows: &[(&str, &[&str])]) -> Option<u32> {
 }
 
 #[test]
+fn an_absent_id_is_conclusive_only_when_the_rows_can_be_checked() {
+    let bytes = page("dest");
+    let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    assert!(session.may_have_element("cell", false).unwrap());
+    assert!(!session.may_have_element("missing", false).unwrap());
+    assert!(session.may_have_element("cell", true).unwrap());
+    assert!(!session.may_have_element("missing", true).unwrap());
+
+    let bytes = page("choice");
+    let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    assert!(session.may_have_element("row-39", false).unwrap());
+}
+
+#[test]
 fn a_row_at_the_end_of_a_long_choice_is_found() {
     for row in [39, 35, 1] {
         assert_eq!(far_row("choice", &format!("row-{row}"), &[]), Some(row));
@@ -256,6 +270,19 @@ fn an_id_that_loses_or_changes_its_start_is_found() {
     assert_eq!(find("id0", "fixed", "b", &["1", "2"]), Some(0));
     assert_eq!(find("id1", "other2", "other", &["1", "2"]), Some(0));
     assert_eq!(find("id1", "other3", "other", &["1", "2"]), None);
+}
+
+#[test]
+fn the_first_unrealized_row_with_a_canonically_equivalent_id_wins() {
+    let rows: &[(&str, &[&str])] = &[
+        ("other", &["1", "2"]),
+        ("e", &["1", "\u{301}2"]),
+        ("\u{e9}", &["2"]),
+    ];
+    for id in ["\u{e9}2", "e\u{301}2"] {
+        assert_eq!(far_row("id1", id, rows), Some(1));
+        assert_eq!(far_row("id1", id, &rows[2..]), Some(0));
+    }
 }
 
 #[test]

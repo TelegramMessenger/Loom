@@ -83,7 +83,7 @@ extension LoomView: ScreenTextHost {
     func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local), anywhere: anywhere) } }
 }
 
-@_spi(LoomDesktop) extension Screen: LoomRegionSnapshot {
+extension Screen {
     public func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage? {
         guard Int32(exactly: pixels.minX) != nil, Int32(exactly: pixels.minY) != nil,
               UInt32(exactly: pixels.width) != nil, UInt32(exactly: pixels.height) != nil, !pixels.isEmpty else { return nil }
@@ -1104,6 +1104,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
     private var menuPresses: Set<UInt32> = []
     private var untouchedSelection: String?
+    private var pointerBesideMenu: CGPoint?
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private weak var dropEditor: LoomTypesetEditor?
@@ -1278,7 +1279,12 @@ public final class DesktopStage: LoomWindowSystem {
         CGRect(x: 0, y: bar, width: size.width, height: max(size.height - bar, 0))
     }
 
-    static var frameInset: (String, UInt32) -> Float = { loom_host_frame_inset($0, $1) }
+    static var frameInset: (String, UInt32) -> Float = { title, color in
+        #if os(Android)
+        loom_android_chrome(color)
+        #endif
+        return loom_host_frame_inset(title, color)
+    }
 
     private var bar: CGFloat {
         guard RenderWindows.current.stage === self, (window as? LoomPresentedWindow)?.canBecomeKey != false else { return 0 }
@@ -1336,9 +1342,14 @@ public final class DesktopStage: LoomWindowSystem {
         followText()
         LoomView.updateWaiting()
         follow(active: Screen.isWindowActive())
+        if let p = pointerBesideMenu, !LoomMenuPresenter.isShown {
+            pointerBesideMenu = nil
+            screen.hoverAfterScroll(p)
+        }
         var placed: [Placed] = []
         screen.isShielded = isExcluded
         inPlace = [:]
+        screen.painter.below = window.coveredHeight
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), opacity: 1, into: &placed)
         let all = placed.contains { $0.mask != nil } ? placed.flatMap(\.all) : placed
         place(all.compactMap { item in item.pane.map { ($0, item.whole, item.clip) } }, scale: CGFloat(scale))
@@ -1370,6 +1381,7 @@ public final class DesktopStage: LoomWindowSystem {
             surface.isAccessibilityHidden = view.hidesElementsFromAccessibility || reachable.map { roots in !roots.contains { view.isDescendant(of: $0) } } == true
             if surface.viewSpeech == nil { surface.viewSpeech = { [weak view] in (view?.accessibilityRole(), view?.accessibilityLabel()) } }
             surface.isSecret = view.isInSecureTextField
+            surface.painter.below = view.drawsBelow
             surface.slid = Self.slid(view)
             hosted[id] = surface
             let planes = raising[ObjectIdentifier(view)]
@@ -1569,13 +1581,13 @@ public final class DesktopStage: LoomWindowSystem {
         let content = view.shownContent.map { Self.scaled($0, scale).offsetBy(dx: frame.minX, dy: frame.minY) }, whole = content ?? frame, ground = content == nil ? nil : frame
         let first = placed.count
         defer { if let mask = view.shownMask { Self.cover(from: first, of: &placed, with: mask, on: view, at: frame.origin, scale: scale) } }
-        let document = view as? LoomView
+        let document = view as? LoomView, below = document?.drawsBelow ?? 0, clip = clip.lowered(by: below)
         if document == nil { view.layoutIfNeeded() }
         let cornerRadius = view.shownCornerRadius, clips = view.masksToBounds
         let shape = cornerRadius > 0 ? Rounding(rect: frame, radius: cornerRadius * min(scale.width, scale.height), corners: view.maskedCorners) : rounding
         let rounding = clips ? shape : rounding
         defer { if clips, cornerRadius > 0 { Self.round(&placed[first...], by: Cut(shape)) } }
-        let own = frame.intersection(clip), standing = document.map { putInPlace($0) } ?? []
+        let own = frame.lowered(by: below).intersection(clip), standing = document.map { putInPlace($0) } ?? []
         let subviews = standing.isEmpty ? view.paintedSubviews : view.paintedSubviews.filter { !standing.contains(ObjectIdentifier($0)) }
         let parts = view.paintedParts, inner = clips ? own : clip
         if !inner.isNull { for layer in parts.under { collect(layer, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) } }
@@ -2016,6 +2028,7 @@ public final class DesktopStage: LoomWindowSystem {
             hoveredPane = nil
             return false
         }
+        pointerBesideMenu = nil
         if kind == 1, Self.announcePress(button, at: p, in: window) { return true }
         if hoveredPane !== hit { screen.exit() }
         hoveredPane = hit
@@ -2057,6 +2070,8 @@ public final class DesktopStage: LoomWindowSystem {
         if let field = (target as? LoomViewInput)?.element { return !Field.secret(field) }
         return ((target as? LoomView)?.documentTextInput as? LoomTextEditor)?.isEditable == true
     }
+
+    public var mayMoveText: Bool { !inputMethodComposes && typing?.text.isSecret != true && editing?.view.isInSecureTextField != true }
 
     public func isOffered(_ asked: UInt32) -> Bool { isOffered && asked == session }
 
@@ -2170,7 +2185,9 @@ public final class DesktopStage: LoomWindowSystem {
             if kind == 1, selectedText() != untouchedSelection { untouchedSelection = nil }
             if kind == 2, button == 0 { offerSelection(in: pressed, unless: untouchedSelection) }
         }
-        return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
+        let isBesideMenu = LoomMenuPresenter.isShown, isTaken = window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers))
+        if isBesideMenu || !isTaken { pointerBesideMenu = isTaken && kind < 3 ? p : nil }
+        return isTaken && kind < 3 && !showsMenu
     }
 
     private func selectedText(in editor: Editor? = nil) -> String? {

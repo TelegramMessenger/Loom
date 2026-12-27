@@ -14,7 +14,7 @@ typedef struct { float from_x, from_z, to_x, to_z, radius; } LoomNavSegment;
 typedef struct {
     int64_t work, expanded, version, updated, ignored;
     size_t count;
-    float x, z;
+    float x, z, to_x, to_z;
     bool is_true;
     uint32_t state;
 } LoomNavAnswer;

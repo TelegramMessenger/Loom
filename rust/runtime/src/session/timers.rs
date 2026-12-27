@@ -20,6 +20,14 @@ pub(super) struct Timers {
 }
 
 impl Timers {
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub(super) fn transfer(&self, v: Values<'_>, arena: &mut Arena) -> Result<Self> {
         let mut entries = self.entries.clone();
         for timer in entries.values_mut() {

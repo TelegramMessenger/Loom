@@ -16,6 +16,33 @@ impl Edit {
         self.start == self.old_end && self.start == self.new_end
     }
 
+    pub fn is_local(self, before: usize, now: usize) -> bool {
+        (self.old_end - self.start) * 2 <= before && (self.new_end - self.start) * 2 <= now
+    }
+
+    pub(crate) fn compose(self, next: Self) -> Self {
+        if self.is_nothing() {
+            return next;
+        }
+        if next.is_nothing() {
+            return self;
+        }
+        let start = self.start.min(next.start);
+        if next.old_end <= self.new_end {
+            Self {
+                start,
+                old_end: self.old_end,
+                new_end: self.new_end - next.old_end + next.new_end,
+            }
+        } else {
+            Self {
+                start,
+                old_end: self.old_end + (next.old_end - self.new_end),
+                new_end: next.new_end,
+            }
+        }
+    }
+
     pub fn place(self, row: usize) -> Option<usize> {
         if row < self.start {
             Some(row)
@@ -26,21 +53,60 @@ impl Edit {
         }
     }
 
-    pub(super) fn between(
-        a: Values<'_>,
-        (before, seen): (u32, Value),
-        b: Values<'_>,
-        (count, now): (u32, Value),
-    ) -> Self {
-        let (old, new) = (items(a, seen), items(b, now));
-        Self::find(before as usize, count as usize, |i, j| match (old, new) {
-            (Some(old), Some(new)) => same(a, old[i], b, new[j], 0) == Some(true),
-            (None, None) => i == j,
-            _ => false,
-        })
+    pub(crate) fn inserted(
+        self,
+        old: &[u64],
+        shown: impl Iterator<Item = usize>,
+        new: &[u64],
+    ) -> std::ops::Range<usize> {
+        let mut shown: Vec<_> = shown.filter_map(|row| Some((row, *old.get(row)?))).collect();
+        shown.sort_unstable();
+        let (Some(&(first, _)), Some(&(last, _))) = (shown.first(), shown.last()) else {
+            return 0..0;
+        };
+        let keeps_key = |&(row, key): &(usize, u64)| {
+            self.place(row).is_none_or(|row| new.get(row) == Some(&key))
+        };
+        let edit = if shown.iter().all(keeps_key) {
+            self
+        } else {
+            Self {
+                start: 0,
+                old_end: old.len(),
+                new_end: new.len(),
+            }
+        };
+        let rows = &new[edit.start..edit.new_end];
+        let mut keys: Vec<_> = shown.into_iter().map(|(_, key)| key).collect();
+        keys.sort_unstable();
+        let stays = |key: &u64| keys.binary_search(key).is_ok();
+        let from = if first == 0 || first < edit.start {
+            Some(0)
+        } else {
+            rows.iter().position(stays)
+        };
+        let to = if last + 1 == old.len() || last >= edit.old_end {
+            Some(rows.len())
+        } else {
+            rows.iter().rposition(stays).map(|row| row + 1)
+        };
+        match (from, to) {
+            (Some(from), Some(to)) => edit.start + from..edit.start + to,
+            _ => 0..0,
+        }
     }
 
-    fn find(m: usize, n: usize, same: impl Fn(usize, usize) -> bool) -> Self {
+    fn covering(self, count: usize, same: impl Fn(usize, usize) -> bool) -> Self {
+        let compared = self.start.min(count - self.old_end);
+        let mut before = compared..self.start;
+        let mut after = self.old_end..count - compared;
+        let start = before.find(|&i| !same(i, i)).unwrap_or(self.start);
+        let moved = |i: usize| i - self.old_end + self.new_end;
+        let old_end = after.rfind(|&i| !same(i, moved(i))).map_or(self.old_end, |i| i + 1);
+        Self { start, old_end, new_end: moved(old_end) }
+    }
+
+    pub(super) fn find(m: usize, n: usize, same: impl Fn(usize, usize) -> bool) -> Self {
         let limit = m.min(n);
         let edit = |start, old_end, new_end| Self {
             start,
@@ -93,7 +159,66 @@ impl Edit {
     }
 }
 
-fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usize) -> Option<bool> {
+pub(super) fn edit_from_touched(len: usize, touched: &[u32]) -> (Edit, Edit) {
+    let start = touched[0] as usize;
+    let end = *touched.last().unwrap() as usize + 1;
+    let covering = Edit {
+        start,
+        old_end: end,
+        new_end: end,
+    };
+    if end - start == 1 {
+        return (covering, covering);
+    }
+    let back = len - end;
+    let edit = if start <= back {
+        let mut k = 0usize;
+        while k < touched.len() && k < REALIGN_BUDGET && touched[k] as usize == start + k {
+            k += 1;
+        }
+        if k < REALIGN_BUDGET && start + k < end {
+            Edit {
+                start,
+                old_end: start + k,
+                new_end: start + k,
+            }
+        } else {
+            covering
+        }
+    } else {
+        let mut k = touched.len();
+        let mut s = end;
+        while k > 0 && touched[k - 1] as usize == s - 1 {
+            k -= 1;
+            s -= 1;
+        }
+        Edit {
+            start: s,
+            old_end: end,
+            new_end: end,
+        }
+    };
+    (edit, covering)
+}
+
+pub(super) fn equal_rows<'a>(
+    a: Values<'a>,
+    seen: Value,
+    b: Values<'a>,
+    now: Value,
+) -> impl Fn(usize, usize) -> bool + 'a {
+    let (old, new) = (items(a, seen), items(b, now));
+    let shared = std::ptr::eq(a.arena, b.arena);
+    move |i, j| match (old, new) {
+        (Some(old), Some(new)) => {
+            shared && old[i] == new[j] || same(a, old[i], b, new[j], 0) == Some(true)
+        }
+        (None, None) => i == j,
+        _ => false,
+    }
+}
+
+pub(super) fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usize) -> Option<bool> {
     if x == y && std::ptr::eq(a.arena, b.arena) {
         return Some(true);
     }
@@ -155,7 +280,13 @@ impl FrameState {
         constants: &Constants<'_>,
     ) -> Result<()> {
         for (id, list) in &mut self.lists {
-            let Some((seen, count)) = before.get(id).and_then(|old| old.seen) else {
+            let Some(old) = before.get(id) else {
+                continue;
+            };
+            if old.pending_edit.is_some() {
+                continue;
+            }
+            let Some((seen, count)) = old.seen else {
                 continue;
             };
             let Some(prior) = prior else {
@@ -179,16 +310,108 @@ impl FrameState {
 }
 
 impl Session<'_> {
+    pub(crate) fn is_edited_in_place(&self, id: InstanceId) -> bool {
+        self.frame.lists.get(&id).is_some_and(|list| list.is_edited_in_place)
+    }
+
     pub fn row_edit(&mut self, id: InstanceId) -> Result<Option<Edit>> {
+        Ok(self.row_edits(id)?.map(|(edit, _)| edit))
+    }
+
+    pub(crate) fn row_edits(&mut self, id: InstanceId) -> Result<Option<(Edit, Edit)>> {
         let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
-        let (seen, now, count) = (list.seen, list.items, list.count);
+        let (seen, patched, pending, now, count) = (
+            list.seen,
+            list.patched.clone(),
+            list.pending_edit,
+            list.items,
+            list.count,
+        );
+        if let Some(edits) = pending {
+            if let Some(list) = self.frame.lists.get_mut(&id) {
+                list.pending_edit = None;
+                list.patched = None;
+                list.seen = Some((now, count));
+            }
+            return Ok(Some(edits));
+        }
         let values = self.values();
-        let edit = seen.map(|(seen, before)| {
-            Edit::between(values, (before, seen), values, (count, now))
+        let edits = seen.map(|(seen, before)| {
+            let same = equal_rows(values, seen, values, now);
+            let m = before as usize;
+            let n = count as usize;
+            let fast = patched
+                .filter(|(base, range)| *base == seen && m == n && range.start < range.end && range.end <= m)
+                .map(|(_, mut range)| {
+                    while range.start < range.end && same(range.start, range.start) {
+                        range.start += 1;
+                    }
+                    while range.start < range.end && same(range.end - 1, range.end - 1) {
+                        range.end -= 1;
+                    }
+                    if range.start == range.end {
+                        let mid = m.div_ceil(2);
+                        let empty = Edit { start: mid, old_end: mid, new_end: mid };
+                        return (empty, empty);
+                    }
+                    let covering = Edit {
+                        start: range.start,
+                        old_end: range.end,
+                        new_end: range.end,
+                    };
+                    let edit = if range.end - range.start == 1 {
+                        covering
+                    } else {
+                        let back = m - range.end;
+                        if range.start <= back {
+                            let front = range.start;
+                            let mut skipped = 0;
+                            let mut budget = REALIGN_BUDGET;
+                            let mut found = None;
+                            while front + skipped < range.end && budget > 0 {
+                                let old = front + skipped;
+                                if same(old, old) {
+                                    found = Some(Edit {
+                                        start: front,
+                                        old_end: old,
+                                        new_end: old,
+                                    });
+                                    break;
+                                }
+                                skipped += 1;
+                                budget -= 1;
+                            }
+                            found.unwrap_or(covering)
+                        } else {
+                            let mut start = range.end;
+                            while start > range.start && !same(start - 1, start - 1) {
+                                start -= 1;
+                            }
+                            Edit {
+                                start,
+                                old_end: range.end,
+                                new_end: range.end,
+                            }
+                        }
+                    };
+                    debug_assert_eq!(
+                        (edit, covering),
+                        {
+                            let expected = Edit::find(m, n, &same);
+                            (expected, expected.covering(m, &same))
+                        }
+                    );
+                    (edit, covering)
+                });
+            fast.unwrap_or_else(|| {
+                let edit = Edit::find(m, n, &same);
+                (edit, edit.covering(m, same))
+            })
         });
         if let Some(list) = self.frame.lists.get_mut(&id) {
             list.seen = Some((now, count));
+            list.patched = None;
         }
-        Ok(edit)
+        Ok(edits)
     }
 }

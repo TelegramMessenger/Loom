@@ -64,6 +64,10 @@ impl<T> Blocks<T> {
         self.blocks.iter_mut().flatten()
     }
 
+    pub(crate) fn blocks(&self) -> &[Vec<T>] {
+        &self.blocks
+    }
+
     pub(crate) fn block_mut(&mut self, block: usize) -> &mut [T] {
         &mut self.blocks[block]
     }

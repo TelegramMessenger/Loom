@@ -38,6 +38,8 @@ impl FrameState {
     pub(super) fn trade_outcome(&mut self, other: &mut Self) {
         std::mem::swap(&mut self.animation_ms, &mut other.animation_ms);
         std::mem::swap(&mut self.effects, &mut other.effects);
+        std::mem::swap(&mut self.hovered, &mut other.hovered);
+        std::mem::swap(&mut self.moved, &mut other.moved);
         std::mem::swap(&mut self.pending, &mut other.pending);
         std::mem::swap(&mut self.timers, &mut other.timers);
         std::mem::swap(&mut self.subscriptions, &mut other.subscriptions);
@@ -85,11 +87,16 @@ impl Turn<'_, '_> {
         let mut written = self.state.written.clone();
         written.sort_unstable_by_key(|slot| slot.0);
         written.dedup();
+        if written.iter().any(|&slot| tree.dependencies.rebuilds(slot)) {
+            return None;
+        }
         let mark = self.state.arena.mark();
+        let recorded = crate::journal::count();
         let mut budget = std::mem::replace(&mut self.budget, Budget::for_trust(self.trust));
         self.budget.swap_calls(&mut budget);
         let update = self.update(tree, &written).ok().flatten();
         if update.is_none() {
+            crate::journal::keep(recorded);
             self.state.arena.rewind(mark);
             self.budget.swap_calls(&mut budget);
             self.budget = budget;
@@ -111,7 +118,9 @@ impl Turn<'_, '_> {
             reads: Vec::new(),
             local: None,
         };
-        for &id in &*ids {
+        let condition = |id: &&usize| tree.properties[tree.dependencies.consumer(**id).property].key == 38;
+        let others = ids.iter().filter(|id| !condition(id));
+        for &id in ids.iter().filter(condition).chain(others) {
             let consumer = tree.dependencies.consumer(id);
             let instance = &tree.instances[consumer.instance as usize];
             self.state.reads.clear();
@@ -222,5 +231,20 @@ impl Write<'_> {
                 turn.eval(expression, &locals)
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_refused_update_leaves_the_results_of_the_step() {
+    let hex = include_str!("../../tests/fixtures/value-changes.txt").trim();
+    let digits = (0..hex.len()).step_by(2);
+    let bytes: Vec<_> = digits.map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let document = crate::document::decode(&bytes, crate::binary::DecodeProfile::Bundled).unwrap();
+    let mut page = Session::open(document, Trust::App).unwrap();
+    for (value, mode) in [(9, 5), (1, 9), (3, 5), (2, 9)] {
+        let rewinds = page.frame.arena.rewinds;
+        page.step(&[Event::Handler("turns", &[Input::Int(value), Input::Int(mode)])]).unwrap();
+        assert_eq!(page.frame.arena.rewinds, rewinds, "mode {mode}");
     }
 }

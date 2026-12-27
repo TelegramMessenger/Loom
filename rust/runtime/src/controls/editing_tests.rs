@@ -1,5 +1,5 @@
 use super::*;
-use crate::controls::characters::AsciiCharacters;
+use crate::controls::{characters::AsciiCharacters, field::tests::FixtureCharacters};
 use std::cell::Cell;
 
 struct Lines;
@@ -138,6 +138,37 @@ fn word_deletion_stops_at_the_line_break() {
 }
 
 #[test]
+fn word_keys_take_a_keycap_without_the_word_before_it() {
+    let text = "North Shore1\u{fe0f}\u{20e3}";
+    for (windows, mac) in [(true, false), (false, false), (false, true)] {
+        let run = |from, command| {
+            let mut state = Editing {
+                windows,
+                mac,
+                ..Default::default()
+            };
+            let mut edit = TextEdit::new(text, 0, false);
+            edit.select(from, from);
+            let context = Context {
+                rules: &FixtureCharacters,
+                geometry: &Lines,
+                permissions: ctx().permissions,
+                session: 1,
+                revision: 2,
+            };
+            state.perform(&mut edit, &context, command).unwrap();
+            (edit.text().to_owned(), edit.selection())
+        };
+        assert_eq!(run(14, "deleteWordBackward:").0, "North Shore");
+        assert_eq!(run(11, "deleteWordForward:").0, "North Shore");
+        assert_eq!(run(6, "deleteWordForward:").0, "North 1\u{fe0f}\u{20e3}");
+        assert_eq!(run(14, "moveWordLeft:").1, 11..11);
+        assert_eq!(run(14, "moveWordLeftAndModifySelection:").1, 11..14);
+        assert_eq!(run(6, "moveWordRightAndModifySelection:").1, 6..11);
+    }
+}
+
+#[test]
 fn word_deletion_goes_past_the_line_break_on_a_mac() {
     for (text, at, command, expected) in [
         ("one\ntwo", 4, "deleteWordBackward:", "two"),
@@ -160,6 +191,52 @@ fn word_deletion_goes_past_the_line_break_on_a_mac() {
         edit.select(at, at);
         state.perform(&mut edit, &ctx(), command).unwrap();
         assert_eq!(edit.text(), expected, "{command} at {at} in {text:?}");
+    }
+}
+
+#[test]
+fn words_of_a_secure_field_are_one() {
+    for (windows, mac) in [(true, false), (false, false), (false, true)] {
+        for (secure, stop) in [(true, 0), (false, 4)] {
+            let mut state = Editing {
+                windows,
+                mac,
+                ..Default::default()
+            };
+            let mut other = TextEdit::new("a\nb\nc", 0, true);
+            state
+                .perform(&mut other, &ctx(), "deleteWordBackward:")
+                .unwrap();
+            state.secure = secure;
+            let mut edit = TextEdit::new("one two", 0, false);
+            state.perform(&mut edit, &ctx(), "moveWordLeft:").unwrap();
+            assert_eq!(edit.selection(), stop..stop);
+            edit.select(7, 7);
+            state
+                .perform(&mut edit, &ctx(), "moveWordLeftAndModifySelection:")
+                .unwrap();
+            assert_eq!(edit.selection(), stop..7);
+            edit.select(7, 7);
+            state
+                .perform(&mut edit, &ctx(), "deleteWordBackward:")
+                .unwrap();
+            assert_eq!(edit.text(), &"one two"[..stop]);
+        }
+        let mut state = Editing {
+            windows,
+            mac,
+            secure: true,
+            ..Default::default()
+        };
+        let mut edit = TextEdit::new("one two", 0, false);
+        edit.select(0, 0);
+        state.perform(&mut edit, &ctx(), "moveWordRight:").unwrap();
+        assert_eq!(edit.selection(), 7..7);
+        edit.select(1, 1);
+        state
+            .perform(&mut edit, &ctx(), "deleteWordForward:")
+            .unwrap();
+        assert_eq!(edit.text(), "o");
     }
 }
 
@@ -369,4 +446,81 @@ fn vertical_movement_preserves_column_and_handles_soft_wraps() {
             upstream: false
         }
     );
+}
+
+#[test]
+fn a_field_gives_up_a_composition_on_backspace_and_undo() {
+    for field in [true, false] {
+        for (command, left, redo) in [
+            ("deleteBackward:", "one twon", false),
+            ("deleteWordBackward:", "one ", false),
+            ("deleteToBeginningOfParagraph:", "", false),
+            ("undo:", "one two", true),
+        ] {
+            let mut state = Editing {
+                field,
+                ..Default::default()
+            };
+            let mut edit = TextEdit::new("one two", 0, true);
+            edit.mark("ni", None);
+            assert_eq!(edit.text(), "one twoni");
+            let answer = state.perform(&mut edit, &ctx(), command).unwrap();
+            assert_eq!(answer, Answer::Handled);
+            assert_eq!(edit.text(), if field { "one two" } else { left });
+            assert_eq!(edit.can_redo(), redo && !field, "{command}");
+            assert_eq!(edit.marked(), None);
+        }
+    }
+}
+
+#[test]
+fn a_field_keeps_a_composition_on_redo() {
+    for field in [true, false] {
+        let mut state = Editing {
+            field,
+            ..Default::default()
+        };
+        let mut edit = TextEdit::new("ab", 0, false);
+        edit.mark("ni", None);
+        state.perform(&mut edit, &ctx(), "redo:").unwrap();
+        assert_eq!(edit.text(), "abni");
+        assert_eq!(edit.marked(), field.then_some(2..4));
+    }
+}
+
+#[test]
+fn a_field_takes_the_line_from_the_ends_of_a_selection() {
+    for (field, anchor, caret, command, expected) in [
+        (true, 1, 9, "moveToBeginningOfLine:", 0),
+        (false, 1, 9, "moveToBeginningOfLine:", 8),
+        (true, 9, 1, "moveToEndOfLine:", 12),
+        (false, 9, 1, "moveToEndOfLine:", 4),
+        (true, 1, 9, "moveToEndOfLineAndModifySelection:", 12),
+        (true, 9, 1, "moveToEndOfLineAndModifySelection:", 4),
+    ] {
+        let mut state = Editing {
+            field,
+            ..Default::default()
+        };
+        let mut edit = TextEdit::new("abcdefghijklmnopqrstuvwx", 0, true);
+        edit.select(anchor, caret);
+        state.perform(&mut edit, &ctx(), command).unwrap();
+        assert_eq!(edit.caret(), expected, "{command} {anchor} {caret} {field}");
+    }
+}
+
+#[test]
+fn a_field_forgets_the_column_at_the_end_of_the_text() {
+    for (field, expected) in [(true, 20), (false, 23)] {
+        let mut state = Editing {
+            field,
+            ..Default::default()
+        };
+        let mut edit = TextEdit::new("abcdefghijklmnopqrstuvwx", 0, true);
+        edit.select(23, 23);
+        state.perform(&mut edit, &ctx(), "moveDown:").unwrap();
+        assert_eq!(edit.caret(), 24);
+        state.perform(&mut edit, &ctx(), "moveUp:").unwrap();
+        assert_eq!(edit.caret(), expected);
+    }
 }

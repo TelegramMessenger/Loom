@@ -62,11 +62,11 @@ const META_ORDER: [usize; 19] = [
 static META_MEANINGS: [u32; 19] = plain_meanings();
 static LITERAL_MEANINGS: [u32; 288] = literal_meanings();
 static DISTANCE_MEANINGS: [u32; 32] = distance_meanings();
-static FIXED: LazyLock<(Literals, Distances)> = LazyLock::new(|| {
+static FIXED: LazyLock<Box<(Literals, Distances)>> = LazyLock::new(|| {
+    let mut tables = Box::new((Literals::new(), Distances::new()));
     let mut lengths = [8; 288];
     lengths[144..256].fill(9);
     lengths[256..280].fill(7);
-    let mut tables = (Literals::new(), Distances::new());
     let _ = tables.0.build(&LITERAL_MEANINGS, &lengths, false);
     let _ = tables.1.build(&DISTANCE_MEANINGS, &[5; 32], false);
     tables
@@ -110,14 +110,12 @@ const fn distance_meanings() -> [u32; 32] {
 }
 
 struct Table<const QUICK_BITS: usize, const SIZE: usize> {
-    entries: Box<[u32; SIZE]>,
+    entries: [u32; SIZE],
 }
 
 impl<const QUICK_BITS: usize, const SIZE: usize> Table<QUICK_BITS, SIZE> {
     fn new() -> Self {
-        Self {
-            entries: Box::new([0; SIZE]),
-        }
+        Self { entries: [0; SIZE] }
     }
 
     fn build(&mut self, meanings: &[u32], lengths: &[u8], is_meta: bool) -> Option<()> {
@@ -260,29 +258,72 @@ struct Inflater<'a> {
     filled: usize,
 }
 
+#[derive(Default)]
+pub struct InflateScratch {
+    tables: Option<Box<(Literals, Distances)>>,
+}
+
+impl InflateScratch {
+    pub fn zlib(&mut self, input: &[u8], expected: usize) -> Option<Vec<u8>> {
+        whole_with(input, expected, self, |input, output, scratch| {
+            scratch.zlib_into(input, output)
+        })
+    }
+
+    pub fn raw(&mut self, input: &[u8], expected: usize) -> Option<Vec<u8>> {
+        whole_with(input, expected, self, |input, output, scratch| {
+            scratch.raw_into(input, output)
+        })
+    }
+
+    pub fn zlib_into(&mut self, input: &[u8], output: &mut [u8]) -> Option<()> {
+        zlib_header_and_check(input, output, |body, output| self.raw_into(body, output))
+    }
+
+    pub fn raw_into(&mut self, input: &[u8], output: &mut [u8]) -> Option<()> {
+        let limit = output.len().checked_sub(ROOM)?;
+        let mut inflater = Inflater {
+            input,
+            cursor: 0,
+            held: 0,
+            held_count: 0,
+            limit,
+            output,
+            filled: 0,
+        };
+        inflater.run(&mut self.tables)?;
+        (inflater.cursor == input.len() && inflater.filled == limit).then_some(())
+    }
+}
+
 pub fn zlib(input: &[u8], expected: usize) -> Option<Vec<u8>> {
-    whole(input, expected, zlib_into)
+    InflateScratch::default().zlib(input, expected)
 }
 
 pub fn raw(input: &[u8], expected: usize) -> Option<Vec<u8>> {
-    whole(input, expected, raw_into)
+    InflateScratch::default().raw(input, expected)
 }
 
-fn whole(
+fn whole_with(
     input: &[u8],
     expected: usize,
-    unpack: fn(&[u8], &mut [u8]) -> Option<()>,
+    scratch: &mut InflateScratch,
+    unpack: fn(&[u8], &mut [u8], &mut InflateScratch) -> Option<()>,
 ) -> Option<Vec<u8>> {
     if expected > input.len().saturating_mul(LARGEST_RATIO) {
         return None;
     }
     let mut output = vec![0; expected.checked_add(ROOM)?];
-    unpack(input, &mut output)?;
+    unpack(input, &mut output, scratch)?;
     output.truncate(expected);
     Some(output)
 }
 
-pub fn zlib_into(input: &[u8], output: &mut [u8]) -> Option<()> {
+fn zlib_header_and_check(
+    input: &[u8],
+    output: &mut [u8],
+    unpack: impl FnOnce(&[u8], &mut [u8]) -> Option<()>,
+) -> Option<()> {
     let ([method, flags], rest) = input.split_first_chunk()?;
     let (body, check) = rest.split_last_chunk()?;
     if method & 0x0F != 8
@@ -292,39 +333,31 @@ pub fn zlib_into(input: &[u8], output: &mut [u8]) -> Option<()> {
     {
         return None;
     }
-    raw_into(body, output)?;
+    unpack(body, output)?;
     let content = &output[..output.len() - ROOM];
     (adler32(content) == u32::from_be_bytes(*check)).then_some(())
 }
 
+pub fn zlib_into(input: &[u8], output: &mut [u8]) -> Option<()> {
+    InflateScratch::default().zlib_into(input, output)
+}
+
 pub fn raw_into(input: &[u8], output: &mut [u8]) -> Option<()> {
-    let limit = output.len().checked_sub(ROOM)?;
-    let mut inflater = Inflater {
-        input,
-        cursor: 0,
-        held: 0,
-        held_count: 0,
-        limit,
-        output,
-        filled: 0,
-    };
-    inflater.run()?;
-    (inflater.cursor == input.len() && inflater.filled == limit).then_some(())
+    InflateScratch::default().raw_into(input, output)
 }
 
 impl Inflater<'_> {
-    fn run(&mut self) -> Option<()> {
-        let mut tables = None;
+    fn run(&mut self, tables: &mut Option<Box<(Literals, Distances)>>) -> Option<()> {
         loop {
             let is_last = self.bits(1)? == 1;
             match self.bits(2)? {
                 0 => self.copy_stored()?,
                 1 => self.expand(&FIXED.0, &FIXED.1)?,
                 2 => {
-                    let (literals, distances) =
-                        tables.get_or_insert_with(|| (Literals::new(), Distances::new()));
-                    self.read_codes(literals, distances)?;
-                    self.expand(literals, distances)?;
+                    let tables = tables
+                        .get_or_insert_with(|| Box::new((Literals::new(), Distances::new())));
+                    self.read_codes(&mut tables.0, &mut tables.1)?;
+                    self.expand(&tables.0, &tables.1)?;
                 }
                 _ => return None,
             }
@@ -472,18 +505,14 @@ impl Inflater<'_> {
     fn expand_quickly(&mut self, literals: &Literals, distances: &Distances) -> Option<bool> {
         let input = self.input;
         let output = &mut *self.output;
+        if input.len() < LONGEST_READ || output.len() < LONGEST_WRITE {
+            return Some(false);
+        }
+        let in_end = input.len() - LONGEST_READ;
+        let out_end = output.len() - LONGEST_WRITE;
         let (mut held, mut held_count) = (self.held, self.held_count as u32);
         let (mut cursor, mut filled) = (self.cursor, self.filled);
         let mut is_finished = false;
-        macro_rules! refill {
-            ($ahead:expr, $place:expr) => {
-                if let Some(word) = word(&$ahead[$place..]) {
-                    held |= word << (held_count & 63);
-                    $place += (!held_count >> 3 & 7) as usize;
-                    held_count |= 56;
-                }
-            };
-        }
         macro_rules! drop {
             ($entry:expr) => {
                 held >>= $entry & 63;
@@ -491,17 +520,22 @@ impl Inflater<'_> {
             };
         }
         if held_count < 15 {
-            if input.len() - cursor < LONGEST_READ {
+            if cursor > in_end {
                 return Some(false);
             }
-            refill!(input, cursor);
+            let first = u64::from_le_bytes(*input[cursor..].first_chunk::<8>().unwrap());
+            held |= first << (held_count & 63);
+            cursor += (!held_count >> 3 & 7) as usize;
+            held_count |= 56;
         }
         let mut entry = literals.quick(held);
-        while let Some(ahead) = input[cursor..].first_chunk::<LONGEST_READ>()
-            && let Some((before, room)) = output.split_at_mut_checked(filled)
-            && let Some(room) = room.first_chunk_mut::<LONGEST_WRITE>()
-        {
-            let mut read = 0;
+        while cursor <= in_end && filled <= out_end {
+            let ahead = input[cursor..].first_chunk::<LONGEST_READ>().unwrap();
+            let word0 = u64::from_le_bytes(*ahead.first_chunk::<8>().unwrap());
+            held |= word0 << (held_count & 63);
+            let mut read = (!held_count >> 3 & 7) as usize;
+            held_count |= 56;
+            let room = output[filled..].first_chunk_mut::<8>().unwrap();
             let mut written = 0;
             macro_rules! put {
                 () => {
@@ -512,7 +546,6 @@ impl Inflater<'_> {
                     entry = literals.quick(held);
                 };
             }
-            refill!(ahead, read);
             if entry & LITERAL != 0 {
                 put!();
                 if entry & LITERAL != 0 {
@@ -550,7 +583,10 @@ impl Inflater<'_> {
             drop!(entry);
             let mut far = distances.quick(held);
             if held_count < LONGEST_DISTANCE + LITERAL_BITS as u32 {
-                refill!(ahead, read);
+                let word1 = u64::from_le_bytes(*ahead[read & 7..].first_chunk::<8>().unwrap());
+                held |= word1 << (held_count & 63);
+                read += (!held_count >> 3 & 7) as usize;
+                held_count |= 56;
             }
             if far & LINK != 0 {
                 far = distances.linked(far, held);
@@ -566,9 +602,13 @@ impl Inflater<'_> {
             if distance > filled {
                 return None;
             }
-            if distance >= OVERRUN + LITERALS_AT_ONCE && length <= OVERRUN {
-                let source = before.len() + written - distance;
-                room[written..written + OVERRUN].copy_from_slice(&before[source..source + OVERRUN]);
+            let src = filled - distance;
+            if distance >= 16 && length <= 16 {
+                output.copy_within(src..src + 16, filled);
+            } else if distance >= 32 && length <= 32 {
+                output.copy_within(src..src + 32, filled);
+            } else if distance >= OVERRUN && length <= OVERRUN {
+                output.copy_within(src..src + OVERRUN, filled);
             } else {
                 repeat(output, filled, distance, length);
             }

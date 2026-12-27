@@ -1,5 +1,9 @@
-use loom_strings::{character_length, characters, splits_between, stands_alone};
+pub use loom_strings::characters;
+use loom_strings::{canonical, character_length, splits_between, stands_alone};
 use std::sync::OnceLock;
+
+mod lowered;
+pub(crate) use lowered::{contains_lowered, find_lowered, is_lowered_query};
 
 pub(crate) const MAX_BYTES: usize = 1 << 16;
 const MAX_TRIES: usize = 8;
@@ -128,11 +132,49 @@ fn place(text: &str, part: &str) -> Option<Option<usize>> {
     None
 }
 
+fn unicode_find(text: &str, part: &str, start: usize) -> Option<i64> {
+    if text.len() > MAX_BYTES || part.len() > MAX_BYTES {
+        return None;
+    }
+    if part.is_empty() {
+        let total = characters(text).count();
+        return Some(if start > total { -1 } else { start as i64 });
+    }
+    let needle: Vec<_> = characters(part).map(canonical).collect();
+    let mut failure = vec![0; needle.len()];
+    let mut prefix = 0;
+    for i in 1..needle.len() {
+        while prefix > 0 && needle[i] != needle[prefix] {
+            prefix = failure[prefix - 1];
+        }
+        if needle[i] == needle[prefix] {
+            prefix += 1;
+        }
+        failure[i] = prefix;
+    }
+    let mut matched = 0;
+    for (seen, cluster) in characters(text).skip(start).enumerate() {
+        let cluster = canonical(cluster);
+        while matched > 0 && cluster != needle[matched] {
+            matched = failure[matched - 1];
+        }
+        if cluster == needle[matched] {
+            matched += 1;
+            if matched == needle.len() {
+                return Some((start + (seen + 1 - matched)) as i64);
+            }
+        }
+    }
+    Some(-1)
+}
+
 pub(crate) fn contains(text: &str, part: &str) -> Option<bool> {
     if part.is_empty() {
         return Some(true);
     }
-    place(text, part).map(|at| at.is_some())
+    place(text, part)
+        .map(|at| at.is_some())
+        .or_else(|| unicode_find(text, part, 0).map(|at| at >= 0))
 }
 
 pub(crate) fn find(text: &str, part: &str, start: usize) -> Option<i64> {
@@ -140,24 +182,63 @@ pub(crate) fn find(text: &str, part: &str, start: usize) -> Option<i64> {
         return count(text).map(|count| if start > count { -1 } else { start as i64 });
     }
     if start == 0 {
-        return match place(text, part)? {
-            Some(at) => count(&text[..at]).map(|count| count as i64),
-            None => Some(-1),
+        return match place(text, part) {
+            Some(Some(at)) => count(&text[..at]).map(|count| count as i64),
+            Some(None) => Some(-1),
+            None => unicode_find(text, part, 0),
         };
     }
-    if !single(text) || !kept(part) {
+    if single(text) && kept(part) {
+        let Some(from) = offset(text, start) else {
+            return Some(-1);
+        };
+        let found = position(&text[from..], part);
+        return Some(found.map_or(-1, |at| (start + length(&text[from..from + at])) as i64));
+    }
+    unicode_find(text, part, start)
+}
+
+fn unicode_borders(text: &str, part: &str, is_end: bool) -> Option<bool> {
+    if part.is_empty() {
+        return Some(true);
+    }
+    if text.len() > MAX_BYTES || part.len() > MAX_BYTES {
         return None;
     }
-    let Some(from) = offset(text, start) else {
-        return Some(-1);
-    };
-    let found = position(&text[from..], part);
-    Some(found.map_or(-1, |at| (start + length(&text[from..from + at])) as i64))
+    if is_end {
+        let part_count = characters(part).count();
+        let mut lead = characters(text);
+        for _ in 0..part_count {
+            if lead.next().is_none() {
+                return Some(false);
+            }
+        }
+        let mut trail = characters(text);
+        while lead.next().is_some() {
+            trail.next();
+        }
+        Some(
+            trail
+                .zip(characters(part))
+                .all(|(actual, expected)| loom_strings::equal(actual, expected)),
+        )
+    } else {
+        let mut hay = characters(text);
+        for expected in characters(part) {
+            let Some(actual) = hay.next() else {
+                return Some(false);
+            };
+            if !loom_strings::equal(actual, expected) {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
 }
 
 pub(crate) fn borders(text: &str, part: &str, is_end: bool) -> Option<bool> {
     if !is_compared_by_bytes(text, part) {
-        return None;
+        return unicode_borders(text, part, is_end);
     }
     let (rest, edge) = if is_end {
         let rest = text.strip_suffix(part);
@@ -193,7 +274,7 @@ pub(crate) fn trimmed(text: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_BYTES, has_one_spelling, position};
+    use super::{MAX_BYTES, contains, contains_lowered, find, find_lowered, has_one_spelling, position, unicode_find};
     use crate::binary::Constants;
     use crate::builtin_table::call;
     use crate::builtins::batch::{Request, finish};
@@ -207,6 +288,12 @@ mod tests {
         "и\u{306}", "ё", "Й", "日", "本", "か\u{3099}", "が", "ع", "ا", "آ", "ह\u{93f}", "한", "\u{1112}\u{1161}\u{11ab}",
         "\u{212a}", "\u{37e}", "\u{2028}", "\u{a0}", "\u{ad}", "\u{200d}", "👍", "👍🏽", "👩\u{200d}👧", "🇺🇦", "🇺",
         "☀\u{fe0f}", "ß", "\u{600}", "\u{f860}", "क", "\u{94d}", "\u{1100}", "น้ำ", "ำ",
+    ];
+
+    #[rustfmt::skip]
+    const SEARCHED: [&str; 36] = [
+        "a", "A", "m", "M", "k", "K", "i", "I", "п", "П", "р", "Р", "и", "И", "й", "Й", " ", "[", "@", "1", "日", "ع",
+        "\u{130}", "ё", "Ё", "ß", "ẞ", "Å", "\u{11}", "\u{212a}", "\u{301}", "\u{306}", "🎉", "👩", "\u{200d}", "Ⓜ",
     ];
 
     struct Random(u64);
@@ -299,6 +386,58 @@ mod tests {
                     "{op} {source:?} {part:?} {numbers:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_search_that_lowers_on_its_way_answers_like_one_in_lowered_text() {
+        let mut random = Random(0x9e37_79b9_7f4a_7c15);
+        let mut answers = 0;
+        for round in 0..20_000 {
+            let pieces = [&SEARCHED[..22], &SEARCHED, &SEARCHED[32..], &PIECES][round % 4];
+            let source = random.text([6, 30, 200][round % 3], pieces);
+            let mut arena = Arena::default();
+            let constants = Constants::default();
+            let text = arena.push_text(&source).unwrap();
+            let whole = call(&constants, &mut arena, 3, &[text]).unwrap();
+            let values = Values {
+                constants: &constants,
+                arena: &arena,
+            };
+            let lowered = values.text(whole).unwrap();
+            let part: String = if round % 5 == 0 {
+                random.text(2, &SEARCHED)
+            } else {
+                let letters = lowered.chars().skip(random.below(lowered.len() + 1));
+                letters.take(1 + random.below(4)).collect()
+            };
+            let needle = arena.push_text(&part).unwrap();
+            for (op, found) in [
+                (11, contains_lowered(&source, &part).map(Value::Bool)),
+                (74, find_lowered(&source, &part).map(Value::Int)),
+            ] {
+                if let Some(found) = found {
+                    answers += 1;
+                    let expected = call(&constants, &mut arena, op, &[whole, needle]);
+                    assert_eq!(expected, Ok(found), "{op} {source:?} {part:?}");
+                }
+            }
+        }
+        assert!(answers > 5_000, "{answers}");
+    }
+
+    #[test]
+    fn a_search_that_lowers_on_its_way_leaves_hard_texts_alone() {
+        let near = "a".repeat(20) + "b" + &"a".repeat(20);
+        for (text, part) in [
+            ("a".repeat(MAX_BYTES).as_str(), near.as_str()),
+            (&"a".repeat(MAX_BYTES + 1), "b"),
+            ("\u{212a}", "k"),
+            ("Ⓜ\u{200d}👩", "👩"),
+            ("Aé", "é"),
+            ("a", "A"),
+        ] {
+            assert_eq!(contains_lowered(text, part), None);
         }
     }
 
@@ -401,6 +540,143 @@ mod tests {
     }
 
     #[test]
+    fn unicode_borders_handle_prefix_and_suffix_like_swift() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let prefix_cases = [
+            ("café", "cafe\u{301}", true),
+            ("cafe\u{301}", "café", true),
+            ("e\u{301}", "e", false),
+            ("e\u{301}", "\u{301}", false),
+            ("\u{301}a", "\u{301}", true),
+            ("a\u{301}", "\u{301}", false),
+            ("\u{301}\u{302}", "\u{301}", false),
+            ("привет", "при", true),
+            ("йод", "и\u{306}о", true),
+            ("йод", "и", false),
+            ("한글", "\u{1112}\u{1161}\u{11ab}", true),
+            ("\u{1112}\u{1161}\u{11ab}글", "한", true),
+            ("\u{1100}\u{1161}", "\u{1100}", false),
+            ("\u{1100}\u{1161}", "\u{ac00}", true),
+            ("\u{37e}ok", ";", true),
+            (";ok", "\u{37e}", true),
+            ("\u{212a}abc", "K", true),
+            ("\u{1d15e}x", "\u{1d157}\u{1d165}", true),
+            ("\u{00c5}x", "\u{212b}", true),
+            ("e\u{301}\u{323}", "e\u{323}\u{301}", true),
+            ("e\u{301}\u{302}", "e\u{302}\u{301}", false),
+            ("🇺🇸abc", "🇺", false),
+            ("🇺🇸abc", "🇺🇸", true),
+            ("👍🏽ok", "👍", false),
+            ("👍🏽ok", "👍🏽", true),
+            ("a\r\n", "a\r", false),
+            ("a\r\n", "\n", false),
+            ("a\r\n", "\r\n", false),
+            ("\r\n\r", "\r\n", true),
+            ("a\r\n\u{301}", "a\r\n", true),
+            ("a\r\n\u{301}", "a\r", false),
+            ("é\u{600}", "é", true),
+            ("\u{600}é", "\u{600}", false),
+            ("e\u{301}\u{200c}", "e\u{301}", false),
+            ("e\u{301}\u{200d}", "e\u{301}", false),
+            ("น้ำ", "น้", false),
+            ("", "", true),
+            ("abc", "", true),
+            ("", "a", false),
+            ("a", "ab", false),
+        ];
+        for (source, part, expected) in prefix_cases {
+            assert_eq!(
+                super::borders(source, part, false),
+                Some(expected),
+                "prefix {source:?} {part:?}"
+            );
+            let s = arena.push_text(source).unwrap();
+            let p = arena.push_text(part).unwrap();
+            assert_eq!(
+                crate::builtins::call(&constants, &mut arena, 46, &[s, p]),
+                Ok(Value::Bool(expected)),
+                "op 46 {source:?} {part:?}"
+            );
+            assert_eq!(
+                call(&constants, &mut arena, 46, &[s, p]),
+                Ok(Value::Bool(expected)),
+                "table op 46 {source:?} {part:?}"
+            );
+        }
+        let suffix_cases = [
+            ("café", "cafe\u{301}", true),
+            ("café", "e\u{301}", true),
+            ("cafe\u{301}", "é", true),
+            ("e\u{301}", "e", false),
+            ("e\u{301}", "\u{301}", false),
+            ("a\u{301}", "\u{301}", false),
+            ("привет", "вет", true),
+            ("мой", "ои\u{306}", true),
+            ("мой", "и", false),
+            ("한글", "\u{1100}\u{1173}\u{11af}", true),
+            ("글\u{1112}\u{1161}\u{11ab}", "한", true),
+            ("ok\u{37e}", ";", true),
+            ("ok;", "\u{37e}", true),
+            ("abc\u{212a}", "K", true),
+            ("x\u{1d15e}", "\u{1d157}\u{1d165}", true),
+            ("e\u{301}\u{323}", "e\u{323}\u{301}", true),
+            ("e\u{301}\u{302}", "e\u{302}\u{301}", false),
+            ("abc🇺🇸", "🇸", false),
+            ("abc🇺🇸", "🇺🇸", true),
+            ("🇺🇸🇺🇦", "🇦🇺", false),
+            ("🇺🇸🇺🇦", "🇺🇦", true),
+            ("ok👍🏽", "👍", false),
+            ("ok👍🏽", "🏽", false),
+            ("ok👍🏽", "👍🏽", true),
+            ("a\r\n", "\n", false),
+            ("a\r\n", "\r\n", true),
+            ("\r\nb", "\nb", false),
+            ("\r\n\r", "\r\n", false),
+            ("a\r\n\u{301}", "\r\n", false),
+            ("\u{600}é", "é", false),
+            ("é\u{600}", "\u{600}", true),
+            ("é\u{600}", "", true),
+            ("", "", true),
+            ("abc", "", true),
+            ("", "é", false),
+        ];
+        for (source, part, expected) in suffix_cases {
+            assert_eq!(
+                super::borders(source, part, true),
+                Some(expected),
+                "suffix {source:?} {part:?}"
+            );
+            let s = arena.push_text(source).unwrap();
+            let p = arena.push_text(part).unwrap();
+            assert_eq!(
+                crate::builtins::call(&constants, &mut arena, 47, &[s, p]),
+                Ok(Value::Bool(expected)),
+                "op 47 {source:?} {part:?}"
+            );
+            assert_eq!(
+                call(&constants, &mut arena, 47, &[s, p]),
+                Ok(Value::Bool(expected)),
+                "table op 47 {source:?} {part:?}"
+            );
+        }
+        let max_decomposed = "e\u{301}".repeat(MAX_BYTES / 3);
+        let over_decomposed = "e\u{301}".repeat(MAX_BYTES / 3 + 1);
+        let over_ascii = "a".repeat(MAX_BYTES + 1);
+        for is_end in [false, true] {
+            assert_eq!(super::borders(&max_decomposed, "é", is_end), Some(true));
+            assert_eq!(super::borders(&over_decomposed, "é", is_end), None);
+            assert_eq!(super::borders("é", &over_decomposed, is_end), None);
+            assert_eq!(super::borders(&over_ascii, "é", is_end), None);
+        }
+        let over = arena.push_text(&over_decomposed).unwrap();
+        let needle = arena.push_text("é").unwrap();
+        for op in [46, 47] {
+            assert!(crate::builtins::call(&constants, &mut arena, op, &[over, needle]).is_err());
+        }
+    }
+
+    #[test]
     fn letters_inside_other_letters_are_passed_over() {
         let constants = Constants::default();
         for count in [1, 7, 8, 9, 30] {
@@ -416,5 +692,122 @@ mod tests {
                 assert_eq!(found, Ok(Value::Bool(false)));
             }
         }
+    }
+
+    #[test]
+    fn unicode_find_and_contains_match_swift_clusters() {
+        let cases = [
+            ("café", "cafe\u{301}", 0, Some(0), Some(true)),
+            ("café", "e\u{301}", 0, Some(3), Some(true)),
+            ("cafe\u{301}", "é", 0, Some(3), Some(true)),
+            ("cafe\u{301}", "é", 3, Some(3), Some(true)),
+            ("cafe\u{301}", "é", 4, Some(-1), Some(false)),
+            ("йод", "и\u{306}о", 0, Some(0), Some(true)),
+            ("аи\u{306}од", "йо", 0, Some(1), Some(true)),
+            ("аи\u{306}од", "йо", 1, Some(1), Some(true)),
+            ("аи\u{306}од", "йо", 2, Some(-1), Some(false)),
+            ("한글", "\u{1112}\u{1161}\u{11ab}", 0, Some(0), Some(true)),
+            ("a\u{1112}\u{1161}\u{11ab}b", "한", 0, Some(1), Some(true)),
+            ("a\u{1112}\u{1161}\u{11ab}b", "b", 2, Some(2), Some(true)),
+            ("a\u{1112}\u{1161}\u{11ab}b", "b", 3, Some(-1), Some(false)),
+            ("a\u{37e}b", ";", 0, Some(1), Some(true)),
+            ("a;b", "\u{37e}", 0, Some(1), Some(true)),
+            ("a;b", "\u{37e}", 2, Some(-1), Some(false)),
+            ("e\u{301}", "e", 0, Some(-1), Some(false)),
+            ("e\u{301}", "\u{301}", 0, Some(-1), Some(false)),
+            ("a\u{323}\u{301}", "a\u{301}\u{323}", 0, Some(0), Some(true)),
+            ("a\u{300}\u{301}", "a\u{301}\u{300}", 0, Some(-1), Some(false)),
+            ("🇺🇸", "🇺", 0, Some(-1), Some(false)),
+            ("a🇺🇸b", "🇺🇸", 1, Some(1), Some(true)),
+            ("a🇺🇸b", "🇺🇸", 2, Some(-1), Some(false)),
+            ("🇺🇦🇺🇸", "🇦🇺", 0, Some(-1), Some(false)),
+            ("👩\u{200d}👧", "👩", 0, Some(-1), Some(false)),
+            ("👩\u{200d}👧", "👧", 0, Some(-1), Some(false)),
+            ("a👩\u{200d}👧b", "👩\u{200d}👧", 1, Some(1), Some(true)),
+            ("a\r\nb", "\r", 0, Some(-1), Some(false)),
+            ("a\r\nb", "\n", 0, Some(-1), Some(false)),
+            ("a\r\nb", "\r\n", 0, Some(1), Some(true)),
+            ("a\r\nb", "b", 1, Some(2), Some(true)),
+            ("a\r\nb", "b", 3, Some(-1), Some(false)),
+            ("café", "", 0, Some(0), Some(true)),
+            ("café", "", 4, Some(4), Some(true)),
+            ("café", "", 5, Some(-1), Some(true)),
+            ("a\u{1100}\u{1161}", "", 2, Some(2), Some(true)),
+            ("a\u{1100}\u{1161}", "", 3, Some(-1), Some(true)),
+            ("ééé", "e\u{301}é", 0, Some(0), Some(true)),
+            ("ééé", "e\u{301}é", 1, Some(1), Some(true)),
+            ("ééé", "e\u{301}é", 2, Some(-1), Some(false)),
+            ("\u{600}é", "é", 0, Some(-1), Some(false)),
+            ("a\u{1d15e}", "\u{1d157}\u{1d165}", 0, Some(1), Some(true)),
+            ("abab", "ab", 1, Some(2), Some(true)),
+            ("aab", "ab", 0, Some(1), Some(true)),
+            ("", "", 0, Some(0), Some(true)),
+            ("", "", 1, Some(-1), Some(true)),
+            ("", "é", 0, Some(-1), Some(false)),
+        ];
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        for (text, part, start, expected_find, expected_contains) in cases {
+            assert_eq!(
+                unicode_find(text, part, start),
+                expected_find,
+                "unicode_find({text:?}, {part:?}, {start})"
+            );
+            assert_eq!(
+                find(text, part, start),
+                expected_find,
+                "find({text:?}, {part:?}, {start})"
+            );
+            if start == 0 {
+                assert_eq!(
+                    contains(text, part),
+                    expected_contains,
+                    "contains({text:?}, {part:?})"
+                );
+            }
+            let h = arena.push_text(text).unwrap();
+            let n = arena.push_text(part).unwrap();
+            assert_eq!(
+                crate::builtins::call(&constants, &mut arena, 74, &[h, n, Value::Int(start as i64)]),
+                Ok(Value::Int(expected_find.unwrap())),
+                "builtins op 74 ({text:?}, {part:?}, {start})"
+            );
+            assert_eq!(
+                call(&constants, &mut arena, 74, &[h, n, Value::Int(start as i64)]),
+                Ok(Value::Int(expected_find.unwrap())),
+                "table op 74 ({text:?}, {part:?}, {start})"
+            );
+            if start == 0 {
+                assert_eq!(
+                    crate::builtins::call(&constants, &mut arena, 11, &[h, n]),
+                    Ok(Value::Bool(expected_contains.unwrap())),
+                    "builtins op 11 ({text:?}, {part:?})"
+                );
+                assert_eq!(
+                    call(&constants, &mut arena, 11, &[h, n]),
+                    Ok(Value::Bool(expected_contains.unwrap())),
+                    "table op 11 ({text:?}, {part:?})"
+                );
+            }
+        }
+        let within = "e\u{301}".repeat(MAX_BYTES / 3);
+        assert!(within.len() <= MAX_BYTES);
+        assert_eq!(unicode_find(&within, "é", 10), Some(10));
+        assert_eq!(find(&within, "é", 10), Some(10));
+        assert_eq!(contains(&within, "é"), Some(true));
+        let over = "e\u{301}".repeat(MAX_BYTES / 3 + 1);
+        assert!(over.len() > MAX_BYTES);
+        assert_eq!(unicode_find(&over, "é", 0), None);
+        assert_eq!(find(&over, "é", 0), None);
+        assert_eq!(find(&over, "é", 1), None);
+        assert_eq!(contains(&over, "é"), None);
+        assert_eq!(unicode_find("é", &over, 0), None);
+        assert_eq!(find("é", &over, 0), None);
+        assert_eq!(contains("é", &over), None);
+        let over_h = arena.push_text(&over).unwrap();
+        let needle = arena.push_text("é").unwrap();
+        assert!(crate::builtins::call(&constants, &mut arena, 11, &[over_h, needle]).is_err());
+        assert!(crate::builtins::call(&constants, &mut arena, 74, &[over_h, needle, Value::Int(0)]).is_err());
+        assert!(crate::builtins::call(&constants, &mut arena, 74, &[over_h, needle, Value::Int(1)]).is_err());
     }
 }

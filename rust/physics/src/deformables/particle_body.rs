@@ -732,24 +732,10 @@ impl ParticleBody {
         if !can_tear {
             if !self.has_pins {
                 let half_stiff = self.stiffness * 0.5;
-                for i in 0..self.edges.len() {
-                    let edge = self.edges[i];
-                    if !edge.intact {
-                        continue;
-                    }
-                    let ia = edge.a;
-                    let ib = edge.b;
-                    let a = self.positions[ia];
-                    let b = self.positions[ib];
-                    let delta = b - a;
-                    let dist_sq = delta.len_sq();
-                    let distance = dist_sq.sqrt();
-                    if distance <= 0.000001 {
-                        continue;
-                    }
-                    let correction = delta * ((distance - edge.length) * half_stiff / distance);
-                    self.positions[ia] = a + correction;
-                    self.positions[ib] = b - correction;
+                if self.kind == ParticleKind::Cloth {
+                    Self::solve_free_edges::<false>(&self.edges, &mut self.positions, half_stiff);
+                } else {
+                    Self::solve_free_edges::<true>(&self.edges, &mut self.positions, half_stiff);
                 }
             } else {
                 for i in 0..self.edges.len() {
@@ -788,6 +774,37 @@ impl ParticleBody {
             self.tear_ratio,
             &mut self.positions,
         );
+    }
+
+    fn solve_free_edges<const CHAINED: bool>(
+        edges: &[ParticleEdge],
+        positions: &mut [V3],
+        half_stiff: f32,
+    ) {
+        let (mut carried, mut held) = (usize::MAX, V3::ZERO);
+        for edge in edges {
+            if !edge.intact {
+                continue;
+            }
+            let ia = edge.a;
+            let ib = edge.b;
+            let a = if CHAINED && ia == carried {
+                held
+            } else {
+                positions[ia]
+            };
+            let b = positions[ib];
+            let delta = b - a;
+            let dist_sq = delta.len_sq();
+            let distance = dist_sq.sqrt();
+            if distance <= 0.000001 {
+                continue;
+            }
+            let correction = delta * ((distance - edge.length) * half_stiff / distance);
+            positions[ia] = a + correction;
+            (carried, held) = (ib, b - correction);
+            positions[ib] = held;
+        }
     }
 
     fn solve_tearing_edges(

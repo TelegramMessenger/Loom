@@ -1,11 +1,15 @@
 import argparse
-import io
 import os
 import random
+import re
 import struct
 import subprocess
-import tarfile
+from array import array
+from itertools import chain
 from pathlib import Path
+from tempfile import TemporaryFile
+
+from swift_clock import build_swift_clock
 
 parser = argparse.ArgumentParser(description="Compare Rust and Swift animation clock results by the bits of every number.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
@@ -15,25 +19,9 @@ args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-last_with_swift_timeline = "f4b8d98af"
-archive = subprocess.check_output(["git", "archive", last_with_swift_timeline, "Sources/LoomGeometry", "Sources/LoomCoreAnimation"], cwd=crate.parents[1])
-tarfile.open(fileobj=io.BytesIO(archive)).extractall(out / "swift", filter="data")
-sources = out / "swift" / "Sources"
-reference = out / "main.swift"
-reference.write_text((crate / "reference.swift").read_text())
-env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"), RUSTFLAGS="-C overflow-checks=on")
-swiftc = os.environ.get("SWIFTC", "swiftc")
-module = out / "LoomGeometry.swiftmodule"
-obj = out / "geometry.o"
-swift_program = out / "swift-reference"
+swift_program = build_swift_clock(out, "reference.swift", "swift-reference")
 rust_program = out / "target" / "release" / "examples" / "compare"
-flags = ["-O", "-wmo", "-package-name", "Loom", "-module-cache-path", str(out / "modules")]
-exports = out / "exports.swift"
-exports.write_text("#if canImport(CoreGraphics)\n@_exported import CoreGraphics\n#endif\n")
-subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", "LoomGeometry",
-                "-emit-module-path", module, *sorted((sources / "LoomGeometry").glob("*.swift")), exports, "-o", obj], check=True, cwd=out)
-subprocess.run([swiftc, *flags, "-I", out, *sorted((sources / "LoomCoreAnimation").glob("*.swift")), reference, obj, "-o", swift_program],
-               check=True, cwd=out)
+env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"), RUSTFLAGS="-C overflow-checks=on")
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                env=env, check=True)
 
@@ -339,31 +327,12 @@ def case_registry():
 
 
 CASES = [case_timing, case_spring, case_bezier, case_settling, case_residual, case_track, case_stroke, case_pacer, case_policy, case_timeline, case_registry]
-lines = []
-for make in CASES:
-    lines.extend(make() for _ in range(args.random))
-lines.extend(case_groups() for _ in range(args.grouped))
-rng.shuffle(lines)
-
-def run(program, inputs):
-    return subprocess.run([program], input="\n".join(inputs) + "\n", capture_output=True, text=True)
+BATCH_SIZE = 4096
 
 
-swift_run = run(swift_program, lines)
-if swift_run.returncode:
-    low, high = 0, len(lines)
-    while high - low > 1:
-        middle = (low + high) // 2
-        if run(swift_program, lines[low:middle]).returncode:
-            high = middle
-        else:
-            low = middle
-    raise SystemExit(f"Swift stopped on: {lines[low]}")
-rust_run = run(rust_program, lines)
-if rust_run.returncode:
-    raise SystemExit(f"Rust stopped: {rust_run.stderr[:300]}")
-swift_lines, rust_lines = swift_run.stdout.split("\n"), rust_run.stdout.split("\n")
-import re
+def run(program: Path, inputs: list[str]) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run([program], input=("\n".join(inputs) + "\n").encode("ascii"), capture_output=True, check=False)
+
 
 # A NaN keeps the sign and payload of whichever operand the machine code reads first, and that order is the compiler's choice. No program can tell two NaNs apart, so all NaNs count as one here; every other bit is compared.
 def canonical(line):
@@ -374,19 +343,85 @@ def canonical(line):
     return re.sub(r"\b[0-9a-f]{8}\b", lambda m: "nan" if (int(m.group(0), 16) >> 23) & 0xFF == 0xFF and int(m.group(0), 16) & 0x7FFFFF else m.group(0), line)
 
 
-differences = 0
-for index, (line, swift, rust) in enumerate(zip(lines, swift_lines, rust_lines)):
-    if canonical(swift) != canonical(rust):
-        differences += 1
-        if differences <= 8:
-            a, b = canonical(swift).split(" "), canonical(rust).split(" ")
-            at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-            print("DIFFERENT", line[:200], "\n  at token", at, "\n  swift", " ".join(a[max(0, at - 6):at + 4]), "\n  rust ", " ".join(b[max(0, at - 6):at + 4]))
-assert len(swift_lines) == len(rust_lines), (len(swift_lines), len(rust_lines))
-moving = sum(1 for line, swift in zip(lines, swift_lines) if line.startswith("timeline") and re.search(r" u [1-9]", swift))
-settled = sum(1 for line, swift in zip(lines, swift_lines) if line.startswith("timeline") and re.search(r" k [1-9][0-9]* [0-9]+ 1", swift))
-cut = sum(1 for line, swift in zip(lines, swift_lines) if line.startswith("timeline") and re.search(r" k [1-9][0-9]* [0-9]+ 0", swift))
-print(f"timeline runs that moved a value: {moving}, finished a change: {settled}, cancelled or replaced one: {cut}")
-print(f"{len(lines)} inputs, {len(lines)} comparisons, {differences} differences")
+def compare_batch(lines: list[str], differences: int) -> tuple[int, int, int, int]:
+    swift_run = run(swift_program, lines)
+    if swift_run.returncode:
+        low, high = 0, len(lines)
+        while high - low > 1:
+            middle = (low + high) // 2
+            if run(swift_program, lines[low:middle]).returncode:
+                high = middle
+            else:
+                low = middle
+        stderr = swift_run.stderr.decode("utf-8", errors="replace")
+        details = f"Swift stopped (exit {swift_run.returncode}): {stderr}"
+        if run(swift_program, lines[low:high]).returncode == swift_run.returncode:
+            raise SystemExit(f"Swift stopped on: {lines[low]}\n{details}")
+        raise SystemExit(details)
+    rust_run = run(rust_program, lines)
+    if rust_run.returncode:
+        raise SystemExit(f"Rust stopped: {rust_run.stderr[:300].decode('utf-8', errors='replace')}")
+    if not swift_run.stdout.endswith(b"\n") or not rust_run.stdout.endswith(b"\n"):
+        raise SystemExit("Expected a complete final result from both Swift and Rust")
+    swift_lines = swift_run.stdout.decode("utf-8").replace("\r\n", "\n").split("\n")[:-1]
+    rust_lines = rust_run.stdout.decode("utf-8").replace("\r\n", "\n").split("\n")[:-1]
+    if len(swift_lines) != len(lines) or len(rust_lines) != len(lines):
+        raise SystemExit(
+            f"Expected {len(lines)} results, got {len(swift_lines)} from Swift and {len(rust_lines)} from Rust"
+        )
+
+    moving = settled = cut = 0
+    for line, swift, rust in zip(lines, swift_lines, rust_lines, strict=True):
+        if swift != rust:
+            a, b = canonical(swift), canonical(rust)
+            if a != b:
+                differences += 1
+                if differences <= 8:
+                    a, b = a.split(" "), b.split(" ")
+                    at = next(
+                        (i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y),
+                        min(len(a), len(b)),
+                    )
+                    print(
+                        "DIFFERENT",
+                        line[:200],
+                        "\n  at token",
+                        at,
+                        "\n  swift",
+                        " ".join(a[max(0, at - 6) : at + 4]),
+                        "\n  rust ",
+                        " ".join(b[max(0, at - 6) : at + 4]),
+                    )
+        if line.startswith("timeline"):
+            moving += bool(re.search(r" u [1-9]", swift))
+            settled += bool(re.search(r" k [1-9][0-9]* [0-9]+ 1", swift))
+            cut += bool(re.search(r" k [1-9][0-9]* [0-9]+ 0", swift))
+    return differences, moving, settled, cut
+
+
+differences = moving = settled = cut = 0
+with TemporaryFile(dir=out) as inputs:
+    case_offsets = array("Q")
+    cases = chain(
+        (make() for make in CASES for _ in range(args.random)),
+        (case_groups() for _ in range(args.grouped)),
+    )
+    for line in cases:
+        case_offsets.append(inputs.tell())
+        inputs.write((line + "\n").encode("ascii"))
+    rng.shuffle(case_offsets)
+    for start in range(0, len(case_offsets), BATCH_SIZE):
+        lines = []
+        for offset in case_offsets[start : start + BATCH_SIZE]:
+            inputs.seek(offset)
+            lines.append(inputs.readline().decode("ascii").removesuffix("\n"))
+        differences, batch_moving, batch_settled, batch_cut = compare_batch(lines, differences)
+        moving += batch_moving
+        settled += batch_settled
+        cut += batch_cut
+print(
+    f"timeline runs that moved a value: {moving}, finished a change: {settled}, cancelled or replaced one: {cut}"
+)
+print(f"{len(case_offsets)} inputs, {len(case_offsets)} comparisons, {differences} differences")
 if differences:
     raise SystemExit("ERROR: Rust and Swift differ")

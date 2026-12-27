@@ -591,6 +591,64 @@ fn inline_image_uses_its_shaped_run_and_only_one_appearance_fade() {
 }
 
 #[test]
+fn a_tab_marker_is_drawn_by_the_lens_program_and_flat_without_transparency() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Scene, Shell, Step, TabLook};
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageSurface, Size};
+    let hex = include_str!("../runtime/tests/fixtures/tab-group.txt").trim();
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut measure = DesktopMeasurer::new(1.);
+    let surface = PageSurface {
+        viewport: Size { width: 440., height: 100. },
+        now: 0.,
+        ..PageSurface::default()
+    };
+    let page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let frame = Frame { x: 24., y: 14., width: 98., height: 40. };
+    let mut scene = Scene::default();
+    scene.commands.push(SceneCommand {
+        element: 0,
+        instance: 0,
+        step: Step::Fill {
+            shell: Shell { frame, radii: [20.; 4], smooth: true },
+            color: [0., 0., 0., 0.08],
+        },
+    });
+    let look = TabLook {
+        command: 0,
+        frame,
+        bar: Frame { x: 20., y: 10., width: 400., height: 48. },
+        size: [frame.width, frame.height],
+        optics: 0.,
+        lift: 0.,
+        opacity: 1.,
+        dark: false,
+        whole: false,
+    };
+    let mut drawn = |looks: &[TabLook], alpha, reduced| {
+        scene.tabs = looks.to_vec();
+        scene.set_reduced_transparency(reduced);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 440., 100.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), true);
+        let frame = RuntimeFrame { display: snapshot.display, resources: &Fixture::default() };
+        scene_batch::page(&mut batch, frame, &scene, Affine::IDENTITY, alpha).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let is_glass: Vec<_> = built.items().iter().map(|item| matches!(item.shape, Shape::Glass(_))).collect();
+        is_glass
+    };
+    assert_eq!(drawn(&[look], 1., false), [true]);
+    assert_eq!(drawn(&[TabLook { optics: 1., lift: 1., ..look }], 1., false), [true, true]);
+    assert_eq!(drawn(&[], 1., false), [false]);
+    assert_eq!(drawn(&[look], 1., true), [false]);
+    assert_eq!(drawn(&[look], 0.5, false), [false]);
+}
+
+#[test]
 fn flat_glass_respects_the_view_corners_and_force_blur_tint() {
     use loom_render::{glass::Panel, runtime::Theme};
     let _guard = media::tests::exclusive();
@@ -790,6 +848,7 @@ fn path_mask_keeps_child_fills_grouped_like_swift() {
     let build = |child_element: u32| {
         let mut scene = Scene::default();
         scene.masks.push(MaskOperand::Path {
+            trim: None,
             data: "M0 3C0 1.34314575 1.34314575 0 3 0L3 40C1.34314575 40 0 38.65685425 0 37Z".into(),
             outline: Vec::new(),
             stroke: 0.,
@@ -906,6 +965,51 @@ fn fractional_path_keeps_own_offset_after_transform() {
 }
 
 #[test]
+fn icons_of_a_moved_or_scaled_page_lie_where_an_unmoved_page_draws_them() {
+    use super::super::super as host;
+    use loom_render::search_icon::{IconMark, SearchIcon};
+    struct Icons([IconMark; 1]);
+    impl loom_render::runtime::Bindings for Icons {
+        fn text(&self, _: &DisplayLayer, _: Frame, _: Rgba, _: Align) -> Result<&[TextLine], Error> {
+            Ok(&[])
+        }
+        fn text_icons(&self, _: &DisplayLayer) -> Result<&[IconMark], Error> {
+            Ok(&self.0)
+        }
+    }
+    let full = Frame { x: 0., y: 0., width: 400., height: 400. };
+    let mut display = Display::default();
+    display.layers.push(DisplayLayer { instance: 0, element: 0, clip: full, frame: full, opacity: 1., ops: 0 });
+    display.ops.push(Op::Text { frame: full, color: [1.; 4], align: Align::Start });
+    let outlines = |icon, frame, outer| {
+        let resources = Icons([IconMark { icon, frame, color: 0x112233ff }]);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 400., 400.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        let page = RuntimeFrame { display: &display, resources: &resources };
+        runtime_batch::layers(&mut batch, page, TableRange { start: 0, count: 1 }, 1., outer).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let drawn = built.items().iter().filter_map(|item| match &item.shape {
+            Shape::Path(outline, _) => Some((outline.contours.style, outline.contours.steps.clone())),
+            _ => None,
+        });
+        drawn.collect::<Vec<_>>()
+    };
+    for icon in [SearchIcon::Magnifier, SearchIcon::Clear] {
+        for (zoom, step) in [1., 0.5].into_iter().flat_map(|zoom| (0..32).map(move |step| (zoom, f64::from(step)))) {
+            let (x, y, side) = (step * 3.7, step * 0.9, 13.);
+            let outer = Affine { a: zoom, d: zoom, tx: 20.3, ty: 6.7, ..Affine::IDENTITY };
+            let shown = Frame { x: x * zoom + 20.3, y: y * zoom + 6.7, width: side * zoom, height: side * zoom };
+            let moved = outlines(icon, Frame { x, y, width: side, height: side }, Some(outer));
+            assert_eq!(moved.len(), if icon == SearchIcon::Magnifier { 2 } else { 1 });
+            assert!(moved == outlines(icon, shown, None), "{icon:?} {zoom} {step}");
+        }
+    }
+}
+
+#[test]
 fn fractional_and_radial_blended_fills_mix_in_a_layer() {
     use super::super::super as host;
     use loom_render::drawing::{Command as SceneCommand, Effect, GradientShape, Mixing, Scene, SceneGradient, Shell, Step};
@@ -998,6 +1102,7 @@ fn moving_masked_fill_uses_a_mask_group() {
     let grouped = |layout: &PageLayout, element: u32| {
         let mut scene = Scene::default();
         scene.masks.push(MaskOperand::Path {
+            trim: None,
             data: "M0 0L16 0L16 16L0 16Z".into(),
             outline: Vec::new(),
             stroke: 0.,
@@ -1060,10 +1165,14 @@ fn moving_masked_fill_uses_a_mask_group() {
     assert!(grouped(snapshot.layout, element));
 }
 
-#[test]
-fn fractional_picture_content_draws_through_a_turned_layer() {
+fn picture_has_shape(
+    effect: loom_render::drawing::Effect,
+    fractional: bool,
+    alpha: f64,
+    matches: impl Fn(&Shape) -> bool,
+) -> bool {
     use super::super::super as host;
-    use loom_render::drawing::{Command as SceneCommand, Effect, Op, Scene, Step};
+    use loom_render::drawing::{Command as SceneCommand, Op, Scene, Step};
     use loom_render::list::{BoxShape, Command as DrawCommand, Picture};
     use loom_render::runtime::PageLayout;
     struct PictureRef {
@@ -1086,61 +1195,122 @@ fn fractional_picture_content_draws_through_a_turned_layer() {
     let pixels = [255u8; 16];
     let decoded = resources::DecodedPicture::rgba(2, 2, &pixels).unwrap();
     let handle = decoded.handle().unwrap();
-    let uses_turn = |fractional: bool| {
-        let mut layout = PageLayout::default();
-        let element = layout.layout.tree.create_default(loom_render::Kind::Image);
-        let frame = Frame { x: 4., y: 4., width: 20., height: 20. };
-        layout.layout.tree.nodes[element as usize].frame = frame;
-        if fractional {
-            let mut style = layout.layout.tree.style(element).clone();
-            style.set_flag(1 << 2, true);
-            layout.layout.tree.set_style(element, style);
-        }
-        let resources = PictureRef {
-            layout,
-            pictures: [Picture {
-                handle,
-                time: 0.,
-                shape: BoxShape { frame, ..Default::default() },
-                image: frame,
-                tint: None,
-                opacity: 1.,
-                grows: 1.,
-            }],
-        };
-        let mut scene = Scene::default();
-        scene.commands.push(SceneCommand {
-            element,
-            instance: 0,
-            step: Step::Group {
-                effect: Effect::Transform(loom_render::drawing::Affine::moved(0.41, 1.12)),
-                end: 2,
-            },
-        });
-        scene.commands.push(SceneCommand {
-            element,
-            instance: 0,
-            step: Step::Content(Op::Picture { frame, radius: 0. }),
-        });
-        let display = Display::default();
-        let mut local = Stage::default();
-        host::swap(&mut local);
-        host::begin(rect(0., 0., 40., 40.), 1.);
-        let mut batch = Batch::new(DisplayList::default(), false);
-        scene_batch::page(
-            &mut batch,
-            RuntimeFrame { display: &display, resources: &resources },
-            &scene,
-            Affine::IDENTITY,
-            1.,
-        )
-        .unwrap();
-        let built = host::end();
-        host::swap(&mut local);
-        built.items().iter().any(|item| matches!(item.shape, Shape::Turned(..)))
+    let mut layout = PageLayout::default();
+    let element = layout.layout.tree.create_default(loom_render::Kind::Image);
+    let frame = Frame { x: 4., y: 4., width: 20., height: 20. };
+    layout.layout.tree.nodes[element as usize].frame = frame;
+    if fractional {
+        let mut style = layout.layout.tree.style(element).clone();
+        style.set_flag(1 << 2, true);
+        layout.layout.tree.set_style(element, style);
+    }
+    let resources = PictureRef {
+        layout,
+        pictures: [Picture {
+            handle,
+            time: 0.,
+            shape: BoxShape { frame, ..Default::default() },
+            image: frame,
+            tint: None,
+            opacity: 1.,
+            grows: 1.,
+        }],
+    };
+    let mut scene = Scene::default();
+    scene.commands.push(SceneCommand {
+        element,
+        instance: 0,
+        step: Step::Group {
+            effect,
+            end: 2,
+        },
+    });
+    scene.commands.push(SceneCommand {
+        element,
+        instance: 0,
+        step: Step::Content(Op::Picture { frame, radius: 0. }),
+    });
+    let display = Display::default();
+    let mut local = Stage::default();
+    host::swap(&mut local);
+    host::begin(rect(0., 0., 40., 40.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    scene_batch::page(
+        &mut batch,
+        RuntimeFrame { display: &display, resources: &resources },
+        &scene,
+        Affine::IDENTITY,
+        alpha,
+    )
+    .unwrap();
+    let built = host::end();
+    host::swap(&mut local);
+    built.items().iter().any(|item| matches(&item.shape))
+}
+
+#[test]
+fn fractional_picture_content_draws_through_a_turned_layer() {
+    use loom_render::drawing::{Affine, Effect};
+    let uses_turn = |fractional| {
+        picture_has_shape(Effect::Transform(Affine::moved(0.41, 1.12)), fractional, 1., |shape| {
+            matches!(shape, Shape::Turned(..))
+        })
     };
     assert!(!uses_turn(false));
     assert!(uses_turn(true));
+}
+
+#[test]
+fn a_picture_beside_a_blend_turns_with_its_group() {
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageLayout, PageSurface, Size};
+    struct RedBlue<'a>(&'a PageLayout, u32);
+    impl loom_render::runtime::Bindings for RedBlue<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+        fn picture(&self, _: &DisplayLayer, frame: Frame) -> Result<Picture, Error> {
+            let shape = BoxShape { frame, ..Default::default() };
+            Ok(Picture { handle: self.1, time: 0., shape, image: frame, tint: None, opacity: 1., grows: 1. })
+        }
+    }
+    let mirrored = concat!(
+        "4c4f4f4d040003000170086d756c7469706c790000000000030400031d0005010a0003500b000350000400041d0005010a000328",
+        "0b000328560005020002000292000301930003020200010200000700",
+    );
+    let tilted = concat!(
+        "4c4f4f4d060006000170086d756c7469706c7904617869730576616c75650179010203040000000000030400031d0005010a0003",
+        "500b000350000400041d0005010a0003280b00032856000502000200014e00080005050378020001020000070000",
+    );
+    let _guard = media::tests::exclusive();
+    let (none, red, blue) = ([0, 0, 0, 255], [255, 0, 0, 255], [0, 0, 255, 255]);
+    let decoded = resources::DecodedPicture::rgba(2, 1, &[red, blue].concat()).unwrap();
+    let mut capture = Capture::open(40., 40., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..Default::default() };
+    let pages = [
+        (1, mirrored, vec![(5, blue), (34, red)]),
+        (2, tilted, vec![(5, none), (13, red), (26, blue), (34, none)]),
+    ];
+    for (display, hex, colors) in pages {
+        let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.step(&[], &[], surface, &mut measure).unwrap();
+        let resources = RedBlue(snapshot.layout, decoded.handle().unwrap());
+        let frame = RuntimeFrame { display: snapshot.display, resources: &resources };
+        let shown = capture.render(Revision { session: 1, display, resources: 1 }, Input::Runtime(frame)).unwrap().unwrap();
+        for (x, color) in colors {
+            assert_eq!(shown.get_pixel(x, 20).0, color, "page {display}, x {x}");
+        }
+    }
+}
+
+#[test]
+fn bitmap_blur_expands_the_image_before_compositing() {
+    use loom_render::drawing::Effect;
+    assert!(picture_has_shape(Effect::Blur(1.), false, 0.7, |shape| {
+        matches!(shape, Shape::Image(draw) if draw.image == rect(1., 1., 26., 26.) && draw.opacity == 0.7)
+    }));
 }
 
 #[test]
@@ -1154,6 +1324,7 @@ fn bare_path_mask_fill_applies_canvas_alpha() {
     let bounds = Frame { x: 0., y: 0., width: 20., height: 20. };
     let mut scene = Scene::default();
     scene.masks.push(MaskOperand::Path {
+        trim: None,
         data: "M 2 2 L 18 2 L 18 18 L 2 18 Z".into(),
         outline: Vec::new(),
         stroke: 0.,
@@ -1345,4 +1516,490 @@ fn fractional_scene3d_control_draws_through_a_turned_layer() {
     };
     assert!(!uses_turn(false));
     assert!(uses_turn(true));
+}
+
+#[test]
+fn opaque_fill_masked_by_one_stroke_draws_the_clipped_path_directly() {
+    use super::super::super as host;
+    use loom_render::drawing::{Cap, Command as SceneCommand, Effect, Join, MaskKind, MaskOperand, Scene, Shell, Step};
+    use loom_render::runtime::PageLayout;
+    struct Layout(Option<PageLayout>);
+    impl loom_render::runtime::Bindings for Layout {
+        fn layout(&self) -> Option<&PageLayout> {
+            self.0.as_ref()
+        }
+    }
+    let bounds = Frame { x: 4., y: 3., width: 14., height: 14. };
+    let draw = |alpha, outline: Vec<f64>, element, layout| {
+        let mut scene = Scene::default();
+        scene.masks.push(MaskOperand::Path {
+            trim: None,
+            data: "M7 2.5L7 11.5M-2 7L16 7".into(),
+            stroke: 1.25,
+            outline,
+            cap: Cap::Round,
+            join: Join::Miter,
+            even_odd: false,
+        });
+        scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Mask { kind: MaskKind::Path, bounds, stencil: u32::MAX, operand: 0 },
+                end: 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element,
+            instance: element,
+            step: Step::Fill {
+                shell: Shell { frame: bounds, radii: [0.; 4], smooth: false },
+                color: [1., 1., 1., alpha],
+            },
+        });
+        let display = Display::default();
+        let resources = Layout(layout);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 30., 30.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &resources },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built
+    };
+    let direct = draw(1., vec![], 0, None);
+    assert_eq!(direct.items().len(), 1);
+    assert_eq!(direct.items()[0].clip, rect(4., 3., 14., 14.));
+    assert!(matches!(direct.items()[0].shape, Shape::Path(_, Fill::Solid(_))));
+    assert!(matches!(draw(1., vec![1.25], 0, None).items()[0].shape, Shape::Path(..)));
+    let mut layout = PageLayout::default();
+    assert_eq!(layout.layout.tree.create_default(loom_render::Kind::Rect), 0);
+    assert!(!layout.is_bare_fill(0));
+    for grouped in [
+        draw(0.5, vec![], 0, None),
+        draw(1., vec![1., 2.], 0, None),
+        draw(1., vec![], 1, None),
+        draw(1., vec![], 0, Some(layout)),
+    ] {
+        assert!(grouped.items().iter().any(|item| matches!(item.shape, Shape::Group(..))));
+    }
+}
+
+#[test]
+fn picture_mask_tints_a_bare_fill_without_a_group_like_swift() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Effect, MaskKind, MaskOperand, Scene, Shell, Step};
+    use loom_render::page_images::ImageAsset;
+    use loom_render::runtime::{PageLayout, Size};
+    struct Cutout(ImageAsset, Option<PageLayout>);
+    impl loom_render::runtime::Bindings for Cutout {
+        fn layout(&self) -> Option<&PageLayout> {
+            self.1.as_ref()
+        }
+        fn mask_image(&self, operand: u32) -> Option<&ImageAsset> {
+            (operand == 0).then_some(&self.0)
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let decoded = resources::DecodedPicture::rgba(2, 2, &[128u8; 16]).unwrap();
+    let mut resources = Cutout(ImageAsset {
+        handle: decoded.handle().unwrap(),
+        size: Size { width: 2., height: 2. },
+        tint: None,
+        time: 0.,
+        grows: 1.,
+        viewport: None,
+    }, None);
+    let bounds = Frame { x: 4., y: 4., width: 20., height: 20. };
+    let color = [0.302, 0.576, 0.788, 1.];
+    let drawn = |resources: &Cutout, child: u32, frame: Frame, radius: f64, color: [f64; 4], clips: bool| {
+        let mut scene = Scene::default();
+        scene.masks.push(MaskOperand::Image {
+            name: "bubble.out".into(),
+            slice: None,
+            asset_scale: None,
+            fallback: None,
+        });
+        let start = u32::from(clips);
+        if clips {
+            scene.commands.push(SceneCommand {
+                element: 9,
+                instance: 9,
+                step: Step::Group {
+                    effect: Effect::Clip(Shell { frame: bounds, radii: [6.; 4], smooth: false }),
+                    end: 3,
+                },
+            });
+        }
+        scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Mask { kind: MaskKind::Image, bounds, stencil: u32::MAX, operand: 0 },
+                end: start + 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element: child,
+            instance: child,
+            step: Step::Fill { shell: Shell { frame, radii: [radius; 4], smooth: false }, color },
+        });
+        let display = Display::default();
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 40., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        let has = |wanted: fn(&Shape) -> bool| built.items().iter().filter(|item| wanted(&item.shape)).count();
+        (has(|s| matches!(s, Shape::Image(..))), has(|s| matches!(s, Shape::Group(..))))
+    };
+    let clear = [0.302, 0.576, 0.788, 0.];
+    let small = Frame { width: 10., ..bounds };
+    assert_eq!(drawn(&resources, 0, bounds, 0., color, false), (1, 0));
+    assert_eq!(drawn(&resources, 0, bounds, 0., clear, false), (0, 0));
+    assert!(drawn(&resources, 1, bounds, 0., color, false).1 > 0);
+    assert!(drawn(&resources, 0, small, 0., color, false).1 > 0);
+    assert!(drawn(&resources, 0, bounds, 6., color, false).1 > 0);
+    assert!(drawn(&resources, 0, bounds, 0., color, true).1 > 0);
+    let mut layout = PageLayout::default();
+    assert_eq!(layout.layout.tree.create_default(loom_render::Kind::Rect), 0);
+    assert!(!layout.is_bare_fill(0));
+    resources.1 = Some(layout);
+    assert!(drawn(&resources, 0, bounds, 0., color, false).1 > 0);
+}
+
+#[test]
+fn built_in_shader_fills_draw_without_a_document_picture() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Scene, SceneShader, Shell, Step};
+    let frame = Frame { x: 2., y: 3., width: 20., height: 18. };
+    let mut scene = Scene::default();
+    let mut shader = SceneShader {
+        name: "meshGradient".into(),
+        arguments: [[0.; 4]; 8],
+        seconds: 0.,
+        moving: false,
+        passes: Vec::new(),
+        blurs: Vec::new(),
+        starts: Vec::new(),
+        columns: 0,
+        textures: [None, None],
+        instances: None,
+        glyph_atlas: None,
+    };
+    shader.arguments[0] = [1., 0., 0., 1.];
+    shader.arguments[1] = [0., 0., 1., 1.];
+    scene.shaders.push(shader);
+    scene.commands.push(SceneCommand {
+        element: 0,
+        instance: 0,
+        step: Step::Shader { shell: Shell { frame, radii: [3.; 4], smooth: false }, shader: 0 },
+    });
+    let display = Display::default();
+    let paint = |scene: &Scene| {
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 64., 64.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &() },
+            scene,
+            Affine { tx: 4., ty: 5., ..Affine::IDENTITY },
+            0.5,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built
+    };
+    for name in ["gradient", "aurora", "meshGradient"] {
+        scene.shaders[0].name = name.into();
+        let built = paint(&scene);
+        assert_eq!(built.items().len(), 1, "{name}");
+        let Shape::Image(draw) = &built.items()[0].shape else { panic!("{name}") };
+        assert_eq!(draw.bounds, rect(6., 8., 20., 18.));
+        assert_eq!(draw.image, draw.bounds);
+        assert_eq!(f32::from(draw.radii.top_left), 3.);
+    }
+    scene.shaders[0].name = "blob".into();
+    assert!(paint(&scene).items().iter().any(|i| matches!(i.shape, Shape::Path(..))));
+    scene.shaders[0].name = "custom".into();
+    assert!(paint(&scene).items().is_empty());
+    scene.shaders[0].name = "meshGradient".into();
+    scene.shaders[0].instances = Some([].into());
+    assert!(paint(&scene).items().is_empty());
+}
+
+#[test]
+fn a_wallpaper_pattern_is_drawn_over_its_tiles_like_swift() {
+    use super::super::super as host;
+    use crate::desktop::{blend::Blend, glass::{loom_glass_supported, set_window_effects}};
+    use loom_render::drawing::{Command as SceneCommand, Pattern, Scene, Shell, Step};
+    use loom_render::page_images::ImageAsset;
+    use loom_render::runtime::Size;
+    struct Wall(Option<ImageAsset>);
+    impl loom_render::runtime::Bindings for Wall {
+        fn pattern_image(&self, pattern: u32) -> Option<&ImageAsset> {
+            self.0.as_ref().filter(|_| pattern == 0)
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let effects = loom_glass_supported();
+    set_window_effects(true);
+    let decoded = resources::DecodedPicture::rgba(3, 5, &[128u8; 60]).unwrap();
+    let handle = decoded.handle().unwrap();
+    let mut resources = Wall(Some(ImageAsset {
+        handle,
+        size: Size { width: 300., height: 500. },
+        tint: None,
+        time: 0.,
+        grows: 1.,
+        viewport: None,
+    }));
+    let frame = Frame { x: 10., y: 20., width: 700., height: 500. };
+    let shell = Shell { frame: Frame { width: 640., ..frame }, radii: [8.; 4], smooth: false };
+    let mut scene = Scene::default();
+    scene.commands.push(SceneCommand { element: 0, instance: 0, step: Step::Pattern { shell, pattern: 0, frame } });
+    scene.patterns.push(Pattern { name: None, size: None, tiled: true, blends: true, opacity: 0.5, from_bottom: true });
+    let display = Display::default();
+    let paint = |scene: &Scene, resources: &Wall, t: Affine| {
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 2000., 2000.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(&mut batch, RuntimeFrame { display: &display, resources }, scene, t, 0.5).unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built
+    };
+    let place = Affine { a: 2., d: 2., tx: 4., ty: 5., ..Affine::IDENTITY };
+    let blended = paint(&scene, &resources, place);
+    let [item] = blended.items() else { panic!("one blended pattern") };
+    let Shape::Pattern(pattern) = &item.shape else { panic!("one blended pattern") };
+    assert!(pattern.blend == Blend::new(8, false).unwrap());
+    assert_eq!(pattern.bounds, rect(24., 45., 1280., 1000.));
+    assert_eq!(pattern.tile, rect(24., 45., 600., 1000.));
+    assert_eq!((pattern.columns, pattern.opacity, f32::from(pattern.radii.top_left)), (3, 0.25, 16.));
+    assert!(paint(&scene, &resources, Affine { a: 0., b: 1., c: -1., d: 0., tx: 900., ty: 0. }).items().is_empty());
+
+    scene.patterns[0].blends = false;
+    let plain = paint(&scene, &resources, place);
+    let tiles: Vec<_> = plain
+        .items()
+        .iter()
+        .filter_map(|item| match &item.shape {
+            Shape::Image(draw) => Some((draw.image, draw.opacity)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tiles, [24., 624., 1224.].map(|x| (rect(x, 45., 600., 1000.), 0.5)));
+
+    scene.patterns[0].tiled = false;
+    scene.patterns[0].size = Some([50., 50.]);
+    let whole = paint(&scene, &resources, Affine::IDENTITY);
+    let [Item { shape: Shape::Image(draw), .. }] = whole.items() else { panic!("one picture over the whole frame") };
+    assert_eq!(draw.image, rect(10., -80., 700., 700.));
+    resources.0 = None;
+    assert!(paint(&scene, &resources, place).items().is_empty());
+
+    let path = std::env::temp_dir().join("loom-awaited-pattern.png");
+    image::RgbaImage::new(3, 5).save(&path).unwrap();
+    let handle = media::loom_image_open(char_p::new(path.to_string_lossy().into_owned()).as_ref());
+    resources.0 = Some(ImageAsset { handle, size: Size { width: 300., height: 500. }, tint: None, time: 0., grows: 1., viewport: None });
+    scene.patterns[0].blends = true;
+    AWAITS_PICTURE.set(false);
+    assert!(paint(&scene, &resources, place).items().is_empty());
+    assert!(AWAITS_PICTURE.replace(false));
+    std::fs::remove_file(path).unwrap();
+    set_window_effects(effects);
+}
+
+#[test]
+fn a_hosted_picture_stays_with_the_group_that_leaves() {
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageEvent, PageLayout, PageSurface, Size, SlotId, StateInput};
+    struct Hosted<'a>(&'a PageLayout, &'a [(u32, Picture)]);
+    impl loom_render::runtime::Bindings for Hosted<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+        fn hosted_pictures(&self) -> &[(u32, Picture)] {
+            self.1
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let pixels = [255u8, 0, 0, 255].repeat(4);
+    let decoded = resources::DecodedPicture::rgba(2, 2, &pixels).unwrap();
+    let handle = decoded.handle().unwrap();
+    let hex = "4c4f4f4d040004000473686f7704616e696d127c666164652f302e32352f656173654f757400010102000101010000051700031d0005020a0003600b0003600002000133000503010013000001010f000126010001020200020a000380010b0003800101030400000700";
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface {
+        viewport: Size { width: 64., height: 64. },
+        now: 0.,
+        ..PageSurface::default()
+    };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let mut capture = Capture::open(64., 64., 1.).unwrap();
+    let revision = |display| Revision { session: 1, display, resources: 1 };
+    let media_frame = Frame { x: 8., y: 8., width: 48., height: 48. };
+    let picture = Picture {
+        handle,
+        time: 0.,
+        shape: BoxShape { frame: media_frame, ..Default::default() },
+        image: media_frame,
+        tint: None,
+        opacity: 1.,
+        grows: 0.,
+    };
+    let shown = {
+        let snapshot = page.snapshot().unwrap();
+        let instance = (0..snapshot.session.instances().len())
+            .find(|&at| {
+                snapshot.layout.element(at).is_some_and(|e| snapshot.layout.layout.tree.n(e).kind == loom_render::Kind::Media)
+            })
+            .unwrap() as u32;
+        let pictures = [(instance, picture)];
+        let resources = Hosted(snapshot.layout, &pictures);
+        let frame = RuntimeFrame { display: snapshot.display, resources: &resources };
+        capture.render(revision(1), Input::Runtime(frame)).unwrap().unwrap()
+    };
+    surface.now = 0.01;
+    page.step(&[PageEvent::Set(SlotId(0), StateInput::Bool(false))], &[], surface, &mut measure)
+        .unwrap();
+    surface.now = 0.11;
+    let next = page.step(&[], &[], surface, &mut measure).unwrap();
+    let resources = Hosted(next.layout, &[]);
+    let frame = RuntimeFrame { display: next.display, resources: &resources };
+    let leaving = capture.render(revision(2), Input::Runtime(frame)).unwrap().unwrap();
+    assert_eq!(shown.get_pixel(32, 32).0, [255, 0, 0, 255]);
+    let [red, green, blue, _] = leaving.get_pixel(32, 32).0;
+    assert!(red > 0 && red < 255 && green == 0 && blue == 0, "{:?}", leaving.get_pixel(32, 32));
+}
+
+fn leaving_pixels(page: &str, steps: &[(f64, &[u32])], at: [u32; 2]) -> Vec<[u8; 4]> {
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageEvent, PageLayout, PageSurface, Size, SlotId, StateInput};
+    struct LayoutOnly<'a>(&'a PageLayout);
+    impl loom_render::runtime::Bindings for LayoutOnly<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+    }
+    let bytes: Vec<u8> = (0..page.len()).step_by(2).map(|i| u8::from_str_radix(&page[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(40., 40., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 40., height: 40. }, now: 1., ..PageSurface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let (mut pixels, mut pixel) = (Vec::new(), [0; 4]);
+    for (index, (now, leaving)) in std::iter::once(&(1., &[][..])).chain(steps).enumerate() {
+        surface.now = *now;
+        let events: Vec<_> = leaving.iter().map(|&slot| PageEvent::Set(SlotId(slot), StateInput::Bool(false))).collect();
+        let shown = page.step(&events, &[], surface, &mut measure).unwrap();
+        let revision = Revision { session: 1, display: index as u64 + 1, resources: 1 };
+        let frame = RuntimeFrame { display: shown.display, resources: &LayoutOnly(shown.layout) };
+        if let Some(image) = capture.render(revision, Input::Runtime(frame)).unwrap() {
+            pixel = image.get_pixel(at[0], at[1]).0;
+        }
+        pixels.push(pixel);
+    }
+    pixels
+}
+
+#[test]
+fn a_view_leaves_in_its_place_inside_a_child_of_a_mirrored_group_with_a_blend() {
+    let see_through = concat!(
+        "4c4f4f4d040008000573686f776e072330303030303007236666303030300e7c666164652f312f6c696e6561720a746f704c6561",
+        "64696e670723666666666666086d756c7469706c790001010200010101000008110003110005020a0003500b0003500011000411",
+        "0005030a0003280b000350330005040013000001010f00012601000102020004020005050a0003280b0003501600040000000000",
+        "00e03f0103110003110005060a0003500b00035000020001560005070105020005020005050a0003500b00035092000301930003",
+        "02030004060700000700",
+    );
+    let cut = concat!(
+        "4c4f4f4d040008000573686f776e072330303030303007236666303030300e7c666164652f312f6c696e6561720a746f704c6561",
+        "64696e670723666666666666086d756c7469706c790001010200010101000008110003110005020a0003500b0003500011000411",
+        "0005030a0003280b000350330005040013000001010f00012601000102020004020005050a0003280b0003502a00020103110003",
+        "110005060a0003500b00035000020001560005070105020005020005050a0003500b000350920003019300030203000406070000",
+        "0700",
+    );
+    let steps: [(f64, &[u32]); 2] = [(1., &[0]), (1.5, &[])];
+    for (page, red) in [(see_through, 64_u8), (cut, 128)] {
+        let [left, right] = [10, 30].map(|x| leaving_pixels(page, &steps, [x, 20])[2][0]);
+        assert!(left == 0 && right.abs_diff(red) <= 1, "{left} {right} {red}");
+    }
+}
+
+#[test]
+fn a_gradient_mixes_with_what_is_below_it() {
+    let page = concat!(
+        "4c4f4f4d06000700072366663030303005616e676c6506636f6c6f72730723383038303830116d756c7469706c79426c656e644d",
+        "6f64650a746f704c656164696e6701020203000000000003110003110005010a0003500b000350001100044b00080003b4010602",
+        "050405040a0003280b000350560005050002000102000506020001020000070000",
+    );
+    let [mixed, beside] = [10, 30].map(|x| leaving_pixels(page, &[], [x, 20])[0]);
+    assert_eq!((mixed, beside), ([128, 0, 0, 255], [255, 0, 0, 255]));
+}
+
+#[test]
+fn views_that_leave_one_after_the_other_keep_the_order_of_the_page() {
+    let page = "4c4f4f4d06000800056669727374067365636f6e6407236666303030300e7c666164652f312f6c696e65617207233030303066660a746f704c656164696e67137374727563747572616c416e696d6174696f6e01010700020102020200020101000101010007110004110005030a0003280b000328330005040013000001000f00012601000101110004110005050a0003280b000328330005040013000001030f00012601010104020003020005060a0003500b0003500202050600000800030000";
+    let together = leaving_pixels(page, &[(1., &[0, 1]), (1., &[]), (1.5, &[])], [5, 5]);
+    let apart = leaving_pixels(page, &[(1., &[1]), (1., &[0]), (1.5, &[])], [5, 5]);
+    assert_eq!(apart, together);
+    assert!(apart[3][2] > apart[3][0], "{apart:?}");
+}
+
+#[test]
+fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_playing_them() {
+    let page = "4c4f4f4d060008000573686f776e0723666630303030086475726174696f6e076f7061636974790e7c666164652f312f6c696e6561720a746f704c656164696e67137374727563747572616c416e696d6174696f6e0202030401070001010200010101000004110005110005020a0003280b000328480008000302060203000302330005050013000001000f00012601000101020003020005060a0003500b00035001020300000801030000";
+    let pixels = leaving_pixels(page, &[(1., &[0]), (1.5, &[]), (2., &[])], [5, 5]);
+    assert_eq!((pixels[0][0], pixels[1][0], pixels[3][0]), (0, 0, 0), "{pixels:?}");
+    assert!((63..=65).contains(&pixels[2][0]), "{pixels:?}");
+}
+
+#[test]
+fn what_changed_inside_a_view_that_leaves_before_it_was_shown_is_at_its_new_place() {
+    let page = "4c4f4f4d06000b000573686f776e057374696c6c0723666630303030056375727665086475726174696f6e066c696e6561720a746f704c656164696e67076f7061636974790e7c666164652f312f6c696e656172137374727563747572616c416e696d6174696f6e03020405020508010a0002010202020002050101080400030007050003280101000005110005110005030a0003140b0003146901002b0008000506030200020005020005070a0003500b00032848000801030206020300030233000509010013000001010f00012601010102020003020005070a0003500b00035001030400000802030000";
+    let steps: [(f64, &[u32]); 3] = [(1., &[1]), (1., &[0]), (1.5, &[])];
+    let [passed, reached] = [15, 25].map(|x| leaving_pixels(page, &steps, [x, 5]));
+    assert_eq!((passed[3][0], reached[2][0]), (0, 0), "{passed:?} {reached:?}");
+    assert!((63..=65).contains(&reached[3][0]), "{reached:?}");
+}
+
+#[test]
+fn what_moves_inside_a_view_that_leaves_a_small_container_moves_as_little_as_there() {
+    let page = "4c4f4f4d060009000573686f776e046e6561720723666630303030056375727665086475726174696f6e066c696e6561720a746f704c656164696e670e7c666164652f312f6c696e6561720102040500020102020200030501010804000314070500033c050101080400030007050003280101000006110005110005030a01000b0003506901012b0008000506030200020004020005070a0003500b00035033000508010013000001010f00012601020102020004020005070a0003500b0003502e0004000000000000e03f0103020003020005070a0003500b0003500104050000070000";
+    let steps: [(f64, &[u32]); 3] = [(1., &[1]), (1., &[0]), (1.5, &[])];
+    let [left, reached, beyond] = [12, 20, 28].map(|x| leaving_pixels(page, &steps, [x, 20])[3][0]);
+    assert_eq!((left, beyond), (0, 0), "{reached}");
+    assert!((127..=128).contains(&reached), "{reached}");
+}
+
+#[test]
+fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_growing_too() {
+    let page = "4c4f4f4d060009000573686f776e0723666630303030086475726174696f6e076f706163697479057363616c650e7c666164652f312f6c696e6561720a746f704c656164696e67137374727563747572616c416e696d6174696f6e020303040501080001010200010101000004110005110005020a00033c0b00033c4800080003020602030003020602049a9999999999c93f0302330005060013000001000f00012601000101020003020005070a0003500b00035001020300000801030000";
+    let steps: [(f64, &[u32]); 3] = [(1., &[0]), (1.5, &[]), (2., &[])];
+    let inside = leaving_pixels(page, &steps, [8, 8]);
+    let outside = leaving_pixels(page, &steps, [4, 4]);
+    assert!((63..=65).contains(&inside[2][0]), "{inside:?}");
+    assert_eq!((inside[1][0], outside[2][0], inside[3][0]), (0, 0, 0), "{inside:?} {outside:?}");
 }

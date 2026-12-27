@@ -1,0 +1,12 @@
+state items = [0, 1, 2]
+state tab = 0
+
+on fill() { withAnimation(0.3) { items = [0, 1, 2] } }
+
+ScrollView {
+    LazyVStack(spacing: 0) {
+        for item in items key "\(tab).\(item)" {
+            Rect().fill("#3366cc").frame(width: 40, height: 30).transition("fade/0.3")
+        }
+    }
+}.frame(width: 100, height: 100)

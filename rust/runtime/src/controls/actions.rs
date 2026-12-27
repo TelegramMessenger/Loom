@@ -1,18 +1,21 @@
 use super::{
     Point,
-    batch::{Change, Pinch, Target},
+    batch::{Change, Controls, Pinch, Target},
     keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
     step_slider::StepSlider,
+    text_actions::ON_TEXT_ACTION,
     wheel::Phase,
-    widgets::{Kind, SegmentSelection, Slider, ToggleWrite, toggle_write},
+    widgets::{Control, Kind, SegmentSelection, Slider, ToggleChoice, ToggleWrite, toggle_write},
 };
 use crate::{
-    model::{ActionId, SlotId, Value},
+    model::{ActionId, SlotId, Trust, Value},
     session::{EvaluatedProperty, Event, Input, Session},
     values::{Error, Result},
 };
 use std::ops::Range;
 
+const ON_LINK: u16 = 68;
+const LINK_HANDLER: &str = "link";
 const FLAGS: [u32; 4] = [SHIFT, COMMAND, OPTION, CONTROL];
 const NAMES: [&str; 4] = ["shift", "cmd", "option", "ctrl"];
 
@@ -53,7 +56,7 @@ fn phase(value: Phase) -> Input<'static> {
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Tap {
     pub local: Point,
     pub window: Point,
@@ -69,8 +72,15 @@ enum Call {
         instance: u32,
         text: usize,
     },
+    Link {
+        instance: Option<u32>,
+        link: usize,
+    },
     Focus(SlotId, String),
+    LeaveHovered,
     Write(SlotId, Input<'static>),
+    WriteList(SlotId, usize),
+    RunList(u32, usize),
     Run {
         instance: u32,
         property: u16,
@@ -84,6 +94,15 @@ pub struct Actions {
     reveal_ids: Vec<String>,
     swipe_reports: Vec<[(&'static str, Input<'static>); 4]>,
     arguments: Vec<Input<'static>>,
+    pub(super) links: Vec<String>,
+    pub(crate) unhandled_link: Option<String>,
+    lists: Vec<List>,
+    pub(super) chose: Vec<ToggleChoice>,
+}
+
+enum List {
+    Range([Input<'static>; 2]),
+    Ids(Vec<String>),
 }
 
 fn properties<'a>(s: &'a Session<'_>, id: u32) -> Result<&'a [EvaluatedProperty]> {
@@ -93,7 +112,7 @@ fn properties<'a>(s: &'a Session<'_>, id: u32) -> Result<&'a [EvaluatedProperty]
         .ok_or(Error::InvalidReference)
 }
 
-fn property(props: &[EvaluatedProperty], key: u16) -> Option<&EvaluatedProperty> {
+pub(super) fn property(props: &[EvaluatedProperty], key: u16) -> Option<&EvaluatedProperty> {
     props.iter().find(|p| p.key == key)
 }
 
@@ -109,6 +128,26 @@ fn number(s: &Session<'_>, props: &[EvaluatedProperty], key: u16) -> Option<f64>
     property(props, key)
         .and_then(|p| s.values().double(p.value))
         .filter(|v| !v.is_nan())
+}
+
+fn holder(s: &Session<'_>, text: u32, key: u16) -> Result<Option<u32>> {
+    let mut around = Some(text);
+    while let Some(id) = around {
+        if action(properties(s, id)?, key).is_some() {
+            return Ok(Some(id));
+        }
+        around = s.instances()[id as usize].parent.filter(|parent| *parent < id);
+    }
+    Ok(None)
+}
+
+fn link_call(s: &Session<'_>, text: u32, link: usize) -> Result<Option<Call>> {
+    let instance = holder(s, text, ON_LINK)?;
+    Ok((instance.is_some() || s.has_handler(LINK_HANDLER)).then_some(Call::Link { instance, link }))
+}
+
+pub(crate) fn answers_link(session: &Session<'_>, text: u32) -> Result<bool> {
+    Ok(link_call(session, text, 0)?.is_some())
 }
 
 impl Actions {
@@ -169,6 +208,30 @@ impl Actions {
         }
     }
 
+    fn change_list(&mut self, id: u32, props: &[EvaluatedProperty], key: u16, value: List) {
+        let list = self.lists.len();
+        self.lists.push(value);
+        if let Some(slot) = property(props, key).and_then(|p| p.binding) {
+            self.calls.push(Call::WriteList(slot, list));
+        }
+        if action(props, 36).is_some() {
+            self.calls.push(Call::RunList(id, list));
+        }
+    }
+
+    fn choose(&mut self, s: &Session<'_>, id: u32, t: Target, side: bool, pressed: Control) -> Result<()> {
+        let props = properties(s, id)?;
+        if property(props, 37).is_some_and(|p| p.binding.is_some()) {
+            return Ok(());
+        }
+        let controlled = match property(props, 240) {
+            Some(p) => s.values().truth(p.value)?,
+            None => false,
+        };
+        self.chose.extend(ToggleChoice::new(t.identity, side, controlled, t.control.disabled, pressed.disabled));
+        Ok(())
+    }
+
     fn activate(
         &mut self,
         s: &Session<'_>,
@@ -186,9 +249,12 @@ impl Actions {
         if c.kind == Kind::Toggle {
             let next = if let Some(turn) = turning {
                 turn
+            } else if let Some(shown) = t.chosen {
+                !shown
             } else {
                 self.current(s, props)? == 0.
             };
+            self.choose(s, id, t, next, c)?;
             match toggle_write(c, next, true) {
                 ToggleWrite::Binding(b) => self.change(id, props, Input::Bool(b)),
                 ToggleWrite::Change(b) => {
@@ -197,6 +263,9 @@ impl Actions {
                 }
                 ToggleWrite::Tap => (),
             }
+        }
+        if c.kind == Kind::PieChart && !c.disabled {
+            return Ok(());
         }
         if action(props, 35).is_none() {
             return Ok(());
@@ -222,22 +291,53 @@ impl Actions {
         Ok(())
     }
 
+    fn open_link(&mut self, s: &Session<'_>, text: u32, link: usize) -> Result<()> {
+        match link_call(s, text, link)? {
+            Some(call) => self.calls.push(call),
+            None => self.unhandled_link = self.links.get(link).cloned(),
+        }
+        Ok(())
+    }
+
+    pub(crate) fn follow_link(&mut self, session: &mut Session<'_>, instance: u32, target: String) -> Result<()> {
+        self.links = vec![target];
+        let open = Change::OpenLink { instance, link: 0 };
+        self.dispatch(session, &[], &[open], |_, _, _| Tap::default())?;
+        Ok(())
+    }
+
+    fn report_uncovered(&mut self, s: &Session<'_>, text: u32, [width, height]: [f64; 2]) -> Result<()> {
+        use Input::{Double, Null, Text};
+        if let Some(id) = holder(s, text, ON_TEXT_ACTION)? {
+            self.call(
+                id,
+                ON_TEXT_ACTION,
+                &[Text("reveal"), Text("spoiler"), Null, Double(0.), Double(0.), Double(width), Double(height)],
+            );
+        }
+        Ok(())
+    }
+
     fn adjust(&mut self, s: &Session<'_>, id: u32, t: Target, direction: i32) -> Result<()> {
+        if !t.control.busy && !t.control.disabled {
+            if let Some(value) = self.adjustment(s, id, t.control.kind, direction)? {
+                self.change(id, properties(s, id)?, value);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn adjustment(&self, s: &Session<'_>, id: u32, kind: Kind, direction: i32) -> Result<Option<Input<'static>>> {
         let props = properties(s, id)?;
         let current = self.current(s, props)?;
-        if t.control.busy || t.control.disabled {
-            return Ok(());
-        }
-        match t.control.kind {
+        match kind {
             Kind::Slider => {
                 let slider = Slider {
                     min: number(s, props, 31).unwrap_or(0.),
                     max: number(s, props, 32).unwrap_or(1.),
                     step: number(s, props, 128),
                 };
-                if let Some(next) = slider.adjust(current, direction) {
-                    self.change(id, props, Input::Double(next));
-                }
+                return Ok(slider.adjust(current, direction).map(Input::Double));
             }
             Kind::StepSlider => {
                 if let Some(Value::List(steps)) = property(props, 65).map(|p| p.value) {
@@ -245,13 +345,13 @@ impl Actions {
                     let index = StepSlider::index(current, count);
                     let next = StepSlider::index(index as f64 + direction as f64, count);
                     if next != index {
-                        self.change(id, props, Input::Int(next as i64));
+                        return Ok(Some(Input::Int(next as i64)));
                     }
                 }
             }
             _ => (),
         }
-        Ok(())
+        Ok(None)
     }
 
     fn collect(
@@ -266,6 +366,7 @@ impl Actions {
         self.reveal_ids.clear();
         self.swipe_reports.clear();
         self.arguments.clear();
+        self.lists.clear();
         let target = |id: u32| {
             targets
                 .get(id as usize)
@@ -302,7 +403,8 @@ impl Actions {
                         continue;
                     };
                     let count = steps.count as usize;
-                    if index >= count || t.control.busy || t.control.disabled {
+                    let waits = t.control.busy && t.control.kind != Kind::StepSlider;
+                    if index >= count || waits || t.control.disabled {
                         continue;
                     }
                     let value = Input::Int(index as i64);
@@ -358,18 +460,37 @@ impl Actions {
                 }
                 Change::Turn {
                     instance,
+                    toggle,
                     side,
                     center,
-                } => self.activate(
-                    s,
-                    instance,
-                    target(instance)?,
-                    Some(center),
-                    Some(side),
-                    &mut tap,
-                )?,
+                } => {
+                    let pressed = target(instance)?;
+                    self.activate(s, instance, pressed, Some(center), Some(side), &mut tap)?;
+                    if toggle != instance {
+                        self.choose(s, toggle, target(toggle)?, side, pressed.control)?;
+                    }
+                }
                 Change::Slider { instance, value } => {
                     self.change(instance, properties(s, instance)?, Double(value))
+                }
+                Change::ChartRange { instance, range } => {
+                    self.change_list(instance, properties(s, instance)?, 209, List::Range(range.map(Double)));
+                }
+                Change::ChartSeries { instance, visible } => {
+                    let props = properties(s, instance)?;
+                    let ids = crate::display::ChartSource::read(s.values(), props)?.ids()?.into_iter().enumerate();
+                    let shown = ids.filter(|(at, _)| visible[at / 64] >> (at % 64) & 1 != 0);
+                    self.change_list(instance, props, 210, List::Ids(shown.map(|(_, id)| id).collect()));
+                }
+                Change::ChartZoom { instance, x, index } => {
+                    if action(properties(s, instance)?, 212).is_some() {
+                        self.call(instance, 212, &[Double(x), Input::Int(index as i64)]);
+                    }
+                }
+                Change::ChartZoomOut { instance } => {
+                    if action(properties(s, instance)?, 213).is_some() {
+                        self.call(instance, 213, &[]);
+                    }
                 }
                 Change::Scrub {
                     instance,
@@ -384,6 +505,7 @@ impl Actions {
                     &[Input::Text(phase.name()), value.map_or(Input::Null, Double)],
                 )?,
                 Change::EndSwitchPreview { .. }
+                | Change::TouchTitles { .. }
                 | Change::Preview { .. }
                 | Change::SwitchPreview { .. } => (),
                 Change::Pinch {
@@ -429,6 +551,8 @@ impl Actions {
                     direction,
                 } => self.adjust(s, instance, target(instance)?, direction)?,
                 Change::Hold { instance, action } => self.send(s, instance, 117, action, &[])?,
+                Change::OpenLink { instance, link } => self.open_link(s, instance, link as usize)?,
+                Change::Uncover { instance, size } => self.report_uncovered(s, instance, size)?,
                 Change::PressHandler {
                     instance,
                     action,
@@ -537,7 +661,14 @@ impl Actions {
                         self.calls.push(Call::Focus(slot, value.into()));
                     }
                 }
+                Change::RemoveToken { instance, id } => {
+                    if action(properties(s, instance)?, 167).is_some() {
+                        self.call(instance, 167, &[id.map_or(Input::Null, Input::Int)]);
+                    }
+                }
+                Change::LeaveHovered => self.calls.push(Call::LeaveHovered),
                 Change::RowSwipe(_)
+                | Change::ChooseToken { .. }
                 | Change::Finger(_)
                 | Change::Scroll { .. }
                 | Change::PressLook(_)
@@ -548,6 +679,52 @@ impl Actions {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn dispatch_accessibility(
+        &mut self,
+        session: &mut Session<'_>,
+        targets: &[Target],
+        controls: &mut Controls,
+        change: Change,
+        tap: Tap,
+    ) -> Result<bool> {
+        const ON_ACCESSIBILITY_PRESS: u16 = 223;
+        const ON_ACCESSIBILITY_ADJUST: u16 = 255;
+        let change = match change {
+            Change::Activate { instance, .. } | Change::Pick { instance, .. }
+                if session.trust() == Trust::App
+                    && action(properties(session, instance)?, ON_ACCESSIBILITY_PRESS).is_some() =>
+            {
+                session.step(&[Event::Activate {
+                    instance,
+                    property: ON_ACCESSIBILITY_PRESS,
+                }])?;
+                return Ok(true);
+            }
+            Change::Adjust {
+                instance,
+                direction,
+            } => {
+                if action(properties(session, instance)?, ON_ACCESSIBILITY_ADJUST).is_some() {
+                    session.step(&[Event::ActivateWith {
+                        instance,
+                        property: ON_ACCESSIBILITY_ADJUST,
+                        arguments: &[Input::Bool(direction > 0)],
+                    }])?;
+                    return Ok(true);
+                }
+                let target = targets
+                    .get(instance as usize)
+                    .ok_or(Error::InvalidReference)?;
+                let Some(change) = controls.adjust(instance, target.identity, direction) else {
+                    return Ok(false);
+                };
+                change
+            }
+            change => change,
+        };
+        self.dispatch(session, targets, &[change], |_, _, _| tap)
     }
 
     pub fn dispatch(
@@ -562,11 +739,21 @@ impl Actions {
             return Ok(false);
         }
         let ids: Vec<_> = self.reveal_ids.iter().map(|id| [Input::Text(id)]).collect();
+        let links: Vec<_> = self.links.iter().map(|link| [Input::Text(link)]).collect();
         let reports: Vec<_> = self
             .swipe_reports
             .iter()
             .map(|fields| [Input::Record(fields)])
             .collect();
+        let items: Vec<_> = self
+            .lists
+            .iter()
+            .map(|list| match list {
+                List::Range(range) => range.to_vec(),
+                List::Ids(ids) => ids.iter().map(|id| Input::Text(id)).collect(),
+            })
+            .collect();
+        let lists: Vec<_> = items.iter().map(|items| [Input::List(items)]).collect();
         let events: Vec<_> = self
             .calls
             .iter()
@@ -581,8 +768,21 @@ impl Actions {
                     property: 138,
                     arguments: &ids[*text],
                 },
+                Call::Link { instance: Some(instance), link } => Event::ActivateWith {
+                    instance: *instance,
+                    property: ON_LINK,
+                    arguments: &links[*link],
+                },
+                Call::Link { instance: None, link } => Event::Handler(LINK_HANDLER, &links[*link]),
                 Call::Write(slot, value) => Event::Set(*slot, *value),
+                Call::WriteList(slot, list) => Event::Set(*slot, lists[*list][0]),
+                Call::RunList(instance, list) => Event::ActivateWith {
+                    instance: *instance,
+                    property: 36,
+                    arguments: &lists[*list],
+                },
                 Call::Focus(slot, value) => Event::Set(*slot, Input::Text(value)),
+                Call::LeaveHovered => Event::LeaveHovered,
                 Call::Run {
                     instance,
                     property,

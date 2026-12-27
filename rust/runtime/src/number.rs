@@ -14,7 +14,8 @@ pub(crate) fn description(d: f64) -> String {
     if d.is_infinite() {
         return if d > 0.0 { "inf".into() } else { "-inf".into() };
     }
-    let scientific = format!("{:e}", d.abs());
+    let mut scientific = format!("{:e}", d.abs());
+    loom_numbers::even_tie(d, &mut scientific);
     let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
@@ -92,6 +93,10 @@ mod tests {
             (4846369599423283201, "1.0000000000000002e+16"),
             (4847542438873900484, "1.2345678901234568e+16"),
             (4599075939470750516, "0.30000000000000004"),
+            (4833863600044332373, "1501199875790165.2"),
+            (4819237048693819860, "152782719836238.62"),
+            (4833474017017588241, "1403804119104132.2"),
+            (4833863600044332375, "1501199875790165.8"),
             (118622047889322841, "1e-300"),
             (6103021453049119613, "1e+100"),
         ];

@@ -15,15 +15,10 @@ struct P2Islands {
 
     subscript(body: Int32) -> Int32 {
         get {
-            world.commands.add(.island)
-            world.commands.add(body)
-            world.ask(1)
-            return world.answer.id(P2World.start)
+            world.ask(.island, 1) { $0.add(body) }.id(P2World.start)
         }
         nonmutating set {
-            world.commands.add(.setIsland)
-            world.commands.add(body)
-            world.commands.add(newValue)
+            world.write(.setIsland) { $0.add(body); $0.add(newValue) }
         }
     }
 }
@@ -57,12 +52,12 @@ extension P2World {
     var islandParent: P2Islands { P2Islands(world: self) }
 
     func updatePairs() {
-        commands.add(.updatePairs)
+        write(.updatePairs)
         changedAll()
     }
 
     func sleepIslands(_ dt: Float) {
-        commands.add(.sleepIslands)
+        write(.sleepIslands)
         changedAll()
     }
 }

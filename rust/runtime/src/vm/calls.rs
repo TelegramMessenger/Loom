@@ -4,6 +4,7 @@ use crate::values::DYNAMIC;
 const PLACES: usize = 256;
 const GATES: usize = 128;
 const MIN_WORK: usize = 16;
+const HELD_WORK: usize = 128;
 const MAX_ARGS: usize = 8;
 const MAX_SLOTS: usize = 16;
 const SHALLOW: usize = 8;
@@ -17,6 +18,7 @@ const LONGEST_PAUSE: u16 = 1024;
 #[derive(Default)]
 pub(crate) struct Calls {
     pub(super) external: u64,
+    pub(super) asked: u64,
     pub(super) peak_depth: usize,
     pub(super) peak_tail: usize,
     gates: Vec<Gate>,
@@ -27,6 +29,17 @@ impl Calls {
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.gates.clear();
+    }
+
+    #[inline(never)]
+    pub(super) fn enter(&mut self, depth: usize, tail: bool) -> bool {
+        let (peak, used, most) = if tail {
+            (&mut self.peak_tail, depth / DEPTH_UNIT, TAIL_DEPTH)
+        } else {
+            (&mut self.peak_depth, depth % DEPTH_UNIT, CALL_DEPTH)
+        };
+        *peak = (*peak).max(used + 1);
+        used < most
     }
 }
 
@@ -56,6 +69,8 @@ struct Entry {
     sub_tail: usize,
     hit_limit: bool,
     pure_scalar: bool,
+    held: bool,
+    asked: Option<u64>,
     args: Vec<Value>,
     reads: Vec<SlotId>,
     slots: Vec<(SlotId, Value)>,
@@ -166,7 +181,7 @@ impl Machine<'_, '_> {
     ) -> Result<Value> {
         let argc = self.stack.len() - start;
         if self.budget.enforced || argc > MAX_ARGS {
-            return self.run_from(f, start, depth, 0, usize::MAX, 0);
+            return self.run_from(f, start, &[], depth, 0, usize::MAX, 0, false);
         }
         let gate_slot = (f.0 as usize) & (GATES - 1);
         if let Some(gate) = self.budget.calls.gates.get_mut(gate_slot)
@@ -174,7 +189,7 @@ impl Machine<'_, '_> {
             && gate.pause > 0
         {
             gate.pause -= 1;
-            return self.run_from(f, start, depth, 0, usize::MAX, 0);
+            return self.run_from(f, start, &[], depth, 0, usize::MAX, 0, false);
         }
         let call_d = depth % DEPTH_UNIT;
         let tail_d = depth / DEPTH_UNIT;
@@ -189,7 +204,10 @@ impl Machine<'_, '_> {
                     || (!entry.hit_limit
                         && call_d + entry.sub_depth <= CALL_DEPTH
                         && tail_d + entry.sub_tail <= TAIL_DEPTH))
-                && (entry.pure_scalar || entry.rewinds == self.arena.rewinds)
+                && (entry.pure_scalar
+                    || entry.rewinds == self.arena.rewinds
+                    || entry.held && self.arena.holds(entry.rewinds))
+                && (entry.asked.is_none() || entry.asked == self.arena.current_build())
                 && entry.args.len() == argc
                 && entry
                     .args
@@ -207,6 +225,7 @@ impl Machine<'_, '_> {
                 self.arena.charge(entry.bytes)?;
                 let (work, result, sub_depth, sub_tail) =
                     (entry.work, entry.result, entry.sub_depth, entry.sub_tail);
+                self.budget.calls.asked += u64::from(entry.asked.is_some());
                 if let Some(gate) = self.budget.calls.gates.get_mut(gate_slot)
                     && gate.function == f
                 {
@@ -225,11 +244,12 @@ impl Machine<'_, '_> {
         let bytes = self.arena.used_bytes();
         let reads = self.reads.len();
         let external = self.budget.calls.external;
+        let asked = self.budget.calls.asked;
         let outer_depth = self.budget.calls.peak_depth;
         let outer_tail = self.budget.calls.peak_tail;
         self.budget.calls.peak_depth = call_d;
         self.budget.calls.peak_tail = tail_d;
-        let result = self.run_from(f, start, depth, 0, usize::MAX, 0)?;
+        let result = self.run_from(f, start, &[], depth, 0, usize::MAX, 0, false)?;
         let peak_depth = self.budget.calls.peak_depth;
         let peak_tail = self.budget.calls.peak_tail;
         self.budget.calls.peak_depth = outer_depth.max(peak_depth);
@@ -258,7 +278,11 @@ impl Machine<'_, '_> {
         let sub_tail = peak_tail.saturating_sub(tail_d);
         let hit_limit = peak_depth > CALL_DEPTH || peak_tail > TAIL_DEPTH;
         let reads = &self.reads[reads..];
-        if reads.len() <= 512 && external == self.budget.calls.external {
+        let asked = asked != self.budget.calls.asked;
+        if reads.len() <= 512
+            && external == self.budget.calls.external
+            && (!asked || self.arena.current_build().is_some())
+        {
             let mut slots = Vec::new();
             for &id in reads {
                 if !slots.iter().any(|&(s, _)| id == s) {
@@ -272,6 +296,8 @@ impl Machine<'_, '_> {
             let pure_scalar = is_plain(result)
                 && args.iter().all(|&v| is_plain(v))
                 && slots.iter().all(|&(_, v)| is_plain(v));
+            let bytes = self.arena.used_bytes() - bytes;
+            let held = !pure_scalar && work >= HELD_WORK && self.arena.hold(bytes);
             let index = cached_index.unwrap_or_else(|| place(self.values(), f, &args));
             let entries = &mut self.budget.calls.entries;
             if entries.is_empty() {
@@ -284,12 +310,14 @@ impl Machine<'_, '_> {
                 sub_tail,
                 hit_limit,
                 pure_scalar,
+                held,
+                asked: self.arena.current_build().filter(|_| asked),
                 args,
                 reads: reads.to_vec(),
                 slots,
                 result,
                 work,
-                bytes: self.arena.used_bytes() - bytes,
+                bytes,
                 rewinds: self.arena.rewinds,
             });
         }

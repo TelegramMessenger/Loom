@@ -1,9 +1,11 @@
+use super::effects::{Shades, in_order};
 use super::letters::{self, Fall, Letters, Moment, ShownLetters, Timeline};
 use super::theme::{Ink, Rgba, Theme};
 use super::timing::{MOST_FRAMES, MotionLimits, field, fields, text, timing, truthy};
 use crate::layout::page::fingerprint;
 use crate::model::Value;
 use crate::values::Values;
+use loom_motion::transforms::Matrix;
 use loom_motion::{KeyframeClock, KeyframeOptions, Property, Segments, Timing, Track};
 use std::sync::Arc;
 
@@ -99,17 +101,55 @@ struct Colors {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct Row<Item> {
+    frames: Vec<Vec<Item>>,
+    segments: Segments,
+}
+
+impl<Item: Copy + PartialEq> Row<Item> {
+    fn new(frames: Vec<Vec<Item>>, segments: Segments) -> Option<Self> {
+        let count = frames.first()?.len();
+        (count > 0 && frames.iter().all(|frame| frame.len() == count)).then_some(Self { frames, segments })
+    }
+
+    fn sample(&self, progress: f64, count: usize) -> Option<(&[Item], &[Item], f64)> {
+        let part = self.segments.sample(progress).filter(|part| part.fraction.is_finite())?;
+        let [from, to] = [part.from, part.to].map(|at| self.frames[at].as_slice());
+        (from.len() == count).then_some((from, to, part.fraction.clamp(0.0, 1.0)))
+    }
+
+    fn is_constant(&self) -> bool {
+        self.frames.iter().all(|frame| *frame == self.frames[0])
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Gradients {
+    colors: Option<Row<Ink>>,
+    places: Option<Row<f64>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Matrices {
+    frames: Vec<Matrix>,
+    offsets: [Option<Vec<f64>>; 2],
+    segments: Segments,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Keyframes {
     options: KeyframeOptions,
     numbers: Vec<Numbers>,
-    colors: Vec<Colors>,
-    pub(super) path: Option<super::motion::path_motion::PathTrack>,
-    rect_mask: Option<super::rect_mask::RectMask>,
-    round_mask: Option<super::rect_mask::RoundMask>,
+    colors: Box<[Colors]>,
+    gradients: Option<Box<Gradients>>,
+    matrices: Option<Box<Matrices>>,
+    pub(super) path: Option<Box<super::motion::path_motion::PathTrack>>,
+    rect_mask: Option<Box<super::rect_mask::RectMask>>,
+    round_mask: Option<Box<super::rect_mask::RoundMask>>,
     restart: u64,
     settle: f64,
-    letters: Option<Letters>,
-    pub(super) timeline: Option<Timeline>,
+    letters: Option<Box<Letters>>,
+    pub(super) timeline: Option<Box<Timeline>>,
     pub(super) is_sampled: bool,
     follows: bool,
     keeps_awake: bool,
@@ -120,11 +160,28 @@ pub struct Keyframes {
 
 impl Keyframes {
     pub(super) fn repeats(&self) -> bool {
-        self.options.repeat_count > 1.0 && !self.is_partial && !self.keeps_awake
+        self.options.repeat_count > 1.0 && !self.turns() && !self.is_partial && !self.keeps_awake
+    }
+
+    pub(super) fn turns(&self) -> bool {
+        self.matrices.is_some()
+    }
+
+    pub(super) fn repeats_plainly(&self) -> bool {
+        self.only_numbers && self.repeats() && self.options.repeat_count == f32::INFINITY && !self.is_constant()
+            && self.numbers.iter().all(|n| n.segments.covers_all() && n.values.iter().all(|v| v.is_finite()))
+    }
+
+    pub(super) fn tracks(&self) -> impl Iterator<Item = (Channel, &[f64], &Segments)> {
+        self.numbers.iter().map(|n| (n.channel, n.values.as_slice(), &n.segments))
     }
 
     pub(super) fn is_timed(&self) -> bool {
         self.is_sampled || self.letters.is_some()
+    }
+
+    pub(super) fn moves_shape(&self) -> bool {
+        self.path.is_some() || self.numbers.iter().any(|numbers| numbers.channel.is_line())
     }
 
     pub(super) fn follows_timeline(&self) -> bool {
@@ -133,19 +190,31 @@ impl Keyframes {
 
     pub(super) fn only_drives_control(&self) -> bool {
         let bends = |numbers: &Numbers| matches!(numbers.channel, Channel::LineWidth | Channel::DashPhase);
-        self.drives_control && !self.is_partial && !self.numbers.iter().any(bends)
+        self.drives_control && !self.is_partial && self.gradients.is_none() && !self.numbers.iter().any(bends)
+    }
+
+    pub(super) fn shades(&self) -> bool {
+        self.gradients.is_some()
     }
 
     pub(super) fn drop_letters(&mut self) {
         self.letters = None;
     }
 
+    pub(super) fn is_only_numbers(&self) -> bool {
+        self.only_numbers
+    }
+
     pub(super) fn is_constant(&self) -> bool {
         !self.is_partial
             && self.letters.is_none()
+            && self.matrices.is_none()
             && self.path.is_none()
             && self.rect_mask.is_none()
             && self.round_mask.is_none()
+            && self.gradients.as_ref().is_none_or(|gradients| {
+                gradients.colors.as_ref().is_none_or(Row::is_constant) && gradients.places.as_ref().is_none_or(Row::is_constant)
+            })
             && self.numbers.iter().all(|n| {
                 n.values
                     .first()
@@ -237,12 +306,17 @@ impl Keyframes {
                 colors.push((name, inks));
             }
         }
+        let mut shades = false;
         for name in LISTS {
             let frames = list(name).unwrap_or_default().iter().take(MOST_FRAMES);
-            let kept = frames.filter(|&&frame| if name == "path" { text(values, frame).is_some() } else { matches!(frame, Value::List(_)) }).count();
+            let kept = frames.filter(|&&frame| match name {
+                "path" => text(values, frame).is_some(),
+                "matrix" => matrix(values, frame).is_some(),
+                _ => matches!(frame, Value::List(_)),
+            }).count();
             if kept >= 2 {
                 count = count.max(kept);
-                is_partial |= !matches!(name, "maskRect" | "path");
+                shades |= matches!(name, "gradientColors" | "gradientStops");
             }
         }
         let has = |name: &str| field(&found, name).is_some_and(|value| value != Value::Null);
@@ -295,12 +369,15 @@ impl Keyframes {
             is_global: since.is_none() && phase == Some("global"),
             offset: finite("offset").map_or(0.0, |offset| offset.min(3600.0)),
         };
+        let turns = list("matrix").unwrap_or_default().iter().take(MOST_FRAMES);
+        let turns: Vec<_> = turns.filter_map(|&frame| matrix(values, frame)).collect();
         let settle = finite("settle").map_or(0.0, |settle| settle.min(60.0).min(limits.duration));
         let is_sampled = limits.samples
             && field(&found, "sampled").is_some_and(|value| truthy(values, value))
             && (options.since.is_some() || options.delay == 0.0)
             && !options.is_global
-            && settle == 0.0;
+            && settle == 0.0
+            && turns.len() < 2;
         limits.options(&mut options);
         let own_curve = |name: &'static str| {
             curve(&format!("{name}Curve")).or_else(|| match alias(name) {
@@ -314,7 +391,7 @@ impl Keyframes {
             0.0_f64.max(-a).max(-b).max(a - 1.0).max(b - 1.0)
         };
         let extra = options.curves.iter().copied().map(overshoot).fold(overshoot(options.timing), f64::max);
-        let numbers: Vec<_> = numbers
+        let mut numbers: Vec<_> = numbers
             .into_iter()
             .map(|(name, channel, played)| {
                 let property = Property::named(name);
@@ -326,7 +403,7 @@ impl Keyframes {
                 Numbers { channel, segments, values, peak }
             })
             .collect();
-        let colors: Vec<_> = colors
+        let colors: Box<[_]> = colors
             .into_iter()
             .map(|(name, inks)| Colors {
                 is_foreground: name == "foreground",
@@ -334,6 +411,39 @@ impl Keyframes {
                 inks,
             })
             .collect();
+        let rows = |name: &str| {
+            let frames = list(name).unwrap_or_default().iter().take(MOST_FRAMES);
+            let frames: Vec<_> = frames.filter_map(|&frame| letters::list(values, Some(frame))).collect();
+            (frames.len() >= 2).then_some(frames)
+        };
+        let gradients = shades.then(|| {
+            let colors = rows("gradientColors").and_then(|rows| {
+                let segments = segments("gradientColors", rows.len());
+                let inks = rows.into_iter().map(|row| {
+                    let mut inks: Vec<_> = row.iter()
+                        .map(|&color| text(values, color).map_or(Ink::NONE, |name| theme.ink(name, true)))
+                        .collect();
+                    if let [ink] = inks[..] {
+                        inks.push(ink);
+                    }
+                    inks
+                });
+                Row::new(inks.collect(), segments)
+            });
+            let places = rows("gradientStops").and_then(|rows| {
+                let segments = segments("gradientStops", rows.len());
+                let place = |&at: &Value| values.double(at).filter(|at| at.is_finite()).unwrap_or(0.0);
+                Row::new(rows.into_iter().map(|row| row.iter().map(place).collect()).collect(), segments)
+            });
+            Box::new(Gradients { colors, places })
+        });
+        let matrices = (turns.len() >= 2).then(|| {
+            let offsets = [Channel::X, Channel::Y].map(|channel| {
+                let along = |numbers: &Numbers| numbers.channel == channel && numbers.values.len() == turns.len();
+                Some(numbers.remove(numbers.iter().position(along)?).values)
+            });
+            Matrices { segments: segments("matrix", turns.len()), offsets, frames: turns }
+        });
         let mut path = None;
         if let Some(items) = list("path").filter(|items| items.len() >= 2) {
             let items = &items[..items.len().min(MOST_FRAMES)];
@@ -369,13 +479,13 @@ impl Keyframes {
         {
             letters.copy(values, copies, fall.as_ref(), y.values.len(), &y.segments, theme);
         }
-        let plain = path.is_none() && rect_mask.is_none() && round_mask.is_none() && colors.is_empty() && !is_partial && !drives_control;
+        let plain = matrices.is_none() && path.is_none() && rect_mask.is_none() && round_mask.is_none() && colors.is_empty() && !shades && !is_partial && !drives_control;
         Some(Self {
             only_numbers: plain && letters.is_none() && timeline.is_none() && !is_sampled,
             follows: is_sampled && options.repeat_count == 0.0 && !options.autoreverse,
             keeps_awake: ["params", "events", "copies", "timeline"].into_iter().any(has),
-            letters,
-            timeline,
+            letters: letters.map(Box::new),
+            timeline: timeline.map(Box::new),
             is_sampled,
             is_partial,
             drives_control,
@@ -383,9 +493,11 @@ impl Keyframes {
             options,
             numbers,
             colors,
-            rect_mask,
-            round_mask,
-            path,
+            gradients,
+            matrices: matrices.map(Box::new),
+            rect_mask: rect_mask.map(Box::new),
+            round_mask: round_mask.map(Box::new),
+            path: path.map(Box::new),
             restart,
         })
     }
@@ -397,12 +509,30 @@ pub(crate) struct Playing {
     clock: KeyframeClock,
     media_offset: f64,
     is_over: bool,
+    has_line: bool,
 }
 
 impl Playing {
-    pub fn new(source: &Arc<Keyframes>, now: f64, media_offset: f64) -> Self {
-        let clock = KeyframeClock::new(&source.options, now, media_offset, |time| time);
-        Self { source: source.clone(), clock, media_offset, is_over: false }
+    pub fn new(source: &Arc<Keyframes>, has_line: bool, now: f64, media_offset: f64, local: impl Fn(f64) -> f64) -> Self {
+        let clock = KeyframeClock::new(&source.options, now, media_offset, local);
+        Self { source: source.clone(), clock, media_offset, is_over: false, has_line }
+    }
+
+    fn plays(&self, channel: Channel) -> bool {
+        self.has_line || !channel.is_line()
+    }
+
+    pub fn move_on(&mut self, by: f64) {
+        self.clock.move_on(by);
+    }
+
+    pub fn goes_as(&self, other: &Self) -> bool {
+        self.clock == other.clock && (Arc::ptr_eq(&self.source, &other.source) || self.source == other.source)
+    }
+
+    pub fn timing(&self) -> [f64; 4] {
+        let options = &self.source.options;
+        [self.clock.origin(), self.clock.duration(), f64::from(u8::from(options.autoreverse)), f64::from(options.repeat_count)]
     }
 
     pub fn progress(&self, now: f64) -> Option<f64> {
@@ -431,7 +561,7 @@ impl Playing {
 
     pub fn next_letter(&self, own: Option<f64>, now: f64) -> Option<f64> {
         let source = &self.source;
-        let quiet = !source.follows && source.numbers.is_empty() && source.colors.is_empty();
+        let quiet = !source.follows && source.numbers.is_empty() && source.colors.is_empty() && !source.shades();
         let letters = source.letters.as_ref().filter(|_| quiet)?;
         self.clock.wait(letters.next(own?), now)
     }
@@ -440,6 +570,48 @@ impl Playing {
         let numbers = self.source.numbers.iter().find(|numbers| numbers.channel == channel)?;
         let value = Track { values: &numbers.values, segments: &numbers.segments }.value(progress);
         value.is_finite().then_some(value)
+    }
+
+    pub(super) fn visit_values(
+        &self,
+        progress: f64,
+        sees: impl Fn(Channel) -> bool,
+        mut visit: impl FnMut(Channel, f64),
+    ) -> bool {
+        let mut seen_any = false;
+        let mut seen_mask = 0_u32;
+        for numbers in &self.source.numbers {
+            let channel = numbers.channel;
+            if !self.plays(channel) || !sees(channel) {
+                continue;
+            }
+            seen_any = true;
+            let bit = 1_u32 << (channel as u8);
+            if seen_mask & bit != 0 {
+                continue;
+            }
+            seen_mask |= bit;
+            let value = Track { values: &numbers.values, segments: &numbers.segments }.value(progress);
+            if value.is_finite() {
+                visit(channel, value);
+            }
+        }
+        seen_any
+    }
+
+    pub fn matrix(&self, progress: f64) -> Option<Matrix> {
+        let Matrices { frames, segments, .. } = self.source.matrices.as_deref()?;
+        let part = segments.sample(progress)?;
+        Some(frames[part.from].interpolated(frames[part.to], part.fraction))
+    }
+
+    pub(super) fn slide_with_matrix(&self, turn: &mut super::motion::Turn, progress: f64) {
+        let Some(Matrices { offsets, segments, .. }) = self.source.matrices.as_deref() else { return };
+        for (offset, values) in turn.offset.iter_mut().zip(offsets) {
+            if let Some(values) = values {
+                *offset += Track { values, segments }.value(progress);
+            }
+        }
     }
 
     pub fn window(&self, progress: Option<f64>, size: [f64; 2]) -> Option<super::rect_mask::Window> {
@@ -467,6 +639,28 @@ impl Playing {
         })
     }
 
+    pub fn stops(&self, progress: f64, shades: &Shades, theme: &Theme, into: &mut Vec<(f64, Rgba)>) -> Option<()> {
+        let gradients = self.source.gradients.as_ref()?;
+        let given = shades.given.as_deref().unwrap_or(&shades.stops);
+        let colors = gradients.colors.as_ref().and_then(|row| row.sample(progress, given.len()));
+        let places = gradients.places.as_ref().and_then(|row| row.sample(progress, given.len()));
+        if colors.is_none() && places.is_none() {
+            return None;
+        }
+        let first = into.len();
+        let color = |ink| theme.color(ink, "clear");
+        into.extend(given.iter().enumerate().map(|(at, &(place, ink))| {
+            let place = places.map_or(place, |(from, to, by)| from[at] + (to[at] - from[at]) * by);
+            let shown = colors.map_or_else(|| color(ink), |(from, to, by)| {
+                let (from, to) = (color(from[at]), color(to[at]));
+                std::array::from_fn(|part| from[part] + (to[part] - from[part]) * by)
+            });
+            (place, shown)
+        }));
+        in_order(&mut into[first..]);
+        Some(())
+    }
+
     pub fn has_colors(&self, is_shape: bool) -> bool {
         self.source.colors.iter().any(|colors| !colors.is_foreground || is_shape)
     }
@@ -483,7 +677,7 @@ impl Playing {
         if !self.source.is_partial && elapsed < 0.0 && elapsed.is_finite() {
             return Some(-elapsed);
         }
-        if !self.source.only_numbers || !self.source.numbers.iter().all(|numbers| seen(numbers.channel)) {
+        if !self.source.only_numbers || !self.source.numbers.iter().all(|numbers| self.plays(numbers.channel) && seen(numbers.channel)) {
             return None;
         }
         let progress = self.progress(now)?;
@@ -494,6 +688,16 @@ impl Playing {
         }
         self.clock.wait(end, now)
     }
+}
+
+fn matrix(values: Values<'_>, frame: Value) -> Option<Matrix> {
+    let Value::List(range) = frame else { return None };
+    let numbers = values.list(range).ok()?;
+    let is_finite = |&number: &Value| values.double(number).is_some_and(f64::is_finite);
+    if !numbers.iter().all(is_finite) {
+        return None;
+    }
+    super::effects::matrix_of(numbers.len(), |at| values.double(numbers[at]).unwrap_or(0.0))
 }
 
 pub(crate) fn mixed_premultiplied(from: Rgba, to: Rgba, by: f64) -> Rgba {
@@ -532,7 +736,12 @@ impl Settling {
 
     pub fn leaving(source: &Keyframes, now: f64) -> Option<Self> {
         let moved = source.numbers.iter().filter(|numbers| Self::CHANNELS.contains(&numbers.channel));
-        let moved = moved.fold(0, |all, numbers| all | 1 << numbers.channel as u16);
+        let mut moved = moved.fold(0, |all, numbers| all | 1 << numbers.channel as u16);
+        if let Some(matrices) = &source.matrices {
+            for (values, channel) in matrices.offsets.iter().zip([Channel::X, Channel::Y]) {
+                moved |= u16::from(values.is_some()) << channel as u16;
+            }
+        }
         (source.settle > 0.0 && moved != 0).then_some(Self {
             moved,
             duration: source.settle,
@@ -566,6 +775,10 @@ impl ExitOpacity {
         (initial > 0.001).then_some(Self { track, initial })
     }
 
+    pub(super) fn unseen(track: Playing) -> Self {
+        Self { track, initial: 1. }
+    }
+
     fn value(track: &Playing, time: f64) -> Option<f64> {
         Some(
             track
@@ -579,7 +792,8 @@ impl ExitOpacity {
     }
 }
 
-pub(super) struct ExitScale {
+#[derive(Clone)]
+pub struct ExitScale {
     track: Playing,
     initial: f64,
     center: [f64; 2],
@@ -594,7 +808,7 @@ impl ExitScale {
         (initial > 0.).then_some(Self { track, initial, center })
     }
 
-    pub(super) fn sample(&self, time: f64) -> Option<(f64, [f64; 2])> {
+    pub fn sample(&self, time: f64) -> Option<(f64, [f64; 2])> {
         let scale = self.track.value(Channel::Scale, self.track.progress(time)?)?;
         let factor = scale / self.initial;
         (factor.is_finite() && factor >= 0.).then_some((factor, self.center))
@@ -621,7 +835,9 @@ fn departure_track(channel: Channel) -> Playing {
             segments: Segments::new(2, &options, None),
         }],
         options,
-        colors: Vec::new(),
+        colors: Box::default(),
+        gradients: None,
+        matrices: None,
         path: None,
         rect_mask: None,
         round_mask: None,
@@ -636,7 +852,7 @@ fn departure_track(channel: Channel) -> Playing {
         drives_control: false,
         only_numbers: true,
     });
-    Playing::new(&track, 10., 0.)
+    Playing::new(&track, true, 10., 0., |time| time)
 }
 
 #[test]

@@ -62,3 +62,23 @@ fn pops_everything_by_score_then_higher_cost_then_node() {
     }
     assert_eq!(queue.pop(), None);
 }
+
+#[test]
+fn a_start_with_another_scale_leaves_nothing_of_the_last_search() {
+    let mut random = Random(5);
+    let mut queue = BucketQueue::default();
+    for (round, per_unit) in [16.0, 0.5, 4.0, 40.0].into_iter().cycle().take(200).enumerate() {
+        let mut new = BucketQueue::default();
+        queue.start(0.0, per_unit);
+        new.start(0.0, per_unit);
+        let count = [1, 8, 63, 64, 200][round % 5];
+        for node in 0..count {
+            let score = random.below(20);
+            queue.push(node, score, 0.0, per_unit);
+            new.push(node, score, 0.0, per_unit);
+        }
+        for _ in 0..count / 2 {
+            assert_eq!(queue.pop(), new.pop());
+        }
+    }
+}

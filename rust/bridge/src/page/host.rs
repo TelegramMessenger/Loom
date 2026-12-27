@@ -1,8 +1,19 @@
 use super::frame::Writer;
-use loom_runtime::{layout::tree::Kind, page::Snapshot, session::Session};
+use loom_runtime::{
+    controls::step_slider::StepSlider,
+    hashing::{Map, WordHasher},
+    layout::tree::Kind,
+    model::Value,
+    page::Snapshot,
+    session::Session,
+    values::Values,
+};
 use std::{
+    any::Any,
+    cell::RefCell,
     collections::BTreeMap,
-    sync::{Mutex, PoisonError},
+    hash::Hasher,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 pub(crate) type Call = extern "C" fn(u64, u32, u64, usize);
@@ -14,17 +25,316 @@ pub(crate) const BUILTIN: u32 = 3;
 pub(crate) const REFUSAL: u32 = 4;
 pub(crate) const MEDIA: u32 = 5;
 pub(crate) const CONTROL: u32 = 6;
+pub(crate) const SLOT_CHUNK: u32 = 7;
+pub(crate) const TEXT_BATCH: u32 = 8;
+pub(crate) const SLOT_SNAPSHOT: u32 = 9;
+pub(crate) const BASELINE: u32 = 10;
+pub(crate) const ROW_PREPARE: u32 = 11;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 const COPY_SHIFT: u32 = 24;
 const TEXT_KEY: u16 = 0;
 const INK_KEY: u16 = 18;
-const KEYFRAMES_KEY: u16 = 72;
+const DIRECTION_KEY: u16 = 257;
+const VALUE_KEY: u16 = 30;
+pub(super) const KEYFRAMES_KEY: u16 = 72;
+const POSITION_KEY: u16 = 193;
 const OWN_TEXT: [u16; 5] = [TEXT_KEY, 37, 67, 125, 244];
 
-const INHERITED: [u16; 9] = [18, 24, 25, 26, 53, 107, 108, 172, 256];
+fn is_inherited(key: u16) -> bool {
+    matches!(key, 18 | 24 | 25 | 26 | 53 | 107 | 108 | 172 | 256)
+}
 
-static ANSWERS: Mutex<BTreeMap<u64, Vec<u8>>> = Mutex::new(BTreeMap::new());
+fn is_text_inherited(key: u16, keep_ink: bool) -> bool {
+    matches!(key, 24 | 25 | 26 | 53 | 107 | 108 | 172 | 256) || (keep_ink && key == INK_KEY)
+}
+
+fn is_text_measure_key(key: u16, keep_ink: bool) -> bool {
+    matches!(
+        key,
+        0 | 24..=28
+            | 30
+            | 33
+            | 37
+            | 53..=55
+            | 63
+            | 64
+            | 67
+            | 107
+            | 108
+            | 125
+            | 131..=134
+            | 139
+            | 145
+            | 151
+            | 156
+            | 166
+            | 172
+            | 173
+            | 175
+            | 215
+            | 216
+            | 241
+            | 244
+            | 256
+            | 257
+            | 265
+            | 271
+            | 272
+            | 286
+            | 291
+    ) || (keep_ink && key == INK_KEY)
+}
+
+fn hash_value(values: Values<'_>, value: Value, depth: usize, h: &mut WordHasher) -> Option<()> {
+    if depth > 64 {
+        return None;
+    }
+    match value {
+        Value::Null => h.write_u8(0),
+        Value::Bool(b) => h.write_u8(if b { 2 } else { 1 }),
+        Value::Int(n) => {
+            h.write_u8(3);
+            h.write_u64(n as u64);
+        }
+        Value::Double(n) => {
+            h.write_u8(4);
+            h.write_u64(n.to_bits());
+        }
+        Value::String(id) => {
+            h.write_u8(5);
+            h.write(values.string(id).ok()?.as_bytes());
+        }
+        Value::List(range) => {
+            let items = values.list(range).ok()?;
+            h.write_u8(6);
+            h.write_usize(items.len());
+            for &item in items {
+                hash_value(values, item, depth + 1, h)?;
+            }
+        }
+        Value::Record(id) => {
+            let (keys, items) = values.record(id).ok()?;
+            h.write_u8(7);
+            h.write_usize(keys.len());
+            for (&key, &item) in keys.iter().zip(items) {
+                h.write(values.string(key).ok()?.as_bytes());
+                hash_value(values, item, depth + 1, h)?;
+            }
+        }
+        Value::Spans(id) => {
+            let spans = values.spans(id).ok()?;
+            h.write_u8(8);
+            h.write(values.string(spans.text).ok()?.as_bytes());
+            h.write_u8(spans.plain as u8);
+            h.write_usize(spans.runs.len());
+            for run in spans.runs {
+                h.write_u32(run.location);
+                h.write_u32(run.length);
+                hash_value(values, run.attributes, depth + 1, h)?;
+            }
+        }
+    }
+    Some(())
+}
+
+fn inherited_hash(
+    page: &Session<'_>,
+    start: Option<u32>,
+    cache: &mut Map<u32, Option<(u64, u16)>>,
+    trail: &mut Vec<u32>,
+) -> Option<u64> {
+    trail.clear();
+    let mut next = start;
+    let (mut base, mut depth) = (0u64, 0u16);
+    while let Some(at) = next {
+        if let Some(&known) = cache.get(&at) {
+            let (hash, known_depth) = known?;
+            if usize::from(known_depth) + trail.len() > 511 {
+                return None;
+            }
+            (base, depth) = (hash, known_depth);
+            break;
+        }
+        if trail.len() >= 511 {
+            return None;
+        }
+        trail.push(at);
+        next = page.instances().get(at as usize)?.parent;
+    }
+    for &at in trail.iter().rev() {
+        let item = page.instances().get(at as usize)?;
+        let props = item.properties.slice(page.properties())?;
+        depth += 1;
+        let mut h = WordHasher::default();
+        let mut count = 0u32;
+        for p in props {
+            if p.action.is_none() && is_inherited(p.key) {
+                if count == 0 {
+                    h.write_u8(item.kind);
+                }
+                count += 1;
+                h.write_u16(p.key);
+                if hash_value(page.values(), p.value, 0, &mut h).is_none() {
+                    cache.insert(at, None);
+                    return None;
+                }
+            }
+        }
+        if count > 0 {
+            h.write_u32(count);
+            h.write_u64(base);
+            base = h.finish().max(1);
+        }
+        cache.insert(at, Some((base, depth)));
+    }
+    Some(base)
+}
+
+pub(crate) fn element_look(
+    page: &Snapshot<'_, '_>,
+    instance: u32,
+    inherited: &mut Map<u32, Option<(u64, u16)>>,
+    trail: &mut Vec<u32>,
+) -> u64 {
+    let mut h = WordHasher::default();
+    let ok = (|| -> Option<()> {
+        let item = page.session.instances().get(instance as usize)?;
+        let is_drawn_still = matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image));
+        h.write_u8(item.kind);
+        let mut count = 0u32;
+        for p in item.properties.slice(page.session.properties())? {
+            if p.action.is_none() && !(is_drawn_still && p.key == KEYFRAMES_KEY) {
+                count += 1;
+                h.write_u16(p.key);
+                hash_value(page.session.values(), p.value, 0, &mut h)?;
+            }
+        }
+        match Kind::from_code(item.kind) {
+            Some(Kind::Segments) => {
+                let element = page.layout.element(instance as usize)?;
+                if let Some(p) = page.display.drawing().and_then(|s| s.moved_selection(page.layout, element)) {
+                    count += 1;
+                    h.write_u16(POSITION_KEY);
+                    hash_value(page.session.values(), Value::Double(p), 0, &mut h)?;
+                }
+            }
+            Some(Kind::StepSlider) => {
+                if let Some(p) = page.display.thumb(item.identity) {
+                    count += 1;
+                    h.write_u16(VALUE_KEY);
+                    hash_value(page.session.values(), Value::Int(StepSlider::index(p, usize::MAX) as i64), 0, &mut h)?;
+                }
+            }
+            _ => {}
+        }
+        h.write_u32(count);
+        let ancestors = inherited_hash(page.session, item.parent, inherited, trail)?;
+        h.write_u64(ancestors);
+        Some(())
+    })();
+    h.write_u8(u8::from(ok.is_some()));
+    h.finish().max(1)
+}
+
+static ANSWERS: Mutex<BTreeMap<u64, (bool, Vec<u8>)>> = Mutex::new(BTreeMap::new());
+
+const FAST_ASK_BIT: u64 = 1u64 << 63;
+const FAST_INLINE_CAP: usize = 64;
+const FAST_MAX_RETAIN: usize = 65_536;
+
+struct FastSlot {
+    id: u64,
+    request: Vec<u8>,
+    reply_inline: [u8; FAST_INLINE_CAP],
+    reply_inline_len: u8,
+    reply_heap: Vec<u8>,
+    replied: u8,
+    force_heap: bool,
+}
+
+impl FastSlot {
+    fn new() -> Self {
+        Self {
+            id: 0,
+            request: Vec::new(),
+            reply_inline: [0; FAST_INLINE_CAP],
+            reply_inline_len: 0,
+            reply_heap: Vec::new(),
+            replied: 0,
+            force_heap: false,
+        }
+    }
+
+    fn reply(&self) -> Option<&[u8]> {
+        match self.replied {
+            1 => Some(&self.reply_inline[..usize::from(self.reply_inline_len)]),
+            2 => Some(&self.reply_heap),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct FastAsks {
+    seq: u64,
+    active: Vec<FastSlot>,
+    pool: Vec<FastSlot>,
+}
+
+thread_local! {
+    static FAST_ASKS: RefCell<FastAsks> = RefCell::new(FastAsks::default());
+}
+
+struct FastGuard<'a> {
+    request: &'a mut Vec<u8>,
+    into: Option<&'a mut Vec<u8>>,
+    active: bool,
+}
+
+impl Drop for FastGuard<'_> {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        FAST_ASKS.with(|cell| {
+            let mut state = cell.borrow_mut();
+            if let Some(mut slot) = state.active.pop() {
+                std::mem::swap(&mut slot.request, self.request);
+                slot.request.clear();
+                if let Some(buf) = self.into.as_deref_mut() {
+                    std::mem::swap(&mut slot.reply_heap, buf);
+                }
+                if slot.reply_heap.capacity() > FAST_MAX_RETAIN {
+                    slot.reply_heap = Vec::new();
+                } else {
+                    slot.reply_heap.clear();
+                }
+                slot.replied = 0;
+                slot.force_heap = false;
+                if state.pool.len() < 4 {
+                    state.pool.push(slot);
+                }
+            }
+        });
+    }
+}
+
+pub(crate) const fn is_fast_id(id: u64) -> bool {
+    id & FAST_ASK_BIT != 0
+}
+
+pub(crate) fn with_fast_request<R>(id: u64, work: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    FAST_ASKS.with(|cell| {
+        let state = cell.borrow();
+        let slot = state.active.iter().rev().find(|s| s.id == id)?;
+        Some(work(&slot.request))
+    })
+}
+
+pub(crate) fn find_fast_request(id: u64) -> Option<Arc<dyn Any + Send + Sync>> {
+    with_fast_request(id, |bytes| Arc::new(bytes.to_vec()) as Arc<dyn Any + Send + Sync>)
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Asker {
@@ -37,18 +347,101 @@ impl Asker {
         Self { host, call }
     }
 
-    pub(crate) fn ask(&self, kind: u32, request: Vec<u8>) -> Option<Vec<u8>> {
-        let kept = crate::bytes(|| Some(request));
-        (self.call)(self.host, kind, kept.id, kept.length);
-        crate::free(kept.id);
-        ANSWERS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&kept.id)
+    pub(crate) fn ask_with<R>(
+        &self,
+        kind: u32,
+        request: &mut Vec<u8>,
+        parse: impl FnOnce(&[u8]) -> Option<R>,
+    ) -> Option<R> {
+        let (id, len) = FAST_ASKS.with(|cell| {
+            let mut state = cell.borrow_mut();
+            state.seq = state.seq.wrapping_add(1) & !FAST_ASK_BIT;
+            if state.seq == 0 {
+                state.seq = 1;
+            }
+            let id = FAST_ASK_BIT | state.seq;
+            let mut slot = state.pool.pop().unwrap_or_else(FastSlot::new);
+            slot.id = id;
+            slot.replied = 0;
+            slot.force_heap = false;
+            std::mem::swap(&mut slot.request, request);
+            let len = slot.request.len();
+            state.active.push(slot);
+            (id, len)
+        });
+        let mut guard = FastGuard { request, into: None, active: true };
+        (self.call)(self.host, kind, id, len);
+        guard.active = false;
+        let mut slot = FAST_ASKS.with(|cell| cell.borrow_mut().active.pop())?;
+        std::mem::swap(&mut slot.request, guard.request);
+        let out = slot.reply().and_then(parse);
+        slot.request.clear();
+        if slot.reply_heap.capacity() > FAST_MAX_RETAIN {
+            slot.reply_heap = Vec::new();
+        } else {
+            slot.reply_heap.clear();
+        }
+        slot.replied = 0;
+        slot.force_heap = false;
+        FAST_ASKS.with(|cell| {
+            let mut state = cell.borrow_mut();
+            if state.pool.len() < 4 {
+                state.pool.push(slot);
+            }
+        });
+        out
+    }
+
+    pub(crate) fn ask_into(&self, kind: u32, request: &mut Vec<u8>, buf: &mut Vec<u8>) -> bool {
+        buf.clear();
+        let (id, len) = FAST_ASKS.with(|cell| {
+            let mut state = cell.borrow_mut();
+            state.seq = state.seq.wrapping_add(1) & !FAST_ASK_BIT;
+            if state.seq == 0 {
+                state.seq = 1;
+            }
+            let id = FAST_ASK_BIT | state.seq;
+            let mut slot = state.pool.pop().unwrap_or_else(FastSlot::new);
+            slot.id = id;
+            slot.replied = 0;
+            slot.force_heap = true;
+            std::mem::swap(&mut slot.request, request);
+            std::mem::swap(&mut slot.reply_heap, buf);
+            let len = slot.request.len();
+            state.active.push(slot);
+            (id, len)
+        });
+        let mut guard = FastGuard { request, into: Some(buf), active: true };
+        (self.call)(self.host, kind, id, len);
+        guard.active = false;
+        let Some(mut slot) = FAST_ASKS.with(|cell| cell.borrow_mut().active.pop()) else {
+            return false;
+        };
+        std::mem::swap(&mut slot.request, guard.request);
+        if let Some(out) = guard.into.as_deref_mut() {
+            std::mem::swap(&mut slot.reply_heap, out);
+        }
+        let replied = slot.replied == 2;
+        slot.request.clear();
+        if slot.reply_heap.capacity() > FAST_MAX_RETAIN {
+            slot.reply_heap = Vec::new();
+        } else {
+            slot.reply_heap.clear();
+        }
+        slot.replied = 0;
+        slot.force_heap = false;
+        FAST_ASKS.with(|cell| {
+            let mut state = cell.borrow_mut();
+            if state.pool.len() < 4 {
+                state.pool.push(slot);
+            }
+        });
+        replied
     }
 
     pub(crate) fn refuse(&self, reason: String) {
-        self.ask(REFUSAL, reason.into_bytes());
+        let mut bytes = reason.into_bytes();
+        self.ask_with(REFUSAL, &mut bytes, |_| Some(()));
     }
 }
 
@@ -56,20 +449,101 @@ pub(crate) fn answer(request: u64, bytes: Option<&[u8]>) -> bool {
     let Some(bytes) = bytes.filter(|bytes| bytes.len() <= 16 << 20) else {
         return false;
     };
+    if is_fast_id(request) {
+        return FAST_ASKS.with(|cell| {
+            let mut state = cell.borrow_mut();
+            let Some(slot) = state.active.iter_mut().rev().find(|s| s.id == request) else {
+                return false;
+            };
+            if !slot.force_heap && bytes.len() <= FAST_INLINE_CAP {
+                slot.reply_inline[..bytes.len()].copy_from_slice(bytes);
+                slot.reply_inline_len = bytes.len() as u8;
+                slot.replied = 1;
+            } else {
+                slot.reply_heap.clear();
+                slot.reply_heap.extend_from_slice(bytes);
+                slot.replied = 2;
+            }
+            true
+        });
+    }
     if crate::find::<Vec<u8>>(request).is_none() {
         return false;
     }
-    ANSWERS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(request, bytes.to_vec());
+    let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((replied, buf)) = answers.get_mut(&request) {
+        buf.clear();
+        buf.extend_from_slice(bytes);
+        *replied = true;
+    } else {
+        answers.insert(request, (true, bytes.to_vec()));
+    }
     true
 }
 
-pub(crate) fn element(page: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(512);
-    element_into(page, instance, &mut bytes)?;
-    Some(bytes)
+pub(crate) fn append_element(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
+    append_rows(page, instance, None, None, false, bytes)
+}
+
+pub(crate) fn append_text_measure(
+    page: &Session<'_>,
+    instance: u32,
+    bytes: &mut Vec<u8>,
+) -> Option<()> {
+    let mut w = Writer(std::mem::take(bytes));
+    let result = (|| -> Option<()> {
+        let own_item = page.instances().get(instance as usize)?;
+        let own_slice = own_item.properties.slice(page.properties())?;
+        let keep_ink = own_slice.iter().any(|p| {
+            p.action.is_none()
+                && matches!(p.key, 67 | 125)
+                && !matches!(p.value, Value::Null)
+        });
+        w.byte(own_item.kind)?;
+        let count_pos = w.0.len();
+        w.u32(0)?;
+        let mut count = 0u32;
+        for p in own_slice {
+            if p.action.is_none() && is_text_measure_key(p.key, keep_ink) {
+                count = count.checked_add(1)?;
+                w.put(&p.key.to_le_bytes())?;
+                w.value(page.values(), p.value, 0)?;
+            }
+        }
+        w.0[count_pos..count_pos + 4].copy_from_slice(&count.to_le_bytes());
+
+        let mut next = own_item.parent;
+        let mut depth = 1usize;
+        while let Some(at) = next {
+            depth += 1;
+            if depth > 512 {
+                return None;
+            }
+            let item = page.instances().get(at as usize)?;
+            let slice = item.properties.slice(page.properties())?;
+            next = item.parent;
+            let mut anc_count = 0u32;
+            let mut anc_pos = 0usize;
+            for p in slice {
+                if p.action.is_none() && is_text_inherited(p.key, keep_ink) {
+                    if anc_count == 0 {
+                        w.byte(item.kind)?;
+                        anc_pos = w.0.len();
+                        w.u32(0)?;
+                    }
+                    anc_count = anc_count.checked_add(1)?;
+                    w.put(&p.key.to_le_bytes())?;
+                    w.value(page.values(), p.value, 0)?;
+                }
+            }
+            if anc_count > 0 {
+                w.0[anc_pos..anc_pos + 4].copy_from_slice(&anc_count.to_le_bytes());
+            }
+        }
+        Some(())
+    })();
+    *bytes = w.0;
+    result
 }
 
 pub(crate) fn lettered(instance: u32, copy: u8) -> Option<u32> {
@@ -77,67 +551,132 @@ pub(crate) fn lettered(instance: u32, copy: u8) -> Option<u32> {
 }
 
 pub(crate) fn shown_element(page: &Snapshot<'_, '_>, instance: u32) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(512);
+    shown_element_into(page, instance, &mut bytes)?;
+    Some(bytes)
+}
+
+pub(crate) fn shown_element_into(
+    page: &Snapshot<'_, '_>,
+    instance: u32,
+    bytes: &mut Vec<u8>,
+) -> Option<()> {
     if instance & SHOWN_LETTERS == 0 {
-        return element(page.session, instance);
+        return element_into(page, instance, bytes);
     }
     let copy = (instance & !SHOWN_LETTERS) >> COPY_SHIFT;
     let instance = instance & ((1 << COPY_SHIFT) - 1);
     let letters = page.layout.letters(page.layout.element(instance as usize)?)?;
     let color = if copy == 0 { None } else { Some(&*letters.color.as_ref()?.0) };
-    let mut bytes = Vec::with_capacity(512);
-    rows_into(page.session, instance, Some((&letters.text, color)), &mut bytes)?;
-    Some(bytes)
+    bytes.clear();
+    append_rows(page.session, instance, Some((&letters.text, color)), None, turned(page, instance), bytes)
 }
 
-pub(crate) fn element_into(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
-    rows_into(page, instance, None, bytes)
+fn turned(page: &Snapshot<'_, '_>, instance: u32) -> bool {
+    let says = page.session.instances().get(instance as usize).is_some_and(|i| [Kind::Text as u8, Kind::StepSlider as u8].contains(&i.kind));
+    says && page.layout.element(instance as usize).is_some_and(|e| page.layout.indents_from_right(e))
 }
 
-fn rows_into(page: &Session<'_>, instance: u32, letters: Option<(&str, Option<&str>)>, bytes: &mut Vec<u8>) -> Option<()> {
+pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
+    let item = page.session.instances().get(instance as usize)?;
+    let moved = match Kind::from_code(item.kind) {
+        Some(Kind::Segments) => {
+            let element = page.layout.element(instance as usize)?;
+            let position = page.display.drawing().and_then(|s| s.moved_selection(page.layout, element));
+            position.map(|p| (POSITION_KEY, Value::Double(p)))
+        }
+        Some(Kind::StepSlider) => {
+            let place = page.display.thumb(item.identity);
+            place.map(|p| (VALUE_KEY, Value::Int(StepSlider::index(p, usize::MAX) as i64)))
+        }
+        _ => None,
+    };
+    bytes.clear();
+    append_rows(page.session, instance, None, moved, turned(page, instance), bytes)
+}
+
+fn append_rows(
+    page: &Session<'_>,
+    instance: u32,
+    letters: Option<(&str, Option<&str>)>,
+    moved: Option<(u16, Value)>,
+    turned: bool,
+    bytes: &mut Vec<u8>,
+) -> Option<()> {
     let replaced = |key: u16| {
         letters.is_some_and(|(_, color)| OWN_TEXT.contains(&key) || key == INK_KEY && color.is_some())
     };
     let shown = letters.map_or([None, None], |(text, color)| [Some((TEXT_KEY, text)), color.map(|color| (INK_KEY, color))]);
-    bytes.clear();
     let mut w = Writer(std::mem::take(bytes));
-    let mut next = Some(instance);
-    let mut depth = 0;
-    while let Some(at) = next {
-        depth += 1;
-        if depth > 512 {
-            return None;
+    let result = (|| -> Option<()> {
+        let mut next = Some(instance);
+        let mut depth = 0;
+        while let Some(at) = next {
+            depth += 1;
+            if depth > 512 {
+                return None;
+            }
+            let item = page.instances().get(at as usize)?;
+            let own = at == instance;
+            let is_drawn_still = matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image));
+            let slice = item.properties.slice(page.properties())?;
+            next = item.parent;
+            let mut count = 0u32;
+            let mut count_pos = 0usize;
+            if own {
+                let is_text = item.kind == Kind::Text as u8;
+                w.byte(item.kind)?;
+                count_pos = w.0.len();
+                w.u32(0)?;
+                for p in slice {
+                    if p.action.is_none() && !replaced(p.key) && !(is_text && p.key == DIRECTION_KEY)
+                        && !(is_drawn_still && p.key == KEYFRAMES_KEY)
+                    {
+                        count = count.checked_add(1)?;
+                        w.put(&p.key.to_le_bytes())?;
+                        w.value(page.values(), p.value, 0)?;
+                    }
+                }
+                for (key, text) in shown.into_iter().flatten() {
+                    count = count.checked_add(1)?;
+                    w.put(&key.to_le_bytes())?;
+                    w.byte(5)?;
+                    w.string(text)?;
+                }
+                if turned {
+                    count = count.checked_add(1)?;
+                    w.put(&DIRECTION_KEY.to_le_bytes())?;
+                    w.byte(5)?;
+                    w.string("rightToLeft")?;
+                }
+                if let Some((key, value)) = moved {
+                    count = count.checked_add(1)?;
+                    w.put(&key.to_le_bytes())?;
+                    w.value(page.values(), value, 0)?;
+                }
+                w.0[count_pos..count_pos + 4].copy_from_slice(&count.to_le_bytes());
+            } else {
+                for p in slice {
+                    if p.action.is_none() && is_inherited(p.key) {
+                        if count == 0 {
+                            w.byte(item.kind)?;
+                            count_pos = w.0.len();
+                            w.u32(0)?;
+                        }
+                        count = count.checked_add(1)?;
+                        w.put(&p.key.to_le_bytes())?;
+                        w.value(page.values(), p.value, 0)?;
+                    }
+                }
+                if count > 0 {
+                    w.0[count_pos..count_pos + 4].copy_from_slice(&count.to_le_bytes());
+                }
+            }
         }
-        let item = page.instances().get(at as usize)?;
-        let own = at == instance;
-        let is_drawn_still = matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image));
-        let props = item
-            .properties
-            .slice(page.properties())?
-            .iter()
-            .filter(|p| {
-                p.action.is_none()
-                    && if own { !replaced(p.key) && !(is_drawn_still && p.key == KEYFRAMES_KEY) } else { INHERITED.contains(&p.key) }
-            });
-        let shown = shown.into_iter().flatten().filter(|_| own);
-        let count = props.clone().count() + shown.clone().count();
-        next = item.parent;
-        if !own && count == 0 {
-            continue;
-        }
-        w.byte(item.kind)?;
-        w.count(count)?;
-        for p in props {
-            w.put(&p.key.to_le_bytes())?;
-            w.value(page.values(), p.value, 0)?;
-        }
-        for (key, text) in shown {
-            w.put(&key.to_le_bytes())?;
-            w.byte(5)?;
-            w.string(text)?;
-        }
-    }
+        Some(())
+    })();
     *bytes = w.0;
-    Some(())
+    result
 }
 
 pub(crate) fn named(name: &str) -> Option<Vec<u8>> {
@@ -146,19 +685,23 @@ pub(crate) fn named(name: &str) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
-pub(crate) fn title(title: &str, size: f32) -> Option<Vec<u8>> {
-    let mut w = Writer(Vec::with_capacity(64));
-    w.byte(3)?;
-    w.count(3)?;
-    for (key, text) in [(0u16, title), (26, "medium")] {
-        w.put(&key.to_le_bytes())?;
-        w.byte(5)?;
-        w.string(text)?;
-    }
-    w.put(&25u16.to_le_bytes())?;
-    w.byte(4)?;
-    w.floats(&[size.into()])?;
-    Some(w.0)
+pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, bytes: &mut Vec<u8>) -> Option<()> {
+    let mut w = Writer(std::mem::take(bytes));
+    let result = (|| -> Option<()> {
+        w.byte(3)?;
+        w.count(2 + usize::from(weight.is_some()))?;
+        for (key, text) in [Some((0u16, title)), weight.map(|name| (26, name))].into_iter().flatten() {
+            w.put(&key.to_le_bytes())?;
+            w.byte(5)?;
+            w.string(text)?;
+        }
+        w.put(&25u16.to_le_bytes())?;
+        w.byte(4)?;
+        w.floats(&[size.into()])?;
+        Some(())
+    })();
+    *bytes = w.0;
+    result
 }
 
 #[cfg(test)]
@@ -190,7 +733,7 @@ pub(crate) mod tests {
         }
         w.byte(6).unwrap();
         w.count(2).unwrap();
-        for side in [40., 16.] {
+        for side in [if host == 4 { 8. } else { 40. }, 16.] {
             w.byte(4).unwrap();
             w.floats(&[side]).unwrap();
         }
@@ -260,13 +803,84 @@ pub(crate) mod tests {
         assert!(ASKED.load(Ordering::Relaxed) > 0);
         assert_eq!(REFUSED.load(Ordering::Relaxed), 0);
         assert!(super::super::motion(page.id).length >= 9);
-        assert!(super::super::element(page.id, 0).length > 0);
+        let expected = super::super::element(page.id, 0);
+        assert!(expected.length > 0);
+        let expected_bytes = (*crate::find::<Vec<u8>>(expected.id).unwrap()).clone();
+        assert!(crate::free(expected.id));
+        let mut inline = vec![0u8; expected_bytes.len() + 16];
+        let fast = super::super::element_into(page.id, 0, &mut inline);
+        assert_eq!(fast.state, crate::DONE);
+        assert_eq!(fast.id, 0);
+        assert_eq!(fast.length, expected_bytes.len());
+        assert_eq!(&inline[..fast.length], expected_bytes.as_slice());
+        let mut tiny = [0u8; 2];
+        let spilled = super::super::element_into(page.id, 0, &mut tiny);
+        assert_eq!(spilled.state, crate::DONE);
+        assert_ne!(spilled.id, 0);
+        assert_eq!(spilled.length, expected_bytes.len());
+        assert_eq!(*crate::find::<Vec<u8>>(spilled.id).unwrap(), expected_bytes);
+        assert!(crate::free(spilled.id));
+        assert_eq!(super::super::element_into(page.id, u32::MAX, &mut inline).state, crate::REFUSED);
         assert_eq!(super::super::element(page.id, u32::MAX).state, crate::REFUSED);
         assert!(crate::free(page.id));
         assert_eq!(open(2).state, crate::REFUSED);
         assert_eq!(REFUSED.load(Ordering::Relaxed), 1);
         assert!(!answer(u64::MAX, Some(b"")));
         assert!(ANSWERS.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn segment_wheel_keeps_the_hit_identity_and_moves_accessibility_slots() {
+        use super::super::{motion_tests, segment_target, turn_segments};
+        let doc = motion_tests::test_document(r#"Segments(titles: ["A", "B", "C", "D", "E", "F", "G"], selected: 0, fit: true).frame(width: 112, height: 40)"#);
+        let page = super::super::open_hosted(Some(&doc), 2, Some(&opening()), Asker::new(1, native));
+        assert_eq!(page.state, crate::DONE);
+        let id = page.id;
+        let center = crate::with_page_snapshot(id, |s| {
+            let index = s.session.instances().iter().position(|n| n.kind == 0x1a).unwrap();
+            let r = s.layout.layout.tree.n(s.layout.element(index).unwrap()).frame;
+            (r.x + r.width / 2., r.y + r.height / 2.)
+        }).unwrap();
+        let target = || segment_target(id, center.0, center.1).unwrap();
+        let offset = || crate::with_page_snapshot(id, |s| {
+            let index = s.session.instances().iter().position(|n| n.kind == 0x1a).unwrap();
+            s.display.drawing().unwrap().segment_offset(s.layout, s.layout.element(index).unwrap())
+        }).unwrap();
+        assert!(target().limit > 0.);
+        assert!(segment_target(id, -100., -100.).is_none());
+        assert_eq!(turn_segments(target(), 0., -15., false), None);
+        assert_eq!(turn_segments(target(), -15., 0., false), Some(2));
+        assert_eq!(offset(), 15.);
+        assert_eq!(turn_segments(target(), 0., 20., true), Some(2));
+        assert_eq!(offset(), 0.);
+        let stale = target();
+        assert!(crate::free(id));
+        assert_eq!(turn_segments(stale, -15., 0., false), None);
+    }
+
+    #[test]
+    fn segment_children_recheck_the_label_slot_and_live_identity() {
+        use super::super::{SpokenItem, motion_tests, spoken_segment};
+        use crate::with_page_snapshot;
+        let document = motion_tests::test_document(r#"Segments(titles: ["Chats", "Files"], selected: 1, fit: true).frame(width: 180, height: 32)"#);
+        let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(1, native));
+        assert_eq!(page.state, crate::DONE);
+        let id = page.id;
+        let (instance, identity) = with_page_snapshot(id, |s| {
+            let (i, e) = s.session.instances().iter().enumerate()
+                .find(|(_, n)| n.kind == loom_runtime::layout::tree::Kind::Segments as u8).unwrap();
+            (i as u32, e.identity.0)
+        }).unwrap();
+        let item = |identity| SpokenItem { page: id, identity, instance, focused: false, linked: false };
+        let a = spoken_segment(item(identity), 0, "Chats").unwrap();
+        let b = spoken_segment(item(identity), 1, "Files").unwrap();
+        assert!(a.present && a.press && !a.selected && b.selected);
+        assert!(a.frame.width > 0. && b.frame.x > a.frame.x);
+        assert!(spoken_segment(item(identity), 1, "Chats").is_none());
+        assert!(spoken_segment(item(identity), 2, "Files").is_none());
+        assert!(spoken_segment(item(identity ^ 1), 0, "Chats").is_none());
+        assert!(crate::free(id));
+        assert!(spoken_segment(item(identity), 1, "Files").is_none());
     }
 
     #[test]
@@ -310,5 +924,410 @@ pub(crate) mod tests {
             assert_eq!(text.as_deref(), Some(shown));
             assert!(crate::free(page));
         }
+    }
+
+    static REQUESTS: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+
+    extern "C" fn titles(host: u64, kind: u32, request: u64, length: usize) {
+        if kind == TEXT {
+            let question = crate::find::<Vec<u8>>(request).unwrap();
+            REQUESTS.lock().unwrap().push(question.to_vec());
+        }
+        native(host, kind, request, length);
+    }
+
+    fn touch(kind: i64, x: f64, y: f64, end: &[Option<bool>]) -> Vec<u8> {
+        let mut w = Writer(Vec::new());
+        w.byte(6).unwrap();
+        w.count(3 + end.len()).unwrap();
+        w.byte(3).unwrap();
+        w.put(&kind.to_le_bytes()).unwrap();
+        for side in [x, y] {
+            w.byte(4).unwrap();
+            w.floats(&[side]).unwrap();
+        }
+        for part in end {
+            w.byte(part.map_or(0, |on| 1 + u8::from(on))).unwrap();
+        }
+        w.0
+    }
+
+    fn send(page: u64, input: &[u8]) {
+        let mut w = Writer(b"LPI1".to_vec());
+        w.byte(6).unwrap();
+        w.count(4).unwrap();
+        w.put(&opening()[9..78]).unwrap();
+        w.byte(6).unwrap();
+        w.count(0).unwrap();
+        w.byte(6).unwrap();
+        w.count(3).unwrap();
+        for whole in [0i64; 3] {
+            w.byte(3).unwrap();
+            w.put(&whole.to_le_bytes()).unwrap();
+        }
+        w.byte(6).unwrap();
+        w.count(1).unwrap();
+        w.put(input).unwrap();
+        let answer = super::super::interaction::dispatch(page, Some(&w.0));
+        assert_eq!(answer.state, crate::DONE);
+        assert!(crate::free(answer.id));
+    }
+
+    #[test]
+    fn choices_answer_when_the_host_measures_and_the_host_sees_where_they_are() {
+        let text = include_str!("../../../runtime/tests/fixtures/choices.txt").trim();
+        let document: Vec<_> = (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect();
+        let asker = Asker::new(4, titles);
+        let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), asker);
+        assert_eq!(page.state, crate::DONE);
+        let asked = |text: &[u8]| {
+            let requests = REQUESTS.lock().unwrap();
+            requests.iter().filter(|r| r.windows(text.len()).any(|w| w == text)).count()
+        };
+        assert_eq!(asked(b"Archived messages"), 1);
+        assert!(asked(b"medium") > 1);
+        let state = |slot: usize| {
+            crate::with_page_snapshot(page.id, |s| s.session.state()[slot]).unwrap()
+        };
+        let rows = |kind: Kind| {
+            crate::with_page_snapshot(page.id, |s| {
+                let items = s.session.instances();
+                let at = items.iter().position(|i| i.kind == kind as u8).unwrap();
+                let mut bytes = Vec::new();
+                element_into(&s, at as u32, &mut bytes).unwrap();
+                bytes
+            })
+            .unwrap()
+        };
+        let whole = |key: u16, n: i64| [&key.to_le_bytes()[..], &[3], &n.to_le_bytes()].concat();
+        let has = |rows: &[u8], part: &[u8]| rows.windows(part.len()).any(|w| w == part);
+        let place = [&POSITION_KEY.to_le_bytes()[..], &[4]].concat();
+        let (at, end) = (70. + 150., [None, Some(false)]);
+        let resting = rows(Kind::Segments);
+        assert!(!has(&resting, &place));
+        let press = |x, y| [touch(0, x, y, &[]), vec![3, 1, 0, 0, 0, 0, 0, 0, 0]].concat();
+        let drag = |x, y| [touch(6, x, y, &[]), vec![3, 3, 0, 0, 0, 0, 0, 0, 0]].concat();
+        let counted = |mut packet: Vec<u8>| {
+            packet[1] += 1;
+            packet
+        };
+        send(page.id, &counted(press(at, 105.)));
+        send(page.id, &counted(drag(at - 40., 105.)));
+        assert!(has(&rows(Kind::Segments), &place));
+        send(page.id, &touch(1, at - 40., 105., &end));
+        assert_eq!(state(2), Value::Int(1));
+        let before = rows(Kind::StepSlider);
+        assert!(!has(&before, &whole(VALUE_KEY, 3)));
+        send(page.id, &counted(press(70. + 20., 214.)));
+        send(page.id, &counted(drag(70. + 160., 214.)));
+        send(page.id, &touch(1, 70. + 160., 214., &end));
+        assert!(has(&rows(Kind::StepSlider), &whole(VALUE_KEY, 3)));
+        assert_eq!(state(5), Value::Int(0));
+        assert!(crate::free(page.id));
+    }
+
+    #[test]
+    fn element_look_tracks_controls_and_cached_ancestors() {
+        let text = include_str!("../../../runtime/tests/fixtures/choices.txt").trim();
+        let document: Vec<_> = (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect();
+        let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(4, native));
+        assert_eq!(page.state, crate::DONE);
+        let look = |kind: Kind| {
+            crate::with_page_snapshot(page.id, |s| {
+                let items = s.session.instances();
+                let mut cache = Map::default();
+                let mut trail = Vec::new();
+                for at in 0..items.len() {
+                    let cached = element_look(&s, at as u32, &mut cache, &mut trail);
+                    let fresh = element_look(&s, at as u32, &mut Map::default(), &mut Vec::new());
+                    assert_ne!(cached, 0);
+                    assert_eq!(cached, fresh);
+                }
+                let at = items.iter().position(|i| i.kind == kind as u8).unwrap() as u32;
+                element_look(&s, at, &mut cache, &mut trail)
+            })
+            .unwrap()
+        };
+        let resting_segments = look(Kind::Segments);
+        let resting_slider = look(Kind::StepSlider);
+        let (at, end) = (70. + 150., [None, Some(false)]);
+        let press = |x, y| [touch(0, x, y, &[]), vec![3, 1, 0, 0, 0, 0, 0, 0, 0]].concat();
+        let drag = |x, y| [touch(6, x, y, &[]), vec![3, 3, 0, 0, 0, 0, 0, 0, 0]].concat();
+        let counted = |mut packet: Vec<u8>| {
+            packet[1] += 1;
+            packet
+        };
+        send(page.id, &counted(press(at, 105.)));
+        send(page.id, &counted(drag(at - 40., 105.)));
+        assert_ne!(look(Kind::Segments), resting_segments);
+        send(page.id, &touch(1, at - 40., 105., &end));
+        send(page.id, &counted(press(70. + 20., 214.)));
+        send(page.id, &counted(drag(70. + 160., 214.)));
+        send(page.id, &touch(1, 70. + 160., 214., &end));
+        assert_ne!(look(Kind::StepSlider), resting_slider);
+        assert!(crate::free(page.id));
+    }
+
+    fn opening_with(insets: Option<[f64; 2]>, palette: &[(&str, &[f64])]) -> Vec<u8> {
+        let mut w = Writer(b"LPI1".to_vec());
+        w.byte(6).unwrap();
+        w.count(5).unwrap();
+        w.byte(6).unwrap();
+        w.count(8 + if insets.is_some() { 2 } else { 0 }).unwrap();
+        for side in [320., 480., 0., 1., 2.] {
+            w.byte(4).unwrap();
+            w.floats(&[side]).unwrap();
+        }
+        w.byte(3).unwrap();
+        w.put(&0i64.to_le_bytes()).unwrap();
+        w.byte(0).unwrap();
+        w.byte(3).unwrap();
+        w.put(&1i64.to_le_bytes()).unwrap();
+        if let Some(edges) = insets {
+            for side in edges {
+                w.byte(4).unwrap();
+                w.floats(&[side]).unwrap();
+            }
+        }
+        for _ in 0..2 {
+            w.byte(6).unwrap();
+            w.count(0).unwrap();
+        }
+        w.byte(7).unwrap();
+        w.count(palette.len()).unwrap();
+        for &(name, rgba) in palette {
+            w.string(name).unwrap();
+            w.byte(6).unwrap();
+            w.count(rgba.len()).unwrap();
+            for &part in rgba {
+                w.byte(4).unwrap();
+                w.floats(&[part]).unwrap();
+            }
+        }
+        w.byte(6).unwrap();
+        w.count(7).unwrap();
+        for whole in [0i64, 3] {
+            w.byte(3).unwrap();
+            w.put(&whole.to_le_bytes()).unwrap();
+        }
+        for part in [0., 50., 0., 0.] {
+            w.byte(4).unwrap();
+            w.floats(&[part]).unwrap();
+        }
+        for count in [1, 4] {
+            w.byte(6).unwrap();
+            w.count(count).unwrap();
+        }
+        for part in [0.1, 0.2, 0.3, 1.] {
+            w.byte(4).unwrap();
+            w.floats(&[part]).unwrap();
+        }
+        w.0
+    }
+
+    extern "C" fn hosted_check(host: u64, kind: u32, request: u64, length: usize) {
+        if kind == REFUSAL {
+            return;
+        }
+        native(host, kind, request, length);
+    }
+
+    #[test]
+    fn hosted_open_applies_insets_and_wallpaper_in_one_pass_and_rejects_bad_inputs() {
+        let document = include_bytes!("../../../../Tests/Fixtures/format/format.v6.loomb");
+        let config = opening_with(Some([48., 32.]), &[("accent", &[0.2, 0.4, 0.6, 1.0])]);
+        let page = super::super::open_hosted(Some(document), 2, Some(&config), Asker::new(1, hosted_check));
+        assert_eq!(page.state, crate::DONE);
+        let revision = crate::with_page_snapshot(page.id, |s| s.revision);
+        assert_eq!(revision, Some(1));
+        assert!(crate::free(page.id));
+        for bad in [[-1., 0.], [f64::NAN, 0.], [1e8, 0.]] {
+            let bad_config = opening_with(Some(bad), &[]);
+            let refused = super::super::open_hosted(Some(document), 2, Some(&bad_config), Asker::new(1, hosted_check));
+            assert_eq!(refused.state, crate::REFUSED);
+        }
+        let short_color = opening_with(None, &[("accent", &[0.2, 0.4, 0.6])]);
+        assert_eq!(
+            super::super::open_hosted(Some(document), 2, Some(&short_color), Asker::new(1, hosted_check)).state,
+            crate::REFUSED
+        );
+    }
+
+    extern "C" fn streamed_host(host: u64, kind: u32, request: u64, length: usize) {
+        if kind == SLOT_CHUNK {
+            if host == 99 {
+                return;
+            }
+            let question = crate::find::<Vec<u8>>(request).unwrap();
+            assert_eq!(question.len(), 12);
+            let slot = u32::from_le_bytes(question[0..4].try_into().unwrap());
+            let start = u32::from_le_bytes(question[4..8].try_into().unwrap()) as usize;
+            let count = u32::from_le_bytes(question[8..12].try_into().unwrap()) as usize;
+            assert_eq!(slot, 0);
+            let mut w = Writer(b"LPI1".to_vec());
+            w.byte(6).unwrap();
+            w.count(count).unwrap();
+            for i in start..start + count {
+                w.byte(7).unwrap();
+                w.count(2).unwrap();
+                w.string("id").unwrap();
+                w.byte(3).unwrap();
+                w.put(&(i as i64).to_le_bytes()).unwrap();
+                w.string("label").unwrap();
+                w.byte(5).unwrap();
+                w.string("row").unwrap();
+            }
+            assert!(answer(request, Some(&w.0)));
+            return;
+        }
+        hosted_check(host, kind, request, length);
+    }
+
+    #[test]
+    fn hosted_open_streams_slot_chunks_and_rejects_missing_chunks() {
+        let text = include_str!("../../../runtime/tests/fixtures/choices.txt").trim();
+        let document: Vec<_> = (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect();
+        let mut w = Writer(b"LPI1".to_vec());
+        w.byte(6).unwrap();
+        w.count(5).unwrap();
+        w.byte(6).unwrap();
+        w.count(8).unwrap();
+        for side in [320., 480., 0., 1., 2.] {
+            w.byte(4).unwrap();
+            w.floats(&[side]).unwrap();
+        }
+        w.byte(3).unwrap();
+        w.put(&0i64.to_le_bytes()).unwrap();
+        w.byte(0).unwrap();
+        w.byte(3).unwrap();
+        w.put(&1i64.to_le_bytes()).unwrap();
+        w.byte(6).unwrap();
+        w.count(0).unwrap();
+        w.byte(6).unwrap();
+        w.count(1).unwrap();
+        w.byte(6).unwrap();
+        w.count(3).unwrap();
+        w.byte(3).unwrap();
+        w.put(&0i64.to_le_bytes()).unwrap();
+        w.byte(0).unwrap();
+        w.byte(3).unwrap();
+        w.put(&300i64.to_le_bytes()).unwrap();
+        w.byte(7).unwrap();
+        w.count(0).unwrap();
+        w.byte(0).unwrap();
+
+        let page = super::super::open_hosted(Some(&document), 2, Some(&w.0), Asker::new(1, streamed_host));
+        assert_eq!(page.state, crate::DONE);
+        let len_and_last = crate::with_page_snapshot(page.id, |s| {
+            let Value::List(range) = s.session.state()[0] else {
+                panic!()
+            };
+            let values = s.session.values();
+            let items = values.list(range).unwrap();
+            let Value::Record(rec) = items[299] else {
+                panic!()
+            };
+            let (keys, vals) = values.record(rec).unwrap();
+            let id_pos = keys.iter().position(|&k| values.string(k).ok() == Some("id")).unwrap();
+            (items.len(), vals[id_pos])
+        });
+        assert_eq!(len_and_last, Some((300, Value::Int(299))));
+        assert!(crate::free(page.id));
+
+        let refused = super::super::open_hosted(Some(&document), 2, Some(&w.0), Asker::new(99, streamed_host));
+        assert_eq!(refused.state, crate::REFUSED);
+        assert!(ANSWERS.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fast_asks_handle_inline_heap_reentrant_and_refused_replies() {
+        extern "C" fn reentrant(host: u64, kind: u32, request: u64, length: usize) {
+            assert!(is_fast_id(request));
+            let mut copy = vec![0u8; length];
+            let read_ok = with_fast_request(request, |bytes| {
+                copy.copy_from_slice(bytes);
+                bytes.len() == length
+            })
+            .unwrap_or(false);
+            assert!(read_ok);
+            match host {
+                1 => {
+                    assert!(answer(request, Some(b"ok")));
+                }
+                2 => {
+                    let big = vec![0x5au8; 200];
+                    assert!(answer(request, Some(&big)));
+                }
+                3 => {
+                    let inner = Asker::new(1, reentrant);
+                    let mut nested = b"inner".to_vec();
+                    let got = inner.ask_with(kind, &mut nested, |reply| Some(reply.to_vec()));
+                    assert_eq!(got.as_deref(), Some(b"ok".as_slice()));
+                    assert_eq!(nested, b"inner");
+                    assert!(answer(request, Some(&copy)));
+                }
+                _ => {}
+            }
+        }
+
+        let mut buf = b"hello".to_vec();
+        let out = Asker::new(1, reentrant).ask_with(TEXT, &mut buf, |reply| Some(reply.to_vec()));
+        assert_eq!(out.as_deref(), Some(b"ok".as_slice()));
+        assert_eq!(buf, b"hello");
+
+        let out = Asker::new(2, reentrant).ask_with(TEXT_BATCH, &mut buf, |reply| Some(reply.len()));
+        assert_eq!(out, Some(200));
+        assert_eq!(buf, b"hello");
+
+        let out = Asker::new(3, reentrant).ask_with(FUNCTION, &mut buf, |reply| Some(reply.to_vec()));
+        assert_eq!(out.as_deref(), Some(b"hello".as_slice()));
+        assert_eq!(buf, b"hello");
+
+        let out = Asker::new(4, reentrant).ask_with(TEXT, &mut buf, |reply| Some(reply.to_vec()));
+        assert_eq!(out, None);
+        assert_eq!(buf, b"hello");
+        assert!(ANSWERS.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_text_of_a_right_to_left_page_says_its_direction_to_the_host() {
+        use loom_compiler::{Options, Trust, libraries::Libraries};
+        let source = "state i = 0\nVStack { Text(\"Hi\") Text(\"Hi\").layoutDirection(.leftToRight) StepSlider(value: $i, steps: [\"a\", \"b\"]) }";
+        let options = Options {
+            trust: Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+        let says = |flags: u8| {
+            let mut surface = opening();
+            let at = surface.windows(9).position(|word| word == [3, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+            surface[at + 1] = flags;
+            let page = super::super::open_hosted(Some(&document), 2, Some(&surface), Asker::new(1, native));
+            assert_eq!(page.state, crate::DONE);
+            let said = [1, 2, 3].map(|instance| {
+                let row = super::super::element(page.id, instance);
+                let bytes = crate::find::<Vec<u8>>(row.id).unwrap();
+                assert!(crate::free(row.id));
+                bytes.windows(11).any(|word| word == b"rightToLeft")
+            });
+            assert!(crate::free(page.id));
+            said
+        };
+        assert_eq!(says(0), [false, false, false]);
+        assert_eq!(says(2), [true, false, true]);
     }
 }

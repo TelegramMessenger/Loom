@@ -6,9 +6,9 @@ enum P2Command: UInt32 {
     case setLinearVelocity, setAngularVelocity, setTransform
     case applyImpulse, applyAngularImpulse, applyForce, applyTorque
     case wake, sleep, restartTurns, setTarget, setAnchor, setMotorSpeed
-    case bodies, events, ray, point, region, shapeCast, boxCast, contactImpulse, contactImpulses
-    case shape, body, joint, outline, profile, counts
-    case setProfiling, updatePairs, sleepIslands, island, setIsland
+    case setIsland, events, ray, point, region, shapeCast, boxCast, contactImpulse, contactImpulses
+    case shape, body, joint, jointImpulse, jointForce, outline, profile, counts
+    case setProfiling, updatePairs, sleepIslands, island
 }
 
 enum P2Listing: UInt32 {
@@ -17,6 +17,10 @@ enum P2Listing: UInt32 {
 
 enum P2Count: Int, CaseIterable {
     case slots, bodies, awake, sleeping, steps, contacts, joints, begun, ended, sensorBegun, sensorEnded
+}
+
+extension V2 {
+    @inline(__always) init(_ point: LoomPhysicsPoint) { self.init(point.x, point.y) }
 }
 
 extension Array where Element == UInt32 {

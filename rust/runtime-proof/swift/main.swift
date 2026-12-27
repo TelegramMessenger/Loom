@@ -13,7 +13,7 @@ import CLoomHost
 #endif
 struct Step: Codable {
     var op: String
-    var index: Int? = nil, source: String? = nil, args: Int? = nil
+    var index: Int? = nil, source: String? = nil, args: Int? = nil, width: Double? = nil, height: Double? = nil
 }
 struct Script: Codable {
     var name: String, scenario: String
@@ -121,9 +121,12 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     let tests = dir.appendingPathComponent("page.test.loom")
     let blocks = FileManager.default.fileExists(atPath: tests.path) ? try LoomFixtureBlock.parse(String(contentsOf: tests, encoding: .utf8), keyword: "test") : []
     let baseRegistry = try tools.fixtureRegistry(for: file)
-    let mode = CommandLine.arguments[1]
-    let project = mode == "project" || mode == "drawing-hosts", pixels = mode == "pixels"
-    let core = project || mode == "core"
+    let mode = CommandLine.arguments[1], pixels = mode == "pixels"
+    let project = mode == "project" || mode == "drawing-hosts", core = project || mode == "core"
+    let model = dir.appendingPathComponent("sample.tgm")
+    if pixels && FileManager.default.fileExists(atPath: model.path) {
+        ModelLibrary.registerPayload(name: "sample", data: try Data(contentsOf: model))
+    }
     let hosts = project || (pixels && CommandLine.arguments.count == 5) ? try FileHandle(forWritingTo: URL(fileURLWithPath: CommandLine.arguments[pixels ? 4 : 3])) : nil
     defer { try? hosts?.close() }
     var step = 0
@@ -152,23 +155,27 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         }
         document.symbols = symbols
         let queries = LoomStandardLibrary.environmentQueries
-        var extraCalls: [Value] = [], overlayReplies: [String: [[Value]]] = [:]
-        if hosts != nil {
-            for name in document.functions {
-                if project, ["effects.fly", "effects.play"].contains(name), scenario.libraries[name] == nil {
-                    registry.implementAction(name) { args, call in
-                        let i = overlayReplies[name, default: []].count
-                        overlayReplies[name, default: []].append([])
-                        let start = now()
-                        let forwarded = LoomCall(id: call.id, origin: call.renderer, current: call.current,
-                                                 previous: call.previous, trust: call.trust) { handler, values in
-                            overlayReplies[name]?[i].append(.record(["handler": .string(handler), "args": .list(values),
-                                                                      "delayMs": .double((now() - start) * 1000)]))
-                            call.send(handler, values)
-                        }
-                        baseRegistry.callAction(name, args, forwarded)
-                    }
+        let drawnScale = pixels ? Double(CommandLine.arguments[3]).map(Value.double) : nil
+        var extraCalls: [Value] = [], overlayReplies: [String: [[Value]]] = [:], rebound = (0..<0, 0..<0)
+        let overlays = ["effects.fly", "effects.play"].filter(document.functions.contains)
+        func recordOverlay(_ name: String, in registry: LoomLibraries, through live: LoomLibraries) {
+            registry.implementAction(name) { args, call in
+                if pixels { extraCalls.append(.list([.string(name), .string("action"), .list(args), .bool(false), .null, .null])) }
+                let i = overlayReplies[name, default: []].count
+                overlayReplies[name, default: []].append([])
+                let start = now()
+                let forwarded = LoomCall(id: call.id, origin: call.renderer, current: call.current,
+                                         previous: call.previous, trust: call.trust) { handler, values in
+                    overlayReplies[name]?[i].append(.record(["handler": .string(handler), "args": .list(values),
+                                                              "delayMs": .double((now() - start) * 1000)]))
+                    call.send(handler, values)
                 }
+                live.callAction(name, args, forwarded)
+            }
+        }
+        if hosts != nil {
+            for name in overlays where project && scenario.libraries[name] == nil { recordOverlay(name, in: registry, through: baseRegistry) }
+            for name in document.functions {
                 if let query = queries[name] {
                     LoomStandardLibrary.environmentQueries[name] = { args, environment in
                         let reply = query(args, environment)
@@ -176,10 +183,10 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                         return reply
                     }
                 }
-                if project, ["theme.scale", "theme.components"].contains(name), registry.function(name, kind: .source) != nil {
+                if ["theme.scale", "theme.components"].contains(name), registry.function(name, kind: .source) != nil {
                     registry.implementSource(name) { args, call, emit in
                         let theme = call.renderer as? LoomThemeReader
-                        let reply = name == "theme.scale" ? theme?.loomBackingScale : theme?.loomColorComponents(args.first ?? .null) ?? .null
+                        let reply = name == "theme.scale" ? drawnScale ?? theme?.loomBackingScale : theme?.loomColorComponents(args.first ?? .null) ?? .null
                         extraCalls.append(.list([.string(name), .string("source"), .list(args), .bool(reply != nil), reply ?? .null]))
                         if let reply { emit(reply) }
                         return {}
@@ -203,13 +210,15 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     live.callAction(name, args, call)
                 }
             }
+            for name in overlays { recordOverlay(name, in: traced, through: live) }
+            let opened = (screen.test.recordedCalls.count, extraCalls.count)
             screen.runtime.libraries = traced
+            rebound = (opened.0..<screen.test.recordedCalls.count, opened.1..<extraCalls.count)
         }
         clock = { [weak test = screen.test] in test?.seconds ?? 0 }
         if mode == "drawing-hosts" { screen.runtime.publishViewSize(screen.test.size(for: document)) }
         let frame = SceneFrames()
         try screen.execute(.record(["advance": .int(0)]))
-        frame.frame(screen)
         var snapshot = Snapshot()
         var (event, arguments) = ("open", Value.record(scenario.state))
         if core {
@@ -242,24 +251,16 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         }
         defer { ProofSurface.input = nil }
         func sample(_ name: String, since start: UInt64) throws {
+            frame.frame(screen)
             if pixels {
                 #if LOOM_PIXEL_PROOF
                 try PixelCapture.write(step, runtime: screen.runtime, size: screen.test.size(for: document), time: screen.test.seconds)
-                step += 1
-                return
                 #else
                 throw LoomToolError("pixel recorder was not built")
                 #endif
-            }
-            if core {
-                var data = Data()
-                coreValue(.string(event), into: &data)
-                coreValue(event == "advance" ? .double(screen.test.seconds) : arguments, into: &data)
-                coreValue(.record(Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), screen.runtime.slots))), into: &data)
-                packet(data, to: .standardOutput)
-                if project {
-                    snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: { _ in nil }, framed: true)
-                }
+            } else if core {
+                let slots = Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), screen.runtime.slots))
+                packet(encoded(.string(event), event == "advance" ? .double(screen.test.seconds) : arguments, .record(slots)), to: .standardOutput)
             } else if bench {
                 let elapsed = DispatchTime.now().uptimeNanoseconds - start
                 #if os(macOS)
@@ -271,8 +272,9 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 let resident = UInt64(ProcessMemory.megabytes * 1_048_576)
                 #endif
                 print("\(step)\t\(name)\t\(elapsed)\t\(resident)")
-            } else {
-                snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: frame.pixels)
+            }
+            if project || (!core && !bench && !pixels) {
+                snapshot.write(screen, step: step, name: name, theme: scenario.theme == "dark" ? .dark : .light, scenePixels: project ? { _ in nil } : frame.pixels, framed: project)
             }
             step += 1
         }
@@ -295,7 +297,17 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     guard let block = blocks.first(where: { $0.name == command.source }), let i = command.index, block.steps.indices.contains(i) else { throw LoomToolError("invalid fixture command") }
                     let fixture = block.steps[i]
                     do {
-                        try screen.execute(fixture)
+                        if fixture.name == "hover" {
+                            let at = try fixture.arguments.map { try $0.expression.constant().asDouble }
+                            guard at.count == 2, let x = at[0], let y = at[1] else { throw LoomToolError("hover expects x and y") }
+                            #if LOOM_PIXEL_PROOF
+                            PixelCapture.hover(screen.runtime, x, y)
+                            #endif
+                            event = "hover"
+                            arguments = .list([.double(x), .double(y)])
+                        } else {
+                            try screen.execute(fixture)
+                        }
                     } catch where fixture.name == "expect" || fixture.name == "expectCall" || fixture.name == "expectEvent" {
                         let message = "\(script.name), step \(step), fixture line \(fixture.line): \(error)"
                         FileHandle.standardError.write(Data(("ASSERT " + message.replacingOccurrences(of: "\n", with: "\\n") + "\n").utf8))
@@ -309,10 +321,15 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     try screen.execute(.record(["advance": .double(1000.0 / 60)]))
                     LoomHostMotion.advance(to: now())
                     screen.update()
+                case "resize":
+                    guard let w = command.width, let h = command.height, (1...2048).contains(w), (1...2048).contains(h),
+                          !pixels, let view = screen.runtime.delegate as? LoomView else { throw LoomToolError("invalid or unsupported viewport resize") }
+                    view.setFrameSize(CGSize(width: w, height: h))
+                    screen.update()
+                    arguments = .list([.double(w), .double(h)])
                 case "idle": screen.update()
                 default: throw LoomToolError("unknown step \(command.op)")
                 }
-                frame.frame(screen)
             } catch { throw LoomToolError("\(script.name), step \(step) \(command.source ?? command.op): \(error)") }
             try sample(command.source.map { command.op + " " + $0 } ?? command.op, since: start)
             if let assertion, !bench && !core && !pixels {
@@ -321,7 +338,9 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         }
         if let hosts {
             let size = screen.test.size(for: document)
-            var positions: [String: Int] = [:]
+            func overlayReply(_ name: String) -> Value? {
+                (overlayReplies[name]?.removeFirst()).map { .record(["replies": .list($0)]) }
+            }
             let calls = screen.test.recordedCalls.map { name, args, answer, kind -> Value in
                 var reply = answer
                 if scenario.libraries[name] != nil, case let .record(fields) = answer,
@@ -329,22 +348,29 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     reply = fields["value"]
                 }
                 let response: Value
-                if let overlays = overlayReplies[name], kind == "action" {
-                    let i = positions[name, default: 0]
-                    positions[name] = i + 1
-                    response = .record(["replies": .list(overlays[i])])
-                } else if kind != "pure" { response = answer ?? .null }
+                if let overlay = overlayReply(name) { response = overlay }
+                else if kind != "pure" { response = answer ?? .null }
                 else if case let .record(spec)? = scenario.libraries[name], spec["sequence"] != nil { response = .string("sequence") }
                 else if name == "time.media" { response = .string(scenario.libraries[name] == nil ? "clock" : "fixed") }
                 else { response = .null }
                 return .list([.string(name), .string(kind), .list(args), .bool(reply != nil), reply ?? .null, response])
             }
-            var header = Data()
+            func boundOnce(_ calls: [Value], _ rebound: Range<Int>) -> [Value] {
+                var dropped: Set<Int> = []
+                for call in calls[rebound].compactMap(\.asList) where call[1] == .string("source") {
+                    let first = calls[..<rebound.lowerBound].indices.first { !dropped.contains($0) && calls[$0].asList?.prefix(3) == call.prefix(3) }
+                    if let first { dropped.insert(first) }
+                }
+                return calls.indices.filter { !dropped.contains($0) }.map { calls[$0] }
+            }
+            let answered = extraCalls.map { call -> Value in
+                guard let fields = call.asList, let overlay = fields[0].asString.flatMap(overlayReply) else { return call }
+                return .list(fields.dropLast() + [overlay])
+            }
             var fields: [Value] = [.int(1 + script.steps.count), .double(size.width), .double(size.height),
-                             .bool(scenario.theme == "dark"), .list(calls + extraCalls), .bool(scenario.direction == "rtl")]
+                             .bool(scenario.theme == "dark"), .list(boundOnce(calls, rebound.0) + boundOnce(answered, rebound.1)), .bool(scenario.direction == "rtl")]
             if !scenario.strings.isEmpty { fields.append(.record(scenario.strings)) }
-            coreValue(.list(fields), into: &header)
-            packet(header, to: hosts)
+            packet(encoded(.list(fields)), to: hosts)
         }
         if !bench && !core && !pixels {
             FileHandle.standardOutput.write(Data("\(step - 1)\t-\tcomplete\tt\n".utf8))
@@ -356,18 +382,15 @@ do {
     let args = Array(CommandLine.arguments.dropFirst())
     if args == ["locale"] { try serveLocale(); exit(0) }
     guard args.count >= 2 else { throw LoomToolError("usage: loom-runtime-record prepare PAGE BUNDLE | record BUNDLE | bench BUNDLE") }
-    let profile = try ProcessInfo.processInfo.environment["LOOM_PROOF_PROFILE"].map { try LoomHostProfileFile.load(URL(fileURLWithPath: $0)) } ?? .engine
-    if let folder = ProcessInfo.processInfo.environment["LOOM_PROOF_PROFILE"] {
-        let modules = URL(fileURLWithPath: folder).appendingPathComponent("modules")
-        if FileManager.default.fileExists(atPath: modules.path) {
-            for url in try FileManager.default.contentsOfDirectory(at: modules, includingPropertiesForKeys: nil) where url.pathExtension == "loom" {
-                LoomHostModules.register("telegram:" + url.deletingPathExtension().lastPathComponent, text: try String(contentsOf: url, encoding: .utf8))
-            }
+    let root = ProcessInfo.processInfo.environment["LOOM_PROOF_PROFILE"].map { URL(fileURLWithPath: $0) }
+    let profile = try root.map { try LoomHostProfileFile.load($0) } ?? .engine
+    if let modules = root?.appendingPathComponent("modules"), FileManager.default.fileExists(atPath: modules.path) {
+        for url in try FileManager.default.contentsOfDirectory(at: modules, includingPropertiesForKeys: nil) where url.pathExtension == "loom" {
+            LoomHostModules.register("telegram:" + url.deletingPathExtension().lastPathComponent, text: try String(contentsOf: url, encoding: .utf8))
         }
     }
     var tooling = profile.tooling
     tooling.stringsPath = "Localizable.strings"
-    let root = ProcessInfo.processInfo.environment["LOOM_PROOF_PROFILE"].map { URL(fileURLWithPath: $0) }
     let tools = LoomDeveloperTools(root: root, libraries: [LoomGallery.messageFinderLibrary, tooling.galleryMessages], profile: profile.with(tooling: tooling))
     LoomStandardLibrary.reduceMotionOverride = false
     LoomView.makeSurface = { ProofSurface($0) }
@@ -380,9 +403,7 @@ do {
     switch (args[0], args.count) {
     case ("strings",2):
         let strings = LoomPortableCheck.loadStrings(URL(fileURLWithPath: args[1]))
-        var data = Data()
-        coreValue(.record(strings.mapValues(Value.string)), into: &data)
-        FileHandle.standardOutput.write(data)
+        FileHandle.standardOutput.write(encoded(.record(strings.mapValues(Value.string))))
     case ("clusters",2):
         let titles = try JSONDecoder().decode([String].self, from: Data(contentsOf: URL(fileURLWithPath: args[1])))
         var data = Data()

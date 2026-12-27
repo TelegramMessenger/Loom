@@ -587,7 +587,7 @@ impl ShapedText {
             width: f64::from(line.width),
             right_to_left: line.segments.iter().any(|segment| segment.rtl),
         }));
-        Ok([f64::from(block.ascent), f64::from(block.descent)])
+        Ok(block.line_height().map(f64::from))
     }
 
     pub fn inline_pictures(
@@ -605,6 +605,7 @@ impl ShapedText {
         if start > loom_render::list::MAX_COMMANDS {
             return Err(Error::Limit);
         }
+        let [ascent, descent] = block.line_height().map(f64::from);
         let result = image_fragments(
             marks,
             false,
@@ -629,7 +630,7 @@ impl ShapedText {
                     mark,
                     extent.left.into(),
                     extent.right.into(),
-                    f64::from(block.ascent) + f64::from(block.descent),
+                    ascent + descent,
                 )?;
                 let frame = settle(mark, frame);
                 if pictures.len() >= loom_render::list::MAX_COMMANDS {
@@ -722,11 +723,21 @@ pub(in crate::desktop) fn levels(source: &str, out: &mut Vec<super::LoomTextLeve
 pub(in crate::desktop) fn metrics(face: Face<'_>) -> super::LoomTextFace {
     let family = face.family.split('\0').next().unwrap_or("");
     let mut made = super::measure_face(family, face.size, face.weight, face.flags);
-    if !cfg!(target_os = "macos") && family == ".SystemUIFont" {
-        made.ascent = (f64::from(face.size) * 1950. / 2048.) as f32;
-        made.descent = (f64::from(face.size) * 494. / 2048.) as f32;
+    if family == ".SystemUIFont" && let Some(line) = super::system_line(face.size) {
+        [made.ascent, made.descent] = line;
     }
     made
+}
+
+pub(in crate::desktop) fn glyph_edges(row: loom_render::list::TextLine, byte: usize) -> loom_render::page_text::caret_places::GlyphEdges {
+    let glyph = super::loom_text_glyph(row.block, row.line, byte as u32);
+    loom_render::page_text::caret_places::GlyphEdges {
+        byte: glyph.start as usize,
+        left: glyph.left.into(),
+        right: glyph.right.into(),
+        rtl: glyph.backwards,
+        count: glyph.glyphs as usize,
+    }
 }
 
 pub(in crate::desktop) fn feature_set(tags: &[&str]) -> u32 {

@@ -83,6 +83,12 @@ impl Found {
 }
 
 impl Touch {
+    #[inline]
+    pub fn push(&self, count: u8) -> f32 {
+        let push = |k: usize| if usize::from(count) > k { self.points[k].max_normal_impulse } else { 0.0 };
+        push(0) + push(1)
+    }
+
     pub(crate) fn renew(&mut self, count: u8, found: &Found) {
         let [first, second] = self.ids;
         let [old_first, old_second] = self.points.each_ref().map(|p| (p.normal_impulse, p.tangent_impulse));
@@ -128,6 +134,12 @@ impl Contacts {
 
     pub fn iter(&self) -> impl Iterator<Item = &Contact> {
         self.list.iter()
+    }
+
+    pub fn touches(&self) -> impl Iterator<Item = (&Contact, &Touch)> {
+        self.list.blocks().iter().zip(&self.touches).flat_map(|(contacts, touches)| {
+            contacts.iter().map(|c| (c, c.place().map_or(&NOTHING, |place| &touches[place])))
+        })
     }
 
     pub fn list(&self) -> &Blocks<Contact> {

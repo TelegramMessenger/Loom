@@ -60,6 +60,8 @@ pub struct LoomNavAnswer {
     count: usize,
     x: f32,
     z: f32,
+    to_x: f32,
+    to_z: f32,
     is_true: bool,
     state: u32,
 }
@@ -75,6 +77,8 @@ impl Default for LoomNavAnswer {
             count: 0,
             x: 0.0,
             z: 0.0,
+            to_x: 0.0,
+            to_z: 0.0,
             is_true: false,
             state: FAILED,
         }
@@ -217,16 +221,17 @@ pub(crate) fn path(
 ) -> LoomNavAnswer {
     let [from, to] = segment.ends();
     ask(id, |kept, answer| {
-        kept.points.clear();
-        let Some(path) = kept
-            .grid
-            .path(from, to, segment.radius, expanded, smoothing)
+        let Kept { grid, points } = kept;
+        let Some(reached) = grid.path_into(from, to, segment.radius, expanded, smoothing, points)
         else {
             answer.state = REFUSED;
             return;
         };
-        (answer.count, answer.is_true) = (path.points.len(), path.reached);
-        kept.points = path.points;
+        (answer.count, answer.is_true) = (points.len(), reached);
+        if let (Some(first), Some(last)) = (points.first(), points.last()) {
+            [answer.x, answer.z] = *first;
+            [answer.to_x, answer.to_z] = *last;
+        }
     })
 }
 

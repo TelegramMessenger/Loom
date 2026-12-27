@@ -1,10 +1,11 @@
 use super::{Affine, Rgba, Shell};
 use crate::{
     controls::{
-        reveal::{Gesture, Paint, Row},
-        swipe::drawing_order,
+        reveal::{Choice, Gesture, Item, Paint, Row, Snapshot, Update},
+        swipe::{Motion, Resume, drawing_order},
         wheel::Phase,
     },
+    identity::InstanceId,
     layout::page::{PageLayout, TextHost, TextItem},
     model::Frame,
     session::Session,
@@ -19,6 +20,10 @@ pub(crate) struct RowFlight {
     row: Row<SwipeMotion>,
     layout: SwipeLayout,
     colors: Vec<Rgba>,
+    sides: [Vec<Item>; 2],
+    rtl: bool,
+    revision: u64,
+    active: bool,
 }
 
 impl RowFlight {
@@ -86,121 +91,277 @@ impl RowFlight {
     }
 }
 
-impl PageLayout {
-    pub(crate) fn track_row(
+impl RowFlight {
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub(crate) fn close(&mut self, now: f64, reduces: bool) -> bool {
+        let motion = &self.row.run.motion;
+        let closes = !motion.filling() && motion.wants_open();
+        if closes {
+            self.row.close(now, !reduces);
+        }
+        closes
+    }
+
+    pub(crate) fn deliver(
         &mut self,
+        options: &Snapshot<'_>,
+        session: &Session<'_>,
+        index: usize,
+        busy: bool,
+        now: f64,
+        reduces: bool,
+    ) -> Result<Option<Choice>> {
+        let Some(choice) = options.choose(self.layout.direction, index)? else {
+            return Ok(None);
+        };
+        if self.row.options.get(index).map(|item| &item.id) != choice.action_id(session)?.as_ref() {
+            return Ok(None);
+        }
+        let Some(delivery) = self.row.deliver(index, busy, true) else {
+            return Ok(None);
+        };
+        self.row.activate(delivery, self.layout.size.width, now, !reduces);
+        self.row.finish_delivery();
+        Ok(Some(choice))
+    }
+}
+
+fn row_layout(
+    host: &mut impl TextHost,
+    items: &[Item],
+    snapshot: &Snapshot<'_>,
+    instance: u32,
+    size: Size,
+    direction: f64,
+) -> SwipeLayout {
+    let measure = |host: &mut _, text: &str| {
+        let item = TextItem { text, line_limit: 1, instance };
+        TextHost::text(host, item, size.width).size
+    };
+    let line = measure(host, "").height.ceil();
+    let buttons: Vec<_> = items
+        .iter()
+        .map(|item| {
+            let title = measure(host, &item.title);
+            let icon = (!item.icon.is_empty())
+                .then(|| host.image(&item.icon))
+                .filter(|s| s.width > 0. && s.height > 0.)
+                .map(|s| SwipeIcon {
+                    size: Size { width: s.width, height: s.height },
+                    offset: 0.,
+                    fits: true,
+                });
+            ButtonLabel {
+                title: Size { width: title.width.ceil(), height: title.height.ceil() },
+                icon,
+            }
+        })
+        .collect();
+    SwipeLayout {
+        metrics: SwipeMetrics::fitting(size.height, &buttons, snapshot.pills(), line),
+        buttons,
+        size,
+        direction,
+        scale: 2.,
+    }
+}
+
+impl PageLayout {
+    fn row_size(&self, element: u32) -> Size {
+        let f = self.layout.tree.n(element).frame;
+        Size { width: f.width, height: f.height }
+    }
+
+    fn row_colors(&mut self, items: &[Item]) -> Vec<Rgba> {
+        items
+            .iter()
+            .map(|item| match &item.color {
+                Some(Paint::Token(s)) => self.theme.token(s),
+                Some(Paint::Expression(s)) => {
+                    let ink = self.theme.ink(s, false);
+                    self.theme.rgba(ink)
+                }
+                Some(Paint::Rgba(p)) => p.to_be_bytes().map(|v| f64::from(v) / 255.),
+                None => self.theme.token("accent"),
+            })
+            .collect()
+    }
+
+    fn begin_row(
+        &mut self,
+        element: u32,
         gesture: Gesture,
         session: &Session<'_>,
         host: &mut impl TextHost,
         reduces: bool,
     ) -> Result<bool> {
-        let Some(element) = self.element(gesture.instance as usize) else {
+        let Some(snapshot) = gesture.options(session)? else {
             return Ok(false);
         };
-        if self.identity(element) != gesture.identity {
-            return Ok(false);
-        }
-        if gesture.phase == Phase::Began {
-            let Some(snapshot) = gesture.options(session)? else {
-                return Ok(false);
-            };
-            let f = self.layout.tree.n(element).frame;
-            let size = Size {
-                width: f.width,
-                height: f.height,
-            };
-            let mut layout = None;
-            let row = snapshot.row(gesture, |items, destructive| {
-                let measure = |host: &mut _, text: &str| {
-                    TextHost::text(
-                        host,
-                        TextItem {
-                            text,
-                            line_limit: 1,
-                            instance: gesture.instance,
-                        },
-                        f.width,
-                    )
-                    .size
-                };
-                let line = measure(host, "").height.ceil();
-                let buttons: Vec<_> = items
-                    .iter()
-                    .map(|item| {
-                        let title = measure(host, &item.title);
-                        let icon = (!item.icon.is_empty())
-                            .then(|| host.image(&item.icon))
-                            .filter(|s| s.width > 0. && s.height > 0.)
-                            .map(|s| SwipeIcon {
-                                size: Size {
-                                    width: s.width,
-                                    height: s.height,
-                                },
-                                offset: 0.,
-                                fits: true,
-                            });
-                        ButtonLabel {
-                            title: Size {
-                                width: title.width.ceil(),
-                                height: title.height.ceil(),
-                            },
-                            icon,
-                        }
-                    })
-                    .collect();
-                let metrics = SwipeMetrics::fitting(f.height, &buttons, snapshot.pills(), line);
-                let placed = SwipeLayout {
-                    metrics,
-                    buttons,
-                    size,
-                    direction: gesture.direction,
-                    scale: 2.,
-                };
-                let params = placed.parameters(destructive);
-                layout = Some(placed);
-                params
-            })?;
-            if let (Some(row), Some(layout)) = (row, layout) {
-                for old in &mut self.row_flights {
-                    if old.element != element {
-                        old.row.close(gesture.time, !reduces);
-                    }
-                }
-                if let Some(old) = self
-                    .row_flights
-                    .iter_mut()
-                    .find(|r| r.element == element && r.layout.direction == gesture.direction)
-                {
-                    old.row.run.catch_up(gesture.time);
-                } else {
-                    self.row_flights.retain(|old| old.element != element);
-                    let colors = row
-                        .options
-                        .iter()
-                        .map(|item| match &item.color {
-                            Some(Paint::Token(s)) => self.theme.token(s),
-                            Some(Paint::Expression(s)) => {
-                                let ink = self.theme.ink(s, false);
-                                self.theme.rgba(ink)
-                            }
-                            Some(Paint::Rgba(p)) => p.to_be_bytes().map(|v| f64::from(v) / 255.),
-                            None => self.theme.token("accent"),
-                        })
-                        .collect();
-                    self.row_flights.push(RowFlight {
-                        element,
-                        row,
-                        layout,
-                        colors,
-                    });
-                }
+        self.close_other_rows(element, gesture.time, reduces);
+        if let Some(i) = self.row_flights.iter().position(|r| r.element == element) {
+            match self.row_flights[i].row.resume(gesture.direction, gesture.time) {
+                Resume::Refused => return Ok(false),
+                Resume::Continues => return Ok(true),
+                Resume::Ended => drop(self.row_flights.remove(i)),
             }
         }
-        if let Some(r) = self.row_flights.iter_mut().find(|r| r.element == element) {
-            r.row.track(gesture, reduces);
+        let size = self.row_size(element);
+        let mut layout = None;
+        let row = snapshot.row(gesture, |items, destructive| {
+            layout
+                .insert(row_layout(host, items, &snapshot, gesture.instance, size, gesture.direction))
+                .parameters(destructive)
+        })?;
+        let Some((row, layout)) = row.zip(layout) else {
+            return Ok(false);
+        };
+        let colors = self.row_colors(&row.options);
+        let sides = snapshot.sides()?;
+        self.row_flights.push(RowFlight {
+            element,
+            row,
+            layout,
+            colors,
+            sides,
+            rtl: gesture.rtl,
+            revision: session.revision(),
+            active: true,
+        });
+        Ok(true)
+    }
+
+    pub(crate) fn track_row(
+        &mut self,
+        gesture: Gesture,
+        session: &Session<'_>,
+        host: &mut impl TextHost,
+        busy: bool,
+        reduces: bool,
+    ) -> Result<(bool, Option<Choice>)> {
+        let Some(element) = self.element(gesture.instance as usize) else {
+            return Ok((false, None));
+        };
+        if self.identity(element) != gesture.identity
+            || gesture.phase == Phase::Began
+                && !self.begin_row(element, gesture, session, host, reduces)?
+        {
+            return Ok((false, None));
+        }
+        let Some(flight) = self.row_flights.iter_mut().find(|r| r.element == element) else {
+            return Ok((false, None));
+        };
+        let mut choice = None;
+        if flight.row.track(gesture, reduces)
+            && let Some(options) = gesture.options(session)?
+        {
+            let index = if flight.layout.direction > 0. { 0 } else { flight.row.options.len() - 1 };
+            choice = flight.deliver(&options, session, index, busy, gesture.time, reduces)?;
+        }
+        Ok((true, choice))
+    }
+
+    pub(crate) fn swiped_rows(&self) -> impl Iterator<Item = (InstanceId, [Resume; 2])> {
+        self.row_flights.iter().map(|flight| {
+            let resumes = [-1., 1.].map(|direction| flight.row.run.resumes(direction));
+            (self.identity(flight.element), resumes)
+        })
+    }
+
+    pub(crate) fn close_other_rows(&mut self, element: u32, now: f64, reduces: bool) -> bool {
+        let mut closed = false;
+        for flight in &mut self.row_flights {
+            if std::mem::replace(&mut flight.active, flight.element == element)
+                && !flight.active
+            {
+                if !flight.row.run.motion.filling() {
+                    flight.row.close(now, !reduces);
+                }
+                closed = true;
+            }
+        }
+        closed
+    }
+
+    pub(crate) fn close_rows(&mut self, now: f64, reduces: bool) -> bool {
+        if self.row_flights.iter().any(|r| r.row.buttons.tracking) {
+            return false;
+        }
+        let mut closed = false;
+        for flight in &mut self.row_flights {
+            closed |= flight.active && flight.close(now, reduces);
+        }
+        closed
+    }
+
+    pub(crate) fn follow_rows(
+        &mut self,
+        session: &Session<'_>,
+        host: &mut impl TextHost,
+        now: f64,
+        reduces: bool,
+    ) -> Result<()> {
+        if self.row_flights.is_empty() {
+            return Ok(());
+        }
+        for mut flight in std::mem::take(&mut self.row_flights) {
+            if self.follow_row(&mut flight, session, host, now, reduces)? {
+                self.row_flights.push(flight);
+            }
+        }
+        Ok(())
+    }
+
+    fn follow_row(
+        &mut self,
+        flight: &mut RowFlight,
+        session: &Session<'_>,
+        host: &mut impl TextHost,
+        now: f64,
+        reduces: bool,
+    ) -> Result<bool> {
+        let size = self.row_size(flight.element);
+        if size != flight.layout.size || self.is_hidden(flight.element) {
+            return Ok(false);
+        }
+        if flight.revision == session.revision() {
             return Ok(true);
         }
-        Ok(false)
+        flight.revision = session.revision();
+        let Some(instance) = self.instance(flight.element) else {
+            return Ok(false);
+        };
+        let Some(snapshot) = Snapshot::at(session, instance, flight.rtl)? else {
+            return Ok(false);
+        };
+        let sides = snapshot.sides()?;
+        if sides == flight.sides {
+            return Ok(true);
+        }
+        let direction = flight.layout.direction;
+        let mut items = Vec::new();
+        snapshot.options(direction, &mut items)?;
+        let close = match flight.row.update(true, &mut items, flight.active, || now) {
+            Update::Ended => return Ok(false),
+            Update::Keep => false,
+            Update::Close => true,
+            Update::Replace { close } => {
+                flight.layout =
+                    row_layout(host, &flight.row.options, &snapshot, instance, size, direction);
+                flight.colors = self.row_colors(&flight.row.options);
+                let layout = &flight.layout;
+                flight.row.configure(|destructive| layout.parameters(destructive), !reduces);
+                close
+            }
+        };
+        flight.sides = sides;
+        if close {
+            flight.row.close(now, !reduces);
+        }
+        Ok(true)
     }
 
     pub(crate) fn tick_rows(&mut self, now: f64) {
@@ -214,6 +375,10 @@ impl PageLayout {
         self.row_flights.iter().find(|r| r.element == e)
     }
 }
+
+#[cfg(test)]
+#[path = "row_swipe_tests.rs"]
+mod swipe_tests;
 
 #[cfg(test)]
 mod tests {
@@ -277,7 +442,7 @@ mod tests {
                     let (instance, identity) = row.unwrap();
                     let gesture =
                         Gesture { instance, identity, rtl: false, phase, direction: -1.0, translation, time };
-                    page.track_row(gesture, session, &mut Lines, false).unwrap();
+                    page.track_row(gesture, session, &mut Lines, false, false).unwrap();
                 }
                 session.show(page, &mut Lines, viewport).unwrap();
                 page.display_at(Stage::at(time), viewport, Grid::default(), display);

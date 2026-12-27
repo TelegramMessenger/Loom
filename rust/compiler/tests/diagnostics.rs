@@ -20,6 +20,26 @@ fn compiled(source: &str) -> Result<Compiled, CompileError> {
 }
 
 #[test]
+fn equivalent_spellings_declare_the_same_state() {
+    let error = compiled("state é = 1\nstate e\u{301} = 2\nText(str(é))").err().unwrap();
+    assert_eq!(error.message, "duplicate state e\u{301}");
+    assert_eq!((error.line, error.column), (2, 7));
+}
+
+#[test]
+fn state_types_follow_equivalent_names() {
+    for (assignment, message) in [
+        ("cafe\u{301} = \"bad\"", "expected int, got string"),
+        ("value = cafe\u{301}", "expected string, got int"),
+    ] {
+        let page = format!("state café: int = 1\nstate value: string = \"\"\non go {{ {assignment} }}\nText(value)");
+        let error = compiled(&page).err().unwrap();
+        assert_eq!((error.line, error.column), (3, 9));
+        assert_eq!(error.message, message);
+    }
+}
+
+#[test]
 fn a_block_in_a_color_is_an_error_at_its_modifier() {
     for (name, arguments) in [
         ("background", ".accent, opacity: {}"),
@@ -819,4 +839,28 @@ Text(str(total))"#;
     let merged = document.state[1].initial.as_record().unwrap();
     assert_eq!(merged.get("a").and_then(loom_compiler::Value::as_int), Some(1));
     assert_eq!(merged.get("b").and_then(loom_compiler::Value::as_int), Some(2));
+}
+
+#[test]
+fn missing_module_member_is_not_a_missing_host_import() {
+    let libraries = Libraries::standard();
+    let resolve = |_: &str, _: Option<&str>| {
+        Ok(loom_compiler::ModuleSource { id: "parts".into(), text: "func title() = \"Title\"".into() })
+    };
+    let error = compile(
+        "import part from \"./parts.loom\"\nText(part.subtitle())",
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: Some(&resolve),
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .err()
+    .unwrap();
+    assert_eq!((error.line, error.column), (2, 6));
+    assert_eq!(error.message, "part.subtitle is not a function part exports: a module exports pure functions only, whose body is an expression or lets and ifs where every path returns");
 }

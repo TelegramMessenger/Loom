@@ -2,6 +2,7 @@
 mod tests;
 
 use crate::{Cell, bucket_queue::BucketQueue, rows::Rows};
+use std::ops::Range;
 
 pub const MAX_CELLS: usize = 1 << 20;
 pub const BLOCKED: u8 = 255;
@@ -42,6 +43,15 @@ impl<'a> Grid<'a> {
         (x < self.width && y < self.height).then(|| y * self.width + x)
     }
 
+    fn is_one_step(&self, from: Cell, to: Cell, diagonal: bool) -> bool {
+        let is_open = |cell: Cell| self.index(cell).is_some_and(|index| self.cells[index] != BLOCKED);
+        match (from[0].abs_diff(to[0]), from[1].abs_diff(to[1])) {
+            (0, 1) | (1, 0) => true,
+            (1, 1) => diagonal && is_open([from[0], to[1]]) && is_open([to[0], from[1]]),
+            _ => false,
+        }
+    }
+
     fn offsets(&self) -> [usize; 8] {
         MOVES.map(|(x, y)| (x as isize + y as isize * self.width as isize) as usize)
     }
@@ -73,13 +83,35 @@ impl<'a> Grid<'a> {
         [above[0], above[1], above[2], here[0], here[2], below[0], below[1], below[2]]
     }
 
-    fn pad(&self, padded: &mut Vec<u8>) {
-        let width = self.width + 2;
-        padded.clear();
-        padded.resize(width * (self.height + 2), BLOCKED);
-        for (wide, row) in padded[width..].chunks_exact_mut(width).zip(self.cells.chunks_exact(self.width)) {
-            wide[1..=self.width].copy_from_slice(row);
+    fn searched<const PADDED: bool>(self) -> Self {
+        let border = if PADDED { 2 } else { 0 };
+        Self { width: self.width + border, height: self.height + border, ..self }
+    }
+
+    #[inline(always)]
+    fn pad_around(&self, y: usize, padded: &mut [u8], rows: &mut Range<usize>) {
+        if rows.start == rows.end {
+            *rows = y..y;
         }
+        while rows.start + 1 > y {
+            rows.start -= 1;
+            self.pad_row(rows.start, padded);
+        }
+        while rows.end < y + 2 {
+            self.pad_row(rows.end, padded);
+            rows.end += 1;
+        }
+    }
+
+    fn pad_row(&self, y: usize, padded: &mut [u8]) {
+        let width = self.width + 2;
+        let wide = &mut padded[y * width..][..width];
+        if y == 0 || y > self.height {
+            wide.fill(BLOCKED);
+            return;
+        }
+        (wide[0], wide[width - 1]) = (BLOCKED, BLOCKED);
+        wide[1..width - 1].copy_from_slice(&self.cells[(y - 1) * self.width..][..self.width]);
     }
 
     fn line_is_clear(&self, from: Cell, to: Cell, threshold: u8) -> bool {
@@ -160,6 +192,8 @@ pub struct GridPathfinder {
     stamp: u32,
     queue: BucketQueue,
     padded: Vec<u8>,
+    padded_rows: Range<usize>,
+    rows: Rows,
     last_expanded: i64,
 }
 
@@ -197,17 +231,18 @@ impl GridPathfinder {
             return true;
         }
         let limit = max_expanded.max(0);
+        if limit > 1 && blocked[goal] == 0 && grid.is_one_step(from, to, diagonal) {
+            self.last_expanded = 2;
+            path.extend([from, to]);
+            return true;
+        }
         let is_found = if blocked.len() <= SMALL {
-            let mut padded = std::mem::take(&mut self.padded);
-            grid.pad(&mut padded);
-            let wide = Grid { width: grid.width + 2, height: grid.height + 2, cells: &padded };
-            let start = start + wide.width + 1 + 2 * from[1] as usize;
-            let is_found = self.trace::<true>(wide, start, to.map(|axis| axis + 1), diagonal, limit, path);
+            let [from, to] = [from, to].map(|cell| cell.map(|axis| axis + 1));
+            let is_found = self.trace::<true>(grid, from, to, diagonal, limit, path);
             path.iter_mut().for_each(|[x, y]| (*x, *y) = (*x - 1, *y - 1));
-            self.padded = padded;
             is_found
         } else {
-            self.trace::<false>(grid, start, to, diagonal, limit, path)
+            self.trace::<false>(grid, from, to, diagonal, limit, path)
         };
         if !is_found {
             return false;
@@ -222,17 +257,18 @@ impl GridPathfinder {
     fn trace<const PADDED: bool>(
         &mut self,
         grid: Grid,
-        start: usize,
+        from: Cell,
         to: Cell,
         diagonal: bool,
         limit: i64,
         path: &mut Vec<Cell>,
     ) -> bool {
-        let mut current = to[1] as usize * grid.width + to[0] as usize;
+        let searched = grid.searched::<PADDED>();
+        let [start, mut current] = [from, to].map(|[x, y]| y as usize * searched.width + x as usize);
         if !self.search::<PADDED>(grid, start, current, diagonal, limit) {
             return false;
         }
-        let offsets = grid.offsets();
+        let offsets = searched.offsets();
         let mut cell = to;
         path.push(cell);
         while current != start {
@@ -263,11 +299,19 @@ impl GridPathfinder {
         diagonal: bool,
         limit: i64,
     ) -> bool {
-        let stamp = self.next_stamp(grid.cells.len());
-        let Self { records, queue, last_expanded, .. } = self;
-        let records = &mut records[..grid.cells.len()];
-        let offsets = grid.offsets();
-        let rows = Rows::new(grid.width);
+        let searched = grid.searched::<PADDED>();
+        let count = searched.width * searched.height;
+        let stamp = self.next_stamp(count);
+        let Self { records, queue, padded, padded_rows, rows, last_expanded, .. } = self;
+        let records = &mut records[..count];
+        if PADDED {
+            *padded_rows = 0..0;
+            padded.resize(count.max(padded.len()), BLOCKED);
+        }
+        let offsets = searched.offsets();
+        if rows.columns() != searched.width {
+            *rows = Rows::new(searched.width);
+        }
         let ([goal_x, goal_y], [start_x, start_y]) = (rows.split(goal as u32), rows.split(start as u32));
         let heuristic = |x: u32, y: u32| {
             let (dx, dy) = (x.abs_diff(goal_x), y.abs_diff(goal_y));
@@ -292,8 +336,12 @@ impl GridPathfinder {
                 return true;
             }
             let [x, y] = rows.split(node);
-            let near = grid.neighbours::<_, PADDED>(grid.cells, current, x, y, BLOCKED);
-            let known = grid.neighbours::<_, PADDED>(records, current, x, y, Record::default());
+            if PADDED {
+                grid.pad_around(y as usize, padded, padded_rows);
+            }
+            let cells = if PADDED { &padded[..count] } else { grid.cells };
+            let near = searched.neighbours::<_, PADDED>(cells, current, x, y, BLOCKED);
+            let known = searched.neighbours::<_, PADDED>(records, current, x, y, Record::default());
             let mut costs = [0.0; 8];
             for direction in 0..8 {
                 costs[direction] = node_cost + LENGTHS[direction] * (1.0 + f32::from(near[direction]) * 0.0625);

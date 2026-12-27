@@ -4,13 +4,31 @@ mod build;
 mod fast;
 mod math;
 mod pack;
+mod settled;
 use crate::*;
 use math::Kernel;
 use std::ops::Range;
 use std::sync::Arc;
 
 type Lanes<const N: usize> = [f32; N];
-pub type Sampler<'a> = dyn FnMut(Image, [f32; 2], Option<f32>) -> [f32; 4] + 'a;
+pub type Sampler<'a> = dyn FnMut(Image, [f32; 2], Detail) -> [f32; 4] + 'a;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Detail {
+    Level(f32),
+    Step { across: [f32; 2], down: [f32; 2] },
+}
+
+impl Detail {
+    #[inline]
+    fn between<const N: usize>(uv: [&Lanes<N>; 2], lane: usize) -> Self {
+        if N % 4 != 0 {
+            return Self::Step { across: [0.; 2], down: [0.; 2] };
+        }
+        let (half, column) = (N / 2, lane % (N / 2));
+        Self::Step { across: uv.map(|v| v[lane | 1] - v[lane & !1]), down: uv.map(|v| v[column + half] - v[column]) }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Index {
@@ -77,6 +95,7 @@ pub struct Machine<const N: usize = 8> {
     arguments: [Option<usize>; 8],
     dirty: bool,
     prepared_mask: u32,
+    settled: bool,
     slopes: bool,
 }
 
@@ -112,6 +131,11 @@ impl<const N: usize> Machine<N> {
         }
         program.validate()?;
         build::compile(program)
+    }
+    pub fn without_steps(program: &Program) -> Result<Self> {
+        let mut machine = Self::new(program)?;
+        machine.settled = settled::is_settled(program);
+        Ok(machine)
     }
     pub fn with_slopes(program: &Program) -> Result<Self> {
         if N % 4 != 0 {
@@ -167,6 +191,16 @@ impl<const N: usize> Machine<N> {
             self.dirty |= !varying(i);
         }
     }
+    pub fn set_fours(&mut self, i: Input, values: &[[f32; 4]]) {
+        if let Some(at) = self.inputs[i as usize] {
+            for (lanes, v) in self.registers[at..at + i.ty().components()].iter_mut().zip(values) {
+                for four in lanes.as_chunks_mut().0 {
+                    *four = *v
+                }
+            }
+            self.dirty |= !varying(i)
+        }
+    }
     pub fn set_argument(&mut self, i: usize, value: [f32; 4]) {
         if let Some(&Some(at)) = self.arguments.get(i) {
             for (k, x) in value.into_iter().enumerate() {
@@ -181,16 +215,17 @@ impl<const N: usize> Machine<N> {
         if active == 0 {
             return;
         }
-        if self.dirty || self.prepared_mask != active {
-            let mut flow = Flow::new(active);
+        let lanes = if self.settled { full } else { active };
+        if self.dirty || self.prepared_mask != lanes {
+            let mut flow = Flow::new(lanes);
             run(&self.prepare, &self.code, 0..self.prepare.len(), &self.frames, &mut self.registers, &mut flow, sampler);
             self.dirty = false;
-            self.prepared_mask = active;
+            self.prepared_mask = lanes;
         }
-        if active == full {
+        if lanes == full {
             if let Some(ref fast) = self.fast {
                 let entry_end = self.entry().body.end;
-                fast::run_fast(fast, &self.code, entry_end, &self.frames, &mut self.registers, sampler);
+                fast::run_fast(fast, &self.code, entry_end, &self.frames, &mut self.registers, active, sampler);
                 return;
             }
         }
@@ -274,6 +309,24 @@ fn store<const N: usize>(r: &mut [Lanes<N>], dst: usize, src: usize, n: usize, m
     }
 }
 
+fn read_texture<const N: usize>(
+    r: &mut [Lanes<N>],
+    (tex, dst, uv, lod): (Image, usize, usize, Option<usize>),
+    mut mask: u32,
+    sample: &mut Sampler<'_>,
+) {
+    let (x, y, level) = (r[uv], r[uv + 1], lod.map(|at| r[at]));
+    while mask != 0 {
+        let i = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        let detail = level.map_or_else(|| Detail::between([&x, &y], i), |level| Detail::Level(level[i]));
+        let v = sample(tex, [x[i], y[i]], detail);
+        for (j, x) in v.into_iter().enumerate() {
+            r[dst + j][i] = x
+        }
+    }
+}
+
 fn run<const N: usize>(
     code: &[Op],
     functions: &[Op],
@@ -308,17 +361,7 @@ fn run<const N: usize>(
                     r[dst + k] = std::array::from_fn(|i| r[offsets[i] + k][i])
                 }
             }
-            Op::Sample(tex, dst, uv, lod) => {
-                let mut mask = flow.active;
-                while mask != 0 {
-                    let i = mask.trailing_zeros() as usize;
-                    mask &= mask - 1;
-                    let v = sample(tex, [r[uv][i], r[uv + 1][i]], lod.map(|at| r[at][i]));
-                    for (j, x) in v.into_iter().enumerate() {
-                        r[dst + j][i] = x
-                    }
-                }
-            }
+            Op::Sample(tex, dst, uv, lod) => read_texture(r, (tex, dst, uv, lod), flow.active, sample),
             Op::Store(dst, src, n) => store(r, dst, src, n, flow.store_mask::<N>()),
             Op::Scatter(ref assignment) => {
                 let offsets: [usize; N] = std::array::from_fn(|i| {

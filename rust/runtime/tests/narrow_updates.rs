@@ -2,18 +2,19 @@
 
 use loom_runtime::{
     binary::DecodeProfile,
-    document::decode,
+    document::{Instruction, decode},
     environment::Environment,
-    host::{Effect, PureHost},
+    host::{Binding, Effect, Kind, PureHost},
     identity::InstanceId,
     model::{SlotId, Trust, Value},
     session::{Event, Input, ListOp, Session},
     values::{Error, Values},
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 const PAGE: &str = include_str!("fixtures/narrow-updates.txt");
 const LISTS: &str = include_str!("fixtures/kept-elements.txt");
+const PROPERTIES: &str = include_str!("fixtures/kept-properties.txt");
 
 const HANDLERS: [&str; 13] = [
     "marks", "pair", "opens", "keys", "counts", "sees", "closes", "tells", "glides", "later",
@@ -349,4 +350,126 @@ fn a_change_after_the_values_were_moved_reaches_every_element() {
         whole.step(&[fills, Event::Refresh]).unwrap();
         assert_eq!(tree(&page), tree(&whole), "{n}");
     }
+}
+
+const PROPERTY_HANDLERS: [&str; 12] = [
+    "first", "second", "chooses", "opens", "renames", "copies", "turns", "grows", "drops", "both",
+    "marks", "ends",
+];
+
+fn strings(page: &Session<'_>) -> Vec<Value> {
+    let values = page.properties().iter().map(|p| p.value);
+    values.filter(|value| matches!(value, Value::String(_))).collect()
+}
+
+#[test]
+fn properties_taken_over_by_a_rebuild_are_what_it_would_build() {
+    let data = data(PROPERTIES);
+    let open = || {
+        let document = decode(&data, DecodeProfile::Bundled).unwrap();
+        let mut page = Session::open(document, Trust::App).unwrap();
+        let (list, count) = rows(&page);
+        page.step(&[Event::Rows(list, 0..count)]).unwrap();
+        page
+    };
+    let mut kept = 0;
+    for seed in 0..60 {
+        let mut dice = Dice(seed);
+        let (mut page, mut full) = (open(), open());
+        for step in 0..100 {
+            let arguments = [Input::Int(dice.roll(9) as i64)];
+            let mut events = Vec::new();
+            for _ in 0..1 + dice.roll(3) / 2 {
+                let tapped = holders(&page, TAP);
+                events.push(match dice.roll(14) {
+                    0 => Event::Activate {
+                        instance: tapped[dice.roll(tapped.len() as u64) as usize],
+                        property: TAP,
+                    },
+                    1 => {
+                        let (list, count) = rows(&page);
+                        Event::Rows(list, 0..count)
+                    }
+                    handler => Event::Handler(PROPERTY_HANDLERS[handler as usize - 2], &arguments),
+                });
+            }
+            let (before, place) = (strings(&page), page.instances().as_ptr());
+            page.step(&events).unwrap();
+            events.push(Event::Refresh);
+            full.step(&events).unwrap();
+            let named = format!("seed {seed}, step {step}");
+            assert_eq!(state(&page), state(&full), "{named}");
+            for (new, right) in tree(&page).iter().zip(&tree(&full)) {
+                assert_eq!(new, right, "{named}");
+            }
+            assert_eq!(page.instances().len(), full.instances().len(), "{named}");
+            if page.instances().as_ptr() != place {
+                kept += strings(&page).iter().filter(|value| before.contains(value)).count();
+            }
+        }
+    }
+    assert!(kept > 1000, "{kept}");
+}
+
+#[test]
+fn an_element_built_again_takes_over_the_texts_that_stay() {
+    let data = data(PROPERTIES);
+    let document = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut page = Session::open(document, Trust::App).unwrap();
+    let find = |page: &Session<'_>, text: &str| {
+        let shown = |value: &Value| describe(page.values(), *value) == format!("{text:?}");
+        strings(page).into_iter().find(shown).unwrap()
+    };
+    let texts = ["0 x1!", "0 x0 x"];
+    let before = texts.map(|text| find(&page, text));
+    let changes = ["second", "chooses", "opens"].map(|name| Event::Handler(name, &[Input::Int(3)]));
+    page.step(&changes).unwrap();
+    assert_eq!(texts.map(|text| find(&page, text)), before);
+}
+
+#[test]
+fn a_property_built_again_asks_the_host_again() {
+    struct Clock(AtomicI64);
+    impl PureHost for Clock {
+        fn reply(&self, _: &str, _: Values<'_>, _: &[Value]) -> Result<Option<Input<'_>>, Error> {
+            Ok(Some(Input::Int(self.0.load(Ordering::Relaxed))))
+        }
+    }
+    let data = data(PROPERTIES);
+    let opens = Event::Handler("opens", &[Input::Int(1)]);
+
+    let pictures = Pictures(AtomicBool::new(false));
+    let document = decode(&data, DecodeProfile::Bundled).unwrap();
+    let environment = Environment::default().with_pure_host(&pictures);
+    let mut page =
+        Session::open_with_environment(document, Trust::App, &[], &[], environment).unwrap();
+    let sizes = |page: &Session<'_>| tree(page).iter().filter(|e| e.contains("[8, 6]")).count();
+    assert_eq!(sizes(&page), 4);
+    pictures.0.store(true, Ordering::Relaxed);
+    page.step(std::slice::from_ref(&opens)).unwrap();
+    assert_eq!(sizes(&page), 6);
+
+    let mut document = decode(&data, DecodeProfile::Bundled).unwrap();
+    document.functions = vec![document.handlers[0].name];
+    let asks = document.program.instructions.iter_mut();
+    for op in asks.filter(|op| matches!(op, Instruction::Call(107, 1))) {
+        *op = Instruction::Host(0, 1);
+    }
+    let binding = Binding {
+        name: "first",
+        kind: Kind::Pure,
+        access: Trust::App,
+        min_arguments: 1,
+        max_arguments: 1,
+        replies: &[],
+    };
+    let clock = Clock(AtomicI64::new(7000));
+    let environment = Environment::default().with_pure_host(&clock);
+    let mut page =
+        Session::open_with_environment(document, Trust::App, &[], &[binding], environment).unwrap();
+    let times = |page: &Session<'_>, time: &str| tree(page).iter().filter(|e| e.contains(time)).count();
+    assert_eq!(times(&page, "7000"), 6);
+    clock.0.store(7100, Ordering::Relaxed);
+    page.step(&[opens]).unwrap();
+    assert_eq!((times(&page, "7000"), times(&page, "7100")), (0, 6));
 }

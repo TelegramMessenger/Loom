@@ -45,9 +45,9 @@ def project(args, work, env):
     with pixels.capture([args.swift, "prepare", page, bundle], 180, env) as stream:
         stream.read()
     descriptor = bundle / "script.json"
-    model = json.loads(descriptor.read_text())
+    model = json.loads(descriptor.read_text(encoding="utf-8"))
     model["scripts"] = [dict(name="default", scenario="default", steps=[])]
-    descriptor.write_text(json.dumps(model))
+    descriptor.write_text(json.dumps(model), encoding="utf-8")
     (bundle / "steps").write_text("1")
     hosts = work / "hosts"
     hosts.touch()
@@ -61,7 +61,7 @@ def export(args):
     env = dict(os.environ, LC_ALL="C", TZ="UTC", SWIFT_DETERMINISTIC_HASHING="1",
                LOOM_PROOF_SLOT_AUDIT="1", LOOM_CAPTURE_RETAIN_RESOURCES="1")
     env.pop("LOOM_PROOF_WHITE_HOST", None)
-    mode = "night" if json.loads(args.mock.read_text()).get("theme") == "dark" else "day"
+    mode = "night" if json.loads(args.mock.read_text(encoding="utf-8")).get("theme") == "dark" else "day"
     catalog = env.get("LOOM_PROOF_PICTURE_CATALOG")
     if args.output.exists():
         raise ValueError("output already exists")
@@ -88,7 +88,7 @@ def export(args):
             picture_key(entry)
             (directory / entry["file"]).write_bytes(packet)
             entries.append(entry)
-        (directory / "images.json").write_text(json.dumps(entries) + "\n")
+        (directory / "images.json").write_text(json.dumps(entries) + "\n", encoding="utf-8")
         directory.rename(args.output)
 
 

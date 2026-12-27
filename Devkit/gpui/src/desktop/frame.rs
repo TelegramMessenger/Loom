@@ -45,6 +45,16 @@ thread_local! {
     static COLOR: Cell<u32> = const { Cell::new(0) };
     static HOVER: Cell<Option<Part>> = const { Cell::new(None) };
     static HELD: Cell<Option<(Part, Point<Pixels>)>> = const { Cell::new(None) };
+    static CONTENT_BOTTOM: Cell<f32> = const { Cell::new(0.) };
+}
+
+pub fn set_content_inset_bottom(bottom: f32) {
+    CONTENT_BOTTOM.set(bottom);
+}
+
+#[ffi_export]
+pub fn loom_host_content_inset_bottom() -> f32 {
+    CONTENT_BOTTOM.get()
 }
 
 pub fn swap(kept: &mut Kept) {

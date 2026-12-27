@@ -26,14 +26,47 @@ fn inherit(flags: &mut [u8], parent: impl Fn(usize) -> Option<u32>) -> Result<()
     Ok(())
 }
 
-pub(super) fn filtered(
+pub(super) struct Protection {
+    pub(super) public: Option<Display>,
+    pub(super) guarded: bool,
+    pub(super) watched: bool,
+}
+
+fn secret_active(values: loom_render::text::Values<'_>, value: Value) -> Result<bool, Error> {
+    match value {
+        Value::String(id) => Ok(!values.string(id).map_err(|_| Error::Index)?.is_empty()),
+        Value::Null => Ok(false),
+        _ => Ok(true),
+    }
+}
+
+fn classify_properties(
+    entries: impl IntoIterator<Item = Result<(u16, bool, bool), Error>>,
+) -> Result<(bool, bool), Error> {
+    let mut secret_field = false;
+    let mut secret_text = false;
+    let mut capture = false;
+    for entry in entries {
+        let (key, active, allowed_empty_host) = entry?;
+        match key {
+            164 => capture = active,
+            241 => secret_field = active && !allowed_empty_host,
+            244 => secret_text = active && !allowed_empty_host,
+            _ => {}
+        }
+    }
+    Ok((secret_field || secret_text, capture))
+}
+
+pub(super) fn inspect(
     s: &Snapshot<'_, '_>,
     empty_secret_host: bool,
-) -> Result<Option<Display>, Error> {
+) -> Result<Protection, Error> {
     if !s.display.is_complete() {
         return Err(Error::Limit);
     }
     let mut hidden = Vec::new();
+    let mut guarded_flags = Vec::new();
     let instances = s.session.instances();
     let values = s.session.values();
     for (index, item) in instances.iter().enumerate() {
@@ -41,32 +74,49 @@ pub(super) fn filtered(
             .properties
             .slice(s.session.properties())
             .ok_or(Error::Index)?;
-        let mut protected = false;
-        for p in props.iter().filter(|p| p.action.is_none()) {
-            let active = match (p.key, p.value) {
-                (164, value) => values.truth(value).map_err(|_| Error::Index)?,
-                (241 | 244, Value::String(id)) => {
-                    !values.string(id).map_err(|_| Error::Index)?.is_empty()
-                }
-                (241 | 244, Value::Null) => false,
-                (241 | 244, _) => true,
-                _ => false,
-            };
-            if active && !(empty_secret_host && loom_render::runtime::empty_host_slot(item.kind, p))
-            {
-                protected = true;
-                break;
-            }
-        }
-        if protected {
+        let (secret, capture) = classify_properties(
+            props.iter().filter(|p| p.action.is_none()).map(|p| {
+                let active = match p.key {
+                    164 => values.truth(p.value).map_err(|_| Error::Index)?,
+                    241 | 244 => secret_active(values, p.value)?,
+                    _ => false,
+                };
+                let allowed_empty =
+                    empty_secret_host && loom_render::runtime::empty_host_slot(item.kind, p);
+                Ok((p.key, active, allowed_empty))
+            }),
+        )?;
+        if secret {
             if hidden.is_empty() {
                 hidden.resize(instances.len(), 0);
             }
             hidden[index] = 3;
         }
+        if capture {
+            if guarded_flags.is_empty() {
+                guarded_flags.resize(instances.len(), 0);
+            }
+            guarded_flags[index] = 3;
+        }
+    }
+    let mut guarded = s.display.drawing().is_some_and(|drawing| drawing.guarded);
+    if !guarded && !guarded_flags.is_empty() {
+        inherit(&mut guarded_flags, |index| instances[index].parent)?;
+        for layer in &s.display.layers {
+            if layer.opacity > 0.
+                && *guarded_flags.get(layer.instance as usize).ok_or(Error::Index)? == 3
+            {
+                guarded = true;
+                break;
+            }
+        }
     }
     if hidden.is_empty() {
-        return Ok(None);
+        return Ok(Protection {
+            public: None,
+            guarded,
+            watched: guarded || !guarded_flags.is_empty(),
+        });
     }
     inherit(&mut hidden, |index| instances[index].parent)?;
     let mut visible = Display::default();
@@ -91,10 +141,13 @@ pub(super) fn filtered(
         visible.layers.push(public);
         visible.ops.extend_from_slice(ops);
     }
-    if !removed && s.display.drawing().is_none() && s.display.flight_groups().is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(visible))
+    let public = if !removed && s.display.drawing().is_none() && s.display.flight_groups().is_empty()
+    {
+        None
+    } else {
+        Some(visible)
+    };
+    Ok(Protection { public, guarded, watched: guarded || !guarded_flags.is_empty() })
 }
 
 pub(super) fn snapshot<'a, 'd>(
@@ -110,6 +163,7 @@ pub(super) fn snapshot<'a, 'd>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn descendants_follow_protection_across_reordered_subtrees() {
         let mut flags = [0, 0, 0, 3, 0, 0];
@@ -119,6 +173,34 @@ mod tests {
         assert_eq!(
             inherit(&mut [0, 0], |i| Some(1 - i as u32)),
             Err(Error::Index)
+        );
+    }
+
+    #[test]
+    fn prevents_capture_tracks_guard_separately_from_secret_slots_with_last_value() {
+        assert_eq!(
+            classify_properties([Ok((164, true, false))]),
+            Ok((false, true))
+        );
+        assert_eq!(
+            classify_properties([Ok((164, true, false)), Ok((164, false, false))]),
+            Ok((false, false))
+        );
+        assert_eq!(
+            classify_properties([Ok((241, true, false))]),
+            Ok((true, false))
+        );
+        assert_eq!(
+            classify_properties([Ok((241, true, true))]),
+            Ok((false, false))
+        );
+        assert_eq!(
+            classify_properties([Ok((244, true, false)), Ok((244, false, false))]),
+            Ok((false, false))
+        );
+        assert_eq!(
+            classify_properties([Ok((164, true, false)), Ok((244, true, false))]),
+            Ok((true, true))
         );
     }
 }

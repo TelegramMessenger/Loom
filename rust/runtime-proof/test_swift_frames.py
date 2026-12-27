@@ -3,7 +3,10 @@ import gzip
 import io
 import multiprocessing
 import os
+import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +50,108 @@ def reuse_in_child(target, report):
 
 
 class SwiftFrames(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("cc"), "requires a Linux C compiler")
+    def test_linux_key_tracks_the_loaded_loom_shared_object(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            recorder = root / "recorder"
+            bundle = root / "bundle"
+            bundle.mkdir()
+            linked, override = root / "run path", root / "override"
+            linked.mkdir()
+            override.mkdir()
+
+            def compile_library(directory, value):
+                path = directory / "libloom_color.so"
+                subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", path],
+                               input=f"int color(void) {{ return {value}; }}", text=True, check=True)
+                return path
+
+            library = compile_library(linked, 1)
+            subprocess.run(["cc", "-x", "c", "-", "-L", linked, "-lloom_color", "-Wl,-rpath,$ORIGIN/run path",
+                            "-o", recorder], input="int color(void); int main(void) { return color(); }",
+                           text=True, check=True)
+
+            def record(search):
+                env = dict(os.environ, LD_LIBRARY_PATH=search)
+                target = cache_path(root / "cache", [recorder, "pixels", bundle, "1"], env)
+                populate(target, lambda out: out.write(bytes([subprocess.run([recorder], env=env).returncode])))
+                return gzip.decompress(target.read_bytes())
+
+            self.assertEqual(record(""), b"\x01")
+            compile_library(linked, 2)
+            self.assertEqual(record(""), b"\x02")
+            self.assertEqual(record(str(override)), b"\x02")
+            compile_library(override, 3)
+            self.assertEqual(record(str(override)), b"\x03")
+            replacement = compile_library(root, 4)
+            library.unlink()
+            library.symlink_to(replacement)
+            self.assertEqual(record(""), b"\x04")
+            library.unlink()
+            with self.assertRaises((OSError, ValueError)):
+                record("")
+            self.assertEqual(record(str(override)), b"\x03")
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("clang") and shutil.which("llvm-readobj.exe"),
+                         "requires a Windows C compiler and LLVM COFF reader")
+    def test_windows_key_tracks_the_linked_loom_dll(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            recorder = root / "recorder.exe"
+            bundle = root / "bundle"
+            linked, override = root / "dll path", root / "other path"
+            for directory in (bundle, linked, override):
+                directory.mkdir()
+            source = root / "color.c"
+            import_library = root / "loom_cache_fixture.lib"
+
+            def compile_library(directory, value):
+                path = directory / "loom_cache_fixture.dll"
+                source.write_text(f"__declspec(dllexport) int color(void) {{ return {value}; }}", encoding="ascii")
+                subprocess.run(["clang", "-shared", source, "-o", path, f"-Wl,/implib:{import_library}"],
+                               capture_output=True, check=True)
+                return path
+
+            library = compile_library(linked, 1)
+            main = root / "main.c"
+            main.write_text("__declspec(dllimport) int color(void); int main(void) { return color(); }", encoding="ascii")
+            subprocess.run(["clang", main, import_library, "-o", recorder], capture_output=True, check=True)
+            original = recorder.read_bytes()
+
+            def record(*search):
+                env = dict(os.environ, PATH=os.pathsep.join([*map(str, search), os.environ.get("PATH", "")]))
+                target = cache_path(root / "cache", [recorder, "pixels", bundle, "1"], env)
+                populate(target, lambda out: out.write(bytes([subprocess.run([recorder], env=env).returncode])))
+                return gzip.decompress(target.read_bytes())
+
+            self.assertEqual(record(linked), b"\x01")
+            compile_library(linked, 2)
+            self.assertEqual(record(linked), b"\x02")
+            self.assertEqual(record(override, linked), b"\x02")
+            alternate = compile_library(override, 3)
+            self.assertEqual(record(override, linked), b"\x03")
+            self.assertEqual(record(linked, override), b"\x02")
+            beside_recorder = compile_library(root, 4)
+            self.assertEqual(record(override, linked), b"\x04")
+            beside_recorder.unlink()
+            self.assertEqual(record(override, linked), b"\x03")
+            library.unlink()
+            alternate.unlink()
+            with self.assertRaises(FileNotFoundError):
+                record(linked, override)
+            self.assertEqual(recorder.read_bytes(), original)
+
+    def test_windows_reader_is_required_for_pe_not_for_a_script(self):
+        from swift_frames import windows_linked_libraries
+        with tempfile.TemporaryDirectory() as folder, patch("swift_frames.shutil.which", return_value=None):
+            recorder = Path(folder) / "recorder"
+            recorder.write_bytes(b"script")
+            self.assertEqual(windows_linked_libraries(recorder, {}), ())
+            recorder.write_bytes(b"MZ")
+            with self.assertRaisesRegex(FileNotFoundError, "llvm-readobj"):
+                windows_linked_libraries(recorder, {})
+
     def test_partial_or_failed_capture_is_never_published(self):
         stream = struct.pack("<4sIIII", b"LPX1", 0, 1, 1, 1) + b"rgba"
         with tempfile.TemporaryDirectory() as folder:
@@ -135,7 +240,7 @@ class SwiftFrames(unittest.TestCase):
             (other_bundle / "a").write_bytes(b"other bundle art")
             (catalog / "manifest.json").write_text("{}")
             self.assertEqual(initial, key())
-            values = [initial, key("2"), key(LOOM_PROOF_WHITE_HOST="1")]
+            values = [initial, key("2"), key(LOOM_PROOF_WHITE_HOST="1"), key(LOOM_PROOF_ACTIVE="1")]
             (catalog / "night/a").write_bytes(b"art")
             values.append(key())
             (bundle / "script.json").write_text("{}")

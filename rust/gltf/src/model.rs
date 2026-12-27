@@ -264,23 +264,26 @@ fn colors(values: &[f32], count: usize, sixteen_bit: bool) -> Vec<u8> {
             .map(|n| (srgb(n as f32 / 65535.) * 255. + 0.5) as u8)
             .collect()
     });
-    let mut out = vec![255; count * 4];
-    for (parts, pixel) in values
-        .chunks_exact(values.len() / count)
-        .zip(out.chunks_exact_mut(4))
-    {
-        for (i, &v) in parts.iter().enumerate() {
-            let level = v.clamp(0., 1.) * 255.;
-            let whole = (level + 0.5) as usize;
-            pixel[i] = if i == 3 {
-                whole as u8
-            } else if (level - whole as f32).abs() < 1e-3 {
-                table[whole]
-            } else if let Some(wide) = &wide {
-                wide[((v * 65535. + 0.5) as usize).min(65535)]
-            } else {
-                (srgb(v) * 255. + 0.5) as u8
-            }
+    let channel = |v: f32| {
+        let level = v.clamp(0., 1.) * 255.;
+        let whole = (level + 0.5) as u8;
+        if (level - whole as f32).abs() < 1e-3 {
+            table[usize::from(whole)]
+        } else if let Some(wide) = &wide {
+            wide[usize::from((v * 65535. + 0.5) as u16)]
+        } else {
+            (srgb(v) * 255. + 0.5) as u8
+        }
+    };
+    let mut out = Vec::with_capacity(count * 4);
+    if values.len() == count * 4 {
+        for &[r, g, b, a] in values.as_chunks::<4>().0 {
+            let alpha = (a.clamp(0., 1.) * 255. + 0.5) as u8;
+            out.extend([channel(r), channel(g), channel(b), alpha]);
+        }
+    } else {
+        for &[r, g, b] in values.as_chunks::<3>().0 {
+            out.extend([channel(r), channel(g), channel(b), 255]);
         }
     }
     out
@@ -449,12 +452,20 @@ impl Builder<'_, '_> {
         let colors = if let Some(ci) = attrs
             .index("COLOR_0")
             .filter(|&i| i < n && self.store.accessors()[i].count() == vc)
-            && let Ok(v) = self
-                .store
-                .floats(ci, &["VEC3", "VEC4"], &format!("{what} COLOR_0"))
         {
             let accessor = self.store.accessors()[ci];
-            colors(&v, vc, accessor.component == 5123 && accessor.normalized)
+            let kinds = &["VEC3", "VEC4"];
+            let label = format!("{what} COLOR_0");
+            if self.store.packed_float_view(ci).is_some() {
+                self.store
+                    .editable(ci, kinds, &label)
+                    .map(|v| colors(&v, vc, false))
+            } else {
+                self.store
+                    .floats(ci, kinds, &label)
+                    .map(|v| colors(&v, vc, accessor.component == 5123 && accessor.normalized))
+            }
+            .unwrap_or_default()
         } else {
             Vec::new()
         };

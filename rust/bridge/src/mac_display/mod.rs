@@ -1,15 +1,33 @@
 mod border;
 #[cfg(test)]
 mod card_tests;
+#[cfg(test)]
+mod glass_tests;
+#[cfg(test)]
+mod copy_tests;
+#[cfg(test)]
+mod leaving_tests;
+#[cfg(test)]
+mod loop_tests;
+#[cfg(test)]
+mod shader_tests;
+#[cfg(test)]
+mod grid_tests;
+#[cfg(test)]
+mod slide_tests;
+mod particles;
+pub(crate) mod panels;
+pub(crate) mod files;
+mod leaving;
 mod places;
 mod slide;
 mod tree;
-pub(crate) use slide::slide;
+pub(crate) use slide::{inside, slide};
 use places::Change;
 use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{AlphaFilter, Effect, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
+use loom_runtime::display::{Affine, AlphaFilter, Effect, Grid, Loop, LoopPart, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
 use loom_runtime::hashing::Map;
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
@@ -73,6 +91,67 @@ impl Style {
     }
 }
 
+#[derive(Clone, Default)]
+enum PathRows {
+    #[default]
+    Empty,
+    Shared(std::sync::Arc<[[f64; 7]]>),
+    Owned(Vec<[f64; 7]>),
+}
+
+impl PathRows {
+    fn as_slice(&self) -> &[[f64; 7]] {
+        match self {
+            Self::Empty => &[],
+            Self::Shared(rows) => rows,
+            Self::Owned(rows) => rows,
+        }
+    }
+
+    fn as_ptr(&self) -> *const [f64; 7] {
+        self.as_slice().as_ptr()
+    }
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn push(&mut self, row: [f64; 7]) {
+        match self {
+            Self::Owned(rows) => rows.push(row),
+            Self::Shared(rows) => {
+                let mut owned = Vec::with_capacity(rows.len() + 1);
+                owned.extend_from_slice(rows);
+                owned.push(row);
+                *self = Self::Owned(owned);
+            }
+            Self::Empty => *self = Self::Owned(vec![row]),
+        }
+    }
+
+    fn extend<I: IntoIterator<Item = [f64; 7]>>(&mut self, iter: I) {
+        match self {
+            Self::Owned(rows) => rows.extend(iter),
+            Self::Shared(rows) => {
+                let mut owned = rows.to_vec();
+                owned.extend(iter);
+                *self = Self::Owned(owned);
+            }
+            Self::Empty => *self = Self::Owned(iter.into_iter().collect()),
+        }
+    }
+}
+
+impl PartialEq for PathRows {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Empty, Self::Empty) => true,
+            (Self::Shared(a), Self::Shared(b)) if std::sync::Arc::ptr_eq(a, b) => true,
+            _ => self.as_slice() == other.as_slice(),
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq)]
 struct Node {
     style: Style,
@@ -85,8 +164,10 @@ struct Node {
     rgba: Option<std::sync::Arc<[u8]>>,
     stops: Vec<[f64; 5]>,
     operands: Vec<f64>,
-    path: Vec<[f64; 7]>,
+    path: PathRows,
+    looped: Option<Box<(Loop, LoopPart)>>,
     pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
+    is_leaving: bool,
 }
 
 impl Node {
@@ -102,26 +183,100 @@ impl Node {
 #[derive(Default)]
 struct Presenter {
     stamp: Option<(u64, u64, u64, u64)>,
+    keys: LayerKeys,
     next: u64,
     previous: Tree,
     slide: Option<slide::Plan>,
     pictures: loom_render::scene_pictures::ScenePictures,
+    files: files::Files,
+    panels: panels::Panels,
+    in_panel: bool,
     scene: Scene,
     reason: String,
     spare: Tree,
     counts: Map<(u64, u32), u32>,
     routes: Vec<u64>,
+    first_child: Map<(usize, u32), (usize, u64)>,
+    by_place: Map<tree::Key, usize>,
+    by_id: Map<u64, usize>,
+    inside: Map<u64, bool>,
+    inherited_look: Map<u32, Option<(u64, u16)>>,
+    look_trail: Vec<u32>,
+    groups: Vec<(usize, usize, usize)>,
+    gone: Vec<bool>,
+    changes: Vec<usize>,
+    moves: Vec<usize>,
+    orders: Vec<usize>,
+    slides: Vec<usize>,
+    marks: Vec<u32>,
+}
+
+fn recycle_vec<T>(vec: &mut Vec<T>, limit: usize) {
+    if vec.capacity() > limit {
+        *vec = Vec::new();
+    } else {
+        vec.clear();
+    }
+}
+
+fn recycle<K, V, S: Default>(map: &mut HashMap<K, V, S>) {
+    if map.capacity() > 2048 {
+        *map = HashMap::default();
+    } else {
+        map.clear();
+    }
+}
+
+type SceneBuffers = (Vec<(u64, Node)>, Vec<Place>, Vec<loom_runtime::display::Command>);
+
+thread_local! {
+    static SCENE_BUFFERS: std::cell::Cell<Option<SceneBuffers>> = const { std::cell::Cell::new(None) };
+}
+
+impl Drop for Presenter {
+    fn drop(&mut self) {
+        let tree = &mut self.previous;
+        let bytes = tree.nodes.capacity() * size_of::<(u64, Node)>()
+            + tree.places.capacity() * size_of::<Place>()
+            + self.scene.commands.capacity() * size_of::<loom_runtime::display::Command>();
+        if bytes == 0 || bytes > 256 * 1024 {
+            return;
+        }
+        tree.nodes.clear();
+        tree.places.clear();
+        self.scene.commands.clear();
+        let _ = SCENE_BUFFERS.try_with(|slot| slot.set(Some((
+            std::mem::take(&mut tree.nodes),
+            std::mem::take(&mut tree.places),
+            std::mem::take(&mut self.scene.commands),
+        ))));
+    }
 }
 
 fn open() -> LoomBridgeAnswer {
-    keep(|_| 0, || Some(Mutex::new(Presenter::default())))
+    let mut presenter = Presenter::default();
+    if let Ok(Some(buffers)) = SCENE_BUFFERS.try_with(std::cell::Cell::take) {
+        (presenter.spare.nodes, presenter.spare.places, presenter.scene.commands) = buffers;
+    }
+    keep(|_| 0, || Some(Mutex::new(presenter)))
 }
 
 pub(crate) type Sink =
     extern "C" fn(usize, u32, u64, u64, u32, &Style, *const u8, usize, *const u64, usize) -> bool;
 
+fn send_style(sink: Sink, context: usize, event: u32, id: u64, style: &Style) -> bool {
+    sink(context, event, id, 0, 0, style, [].as_ptr(), 0, [].as_ptr(), 0)
+}
+
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
-    let (bytes, length) = if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
+    let looped = node.looped.as_ref().filter(|_| event == 2).map(|looped| {
+        let mut rows = node.path.as_slice().to_vec();
+        rows.extend(looped.0.rows(looped.1));
+        rows
+    });
+    let (bytes, length) = if let Some(rows) = &looped {
+        (rows.as_ptr().cast(), rows.len() * size_of::<[f64; 7]>())
+    } else if let Some(rgb) = node.rgba.as_deref().filter(|_| event == 2) {
         (rgb.as_ptr(), rgb.len())
     } else if let Some(image) = node.pixels.as_ref().filter(|_| event == 2) {
         (image.bgra.as_ptr(), image.bgra.len())
@@ -152,14 +307,7 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
 }
 
 fn snapped(frame: Frame, scale: f64) -> Frame {
-    let edge = |v: f64| (v * scale).round() / scale;
-    let (x, y) = (edge(frame.x), edge(frame.y));
-    Frame {
-        x,
-        y,
-        width: (edge(frame.x + frame.width) - x).max(0.),
-        height: (edge(frame.y + frame.height) - y).max(0.),
-    }
+    Grid { backing: scale, factor: 1. }.snapped(frame)
 }
 
 fn wallpaper_axis(
@@ -233,15 +381,33 @@ fn apply_uniform_span(
     }
 }
 
-fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
+const MAC_PATH_CACHE_SETS: usize = 64;
+const MAC_PATH_CACHE_MAX_BYTES: usize = 4096;
+
+struct CachedMacPath {
+    hash: u64,
+    text: Box<str>,
+    rows: Option<PathRows>,
+}
+
+#[derive(Default)]
+struct MacPathCache {
+    sets: Vec<[Option<CachedMacPath>; 2]>,
+    next: u64,
+}
+
+std::thread_local! {
+    static MAC_PATHS: std::cell::RefCell<MacPathCache> = std::cell::RefCell::new(MacPathCache::default());
+}
+
+fn build_mac_rows(verbs: &[u8], points: &[[f64; 2]], whole: bool) -> Option<Vec<[f64; 7]>> {
     use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, QUAD};
-    let (path, whole) = data.prefix()?;
     if !whole {
         return Some(Vec::new());
     }
-    let mut rows = Vec::with_capacity(path.verbs.len());
-    let mut points = path.points.iter();
-    for verb in path.verbs {
+    let mut rows = Vec::with_capacity(verbs.len());
+    let mut points = points.iter();
+    for &verb in verbs {
         let count = match verb {
             MOVE | LINE => 1,
             QUAD => 2,
@@ -261,6 +427,61 @@ fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
         rows.push(row);
     }
     Some(rows)
+}
+
+fn mac_path_rows(data: Outline<'_>) -> Option<PathRows> {
+    if let Outline::Text(text) = data
+        && text.len() <= MAC_PATH_CACHE_MAX_BYTES
+    {
+        use std::hash::Hasher;
+        let mut hasher = loom_runtime::hashing::WordHasher::default();
+        hasher.write(text.as_bytes());
+        let hash = hasher.finish();
+        let set = (hash as usize) & (MAC_PATH_CACHE_SETS - 1);
+        return MAC_PATHS.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            let MacPathCache { sets, next } = &mut *cache;
+            if sets.is_empty() {
+                *sets = (0..MAC_PATH_CACHE_SETS).map(|_| [None, None]).collect();
+            }
+            let pair = &mut sets[set];
+            if let Some(entry) = pair[0].as_ref().filter(|e| e.hash == hash && e.text.as_ref() == text) {
+                return entry.rows.clone();
+            }
+            if let Some(entry) = pair[1].as_ref().filter(|e| e.hash == hash && e.text.as_ref() == text) {
+                return entry.rows.clone();
+            }
+            let built = data
+                .with_prefix(build_mac_rows)
+                .flatten()
+                .map(|rows| {
+                    if rows.is_empty() {
+                        PathRows::Empty
+                    } else {
+                        PathRows::Shared(std::sync::Arc::from(rows))
+                    }
+                });
+            let way = if pair[0].is_none() {
+                0
+            } else if pair[1].is_none() {
+                1
+            } else {
+                let pick = ((*next >> set) & 1) as usize;
+                *next ^= 1_u64 << set;
+                pick
+            };
+            let entry = pair[way].insert(CachedMacPath { hash, text: text.into(), rows: built });
+            entry.rows.clone()
+        });
+    }
+    data.with_prefix(build_mac_rows).flatten().map(|rows| {
+        if rows.is_empty() { PathRows::Empty } else { PathRows::Owned(rows) }
+    })
+}
+
+#[cfg(test)]
+fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
+    mac_path_rows(data).map(|rows| rows.as_slice().to_vec())
 }
 
 fn read_shimmer_band(
@@ -338,8 +559,22 @@ const UPPER_ROOT: u64 = u64::MAX - 1;
 const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
 const MOST_ROUTES: usize = 64;
 const PINNED: u32 = 43;
+const DISPLACEMENT: u32 = 44;
+const GLASS_GROUP: u32 = 46;
+const BELOW_NATIVES: u16 = 237;
+const ABOVE_NATIVES: u16 = 201;
+const ROW_PIN: u16 = 292;
+const BORDER_SIDES: u16 = 110;
 
-fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
+#[derive(Default)]
+struct LayerKeys {
+    session: Option<u64>,
+    planes: bool,
+    pins: bool,
+    sides: bool,
+}
+
+pub(crate) fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
     const PLACES: u32 = 12;
     let row = |at: usize| {
         let mut found = None;
@@ -372,10 +607,7 @@ struct Planes {
 }
 
 impl Planes {
-    fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32) -> usize {
-        const BELOW_NATIVES: u16 = 237;
-        const ABOVE_NATIVES: u16 = 201;
-        let mut path = Vec::new();
+    fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32, path: &mut Vec<u32>) -> usize {
         let mut next = Some(instance);
         let mut plane = 0;
         while let Some(index) = next.filter(|_| path.len() <= session.instances().len()) {
@@ -384,10 +616,11 @@ impl Planes {
                 break;
             }
             let Some(item) = session.instances().get(index as usize) else { break };
-            path.push((index, item));
+            path.push(index);
             next = item.parent;
         }
-        while let Some((index, item)) = path.pop() {
+        while let Some(index) = path.pop() {
+            let item = &session.instances()[index as usize];
             let route = self.routes.iter().position(|&identity| identity == item.identity.0);
             if plane < ROOTS.len()
                 && let Some(route) = route
@@ -413,6 +646,43 @@ impl Planes {
         plane
     }
 
+    fn under(
+        &mut self,
+        tree: &mut Tree,
+        groups: &[(usize, usize, usize)],
+        plane: usize,
+        reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
+    ) -> Option<Option<usize>> {
+        let mut place = Some(plane);
+        for &(_, group, _) in &groups[1..] {
+            let Some(under) = place else { break };
+            place = if let Some(&known) = self.copies.get(&(group, plane)) {
+                known
+            } else {
+                let source = &tree.nodes.get(group)?.1;
+                let copy = Self::copy(&source.style).map(|style| Node {
+                    identity: source.identity,
+                    instance: source.instance,
+                    operands: source.operands.clone(),
+                    looped: source.looped.clone(),
+                    style,
+                    ..Node::default()
+                });
+                let made = if let Some(copy) = copy {
+                    let (found, id) = reserve(copy.identity, copy.style.kind + 1000 * plane as u32)?;
+                    tree.add(id, copy, found);
+                    tree.push_child(under, id)?;
+                    Some(tree.nodes.len() - 1)
+                } else {
+                    None
+                };
+                self.copies.insert((group, plane), made);
+                made
+            };
+        }
+        Some(place)
+    }
+
     fn copy(style: &Style) -> Option<Style> {
         let mut style = style.clone();
         match style.kind {
@@ -432,6 +702,34 @@ impl Planes {
     }
 }
 
+const COPY_SHIFT: u32 = 32;
+const MOST_COPIES: u32 = (1 << 15) - 1;
+
+#[derive(Default)]
+struct Copies {
+    open: Vec<(usize, u32)>,
+    last: Option<(u32, usize, u32)>,
+}
+
+impl Copies {
+    fn at(&mut self, index: usize) -> u32 {
+        while self.open.last().is_some_and(|copy| copy.0 <= index) {
+            self.open.pop();
+        }
+        self.open.last().map_or(0, |copy| copy.1)
+    }
+
+    fn open(&mut self, element: u32, start: usize, end: usize) {
+        let outer = self.at(start);
+        let number = match self.last {
+            Some((same, stop, number)) if same == element && stop == start => number + 1,
+            _ => 1,
+        };
+        self.last = Some((element, end, number));
+        self.open.push((end, outer.wrapping_mul(1021).wrapping_add(number) & MOST_COPIES));
+    }
+}
+
 #[derive(Default)]
 struct Pins {
     known: HashMap<u32, Option<u32>>,
@@ -439,9 +737,7 @@ struct Pins {
 }
 
 impl Pins {
-    fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32) -> Option<u32> {
-        const ROW_PIN: u16 = 292;
-        let mut path = Vec::new();
+    fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32, path: &mut Vec<u32>) -> Option<u32> {
         let mut next = Some(instance);
         let mut pin = None;
         while let Some(index) = next.filter(|_| path.len() <= session.instances().len()) {
@@ -459,7 +755,7 @@ impl Pins {
             }
             next = item.parent;
         }
-        self.known.extend(path.into_iter().map(|index| (index, pin)));
+        self.known.extend(path.drain(..).map(|index| (index, pin)));
         pin
     }
 }
@@ -504,6 +800,45 @@ fn shadow_group_end(
     at
 }
 
+struct OwnBlur {
+    at: usize,
+    end: Option<usize>,
+    opacity: f64,
+    turn: Option<Affine>,
+    shadow: Option<([f64; 2], f64, [f64; 4])>,
+}
+
+fn plain_blur(cmd: &loom_runtime::display::Command) -> Option<Shell> {
+    match cmd.step {
+        Step::Backdrop { shell, filter } if filter.plate().is_none() && filter.fade().is_none() => Some(shell),
+        _ => None,
+    }
+}
+
+fn own_blur(commands: &[loom_runtime::display::Command], start: usize) -> Option<OwnBlur> {
+    let mut found = OwnBlur { at: start, end: None, opacity: 1., turn: None, shadow: None };
+    let mut cast = None;
+    loop {
+        let cmd = commands.get(found.at).filter(|cmd| cmd.instance == commands[start].instance)?;
+        match cmd.step {
+            Step::Group { effect, end } if cast.is_none() && found.end.is_none_or(|known| known == end as usize) => {
+                match effect {
+                    Effect::Opacity(opacity) => found.opacity *= opacity,
+                    Effect::Transform(turn) if found.turn.is_none() => found.turn = Some(turn),
+                    _ => return None,
+                }
+                found.end = Some(end as usize);
+            }
+            Step::Shadow { shell, offset, radius, color } if cast.is_none() => {
+                cast = Some(shell);
+                found.shadow = Some((offset, radius, color));
+            }
+            _ => return plain_blur(cmd).filter(|&shell| cast.is_none_or(|cast| cast == shell)).map(|_| found),
+        }
+        found.at += 1;
+    }
+}
+
 impl Presenter {
     fn collect(
         &mut self,
@@ -511,11 +846,7 @@ impl Presenter {
         scale: f64,
         command: &mut Option<(usize, u32, u32)>,
     ) -> Option<Tree> {
-        let scene = if let Some(scene) = s.display.drawing() {
-            scene
-        } else if s.layout.display_scene(s.display, &mut self.scene) {
-            &self.scene
-        } else {
+        let Some(scene) = s.layout.native_display_scene(s.display, &mut self.scene) else {
             self.reason = "Incomplete display scene".into();
             return None;
         };
@@ -569,6 +900,9 @@ impl Presenter {
                 })
                 .collect();
             for &(element, key) in &scene.missing {
+                if key == PARTICLES && s.layout.draws_particles(element) {
+                    continue;
+                }
                 if key == KEYFRAMES && s.layout.only_drives_control(element) {
                     continue;
                 }
@@ -583,7 +917,10 @@ impl Presenter {
                 }
             }
         }
-        if self.pictures.prepare(&s, scale).is_err() {
+        self.pictures.leaves_files = !self.files.enabled;
+        if !self.in_panel && self.pictures.prepare_with_sprites(&s, scale, false, |instance, factor| {
+            if self.files.enabled { self.panels.texture(&s, instance, factor) } else { Ok(None) }
+        }, |name| self.files.sprites.get(name).cloned(), |_| Ok(None)).is_err() {
             self.reason = "3D scene picture unavailable".into();
             return None;
         }
@@ -595,16 +932,37 @@ impl Presenter {
             width: size.width,
             height: size.height,
         };
-        let mut look = Vec::with_capacity(4096);
         let mut tree = std::mem::take(&mut self.spare);
         for (index, id) in roots(self.routes.len()).enumerate() {
             tree.add(id, Node::default(), self.previous.root(index));
         }
+        if self.keys.session != Some(s.session_id) {
+            self.keys = LayerKeys { session: Some(s.session_id), ..LayerKeys::default() };
+            for property in &s.session.document().tree.properties {
+                match property.key {
+                    ABOVE_NATIVES | BELOW_NATIVES => self.keys.planes = true,
+                    ROW_PIN => self.keys.pins = true,
+                    BORDER_SIDES => self.keys.sides = true,
+                    _ => {}
+                }
+            }
+        }
+        let mut path = if self.keys.planes || self.keys.pins || !self.routes.is_empty() {
+            Vec::with_capacity(s.session.instances().len() + 1)
+        } else {
+            Vec::new()
+        };
         let mut planes = Planes { routes: self.routes.clone(), ..Planes::default() };
         let mut pins = Pins::default();
-        let mut groups = vec![(scene.commands.len(), 0usize, 0usize)];
+        let mut groups = std::mem::take(&mut self.groups);
+        groups.clear();
+        groups.push((scene.commands.len(), 0usize, 0usize));
         self.counts.clear();
-        let (mut near, mut all) = (tree.nodes.len(), None);
+        let mut near = tree.nodes.len();
+        let mut all = std::mem::take(&mut self.by_place);
+        let mut inherited_look = std::mem::take(&mut self.inherited_look);
+        let mut look_trail = std::mem::take(&mut self.look_trail);
+        let mut copies = Copies::default();
         let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
             let ordinal = self.counts.entry((identity, kind)).or_insert(0);
             let key = (identity, kind, *ordinal);
@@ -621,24 +979,48 @@ impl Presenter {
         };
         let mut stencil_starts = HashMap::new();
         let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
-        let mut first_child = Map::default();
+        let track_underlays = if initial { self.keys.sides } else { !self.previous.underlays.is_empty() };
+        let mut first_child = std::mem::take(&mut self.first_child);
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
         let mut fill_opacity: Option<(usize, f64)> = None;
-        let mut clip_borders = std::collections::HashSet::new();
+        let mut absorbed = std::collections::HashSet::new();
         let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
         let mut toggle_track: Option<(u32, f64, f64)> = None;
+        let mut dust_budget = particles::PIXEL_BUDGET;
         let mut shimmer_done = std::collections::HashSet::new();
         let mut native_controls = std::collections::HashSet::new();
         let page = PagePaint::new(s.session);
-        let glass: HashMap<usize, usize> = scene
+        let mut containers = Vec::with_capacity(scene.glass_groups.len());
+        let glass: HashMap<usize, _> = scene
             .glass
             .iter()
-            .map(|(range, _)| (range.start as usize, (range.start + range.count) as usize))
+            .map(|(range, style)| (range.start as usize, ((range.start + range.count) as usize, style)))
             .collect();
         let mut painted = 0;
+        let mut blurred = None;
+        let mut last_blur = 0;
+        let mut around_blurs = std::collections::HashSet::new();
+        for (at, cmd) in scene.commands.iter().enumerate().filter(|(_, cmd)| plain_blur(cmd).is_some()) {
+            last_blur = at;
+            let mut around = s.session.instances().get(cmd.instance as usize)?.parent;
+            while let Some(instance) = around.filter(|&instance| around_blurs.insert(instance)) {
+                around = s.session.instances().get(instance as usize)?.parent;
+            }
+        }
+        let mut marks = std::mem::take(&mut self.marks);
+        let marked = if scene.exits.sources.is_empty() { 0 } else { scene.body() };
+        let blank = Tree::default();
+        let known = if initial { &blank } else { &self.previous };
+        let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
+            if marked > 0 && i <= marked {
+                marks.push(tree.nodes.len() as u32);
+            }
+            if leaving.waits(i) {
+                leaving.open(i, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
+            }
             let letters;
             let (cmd, shown_letters) = if let Step::Letters { text, copy, frame, color, align } = cmd.step {
                 letters = loom_runtime::display::Command { step: Step::Content(Op::Text { frame, color, align }), ..*cmd };
@@ -649,11 +1031,29 @@ impl Presenter {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
-            if i < painted || clip_borders.remove(&i) {
+            if leaving.waits(i) {
+                leaving.open(i, true, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
+            }
+            let copy = u64::from(copies.at(i)) << COPY_SHIFT;
+            if i < painted || absorbed.remove(&i) {
                 continue;
             }
-            let mut panel = None;
-            if let Some(&end) = glass.get(&i) {
+            if matches!(cmd.step, Step::Shadow { .. } | Step::Group { .. })
+                && let Some(own) = own_blur(&scene.commands, i)
+                && (i..own.at).all(|at| scene.loop_at(at).is_none())
+            {
+                painted = own.at;
+                blurred = Some(own);
+                continue;
+            }
+            let mut panel = match cmd.step {
+                Step::Backdrop { shell, filter } if filter.plate().is_some() || filter.fade().is_some() => {
+                    Some(shell)
+                }
+                _ => None,
+            };
+            let surface = glass.get(&i);
+            if let Some(&(end, _)) = surface {
                 painted = end;
                 panel = scene.commands[i..end].iter().find_map(|c| match c.step {
                     Step::Fill { shell, .. } => Some(shell),
@@ -661,38 +1061,12 @@ impl Presenter {
                 });
             }
             let &(_, mut parent, mut plane) = groups.last()?;
-            if plane == 0 || !self.routes.is_empty() {
-                let inside = std::mem::replace(&mut plane, planes.of(s.session, cmd.instance));
+            if !self.routes.is_empty() || (plane == 0 && self.keys.planes) {
+                let inside = std::mem::replace(&mut plane, planes.of(s.session, cmd.instance, &mut path));
                 if plane >= ROOTS.len() && plane != inside {
                     parent = plane;
                 } else if plane != 0 && inside == 0 {
-                    let mut place = Some(plane);
-                    for &(_, group, _) in &groups[1..] {
-                        let Some(under) = place else { break };
-                        place = if let Some(&known) = planes.copies.get(&(group, plane)) {
-                            known
-                        } else {
-                            let source = &tree.nodes.get(group)?.1;
-                            let copy = Planes::copy(&source.style).map(|style| Node {
-                                identity: source.identity,
-                                instance: source.instance,
-                                operands: source.operands.clone(),
-                                style,
-                                ..Node::default()
-                            });
-                            let made = if let Some(copy) = copy {
-                                let (found, id) = reserve(copy.identity, copy.style.kind + 1000 * plane as u32)?;
-                                tree.add(id, copy, found);
-                                tree.nodes.get_mut(under)?.1.children.push(id);
-                                Some(tree.nodes.len() - 1)
-                            } else {
-                                None
-                            };
-                            planes.copies.insert((group, plane), made);
-                            made
-                        };
-                    }
-                    if let Some(place) = place {
+                    if let Some(place) = planes.under(&mut tree, &groups, plane, &mut reserve)? {
                         parent = place;
                     } else {
                         plane = 0;
@@ -700,9 +1074,9 @@ impl Presenter {
                 }
             }
             pins.open = pins.open.filter(|open| i < open.1);
-            if let Some(pin) = pins.of(s.session, cmd.instance).filter(|_| pins.open.is_none()) {
+            if self.keys.pins && pins.open.is_none() && let Some(pin) = pins.of(s.session, cmd.instance, &mut path) {
                 let mut end = i + 1;
-                while scene.commands.get(end).is_some_and(|next| pins.of(s.session, next.instance) == Some(pin)) {
+                while scene.commands.get(end).is_some_and(|next| pins.of(s.session, next.instance, &mut path) == Some(pin)) {
                     end += 1;
                 }
                 pins.open = Some((pin, end));
@@ -713,13 +1087,18 @@ impl Presenter {
                 let holder = Node { identity: owner.identity.0, instance: pin, style, ..Node::default() };
                 let (found, id) = reserve(holder.identity, PINNED)?;
                 tree.add(id, holder, found);
-                tree.nodes.get_mut(parent)?.1.children.push(id);
+                tree.push_child(parent, id)?;
                 parent = tree.nodes.len() - 1;
                 groups.push((end, parent, plane));
             }
+            while let Some((range, _)) = scene.glass_groups.get(containers.len()) {
+                if range.start as usize > i { break; }
+                containers.push((parent, tree.nodes.get(parent)?.1.children.len(), None));
+            }
             let item = s.session.instances().get(cmd.instance as usize)?;
+            debug_assert_eq!(item.identity.0 >> COPY_SHIFT, 0);
             let mut node = Node {
-                identity: item.identity.0,
+                identity: item.identity.0 | copy,
                 instance: cmd.instance,
                 ..Node::default()
             };
@@ -771,6 +1150,14 @@ impl Presenter {
                 } else {
                     frame
                 }
+            };
+            let pivot_shift = |command: usize| {
+                let (Some([x, y]), Some(((width, height), _))) = (scene.known_turn_origin(command), own_sizes) else {
+                    return [0.; 2];
+                };
+                let frame = Frame { x, y, width, height };
+                let [from, to] = [frame, snap_frame(frame)].map(|frame| s.layout.pivot(cmd.element, frame));
+                [to[0] - from[0], to[1] - from[1]]
             };
             let props = item.properties.slice(s.session.properties())?;
             let prop_value = |key: u16| {
@@ -863,7 +1250,7 @@ impl Presenter {
                 {
                     style.args[0] = metrics.stroke(stroke.width);
                     style.args[1..5].copy_from_slice(&stroke.color);
-                    clip_borders.insert(edge);
+                    absorbed.insert(edge);
                 }
             };
             let shimmer_band = (!outside_shimmers.contains(&cmd.element))
@@ -899,11 +1286,60 @@ impl Presenter {
             let mut shape_fill = None;
             let mut end = None;
             match cmd.step {
-                Step::Spark { .. } | Step::Dust { .. } | Step::Letters { .. } => continue,
+                Step::Letters { .. } => continue,
+                Step::Control { kind: Kind::Particles, .. } if s.layout.draws_particles(cmd.element) => continue,
+                Step::Dust { specks, frame, opacity } => {
+                    if !particles::dust(&mut node, frame, scale, opacity, specks.slice(&scene.specks)?, &mut dust_budget) {
+                        continue;
+                    }
+                }
+                Step::Spark { art, spot: [x, y], scale: factor, side, tint, color } => {
+                    let size = side * factor;
+                    if !(0.0..=1e7).contains(&size) || size == 0. {
+                        continue;
+                    }
+                    style.rect(Frame { x: x - size / 2., y: y - size / 2., width: size, height: size });
+                    style.color = color;
+                    if let Some(art) = art {
+                        style.kind = particles::IMAGE;
+                        style.flags = u32::from(tint.is_some());
+                        style.args[0] = factor / scale;
+                        node.name = scene.arts.get(art as usize)?.to_string();
+                        node.resource = s.resources;
+                    } else {
+                        style.kind = 28;
+                        style.radii = [size / 2.; 4];
+                    }
+                }
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
                     node.resource = s.resources;
+                    if let Some((_, glass)) = surface
+                        && let Some(index) = scene.blending_group(s.session, i, glass)
+                        && let Some((owner, start, container)) = containers.get_mut(index)
+                        && *owner == parent
+                    {
+                        let (instance, frame) = scene.glass_group_hosts[index];
+                        let frame = snapped(frame, scale);
+                        parent = if let Some(at) = *container {
+                            at
+                        } else {
+                            let identity = s.session.instances().get(instance as usize)?.identity.0 | copy;
+                            let (place, id) = reserve(identity, GLASS_GROUP)?;
+                            let mut host = Node { identity, instance, resource: s.resources, ..Node::default() };
+                            host.style.kind = GLASS_GROUP;
+                            host.style.rect(frame);
+                            host.style.args[0] = scene.glass_groups[index].1;
+                            let at = tree.nodes.len();
+                            tree.add(id, host, place);
+                            tree.nodes[parent].1.children.insert(*start, id);
+                            *container = Some(at);
+                            at
+                        };
+                        style.frame[0] -= frame.x;
+                        style.frame[1] -= frame.y;
+                    }
                 }
                 Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
                     style.control(snap_frame(shell.frame), item.kind);
@@ -1049,6 +1485,9 @@ impl Presenter {
                     let shell = snap_shell(shell);
                     style.kind = 23;
                     style.shell(shell);
+                    if drawn_corners {
+                        style.radii = [0.; 4];
+                    }
                     if path_corners {
                         style.flags |= 8;
                     }
@@ -1057,14 +1496,20 @@ impl Presenter {
                         filter.saturation,
                         filter.brightness,
                     ]);
-                    if let Some(fade) = filter.fade {
-                        let edge = fade.edge.min(shell.frame.height).max(0.);
-                        style.args[3] = if fade.rises { -edge } else { edge };
-                    }
-                    if filter.plate.is_some() {
-                        node.operands.extend(filter.tone);
-                        node.operands.extend(filter.darken);
-                        node.operands.extend(filter.tint);
+                    if let Some(own) = blurred.take() {
+                        if let Some((offset, radius, color)) = own.shadow {
+                            style.color = color;
+                            style.args[3..].copy_from_slice(&[offset[0], offset[1], radius]);
+                        }
+                        if own.end.is_some() {
+                            let Frame { x, y, .. } = shell.frame;
+                            let t = own.turn.unwrap_or(Affine { a: 1., b: 0., c: 0., d: 1., tx: 0., ty: 0. });
+                            let still = |v: f64| (v * 1e6).round() / 1e6;
+                            let tx = still(t.a * x + t.c * y + t.tx - x);
+                            let ty = still(t.b * x + t.d * y + t.ty - y);
+                            node.operands.extend([own.opacity, t.a, t.b, t.c, t.d, tx, ty]);
+                        }
+                        end = own.end;
                     }
                 }
                 Step::Shade { shell, .. } if gradient_tracks.contains(&cmd.element) => {
@@ -1075,23 +1520,23 @@ impl Presenter {
                     let shell = snap_shell(shell);
                     use loom_runtime::display::{GradientShape, Shape};
                     let source = scene.gradients.get(gradient as usize)?;
+                    let mut stops = tree.take_stops();
                     let shape = if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
-                        node.stops = paint
-                            .stops
-                            .iter()
-                            .map(|&(position, ink)| {
-                                let [r, g, b, a] = theme.color(ink, "clear");
-                                [position, r, g, b, a]
-                            })
-                            .collect();
+                        stops.extend(paint.stops.iter().map(|&(position, ink)| {
+                            let [r, g, b, a] = theme.color(ink, "clear");
+                            [position, r, g, b, a]
+                        }));
+                        node.stops = stops;
                         paint.shape
                     } else {
-                        node.stops = source
-                            .stops
-                            .slice(&scene.stops)?
-                            .iter()
-                            .map(|&(at, [r, g, b, a])| [at, r, g, b, a])
-                            .collect();
+                        stops.extend(
+                            source
+                                .stops
+                                .slice(&scene.stops)?
+                                .iter()
+                                .map(|&(at, [r, g, b, a])| [at, r, g, b, a]),
+                        );
+                        node.stops = stops;
                         let (w, h) = (shell.frame.width, shell.frame.height);
                         match source.shape {
                             GradientShape::Linear { angle } => {
@@ -1257,7 +1702,7 @@ impl Presenter {
                     style.color = color;
                     style.args[..4].copy_from_slice(&disc_color);
                     style.args[5] = scale;
-                    clip_borders.insert(i + 1);
+                    absorbed.insert(i + 1);
                 }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
@@ -1271,7 +1716,19 @@ impl Presenter {
                     {
                         continue;
                     }
-                    if drawn_corners {
+                    let holder = last_blur > i
+                        && around_blurs.contains(&cmd.instance)
+                        && native_radius(shell).is_some()
+                        && !scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance && matches!(next.step, Step::Group { effect: Effect::Clip(_), .. })
+                        });
+                    if holder {
+                        style.kind = 4;
+                        style.shell(snap_shell(shell));
+                        style.flags |= 2 | 32;
+                        style.color = color;
+                        end = Some(shadow_group_end(&scene.commands, s.session.instances(), i + 1, groups.last()?.0, cmd.instance));
+                    } else if drawn_corners {
                         let hard = box_edges()?.0;
                         if scene.commands.get(i + 1).is_some_and(|next| {
                             next.instance == cmd.instance
@@ -1490,7 +1947,7 @@ impl Presenter {
                                         style.flags |= 2;
                                         style.color = bg_color;
                                     }
-                                    clip_borders.insert(i + 1);
+                                    absorbed.insert(i + 1);
                                 }
                                 if slider_linear
                                     && let Value::Record(record) = prop_value(169)
@@ -1531,7 +1988,7 @@ impl Presenter {
                                 {
                                     style.args[0] = metrics.stroke(stroke.width);
                                     style.args[1..5].copy_from_slice(&stroke.color);
-                                    clip_borders.insert(stop as usize);
+                                    absorbed.insert(stop as usize);
                                 }
                             }
                             if path_corners {
@@ -1545,9 +2002,28 @@ impl Presenter {
                                 style.args[5] = a;
                             }
                         }
+                        Effect::Composite(frame) if s.layout.displaces_backdrop(cmd.element) => {
+                            style.kind = DISPLACEMENT;
+                            style.rect(snap_frame(frame));
+                            node.resource = s.resources;
+                        }
                         Effect::Composite(_) => {
+                            if item.kind == Kind::RadialProgress as u8
+                                && let Some((offset, group)) = scene.commands.get(i + 1..stop as usize)?.iter()
+                                    .enumerate().find(|(_, part)| matches!(part.step, Step::Group { .. }))
+                                && group.element == cmd.element
+                                && matches!(group.step, Step::Group { effect: Effect::Mix(Mixing::DestinationOut), end } if end == stop)
+                            {
+                                absorbed.insert(i + 1 + offset);
+                                continue;
+                            }
                             style.kind = 5;
                             style.args[0] = 1.;
+                        }
+                        Effect::Opacity(a) if scene.loop_at(i).is_some() => {
+                            style.kind = 5;
+                            style.args[0] = a;
+                            node.looped = Some(Box::new((scene.loop_at(i)?.0.clone(), LoopPart::Fade)));
                         }
                         Effect::Opacity(a) => {
                             let clip_matches_end = |shell: Shell, c_stop: usize| {
@@ -1594,6 +2070,7 @@ impl Presenter {
                                 && let Some(fill_cmd) = scene.commands.get(i + 1)
                                 && fill_cmd.instance == cmd.instance
                                 && match fill_cmd.step {
+                                    Step::Content(Op::Picture { .. }) => item.kind == Kind::Image as u8,
                                     Step::Fill { shell, .. } => {
                                         drawn_corners || native_radius(shell).is_some()
                                     }
@@ -1613,7 +2090,16 @@ impl Presenter {
                         }
                         Effect::Transform(t) => {
                             style.kind = 6;
+                            let [dx, dy] = pivot_shift(i);
+                            let t = Affine::moved(-dx, -dy).then(t).then(Affine::moved(dx, dy));
                             style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
+                            if let Some((turns, [x, y])) = scene.loop_at(i) {
+                                let (x, y) = (x + dx, y + dy);
+                                (style.frame[0], style.frame[1]) = (x, y);
+                                style.args[4] += x * t.a + y * t.c - x;
+                                style.args[5] += x * t.b + y * t.d - y;
+                                node.looped = Some(Box::new((turns.clone(), LoopPart::Turn)));
+                            }
                         }
                         Effect::Shadow {
                             offset,
@@ -1645,6 +2131,7 @@ impl Presenter {
                                 data,
                                 even_odd,
                                 outline,
+                                trim,
                                 stroke,
                                 cap,
                                 join,
@@ -1653,15 +2140,16 @@ impl Presenter {
                                 style.kind = 21;
                                 style.rect(bounds);
                                 style.flags = u32::from(*even_odd) << 1;
-                                if *stroke > 0. {
+                                if *stroke > 0. || trim.is_some() {
                                     style.flags |= 8 | (*cap as u32) << 4 | (*join as u32) << 6;
                                     style.radii = [1.; 4];
-                                    style.args = [*stroke, 0., 1., 0., 0., 0.];
+                                    let [start, end] = trim.unwrap_or([0., 1.]);
+                                    style.args = [*stroke, start, end, 0., 0., 0.];
                                 } else {
                                     style.flags |= 4;
                                     style.color = [1.; 4];
                                 }
-                                node.path = mac_path(Outline::Text(data))?;
+                                node.path = mac_path_rows(Outline::Text(data))?;
                                 if !outline.is_empty() {
                                     style.flags |= (*cap as u32) << 4 | (*join as u32) << 6;
                                     node.path.extend(outline.iter().map(|&width| [6., width, 0., 0., 0., 0., 0.]));
@@ -1671,10 +2159,15 @@ impl Presenter {
                                 style.shell(shell);
                             } else if let Some(loom_runtime::display::MaskOperand::Image {
                                 name,
+                                slice,
                                 asset_scale,
                                 ..
                             }) = scene.masks.get(operand as usize)
                             {
+                                use std::hash::{DefaultHasher, Hash, Hasher};
+                                let mut hasher = DefaultHasher::new();
+                                slice.hash(&mut hasher);
+                                node.look = hasher.finish();
                                 style.kind = 18;
                                 style.rect(bounds);
                                 style.args[0] = f64::from(cmd.element);
@@ -1689,7 +2182,11 @@ impl Presenter {
                         }
                         Effect::Project { matrix, anchor } => {
                             style.kind = 24;
-                            style.args[..2].copy_from_slice(&anchor);
+                            let [dx, dy] = pivot_shift(i);
+                            style.args[..2].copy_from_slice(&[anchor[0] + dx, anchor[1] + dy]);
+                            if node.operands.capacity() == 0 {
+                                node.operands = tree.take_operands();
+                            }
                             node.operands.extend(scene.matrices.get(matrix as usize)?.0);
                         }
                         Effect::Replicate { copies, frame } => {
@@ -1707,6 +2204,9 @@ impl Presenter {
                         }
                         Effect::AlphaFilter(index) => {
                             style.kind = 26;
+                            if node.operands.capacity() == 0 {
+                                node.operands = tree.take_operands();
+                            }
                             for filter in scene.filters.get(index as usize)?.filters() {
                                 let stage = match filter {
                                     AlphaFilter::Morphology(radius) => [1., radius, 0., 0., 0., 0.],
@@ -1719,7 +2219,15 @@ impl Presenter {
                                 node.operands.extend(stage);
                             }
                         }
-                        Effect::Replica { .. } | Effect::Shader { .. } => return None,
+                        Effect::Replica { transform: t, opacity } => {
+                            style.kind = 6;
+                            style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
+                            style.flags = 64;
+                            style.color[3] = opacity;
+                            copies.open(cmd.element, i, stop as usize);
+                            shimmer_done.clear();
+                        }
+                        Effect::Shader { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
                             node.name = match mode {
@@ -1790,15 +2298,16 @@ impl Presenter {
                                 width: (frame.width - pad.horizontal()).max(0.),
                                 height: (frame.height - pad.vertical()).max(0.),
                             }));
-                            let (label, spans) = match shown_letters {
+                            node.name = tree.labels.pop().unwrap_or_default();
+                            let spans = match shown_letters {
                                 Some((text, copy)) => {
                                     node.instance = crate::page::host::lettered(cmd.instance, copy)?;
                                     node.identity |= u64::from(copy) << 48;
-                                    (text.to_string(), Value::Null)
+                                    node.name.push_str(text);
+                                    Value::Null
                                 }
-                                None => s.layout.content(s.session, cmd.instance).ok()?,
+                                None => s.layout.content_into(s.session, cmd.instance, &mut node.name).ok()?,
                             };
-                            node.name = label;
                             let values = s.session.values();
                             let text = |key| match last(key) {
                                 Value::String(i) => values.string(i).unwrap_or(""),
@@ -1855,6 +2364,10 @@ impl Presenter {
                                 node.name = slot.source.into_owned();
                             } else {
                                 style.kind = 10;
+                                if let Some((_, opacity)) = fill_opacity.take().filter(|(index, _)| *index == i) {
+                                    style.flags |= 64;
+                                    style.args[0] = opacity;
+                                }
                                 style.rect(content_frame(frame));
                                 node.name = page.image_name(&layer).ok()?.unwrap_or("").into();
                             }
@@ -1865,6 +2378,10 @@ impl Presenter {
                             color,
                             tint,
                         } => {
+                            if s.layout.vector_stroke(cmd.element).moves {
+                                self.reason = format!("Unsupported moving stroke of a vector at element {}", cmd.element);
+                                return None;
+                            }
                             style.kind = 12;
                             style.rect(snap_frame(frame));
                             style.args[0] = picture as f64;
@@ -1879,8 +2396,9 @@ impl Presenter {
                         }
                     }
                 }
-                Step::Control { kind: loom_runtime::layout::tree::Kind::Scene3D, frame } => {
-                    let picture = self.pictures.images().iter().find(|p| p.instance == cmd.instance)?;
+                Step::Control { kind: Kind::Scene3D, frame }
+                    if let Some(picture) = self.pictures.images().iter().find(|p| p.instance == cmd.instance) =>
+                {
                     style.kind = 32;
                     style.rect(frame);
                     style.args[..2].copy_from_slice(&[picture.width as f64,picture.height as f64]);
@@ -1946,7 +2464,7 @@ impl Presenter {
                     stroke,
                 } => {
                     let data = scene.outline(path)?;
-                    node.path = mac_path(data)?;
+                    node.path = mac_path_rows(data)?;
                     style.kind = 20;
                     style.rect(snap_frame(frame));
                     style.flags =
@@ -1959,6 +2477,9 @@ impl Presenter {
                         style.args = [line.width, start, end, line.phase, 0., 0.];
                         for &dash in line.dash.slice(&scene.dashes)? {
                             node.path.push([5., dash, 0., 0., 0., 0., 0.]);
+                        }
+                        if let Some((line, _)) = scene.loop_at(i) {
+                            node.looped = Some(Box::new((line.clone(), LoopPart::Line)));
                         }
                     }
                 }
@@ -1987,6 +2508,9 @@ impl Presenter {
                     if let Some(name) = &pattern.name {
                         node.name = name.to_string();
                     }
+                    if node.operands.capacity() == 0 {
+                        node.operands = tree.take_operands();
+                    }
                     for tile in tiles {
                         node.operands.extend([
                             tile.x - shell.frame.x,
@@ -1997,6 +2521,7 @@ impl Presenter {
                     }
                 }
             }
+            let style = &mut node.style;
             if !style
                 .frame
                 .iter()
@@ -2008,22 +2533,19 @@ impl Presenter {
             {
                 return None;
             }
-            if matches!(style.kind, 9..=13 | 40) {
+            if matches!(style.kind, 9..=13 | 29 | 40 | 41 | DISPLACEMENT) {
                 style.args[5] = scale;
-                use std::hash::{DefaultHasher, Hash, Hasher};
-                let mut hasher = DefaultHasher::new();
-                crate::page::host::element_into(s.session, cmd.instance, &mut look)
-                    .map(|()| look.as_slice())
-                    .hash(&mut hasher);
-                node.look = hasher.finish();
+                node.look = crate::page::host::element_look(&s, cmd.instance, &mut inherited_look, &mut look_trail);
             }
             if let Some(panel) = gradient_clip {
                 let (place, id) = reserve(node.identity, style.kind)?;
+                let mut children = tree.take_children();
+                children.push(id);
                 let wrapper = Node {
                     identity: node.identity,
                     instance: node.instance,
                     style: panel,
-                    children: vec![id],
+                    children,
                     ..Node::default()
                 };
                 tree.add(id, node, place);
@@ -2035,14 +2557,26 @@ impl Presenter {
                 let paper = last.filter(|&id| tree.nodes.iter().rev().any(|(other, n)| *other == id && n.identity == node.identity));
                 if let Some(paper) = paper {
                     tree.nodes.get_mut(parent)?.1.children.pop();
+                    if node.children.capacity() == 0 {
+                        node.children = tree.take_children();
+                    }
                     node.children.push(paper);
                 }
             }
             let owner = &mut tree.nodes.get_mut(parent)?.1;
+            if owner.children.capacity() == 0
+                && let Some(buf) = tree.child_lists.pop()
+            {
+                owner.children = buf;
+            }
+            if owner.style.kind == DISPLACEMENT {
+                let frame = if owner.children.is_empty() { node.style.frame } else { owner.style.frame };
+                owner.style.args[..4].copy_from_slice(&frame);
+            }
             if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
                 owner.style.args[0] += 1.;
             }
-            let mut ancestor = item.parent;
+            let mut ancestor = if track_underlays { item.parent } else { None };
             while let Some(container) = ancestor {
                 let std::collections::hash_map::Entry::Vacant(start) = first_child.entry((parent, container)) else {
                     break;
@@ -2050,8 +2584,7 @@ impl Presenter {
                 start.insert((owner.children.len(), node.identity));
                 ancestor = s.session.instances().get(container as usize)?.parent;
             }
-            const BORDER_SIDES: u16 = 110;
-            if matches!(cmd.step, Step::Fill { .. })
+            if track_underlays && matches!(cmd.step, Step::Fill { .. })
                 && let Some((index, child)) = first_child.get_mut(&(parent, cmd.instance))
                 && (initial || self.previous.underlays.contains(&(node.identity, *child)))
                 && item.properties.slice(s.session.properties())?.iter().any(|p| {
@@ -2072,6 +2605,9 @@ impl Presenter {
             }
             if let Some(fill) = shape_fill {
                 let (fill_place, fill_id) = reserve(node.identity, fill.kind)?;
+                if node.children.capacity() == 0 {
+                    node.children = tree.take_children();
+                }
                 node.children.push(fill_id);
                 let fill = Node {
                     identity: node.identity,
@@ -2086,8 +2622,44 @@ impl Presenter {
             }
             tree.add(id, node, place);
         }
+        let last = scene.commands.len();
+        if leaving.waits(last) {
+            leaving.open(last, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
+            leaving.open(last, true, &mut tree, &mut planes, &groups[..1], canvas, &mut reserve, &stencil_starts)?;
+        }
+        marks.resize(marked + 1, tree.nodes.len() as u32);
+        tree.remember(scene, &marks);
+        recycle_vec(&mut marks, 4096);
+        self.marks = marks;
+        leaving.fill(scene, known, &mut tree);
+        recycle(&mut first_child);
+        self.first_child = first_child;
+        recycle(&mut all);
+        self.by_place = all;
+        recycle(&mut inherited_look);
+        self.inherited_look = inherited_look;
+        recycle_vec(&mut look_trail, 512);
+        self.look_trail = look_trail;
+        recycle_vec(&mut groups, 512);
+        self.groups = groups;
         Some(tree)
     }
+}
+
+fn named(page: u64, node: u32, ordinal: u32) -> Option<u64> {
+    with_page_snapshot(page, |s| {
+        let list = s.session.instances();
+        let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
+        same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
+    })?
+}
+
+pub(crate) fn letters(handle: u64, page: u64, node: u32, ordinal: u32) -> Option<u64> {
+    let identity = named(page, node, ordinal)?;
+    let state = find::<Mutex<Presenter>>(handle)?;
+    let state = state.try_lock().ok()?;
+    let mut nodes = state.previous.nodes.iter();
+    nodes.find(|(_, node)| node.style.kind == 9 && node.identity == identity).map(|(id, _)| *id)
 }
 
 pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, u32)>) -> Option<()> {
@@ -2099,12 +2671,7 @@ pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, 
         if index >= MOST_ROUTES {
             return None;
         }
-        let found = with_page_snapshot(page, |s| {
-            let list = s.session.instances();
-            let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
-            same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
-        });
-        let identity = found.flatten().unwrap_or(u64::MAX);
+        let identity = named(page, node, ordinal).unwrap_or(u64::MAX);
         routes.resize(routes.len().max(index + 1), u64::MAX);
         routes[index] = identity;
     }
@@ -2128,6 +2695,10 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         if Some(stamp) == state.stamp {
             return Some((stamp, None));
         }
+        let state = &mut *state;
+        if state.stamp.is_none_or(|stamp| stamp.0 != s.session_id) { state.panels = Default::default(); }
+        state.files.prepare(&s, &mut state.pictures, ctx, sink);
+        state.panels.begin();
         Some((stamp, Some(state.collect(s, scale, &mut command)?)))
     });
     let Some(Some((stamp, next))) = snapshot else {
@@ -2144,79 +2715,98 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         return None;
     };
     let Some(mut next) = next else { return Some(0) };
+    state.panels.submit(ctx, sink);
     let slid = state.slide.take();
     let slid = |id| slid.as_ref().is_some_and(|plan| plan.moved(id));
-    places::follow(&state.previous, &mut next);
+    let state = &mut *state;
+    places::follow(&state.previous, &mut next, &mut state.by_id);
+    recycle(&mut state.by_id);
     let old = &state.previous.nodes;
-    let mut gone = vec![true; old.len()];
+    state.gone.clear();
+    state.gone.resize(old.len(), true);
     let renewed = state.stamp.is_some_and(|old| old.0 != stamp.0);
-    let mut changes = Vec::new();
-    let mut moves = Vec::new();
-    let mut orders = Vec::new();
-    let mut slides = Vec::new();
-    for ((id, n), place) in next.nodes.iter().zip(&next.places) {
+    state.changes.clear();
+    state.moves.clear();
+    state.orders.clear();
+    state.slides.clear();
+    for (idx, ((id, n), place)) in next.nodes.iter().zip(&next.places).enumerate() {
         let before = place.1.map(|at| {
-            gone[at] = false;
+            state.gone[at] = false;
             &old[at].1
         });
         if is_root(*id) {
             if slid(*id) || before.map_or([0.; 2], |o| o.style.inner) != n.style.inner {
-                slides.push((*id, n));
+                state.slides.push(idx);
             }
         } else {
             match before {
                 Some(o) if o.pixels == n.pixels
                     && o.path == n.path
+                    && o.looped == n.looped
                     && o.rgba == n.rgba
                     && o.stops == n.stops
                     && o.operands == n.operands
                     && o.name == n.name
                     && o.resource == n.resource
-                    && (o.instance == n.instance || n.keeps_its_look())
+                    && (o.instance == n.instance || n.is_leaving || n.keeps_its_look())
                     && o.look == n.look
                     && (!renewed || n.is_plain()) => match o.style.change(&n.style) {
-                    Change::Same if slid(*id) => moves.push((*id, n)),
+                    Change::Same if slid(*id) => state.moves.push(idx),
                     Change::Same => {}
-                    Change::Place => moves.push((*id, n)),
-                    Change::Look => changes.push((*id, n)),
+                    Change::Place => state.moves.push(idx),
+                    Change::Look => state.changes.push(idx),
                 },
-                _ => changes.push((*id, n)),
+                _ => state.changes.push(idx),
             }
         }
         if before.map_or(&[][..], |o| o.children.as_slice()) != n.children
             || n.style.kind == 19 && before.is_none_or(|o| o.style.args[0] != n.style.args[0])
         {
-            orders.push((*id, n));
+            state.orders.push(idx);
         }
     }
-    let gone: Vec<_> = old.iter().zip(gone).filter(|(_, gone)| *gone).map(|(node, _)| node.0).collect();
-    let changed = !(slides.is_empty() && changes.is_empty() && moves.is_empty() && orders.is_empty() && gone.is_empty());
+    let any_gone = state.gone.iter().any(|&removed| removed);
+    let changed = !(state.slides.is_empty() && state.changes.is_empty() && state.moves.is_empty() && state.orders.is_empty() && !any_gone);
     let empty = Node::default();
     if changed {
-        for &(id, n) in &changes {
-            if !send(sink, ctx, 0, id, n) {
+        for &idx in &state.changes {
+            let (id, n) = &next.nodes[idx];
+            if !send(sink, ctx, 0, *id, n) {
                 send(sink, ctx, 6, 0, &empty);
                 return None;
             }
         }
         send(sink, ctx, 1, 0, &empty);
-        for (id, n) in changes {
-            send(sink, ctx, 2, id, n);
+        if any_gone {
+            for ((id, _), &removed) in old.iter().zip(&state.gone) {
+                if removed {
+                    send(sink, ctx, 4, *id, &empty);
+                }
+            }
         }
-        for (id, n) in slides {
-            send(sink, ctx, 9, id, n);
+        for &idx in &state.changes {
+            let (id, n) = &next.nodes[idx];
+            send(sink, ctx, 2, *id, n);
         }
-        for (id, n) in moves {
-            send(sink, ctx, 8, id, n);
+        for &idx in &state.slides {
+            let (id, n) = &next.nodes[idx];
+            send(sink, ctx, 9, *id, n);
         }
-        for (id, n) in orders {
-            send(sink, ctx, 3, id, n);
+        for &idx in &state.moves {
+            let (id, n) = &next.nodes[idx];
+            send(sink, ctx, 8, *id, n);
         }
-        for id in gone {
-            send(sink, ctx, 4, id, &empty);
+        for &idx in &state.orders {
+            let (id, n) = &next.nodes[idx];
+            send(sink, ctx, 3, *id, n);
         }
         send(sink, ctx, 5, 0, &empty);
     }
+    recycle_vec(&mut state.gone, 4096);
+    recycle_vec(&mut state.changes, 4096);
+    recycle_vec(&mut state.moves, 4096);
+    recycle_vec(&mut state.orders, 4096);
+    recycle_vec(&mut state.slides, 4096);
     state.spare = std::mem::replace(&mut state.previous, next).emptied();
     state.stamp = Some(stamp);
     Some(changed.into())
@@ -2371,6 +2961,42 @@ fn content_below_and_above_natives_has_its_own_root_and_a_pattern_holds_its_pape
 }
 
 #[test]
+fn a_displacement_surface_contains_its_map_on_the_first_frame() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d04000700076368616e6765640c646973706c6163656d656e74086d6174657269616c04626c7572072338303930666607236666393930300001010100010c0005020100080500032207060003120100080a000300070b0003040c030302040003110003110005050a0003400b000330000200030a0003c0010b0003a00157010001000200011100050601010200000700");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let nodes = &state.previous.nodes;
+    let (_, lens) = nodes.iter().find(|(_, n)| n.style.kind == 44).unwrap();
+    let [map] = lens.children.as_slice() else { panic!() };
+    let (_, child) = nodes.iter().find(|(id, _)| id == map).unwrap();
+    assert_eq!(child.style.frame[2..], [32., 24.]);
+    assert_eq!(lens.style.args[..4], child.style.frame);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn named_materials_and_a_fading_blur_use_the_mac_surface_while_a_plain_blur_keeps_its_filters() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d06000700076368616e676564086d6174657269616c09756c7472614461726b04626c7572086564676553697a650c7661726961626c65426c7572030102010402050200010101000000040200030a000380010b00038001570008000503000200030a000380010b00038001570008010308000200030a000380010b0003800157000802031405060000000003000102030000070000");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let kinds: Vec<_> = state.previous.nodes.iter().filter(|(id, _)| !is_root(*id)).map(|(_, node)| node.style.kind).collect();
+    assert_eq!(kinds, [40, 23, 40]);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
 fn a_round_button_paints_its_own_disc_so_an_icon_can_be_cut_out_of_it() {
     extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         true
@@ -2427,6 +3053,9 @@ fn an_element_level_with_a_row_has_a_layer_the_app_can_move() {
     let hex = "4c4f4f4d09000c00016e06626f74746f6d0269640466726f6d02746f046c696e6504656467650723313132323333072366663030303007233030666630300a746f704c656164696e670000010103000002010201060200020002000003000005020c0503040506070006020003110005080a000390030b0003c80100020003110005090a0003280b000328000200031100050a0a0003140b000314000200040200050b0a0003c8010b00033c240501020102100002270006020302030428010001030200030200050b0a000390030b0003c801020004050000070000";
     let page = crate::page::motion_tests::page(hex);
     let id = open();
+    let plain = crate::page::motion_tests::page("4c4f4f4d040002000573686f776e00010101000101010000051100020a0003500b0003904e000c00010b0003e802010013000001010f0001260100010200000001030400000700");
+    assert!(present(id.id, plain, 2., 0, accept).is_some());
+    assert!(crate::free(plain));
     assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
     let state = find::<Mutex<Presenter>>(id.id).unwrap();
     let state = state.lock().unwrap();
@@ -2438,6 +3067,14 @@ fn an_element_level_with_a_row_has_a_layer_the_app_can_move() {
     let page_children = &nodes.iter().find(|(id, _)| *id == 0).unwrap().1.children;
     assert_eq!(page_children.len(), 3);
     assert!(pinned.iter().all(|(id, _)| page_children.contains(id)));
+    drop(state);
+    let root = with_page_snapshot(page, |s| s.session.instances()[0].node.0).unwrap();
+    assert_eq!(route(id.id, page, 0, Some((root, 0))), Some(()));
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let hosted = state.previous.nodes.iter().find(|(id, _)| *id == UPPER_ROOT - 1).unwrap();
+    assert_eq!(hosted.1.children.len(), 3);
     drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }
@@ -2489,6 +3126,43 @@ fn a_page_whose_keyframes_drive_a_control_is_shown() {
 }
 
 #[test]
+fn a_page_with_a_time_offset_is_shown() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let recorded = include_str!("../../../runtime/tests/fixtures/view-clock.txt");
+    let page = crate::page::host::tests::hosted(recorded.lines().next().unwrap().strip_prefix("page ").unwrap(), 1);
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn the_layer_of_a_text_is_found_by_its_name() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::host::tests::hosted("4c4f4f4d06000f00086475726174696f6e067265706561740573696e636504746578740574696d6573014101420143036f776e0773616d706c6564072366663030303006706172616d730178057363616c650405010203040504010a030404010c030d010e000000000004030004000005000a0003500b0003284800080003020203020604050605070500050806040300049a9999999999c93f04000000000000e03f04cdccccccccccec3f00030004000005090a0003500b000328480008010302020302060205060507001100040a0003500b0003281200050b480008020302080306020302030403020602030003140000000003000102030000070000", 1);
+    let id = open();
+    let names = with_page_snapshot(page, |s| {
+        let list = s.session.instances();
+        (0..list.len()).map(|at| (list[at].kind == Kind::Text as u8, list[at].node.0, name(list, at))).collect::<Vec<_>>()
+    }).unwrap();
+    assert!(names.iter().all(|&(_, node, ordinal)| letters(id.id, page, node, ordinal).is_none()));
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let shown = |wanted: bool| names.iter().filter(move |name| name.0 == wanted).map(|&(_, node, ordinal)| letters(id.id, page, node, ordinal)).collect::<Vec<_>>();
+    let found = shown(true);
+    assert!(shown(false).iter().all(Option::is_none));
+    assert!(names.iter().all(|&(_, node, _)| letters(id.id, page, node, 4000).is_none()));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let texts: Vec<_> = state.previous.nodes.iter().filter(|(_, node)| node.style.kind == 9).map(|(id, _)| Some(*id)).collect();
+    assert_eq!((found.len(), found), (2, texts));
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
 fn a_row_shown_by_another_host_returns_to_its_list() {
     type Shown = std::collections::BTreeMap<u64, Vec<u64>>;
     static SHOWN: Mutex<Shown> = Mutex::new(Shown::new());
@@ -2533,5 +3207,55 @@ fn a_row_shown_by_another_host_returns_to_its_list() {
         assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
         assert_eq!(picture(id.id), first);
     }
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_plain_blur_carries_the_opacity_the_turn_and_the_shadow_of_its_element() {
+    use loom_runtime::display::{BackdropFilter, Command, Cover, Fade};
+    let shell = |x| Shell { frame: Frame { x, y: 8., width: 40., height: 20. }, radii: [4.; 4], smooth: false };
+    let plain = BackdropFilter { blur: 12., saturation: 1., brightness: 0., tone: [0.; 4], darken: [0.; 4], tint: [0.; 4], cover: Cover::Plain([1.; 4]), corner: 0. };
+    let own = |step| Command { element: 1, instance: 1, step };
+    let group = |effect, end| own(Step::Group { effect, end });
+    let turn = Affine { a: 0., b: 1., c: -1., d: 0., tx: 30., ty: 0. };
+    let shadow = own(Step::Shadow { shell: shell(6.), offset: [0., 2.], radius: 8., color: [0., 0., 0., 0.3] });
+    let blur = |x, filter| own(Step::Backdrop { shell: shell(x), filter });
+    let read = |commands: &[Command]| own_blur(commands, 0).map(|own| (own.at, own.end, own.opacity, own.turn, own.shadow.is_some()));
+    let all = [group(Effect::Transform(turn), 5), group(Effect::Opacity(0.5), 5), shadow, blur(6., plain)];
+    assert_eq!(read(&all), Some((3, Some(5), 0.5, Some(turn), true)));
+    assert_eq!(read(&all[1..]), Some((2, Some(5), 0.5, None, true)));
+    assert_eq!(read(&all[2..]), Some((1, None, 1., None, true)));
+    let other = Command { instance: 2, ..all[3] };
+    for refused in [
+        vec![group(Effect::Opacity(0.5), 5), group(Effect::Transform(turn), 4), blur(6., plain)],
+        vec![group(Effect::Opacity(0.5), 5), group(Effect::Blur(3.), 5), blur(6., plain)],
+        vec![group(Effect::Opacity(0.5), 5), other],
+        vec![shadow, blur(7., plain)],
+        vec![shadow, blur(6., BackdropFilter { cover: Cover::Material([1.; 4]), ..plain })],
+        vec![shadow, blur(6., BackdropFilter { cover: Cover::Fade(Fade { edge: 9., rises: false }), ..plain })],
+        vec![shadow],
+    ] {
+        assert_eq!(read(&refused), None);
+    }
+}
+
+#[test]
+fn a_filled_element_holds_the_blur_inside_it_and_the_blur_keeps_its_opacity() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d06000400072366663030303004626c75720723303066663030010102000000000004110003110005010a0003100b000310000200040a0003080b000308570008000308160004000000000000e03f000200030a00030c0b00030c110005030101020000020002030000070000");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let nodes = &state.previous.nodes;
+    let of = |kind| nodes.iter().filter(|(id, node)| !is_root(*id) && node.style.kind == kind).collect::<Vec<_>>();
+    let (blur, holder) = (of(23), of(4));
+    assert_eq!((blur.len(), holder.len(), of(5).len()), (1, 1, 0));
+    assert_eq!(holder[0].1.children, [blur[0].0]);
+    assert_eq!(holder[0].1.style.flags, 2 | 32);
+    assert_eq!(blur[0].1.operands, [0.5, 1., 0., 0., 1., 0., 0.]);
+    drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }

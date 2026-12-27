@@ -20,6 +20,8 @@ typedef struct {
 
 #ifdef __ANDROID__
 bool loom_android_dark(void);
+void loom_android_chrome(uint32_t color);
+void loom_android_observe_system(void (*_Nonnull changed)(void));
 void loom_android_leave(void);
 LoomHostRect loom_android_insets(void);
 #endif
@@ -439,8 +441,14 @@ void loom_host_cover_title_bar(uint32_t id, float x, float y);
 void loom_host_move_window(uint32_t clicks);
 void loom_host_drag_window(void);
 float loom_host_frame_inset(const char *_Nonnull title, uint32_t color);
+float loom_host_content_inset_bottom(void);
 void loom_host_full_screen(uint32_t wanted);
 uint32_t loom_host_select_window(uint32_t id);
+#if defined(_WIN32) || defined(__linux__)
+typedef struct { size_t width, height, bytesPerRow; LoomImageBytes pixels; } LoomProofImage;
+LoomProofImage loom_proof_png(const char *_Nonnull path);
+void loom_proof_png_free(LoomProofImage image);
+#endif
 bool loom_host_capture(const char *_Nonnull path, float width, float height, float scale,
                        void (*_Nonnull frame)(float width, float height, float scale, double time),
                        void (*_Nonnull mouse)(uint32_t kind, float x, float y, uint32_t button, uint32_t clicks, uint32_t modifiers),
@@ -481,6 +489,25 @@ void loom_access_character(uint8_t bytes, bool starts_word, float x, float width
 void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character);
 void loom_host_redraw(void);
 void loom_host_drawing(void);
+typedef struct LoomTokens LoomTokens;
+typedef struct {
+    int64_t id;
+    uint32_t part, block;
+    double x, y, width, label, baseline, clear;
+    bool failed;
+} LoomChip;
+typedef struct { const LoomChip *_Nonnull data; size_t length; } LoomChips;
+typedef struct { uint32_t accent, selected, red, selected_red, text, clear; } LoomChipColors;
+LoomTokens *_Nullable loom_tokens_open(void);
+void loom_tokens_close(LoomTokens *_Nonnull field);
+void loom_tokens_update(LoomTokens *_Nonnull field, LoomChips chips, double width, double time, bool reduced);
+static inline void loom_tokens_set(LoomTokens *_Nonnull field, const LoomChip *_Nonnull chips, size_t count, double width, double time, bool reduced) {
+    loom_tokens_update(field, (LoomChips){chips, count}, width, time, reduced);
+}
+void loom_tokens_clip(LoomTokens *_Nonnull field, double left, double top, double right, double bottom,
+                      double tl, double tr, double br, double bl, bool smooth);
+bool loom_tokens_paint(LoomTokens *_Nonnull field, double x, double y, double width, double height, double left, double top,
+                       double zoom, double opacity, double time, bool reduced, uint32_t selected, LoomChipColors colors, uint32_t icon);
 void loom_host_page_fallback(const char *_Nonnull page, const char *_Nonnull reason);
 typedef struct LoomImageSamples LoomImageSamples;
 LoomImageSamples *_Nullable loom_samples_open(void);

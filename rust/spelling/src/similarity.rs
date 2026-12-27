@@ -5,7 +5,7 @@ use crate::{
     hash::Hash,
     letters::Letters,
     suggestions::WordPool,
-    words::{SUB_BUCKETS, Words, bigram_bit},
+    words::{LetterGroup, SUB_BUCKETS, Words, bigram_bit},
 };
 
 const MOST_ROOTS: usize = 80;
@@ -598,12 +598,8 @@ fn rank_roots<const FAST: bool, const BYTES: bool>(
         }
         let length = length as usize;
         let bucket = length * SUB_BUCKETS + first_sub;
-        let start = similar.buckets[bucket] as usize;
-        let end = similar.buckets[bucket + 1] as usize;
-        if start < end {
-            let pen = (delta.unsigned_abs() * 2 + delta.max(0) as usize * 2) as i32;
-            scan_range::<FAST, BYTES, true, false>(words, query, length, pen, start, end, &mut heap);
-        }
+        let pen = (delta.unsigned_abs() * 2 + delta.max(0) as usize * 2) as i32;
+        scan_range::<FAST, BYTES, true, false>(words, query, length, pen, bucket, &mut heap);
     }
     for delta in DELTAS {
         let length = wanted_count as isize + delta;
@@ -620,13 +616,14 @@ fn rank_roots<const FAST: bool, const BYTES: bool>(
         while active != 0 {
             let sub = active.trailing_zeros() as usize;
             active &= active - 1;
-            let start = similar.buckets[base + sub] as usize;
-            let end = similar.buckets[base + sub + 1] as usize;
-            if start < end {
-                scan_range::<FAST, BYTES, false, false>(
-                    words, query, length, pen, start, end, &mut heap,
-                );
-            }
+            scan_range::<FAST, BYTES, false, false>(
+                words,
+                query,
+                length,
+                pen,
+                base + sub,
+                &mut heap,
+            );
         }
     }
     for delta in DELTAS {
@@ -645,15 +642,16 @@ fn rank_roots<const FAST: bool, const BYTES: bool>(
         while strange != 0 {
             let sub = strange.trailing_zeros() as usize;
             strange &= strange - 1;
-            let start = similar.buckets[base + sub] as usize;
-            let end = similar.buckets[base + sub + 1] as usize;
-            if start < end {
-                scan_range::<FAST, BYTES, false, true>(
-                    words, query, length, pen, start, end, &mut heap,
-                );
-                if needed_bigrams_no_prefix(heap.floor.max(1), pen) > length - 2 {
-                    break;
-                }
+            scan_range::<FAST, BYTES, false, true>(
+                words,
+                query,
+                length,
+                pen,
+                base + sub,
+                &mut heap,
+            );
+            if needed_bigrams_no_prefix(heap.floor.max(1), pen) > length - 2 {
+                break;
             }
         }
     }
@@ -680,8 +678,7 @@ fn scan_range<const FAST: bool, const BYTES: bool, const WITH_PREFIX: bool, cons
     query: &Query<'_>,
     length: usize,
     pen: i32,
-    range_start: usize,
-    range_end: usize,
+    bucket: usize,
     heap: &mut RootHeap,
 ) {
     let wanted_count = query.goal.len();
@@ -692,39 +689,77 @@ fn scan_range<const FAST: bool, const BYTES: bool, const WITH_PREFIX: bool, cons
         max_possible_bigrams
     };
     let similar = &words.similar;
-    let sim_hi = &similar.letters_hi[range_start..range_end];
-    let sim_lo: &[u32] = if similar.letters_lo.is_empty() {
-        &[]
-    } else {
-        &similar.letters_lo[range_start..range_end]
-    };
-    let sim_bigrams = &similar.bigrams[range_start..range_end];
-    let sim_words = &similar.words[range_start..range_end];
-    let total = sim_hi
-        .len()
-        .min(sim_bigrams.len())
-        .min(sim_words.len());
+    let range_start = similar.buckets[bucket] as usize;
+    let range_end = similar.buckets[bucket + 1] as usize;
+    if range_start == range_end {
+        return;
+    }
+    let range = range_start..range_end;
+    let total = range.len();
     let slice = BucketSlice {
         words,
         query,
         length,
         pen,
-        letters_hi: &sim_hi[..total],
-        letters_lo: if sim_lo.is_empty() {
-            &[]
-        } else {
-            &sim_lo[..total]
-        },
-        bigrams: &sim_bigrams[..total],
-        ids: &sim_words[..total],
+        letters_hi: similar.letters_hi.get(range.clone()).unwrap_or_default(),
+        letters_lo: similar.letters_lo.get(range.clone()).unwrap_or_default(),
+        bigrams: &similar.bigrams[range.clone()],
+        ids: &similar.words[range],
     };
+    let required = |floor: i32| {
+        if WITH_PREFIX {
+            needed_bigrams(floor.max(1), pen, wanted_count)
+        } else {
+            needed_bigrams_no_prefix(floor.max(1), pen)
+        }
+    };
+    let mut min_bigrams = required(heap.floor);
+    if !similar.groups.is_empty() {
+        let mut absent = (!query.mask >> 32) as u32 & similar.used_letters;
+        if STRANGE_FIRST {
+            absent &= !(1 << (bucket % SUB_BUCKETS));
+        }
+        let first = range_start / LetterGroup::WIDTH;
+        let end = range_end.div_ceil(LetterGroup::WIDTH);
+        for (page, group) in similar.groups[first..end].iter().enumerate() {
+            if min_bigrams > max_matchable {
+                break;
+            }
+            let candidates = group.candidates::<STRANGE_FIRST>(absent);
+            for (k, mut bits) in candidates.into_iter().enumerate() {
+                let base = (first + page) * LetterGroup::WIDTH + k * 64;
+                while bits != 0 {
+                    let at = base + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    if at < range_start || at >= range_end {
+                        continue;
+                    }
+                    let i = at - range_start;
+                    if min_bigrams > 0
+                        && !passes_bigrams(
+                            slice.bigrams[i],
+                            query.wanted_bigrams,
+                            !query.wanted_bigrams,
+                            max_possible_bigrams - min_bigrams,
+                        )
+                    {
+                        continue;
+                    }
+                    let id = slice.ids[i];
+                    let score = score_candidate::<FAST, BYTES, WITH_PREFIX>(&slice, id);
+                    if heap.push(score, id) {
+                        min_bigrams = required(heap.floor);
+                        if min_bigrams > max_matchable {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
     let hi_only = slice.letters_lo.is_empty();
     let mut pos = 0usize;
-    let mut min_bigrams = if WITH_PREFIX {
-        needed_bigrams(heap.floor.max(1), pen, wanted_count)
-    } else {
-        needed_bigrams_no_prefix(heap.floor.max(1), pen)
-    };
     while pos < total {
         if min_bigrams > max_matchable {
             break;
@@ -784,11 +819,7 @@ fn scan_range<const FAST: bool, const BYTES: bool, const WITH_PREFIX: bool, cons
         if !changed {
             break;
         }
-        min_bigrams = if WITH_PREFIX {
-            needed_bigrams(heap.floor, pen, wanted_count)
-        } else {
-            needed_bigrams_no_prefix(heap.floor, pen)
-        };
+        min_bigrams = required(heap.floor);
     }
 }
 
@@ -1241,6 +1272,27 @@ mod tests {
             found += first.len();
         }
         found
+    }
+
+    #[test]
+    fn grouped_roots_match_simple_across_partial_groups() {
+        let mut dice = Dice::new();
+        let alphabet: Vec<_> = "abcdeFGhijklmno-'".chars().collect();
+        let mut words = String::from("32777\n");
+        for _ in 0..32_777 {
+            words.push_str(&dice.word(&alphabet, 4, 10));
+            words.push('\n');
+        }
+        let dictionary = Dictionary::read(b"SET UTF-8\n", words.as_bytes()).unwrap();
+        assert!(!dictionary.words.similar.groups.is_empty());
+        for typo in ["abcde", "ghijjkl", "n'o-a", "eeffgghh", "zyxabcda"] {
+            let wanted = utf16(typo);
+            let simple = Simple {
+                dictionary: &dictionary,
+                wanted: &wanted,
+            };
+            assert_eq!(super::roots(&dictionary, &wanted), simple.roots(), "{typo}");
+        }
     }
 
     #[test]

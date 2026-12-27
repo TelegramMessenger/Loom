@@ -160,6 +160,25 @@ impl Dictionary {
     }
 }
 
+fn scan_field(bytes: &[u8], minimum: u8) -> (usize, bool) {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let mut skipped = 0;
+    let mut high = 0;
+    for block in bytes.as_chunks::<8>().0 {
+        let value = u64::from_le_bytes(*block);
+        let above = (value | HIGH) - u64::from_le_bytes([minimum; 8]);
+        let stop = !(above | value) & HIGH;
+        if stop != 0 {
+            let count = stop.trailing_zeros() as usize / 8;
+            high |= value & ((1u64 << (count * 8)) - 1);
+            return (skipped + count, high & HIGH != 0);
+        }
+        high |= value;
+        skipped += 8;
+    }
+    (skipped, high & HIGH != 0)
+}
+
 fn add<'a>(
     source: &'a [u8],
     start: usize,
@@ -168,15 +187,15 @@ fn add<'a>(
     words: &mut WordList,
     word: &mut Vec<u16>,
 ) -> Option<usize> {
-    let mut at = start;
+    let (skip, mut non_ascii) = scan_field(&source[start..], b'\\' + 1);
+    let mut at = start + skip;
     let mut slash = None;
     let mut is_escaped = false;
-    let mut high_bits = 0u8;
     let mut has_upper = false;
     while at < source.len() {
         let byte = source[at];
         if byte > 0x2F && byte != 0x5C {
-            high_bits |= byte;
+            non_ascii |= !byte.is_ascii();
             if byte <= b'Z' {
                 has_upper = true;
             }
@@ -205,6 +224,7 @@ fn add<'a>(
         if byte == b'/' && at > start && source[at - 1] != b'\\' {
             slash = Some(at);
             at += 1;
+            at += scan_field(&source[at..], b' ' + 1).0;
             while at < source.len() {
                 let flag_byte = source[at];
                 if is_end(flag_byte) || flag_byte == b'\t' || flag_byte == b' ' {
@@ -228,7 +248,7 @@ fn add<'a>(
         return Some(at);
     }
     let slice = &source[start..last];
-    if !is_escaped && high_bits < 0x80 && no_ignored {
+    if !is_escaped && !non_ascii && no_ignored {
         if slice.len() > LONGEST_WORD {
             return Some(at);
         }
@@ -404,4 +424,19 @@ fn learn(sound: &[u16], word: &[u16], rules: &mut Rules) {
 
 fn is_field(text: &[u8]) -> bool {
     matches!(text, [b'a'..=b'z', b'a'..=b'z', b':', byte, ..] if !is_end(*byte))
+}
+
+#[test]
+fn scan_field_stops_at_delimiters_and_tracks_non_ascii_bytes() {
+    for minimum in [b'\\' + 1, b' ' + 1] {
+        let mut bytes = [b'a'; 16];
+        for i in 0..bytes.len() {
+            for byte in 0..=u8::MAX {
+                bytes[i] = byte;
+                let end = if byte >= minimum { bytes.len() } else { i };
+                assert_eq!(scan_field(&bytes, minimum), (end, byte >= 128));
+            }
+            bytes[i] = b'a';
+        }
+    }
 }

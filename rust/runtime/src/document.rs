@@ -1,6 +1,6 @@
 mod property_lists;
 mod shared;
-pub(crate) use shared::shared;
+pub(crate) use shared::{cached, shared};
 use crate::binary::{Constants, DecodeError, DecodeProfile, Reader, Result, StateSlot};
 use crate::model::*;
 pub use loom_vectors::vector::{
@@ -94,6 +94,19 @@ pub struct Source {
     pub call: HostCall,
 }
 
+#[derive(Debug)]
+pub(crate) struct DocumentFacts {
+    pub(crate) heard: crate::display::PhysicsHeard,
+    pub(crate) has_appearance: bool,
+    pub(crate) loads_more: bool,
+    pub(crate) skip_field_labels: bool,
+    pub(crate) reads_media: bool,
+    pub(crate) doc_has_targets: bool,
+    pub(crate) matches_views: bool,
+    pub(crate) animates: bool,
+    pub(crate) blend_paths: std::sync::Arc<[bool]>,
+}
+
 #[derive(Debug, Default)]
 pub struct Program {
     pub expressions: Vec<TableRange>,
@@ -103,6 +116,26 @@ pub struct Program {
     pub operations: Vec<ActionOp>,
     pub arguments: Vec<ExprId>,
     pub branches: Vec<HostCall>,
+    pub(crate) expr_plans: std::sync::OnceLock<Vec<crate::vm::ExprPlan>>,
+    pub(crate) facts: std::sync::OnceLock<DocumentFacts>,
+    pub(crate) row_reads: std::sync::OnceLock<crate::session::patched_reads::RowFieldReads>,
+}
+
+impl Program {
+    #[inline]
+    pub(crate) fn expr_plan(&self, expr: ExprId) -> Option<crate::vm::ExprPlan> {
+        let plans = self.expr_plans.get_or_init(|| {
+            self.expressions
+                .iter()
+                .map(|range| {
+                    range
+                        .slice(&self.instructions)
+                        .map_or(crate::vm::ExprPlan::General, crate::vm::ExprPlan::classify)
+                })
+                .collect()
+        });
+        plans.get(expr.0 as usize).copied()
+    }
 }
 
 #[derive(Debug)]
@@ -120,6 +153,59 @@ pub struct Document<'a> {
 }
 
 impl Document<'_> {
+    pub(crate) fn row_reads(&self) -> &crate::session::patched_reads::RowFieldReads {
+        self.program
+            .row_reads
+            .get_or_init(|| crate::session::patched_reads::RowFieldReads::build(self))
+    }
+
+    pub(crate) fn facts(&self) -> &DocumentFacts {
+        self.program.facts.get_or_init(|| {
+            use crate::layout::tree::Kind;
+            let mut has_appearance = false;
+            let mut loads_more = false;
+            let mut doc_has_targets = false;
+            let mut matches_views = false;
+            for p in &self.tree.properties {
+                match p.key {
+                    267 | 268 => has_appearance = true,
+                    217 => loads_more = true,
+                    73 => matches_views = true,
+                    228 | 229 => doc_has_targets = true,
+                    _ => {}
+                }
+            }
+            let skip_field_labels = !self.tree.nodes.iter().any(|node| {
+                matches!(
+                    Kind::from_code(node.kind),
+                    Some(Kind::TextField | Kind::SearchField | Kind::TokenField)
+                )
+            });
+            let reads_media = self
+                .functions
+                .iter()
+                .any(|&id| self.constants.string(id) == Some("time.media"))
+                || self.constants.has_string("since");
+            let animates = self
+                .program
+                .operations
+                .iter()
+                .any(|op| matches!(op, ActionOp::Animate(..)));
+            let blend_paths = crate::display::Effects::blend_paths(&self.tree).into();
+            DocumentFacts {
+                heard: crate::display::PhysicsHeard::of(self),
+                has_appearance,
+                loads_more,
+                skip_field_labels,
+                reads_media,
+                doc_has_targets,
+                matches_views,
+                animates,
+                blend_paths,
+            }
+        })
+    }
+
     pub fn into_owned(self) -> Document<'static> {
         Document {
             constants: self.constants.into_owned(),

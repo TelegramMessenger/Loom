@@ -3,6 +3,7 @@ use super::{
     widgets::{SegmentSelection, SelectionChange},
 };
 use crate::model::{Frame, StringId};
+use loom_motion::{Curve, slide_curve};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Compact {
@@ -266,10 +267,27 @@ pub enum Change {
     Selection(f64, bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Touch {
+    Press(Point),
+    Drag(Point),
+    Release(Point),
+    Scroll(f64),
+    Cancel,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Transition {
     Immediate,
     Spring(f64),
     EaseOut(f64),
+}
+impl Transition {
+    pub fn curve(self) -> Option<Curve> {
+        match self {
+            Self::Immediate => None,
+            Self::Spring(duration) => Some(slide_curve(duration)),
+            Self::EaseOut(duration) => Some(Curve::named("easeOut", duration, 0.)),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pick {
@@ -524,6 +542,17 @@ impl Segments {
             moved: false,
         });
         true
+    }
+
+    pub fn touch(&mut self, touch: Touch) -> Change {
+        match touch {
+            Touch::Press(p) if self.press(p) => self.lift(false),
+            Touch::Press(_) => Change::None,
+            Touch::Drag(p) => self.drag(p),
+            Touch::Release(p) => self.release(p).1,
+            Touch::Scroll(distance) => self.wheel(distance, 0., false).unwrap_or(Change::None),
+            Touch::Cancel => self.cancel(),
+        }
     }
 
     pub fn lift(&mut self, permitted: bool) -> Change {

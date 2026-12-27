@@ -6,12 +6,14 @@ mod asset_values;
 mod border;
 mod charts;
 mod grid_path;
+#[cfg(feature = "language-server")]
+mod language_server;
 mod mac_display;
 mod nav_grid;
 mod markdown;
 mod mixer;
 mod page;
-pub use page::with_page_snapshot;
+pub use page::{page_wait, with_page_snapshot};
 mod morph;
 mod physics_2d;
 mod pixels;
@@ -30,24 +32,42 @@ mod tile_gids;
 mod terrain_particles;
 
 #[doc(hidden)]
-pub use border::{answer, answer_into, physics_2d_kernels};
+pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_page_open, physics_2d_kernels};
 pub use border::{
     loom_physics_deformable_create, loom_physics_deformable_destroy, loom_physics_deformable_exec,
     loom_physics_deformable_read_out, loom_physics_stateless_exec, loom_physics_world_create,
     loom_physics_world_destroy, loom_physics_world_exec, loom_physics_world_read_out,
-    physics_kernels,
+    loom_physics_world_update, physics_kernels,
 };
 
 use std::{
     any::Any,
     collections::HashMap,
+    hash::{BuildHasherDefault, Hasher},
     sync::{
         Arc, LazyLock, PoisonError, RwLock,
         atomic::{AtomicU64, Ordering},
     },
 };
 
-type Kept = HashMap<u64, Arc<dyn Any + Send + Sync>>;
+type Kept = HashMap<u64, Arc<dyn Any + Send + Sync>, BuildHasherDefault<NumberHasher>>;
+
+#[derive(Default)]
+struct NumberHasher(u64);
+
+impl Hasher for NumberHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|&byte| self.write_u64(byte.into()));
+    }
+
+    fn write_u64(&mut self, number: u64) {
+        self.0 = (self.0.rotate_left(8) ^ number).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
 
 static KEPT: LazyLock<RwLock<Kept>> = LazyLock::new(RwLock::default);
 static LAST: AtomicU64 = AtomicU64::new(0);
@@ -62,9 +82,9 @@ const FAILED_ANSWER: LoomBridgeAnswer = LoomBridgeAnswer::empty(FAILED);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoomBridgeAnswer {
-    id: u64,
+    pub id: u64,
     length: usize,
-    state: u32,
+    pub state: u32,
 }
 
 impl LoomBridgeAnswer {
@@ -100,14 +120,33 @@ pub fn bytes(work: impl FnOnce() -> Option<Vec<u8>>) -> LoomBridgeAnswer {
 }
 
 pub fn find<T: Any + Send + Sync>(id: u64) -> Option<Arc<T>> {
+    if page::host::is_fast_id(id) {
+        return page::host::find_fast_request(id)?.downcast().ok();
+    }
     let kept = KEPT.read().unwrap_or_else(PoisonError::into_inner);
     kept.get(&id).cloned()?.downcast().ok()
+}
+
+pub(crate) fn with<T: Any, R>(id: u64, work: impl FnOnce(&T) -> R) -> Option<R> {
+    let kept = KEPT.read().unwrap_or_else(PoisonError::into_inner);
+    kept.get(&id)?.downcast_ref().map(work)
 }
 
 fn read(bytes: &[u8], buffer: &mut [u8]) -> bool {
     let is_whole = buffer.len() == bytes.len();
     if is_whole {
         buffer.copy_from_slice(bytes);
+    }
+    is_whole
+}
+
+fn read_numbers(bytes: &[u8], buffer: &mut [u32]) -> bool {
+    let (words, _) = bytes.as_chunks::<4>();
+    let is_whole = buffer.len() == words.len();
+    if is_whole {
+        for (number, word) in buffer.iter_mut().zip(words) {
+            *number = u32::from_le_bytes(*word);
+        }
     }
     is_whole
 }
@@ -156,6 +195,12 @@ pub use picture::with_decoded_picture;
 
 mod picture_layer;
 mod clock;
+mod scroll;
+mod menu;
+mod find_text;
+mod flight;
+mod access;
+mod navigation;
 mod glass;
 mod tiled;
 mod gltf;

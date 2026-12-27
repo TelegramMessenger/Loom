@@ -690,6 +690,66 @@ Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background
 }
 
 #[test]
+fn materials_look_the_same_with_any_number_of_lanes() {
+    let document = compile(
+        r##"
+shader rim """
+LOOM_MATERIAL(rim) {
+    float edge = pow(1 - saturate(dot(surface.normal, surface.view)), 3);
+    return half4(half3(surface.color.rgb * u.args[0].x + edge), 1);
+}
+"""
+shader waves """
+LOOM_MATERIAL(waves) {
+    float sum = 0;
+    for (int i = 1; i < 5; i++) { sum += sin(surface.local.x * 9 * i + surface.local.y) / i; }
+    return half4(half3(saturate(sum), u.args[0].x, surface.normal.z), 1);
+}
+"""
+Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background: "#102030") {
+    Mesh(.sphere).size([3,3,3]).position([-1,0,0]).material(.shader("rim", args: [0.75]))
+    Mesh(.sphere).size([3,3,3]).position([1,0,0]).material(.shader("waves", args: [0.5]))
+    Mesh(.sphere).size([2,2,2]).position([0,1,2]).material(.shader("waves", args: [0.25]))
+}.frame(width: 160, height: 128)
+"##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(
+            &session,
+            1,
+            root,
+            0.,
+            [160., 128.],
+            &mut NoPhysics,
+            &mut Rest,
+        )
+        .unwrap();
+    let mut draw = |lanes| {
+        let mut renderer = loom_raster_3d::Renderer::default();
+        renderer.set_lanes(lanes);
+        let image = renderer.draw(frame.picture, 160, 128).unwrap();
+        image.pixels.to_vec()
+    };
+    let expected = draw(1);
+    let colors: std::collections::HashSet<_> = expected.as_chunks::<4>().0.iter().collect();
+    assert!(colors.len() > 500, "{}", colors.len());
+    for lanes in [2, 3, 6, 6, 6] {
+        assert!(draw(lanes) == expected, "{lanes} lanes");
+    }
+}
+
+#[test]
 fn scene_picture_is_inside_the_authored_rounded_clip() {
     use loom_runtime::{
         display::{Effect, Grid, Scene, Step},
@@ -1174,4 +1234,126 @@ fn group_body_builds_shapes_from_descendant_meshes_and_answers_queries() {
     assert_eq!(body.position, [0., 0.5, 0.]);
     assert_eq!(body.rotation, [0., 0., 0., 1.]);
     assert!(body.mass > 0.);
+}
+
+#[test]
+fn document_fills_reuses_compiled_programs_and_invalidates_across_documents() {
+    use loom_runtime::display::SceneShader;
+    use loom_runtime::identity::InstanceId;
+    use loom_scene_3d::{DocumentFills, FillPictures};
+
+    let doc_a = compile(
+        r##"
+        shader glow """
+        LOOM_FILL(glow) {
+            float2 uv = position / max(u.targetSize, float2(1.0));
+            float wave = 0.5 + 0.5 * sin(uv.x * 6.28318 + u.time);
+            return half4(half(wave), 0.25h, 0.5h, 1.0h);
+        }
+        """
+        MetalView("glow").frame(width: 16, height: 16)
+        "##,
+    );
+    let doc_b = compile(
+        r##"
+        shader glow """
+        LOOM_FILL(glow) {
+            return half4(0.0h, 1.0h, 0.0h, 1.0h);
+        }
+        """
+        MetalView("glow").frame(width: 16, height: 16)
+        "##,
+    );
+    let session_a = Session::open(
+        decode(&doc_a, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let session_b = Session::open(
+        decode(&doc_b, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let make_shader = |seconds: f32, moving: bool| SceneShader {
+        name: "glow".into(),
+        arguments: Default::default(),
+        seconds,
+        moving,
+        passes: Vec::new(),
+        blurs: Vec::new(),
+        starts: Vec::new(),
+        columns: 0,
+        textures: [None, None],
+        instances: None,
+        glyph_atlas: None,
+    };
+
+    let mut fills = DocumentFills::default();
+    let empty = FillPictures::default();
+    fills.begin(&session_a);
+    let first = fills
+        .render_with_pictures(
+            &session_a,
+            Some(InstanceId(1)),
+            &make_shader(0.0, false),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    fills.begin(&session_a);
+    let second = fills
+        .render_with_pictures(
+            &session_a,
+            Some(InstanceId(1)),
+            &make_shader(0.0, false),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first.pixels, &second.pixels));
+
+    fills.begin(&session_a);
+    let moved = fills
+        .render_with_pictures(
+            &session_a,
+            Some(InstanceId(1)),
+            &make_shader(1.0, true),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    let mut fresh = DocumentFills::default();
+    fresh.begin(&session_a);
+    let expected = fresh
+        .render_with_pictures(
+            &session_a,
+            Some(InstanceId(1)),
+            &make_shader(1.0, true),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    assert_eq!(moved.pixels.as_ref(), expected.pixels.as_ref());
+
+    fills.begin(&session_b);
+    let switched = fills
+        .render_with_pictures(
+            &session_b,
+            Some(InstanceId(2)),
+            &make_shader(0.0, false),
+            [16., 16.],
+            1.,
+            None,
+            &empty,
+        )
+        .unwrap();
+    assert_eq!(&switched.pixels[..4], &[0, 255, 0, 255]);
 }

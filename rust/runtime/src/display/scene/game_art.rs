@@ -141,7 +141,7 @@ impl GameQueries {
         let values = call.values();
         if matches!(
             name,
-            "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
+            "p2d.time" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
         ) {
             if let Some(sims) = self.simulations.upgrade()
                 && let Ok(mut sims) = sims.lock()
@@ -273,7 +273,7 @@ impl GameArt {
         let Some([w, h]) = picture.chunk_size() else {
             return;
         };
-        let scale = grid.backing;
+        let scale = grid.density();
         if !(scale > 0. && scale.is_finite()) {
             return;
         }
@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn pixel_art_is_sampled_at_camera_zoom_before_rounding_its_origin() {
         let mut scene = Scene::default();
-        let mut pen = Pen { element: 0, instance: 0, into: &mut scene };
+        let mut pen = Pen { element: 0, instance: 0, unseen: false, into: &mut scene };
         let t = Affine::scaled(1.25, 1.25).then(Affine::moved(-4., -39.5));
         pen.open(Effect::Transform(t));
         let frame = Frame { x: 16., y: 158., width: 8., height: 4. };
@@ -464,6 +464,7 @@ mod tests {
     fn pixel_art_keeps_alpha_and_orders_blue_before_red() {
         let mut scene = Scene::default();
         let mut pen = Pen {
+            unseen: false,
             element: 0,
             instance: 0,
             into: &mut scene,

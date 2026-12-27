@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::admission::{MAX_GEOMETRY_ROWS, MAX_SHAPES, WorldDef, valid, valid_vector};
 use crate::body_islands::BodyIslands;
 use crate::box_tree::BoxTree;
+use crate::changes::Changes;
 use crate::collision::{AABB_MARGIN, Poly, SPECULATIVE_DISTANCE};
 use crate::contacting::Contacting;
 use crate::crew::Shift;
@@ -72,6 +73,7 @@ pub struct World {
     pub(crate) step_count: usize,
     pub(crate) profiling: bool,
     pub(crate) profile: Profile,
+    pub(crate) changes: Changes,
     last_admission_error: Option<&'static str>,
 }
 
@@ -224,6 +226,8 @@ impl World {
             push_tight(&mut self.states, state.into());
             self.sims.len() as i32 - 1
         };
+        self.changes.make_room(self.sims.len());
+        self.changes.mark(id);
         self.body_count += 1;
         self.awake_body_count += usize::from(flags & AWAKE != 0);
         id
@@ -269,6 +273,7 @@ impl World {
             self.awake_body_count = self.awake_body_count.saturating_sub(1);
         }
         self.states[i].set_flags(0);
+        self.changes.mark(body);
         self.free_bodies.push(body);
         self.body_count -= 1;
     }
@@ -329,6 +334,7 @@ impl World {
         self.states.get(body as usize).map_or(0.0, SharedState::w)
     }
 
+    #[inline]
     pub fn is_awake(&self, body: i32) -> bool {
         self.states.get(body as usize).is_some_and(|s| s.flags() & AWAKE != 0)
     }
@@ -357,6 +363,7 @@ impl World {
     }
 
     pub fn set_linear_velocity(&mut self, body: i32, v: V2) {
+        self.changes.mark(body);
         if !self.is_movable(body) || !valid_vector(v) {
             return;
         }
@@ -370,6 +377,7 @@ impl World {
     }
 
     pub fn set_angular_velocity(&mut self, body: i32, w: f32) {
+        self.changes.mark(body);
         if !self.is_movable(body) || !valid(w) || self.states[body as usize].flags() & FIXED_ROTATION != 0 {
             return;
         }
@@ -382,6 +390,7 @@ impl World {
     }
 
     pub fn apply_linear_impulse(&mut self, body: i32, impulse: V2, point: Option<V2>) {
+        self.changes.mark(body);
         if !self.is_dynamic(body) || !valid_vector(impulse) || !point.is_none_or(valid_vector) {
             return;
         }
@@ -392,6 +401,7 @@ impl World {
     }
 
     pub fn apply_angular_impulse(&mut self, body: i32, impulse: f32) {
+        self.changes.mark(body);
         if self.is_dynamic(body) && valid(impulse) {
             let state = &self.states[body as usize];
             state.set_velocity(state.v(), state.w() + self.sims[body as usize].inv_i * impulse);
@@ -400,6 +410,7 @@ impl World {
     }
 
     pub fn apply_force(&mut self, body: i32, force: V2, point: Option<V2>) {
+        self.changes.mark(body);
         if !self.is_dynamic(body) || !valid_vector(force) || !point.is_none_or(valid_vector) {
             return;
         }
@@ -412,6 +423,7 @@ impl World {
     }
 
     pub fn apply_torque(&mut self, body: i32, torque: f32) {
+        self.changes.mark(body);
         if self.is_dynamic(body) && valid(torque) {
             self.sims[body as usize].torque += torque;
             self.wake(body);
@@ -419,6 +431,7 @@ impl World {
     }
 
     pub fn set_transform(&mut self, body: i32, position: V2, angle: f32) {
+        self.changes.mark(body);
         if !self.is_valid(body) || !valid_vector(position) || !valid(angle) {
             return;
         }
@@ -506,6 +519,7 @@ impl World {
     }
 
     pub fn wake(&mut self, body: i32) {
+        self.changes.mark(body);
         if !self.is_movable(body) {
             return;
         }
@@ -519,6 +533,7 @@ impl World {
     }
 
     pub fn sleep(&mut self, body: i32) {
+        self.changes.mark(body);
         if !self.is_movable(body) {
             return;
         }
@@ -616,6 +631,16 @@ impl World {
         self.live_shape(shape).map_or(-1, |s| s.body)
     }
 
+    pub fn enable_contact_events(&mut self, body: i32) {
+        if !self.is_valid(body) { return; }
+        let mut id = self.sims[body as usize].first_shape;
+        while id != -1 {
+            let shape = &mut self.shapes[id as usize];
+            shape.flags |= shape_flags::EVENTS;
+            id = shape.next;
+        }
+    }
+
     pub fn shape_count(&self, body: i32) -> usize {
         if !self.is_valid(body) {
             return 0;
@@ -643,6 +668,7 @@ impl World {
     }
 
     fn update_mass(&mut self, body: i32) {
+        self.changes.mark(body);
         let (mut mass, mut inertia, mut center) = (0.0, 0.0, V2::ZERO);
         let first = self.sims[body as usize].first_shape;
         let mut id = first;

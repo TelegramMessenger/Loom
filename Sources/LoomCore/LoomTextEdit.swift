@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 public struct LoomTextEdit: Equatable, Sendable {
     private struct Snapshot: Equatable {
         let text: String
@@ -130,28 +132,26 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     static func joinsWords(_ c: Character) -> Bool {
-        switch c {
-        case "'", "\u{2019}", ".", ",", ";", "\"", "\u{5F3}", "\u{5F4}", "\u{66B}", "\u{66C}", "\u{AD}", "\u{B7}": return true
-        default: return false
-        }
+        switch c { case "'", "\u{2019}", ".", ",", ";", "\"", "\u{5F3}", "\u{5F4}", "\u{66B}", "\u{66C}", "\u{AD}", "\u{B7}": return true; default: return false }
     }
 
     private static func isHebrew(_ c: Character) -> Bool {
         c.unicodeScalars.first.map { (0x5D0...0x5F2).contains($0.value) || (0xFB1D...0xFB4F).contains($0.value) } ?? false
     }
 
+    public static func isEmoji(_ c: Character) -> Bool { c.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value > 0x7F && $0.properties.isEmoji && c.unicodeScalars.count > 1 } }
+
+    public static func wordKind<Text: BidirectionalCollection<Character>>(_ characters: Text, _ at: Text.Index) -> Int { isWord(characters, at) ? 1 : isEmoji(characters[at]) ? 2 : 0 }
+
     public func word(from offset: Int, forward: Bool) -> Int {
         var at = index(character(at: offset))
         if !forward, at < index(offset) { at = text.index(after: at) }
-        func skip(_ letters: Bool) {
-            while forward ? at < text.endIndex : at > text.startIndex {
-                let next = forward ? at : text.index(before: at)
-                guard Self.isWord(text, next) == letters else { return }
-                at = forward ? text.index(after: at) : next
-            }
+        var run = 0
+        while let next = forward ? at < text.endIndex ? at : nil : at > text.startIndex ? text.index(before: at) : nil {
+            let kind = Self.wordKind(text, next)
+            guard kind == run || run == 0 else { break }
+            (run, at) = (kind, forward ? text.index(after: at) : next)
         }
-        skip(false)
-        skip(true)
         return at.utf16Offset(in: text)
     }
 
@@ -163,16 +163,9 @@ public struct LoomTextEdit: Equatable, Sendable {
         var start = index(character(at: offset))
         if start > text.startIndex, start == text.endIndex || kind(start) == 0 { start = text.index(before: start) }
         let found = start < text.endIndex ? kind(start) : 0
-        guard found != 0 else {
-            let empty = snapped(offset)
-            return empty..<empty
-        }
+        guard found != 0 else { return snapped(offset..<offset) }
         var end = text.index(after: start)
-        while start > text.startIndex {
-            let before = text.index(before: start)
-            guard kind(before) == found else { break }
-            start = before
-        }
+        while start > text.startIndex, kind(text.index(before: start)) == found { start = text.index(before: start) }
         while end < text.endIndex, kind(end) == found { end = text.index(after: end) }
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
     }
@@ -193,12 +186,8 @@ public struct LoomTextEdit: Equatable, Sendable {
     public mutating func reset(_ value: String) {
         guard !Self.same(value, text) else { return }
         text = value
-        marked = nil
-        origin = nil
-        compositionSource = nil
-        run = nil
-        undo = []
-        future = []
+        (marked, origin, compositionSource, run) = (nil, nil, nil, nil)
+        (undo, future) = ([], [])
         caret = snapped(caret)
         anchor = snapped(anchor)
         if groupStart != nil { groupStart = snapshot }
@@ -505,5 +494,106 @@ public struct LoomTextEdit: Equatable, Sendable {
         marked = nil
         origin = nil
         compositionSource = nil
+    }
+}
+
+public struct LoomFieldTextRuns: Equatable, Sendable {
+    public struct Run: Equatable, Sendable {
+        public let line: Int
+        public let joinsPrevious: Bool
+        public fileprivate(set) var isBackwards: Bool
+        public fileprivate(set) var bytes: Range<Int>
+        public fileprivate(set) var characters: [UInt8] = []
+        public fileprivate(set) var words: [UInt8] = []
+        public fileprivate(set) var endsWithBreak = false
+        fileprivate let offset: Int
+        fileprivate var units: [UInt8] = []
+
+        fileprivate func offset(before character: Int) -> Int { units.prefix(max(0, character)).reduce(offset) { $0 + Int($1) } }
+
+        fileprivate func holds(_ caret: Int) -> Bool {
+            let end = offset(before: units.count)
+            return offset <= caret && (caret < end || caret == end && !endsWithBreak)
+        }
+    }
+
+    public struct Position: Equatable, Sendable {
+        public let run: Int
+        public let character: Int
+
+        public init(run: Int, character: Int) {
+            self.run = run
+            self.character = character
+        }
+    }
+
+    public static let longestRun = Int(UInt8.max)
+
+    public let runs: [Run]
+
+    public init(_ text: String, lineStarts: [Int], isBackwards: ((_ line: Int, _ bytes: Range<Int>) -> Bool)? = nil) {
+        var backwards: [Int64] = []
+        if let isBackwards {
+            var line = 0, byte = 0
+            for scalar in text.unicodeScalars {
+                while line + 1 < lineStarts.count, lineStarts[line + 1] <= byte { line += 1 }
+                let end = byte + UTF8.width(scalar)
+                if isBackwards(line, byte..<end) { backwards.append(Int64(byte)) }
+                byte = end
+            }
+        }
+        let starts = lineStarts.map(Int64.init)
+        let answer = loom_field_text_runs(text, text.utf8.count, starts, starts.count, backwards, backwards.count)
+        runs = (try? answer.bytes()).flatMap(Self.decode) ?? [
+            Run(line: 0, joinsPrevious: false, isBackwards: false, bytes: 0..<0, offset: 0)
+        ]
+    }
+
+    private static func decode(_ data: [UInt8]) -> [Run]? {
+        var runs: [Run] = []
+        var cursor = 0
+        while cursor < data.count {
+            guard data.count - cursor >= 28 else { return nil }
+            let header = stride(from: cursor, to: cursor + 28, by: 4).map { at in
+                Int(data[at]) | Int(data[at + 1]) << 8 | Int(data[at + 2]) << 16 | Int(data[at + 3]) << 24
+            }
+            cursor += 28
+            let characters = header[5], words = header[6]
+            guard header[2] >= header[1], characters <= longestRun, words <= characters,
+                  2 * characters + words <= data.count - cursor else { return nil }
+            let charactersEnd = cursor + characters
+            let unitsEnd = charactersEnd + characters
+            let wordsEnd = unitsEnd + words
+            let flags = header[4]
+            runs.append(Run(
+                line: header[0], joinsPrevious: flags & 1 != 0, isBackwards: flags & 2 != 0,
+                bytes: header[1]..<header[2], characters: Array(data[cursor..<charactersEnd]),
+                words: Array(data[unitsEnd..<wordsEnd]), endsWithBreak: flags & 4 != 0,
+                offset: header[3], units: Array(data[charactersEnd..<unitsEnd])
+            ))
+            cursor = wordsEnd
+        }
+        return runs.isEmpty ? nil : runs
+    }
+
+    public func position(of offset: Int, line: Int? = nil) -> Position {
+        let index = runs.lastIndex { $0.line == line && $0.holds(offset) } ?? runs.lastIndex { $0.offset <= offset } ?? 0
+        var end = runs[index].offset
+        let character = runs[index].units.prefix { unit in
+            end += Int(unit)
+            return end <= offset
+        }.count
+        return Position(run: index, character: character)
+    }
+
+    public func offsets(in run: Int) -> [Int] {
+        guard runs.indices.contains(run) else { return [] }
+        return runs[run].units.reduce(into: [runs[run].offset]) { $0.append($0[$0.count - 1] + Int($1)) }
+    }
+
+    public func offset(of position: Position) -> (offset: Int, line: Int)? {
+        guard runs.indices.contains(position.run) else { return nil }
+        let run = runs[position.run]
+        return (run.offset(before: position.character), run.line)
     }
 }

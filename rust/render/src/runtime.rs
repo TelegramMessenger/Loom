@@ -5,11 +5,16 @@ use crate::{
 pub use loom_runtime::controls::field_capture::empty_host_slot;
 pub use loom_runtime::{
     access::AccessHost,
+    controls::{
+        Point,
+        actions::Tap,
+        batch::{Input as PageInput, TimedInput},
+    },
     display::{Display, DisplayLayer, FlightGroup, Grid, Op, Pose, Rgba, Speck, Theme},
     layout::page::PageLayout,
     layout::style::Align,
     model::SlotId,
-    page::{Page, Snapshot, Surface as PageSurface, hosted::recolor_animation},
+    page::{AccessAction, Page, Scroll, Snapshot, Surface as PageSurface, hosted::recolor_animation},
     session::{Event as PageEvent, Input as StateInput},
 };
 
@@ -20,10 +25,15 @@ pub struct HostedPage<'a> {
 }
 
 pub trait Bindings {
+    fn token_field(&self, _instance: u32) -> Option<&crate::token_field::Layer> {
+        None
+    }
     fn particle_art(&self, _art: u32) -> Option<&crate::page_images::ImageAsset> { None }
+    fn pattern_image(&self, _pattern: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn mask_image(&self, _operand: u32) -> Option<&crate::page_images::ImageAsset> { None }
-    fn segment_icon(&self, _element: u32, _tab: usize, _index: usize) -> Option<&crate::page_images::ImageAsset> { None }
+    fn segment_icon(&self, _element: u32, _index: usize) -> Option<&crate::page_images::ImageAsset> { None }
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
+    fn tooltip(&self) -> Option<DisplayList<'_>> { None }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
     fn effect(&self, _name: &str) -> Option<&crate::bindings::SceneEffect> { None }
@@ -42,6 +52,10 @@ pub trait Bindings {
             }
         }
         Ok(shape)
+    }
+
+    fn grouped_media(&self) -> &[(u64, crate::hosted_exit::MediaFrame)] {
+        &[]
     }
 
     fn departing_pictures(&self) -> &[(bool, Picture)] {
@@ -90,6 +104,9 @@ pub trait Bindings {
     ) -> Result<&[TextLine], Error> {
         Err(Error::Resource)
     }
+    fn letters(&self, _instance: u32, _copy: u8) -> Result<crate::page_text::ShownLetters<'_>, Error> {
+        Err(Error::Resource)
+    }
     fn text_clip(&self, _layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {
         Ok(None)
     }
@@ -99,10 +116,19 @@ pub trait Bindings {
     fn text_spoilers(&self, _layer: &DisplayLayer) -> Result<&[crate::Frame], Error> {
         Ok(&[])
     }
-    fn text_quote(&self, _layer: &DisplayLayer) -> Result<Option<crate::page_text::QuoteBox>, Error> {
-        Ok(None)
+    fn text_quotes(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::QuoteBox], Error> {
+        Ok(&[])
     }
     fn attachments(&self, _layer: &DisplayLayer) -> Result<&[Picture], Error> {
+        Ok(&[])
+    }
+    fn search_shift(&self, _layer: &DisplayLayer) -> Result<f64, Error> {
+        Ok(0.)
+    }
+    fn text_fade(&self, _layer: &DisplayLayer) -> Result<Option<crate::page_text::TextFade>, Error> {
+        Ok(None)
+    }
+    fn text_icons(&self, _layer: &DisplayLayer) -> Result<&[crate::search_icon::IconMark], Error> {
         Ok(&[])
     }
     fn placed_picture(&self, _layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {

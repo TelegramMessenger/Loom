@@ -2,7 +2,7 @@ use crate::blocks::{Colors, HALVES, LANES, alphas, colors, each, padded, spread}
 use crate::canvas::{Area, Canvas, over_color, over_colors, over_levels, over_runs};
 use crate::grid::{Color, Image, Level, Spot, Spots, times};
 use crate::number::{least, most};
-use crate::outline::{Element, Pen, Point, oriented, outline, polylines, trimmed};
+use crate::outline::{Element, Pen, Point, chorded, dashed, oriented, outline, polylines, trimmed};
 use crate::round::{Round, shaped};
 use crate::runs::{Runs, fill};
 use crate::sampler::sampled;
@@ -154,6 +154,22 @@ impl Canvas {
         self.change_with(picture.area(), 4, |state, row, first, line| picture.paint(state, row, first, line));
     }
 
+    pub fn draw_bilinear(&mut self, image: Image, area: &Area, [l, t, r, b]: [f32; 4], opacity: f32) {
+        let area = self.whole().shared(area);
+        if area.is_empty() || !(r > l && b > t && opacity > 0.0) {
+            return;
+        }
+        let sx = 1.0 / ((r - l) / image.width as f32);
+        let sy = 1.0 / ((b - t) / image.height as f32);
+        let shift = [-l * sx, -t * sy];
+        if ![sx, sy, shift[0], shift[1], opacity].into_iter().all(f32::is_finite) || sx == 0.0 || sy == 0.0 {
+            return;
+        }
+        let plan =
+            crate::bilinear::Bilinear::new(area.columns.clone(), area.rows.clone(), image.size(), [sx, sy], shift);
+        self.change_with(&area, 4, |lines, y, _, out| plan.paint(lines, y, |row| image.row(row), out, opacity, None));
+    }
+
     pub fn draw_gradient(&mut self, gradient: &Gradient, area: &Area, inverse: &Place, round: &Round) {
         let table = ramp(gradient.colors, gradient.places);
         if !(gradient.size[0] > 0.0 && gradient.size[1] > 0.0) || table.is_empty() {
@@ -208,11 +224,15 @@ impl Canvas {
         color: [f32; 4],
         pen: &Pen,
         kept: Range<f64>,
+        dash: &[f64],
         place: &Place,
         unit: f64,
     ) {
         if color[3] > 0.0 && pen.width > 0.0 && unit > 0.0 && unit.is_finite() {
-            let lines = trimmed(polylines(path, unit), kept.start, kept.end);
+            let mut lines = trimmed(polylines(path, unit), kept.start, kept.end);
+            if !dash.is_empty() {
+                lines = dashed(lines, dash, &polylines(&chorded(path), 1.0));
+            }
             let coverage = fill(&placed(&outline(&lines, pen, unit), place), false, self.whole());
             self.fill(color, &coverage);
         }

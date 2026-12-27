@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
-use loom_runtime::display::{Display, DisplayLayer, Grid, Scene, Stage, Theme};
+use loom_runtime::display::{Display, DisplayLayer, Effect, Grid, Scene, Stage, Step, Theme};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -13,6 +13,7 @@ const PAGE: &str = include_str!("fixtures/display-rows.txt");
 const EFFECTS: &str = include_str!("fixtures/display-effects.txt");
 const PINS: &str = include_str!("fixtures/display-pins.txt");
 const FLIGHTS: &str = include_str!("fixtures/display-flights.txt");
+const ROW_BRANCH: &str = include_str!("fixtures/display-row-branch.txt");
 const TALL: Size = Size {
     width: 420.0,
     height: 700.0,
@@ -136,6 +137,69 @@ fn page(hex: &str) -> Vec<u8> {
     digits
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
         .collect()
+}
+
+#[test]
+fn successive_exits_keep_sibling_order_when_the_next_stack_inserts_a_view() {
+    let bytes = page(include_str!("fixtures/display-exit-followers.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.act(Act::Do("next"));
+    shown.present(1.0);
+    let first = &shown.display.drawing().unwrap().exits.samples;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].before, Some(0));
+    shown.act(Act::Do("next"));
+    shown.present(1.0);
+    let exits = &shown.display.drawing().unwrap().exits.samples;
+    assert_eq!(exits.len(), 2);
+    assert_eq!([exits[0].frame.width, exits[1].frame.width], [20., 21.]);
+    assert_eq!(exits[1].before, Some(0));
+    assert_eq!(exits[0].before, exits[1].before);
+}
+
+#[test]
+fn overlapping_exits_keep_sibling_order_without_moving_the_other_stack() {
+    let bytes = page(include_str!("fixtures/display-exit-order.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    let ids = |s: &Shown<'_>| s.display.drawing().unwrap().exits.samples.iter().map(|exit| exit.id).collect::<Vec<_>>();
+    shown.session.step(&[Event::Handler("remove", &[Input::Int(2)])]).unwrap();
+    shown.present(1.0);
+    shown.present(1.1);
+    let first = ids(&shown);
+    assert_eq!(first.len(), 4);
+    shown.session.step(&[Event::Handler("remove", &[Input::Int(3)])]).unwrap();
+    shown.present(1.1);
+    let next = ids(&shown);
+    let added = *next.iter().find(|id| !first.contains(id)).unwrap();
+    assert_eq!(next, [first[0], added, first[2], first[3], first[1]]);
+}
+
+#[test]
+fn views_that_leave_in_any_order_stay_in_the_order_they_were_painted_in() {
+    let bytes = page(include_str!("fixtures/display-exit-places.txt"));
+    for code in 0..256 {
+        let order = [0, 2, 4, 6].map(|shift| code >> shift & 3);
+        if (0..4).any(|view| !order.contains(&view)) {
+            continue;
+        }
+        let mut shown = Shown::open(&bytes);
+        shown.present(1.0);
+        let mut left = Vec::new();
+        for (step, view) in order.into_iter().enumerate() {
+            shown.session.step(&[Event::Handler("hide", &[Input::Int(view)])]).unwrap();
+            shown.present(1.1 + step as f64 * 0.1);
+            left.push(10. + view as f64);
+            left.sort_by(f64::total_cmp);
+            let samples = &shown.display.drawing().unwrap().exits.samples;
+            let painted: Vec<_> = samples.iter().map(|exit| exit.frame.width).collect();
+            let places: Vec<_> = samples.iter().map(|exit| exit.before.unwrap_or(usize::MAX)).collect();
+            let mut drawn: Vec<_> = places.into_iter().zip(painted).collect();
+            drawn.sort_by_key(|&(place, _)| place);
+            assert_eq!(drawn.into_iter().map(|(_, width)| width).collect::<Vec<_>>(), left, "{order:?}");
+        }
+    }
 }
 
 #[test]
@@ -338,6 +402,119 @@ fn first_realization_does_not_animate_but_appending_to_visible_rows_does() {
 }
 
 #[test]
+fn what_appears_below_the_window_is_at_rest_when_it_scrolls_in() {
+    let bytes = page(FLIGHTS);
+    let groups = |by| {
+        let mut shown = Shown::open(&bytes);
+        shown.present(1.0);
+        shown.act(Act::Do("enter"));
+        shown.present(1.01);
+        shown.act(Act::Wheel(0, by));
+        shown.present(1.03);
+        shown.display.flight_groups().len()
+    };
+    assert_eq!([0.0, 400.0, 720.0].map(groups), [18, 8, 0]);
+}
+
+#[test]
+fn a_branch_replaced_inside_a_row_is_shown_at_once_and_one_outside_the_list_fades_in() {
+    let bytes = page(ROW_BRANCH);
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    assert!(!shown.page.has_entrances());
+    let pick = Event::Handler("pick", &[Input::Int(1)]);
+    shown.session.step(&[pick]).unwrap();
+    shown.present(1.1);
+    assert!(!shown.page.has_entrances());
+    shown.act(Act::Do("reveal"));
+    shown.present(1.2);
+    assert!(shown.page.has_entrances());
+}
+
+#[test]
+fn rows_animate_in_by_their_keys_and_only_among_the_rows_that_were_shown() {
+    use loom_runtime::model::SlotId;
+
+    let bytes = page(include_str!("fixtures/row-keys.txt"));
+    let animates = |before: std::ops::Range<i64>, wheel: f64, step: &dyn Fn(&mut Session<'_>)| {
+        let rows: Vec<_> = before.map(Input::Int).collect();
+        let mut shown = Shown::open(&bytes);
+        shown.present(1.0);
+        shown.session.step(&[Event::Set(SlotId(0), Input::List(&rows))]).unwrap();
+        shown.present(1.1);
+        shown.act(Act::Wheel(0, wheel));
+        shown.present(2.0);
+        shown.present(2.1);
+        assert!(!shown.page.has_entrances());
+        step(&mut shown.session);
+        shown.present(2.2);
+        shown.page.has_entrances()
+    };
+    let set = |rows: std::ops::Range<i64>| {
+        move |session: &mut Session<'_>| {
+            let rows: Vec<_> = rows.clone().map(Input::Int).collect();
+            session.step(&[Event::Set(SlotId(0), Input::List(&rows))]).unwrap();
+        }
+    };
+    let rekey = |session: &mut Session<'_>| {
+        session.step(&[Event::Set(SlotId(1), Input::Int(1))]).unwrap();
+    };
+    let fill = |session: &mut Session<'_>| {
+        session.step(&[Event::Handler("fill", &[])]).unwrap();
+    };
+    assert!(animates(0..3, 0.0, &rekey));
+    assert!(animates(0..3, 0.0, &set(10..13)));
+    assert!(animates(0..2, 0.0, &set(0..3)));
+    assert!(!animates(0..60, 0.0, &rekey));
+    assert!(!animates(0..60, 400.0, &rekey));
+    assert!(!animates(0..60, 400.0, &set(100..160)));
+    assert!(!animates(0..60, 400.0, &set(0..80)));
+    assert!(!animates(0..0, 0.0, &set(0..3)));
+    assert!(!animates(0..0, 0.0, &fill));
+}
+
+#[test]
+fn a_new_last_row_animates_in_when_the_row_above_it_changes_too() {
+    use loom_runtime::model::SlotId;
+    use loom_runtime::session::ListOp;
+
+    const ROWS: &str = "4c4f4f4d0600080004726f7773026964046e616d650161046d61726b012e08666164652f302e3301020203000201060308000300050408000302050408000304050405050600030101000202000302040200030301010a0200040300030001020b00033c330005070010000227010028010101000d00010100030001010c00000102030000070000";
+    let bytes = page(ROWS);
+    let row = |id| [("id", Input::Int(id)), ("name", Input::Text("a"))];
+    let animates = |count: i64, wheel, changed: Option<i64>| {
+        let mut shown = Shown::open(&bytes);
+        let edit = |shown: &mut Shown<'_>, ops: &[ListOp<'_>]| {
+            shown.session.step(&[Event::ListOps { slot: SlotId(0), field: None, generation: None, ops }]).unwrap();
+        };
+        shown.present(1.0);
+        for id in 3..count {
+            edit(&mut shown, &[ListOp::Insert { at: id, record: Input::Record(&row(id)) }]);
+        }
+        shown.present(1.1);
+        shown.act(Act::Wheel(0, wheel));
+        shown.present(2.0);
+        shown.present(2.1);
+        assert!(!shown.page.has_entrances());
+        let new = row(100);
+        let mut ops = vec![ListOp::Insert { at: count, record: Input::Record(&new) }];
+        if let Some(id) = changed {
+            ops.push(ListOp::Patch { key: Input::Int(id), fields: &[("name", Input::Text("b"))], at: None });
+        }
+        edit(&mut shown, &ops);
+        shown.present(2.2);
+        shown.page.has_entrances()
+    };
+    for count in [3, 4, 5, 9] {
+        for changed in [None, Some(0), Some(1), Some(count - 1)] {
+            assert!(animates(count, 0.0, changed), "{count} rows, {changed:?} changed");
+        }
+    }
+    for changed in [None, Some(0), Some(59)] {
+        assert!(!animates(60, 400.0, changed), "{changed:?} changed");
+    }
+}
+
+#[test]
 fn live_host_attachments_do_not_share_the_static_layer_cache() {
     let bytes = page(PAGE);
     let mut shown = Shown::open(&bytes);
@@ -521,4 +698,54 @@ fn what_slides_over_the_kept_rows_is_what_a_new_display_would_show() {
         }
     }
     assert!(slid > 200 && pins > 50 && widest > 50.0, "{slid} {pins} {widest}");
+}
+
+#[test]
+fn a_tile_leaving_a_blurred_list_keeps_fading_inside_its_clip() {
+    let bytes = page(include_str!("fixtures/display-leave-blur.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.present(1.05);
+    assert_eq!(shown.display.drawing().unwrap().exits.sources.len(), 2);
+    shown.session.step(&[Event::Handler("pick", &[Input::Int(1)])]).unwrap();
+    for now in [1.1, 1.15] {
+        shown.present(now);
+        assert_eq!(shown.display.drawing().unwrap().exits.samples.len(), 1);
+    }
+    shown.present(2.0);
+    assert!(shown.display.drawing().unwrap().exits.samples.is_empty());
+}
+
+#[test]
+fn a_hosted_view_isnt_asked_for_while_its_entrance_is_unseen() {
+    let bytes = page(include_str!("fixtures/display-hidden-entrance.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.session.step(&[Event::Handler("show", &[])]).unwrap();
+    let seen = [1.0, 1.0, 1.016].map(|now| {
+        shown.present(now);
+        let commands = &shown.display.drawing().unwrap().commands;
+        let fills = commands.iter().filter(|command| matches!(command.step, Step::Fill { .. })).count();
+        let hosted = commands.iter().filter(|command| matches!(command.step, Step::Control { kind: Kind::Media, .. })).count();
+        (fills, hosted)
+    });
+    assert_eq!(seen, [(1, 0), (1, 0), (1, 1)]);
+}
+
+#[test]
+fn what_loops_inside_an_entering_element_starts_when_it_is_first_seen() {
+    let bytes = page(include_str!("fixtures/display-entering-loop.txt"));
+    let mut shown = Shown::open(&bytes);
+    shown.present(1.0);
+    shown.session.step(&[Event::Handler("show", &[])]).unwrap();
+    let moved = [1.0, 1.1, 1.2, 1.3].map(|now| {
+        shown.present(now);
+        let commands = &shown.display.drawing().unwrap().commands;
+        let shifts = commands.iter().filter_map(|command| match command.step {
+            Step::Group { effect: Effect::Transform(by), .. } => Some(by.tx.abs().round()),
+            _ => None,
+        });
+        shifts.sum::<f64>()
+    });
+    assert_eq!(moved, [0.0, 0.0, 10.0, 20.0]);
 }

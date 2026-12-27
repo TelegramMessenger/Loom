@@ -19,7 +19,7 @@ fn moved(a: &Style, b: &Style) -> Point {
 
 impl Style {
     fn is_group(&self) -> bool {
-        matches!(self.kind, 3..=8 | 14 | 18 | 19 | 21 | 25..=27 | 33 | 42)
+        matches!(self.kind, 3..=8 | 14 | 18 | 19 | 21 | 23 | 25..=27 | 33 | 42)
     }
 
     pub(super) fn slides_inside(&self) -> bool {
@@ -34,12 +34,15 @@ impl Style {
     }
 
     pub(super) fn change(&self, next: &Self) -> Change {
-        let mut same = self.clone();
-        same.frame[..2].copy_from_slice(&next.frame[..2]);
-        same.shift = next.shift;
-        same.inner = next.inner;
         let still = self.frame[..2] == next.frame[..2];
-        if same != *next || self.kind == 41 && !still {
+        if self.kind != next.kind
+            || self.flags != next.flags
+            || self.frame[2..] != next.frame[2..]
+            || self.color != next.color
+            || self.radii != next.radii
+            || self.args != next.args
+            || matches!(self.kind, 41 | super::DISPLACEMENT) && !still
+        {
             return Change::Look;
         }
         let at = |s: &Self, by: Point| [s.frame[0] + by[0], s.frame[1] + by[1]];
@@ -55,8 +58,8 @@ impl Style {
     }
 }
 
-pub(super) fn follow(old: &Tree, next: &mut Tree) {
-    let index: Map<u64, usize> = next.nodes.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
+pub(super) fn follow(old: &Tree, next: &mut Tree, index: &mut Map<u64, usize>) {
+    index.extend(next.nodes.iter().enumerate().map(|(at, (id, _))| (*id, at)));
     let mut deltas: Vec<(Point, usize)> = Vec::new();
     for at in 0..next.nodes.len() {
         let node = &next.nodes[at].1;
@@ -67,7 +70,7 @@ pub(super) fn follow(old: &Tree, next: &mut Tree) {
         let own = moved(&before.style, &node.style);
         let slides = node.style.slides_inside() && before.style.slides_inside();
         let mut inner = before.style.inner;
-        if slides || matches!(node.style.kind, 3 | 4 | 14 | 18 | 19 | 21) {
+        if slides || matches!(node.style.kind, 3 | 4 | 14 | 18 | 19 | 21 | 23) {
             deltas.clear();
             let mut total = 0;
             for child in &node.children {
@@ -133,7 +136,7 @@ mod tests {
             let before = old.nodes.iter().position(|known| known.0 == *id);
             new.places.push(((*id, 0, 0), before));
         }
-        follow(old, &mut new);
+        follow(old, &mut new, &mut Map::default());
         let sent = new
             .nodes
             .iter()

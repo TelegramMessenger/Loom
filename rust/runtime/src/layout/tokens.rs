@@ -27,8 +27,7 @@ fn collect(values: Values<'_>, value: Option<Value>, into: &mut Vec<(String, Str
 fn requested(session: &Session<'_>) -> Result<Vec<(String, String)>> {
     let mut tokens = Vec::new();
     let values = session.values();
-    let document = session.document();
-    let Some(Value::Record(meta)) = document.meta else {
+    let Some(Value::Record(meta)) = session.document().meta else {
         return Ok(tokens);
     };
     let (keys, fields) = values.record(meta)?;
@@ -41,12 +40,7 @@ fn requested(session: &Session<'_>) -> Result<Vec<(String, String)>> {
         }
     }
     if let Some(name) = slot {
-        let index = document
-            .slots
-            .iter()
-            .position(|slot| document.constants.string(slot.name) == Some(name));
-        let state = index.and_then(|index| session.state().get(index).copied());
-        collect(values, state, &mut tokens)?;
+        collect(values, session.state_named(name), &mut tokens)?;
     }
     Ok(tokens)
 }

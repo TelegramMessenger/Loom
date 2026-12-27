@@ -4,21 +4,21 @@ use crate::document::Instruction;
 use std::cell::RefCell;
 
 const ALWAYS: u8 = 1;
-const ORDINAL: u8 = 2;
-const SLOTS: u8 = 4;
-const HOST: u8 = 8;
+pub(super) const ORDINAL: u8 = 2;
+pub(super) const SLOTS: u8 = 4;
+pub(super) const HOST: u8 = 8;
 const KNOWN: u8 = 16;
 const UNSET: u32 = u32::MAX;
 const EAGER_LIMIT: usize = 512;
 
 pub(super) struct RowPlan {
-    ordinal: usize,
-    keeps: bool,
-    shifts: bool,
-    checks: ChecksTable,
+    pub(super) ordinal: usize,
+    pub(super) keeps: bool,
+    pub(super) shifts: bool,
+    pub(super) checks: ChecksTable,
 }
 
-enum ChecksTable {
+pub(super) enum ChecksTable {
     Empty,
     Ready {
         ranges: Vec<TableRange>,
@@ -27,7 +27,7 @@ enum ChecksTable {
     Lazy(LazyChecks),
 }
 
-struct LazyChecks {
+pub(super) struct LazyChecks {
     uses: Uses,
     ranges: Vec<TableRange>,
     items: Vec<(u32, u8)>,
@@ -35,8 +35,11 @@ struct LazyChecks {
 
 #[derive(Default)]
 pub(super) struct Plans {
-    rows: RefCell<HashMap<NodeId, RowPlan>>,
+    pub(super) rows: RefCell<HashMap<NodeId, RowPlan>>,
     pub elements: RefCell<kept_elements::Elements>,
+    pub headers: HashMap<NodeId, std::sync::Arc<row_facts::HeaderPlan>>,
+    pub slot_uses: RefCell<HashMap<(NodeId, SlotId, Option<Box<str>>), patch_rows::SlotUse>>,
+    pub locals: RefCell<Vec<kept_elements::Locals>>,
     compared: RefCell<Vec<(Value, Value, bool)>>,
 }
 
@@ -49,6 +52,7 @@ pub(super) struct Before<'a> {
 impl Plans {
     pub(super) fn before<'a>(&'a self, doc: &Document<'_>, frame: &'a FrameState, written: &[SlotId]) -> Before<'a> {
         self.compared.borrow_mut().clear();
+        self.locals.borrow_mut().clear();
         let mut elements = self.elements.borrow_mut();
         if elements.look(doc, frame, written).is_none() {
             elements.needs.clear();
@@ -57,7 +61,7 @@ impl Plans {
     }
 }
 
-struct Uses {
+pub(super) struct Uses {
     ordinal: usize,
     known: Vec<u8>,
     seen: Vec<u32>,
@@ -66,7 +70,7 @@ struct Uses {
 }
 
 impl Uses {
-    fn new(ordinal: usize) -> Self {
+    pub(super) fn new(ordinal: usize) -> Self {
         Self {
             ordinal,
             known: Vec::new(),
@@ -76,7 +80,7 @@ impl Uses {
         }
     }
 
-    fn code<'a>(doc: &'a Document<'_>, expression: ExprId) -> Result<&'a [Instruction]> {
+    pub(super) fn code<'a>(doc: &'a Document<'_>, expression: ExprId) -> Result<&'a [Instruction]> {
         let program = &doc.program;
         let range = program.expressions.get(expression.0 as usize);
         range.and_then(|range| range.slice(&program.instructions)).ok_or(Error::InvalidReference)
@@ -110,7 +114,7 @@ impl Uses {
         Ok(uses)
     }
 
-    fn function(&mut self, doc: &Document<'_>, function: ExprId) -> Result<u8> {
+    pub(super) fn function(&mut self, doc: &Document<'_>, function: ExprId) -> Result<u8> {
         let at = function.0 as usize;
         if self.known.is_empty() {
             let count = doc.program.expressions.len();
@@ -143,7 +147,7 @@ impl Uses {
 }
 
 impl LazyChecks {
-    fn of(&mut self, doc: &Document<'_>, id: NodeId) -> Result<&[(u32, u8)]> {
+    pub(super) fn of(&mut self, doc: &Document<'_>, id: NodeId) -> Result<&[(u32, u8)]> {
         let index = id.0 as usize;
         let range = *self.ranges.get(index).ok_or(Error::InvalidReference)?;
         let range = if range.start == UNSET {
@@ -185,7 +189,7 @@ fn collect_checks(
 }
 
 impl RowPlan {
-    fn new(doc: &Document<'_>, list: &Node) -> Result<Self> {
+    pub(super) fn new(doc: &Document<'_>, list: &Node) -> Result<Self> {
         let ordinal = list.locals as usize + 1;
         let mut keeps = true;
         let mut shifts = true;
@@ -248,7 +252,11 @@ impl RowPlan {
     }
 }
 
-fn is_strict(kind: u8, key: u16) -> bool {
+pub(super) fn is_only_local(node: &Node, scope: usize, key: u16) -> bool {
+    node.kind == 28 && node.properties.count == 1 && node.locals as usize == scope && key == 39
+}
+
+pub(super) fn is_strict(kind: u8, key: u16) -> bool {
     kind == 28 || matches!(key, 39 | 40 | 276 | 290)
 }
 
@@ -264,7 +272,7 @@ pub(super) struct Checked {
     source: PropertyValue,
     property: usize,
     value: Value,
-    reads: Option<Vec<SlotId>>,
+    reads: Vec<SlotId>,
 }
 
 fn span(items: &[Instance], of: fn(&Instance) -> TableRange) -> Range<usize> {
@@ -442,18 +450,15 @@ impl<'a> Turn<'a, '_> {
             if same {
                 self.state.arena.rewind(mark);
             }
-            let reads = if strict {
+            if strict {
                 self.state.dependencies.require_rebuild(&self.state.reads);
-                None
-            } else {
-                Some(self.state.reads.clone())
-            };
+            }
             checked.push(Checked {
                 instance: index,
                 source: source.value,
                 property,
                 value: if same { known } else { value },
-                reads,
+                reads: self.state.reads.clone(),
             });
         }
         Ok(Some(checked))
@@ -526,12 +531,10 @@ impl<'a> Turn<'a, '_> {
         Ok(())
     }
 
-    fn keep_checked(&mut self, next: Checked, instance_shift: i64, property_shift: i64) {
+    fn keep_checked(&mut self, mut next: Checked, instance_shift: i64, property_shift: i64) {
         let property = (next.property as i64 + property_shift) as usize;
         self.state.properties[property].value = next.value;
-        if let Some(mut reads) = next.reads {
-            let instance = (i64::from(next.instance) + instance_shift) as u32;
-            self.state.dependencies.add(instance, property, next.source, &mut reads);
-        }
+        let instance = (i64::from(next.instance) + instance_shift) as u32;
+        self.state.dependencies.add(instance, property, next.source, &mut next.reads);
     }
 }

@@ -652,6 +652,7 @@ mod tests {
             prior: None,
             target: None,
             before: None,
+            patched: None,
             doc: &session.document,
             hosts: &session.hosts,
             trust: session.trust,

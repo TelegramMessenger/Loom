@@ -1,4 +1,6 @@
 use loom_runtime::{
+    access::{Role, allowed, code_cells, offered_actions, segments, text_links, time_fields, tokens},
+    page::AccessAction,
     display::Op,
     host::Effect,
     model::{Frame, Value},
@@ -22,7 +24,7 @@ impl Writer {
     pub(super) fn u32(&mut self, n: u32) -> Option<()> {
         self.put(&n.to_le_bytes())
     }
-    fn u64(&mut self, n: u64) -> Option<()> {
+    pub(super) fn u64(&mut self, n: u64) -> Option<()> {
         self.put(&n.to_le_bytes())
     }
     pub(super) fn count(&mut self, n: usize) -> Option<()> {
@@ -223,7 +225,7 @@ fn header(w: &mut Writer, s: &Snapshot<'_, '_>) -> Option<()> {
     Some(())
 }
 
-fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>) -> Option<()> {
+pub(super) fn effects(w: &mut Writer, session: &loom_runtime::session::Session<'_>) -> Option<()> {
     let values = session.values();
     let name = |id: u32| {
         session
@@ -333,6 +335,88 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.rect(layer.clip)?;
         }
         w.byte(node.focused as u8)?;
+        w.u32(allowed(s.session, node).ok()?.0)?;
+        let bar = node.scroll_bar(s.layout);
+        let actions = if node.has_actions() {
+            offered_actions(s.session, s.layout, node.instance).ok()?
+        } else {
+            Vec::new()
+        };
+        w.count(actions.len())?;
+        for action in actions {
+            let (kind, index) = match action.action {
+                AccessAction::Named(index) => (3, index),
+                AccessAction::Swipe(place) => (4, place),
+                AccessAction::MoveBack => (5, 0),
+                AccessAction::MoveForward => (5, 1),
+                AccessAction::Press
+                | AccessAction::Increment
+                | AccessAction::Decrement
+                | AccessAction::ScrollTo(_)
+                | AccessAction::Link(_)
+                | AccessAction::Segment(_)
+                | AccessAction::StepField(..)
+                | AccessAction::SetField(..)
+                | AccessAction::Token(_) => return None,
+            };
+            w.byte(kind)?;
+            w.u32(index)?;
+            w.string(&action.name)?;
+        }
+        let links = text_links(s.session, s.layout, node).ok()?;
+        w.count(links.len())?;
+        for link in links {
+            w.count(link.range.start)?;
+            w.count(link.range.len())?;
+            w.string(&link.text)?;
+            w.string(&link.target)?;
+            w.byte(link.is_answered as u8)?;
+        }
+        let split = segments(s.session, s.layout, s.display.drawing(), node).ok()?;
+        w.u32(split.allowed.0)?;
+        w.count(split.items.len())?;
+        for segment in split.items {
+            w.string(&segment.title)?;
+            w.byte(segment.is_selected as u8)?;
+            w.byte(segment.frame.is_some() as u8)?;
+            if let Some(frame) = segment.frame {
+                w.rect(frame)?;
+            }
+        }
+        if let Some(position) = bar {
+            w.floats(&[position.page_percent()])?;
+            w.byte(position.horizontal as u8)?;
+        }
+        if node.role == Role::CodeField {
+            let cells = code_cells(s.session, s.layout, node).ok()?;
+            w.u32(cells.allowed.0)?;
+            w.count(cells.items.len())?;
+            for cell in cells.items {
+                w.string(&cell.label)?;
+                w.string(&cell.value.map_or(String::new(), |digit| digit.to_string()))?;
+                w.byte(cell.is_focused as u8)?;
+                w.rect(cell.frame)?;
+            }
+        }
+        if node.role == Role::TimePicker {
+            let fields = time_fields(s.session, s.layout, node).ok()?;
+            w.u32(fields.allowed.0)?;
+            w.count(fields.items.len())?;
+            for field in fields.items {
+                w.string(&field.label)?;
+                w.floats(&[field.value as f64, field.limit as f64])?;
+                w.byte(field.is_focused as u8)?;
+            }
+        }
+        if node.role == Role::Tokens {
+            let tokens = tokens(s.session, s.layout, node).ok()?;
+            w.u32(tokens.allowed.0)?;
+            w.count(tokens.items.len())?;
+            for token in tokens.items {
+                w.string(&token.title)?;
+                w.byte(token.is_selected as u8)?;
+            }
+        }
     }
     Some(w.0)
 }

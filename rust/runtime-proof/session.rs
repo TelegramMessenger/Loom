@@ -337,7 +337,7 @@ pub fn step_with<'a>(
     scrolls: bool,
     settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
 ) -> Result<bool> {
-    run_step(session, bytes, frame, strings, scrolls, None, &[], false, false, settle)
+    run_step(session, bytes, frame, strings, scrolls, None, &[], false, false, |s, _| settle(s))
 }
 
 fn key_modifiers<'a>(fields: &[(&str, Input<'a>)]) -> Vec<Input<'a>> {
@@ -366,9 +366,9 @@ fn run_step<'a>(
     scrolls: bool,
     bindings: Option<(&[Binding<'a>], Environment<'a>)>,
     asked: &[String],
-    skip_handle: bool,
+    consumed: bool,
     pixel_keys: bool,
-    settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
+    settle: impl FnOnce(&mut Session<'a>, Option<(f64, f64)>) -> Result<()>,
 ) -> Result<bool> {
     let mut bindings = bindings;
     let mut r = Reader {
@@ -386,6 +386,7 @@ fn run_step<'a>(
     if !r.bytes.is_empty() {
         return Err("trailing frame bytes".into());
     }
+    let mut viewport = None;
     inputs(
         &r.nodes[..input_count],
         0,
@@ -415,7 +416,12 @@ fn run_step<'a>(
                         let Input::Double(seconds) = items[arg] else {
                             return Err("expected clock time".into());
                         };
-                        s.step(&[Event::Clock(seconds)]).map_err(err)?;
+                        let clock = [Event::Clock(seconds)];
+                        if consumed {
+                            s.project(|s| s.step(&clock)).map_err(err)?;
+                        } else {
+                            s.step(&clock).map_err(err)?;
+                        }
                     }
                     "set" => {
                         let input = slots(s.document(), r.record(arg)?, items)?;
@@ -425,7 +431,7 @@ fn run_step<'a>(
                             .collect::<Vec<_>>();
                         s.step(&events).map_err(err)?;
                     }
-                    "handle" if skip_handle => {
+                    "handle" if consumed => {
                         let ids: Vec<_> = asked.iter().map(|id| [Input::Text(id)]).collect();
                         let events: Vec<_> = ids.iter().map(|id| Event::Handler("loadMore", id)).collect();
                         s.step(&events).map_err(err)?;
@@ -457,18 +463,28 @@ fn run_step<'a>(
                         let events: Vec<_> = more.chain([Event::Handler(name, handler_args)]).collect();
                         s.step(&events).map_err(err)?;
                     }
+                    "resize" => {
+                        let Input::List([Input::Double(w), Input::Double(h)]) = items[arg] else {
+                            return Err("resize expects two dimensions".into());
+                        };
+                        if ![w, h].iter().all(|v| (1.0..=2048.0).contains(*v)) {
+                            return Err("viewport outside 1...2048".into());
+                        }
+                        viewport = Some((*w, *h));
+                        s.step(&[]).map_err(err)?;
+                    }
                     "observe" | "idle" => s.step(&[]).map_err(err)?,
                     "tap" | "type" | "menu" | "focus" | "select" | "move" if bindings.is_some() => {
                         project::control(s, op, items[arg])?
                     }
-                    "scroll" | "scrollIfPresent" if scrolls => s.step(&[]).map_err(err)?,
+                    "scroll" | "scrollIfPresent" | "hover" if scrolls => s.step(&[]).map_err(err)?,
                     other => return Err(format!("unsupported event {other}")),
                 }
             }
             Ok(())
         },
     )?;
-    settle(session.as_mut().ok_or("missing session")?)?;
+    settle(session.as_mut().ok_or("missing session")?, viewport)?;
     let s = session.as_ref().unwrap();
     let fields = r.record(expected)?;
     if fields.len() != s.state().len() {

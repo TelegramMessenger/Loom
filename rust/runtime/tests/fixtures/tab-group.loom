@@ -1,0 +1,34 @@
+meta tabGroup = "tabs"
+meta tabGroupState = "group"
+state tabs = ["a", "b", "c", "d"]
+state group = ["selected": 0, "reorder": false, "hidden": false]
+state shown = true
+state locked = false
+state waiting = false
+state inside = ""
+state log = ""
+on tabPreview(index, animated) { log = log + "p" + str(index) + (animated ? "a" : "") + ";" }
+on tabSelect(index, dragged) {
+    log = log + "s" + str(index) + (dragged ? "d" : "") + ";"
+    group = ["selected": index, "reorder": group.reorder, "hidden": group.hidden]
+}
+on tabRepeat(index) { log = log + "r" + str(index) + ";" }
+on tabReorder(from, to) {
+    log = log + "m" + str(from) + str(to) + ";"
+    tabs = ["b", "a", "c", "d"]
+    group = ["selected": 1, "reorder": true, "hidden": false]
+}
+ZStack(alignment: .topLeading) {
+    if shown {
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                for i in range(count(tabs)) key tabs[i] {
+                    ZStack {
+                        if inside == "field" { SearchField("Find").fillWidth().fillHeight() }
+                        if inside == "button" { Button("Go") { log = log + "button;" }.fillWidth().fillHeight() }
+                    }.background("#00c000").frame(width: 80, height: 40).margin(leading: i * 90, top: 4).id("tabs.item." + tabs[i])
+                }
+            }.id("tabs.items").background("#0000c0").frame(width: 400, height: 48)
+        }.id("tabs").frame(width: 400, height: 48).margin(leading: 20, top: 10).disabled(locked).busy(waiting)
+    }
+}.fillWidth().fillHeight()

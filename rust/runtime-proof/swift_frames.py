@@ -1,8 +1,8 @@
 import errno
-import functools
 import gzip
 import hashlib
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -66,8 +66,67 @@ def digest(folder):
     return result.digest()
 
 
-@functools.cache
-def linked_libraries(executable, search):
+def windows_linked_libraries(executable, env):
+    with executable.open("rb") as source:
+        if source.read(2) != b"MZ":
+            return ()
+    reader = shutil.which("llvm-readobj.exe")
+    if not reader:
+        raise FileNotFoundError("llvm-readobj is required to cache a Windows PE recorder")
+    listing = subprocess.run([reader, "--coff-imports", executable.resolve()], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace")
+    if listing.returncode or "Format: COFF-" not in listing.stdout:
+        raise ValueError(f"cannot read recorder imports: {listing.stderr.strip()}")
+    directories = [executable.resolve().parent]
+    if system := env.get("SYSTEMROOT", os.environ.get("SYSTEMROOT")):
+        directories.extend((Path(system) / "System32", Path(system) / "System", Path(system)))
+    directories.append(Path.cwd())
+    directories.extend(Path(folder.strip('"')) for folder in env.get("PATH", "").split(os.pathsep) if folder)
+    paths = []
+    for line in listing.stdout.splitlines():
+        name = line.strip().removeprefix("Name: ")
+        if not line.strip().startswith("Name: ") or not name.lower().endswith(".dll") or "loom" not in name.lower():
+            continue
+        if Path(name).name != name:
+            raise ValueError(f"cannot resolve recorder library: {name}")
+        candidates = []
+        for folder in directories:
+            path = folder / name
+            try:
+                if stat.S_ISREG(path.stat().st_mode):
+                    candidates.append(path.resolve())
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+        if not candidates:
+            raise FileNotFoundError(f"missing recorder library: {name}")
+        paths.extend(candidates)
+    return tuple(dict.fromkeys(paths))
+
+
+def linked_libraries(executable, env):
+    if sys.platform == "win32":
+        return windows_linked_libraries(executable, env)
+    if sys.platform.startswith("linux"):
+        with executable.open("rb") as source:
+            if source.read(4) != b"\x7fELF":
+                return ()
+        ldd = shutil.which("ldd", path=os.defpath)
+        if not ldd:
+            raise FileNotFoundError("ldd is required to cache a Linux ELF recorder")
+        listing = subprocess.run([ldd, executable.resolve()], capture_output=True, text=True, env=dict(env, LC_ALL="C"))
+        if listing.returncode:
+            if listing.stderr.strip() == "not a dynamic executable":
+                return ()
+            raise ValueError(f"cannot resolve recorder libraries: {listing.stderr.strip()}")
+        paths = []
+        for line in listing.stdout.splitlines():
+            entry = line.strip().rsplit(" (0x", 1)[0]
+            name, _, resolved = entry.partition(" => ")
+            if resolved == "not found":
+                raise FileNotFoundError(f"missing recorder library: {name}")
+            if "loom" in Path(name).name.lower():
+                paths.append(Path(resolved or name))
+        return tuple(paths)
     if sys.platform != "darwin":
         return ()
     listing = subprocess.run(["otool", "-L", executable], capture_output=True, text=True, check=False)
@@ -77,15 +136,15 @@ def linked_libraries(executable, search):
         if "loom" not in name.lower():
             continue
         lib = Path(name.replace("@executable_path", str(executable.parent)))
-        candidates = [Path(directory) / lib.name for directory in search.split(os.pathsep) if directory]
+        candidates = [Path(directory) / lib.name for directory in env.get("DYLD_LIBRARY_PATH", "").split(os.pathsep) if directory]
         paths.append(next((file for file in candidates if file.is_file()), lib))
     return tuple(paths)
 
 
-def cache_path(root, command, env):
+def cache_path(root, command, env, libraries=None):
     swift, _, bundle, scale = command
     key = hashlib.sha256(b"LPX1-SLT1-v1")
-    for file in (swift, *linked_libraries(swift, env.get("DYLD_LIBRARY_PATH", ""))):
+    for file in (swift, *(libraries() if libraries is not None else linked_libraries(swift, env))):
         key.update(fingerprint(file))
     key.update(digest(bundle))
     key.update(scale.encode())
@@ -99,7 +158,7 @@ def cache_path(root, command, env):
                     path.stat()
                     key.update(digest(path))
     for name in ("LOOM_PROOF_SLOT_ONCE", "LOOM_PROOF_BENCH_PICTURES", "LOOM_PROOF_WHITE_HOST",
-                 "LOOM_PROOF_SLOT_AUDIT", "LOOM_CAPTURE_RETAIN_RESOURCES"):
+                 "LOOM_PROOF_ACTIVE", "LOOM_PROOF_SLOT_AUDIT", "LOOM_CAPTURE_RETAIN_RESOURCES"):
         key.update(name.encode() + b"\0" + env.get(name, "").encode() + b"\0")
     token = key.hexdigest()
     return root / token[:2] / (token + ".gz")

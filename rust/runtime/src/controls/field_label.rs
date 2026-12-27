@@ -1,4 +1,5 @@
 use super::field_style::{FieldHost, FieldStyle};
+use crate::builtins::text::strong_direction;
 use crate::display::{Display, DisplayLayer, Op, Rgba};
 use crate::layout::{
     box_model::{Insets, Size},
@@ -24,8 +25,11 @@ const SUFFIX: u16 = 175;
 const SECRET_FIELD: u16 = 241;
 const SECRET_TEXT: u16 = 244;
 
-fn mask(text: &str) -> Result<String> {
-    let count = loom_strings::characters(text).count();
+pub(crate) fn mask(text: &str) -> Result<String> {
+    dots(loom_strings::characters(text).count())
+}
+
+pub(super) fn dots(count: usize) -> Result<String> {
     if count > crate::values::STRING_BYTES / "•".len() {
         return Err(Error::Limit("field mask"));
     }
@@ -48,29 +52,6 @@ pub struct FieldLines {
     placeholder_limit: Option<i64>,
 }
 
-fn strong_direction(paragraph: &str) -> Option<bool> {
-    let mut isolates = 0usize;
-    for c in paragraph.chars() {
-        match c as u32 {
-            0x2066..=0x2068 => isolates += 1,
-            0x2069 => isolates = isolates.saturating_sub(1),
-            _ if isolates != 0 => continue,
-            0x200e => return Some(false),
-            0x200f | 0x61c => return Some(true),
-            _ if c.is_ascii_alphabetic() => return Some(false),
-            _ if c.is_alphabetic()
-                && loom_regex::matches(c.encode_utf8(&mut [0; 4]), r"\p{L}") == Some(true) =>
-            {
-                return Some(matches!(c as u32,
-                    0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1efff
-                ));
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 fn field_height(text_height: f64) -> f64 {
     (text_height.ceil() + 12.).max(28.)
 }
@@ -79,6 +60,7 @@ pub(crate) fn measure_field(
     session: &Session<'_>,
     instance: u32,
     props: &[EvaluatedProperty],
+    bound: String,
     max_width: f64,
     padding: Insets,
     host: &mut impl TextHost,
@@ -91,15 +73,14 @@ pub(crate) fn measure_field(
             .find(|p| p.key == key && p.action.is_none())
             .map(|p| p.value)
     };
-    let limit = values.integer(get(PLACEHOLDER_LINES)?)?.max(0);
-    if limit == 1 || get(LINE_LIMIT).and_then(|v| values.integer(v)).unwrap_or(1) > 1 {
-        return None;
-    }
-    let Value::String(id) = get(PLACEHOLDER)? else {
-        return None;
+    let text = |key| match get(key) {
+        Some(Value::String(id)) => values.string(id).unwrap_or_default(),
+        _ => "",
     };
-    let text = values.string(id).ok()?;
-    if text.is_empty() {
+    let lines = |key| get(key).and_then(|v| values.integer(v)).unwrap_or(1).max(0);
+    let (limit, hint_limit, hint) = (lines(LINE_LIMIT), lines(PLACEHOLDER_LINES), text(PLACEHOLDER));
+    let wraps_hint = hint_limit != 1 && !hint.is_empty();
+    if limit <= 1 && !wraps_hint {
         return None;
     }
     let width = if max_width.is_finite() {
@@ -107,16 +88,29 @@ pub(crate) fn measure_field(
     } else {
         200.
     };
-    let inner = width + padding.horizontal() - padding.leading.max(10.) - 10.;
-    let item = TextItem {
-        text,
-        line_limit: limit,
-        instance,
+    let inner = (width + padding.horizontal() - padding.leading.max(10.) - 10.).max(1.);
+    let mut high = |text: &str, line_limit| {
+        let item = TextItem { text, line_limit, instance };
+        Some(host.field_prompt(item, inner, session, props)?.size.height)
     };
-    let block = host.field_prompt(item, inner.max(1.), session, props)?;
+    let mut height = 0_f64;
+    if limit > 1 {
+        let secure = values.truth(get(SECURE).unwrap_or(Value::Null)).ok()?;
+        let affix = |key| if secure { "" } else { text(key) };
+        let mut label = affix(PREFIX).to_owned();
+        label.push_str(&if secure { mask(&bound).ok()? } else { bound });
+        label.push_str(if label.is_empty() { hint } else { affix(SUFFIX) });
+        if label.is_empty() || label.ends_with(LINE_BREAKS) {
+            label.push('\u{200b}');
+        }
+        height = high(&label, limit)?;
+    }
+    if wraps_hint {
+        height = height.max(high(hint, hint_limit)?);
+    }
     Some(Size {
         width,
-        height: field_height(block.size.height),
+        height: field_height(height),
     })
 }
 
@@ -136,6 +130,10 @@ impl FieldLines {
 
     pub fn editing(self) -> bool {
         self.multiline && self.placeholder_limit.is_none()
+    }
+
+    pub fn opens_line(self, text: &str) -> bool {
+        self.editing() && text.ends_with(LINE_BREAKS)
     }
 
     pub fn paragraph_directions<'a>(
@@ -333,6 +331,9 @@ impl FieldLabel {
         let active = layout.active_field(layer.instance);
         let bound = if host_field {
             String::new()
+        } else if let Some(active) = active {
+            let shown = active.edit.text();
+            if secure { mask(shown)? } else { shown.to_owned() }
         } else if secure {
             let value = props
                 .iter()
@@ -345,11 +346,7 @@ impl FieldLabel {
                 _ => return Ok(None),
             }
         } else {
-            if let Some(active) = active {
-                active.edit.text().to_owned()
-            } else {
-                layout.content(session, layer.instance)?.0
-            }
+            layout.content(session, layer.instance)?.0
         };
         let limit = values.integer(get(LINE_LIMIT)).unwrap_or(1);
         let affixes = plain && !host_field && !secure;
@@ -642,6 +639,9 @@ mod tests {
         lines.placeholder_limit = None;
         lines.multiline = true;
         assert_eq!(lines.width(0.), 1.);
+        assert!(lines.opens_line("a\n") && !lines.opens_line("a\nb"));
+        lines.multiline = false;
+        assert!(!lines.opens_line("a\n"));
     }
 
     #[test]

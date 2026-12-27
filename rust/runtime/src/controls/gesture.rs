@@ -17,6 +17,18 @@ pub fn leaves_press(kind: Kind) -> bool {
     )
 }
 
+pub(super) fn takes_press_first(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::ColorPicker
+            | Kind::TimePicker
+            | Kind::CodeField
+            | Kind::KeyEntry
+            | Kind::TokenField
+            | Kind::SearchField
+    )
+}
+
 #[derive(Default)]
 pub struct Targets {
     pub control: Option<(Kind, bool)>,

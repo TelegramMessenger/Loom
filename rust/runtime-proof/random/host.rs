@@ -27,14 +27,14 @@ use std::{
 };
 
 const LOCALE_OPCODES: &[u8] = &[
-    55, 56, 57, 58, 59, 60, 66, 67, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106,
+    55, 56, 57, 58, 59, 60, 66, 67, 75, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106,
 ];
 
 pub const GRAPHEME_FACT_OPCODES: &[u8] = &[0, 11, 20, 24, 31, 32, 33, 46, 47, 74, 96];
 
 pub const ALL_FACT_OPCODES: &[u8] = &[
-    0, 11, 20, 24, 31, 32, 33, 46, 47, 55, 56, 57, 58, 59, 60, 66, 67, 74, 81, 82, 83, 84, 85, 86,
-    87, 96, 102, 103, 106,
+    0, 11, 20, 24, 31, 32, 33, 46, 47, 55, 56, 57, 58, 59, 60, 66, 67, 74, 75, 81, 82, 83, 84, 85,
+    86, 87, 96, 102, 103, 106,
 ];
 
 const STANDARD_NAMES: &[&str] = &[
@@ -53,6 +53,7 @@ const STANDARD_NAMES: &[&str] = &[
     "p2d.force",
     "p2d.torque",
     "p2d.input",
+    "time.cancelAwaits",
     "format.bytes",
     "format.duration",
     "format.number",
@@ -60,6 +61,8 @@ const STANDARD_NAMES: &[&str] = &[
     "format.time",
     "format.double",
     "text.withoutEmoji",
+    "text.glyphCount",
+    "text.rightToLeft",
     "text.trimCharacters",
     "text.double",
     "text.digits",

@@ -5,6 +5,7 @@ use super::{
     tabs::{Change, State, TabLayout, stretched},
 };
 use crate::model::Frame;
+use loom_motion::Curve;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stretch {
@@ -96,6 +97,10 @@ impl Spring {
             Self::BarLift => (1., 411., 25.5),
             Self::BarDrop => (1., 311.5, 21.4),
         }
+    }
+    pub fn curve(self) -> Curve {
+        let (mass, stiffness, damping) = self.parameters();
+        Curve::stiff(mass, stiffness, damping, 0.)
     }
 }
 

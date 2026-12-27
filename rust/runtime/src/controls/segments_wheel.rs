@@ -28,6 +28,17 @@ pub enum Route<'a> {
 }
 
 impl SegmentsWheel {
+    pub fn needs_target(&self, phase: EventPhase, momentum: EventPhase) -> bool {
+        (phase.0 == 0 && momentum.0 == 0) || self.starts(phase)
+    }
+    fn starts(&self, phase: EventPhase) -> bool {
+        let began = phase.0 & EventPhase::BEGAN.0 != 0;
+        (began || phase.0 & EventPhase::MAY_BEGIN.0 != 0)
+            && !(began && self.axis.axis.is_none() && self.target.is_some())
+    }
+    pub fn held(&self) -> &[u64] {
+        &self.held
+    }
     pub fn forget(&mut self, id: InstanceId) {
         if self.target == Some(id) {
             self.target = None;
@@ -51,10 +62,7 @@ impl SegmentsWheel {
                 Route::Pass(&[])
             };
         }
-        let began = phase & EventPhase::BEGAN.0 != 0;
-        if (began || phase & EventPhase::MAY_BEGIN.0 != 0)
-            && !(began && self.axis.axis.is_none() && self.target.is_some())
-        {
+        if self.starts(event.phase) {
             self.target = find()
                 .filter(|(_, maximum)| *maximum > 0.)
                 .map(|(id, _)| id);
@@ -89,6 +97,69 @@ impl SegmentsWheel {
             false,
         );
         Route::Consumed
+    }
+}
+
+#[derive(Default)]
+pub(super) struct TitleWheel {
+    wheel: SegmentsWheel,
+    held: Vec<Point>,
+    turned: Option<(InstanceId, f64)>,
+    axis: WheelAxis,
+}
+
+impl TitleWheel {
+    pub fn turn(
+        &mut self,
+        id: InstanceId,
+        delta: Point,
+        time: f64,
+        timeout: f64,
+        scroll: impl FnOnce(InstanceId, f64),
+    ) -> Option<Point> {
+        let goes_on = self
+            .turned
+            .is_some_and(|(last, at)| last == id && time >= at && time - at <= timeout);
+        if !goes_on {
+            self.axis = WheelAxis::default();
+        }
+        self.turned = Some((id, time));
+        let movement = self.axis.advance(delta.x, delta.y, false)?;
+        if movement.axis == Axis::Vertical {
+            return Some(Point { x: 0., y: movement.distance });
+        }
+        scroll(id, movement.distance);
+        None
+    }
+
+    pub fn route(
+        &mut self,
+        event: WheelEvent,
+        find: impl FnOnce() -> Option<(InstanceId, f64)>,
+        mut scroll: impl FnMut(InstanceId, f64),
+    ) -> Option<Point> {
+        let token = self.held.len() as u64;
+        self.held.push(event.delta);
+        let event = WheelEvent { token, ..event };
+        let route = self.wheel.route(event, find, |id, delta, _| {
+            let turns = delta.x.abs() > delta.y.abs();
+            if turns {
+                scroll(id, delta.x);
+            }
+            turns
+        });
+        let left = match route {
+            Route::Consumed => None,
+            Route::Pass(held) => Some(held.iter().fold(event.delta, |sum, &at| {
+                let delta = self.held[at as usize];
+                Point { x: sum.x + delta.x, y: sum.y + delta.y }
+            })),
+        };
+        if left.is_some() || self.wheel.held.is_empty() {
+            self.wheel.held.clear();
+            self.held.clear();
+        }
+        left
     }
 }
 

@@ -12,7 +12,8 @@ import struct
 
 MAX_PACKET = 64 << 20
 IMAGE = re.compile(rb"^\d+\t([^\t]+)\tdisplay\.\d+\t\[(?:saW1hZ2U=|image),\[((?:d[0-9a-f]{16},){3}d[0-9a-f]{16})\]", re.M)
-NAME = re.compile(rb"^\d+\t([^\t]+)\tpaint\.(image|text)\ts([A-Za-z0-9+/=]+)$", re.M)
+MEDIA = re.compile(rb"^\d+\t([^\t]+)\tdisplay\.\d+\t\[(?:sbWVkaWE=|media),\[((?:d[0-9a-f]{16},){3}d[0-9a-f]{16})\]", re.M)
+NAME = re.compile(rb"^\d+\t([^\t]+)\tpaint\.(image|text|checkmark)\ts([A-Za-z0-9+/=]+)$", re.M)
 
 
 def packet(stream):
@@ -28,22 +29,25 @@ def packet(stream):
     return data
 
 
-def frame_requests(frame):
+def frame_requests(frame, pattern=IMAGE):
     names = {}
+    marks = {}
     for path, field, value in NAME.findall(frame):
-        if field == b"image" or path not in names:
+        if field == b"checkmark":
+            marks[path] = value
+        elif field == b"image" or path not in names:
             names[path] = value
-    for match in IMAGE.finditer(frame):
-        encoded = names.get(match[1])
-        if not encoded:
+    for match in pattern.finditer(frame):
+        requested = [value for value in (names.get(match[1]), marks.get(match[1])) if value]
+        if not requested:
             continue
-        name = base64.b64decode(encoded, validate=True).decode()
         dimensions = match[2].split(b",")[2:]
         width, height = (struct.unpack(">d", bytes.fromhex(value[1:].decode()))[0] for value in dimensions)
         if not math.isfinite(width) or not math.isfinite(height):
             raise ValueError("invalid image dimensions")
         if width > 0 and height > 0:
-            yield name, width, height
+            for value in requested:
+                yield base64.b64decode(value, validate=True).decode(), width, height
 
 
 DISPLAY = re.compile(rb"^\d+\t[^\t]+\tdisplay\.\d+\t\[(?:text|group|sdGV4dA==|sZ3JvdXA=),[^\n]+", re.M)
@@ -60,13 +64,13 @@ def inline_names(frame):
             yield name
 
 
-def requests(projection, steps, inline=None):
+def requests(projection, steps, inline=None, pattern=IMAGE):
     entries = set()
     with gzip.open(projection, "rb") as stream:
         for _ in range(steps):
             packet(stream)
             frame = packet(stream)
-            entries.update(frame_requests(frame))
+            entries.update(frame_requests(frame, pattern))
             if inline is not None:
                 inline.update(inline_names(frame))
         if stream.read(1):

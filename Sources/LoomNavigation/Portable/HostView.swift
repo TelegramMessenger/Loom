@@ -707,6 +707,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     package weak var dragTarget: LoomHostView?
     public let windowNumber: Int
     public var origin = CGPoint.zero
+    public var coveredHeight: CGFloat = 0
     public var backingScaleFactor: CGFloat = 1 { didSet { if backingScaleFactor != oldValue { root.backingChanged() } } }
     public var isVisible = true {
         didSet {

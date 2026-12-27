@@ -223,3 +223,216 @@ fn multi_argument_and_record_calls_cache_and_distinguish_arguments() {
         Value::Double(4.5)
     );
 }
+
+fn costly(mut end: Vec<Instruction>) -> Document<'static> {
+    let mut doc = page();
+    doc.program.instructions.append(&mut end);
+    let start = doc.program.expressions[2].start;
+    let count = doc.program.instructions.len() as u32 - start;
+    doc.program.expressions[2].count = count;
+    doc.program.expressions.push(TableRange { start, count: 1 });
+    doc
+}
+
+fn run<T>(doc: &Document<'_>, hosts: &Hosts<'_>, work: impl FnOnce(&mut Machine<'_, '_>) -> T) -> T {
+    let mut budget = Budget::for_trust(Trust::App);
+    budget.expression = 1 << 20;
+    work(&mut Machine {
+        document: doc,
+        arena: &mut Arena::default(),
+        trust: Trust::App,
+        hosts,
+        slots: &[Value::Int(7)],
+        budget: &mut budget,
+        reads: &mut vec![],
+        stack: &mut vec![],
+    })
+}
+
+fn list(m: &Machine<'_, '_>, value: Value) -> Vec<Value> {
+    let Value::List(range) = value else { panic!() };
+    m.values().list(range).unwrap().to_vec()
+}
+
+#[test]
+fn a_result_outlives_the_properties_of_one_build() {
+    let doc = costly(vec![List(1)]);
+    run(&doc, &Hosts::resolve(&doc, &[]).unwrap(), |m| {
+        let mark = m.arena.mark();
+        m.arena.begin_build();
+        let first = m.apply(ExprId(2), 0, 1).unwrap();
+        for n in 11..14 {
+            m.arena.rewind(mark);
+            assert_eq!(m.arena.used_bytes(), 0);
+            let other = m.arena.list(&[Value::Int(n)]).unwrap();
+            assert_eq!(m.apply(ExprId(2), 0, 1).unwrap(), first);
+            assert_eq!(list(m, first), [Value::Int(7)]);
+            assert_eq!(list(m, other), [Value::Int(n)]);
+        }
+        m.arena.rewind(mark);
+        m.arena.end_build();
+        assert_eq!(m.arena.used_bytes(), size_of::<Value>());
+        assert_ne!(m.apply(ExprId(2), 0, 1).unwrap(), first);
+        m.arena.rewind(mark);
+        assert_eq!(m.arena.used_bytes(), 0);
+    });
+}
+
+#[test]
+fn a_build_that_already_keeps_a_lot_keeps_no_more() {
+    let doc = costly(vec![List(1)]);
+    run(&doc, &Hosts::resolve(&doc, &[]).unwrap(), |m| {
+        let mark = m.arena.mark();
+        m.arena.begin_build();
+        m.arena.charge(1 << 20).unwrap();
+        for (n, kept) in [(1, true), (2, false), (1, true), (3, false)] {
+            m.stack.push(Value::Int(n));
+            let result = m.apply(ExprId(2), 0, 1).unwrap();
+            m.arena.rewind(mark);
+            let other = m.arena.list(&[Value::Int(n)]).unwrap();
+            assert_eq!(other != result, kept, "{n}");
+            let again = m.apply(ExprId(2), 0, 1).unwrap();
+            assert_eq!(list(m, again), [Value::Int(7)]);
+            m.stack.clear();
+            m.arena.rewind(mark);
+        }
+    });
+}
+
+#[test]
+fn arguments_made_in_the_same_place_are_told_apart() {
+    let made = [vec![Local(0), List(2)], vec![Local(0), Push(Value::String(StringId(0))), Binary(5)]];
+    for end in made {
+        let doc = costly(end);
+        run(&doc, &Hosts::resolve(&doc, &[]).unwrap(), |m| {
+            let mark = m.arena.mark();
+            m.arena.begin_build();
+            for text in ["n", "m", "n"] {
+                let argument = m.arena.push_text(text).unwrap();
+                m.stack.push(argument);
+                let result = m.apply(ExprId(2), 0, 1).unwrap();
+                m.stack.clear();
+                match result {
+                    Value::Bool(same) => assert_eq!(same, text == "n"),
+                    made => {
+                        let Value::String(id) = list(m, made)[1] else { panic!() };
+                        assert_eq!(m.values().string(id).unwrap(), text);
+                    }
+                }
+                m.arena.rewind(mark);
+            }
+        });
+    }
+}
+
+#[test]
+fn a_result_cut_short_by_the_call_limit_is_not_kept() {
+    for call in [vec![Apply(ExprId(3), 0), List(1)], vec![List(1), Each(0, ExprId(3), 0)]] {
+        let doc = costly(call);
+        run(&doc, &Hosts::resolve(&doc, &[]).unwrap(), |m| {
+            m.arena.begin_build();
+            let mut results = [CALL_DEPTH, CALL_DEPTH - 1, 1, CALL_DEPTH].map(|depth| {
+                let result = m.apply(ExprId(2), 0, depth).unwrap();
+                m.stack.clear();
+                result
+            });
+            for result in &mut results {
+                if let Value::List(range) = *result {
+                    *result = m.values().list(range).unwrap()[0];
+                }
+            }
+            assert_eq!(results, [Value::Null, Value::Int(7), Value::Int(7), Value::Null]);
+        });
+    }
+}
+
+#[test]
+fn a_library_function_is_asked_once_in_a_build_and_again_after_it() {
+    use crate::{
+        environment::Environment,
+        host::{Binding, Kind, PureHost},
+    };
+    use std::sync::atomic::{AtomicI64, Ordering};
+    struct Clock(AtomicI64);
+    impl PureHost for Clock {
+        fn reply(&self, _: &str, _: Values<'_>, _: &[Value]) -> Result<Option<Input<'_>>> {
+            Ok(Some(Input::Int(self.0.fetch_add(1, Ordering::Relaxed))))
+        }
+    }
+
+    let mut doc = costly(vec![Host(0, 0)]);
+    doc.functions = vec![StringId(0)];
+    let start = doc.program.instructions.len() as u32;
+    doc.program.instructions.extend([Apply(ExprId(2), 0), Push(Value::Int(0)), Binary(0)]);
+    doc.program.expressions.push(TableRange { start, count: 3 });
+    let binding = Binding {
+        name: "n",
+        kind: Kind::Pure,
+        access: Trust::App,
+        min_arguments: 0,
+        max_arguments: 0,
+        replies: &[],
+    };
+    let clock = Clock(AtomicI64::new(0));
+    let mut hosts = Hosts::resolve(&doc, &[binding]).unwrap();
+    hosts.environment = Some(Box::new(Environment::default().with_pure_host(&clock)));
+    run(&doc, &hosts, |m| {
+        let mut asks = |m: &mut Machine<'_, '_>| {
+            [2, 2, 4, 4].map(|f| {
+                m.stack.clear();
+                m.apply(ExprId(f), 0, 1).unwrap()
+            })
+        };
+        for build in 0..2 {
+            m.arena.begin_build();
+            assert_eq!(asks(m), [Value::Int(5 * build); 4]);
+            m.arena.end_build();
+            assert_eq!(asks(m), [1, 2, 3, 4].map(|n| Value::Int(5 * build + n)));
+        }
+    });
+}
+
+#[test]
+fn a_handler_asks_the_library_again_after_a_build_that_panicked() {
+    use crate::{
+        document::{Action, ActionOp, Handler},
+        environment::Environment,
+        host::{Binding, Kind, PureHost},
+        model::ActionId,
+    };
+    use std::sync::atomic::{AtomicI64, Ordering};
+    struct Clock(AtomicI64);
+    impl PureHost for Clock {
+        fn reply(&self, _: &str, _: Values<'_>, _: &[Value]) -> Result<Option<Input<'_>>> {
+            let time = self.0.fetch_add(1, Ordering::Relaxed);
+            if time < 0 {
+                std::panic::resume_unwind(Box::new(()));
+            }
+            Ok(Some(Input::Int(time)))
+        }
+    }
+
+    let mut doc = costly(vec![Host(0, 0)]);
+    doc.functions = vec![StringId(0)];
+    doc.slots.extend([1, 2].map(|_| StateSlot { name: StringId(0), initial: Value::Null }));
+    doc.tree.properties.iter_mut().for_each(|property| property.key = 276);
+    doc.program.operations = [1, 2].map(|slot| ActionOp::Set(SlotId(slot), ExprId(1))).into();
+    doc.program.actions = vec![Action { ops: TableRange { start: 0, count: 2 }, exclusive: false }];
+    doc.handlers = vec![Handler { name: StringId(0), parameters: 0, action: ActionId(0) }];
+    let binding = Binding {
+        name: "n",
+        kind: Kind::Pure,
+        access: Trust::App,
+        min_arguments: 0,
+        max_arguments: 0,
+        replies: &[],
+    };
+    let clock = Clock(AtomicI64::new(0));
+    let env = Environment::default().with_pure_host(&clock);
+    let mut page = Session::open_with_environment(doc, Trust::App, &[], &[binding], env).unwrap();
+    clock.0.store(-1, Ordering::Relaxed);
+    page.step(&[Event::Set(SlotId(0), Input::Int(8))]).unwrap_err();
+    clock.0.store(5, Ordering::Relaxed);
+    page.step(&[Event::Handler("n", &[])]).unwrap();
+    assert_eq!(page.state()[1..], [Value::Int(5), Value::Int(6)]);
+}

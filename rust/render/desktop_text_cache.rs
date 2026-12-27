@@ -79,7 +79,8 @@ struct FastSignature {
     kind: u8,
     alignment: u8,
     natural: bool,
-    dims: [u64; 10],
+    indents_from_right: bool,
+    dims: [u64; 11],
 }
 
 impl FastSignature {
@@ -90,6 +91,7 @@ impl FastSignature {
             kind: key.kind,
             alignment: key.alignment as u8,
             natural: key.natural,
+            indents_from_right: key.indents_from_right,
             dims: [
                 key.frame.width.to_bits(),
                 key.frame.height.to_bits(),
@@ -101,6 +103,7 @@ impl FastSignature {
                 key.color[1].to_bits(),
                 key.color[2].to_bits(),
                 key.color[3].to_bits(),
+                key.uncovered.to_bits(),
             ],
         }
     }
@@ -114,6 +117,7 @@ impl FastSignature {
             && self.kind == next.kind
             && self.alignment == next.alignment
             && self.natural == next.natural
+            && self.indents_from_right == next.indents_from_right
             && self.dims == next.dims
     }
 }
@@ -124,11 +128,11 @@ struct CachedEntry {
     key: Box<[u8]>,
     origin: [f64; 2],
     _block: ShapedText,
-    _quote_header: Option<ShapedText>,
+    _headers: Vec<ShapedText>,
     lines: CachedLines,
     backgrounds: Box<[TextBackground]>,
     spoilers: Box<[Frame]>,
-    quote: Option<QuoteBox>,
+    quotes: Box<[QuoteBox]>,
     clip: Option<Frame>,
 }
 
@@ -146,7 +150,7 @@ impl CachedEntry {
             for &spoiler in self.spoilers.iter() {
                 output.spoiler(spoiler)?;
             }
-            if let Some(quote) = self.quote {
+            for &quote in self.quotes.iter() {
                 output.quote(quote)?;
             }
             if let Some(clip) = self.clip {
@@ -173,10 +177,11 @@ impl CachedEntry {
                 ..spoiler
             })?;
         }
-        if let Some(mut quote) = self.quote {
-            quote.frame.x += dx;
-            quote.frame.y += dy;
-            output.quote(quote)?;
+        for &quote in self.quotes.iter() {
+            let mut moved = quote;
+            moved.frame.x += dx;
+            moved.frame.y += dy;
+            output.quote(moved)?;
         }
         if let Some(mut clip) = self.clip {
             clip.x += dx;
@@ -263,19 +268,19 @@ impl PreparedTextCache {
         key: &TextLayerKey<'_>,
         output: &TextOutput<'_>,
         block: ShapedText,
-        quote_header: Option<ShapedText>,
-    ) -> Option<(ShapedText, Option<ShapedText>)> {
+        headers: Vec<ShapedText>,
+    ) -> Option<(ShapedText, Vec<ShapedText>)> {
         let id = key.fast.identity.0;
         if !self.scratch_valid || self.scratch_id != id {
-            return Some((block, quote_header));
+            return Some((block, headers));
         }
         if let Some(existing) = self.entries.get(&id)
             && existing.stamp == self.frame
         {
-            return Some((block, quote_header));
+            return Some((block, headers));
         }
         if self.entries.len() >= MAX_CACHED_ENTRIES && !self.entries.contains_key(&id) {
-            return Some((block, quote_header));
+            return Some((block, headers));
         }
         self.entries.insert(
             id,
@@ -285,11 +290,11 @@ impl PreparedTextCache {
                 key: self.scratch.as_slice().into(),
                 origin: [key.fast.frame.x, key.fast.frame.y],
                 _block: block,
-                _quote_header: quote_header,
+                _headers: headers,
                 lines: CachedLines::from_slice(output.written_lines()),
                 backgrounds: output.written_backgrounds().into(),
                 spoilers: output.written_spoilers().into(),
-                quote: output.current_quote(),
+                quotes: output.written_quotes().into(),
                 clip: output.current_clip(),
             },
         );
@@ -374,7 +379,7 @@ fn push_value(buf: &mut Vec<u8>, values: Values<'_>, value: Value, depth: usize)
 }
 
 fn affects_text(key: u16) -> bool {
-    matches!(key, 0 | 27 | 37 | 54 | 55 | 67 | 125 | 131 | 132 | 134 | 139 | 145 | 149 | 271)
+    matches!(key, 0 | 27 | 37 | 54 | 55 | 67 | 125 | 131 | 132 | 134 | 139 | 145 | 149 | 215 | 271 | 272)
 }
 
 fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
@@ -400,7 +405,7 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
     }
     let mut encode = || -> Option<()> {
         let fast = &key.fast;
-        push(buf, &[fast.kind, fast.alignment as u8, u8::from(fast.natural)])?;
+        push(buf, &[fast.kind, fast.alignment as u8, u8::from(fast.natural), u8::from(fast.indents_from_right)])?;
         let dims = [
             fast.frame.width,
             fast.frame.height,
@@ -412,6 +417,7 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
             fast.color[1],
             fast.color[2],
             fast.color[3],
+            fast.uncovered,
         ];
         for value in dims {
             push(buf, &value.to_bits().to_le_bytes())?;
@@ -476,7 +482,8 @@ mod tests {
             kind: 2,
             alignment: 0,
             natural: false,
-            dims: [100, 20, 0, 0, 100, 20, 0, 0, 0, 1],
+            indents_from_right: false,
+            dims: [100, 20, 0, 0, 100, 20, 0, 0, 0, 1, 0],
         }
     }
 

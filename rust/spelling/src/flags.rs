@@ -297,7 +297,7 @@ impl<'a> FlagSets<'a> {
         ((key.wrapping_mul(0x9E37_79B9)) >> 23) as usize & TINY_MASK
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn set(&mut self, bytes: &'a [u8]) -> Option<u32> {
         if bytes.is_empty() {
             return Some(NONE);
@@ -327,11 +327,16 @@ impl<'a> FlagSets<'a> {
                 return Some(set);
             }
         }
-        let key = (bytes.len() < 8).then(|| {
-            bytes
-                .iter()
-                .fold(1, |key: u64, &byte| key << 8 | u64::from(byte))
-        });
+        let key = match bytes {
+            [a, b, c, d] => Some((1u64 << 32) | u64::from(u32::from_be_bytes([*a, *b, *c, *d]))),
+            [a, b, c, d, e, f] => Some(u64::from_be_bytes([0, 1, *a, *b, *c, *d, *e, *f])),
+            _ if bytes.len() < 8 => Some(
+                bytes
+                    .iter()
+                    .fold(1, |key: u64, &byte| key << 8 | u64::from(byte)),
+            ),
+            _ => None,
+        };
         let found = match key {
             Some(key) => self.short.get(key),
             None => self.known.get(bytes).copied(),

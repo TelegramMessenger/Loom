@@ -2,19 +2,20 @@ use crate::{
     Frame,
     list::{Error, Revision},
     runtime::Snapshot,
+    turns::OpenTurns,
 };
 use loom_raster_3d::Renderer;
 pub use loom_raster_3d::Texture as PanelTexture;
 pub use loom_runtime::display::ShaderGlyphAtlas;
 use loom_runtime::{
-    display::{Effect, Step},
+    display::{Effect, ShaderTexture, Step, TextureFilter, TextureSource},
     layout::tree::Kind,
     model::Value,
     session::Session,
     values::Values,
 };
-pub use loom_scene_3d::{AtlasCell, GlyphAtlas};
-use loom_scene_3d::{DocumentScene, Driver, NoPhysics, Rest, Trust};
+pub use loom_scene_3d::{AtlasCell, FillPicture, GlyphAtlas, ModelLibrary, ModelResource, DocumentScene, Trust};
+use loom_scene_3d::{Driver, FillPictures, NoPhysics, Rest};
 use std::sync::{Arc, Mutex};
 mod world;
 mod ascii;
@@ -22,6 +23,21 @@ pub use ascii::GlyphMask;
 use world::{Live, World};
 
 pub type GlyphAtlasBuilder = fn(&ShaderGlyphAtlas, f64) -> Option<GlyphAtlas>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NamedTexture<'a> {
+    pub consumer: u32,
+    pub id: &'a str,
+    pub is_reduced: bool,
+    pub asset: Option<[f64; 2]>,
+}
+
+#[derive(Default)]
+pub struct ShownTexture {
+    pub picture: Option<FillPicture>,
+    pub is_moving: bool,
+    pub is_awaited: bool,
+}
 
 pub struct SceneImage {
     pub instance: u32,
@@ -165,6 +181,7 @@ struct Retained {
     raster: Renderer,
     ascii: Option<Box<ascii::Pass>>,
     sprites: Vec<String>,
+    models: usize,
     dark: bool,
 }
 
@@ -178,8 +195,13 @@ pub struct DocumentEffect {
 pub struct ScenePictures {
     pub glyph_mask: Option<GlyphMask>,
     pub glyph_atlas: Option<GlyphAtlasBuilder>,
+    pub leaves_files: bool,
+    pub models: Vec<(String, Arc<ModelResource>)>,
     revision: Option<(Revision, u64)>,
     session: Option<u64>,
+    has_scene3d: bool,
+    fills_active: bool,
+    awaits: bool,
     retained: Vec<Retained>,
     scratch: SceneInputs,
     fills: loom_scene_3d::DocumentFills,
@@ -219,6 +241,10 @@ impl ScenePictures {
         self.retained.iter().any(|r| r.raster.refining())
     }
 
+    pub fn awaits(&self) -> bool {
+        self.awaits
+    }
+
     pub fn prepare(&mut self, snapshot: &Snapshot<'_, '_>, scale: f64) -> Result<bool, Error> {
         self.prepare_frame(snapshot, scale, false)
     }
@@ -234,7 +260,7 @@ impl ScenePictures {
         capture: bool,
         panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
     ) -> Result<bool, Error> {
-        self.prepare_with_sprites(snapshot, scale, capture, panel, |_| None)
+        self.prepare_with_sprites(snapshot, scale, capture, panel, |_| None, |_| Ok(None))
     }
 
     fn atlas(&mut self, spec: &ShaderGlyphAtlas, scale: f64) -> Option<GlyphAtlas> {
@@ -262,40 +288,49 @@ impl ScenePictures {
         capture: bool,
         mut panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
         mut sprite: impl FnMut(&str) -> Option<PanelTexture>,
+        mut named_texture: impl FnMut(NamedTexture<'_>) -> Result<Option<ShownTexture>, Error>,
     ) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
         if self.revision == Some(stamp) && !self.retained.iter().any(|r| r.raster.refining()) {
             return Ok(false);
         }
         self.revision = None;
+        self.awaits = false;
         self.images.clear();
         if self.session != Some(snapshot.session_id) {
             self.retained.clear();
             self.fills = Default::default();
             self.effects.clear();
             self.session = Some(snapshot.session_id);
+            self.has_scene3d = snapshot
+                .session
+                .document()
+                .tree
+                .nodes
+                .iter()
+                .any(|node| node.kind == Kind::Scene3D as u8);
+            self.fills_active = false;
         }
         if let Some(scene) = snapshot.display.drawing() {
-            let mut transforms = Vec::new();
-            let mut magnitude = scale;
-            let mut containers = None;
-            self.fills.begin(snapshot.session);
-            for (index, cmd) in scene.commands.iter().enumerate() {
+            if scene.shaders.is_empty() && !self.has_scene3d {
+                if self.fills_active {
+                    self.fills.begin(snapshot.session);
+                    self.fills_active = false;
+                }
+            } else {
+                let mut turns = OpenTurns::default();
+                let mut containers = None;
+                if !scene.shaders.is_empty() || self.fills_active {
+                    self.fills.begin(snapshot.session);
+                    self.fills_active = !scene.shaders.is_empty();
+                }
+                for (index, cmd) in scene.commands.iter().enumerate() {
                 if let Step::Group { effect: Effect::Shader { shader, .. }, .. } = cmd.step {
                     self.keep_effect(snapshot.session, &scene.shaders.get(shader as usize).ok_or(Error::Index)?.name);
                 }
-                while transforms.last().is_some_and(|&(end, _)| end == index) {
-                    if let Some((_, previous)) = transforms.pop() {
-                        magnitude = previous;
-                    }
-                }
-                if let Step::Group { effect, end } = cmd.step
-                    && let Some(t) = scene.flat_turn(effect)
-                {
-                    transforms.push((end as usize, magnitude));
-                    magnitude *= (t.a * t.d - t.b * t.c).abs().sqrt();
-                }
+                turns.enter(scene, index);
                 if let Step::Shader { shell, shader } = cmd.step {
+                    let magnitude = turns.scale(scene, snapshot.layout, scale);
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
                     let size = [shell.frame.width, shell.frame.height];
                     let atlas = program
@@ -303,13 +338,29 @@ impl ScenePictures {
                         .as_ref()
                         .and_then(|spec| self.atlas(spec, scale));
                     let element = snapshot.session.instances().get(cmd.instance as usize).map(|v| v.identity);
-                    if let Some(image) = self.fills.render_with_atlas(
+                    let mut pictures = FillPictures::default();
+                    for (shown, texture) in pictures.shown.iter_mut().zip(&program.textures) {
+                        let Some(ShaderTexture { source, filter, .. }) = texture else { continue };
+                        let (id, asset) = match source {
+                            TextureSource::Element(id) => (id, None),
+                            TextureSource::Asset(name) => (name, Some(FillPicture::asked(size, magnitude))),
+                            TextureSource::Numbers { .. } => continue,
+                        };
+                        let is_reduced = *filter == TextureFilter::Trilinear;
+                        if let Some(found) = named_texture(NamedTexture { consumer: cmd.element, id, is_reduced, asset })? {
+                            *shown = found.picture;
+                            pictures.is_moving |= found.is_moving;
+                            self.awaits |= found.is_awaited;
+                        }
+                    }
+                    if let Some(image) = self.fills.render_with_pictures(
                         snapshot.session,
                         element,
                         program,
                         size,
                         magnitude,
                         atlas.as_ref(),
+                        &pictures,
                     ) {
                         self.images.push(SceneImage {
                             instance: cmd.instance,
@@ -327,6 +378,10 @@ impl ScenePictures {
                 else {
                     continue;
                 };
+                if self.leaves_files && DocumentScene::needs_files(snapshot.session, cmd.instance as usize) {
+                    continue;
+                }
+                let magnitude = turns.scale(scene, snapshot.layout, scale);
                 let Some([width, height]) = dimensions(frame, magnitude) else {
                     continue;
                 };
@@ -365,6 +420,7 @@ impl ScenePictures {
                         raster: Renderer::default(),
                         ascii: None,
                         sprites: Vec::new(),
+                        models: 0,
                         dark: snapshot.layout.theme.dark,
                         world: Arc::new(World(Mutex::new(Live {
                             document: DocumentScene::new(trust),
@@ -372,16 +428,25 @@ impl ScenePictures {
                             size: [0.; 2],
                             moved: false,
                             lively: false,
+                            more: false,
+                            host_ticks: false,
+                            pending: None,
+                            fixed: None,
+                            origin: snapshot.layout.element_origin(cmd.element),
+                            press: None,
+                            hover: String::new(),
                         }))),
                     });
                     self.retained.len() - 1
                 });
                 let state = &mut self.retained[i];
-                if roots.first() == Some(&(cmd.instance as usize)) {
-                    snapshot.session.bind_scene(Arc::downgrade(&state.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>).map_err(|_| Error::Resource)?;
-                }
                 let mut world = state.world.0.lock().map_err(|_| Error::Resource)?;
                 let size = [frame.width as f32, frame.height as f32];
+                for (name, model) in self.models.iter().skip(state.models) {
+                    world.document.model_resource(name, Some(model.clone())).map_err(|_| Error::Resource)?;
+                    world.moved = true;
+                }
+                state.models = self.models.len();
                 let elapsed = world.clock.tick(now);
                 let refine = !std::mem::take(&mut world.moved)
                     && !state.inputs.0.is_empty()
@@ -394,6 +459,7 @@ impl ScenePictures {
                 world.document.driver.glyph_mask = self.glyph_mask;
                 world.document.driver.raster_size = Some([width, height]);
                 world.size = size;
+                world.origin = snapshot.layout.element_origin(cmd.element);
                 let panels: Vec<_> = {
                     let drawn = world
                         .document
@@ -490,24 +556,34 @@ impl ScenePictures {
                         std::mem::swap(&mut state.inputs, &mut self.scratch);
                     }
                 }
-                self.images.push(SceneImage {
-                    instance: cmd.instance,
-                    width,
-                    height,
-                    pixels,
-                });
+                    self.images.push(SceneImage {
+                        instance: cmd.instance,
+                        width,
+                        height,
+                        pixels,
+                    });
+                }
             }
         }
-        self.retained.retain(|r| {
-            self.images.iter().any(|i| {
-                snapshot
-                    .session
-                    .instances()
-                    .get(i.instance as usize)
-                    .is_some_and(|v| v.identity.0 == r.identity)
-            })
-        });
-        self.revision = Some(stamp);
+        if !self.retained.is_empty() {
+            self.retained.retain(|r| {
+                self.images.iter().any(|i| {
+                    snapshot
+                        .session
+                        .instances()
+                        .get(i.instance as usize)
+                        .is_some_and(|v| v.identity.0 == r.identity)
+                })
+            });
+        }
+        if let Some((first, others)) = self.retained.split_first() {
+            snapshot.session.bind_scene(Arc::downgrade(&first.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>).map_err(|_| Error::Resource)?;
+            let more = self.refining() || others.iter().any(|other| {
+                other.world.0.lock().is_ok_and(|w| w.lively && !w.document.driver.paused)
+            });
+            first.world.0.lock().map_err(|_| Error::Resource)?.more = more;
+        }
+        self.revision = (!self.awaits).then_some(stamp);
         Ok(true)
     }
 }

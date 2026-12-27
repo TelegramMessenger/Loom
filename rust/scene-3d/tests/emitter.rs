@@ -333,3 +333,50 @@ fn testExpiryKeepsTheLiveTailInBirthOrder() {
         assert!(e.is_empty());
     }
 }
+
+#[test]
+fn testChunkedFieldsMatchScalarAccelerationBitForBit() {
+    let fields = vec![
+        Field::new("radial", [0., 1., 0.], [0., 1., 0.], 5., None).unwrap(),
+        Field::new("radial", [0., 1., 0.], [0., 1., 0.], 5., Some([2., 2., 2.])).unwrap(),
+        Field::new("vortex", [0., 0., 0.], [0., 1., 0.], 3., None).unwrap(),
+        Field::new("vortex", [0., 0., 0.], [0., 1., 0.], 3., Some([2., 2., 2.])).unwrap(),
+    ];
+    let gravity = [0., -9.8, 0.];
+    let mut e = Emitter::new(&EmitterSpec {
+        gravity,
+        fields: fields.clone(),
+        velocity: [1., 2.],
+        area: [3., 3., 3.],
+        volume: true,
+        ..spec(2000., 5.)
+    });
+    e.advance(0.1, IDENTITY, 200);
+    let before = e.particles();
+    assert_eq!(before.len(), 200);
+    let dt = 1. / 60.;
+    e.advance(dt, IDENTITY, 200);
+    let after = e.particles();
+    for (p0, p1) in before.iter().zip(after.iter()) {
+        let pos = [
+            p0.position[0] + p0.velocity[0] * dt,
+            p0.position[1] + p0.velocity[1] * dt,
+            p0.position[2] + p0.velocity[2] * dt,
+        ];
+        let mut acc = gravity;
+        for &f in &fields {
+            let a = f.acceleration(pos);
+            acc[0] += a[0];
+            acc[1] += a[1];
+            acc[2] += a[2];
+        }
+        let expected = [
+            p0.velocity[0] + acc[0] * dt,
+            p0.velocity[1] + acc[1] * dt,
+            p0.velocity[2] + acc[2] * dt,
+        ];
+        for c in 0..3 {
+            assert_eq!(p1.velocity[c].to_bits(), expected[c].to_bits());
+        }
+    }
+}

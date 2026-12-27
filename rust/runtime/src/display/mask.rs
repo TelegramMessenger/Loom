@@ -8,6 +8,7 @@ pub enum MaskOperand {
         data: Arc<str>,
         outline: Vec<f64>,
         stroke: f64,
+        trim: Option<[f64; 2]>,
         cap: Cap,
         join: Join,
         even_odd: bool,

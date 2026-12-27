@@ -39,6 +39,7 @@ const TRAIL_MAX_COPIES: usize = 18;
 const TRAIL_FALLOFF: f64 = 0.55;
 const TRAIL_CUTOFF: f64 = 0.008;
 const MAX_ATLAS_GLYPHS: usize = 256;
+const MAX_TEXTURE_NAME: usize = 200;
 
 pub type ShaderArguments = [[f32; 4]; SLOTS];
 
@@ -69,13 +70,25 @@ pub enum TextureWrap {
     Zero,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureFilter {
+    Nearest,
+    Linear,
+    Trilinear,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TextureSource {
+    Numbers { width: u32, height: u32, values: Arc<[f32]> },
+    Element(Arc<str>),
+    Asset(Arc<str>),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShaderTexture {
-    pub width: u32,
-    pub height: u32,
+    pub source: TextureSource,
     pub wrap: TextureWrap,
-    pub linear: bool,
-    pub values: Arc<[f32]>,
+    pub filter: TextureFilter,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,15 +246,27 @@ impl ClockSpec {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ShaderPass {
+    pub name: Option<Arc<str>>,
+    pub arguments: ShaderArguments,
+    pub scale: [f32; 2],
+    pub pointer: Option<u8>,
+    pub blur: Option<super::FillBlur>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Shader {
-    name: Arc<str>,
-    arguments: ShaderArguments,
+    pub(super) name: Arc<str>,
+    pub(super) arguments: ShaderArguments,
+    pub(super) animates_arguments: bool,
+    pub(super) glides: bool,
     animated: bool,
     fills: bool,
     still: bool,
     trusted: bool,
     pub is_partial: bool,
-    blurs: Vec<super::FillBlur>,
+    pub(super) passes: Vec<ShaderPass>,
+    pub(super) blurs: Vec<super::FillBlur>,
     clock: Option<ClockSpec>,
     mosaic: Option<(Arc<[f32]>, u32)>,
     textures: [Option<ShaderTexture>; 2],
@@ -255,6 +280,7 @@ pub struct SceneShader {
     pub arguments: ShaderArguments,
     pub seconds: f32,
     pub moving: bool,
+    pub passes: Vec<ShaderPass>,
     pub blurs: Vec<super::FillBlur>,
     pub starts: Vec<f32>,
     pub columns: u32,
@@ -415,7 +441,7 @@ fn exact_usize(values: Values<'_>, value: Value) -> Option<usize> {
     Some(n as usize)
 }
 
-fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTexture, bool)>> {
+fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<ShaderTexture>> {
     let Value::Record(_) = item else {
         return Ok(None);
     };
@@ -432,18 +458,35 @@ fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTextur
         _ => return Ok(None),
     };
     let filter = match fields.find("filter")? {
-        None => "linear",
+        None => TextureFilter::Linear,
         Some(Value::String(id)) => match values.string(id)? {
-            "linear" => "linear",
-            "nearest" => "nearest",
+            "linear" => TextureFilter::Linear,
+            "nearest" => TextureFilter::Nearest,
+            "trilinear" => TextureFilter::Trilinear,
             _ => return Ok(None),
         },
         _ => return Ok(None),
     };
-    for forbidden in ["asset", "element", "glyphs"] {
-        if fields.find(forbidden)?.is_some() {
+    if fields.find("glyphs")?.is_some() {
+        return Ok(None);
+    }
+    let (element, asset) = (fields.find("element")?, fields.find("asset")?);
+    if let Some(named) = element.or(asset) {
+        let Value::String(id) = named else {
             return Ok(None);
+        };
+        let id = values.string(id)?;
+        for forbidden in ["values", "noise", "grid"] {
+            if fields.find(forbidden)?.is_some() {
+                return Ok(None);
+            }
         }
+        let is_named = !id.is_empty() && id.len() <= MAX_TEXTURE_NAME && (element.is_none() || asset.is_none());
+        let source = if element.is_some() { TextureSource::Element } else { TextureSource::Asset };
+        return Ok(is_named.then(|| ShaderTexture { source: source(id.into()), wrap, filter }));
+    }
+    if filter == TextureFilter::Trilinear {
+        return Ok(None);
     }
     if let Some(list) = fields.list("values")? {
         if fields.find("noise")?.is_some() || fields.find("grid")?.is_some() {
@@ -475,16 +518,11 @@ fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTextur
             }
             numbers.push(f);
         }
-        return Ok(Some((
-            ShaderTexture {
-                width: width as u32,
-                height: height as u32,
-                wrap,
-                linear: false,
-                values: Arc::from(numbers),
-            },
-            true,
-        )));
+        return Ok(Some(ShaderTexture {
+            source: TextureSource::Numbers { width: width as u32, height: height as u32, values: numbers.into() },
+            wrap,
+            filter: TextureFilter::Nearest,
+        }));
     }
     if let Some(seed_value) = fields.find("noise")? {
         let Some(seed_n) = values.double(seed_value) else {
@@ -514,16 +552,11 @@ fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTextur
             rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             numbers.push((rng >> 24) as f32 / 255.0);
         }
-        return Ok(Some((
-            ShaderTexture {
-                width: width as u32,
-                height: height as u32,
-                wrap,
-                linear: filter != "nearest",
-                values: Arc::from(numbers),
-            },
-            false,
-        )));
+        return Ok(Some(ShaderTexture {
+            source: TextureSource::Numbers { width: width as u32, height: height as u32, values: numbers.into() },
+            wrap,
+            filter,
+        }));
     }
     Ok(None)
 }
@@ -944,10 +977,10 @@ fn read_textures(
             }
             continue;
         }
-        if let Some((tex, _)) = parse_texture(values, item)? {
-            out[index] = Some(tex);
-        } else {
-            partial = true;
+        match parse_texture(values, item)? {
+            Some(ShaderTexture { source: TextureSource::Element(_) | TextureSource::Asset(_), .. }) if !trusted => {}
+            Some(texture) => out[index] = Some(texture),
+            None => partial = true,
         }
     }
     Ok((out, atlas, partial))
@@ -964,13 +997,13 @@ fn mosaic_values(values: Values<'_>, value: Value, trusted: bool) -> Result<Opti
     if items.is_empty() || items.len() > 2 {
         return Ok(None);
     }
-    let Some((tex, is_values)) = parse_texture(values, items[0])? else {
-        return Ok(None);
-    };
-    if !is_values {
+    if (Fields { values, record: items[0] }).find("values")?.is_none() {
         return Ok(None);
     }
-    Ok(Some((tex.values, tex.width)))
+    let Some(ShaderTexture { source: TextureSource::Numbers { width, values, .. }, .. }) = parse_texture(values, items[0])? else {
+        return Ok(None);
+    };
+    Ok(Some((values, width)))
 }
 
 fn scatter_grid(
@@ -1057,6 +1090,81 @@ fn effect_moves(name: &str) -> bool {
         || !BUILTIN_EFFECTS.contains(&name)
 }
 
+fn read_fill_passes(
+    fields: &Fields<'_>,
+    theme: &mut Theme,
+    limit: f64,
+    trusted: bool,
+) -> Result<(Vec<ShaderPass>, Vec<super::FillBlur>)> {
+    let Some(items) = fields.list("passes")? else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    if items.len() > 8 {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut parsed = Vec::with_capacity(items.len());
+    for &item in items {
+        let nested = Fields {
+            values: fields.values,
+            record: item,
+        };
+        if let Some(Value::String(id)) = nested.find("shader")? {
+            let shader_name = fields.values.string(id)?;
+            if !trusted
+                || shader_name.is_empty()
+                || shader_name.len() > 200
+                || nested.find("blur")?.is_some()
+                || nested.find("edge")?.is_some()
+                || nested.find("within")?.is_some()
+                || nested.find("linear")?.is_some()
+            {
+                return Ok((Vec::new(), Vec::new()));
+            }
+            let scale = match nested.find("scale")? {
+                None | Some(Value::Null) => [1.0_f32; 2],
+                Some(v) => {
+                    let Some(axes) = super::fill_blur::axes(fields.values, v) else {
+                        return Ok((Vec::new(), Vec::new()));
+                    };
+                    axes.map(|s| s.clamp(0.125, 1.0) as f32)
+                }
+            };
+            let pointer = match nested.find("pointer")? {
+                None | Some(Value::Null) => None,
+                Some(v) => match fields.values.integer(v) {
+                    Some(slot) if (0..8).contains(&slot) => Some(slot as u8),
+                    _ => return Ok((Vec::new(), Vec::new())),
+                },
+            };
+            let args = arguments(&nested, theme, limit)?;
+            parsed.push(ShaderPass {
+                name: Some(Arc::from(shader_name)),
+                arguments: args,
+                scale,
+                pointer,
+                blur: None,
+            });
+        } else if let Some(blur) = super::fill_blur::pass(fields.values, item) {
+            parsed.push(ShaderPass {
+                name: None,
+                arguments: Default::default(),
+                scale: blur.scale,
+                pointer: None,
+                blur: Some(blur),
+            });
+        } else {
+            return Ok((Vec::new(), Vec::new()));
+        }
+    }
+    let own = parsed
+        .iter()
+        .rposition(|p| p.name.is_some())
+        .map_or(0, |i| i + 1);
+    let blurs = parsed[own..].iter().filter_map(|p| p.blur).collect();
+    parsed.truncate(own);
+    Ok((parsed, blurs))
+}
+
 impl Shader {
     pub(super) fn read(
         fields: &Fields<'_>,
@@ -1092,8 +1200,8 @@ impl Shader {
         if !fills && has_instances {
             return Ok(None);
         }
-        let blurs = if fills {
-            super::fill_blur::trailing(fields)?
+        let (passes, blurs) = if fills {
+            read_fill_passes(fields, theme, limit, trusted)?
         } else {
             let Some(passes) = super::fill_blur::effect_passes(fields)? else {
                 return Ok(None);
@@ -1101,7 +1209,7 @@ impl Shader {
             if name == "identity" && passes.is_empty() {
                 return Ok(None);
             }
-            passes
+            (Vec::new(), passes)
         };
         let clock = match fields.find("clock")? {
             Some(v) if v != Value::Null => ClockSpec::read(fields.values, v)?,
@@ -1130,7 +1238,7 @@ impl Shader {
         } else {
             None
         };
-        let mut is_partial = truthy("animatesArgs")? || given("place")?;
+        let mut is_partial = given("place")?;
         if fills {
             is_partial |= (has_instances && instances.is_none()) || given("passes")? || partial_textures;
         } else if name != "mosaic" {
@@ -1146,10 +1254,13 @@ impl Shader {
         Ok(Some(Self {
             name: name.into(),
             arguments: arguments(fields, theme, clamped_limit)?,
+            animates_arguments: truthy("animatesArgs")?,
+            glides: false,
             animated: truthy("animated")? && !(fills && name == "gradient"),
             fills,
             still: truthy("still")?,
             trusted,
+            passes,
             blurs,
             clock,
             mosaic,
@@ -1160,13 +1271,28 @@ impl Shader {
         }))
     }
 
-    pub(super) fn argument(&self, slot: usize) -> [f32; 4] {
-        self.arguments.get(slot).copied().unwrap_or_default()
+    pub(super) fn can_glide(&self) -> bool {
+        self.animates_arguments || !self.passes.is_empty() || !self.blurs.is_empty()
+    }
+
+    pub(super) fn needs_argument(&self, slot: usize, value: [f32; 4]) -> bool {
+        self.arguments.get(slot).copied().unwrap_or_default() != value
+            || self.passes.iter().any(|pass| {
+                pass.pointer.is_some_and(|p| usize::from(p) == slot)
+                    && pass.arguments.get(slot).copied().unwrap_or_default() != value
+            })
     }
 
     pub(super) fn set_argument(&mut self, slot: usize, value: [f32; 4]) {
         if let Some(argument) = self.arguments.get_mut(slot) {
             *argument = value;
+        }
+        for pass in &mut self.passes {
+            if pass.pointer.is_some_and(|p| usize::from(p) == slot)
+                && let Some(argument) = pass.arguments.get_mut(slot)
+            {
+                *argument = value;
+            }
         }
     }
 
@@ -1192,7 +1318,7 @@ impl Shader {
         } else if let Some(wait) = wake {
             pen.again(wait);
         }
-        let seconds = if self.still && !moving {
+        let seconds = if self.still && !self.animated && !self.glides {
             0.0
         } else {
             (elapsed % LOOP) as f32
@@ -1201,7 +1327,8 @@ impl Shader {
             name: self.name.clone(),
             arguments: self.arguments,
             seconds,
-            moving,
+            moving: moving || self.glides,
+            passes: self.passes.clone(),
             blurs: self.blurs.clone(),
             starts: Vec::new(),
             columns: 0,
@@ -1221,7 +1348,7 @@ impl Shader {
         if name == "mosaic" && moves && self.animated && frame.reduces_motion {
             return;
         }
-        if name == "grayscale" && self.blurs.is_empty() && self.arguments[0][0] <= 0.0 {
+        if name == "grayscale" && self.blurs.is_empty() && !self.glides && self.arguments[0][0] <= 0.0 {
             return;
         }
         let (starts, columns) = match name {
@@ -1280,7 +1407,8 @@ impl Shader {
             name: self.name.clone(),
             arguments: self.arguments,
             seconds,
-            moving,
+            moving: moving || self.glides,
+            passes: Vec::new(),
             blurs: self.blurs.clone(),
             starts,
             columns,
@@ -1326,6 +1454,59 @@ mod tests {
         assert!(anchor.has_pending_transition(11.0));
         assert!((anchor.time(13.5) - 4.5).abs() < 1e-9);
         assert!(!anchor.has_pending_transition(13.5));
+    }
+
+    #[test]
+    fn a_texture_names_another_element_with_its_wrap_and_filter() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let mut read = |fields: &[(&str, Input<'_>)], trusted| {
+            let list = Input::List(&[Input::Record(fields)]).value(&constants, &mut arena).unwrap();
+            let ([first, _], _, partial) = read_textures(Values { constants: &constants, arena: &arena }, list, trusted).unwrap();
+            (first, partial)
+        };
+        let base = ("element", Input::Text("base"));
+        let made = |wrap, filter| ShaderTexture { source: TextureSource::Element("base".into()), wrap, filter };
+        assert_eq!(read(&[base], true), (Some(made(TextureWrap::Clamp, TextureFilter::Linear)), false));
+        let full = [base, ("wrap", Input::Text("zero")), ("filter", Input::Text("trilinear"))];
+        assert_eq!(read(&full, true), (Some(made(TextureWrap::Zero, TextureFilter::Trilinear)), false));
+        assert_eq!(read(&full, false), (None, false));
+        let long = "e".repeat(201);
+        for wrong in [
+            vec![("element", Input::Text(""))],
+            vec![("element", Input::Text(&long))],
+            vec![("element", Input::Int(1))],
+            vec![base, ("noise", Input::Int(1))],
+            vec![base, ("asset", Input::Text("photo"))],
+            vec![base, ("filter", Input::Text("smooth"))],
+            vec![("noise", Input::Int(1)), ("width", Input::Int(2)), ("height", Input::Int(2)), ("filter", Input::Text("trilinear"))],
+        ] {
+            assert_eq!(read(&wrong, true), (None, true));
+        }
+    }
+
+    #[test]
+    fn a_texture_names_a_picture_of_the_app() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let mut read = |fields: &[(&str, Input<'_>)], trusted| {
+            let list = Input::List(&[Input::Record(fields)]).value(&constants, &mut arena).unwrap();
+            let ([first, _], _, partial) = read_textures(Values { constants: &constants, arena: &arena }, list, trusted).unwrap();
+            (first, partial)
+        };
+        let gift = [("asset", Input::Text("giftSymbol:7")), ("wrap", Input::Text("repeat")), ("filter", Input::Text("trilinear"))];
+        let made = ShaderTexture {
+            source: TextureSource::Asset("giftSymbol:7".into()),
+            wrap: TextureWrap::Repeat,
+            filter: TextureFilter::Trilinear,
+        };
+        assert_eq!(read(&gift, true), (Some(made), false));
+        assert_eq!(read(&gift, false), (None, false));
+        let long = "e".repeat(201);
+        for name in [Input::Text(""), Input::Text(&long), Input::Int(1)] {
+            assert_eq!(read(&[("asset", name)], true), (None, true));
+        }
+        assert_eq!(read(&[gift[0], ("noise", Input::Int(1))], true), (None, true));
     }
 
     #[test]
@@ -1428,5 +1609,54 @@ mod tests {
         let (_, untrusted_atlas, untrusted_partial) = read_textures(values, textures, false).unwrap();
         assert!(untrusted_atlas.is_none());
         assert!(untrusted_partial);
+    }
+
+    #[test]
+    fn shader_passes_preserve_shader_steps_and_update_pointer_slot() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let record = Input::Record(&[
+            ("value", Input::Text("walletCardClear")),
+            ("fill", Input::Bool(true)),
+            (
+                "passes",
+                Input::List(&[
+                    Input::Record(&[
+                        ("shader", Input::Text("walletCardBevel")),
+                        ("scale", Input::Double(0.25)),
+                        (
+                            "args",
+                            Input::List(&[
+                                Input::Double(1.0),
+                                Input::Double(2.0),
+                                Input::Double(0.0),
+                                Input::Double(0.0),
+                            ]),
+                        ),
+                        ("pointer", Input::Int(0)),
+                    ]),
+                    Input::Record(&[("blur", Input::Double(8.0))]),
+                ]),
+            ),
+        ])
+        .value(&constants, &mut arena)
+        .unwrap();
+        let values = Values { constants: &constants, arena: &arena };
+        let fields = Fields { values, record };
+        let mut theme = Theme::standard(false);
+        let mut shader = Shader::read(&fields, record, Kind::Rect, &mut theme, 128.0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(shader.passes.len(), 1);
+        assert_eq!(shader.passes[0].name.as_deref(), Some("walletCardBevel"));
+        assert_eq!(shader.passes[0].scale, [0.25, 0.25]);
+        assert_eq!(shader.passes[0].pointer, Some(0));
+        assert_eq!(shader.passes[0].arguments[0], [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(shader.passes[0].arguments[1], [2.0, 0.0, 0.0, 0.0]);
+        assert_eq!(shader.blurs.len(), 1);
+        assert!(shader.needs_argument(0, [0.0, 0.0, 0.0, 0.0]));
+        shader.set_argument(0, [0.4, -0.2, 0.0, 0.0]);
+        assert_eq!(shader.passes[0].arguments[0], [0.4, -0.2, 0.0, 0.0]);
+        assert!(!shader.needs_argument(0, [0.4, -0.2, 0.0, 0.0]));
     }
 }

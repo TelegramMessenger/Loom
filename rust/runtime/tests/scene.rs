@@ -6,6 +6,7 @@ use loom_runtime::display::{
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
+use loom_runtime::layout::tree::Kind;
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
 use loom_runtime::model::{SlotId, Trust};
 use loom_runtime::session::{Event, Input, Session};
@@ -232,6 +233,7 @@ fn mask_groups_keep_path_image_and_animation_operands_through_edits() {
     assert_eq!(
         operand(&page, MaskKind::Path),
         MaskOperand::Path {
+            trim: None,
             data: "M0,0 L10,10".into(),
             outline: vec![4.],
             stroke: 0.,
@@ -815,4 +817,37 @@ fn chart_legend_and_grouped_axis_ticks_match_swift_rules() {
     let chart = source.stroke_chart(bounds, 2., false).unwrap().unwrap();
     assert!(!chart.vertical.is_empty());
     assert!(chart.vertical.iter().all(|(_, label, _, _)| !label.contains(',')));
+}
+
+#[test]
+fn a_cube_turns_its_first_two_children_and_draws_only_those_that_face_the_viewer() {
+    let bytes = hex_bytes(include_str!("fixtures/cube-sides.txt"));
+    let mut page = Page::open(&bytes);
+    fn sides(page: &Page<'_>) -> Vec<u32> {
+        let commands = page.scene.commands.iter();
+        commands.filter(|command| matches!(command.step, Step::Control { kind: Kind::Media, .. })).map(|command| command.element).collect()
+    }
+    fn turned(page: &Page<'_>) -> Vec<u32> {
+        let groups = page.groups().into_iter();
+        groups.filter(|(_, effect, _)| matches!(effect, Effect::Project { .. })).map(|(element, ..)| element).collect()
+    }
+    let rest = sides(&page);
+    let &[front, third] = &rest[..] else { panic!("two pictures at rest: {rest:?}") };
+    page.set(0, Input::Double(0.01));
+    assert_eq!(sides(&page), [front, third]);
+    page.set(0, Input::Double(0.5));
+    let half = sides(&page);
+    assert_eq!((half.len(), half[0], half[2]), (3, front, third));
+    assert_eq!(turned(&page), half[..2]);
+    page.set(0, Input::Double(0.99));
+    assert_eq!(sides(&page), [half[1], third]);
+    page.set(2, Input::Bool(false));
+    assert_eq!(sides(&page), half);
+    page.set(2, Input::Bool(true));
+    page.set(4, Input::Int(1));
+    assert!(sides(&page).is_empty());
+    page.set(0, Input::Double(0.5));
+    assert_eq!((sides(&page), turned(&page)), (vec![front], vec![front]));
+    page.set(4, Input::Int(0));
+    assert!(sides(&page).is_empty() && turned(&page).is_empty());
 }

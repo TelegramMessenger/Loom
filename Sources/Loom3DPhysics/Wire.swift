@@ -538,17 +538,12 @@ enum P3FFI {
     }
 
     static func worldExec(_ handle: UInt64, input: [UInt8], out: inout [UInt8]) -> Int {
-        if out.isEmpty {
-            out = [UInt8](repeating: 0, count: 1024)
-        }
-        var outLen = 0
-        var rc = loom_physics_world_exec(handle, input, input.count, &out, out.count, &outLen)
-        if rc == Int32(LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL) {
-            let needed = max(outLen, out.count * 2)
-            out.append(contentsOf: repeatElement(0, count: needed - out.count))
-            rc = loom_physics_world_read_out(handle, &out, out.count, &outLen)
-        }
-        return rc == Int32(LOOM_PHYSICS_OK) ? outLen : 0
+        var length = loom_physics_world_update(handle, input, input.count, &out, out.count)
+        guard length > out.count else { return length }
+        let needed = max(length, out.count * 2)
+        out.append(contentsOf: repeatElement(0, count: needed - out.count))
+        let rc = loom_physics_world_read_out(handle, &out, out.count, &length)
+        return rc == Int32(LOOM_PHYSICS_OK) ? length : 0
     }
 
     static func statelessExec(_ input: [UInt8], initialCapacity: Int = 4096) -> ([UInt8], Int) {

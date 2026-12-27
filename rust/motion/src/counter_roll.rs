@@ -8,8 +8,8 @@ pub const COUNTER_ROLL: Curve = Curve {
     duration: 0.42,
     delay: 0.,
 };
-const RISE: f64 = 0.6;
-const LEAST_SCALE: f64 = 0.3;
+pub(crate) const RISE: f64 = 0.6;
+pub(crate) const LEAST_SCALE: f64 = 0.3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContentPose {

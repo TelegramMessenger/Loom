@@ -16,11 +16,12 @@ use std::{
 };
 
 pub(super) const FORMAT_OPS: &[u8] = &[
-    55, 56, 57, 58, 59, 60, 66, 67, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106,
+    55, 56, 57, 58, 59, 60, 66, 67, 75, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106,
 ];
 
 const HOSTED_OPS: &[u8] = &[
-    13, 55, 56, 57, 58, 59, 60, 61, 65, 66, 67, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106, 107, 112,
+    13, 55, 56, 57, 58, 59, 60, 61, 63, 65, 66, 67, 75, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106, 107,
+    112,
 ];
 
 pub(super) struct Replies<'a> {
@@ -56,13 +57,14 @@ struct Pending {
 
 #[derive(Default)]
 pub(super) struct Library {
+    leased: Mutex<std::collections::HashSet<u64>>,
     formatter: bool,
     answers: std::sync::RwLock<HashMap<Vec<u8>, Vec<u8>>>,
     pending: Option<Mutex<Pending>>,
     asker: Option<Asker>,
 }
 
-fn input(w: &mut Writer, v: Input<'_>) -> Option<()> {
+pub(super) fn input(w: &mut Writer, v: Input<'_>) -> Option<()> {
     match v {
         Input::Null => w.byte(0),
         Input::Bool(b) => w.byte(if b { 2 } else { 1 }),
@@ -107,8 +109,9 @@ impl Library {
     pub(super) fn environment(
         self: &std::sync::Arc<Self>,
     ) -> loom_runtime::environment::Environment<'static> {
-        let environment =
-            loom_runtime::environment::Environment::default().with_library_host(self.clone());
+        let environment = loom_runtime::environment::Environment::default()
+            .with_table()
+            .with_library_host(self.clone());
         if self.asker.is_some() {
             environment.with_owned_fact_host(HOSTED_OPS, self.clone())
         } else if self.formatter {
@@ -143,9 +146,11 @@ impl Library {
                     .try_for_each(|&arg| request.value(call.values(), arg, 0))
             })
             .ok_or(Error::Limit("host request"))?;
-        match asker.ask(kind, request.0) {
-            Some(answer) => packet(&answer, |input| Some(call.answer(input)))
-                .ok_or(Error::InvalidReference)?,
+        match asker.ask_with(kind, &mut request.0, |answer| {
+            Some(packet(answer, |input| Some(call.answer(input))))
+        }) {
+            Some(Some(res)) => res,
+            Some(None) => Err(Error::InvalidReference),
             None => Ok(()),
         }
     }
@@ -259,7 +264,27 @@ impl Library {
     }
 }
 
+impl Library {
+    pub(super) fn released_rows(&self, session: &loom_runtime::session::Session<'_>, nodes: &[u32]) -> Option<Vec<u64>> {
+        let mut held = self.leased.lock().ok()?;
+        let live: std::collections::HashSet<_> = session.instances().iter().filter(|i| i.kind == 19 && nodes.contains(&i.node.0)).map(|i| i.identity.0).collect();
+        let gone = held.difference(&live).copied().collect();
+        held.retain(|id| live.contains(id));
+        Some(gone)
+    }
+}
+
 impl LibraryHost for Library {
+    fn prepare_row(&self, node: u32, row: u64, key: Value, item: Value, values: Values<'_>) -> Result<()> {
+        let Some(asker) = self.asker else { return Err(Error::InvalidReference) };
+        if self.leased.lock().map_err(|_| Error::PageFault)?.contains(&row) { return Ok(()) }
+        let mut w = Writer(Vec::new());
+        w.u32(node).and_then(|_| w.put(&row.to_le_bytes())).and_then(|_| w.value(values, key, 0)).and_then(|_| w.value(values, item, 0)).ok_or(Error::Limit("host row"))?;
+        if asker.ask_with(super::host::ROW_PREPARE, &mut w.0, |reply| (reply == [1]).then_some(())).is_none() { return Err(Error::InvalidReference) }
+        self.leased.lock().map_err(|_| Error::PageFault)?.insert(row);
+        Ok(())
+    }
+
     fn resolve(&self, name: &str, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()> {
         if self.asker.is_some() {
             return self.ask(FUNCTION, |w| w.string(name), args, call);
@@ -323,4 +348,19 @@ impl FactHost for Library {
     fn resolve(&self, _: Values<'_>, _: &[Query<'_>]) -> Result<Vec<Answer<'_>>> {
         Err(Error::InvalidReference)
     }
+}
+
+#[test]
+fn accepts_native_cube_roots_for_oklch() {
+    let rgb = Input::List(&[Input::Int(0); 3]);
+    let row = [
+        Input::Int(75),
+        Input::List(&[rgb]),
+        Input::List(&[Input::Double(0.0); 6]),
+    ];
+    let replies = Replies {
+        named: &[],
+        formats: Some(&[Input::List(&row)]),
+    };
+    assert!(Library::new(replies, false).is_some());
 }

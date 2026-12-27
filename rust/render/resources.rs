@@ -124,6 +124,12 @@ pub struct TextPiece {
 }
 
 impl ShapedText {
+    pub(super) fn become_piece(&mut self, mut piece: TextPiece) {
+        if piece.handle != 0 {
+            std::mem::swap(&mut self.handle, &mut piece.handle);
+        }
+    }
+
     pub fn piece(&self, bytes: TableRange, token: bool) -> Result<TextPiece, Error> {
         let piece = text::loom_text_piece(self.handle, bytes.start, end(bytes)?, token);
         Ok(TextPiece {
@@ -350,3 +356,4 @@ pub use loom_render::text::{FirstLineIndent, LineGrid, TextAnswer, TextHost, Tex
 pub use measured::Measured;
 
 pub use media::named_pictures::NamedPictures;
+pub use media::media_players::MediaPlayers;

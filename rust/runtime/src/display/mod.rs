@@ -1,4 +1,11 @@
+mod answers;
+pub(crate) use answers::Answers;
+mod signs;
+pub use signs::Sign;
+pub(crate) use signs::Signs;
 mod counters;
+mod cube;
+pub(crate) use cube::Cubes;
 pub(crate) use counters::Counters;
 mod image_fade;
 pub(crate) use image_fade::ImageFades;
@@ -6,17 +13,25 @@ mod swaps;
 pub use swaps::{Edge, Motion as SwapMotion, Swap, SwapMove, SwapPart, SwapPose};
 pub(crate) use swaps::{Swaps, Watched};
 mod text_morph;
-pub use text_morph::{TextMorph, GlyphPose};
+pub use text_morph::TextMorph;
 pub(crate) use text_morph::TextMorphs;
 mod text_path;
 pub use text_path::TextPath;
 pub(crate) use text_path::TextPaths;
+mod uncover;
+pub(crate) use uncover::{Hidden, UncoveredTexts};
+mod text_roll;
+pub use text_roll::TextRoll;
+pub(crate) use text_roll::TextRolls;
 mod fill_blur;
 pub use fill_blur::FillBlur;
 pub(crate) mod pointer_tilt;
 mod voice_blob;
 pub mod glass_wave;
 mod fire_timer;
+mod code_digits;
+pub use code_digits::{CodeFieldDigit, CodeFieldSample};
+pub(crate) use code_digits::DecimalCharacters;
 mod color_picker;
 mod radial;
 pub use radial::PlacedIcon;
@@ -26,10 +41,10 @@ pub use morphology::{AlphaFilter, Morphology};
 mod ink;
 pub use ink::{InkPlan, InkStep};
 mod backdrop;
-pub use backdrop::{BackdropFilter, Fade};
+pub use backdrop::{BackdropFilter, Cover, Fade};
 pub use effects::Replicas;
 mod pie;
-pub use pie::PieLabels;
+pub use pie::{PieBubble, PieLabels, PieParticle, PieParticlePlacement, pie_particle_places};
 mod chart;
 pub(crate) use chart::StepScales;
 pub(crate) mod chart_loading;
@@ -45,9 +60,14 @@ pub use flight::FlightGroup;
 mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
-pub use element_transition::{Departure, ExitGroups, ExitSample};
-pub use keyframes::ExitOpacity;
+pub use element_transition::{Departure, ExitGroups, Exits, ExitPlacementSample, ExitSample, ExitShadowSample, ExitSource};
+pub use keyframes::{ExitOpacity, ExitScale};
+pub(crate) use element_transition::Partings;
+pub use motion::{ExitColor, ExitSlides, Slid};
+pub use voice_blob::LeavingWave;
 mod keyframes;
+mod loops;
+pub use loops::{Loop, LoopPart};
 mod letters;
 pub use letters::ShownLetters;
 mod rect_mask;
@@ -59,12 +79,20 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+mod scroll_path;
+pub(crate) use scroll_path::PathShift;
+pub use scroll_path::ScrollPath;
 pub(crate) use scene::sprite::Note as SpriteNote;
 pub(crate) use scene::physics::events::{Heard as PhysicsHeard, advance as advance_physics};
 mod linear_bar;
 mod slider;
 mod segments;
 pub use segments::SegmentTitles;
+mod segment_icons;
+pub use segment_icons::SegmentIcon;
+mod tab_group;
+pub use tab_group::TabLook;
+pub(crate) use tab_group::Tabs;
 mod toggle;
 mod infinite;
 mod spinner;
@@ -74,22 +102,25 @@ mod sparks;
 mod media_dust;
 pub use media_dust::Speck;
 mod shader;
+mod shader_glide;
 mod shimmer;
 mod space;
 mod theme;
 mod defaults;
+mod depth;
 mod naps;
 pub(crate) use naps::Naps;
 pub(crate) use defaults::Defaults;
-mod timing;
+pub(crate) mod timing;
 mod update;
+mod view_clock;
 mod wallpaper;
 
 pub use affine::Affine;
 pub use effects::{Shape, Shades, Cap, Join, MaskKind, Mixing};
 pub(crate) use effects::Effects;
 pub use motion::{Shown, ShownShadow, Stage, Tone, Turn};
-pub(crate) use motion::Movers;
+pub(crate) use motion::{FRAME, Movers};
 pub(crate) use list::{Reach, crossing};
 pub use list::{Display, DisplayLayer, Grid, Op};
 pub use paint::{Paint, Pose};
@@ -99,7 +130,8 @@ pub use scene::{
 };
 pub(crate) use scene::EffectTable;
 pub use shader::{
-    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderTexture, TextureWrap, effect_reach,
+    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderPass, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
+    effect_reach,
 };
 pub use space::GradientSpace;
 pub(crate) use space::GradientSpaces;
@@ -108,8 +140,41 @@ pub use timing::MotionLimits;
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
 
 impl crate::layout::page::PageLayout {
-    pub fn vector_trim(&self, element: u32) -> Option<[f64; 2]> {
-        self.movers.shown(element).and_then(|shown| shown.trim)
-            .or_else(|| self.effects.get(&element)?.line.trim)
+    pub fn displaces_backdrop(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.bends_below)
     }
+
+    pub fn vector_stroke(&self, element: u32) -> VectorStroke<'_> {
+        let line = self.effects.get(&element).map(|effects| effects.line());
+        let shown = self.movers.shown(element);
+        let width = shown.and_then(|shown| shown.line_width);
+        VectorStroke {
+            moves: width.is_some() || shown.is_some_and(|shown| shown.phase.is_some()),
+            trim: shown.and_then(|shown| shown.trim).or(line.and_then(|line| line.trim)),
+            dash: line.map_or(&[], |line| &line.dash),
+            phase: shown.and_then(|shown| shown.phase).or(line.map(|line| line.phase)).unwrap_or(0.0),
+            width,
+            cap: line.and_then(|line| line.cap),
+            join: line.and_then(|line| line.join),
+        }
+    }
+
+    pub fn moving_corners(&self, element: u32) -> Option<([f64; 4], bool)> {
+        let motion::Radii { values, smooth } = match self.matching.arriving_corners(element) {
+            Some(corners) => corners,
+            None => self.movers.shown(element)?.corners(),
+        };
+        Some((values, smooth))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VectorStroke<'a> {
+    pub moves: bool,
+    pub trim: Option<[f64; 2]>,
+    pub dash: &'a [f64],
+    pub phase: f64,
+    pub width: Option<f64>,
+    pub cap: Option<Cap>,
+    pub join: Option<Join>,
 }

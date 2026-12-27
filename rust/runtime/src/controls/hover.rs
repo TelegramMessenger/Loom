@@ -4,6 +4,158 @@ pub const HAND: &str = "pointingHand";
 pub const BEAM: &str = "iBeam";
 pub const UNTRUSTED_MAX_FPS: f64 = 30.;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorName {
+    Arrow,
+    PointingHand,
+    IBeam,
+    IBeamVertical,
+    Crosshair,
+    OpenHand,
+    ClosedHand,
+    ResizeLeftRight,
+    ResizeUpDown,
+    ResizeLeft,
+    ResizeRight,
+    ResizeUp,
+    ResizeDown,
+    ResizeNorthWestSouthEast,
+    ResizeNorthEastSouthWest,
+    OperationNotAllowed,
+    DragCopy,
+    DragLink,
+    ContextualMenu,
+    DisappearingItem,
+}
+
+impl CursorName {
+    pub const ALL: [Self; 20] = [
+        Self::Arrow,
+        Self::PointingHand,
+        Self::IBeam,
+        Self::IBeamVertical,
+        Self::Crosshair,
+        Self::OpenHand,
+        Self::ClosedHand,
+        Self::ResizeLeftRight,
+        Self::ResizeUpDown,
+        Self::ResizeLeft,
+        Self::ResizeRight,
+        Self::ResizeUp,
+        Self::ResizeDown,
+        Self::ResizeNorthWestSouthEast,
+        Self::ResizeNorthEastSouthWest,
+        Self::OperationNotAllowed,
+        Self::DragCopy,
+        Self::DragLink,
+        Self::ContextualMenu,
+        Self::DisappearingItem,
+    ];
+
+    pub const COMPLETION_NAMES: [&'static str; 17] = [
+        "arrow",
+        "pointingHand",
+        "iBeam",
+        "iBeamVertical",
+        "crosshair",
+        "openHand",
+        "closedHand",
+        "resizeLeftRight",
+        "resizeUpDown",
+        "resizeLeft",
+        "resizeRight",
+        "resizeUp",
+        "resizeDown",
+        "operationNotAllowed",
+        "dragCopy",
+        "dragLink",
+        "contextualMenu",
+    ];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "pointer" | "hand" | "pointingHand" => Some(Self::PointingHand),
+            "text" | "ibeam" | "iBeam" => Some(Self::IBeam),
+            "ew" | "resizeHorizontal" | "resizeLeftRight" => Some(Self::ResizeLeftRight),
+            "resizeVertical" | "resizeUpDown" => Some(Self::ResizeUpDown),
+            "arrow" => Some(Self::Arrow),
+            "iBeamVertical" => Some(Self::IBeamVertical),
+            "crosshair" => Some(Self::Crosshair),
+            "openHand" => Some(Self::OpenHand),
+            "closedHand" => Some(Self::ClosedHand),
+            "resizeLeft" => Some(Self::ResizeLeft),
+            "resizeRight" => Some(Self::ResizeRight),
+            "resizeUp" => Some(Self::ResizeUp),
+            "resizeDown" => Some(Self::ResizeDown),
+            "resizeNorthWestSouthEast" => Some(Self::ResizeNorthWestSouthEast),
+            "resizeNorthEastSouthWest" => Some(Self::ResizeNorthEastSouthWest),
+            "operationNotAllowed" => Some(Self::OperationNotAllowed),
+            "dragCopy" => Some(Self::DragCopy),
+            "dragLink" => Some(Self::DragLink),
+            "contextualMenu" => Some(Self::ContextualMenu),
+            "disappearingItem" => Some(Self::DisappearingItem),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Arrow => "arrow",
+            Self::PointingHand => "pointingHand",
+            Self::IBeam => "iBeam",
+            Self::IBeamVertical => "iBeamVertical",
+            Self::Crosshair => "crosshair",
+            Self::OpenHand => "openHand",
+            Self::ClosedHand => "closedHand",
+            Self::ResizeLeftRight => "resizeLeftRight",
+            Self::ResizeUpDown => "resizeUpDown",
+            Self::ResizeLeft => "resizeLeft",
+            Self::ResizeRight => "resizeRight",
+            Self::ResizeUp => "resizeUp",
+            Self::ResizeDown => "resizeDown",
+            Self::ResizeNorthWestSouthEast => "resizeNorthWestSouthEast",
+            Self::ResizeNorthEastSouthWest => "resizeNorthEastSouthWest",
+            Self::OperationNotAllowed => "operationNotAllowed",
+            Self::DragCopy => "dragCopy",
+            Self::DragLink => "dragLink",
+            Self::ContextualMenu => "contextualMenu",
+            Self::DisappearingItem => "disappearingItem",
+        }
+    }
+
+    pub fn kind(self) -> u32 {
+        match self {
+            Self::Arrow | Self::DisappearingItem => 0,
+            Self::PointingHand => 1,
+            Self::IBeam => 2,
+            Self::ResizeLeftRight => 3,
+            Self::ResizeUpDown => 4,
+            Self::OpenHand => 5,
+            Self::ClosedHand => 6,
+            Self::Crosshair => 7,
+            Self::OperationNotAllowed => 8,
+            Self::DragCopy => 9,
+            Self::ContextualMenu => 10,
+            Self::ResizeNorthWestSouthEast => 11,
+            Self::ResizeNorthEastSouthWest => 12,
+            Self::ResizeLeft => 13,
+            Self::ResizeRight => 14,
+            Self::ResizeUp => 15,
+            Self::ResizeDown => 16,
+            Self::IBeamVertical => 17,
+            Self::DragLink => 18,
+        }
+    }
+}
+
+pub fn cursor_kind(name: &str) -> u32 {
+    CursorName::parse(name).map_or(0, CursorName::kind)
+}
+
+pub fn text_action(name: Option<&str>) -> Option<&str> {
+    name.map(|n| if CursorName::parse(n).is_some() { n } else { HAND })
+}
+
 pub fn over_text<'a>(
     concealed: bool,
     action: impl FnOnce() -> Option<&'a str>,
@@ -14,7 +166,7 @@ pub fn over_text<'a>(
     if concealed {
         return Some(HAND);
     }
-    if let Some(shape) = action() {
+    if let Some(shape) = text_action(action()) {
         return Some(shape);
     }
     if link() {
@@ -168,13 +320,14 @@ mod tests {
     use super::super::pointer::{HoverCandidate, HoverTargets};
     use super::*;
     #[test]
-    fn each_question_is_answered_by_first_enabled_except_chart() {
-        let mut h = HoverTargets::new(63);
+    fn each_question_is_answered_by_first_enabled_except_chart_and_tooltip() {
+        let mut h = HoverTargets::new(127);
         h.take(HoverCandidate {
             instance: 1,
             action: true,
             color: true,
             chart: true,
+            tooltip: true,
             disabled: true,
             ..Default::default()
         });
@@ -188,14 +341,15 @@ mod tests {
             color: true,
             action: true,
             chart: true,
+            tooltip: true,
             ..Default::default()
         });
         assert_eq!(
             h.targets.map(|o| o.map(|c| c.instance)),
-            [Some(3), Some(2), None, None, None, Some(1)]
+            [Some(3), Some(2), None, None, None, Some(1), Some(1)]
         );
         assert!(!h.complete());
-        for i in 0..6 {
+        for i in 0..7 {
             let mut h = HoverTargets::new(1 << i);
             h.take(HoverCandidate {
                 instance: 7,
@@ -206,6 +360,7 @@ mod tests {
                 content: true,
                 segments: true,
                 chart: true,
+                tooltip: true,
                 ..Default::default()
             });
             assert!(h.complete());
@@ -319,6 +474,54 @@ mod tests {
         assert_eq!(c.receiver(2, Event::Drag, || panic!()), None);
         assert_eq!(c.receiver(1, Event::Up, || panic!()), Some(5));
         assert_eq!(c.receiver(1, Event::Up, || Some(6)), Some(6));
+    }
+    #[test]
+    fn cursor_names_aliases_and_host_kinds() {
+        assert_eq!(CursorName::ALL.len(), 20);
+        for cursor in CursorName::ALL {
+            assert_eq!(CursorName::parse(cursor.as_str()), Some(cursor));
+        }
+        assert_eq!(CursorName::COMPLETION_NAMES.len(), 17);
+        for name in CursorName::COMPLETION_NAMES {
+            assert_eq!(CursorName::parse(name).map(CursorName::as_str), Some(name));
+        }
+        assert_eq!(CursorName::parse("pointer"), Some(CursorName::PointingHand));
+        assert_eq!(CursorName::parse("hand"), Some(CursorName::PointingHand));
+        assert_eq!(CursorName::parse("text"), Some(CursorName::IBeam));
+        assert_eq!(CursorName::parse("ibeam"), Some(CursorName::IBeam));
+        assert_eq!(CursorName::parse("ew"), Some(CursorName::ResizeLeftRight));
+        assert_eq!(CursorName::parse("resizeHorizontal"), Some(CursorName::ResizeLeftRight));
+        assert_eq!(CursorName::parse("resizeVertical"), Some(CursorName::ResizeUpDown));
+        assert_eq!(CursorName::parse(""), None);
+        assert_eq!(CursorName::parse("telepathy"), None);
+        assert_eq!(cursor_kind("telepathy"), 0);
+        assert_eq!(cursor_kind(""), 0);
+        assert_eq!(cursor_kind("disappearingItem"), 0);
+        assert_eq!(cursor_kind("pointingHand"), 1);
+        assert_eq!(cursor_kind("iBeam"), 2);
+        assert_eq!(cursor_kind("resizeLeftRight"), 3);
+        assert_eq!(cursor_kind("resizeUpDown"), 4);
+        assert_eq!(cursor_kind("openHand"), 5);
+        assert_eq!(cursor_kind("closedHand"), 6);
+        assert_eq!(cursor_kind("crosshair"), 7);
+        assert_eq!(cursor_kind("operationNotAllowed"), 8);
+        assert_eq!(cursor_kind("dragCopy"), 9);
+        assert_eq!(cursor_kind("contextualMenu"), 10);
+        assert_eq!(cursor_kind("resizeNorthWestSouthEast"), 11);
+        assert_eq!(cursor_kind("resizeNorthEastSouthWest"), 12);
+        assert_eq!(cursor_kind("resizeLeft"), 13);
+        assert_eq!(cursor_kind("resizeRight"), 14);
+        assert_eq!(cursor_kind("resizeUp"), 15);
+        assert_eq!(cursor_kind("resizeDown"), 16);
+        assert_eq!(cursor_kind("iBeamVertical"), 17);
+        assert_eq!(cursor_kind("dragLink"), 18);
+        assert_eq!(text_action(Some("crosshair")), Some("crosshair"));
+        assert_eq!(text_action(Some("telepathy")), Some(HAND));
+        assert_eq!(text_action(None), None);
+        assert_eq!(
+            over_text(false, || Some("telepathy"), || false, false, || false),
+            Some(HAND)
+        );
     }
     #[test]
     fn exits_before_entry_and_only_repeats_moves_on_request() {

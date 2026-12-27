@@ -7,8 +7,11 @@ use loom_runtime::{display::Departure, page::hosted::HostedExit};
 use std::collections::HashSet;
 
 const MAX_EXITS: usize = 512;
+const MAX_FOLLOWERS: usize = 512;
 
+#[derive(Clone)]
 pub struct MediaFrame {
+    pub element: u64,
     pub source: String,
     pub mode: String,
     pub current: u32,
@@ -25,7 +28,22 @@ pub struct Exits {
     session: Option<(u64, u64)>,
     time: f64,
     previous: Vec<(Departure, MediaFrame)>,
+    grouped: Vec<(u64, MediaFrame)>,
+    sampled: usize,
+    painted: Vec<u64>,
     active: Vec<(HostedExit<MediaFrame>, Option<u64>)>,
+}
+
+pub fn painted(snapshot: &Snapshot<'_, '_>) -> impl Iterator<Item = (u32, u64)> {
+    let instances = snapshot.session.instances();
+    let drawing = snapshot.display.drawing();
+    let mut is_new = vec![true; drawing.map_or(0, |_| instances.len())];
+    let commands = drawing.into_iter().flat_map(|drawing| &drawing.commands);
+    commands.filter_map(move |command| {
+        let at = command.instance as usize;
+        let is_first = is_new.get_mut(at).is_some_and(std::mem::take);
+        is_first.then(|| (command.instance, instances[at].identity.0))
+    })
 }
 
 impl Exits {
@@ -41,10 +59,17 @@ impl Exits {
         let surface = (snapshot.session_id, snapshot.layout.layout.scale.to_bits());
         if self.session != Some(surface) || now < self.time {
             self.previous.clear();
+            self.painted.clear();
             self.active.clear();
+            self.grouped.clear();
             self.session = Some(surface);
         }
         self.time = now;
+        if !self.grouped.is_empty() {
+            let drawing = snapshot.display.drawing();
+            self.grouped.retain(|(owner, _)| drawing.is_some_and(|scene| scene.exits.samples.iter().any(|s| s.id == *owner)));
+        }
+        self.sampled = self.grouped.len();
         if self.previous.is_empty() && self.active.is_empty() {
             return Ok(());
         }
@@ -58,7 +83,9 @@ impl Exits {
             !current.contains(&exit.id())
                 && owner_parent.is_none_or(|parent| current.contains(&parent))
         });
-        for (departure, frame) in self.previous.drain(..) {
+        let mut painted = std::mem::take(&mut self.painted);
+        let mut place = 0;
+        for (departure, mut frame) in self.previous.drain(..) {
             let owner_parent = frame.owner_parent;
             if current.contains(&departure.element.0)
                 || current.contains(&departure.owner.0)
@@ -66,13 +93,20 @@ impl Exits {
             {
                 continue;
             }
-            if let Some(exit) = HostedExit::start(departure.during(snapshot.layout.update_duration()), frame, now) {
+            let mut places = (place..painted.len()).chain(0..place);
+            let found = places.find(|&at| painted[at] == departure.element.0);
+            place = found.unwrap_or(painted.len());
+            let after = painted.get(place + 1..).unwrap_or_default();
+            frame.followers = after[..after.len().min(MAX_FOLLOWERS)].to_vec();
+            if let Some(exit) = HostedExit::start(departure.during(snapshot.layout), frame, now) {
                 if self.active.len() >= MAX_EXITS {
                     return Err(Error::Limit);
                 }
                 self.active.push((exit, owner_parent));
             }
         }
+        painted.clear();
+        self.painted = painted;
         Ok(())
     }
 
@@ -85,6 +119,26 @@ impl Exits {
             self.previous.push((departure, frame));
         }
         Ok(())
+    }
+
+    pub fn remember_group(&mut self, owner: u64, frame: &MediaFrame) {
+        if self.grouped.len() < MAX_EXITS && frame.source.len() <= 4096 && frame.mode.len() <= 128 {
+            self.grouped.push((owner, frame.clone()));
+        }
+    }
+
+    pub fn grouped(&self) -> &[(u64, MediaFrame)] {
+        &self.grouped[..self.sampled]
+    }
+
+    pub fn playing(&mut self) -> impl Iterator<Item = &mut MediaFrame> {
+        self.grouped[..self.sampled].iter_mut().map(|(_, frame)| frame)
+    }
+
+    pub fn remember_order(&mut self, snapshot: &Snapshot<'_, '_>) {
+        if self.painted.is_empty() && !self.previous.is_empty() {
+            self.painted.extend(painted(snapshot).map(|(_, id)| id));
+        }
     }
 
     pub fn sample<E>(

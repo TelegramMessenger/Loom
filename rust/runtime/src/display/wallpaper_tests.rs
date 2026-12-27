@@ -92,3 +92,14 @@ fn calm_and_endless_turns_stand_still() {
     assert!(!turns.picture(&COLORS, 2, 0.5, size, None).unwrap().1);
     assert!(!turns.picture(&COLORS, 3, f64::INFINITY, size, Some(2.0)).unwrap().1);
 }
+
+#[test]
+fn separate_instances_share_cached_mesh_pictures() {
+    let mut first = Turns::default();
+    let mut second = Turns::default();
+    let size = [320.0, 240.0];
+    let (a, _) = first.picture(&COLORS, 2, 0.5, size, Some(0.0)).unwrap();
+    let (b, _) = second.picture(&COLORS, 2, 0.5, size, Some(0.0)).unwrap();
+    assert!(Arc::ptr_eq(&a, &b));
+    assert_eq!(a.as_ref(), &picture(picture_size(size), &COLORS, places(2)));
+}

@@ -1,6 +1,6 @@
 use super::*;
-use crate::document::Instruction;
-use std::collections::HashSet;
+use crate::{document::Instruction, hashing::WordHasher};
+use std::{collections::HashSet, hash::BuildHasherDefault};
 
 const ID: u16 = 48;
 const CONDITION: u16 = 38;
@@ -9,7 +9,7 @@ const TEMPLATE_DEPTH: usize = 128;
 
 struct Search<'t> {
     id: &'t str,
-    carriers: HashSet<u32>,
+    carriers: HashSet<u32, BuildHasherDefault<WordHasher>>,
     lets: HashMap<usize, Vec<PropertyValue>>,
     needed: HashSet<usize>,
     expressions: Vec<ExprId>,
@@ -195,6 +195,37 @@ impl Search<'_> {
 }
 
 impl Session<'_> {
+    pub fn may_have_element(&self, id: &str, pending: bool) -> Result<bool> {
+        let values = self.values();
+        let name = values.canonical(id)?;
+        if pending {
+            for prop in self.document.tree.properties.iter().filter(|p| p.key == ID) {
+                match prop.value {
+                    PropertyValue::Constant(Value::String(key)) if values.key(key)? != name => (),
+                    _ => return Ok(true),
+                }
+            }
+            return Ok(false);
+        }
+        for prop in self.properties().iter().filter(|p| p.key == ID) {
+            if match prop.value {
+                Value::String(key) => values.key(key)? == name,
+                value => values.canonical(&values.text(value)?)? == name,
+            } {
+                return Ok(true);
+            }
+        }
+        for list in self.frame.lists.values() {
+            if list.window.range.len() + list.window.retained.len() < list.count as usize {
+                let instance = &self.frame.instances[list.instance as usize];
+                if self.document.tree.holds(instance.node, |key| key == ID) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub fn row_with_id(&mut self, list: InstanceId, id: &str) -> Result<Option<u32>> {
         let found = self.frame.lists.get(&list).ok_or(Error::InvalidReference)?;
         let (count, items) = (found.count, found.items);
@@ -214,7 +245,7 @@ impl Session<'_> {
         let result = self.with_turn(|turn| {
             let mut search = Search {
                 id: &id,
-                carriers: HashSet::new(),
+                carriers: HashSet::default(),
                 lets: HashMap::new(),
                 needed: HashSet::new(),
                 expressions: Vec::new(),
@@ -238,6 +269,86 @@ impl Session<'_> {
                     return Ok(Some(index));
                 }
                 turn.state.arena.rewind(row_mark);
+            }
+            Ok(None)
+        });
+        self.frame.arena.rewind(mark);
+        result
+    }
+}
+
+impl Session<'_> {
+    pub fn with_search_row<T>(
+        &mut self,
+        id: InstanceId,
+        row: u32,
+        read: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
+        if self.trust != Trust::App || row >= list.count {
+            return Err(Error::InvalidReference);
+        }
+        let source = &self.frame.instances[list.instance as usize];
+        let index = source.node;
+        let node = *self.document.tree.node(index).ok_or(Error::InvalidReference)?;
+        if self.hosts.leased_lists.contains(&index.0) {
+            return Err(Error::Unsupported("leased list"));
+        }
+        let items = list.items;
+        let mut scope = source.locals.slice(&self.frame.locals).ok_or(Error::InvalidReference)?.to_vec();
+        scope.truncate(node.locals as usize);
+        let isolated = Hosts::resolve(&self.document, &[])?;
+        let hosts = std::mem::replace(&mut self.hosts, isolated);
+        let trust = std::mem::replace(&mut self.trust, Trust::User);
+        let mut frame = std::mem::take(&mut self.frame);
+        std::mem::swap(&mut frame.arena, &mut self.frame.arena);
+        std::mem::swap(&mut frame.slots, &mut self.frame.slots);
+        let mark = self.frame.arena.mark();
+        let result = self.project(|projection| {
+            projection.with_turn(|turn| {
+                let root = turn.add(index, 0, None, &scope, None)?;
+                turn.add_rows(root, node, items, &mut scope, 0, std::iter::once(row))?;
+                if turn.state.instances.len() > 2048 {
+                    return Err(Error::Limit("search row"));
+                }
+                Ok(())
+            })?;
+            read(projection)
+        });
+        self.frame.arena.rewind(mark);
+        frame.arena = std::mem::take(&mut self.frame.arena);
+        frame.slots = std::mem::take(&mut self.frame.slots);
+        self.frame = frame;
+        self.trust = trust;
+        self.hosts = hosts;
+        result
+    }
+}
+
+impl Session<'_> {
+    pub(crate) fn held_row_index(&mut self, id: InstanceId, key: Value, storage: &Arena, hint: Option<u32>) -> Result<Option<u32>> {
+        let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
+        let (items, count) = (list.items, list.count);
+        let source = &self.frame.instances[list.instance as usize];
+        let requested = Values { constants: &self.document.constants, arena: storage };
+        for item in &self.instances()[list.instance as usize + 1..] {
+            if item.parent.is_none_or(|p| p < list.instance) { break; }
+            if item.parent == Some(list.instance) && item.row_key.is_some_and(|v| row_edit::same(self.values(), v, requested, key, 0) == Some(true)) {
+                return Ok(item.row_index);
+            }
+        }
+        let node = *self.document.tree.node(source.node).ok_or(Error::InvalidReference)?;
+        let mut scope = source.locals.slice(&self.frame.locals).ok_or(Error::InvalidReference)?.to_vec();
+        let mark = self.frame.arena.mark();
+        let result = self.with_turn(|turn| {
+            let requested = Values { constants: &turn.doc.constants, arena: storage };
+            for i in hint.filter(|&i| i < count).into_iter().chain((0..count).filter(|i| Some(*i) != hint)) {
+                turn.budget.charge(1)?;
+                turn.state.reads.clear();
+                let value = turn.row(node, items, i, &mut scope)?;
+                if row_edit::same(turn.values(), value, requested, key, 0) == Some(true) {
+                    return Ok(Some(i));
+                }
             }
             Ok(None)
         });

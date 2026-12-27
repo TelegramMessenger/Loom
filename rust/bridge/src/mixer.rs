@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::{LAST, LoomBridgeAnswer, find, keep};
+use crate::{LAST, LoomBridgeAnswer, find, keep, with};
 use loom_audio_mixer::{
     Clip, Control, Graph, Kind, Listener, Placement, Player, Renderer, SOUND_BYTES, Volumes, synth,
 };
@@ -166,8 +166,17 @@ pub(crate) fn add_player(mixer: u64, graph: u64, kind: u32) -> Option<u64> {
 }
 
 pub(crate) fn send(mixer: u64, order: u32, target: u64, values: Option<&[f32]>) -> Option<()> {
-    let mixer = find::<Mixer>(mixer)?;
-    let mut control = open(&mixer.control);
+    with(mixer, |mixer: &Mixer| {
+        order_control(&mut open(&mixer.control), order, target, values)
+    })?
+}
+
+fn order_control(
+    control: &mut Control,
+    order: u32,
+    target: u64,
+    values: Option<&[f32]>,
+) -> Option<()> {
     let (graph, player) = (Graph::from(target), Player::from(target));
     match (order, values?) {
         (ATTACH, []) => control.attach(graph),

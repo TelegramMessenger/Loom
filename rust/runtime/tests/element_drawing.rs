@@ -7,8 +7,10 @@ use loom_runtime::{
         box_model::Size,
         engine::TextAnswer,
         page::{PageLayout, TextHost, TextItem},
+        tree::Kind,
     },
     model::Trust,
+    page::hosted::HostedExit,
     session::{Event, Session},
 };
 
@@ -438,4 +440,147 @@ fn the_map_of_a_bending_backdrop_is_not_drawn() {
         })
         .collect();
     assert_eq!(fills, [100.]);
+}
+
+#[test]
+fn resetting_a_strip_does_not_move_its_leaving_child() {
+    let source = bytes("4c4f4f4d060008000776697369626c65072366663030303003656e642667726f7740302e352f312f6c696e6561727c736872696e6b40302e32352f312f6c696e6561720663656e7465720468696465137374727563747572616c416e696d6174696f6e0101070001010200020101000100010101000001070500020a0003280b000320000200040a0003180b000320110005023000050300010002010003003300050402000113000001020f000126010001030100010100030001041e0004000005033c0005050a0003300b00032001050601060000000800049a9999999999c93f00");
+    let doc = decode(&source, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    let size = Size { width: 24., height: 16. };
+    page.show(&mut session, &mut Host, size).unwrap();
+    let strip = page.root();
+    assert_eq!(page.layout.own_scroll(strip).offset.x, 8.);
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    assert_eq!(page.layout.own_scroll(strip).offset.x, 0.);
+    for time in [0., 0.1] {
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        let [sample] = scene.exits.samples.as_slice() else {
+            panic!("expected one leaving sample");
+        };
+        assert_eq!(sample.pose.offset.x, 0.);
+    }
+}
+
+#[test]
+fn an_ordinary_scroll_moves_a_leaving_row_but_a_carried_scroll_does_not() {
+    use loom_runtime::layout::tree::Kind;
+    use loom_runtime::model::{Node, NodeId, TableRange};
+    let bytes = conditional_page();
+    for (duration, expected) in [(0., 8.), (0.2, 0.)] {
+        let mut doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        doc.tree.nodes[doc.root.0 as usize].kind = Kind::List as u8;
+        let root = NodeId(doc.tree.nodes.len() as u32);
+        doc.tree.nodes.push(Node {
+            kind: Kind::Scroll as u8,
+            locals: 0,
+            properties: TableRange { start: 0, count: 0 },
+            children: TableRange { start: doc.tree.children.len() as u32, count: 1 },
+        });
+        doc.tree.children.push(doc.root);
+        doc.root = root;
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let mut scene = Scene::default();
+        let size = Size { width: 40., height: 16. };
+        session.step(&[Event::Handler("show", &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        page.structural_animation = duration;
+        let list = page.root();
+        page.layout.own_scroll(list).offset.y = 8.;
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        session.step(&[Event::Handler("hide", &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        assert_eq!(page.layout.own_scroll(list).offset.y, 0.);
+        page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+        let [sample] = scene.exits.samples.as_slice() else {
+            panic!("expected one leaving row");
+        };
+        assert_eq!(sample.pose.offset.y, expected);
+    }
+}
+
+#[test]
+fn a_reveal_carries_an_exit_through_a_plain_stack_but_not_its_own_layer() {
+    use loom_runtime::layout::tree::Kind;
+    use loom_runtime::model::{Property, PropertyValue, TableRange, Value};
+    let source = bytes("4c4f4f4d06000a00066265666f7265036f6c6403656e640723666630303030072330306666303032736f667447726f7740302e342f302e342f737072696e677c736f6674536872696e6b40302e342f302e31382f65617365496e0663656e746572077265706c616365137374727563747572616c416e696d6174696f6e010109000101020003050100080400050207050005030101000100010101000002080200040a0003280b00032011000504300005020013000001000500020a0003b4060b000320000200050a0003300b000320110005053000050333000506001300000202030f00012601010201040100010100030001051e00040001003c0005070a0003300b00032001060701080000000800049a9999999999c93f00");
+    for (painted, shift) in [(false, 410.), (true, 0.)] {
+        let mut doc = decode(&source, DecodeProfile::Bundled).unwrap();
+        if painted {
+            let stack = doc.tree.nodes.iter_mut().find(|n| n.kind == Kind::HStack as u8).unwrap();
+            let mut props = stack.properties.slice(&doc.tree.properties).unwrap().to_vec();
+            props.push(Property { key: 42, value: PropertyValue::Constant(Value::Bool(true)) });
+            stack.properties = TableRange { start: doc.tree.properties.len() as u32, count: props.len() as u32 };
+            doc.tree.properties.extend(props);
+        }
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let mut scene = Scene::default();
+        let size = Size { width: 24., height: 16. };
+        page.show(&mut session, &mut Host, size).unwrap();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        session.step(&[Event::Handler("replace", &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        let strip = page.root();
+        assert_eq!(page.layout.own_scroll(strip).offset.x, 410.);
+        page.layout.own_scroll(strip).offset.x = 0.;
+        page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+        let [sample] = scene.exits.samples.as_slice() else {
+            panic!("expected one leaving child");
+        };
+        assert_eq!(sample.pose.offset.x, shift);
+    }
+}
+
+#[test]
+fn a_leaving_element_fades_in_the_time_of_its_update_and_else_in_that_of_the_structure() {
+    let bytes = bytes("4c4f4f4d060007000573686f776e072366663838303004736c6f7705717569636b05706c61696e137374727563747572616c416e696d6174696f6e010106000101020002010100010001030106a00601000001010664010000010100000104110003110005020a0003280b0003140013000001000f0001260100010102000001020303030000040001050002000800049a9999999999c93f00");
+    let size = Size { width: 40., height: 40. };
+    for (handler, duration) in [("slow", 0.8), ("quick", 0.1), ("plain", 0.2)] {
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let mut scene = Scene::default();
+        page.show(&mut session, &mut Host, size).unwrap();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        session.step(&[Event::Handler(handler, &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        let opacities = [0., 0.5, 0.99, 1.01].map(|part| {
+            page.scene_at(Stage::at(1. + part * duration), size, Grid::default(), &mut scene);
+            scene.exits.samples.first().map(|exit| (exit.pose.opacity * 100.).round())
+        });
+        assert_eq!(opacities, [Some(100.), Some(50.), Some(1.), None], "{handler}");
+    }
+}
+
+#[test]
+fn a_view_and_a_picture_fade_in_the_time_of_the_structure_on_a_page_without_animations() {
+    let bytes = bytes("4c4f4f4d060007000573686f776e0723666638383030046661646501610468696465137374727563747572616c416e696d6174696f6e010106000101020002010100010001010100000105110004110005020a0003500b00032833000503001700031d0005040a0003500b000328001300000200010f000126010001020000010100030001030401050000000800049a9999999999c93f00");
+    let size = Size { width: 40., height: 40. };
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    page.show(&mut session, &mut Host, size).unwrap();
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+    let picture = scene.commands.iter().find(|c| matches!(c.step, Step::Control { kind: Kind::Media, .. })).unwrap();
+    let picture = page.media_departure(picture.instance as usize);
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+    let mut picture = picture.and_then(|(departure, _)| HostedExit::start(departure.during(&page), (), 1.));
+    let opacities = [0., 0.5, 0.99, 1.01].map(|part| {
+        let now = 1. + part * 0.2;
+        page.scene_at(Stage::at(now), size, Grid::default(), &mut scene);
+        let view = scene.exits.samples.first().map(|exit| exit.pose.opacity);
+        let mut shown = None;
+        if let Some(picture) = &mut picture {
+            picture.sample(now, |_, pose| shown = Some(pose.opacity));
+        }
+        [view, shown].map(|opacity| opacity.map(|opacity| (opacity * 100.).round()))
+    });
+    assert_eq!(opacities, [[Some(100.); 2], [Some(50.); 2], [Some(1.); 2], [None; 2]]);
 }

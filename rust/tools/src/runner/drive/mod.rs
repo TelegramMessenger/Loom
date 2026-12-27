@@ -1,19 +1,35 @@
 mod command;
+mod font;
+pub mod inspector;
+mod query;
 mod report;
-mod validation;
-use super::{Environment, Screen, prepare, registry, values::export};
+mod tree;
+pub(super) mod validation;
+use super::{
+    Environment, Prepared, Screen, compiled, compiled_with, prepare, screen::Drawn, sites,
+    values::export,
+};
 use crate::{
-    Record, Value, files, json,
-    protocol::{Fields, encode, object},
+    Record, Value,
+    arguments::Arguments,
+    files, json,
+    protocol::{Fields, encode, object, printed},
     scenario::{Scenario, Scenarios},
 };
 pub use command::survey::command as survey;
+pub use inspector::command as inspect;
 pub use command::{Request, command, run};
-use loom_compiler::{NodeKind, Options, PropKey};
+use loom_compiler::{Compiled, NodeKind, PropKey, libraries::Libraries, parse_double};
+use loom_runtime::model::Frame;
+pub use query::command as query;
+pub use report::Finding;
 use std::{
     io::{BufRead, Read, Write},
     path::Path,
 };
+pub(super) use tree::Query;
+pub use tree::command as tree;
+pub use validation::command as validate;
 
 fn open<T>(
     file: &Path,
@@ -47,33 +63,69 @@ fn open<T>(
 fn with_prepared<T>(
     file: &Path,
     env: &Environment,
-    run: impl FnOnce(&super::Prepared<'_>, &Scenarios) -> Result<T, String>,
+    run: impl FnOnce(&Prepared<'_>, &Scenarios) -> Result<T, String>,
 ) -> Result<T, String> {
     let source =
         String::from_utf8(files::bytes(file, 1 << 20, false)?).map_err(|_| "invalid UTF-8")?;
-    let root = files::module_root(file);
-    let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
-    let libraries = registry(file, env)?;
-    let options = Options {
-        libraries: &libraries,
-        trust: env.trust,
-        prelude: env.prelude.as_ref(),
-        resolver: Some(&resolve),
-        source_id: file.to_str(),
-        lints: false,
-        pixels: false,
-    };
-    let doc = files::compile_file(source.trim_start_matches('\u{feff}'), &options, false)
-        .map_err(|e| e.to_string())?
-        .document;
-    let mut prepared = prepare(doc, &libraries, env, Default::default())?;
-    prepared.sites = crate::check::locations(
-        file,
-        source.trim_start_matches('\u{feff}'),
-        &prepared.compiled,
-        &resolve,
-    );
+    let (compiled, libraries) = compiled(file, &source, env, true)?;
+    let prepared = located(file, compiled, &libraries, env, None)?;
     run(&prepared, &Scenarios::load(file)?)
+}
+fn prepared<'a>(file: &Path, env: &'a Environment) -> Result<Prepared<'a>, String> {
+    let source = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let compiled = compiled_with(file, &source, env, &env.libraries, true)?;
+    located(file, compiled, &env.libraries, env, file.parent())
+}
+fn located<'a>(
+    file: &Path,
+    compiled: Compiled,
+    libraries: &'a Libraries,
+    env: &'a Environment,
+    folder: Option<&Path>,
+) -> Result<Prepared<'a>, String> {
+    let sites = sites(&compiled, |module| {
+        let path = module.map_or(file, Path::new);
+        let shown = folder.and_then(|f| path.strip_prefix(f).ok());
+        shown.unwrap_or(path).display().to_string()
+    });
+    let mut prepared = prepare(compiled.document, libraries, env, Default::default())?;
+    prepared.sites = sites;
+    Ok(prepared)
+}
+fn played<T>(
+    prepared: &Prepared<'_>,
+    scenario: &Scenario,
+    run: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    scenario.validate(&prepared.compiled, prepared.registry)?;
+    Screen::run_rows(prepared, scenario, true, |screen| {
+        if !scenario.actions.is_empty() {
+            screen.viewport.page.row_keep = Some(4.);
+            for action in &scenario.actions {
+                screen.action(action)?
+            }
+            screen.settle_rows()?
+        }
+        run(screen)
+    })
+}
+fn chosen<T>(
+    file: &Path,
+    env: &Environment,
+    parsed: &Arguments<'_>,
+    run: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let value = |name: &str| parsed.values.get(name).copied();
+    let width = value("--width")
+        .map(|width| parse_double(width).ok_or("--width takes a number"))
+        .transpose()?;
+    let case = value("--scenario").unwrap_or("default");
+    let mut scenario = Scenarios::load(file)?.resolve(case)?.clone();
+    if !(1.0..=4096.).contains(&width.unwrap_or(1.)) {
+        return Err("width must be 1...4096".into());
+    }
+    scenario.width = width.or(scenario.width);
+    played(&prepared(file, env)?, &scenario, run)
 }
 
 fn string(screen: &Screen<'_>, i: usize, key: PropKey) -> String {
@@ -83,9 +135,48 @@ fn string(screen: &Screen<'_>, i: usize, key: PropKey) -> String {
         .unwrap_or_default()
 }
 
+fn kind_of(screen: &Screen<'_>, i: usize) -> Option<NodeKind> {
+    let kind = screen.runtime.instances()[i].kind;
+    NodeKind::ALL.iter().copied().find(|k| *k as u8 == kind)
+}
+fn scrolls(screen: &Screen<'_>, i: usize) -> bool {
+    matches!(kind_of(screen, i), Some(NodeKind::Scroll | NodeKind::List))
+}
+fn name_of(screen: &Screen<'_>, i: usize) -> String {
+    let name = string(screen, i, PropKey::Id);
+    if !name.is_empty() {
+        return name;
+    }
+    let kind = kind_of(screen, i).map_or("", |kind| kind.name());
+    format!("{kind}@{}", screen.runtime.instances()[i].node.0)
+}
+
 pub(super) struct Row {
     index: usize,
     pub fields: Value,
+}
+impl Row {
+    pub fn is(&self, name: &str) -> bool {
+        self.fields.field(name).is_truthy()
+    }
+    pub fn name(&self) -> &str {
+        let id = self.fields.string("id");
+        id.or_else(|| self.fields.string("path"))
+            .unwrap_or_default()
+    }
+    fn cut(&mut self) {
+        if let Value::Record(fields) = &mut self.fields {
+            fields.set("more", Value::Bool(true))
+        }
+    }
+}
+
+pub(super) fn bounds(screen: &Screen<'_>) -> Frame {
+    Frame {
+        width: screen.viewport.size.width,
+        height: screen.viewport.size.height,
+        ..Default::default()
+    }
 }
 
 fn secrets(screen: &Screen<'_>) -> Vec<String> {
@@ -115,48 +206,103 @@ fn secrets(screen: &Screen<'_>) -> Vec<String> {
         })
         .collect()
 }
-fn rows(screen: &Screen<'_>) -> Vec<Row> {
+fn rows(screen: &mut Screen<'_>) -> Result<Vec<Row>, String> {
+    let query = Query {
+        limit: 5000,
+        budget: 192000,
+        ..Default::default()
+    };
+    inspected_rows(screen, &query)
+}
+pub(super) fn everything(screen: &mut Screen<'_>, detailed: bool) -> Result<Vec<Row>, String> {
+    const LIMIT: usize = 5000;
+    let query = Query {
+        limit: LIMIT + 1,
+        budget: 8 << 20,
+        detailed,
+        ..Default::default()
+    };
+    let mut rows = inspected_rows(screen, &query)?;
+    if rows.len() > LIMIT {
+        rows.truncate(LIMIT);
+        rows[LIMIT - 1].cut()
+    }
+    Ok(rows)
+}
+fn is_transparent(kind: NodeKind) -> bool {
+    use NodeKind::{Bind, Conditional, ForEach, Group};
+    matches!(kind, Bind | Conditional | ForEach | Group)
+}
+struct Place {
+    path: String,
+    depth: usize,
+    children: usize,
+    hidden: bool,
+    selected: bool,
+    closed: bool,
+}
+pub(super) fn inspected_rows(
+    screen: &mut Screen<'_>,
+    query: &Query<'_>,
+) -> Result<Vec<Row>, String> {
+    let drawn = screen.drawn()?;
     let secrets = secrets(screen);
     let redact = |s: &str| {
         secrets.iter().any(|secret| {
             s == secret || (secret.chars().take(3).count() == 3 && s.contains(secret))
         })
     };
-    let mut result = Vec::new();
+    let mut result = Vec::<Row>::new();
     let nodes = screen.runtime.instances();
-    let mut tree = Vec::<(String, usize, usize, bool)>::with_capacity(nodes.len().min(5000));
-    let mut remaining = 192000usize;
+    let mut tree = Vec::<Place>::with_capacity(nodes.len().min(query.limit));
+    let mut remaining = query.budget;
+    let mut found = query.element.is_none();
+    let topics = query.topics();
+    let bounds = bounds(screen);
     for (i, node) in nodes.iter().enumerate() {
-        if result.len() >= 5000 {
+        if result.len() >= query.limit || remaining == 0 {
             break;
         }
-        let (path, depth, hidden) = if let Some(parent) = screen.parent(i) {
-            let Some((path, depth, child, hidden)) = tree.get_mut(parent) else {
+        let mut place = if let Some(parent) = screen.parent(i) {
+            let Some(parent) = tree.get_mut(parent) else {
                 break;
             };
-            let next = format!("{path}.{child}");
-            *child += 1;
-            (next, *depth, *hidden)
+            let path = format!("{}.{}", parent.path, parent.children);
+            parent.children += 1;
+            Place {
+                path,
+                children: 0,
+                ..*parent
+            }
         } else {
-            ("@0".to_string(), 0, false)
+            Place {
+                path: "@0".to_string(),
+                depth: 0,
+                children: 0,
+                hidden: false,
+                selected: query.element.is_none(),
+                closed: false,
+            }
         };
-        let hidden = hidden || screen.hidden(i);
-        let Some(kind) = NodeKind::ALL
-            .iter()
-            .find(|k| **k as u8 == node.kind)
-            .copied()
-        else {
+        place.hidden |= screen.hidden(i);
+        let Some(kind) = kind_of(screen, i) else {
             break;
         };
-        let transparent = matches!(
-            kind,
-            NodeKind::Bind | NodeKind::Conditional | NodeKind::ForEach | NodeKind::Group
-        );
-        tree.push((path.clone(), depth + usize::from(!transparent), 0, hidden));
-        if transparent {
+        let active = screen.viewport.active(i);
+        if !found && active && !place.closed {
+            let name = string(screen, i, PropKey::Id);
+            found = query.element == Some(&*name) || query.element == Some(&*place.path);
+            place.selected = found
+        }
+        let shown = active && place.selected && !place.closed && !is_transparent(kind);
+        let (path, depth, hidden) = (place.path.clone(), place.depth, place.hidden);
+        place.depth += usize::from(shown);
+        place.closed |= !active || shown && query.question.is_some();
+        tree.push(place);
+        if !shown {
             continue;
         }
-        let (frame, mut visible) = screen.viewport.bounds(i);
+        let Drawn { frame, interactive } = drawn[i];
         let mut fields = Record::empty();
         fields.set("path", Value::string(&path));
         fields.set("kind", Value::string(kind.name()));
@@ -165,62 +311,41 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
             "frame",
             Value::list(
                 [frame.x, frame.y, frame.width, frame.height]
-                    .map(|n| Value::Int(n.clamp(-1e6, 1e6) as i64))
+                    .map(|n| {
+                        Value::Int(if n.is_finite() {
+                            n.clamp(-1e6, 1e6)
+                        } else {
+                            0.
+                        } as i64)
+                    })
                     .to_vec(),
             ),
         );
-        if let Some(Some(source)) = screen.sites.get(node.node.0 as usize) {
-            fields.set("source", source.clone())
+        let site = screen.sites.get(node.node.0 as usize);
+        if let Some(source) = site.and_then(|site| site.place.clone()) {
+            fields.set("source", source)
         }
         let mut clips = vec![];
-        let contained = |x: f64, y: f64, w: f64, h: f64| {
-            frame.x >= x
-                && frame.y >= y
-                && frame.x + frame.width <= x + w
-                && frame.y + frame.height <= y + h
-        };
-        if !contained(
-            0.,
-            0.,
-            screen.viewport.size.width,
-            screen.viewport.size.height,
-        ) {
+        let mut visible = shared(frame, bounds);
+        if !contains(bounds, frame) {
             clips.push(Value::string("viewport"))
         }
         for parent in screen.ancestors(i).skip(1) {
-            let p = &nodes[parent];
-            if p.kind != NodeKind::Scroll as u8
-                && p.kind != NodeKind::List as u8
-                && !screen.flag(parent, PropKey::Clip)
-            {
+            if !scrolls(screen, parent) && !screen.flag(parent, PropKey::Clip) {
                 continue;
             }
-            let (f, _) = screen.viewport.bounds(parent);
-            if !contained(f.x, f.y, f.width, f.height) {
-                let mut name = string(screen, parent, PropKey::Id);
-                if name.is_empty() {
-                    let kind = NodeKind::ALL
-                        .iter()
-                        .find(|k| **k as u8 == p.kind)
-                        .map(|k| k.name())
-                        .unwrap_or("");
-                    name = format!("{kind}@{}", p.node.0)
-                }
-                clips.push(Value::string(&name));
-                visible &= frame.x < f.x + f.width
-                    && frame.y < f.y + f.height
-                    && frame.x + frame.width > f.x
-                    && frame.y + frame.height > f.y;
+            let clip = drawn[parent].frame;
+            visible = visible.and_then(|v| shared(v, clip));
+            if !contains(clip, frame) {
+                clips.push(Value::string(&name_of(screen, parent)));
             }
         }
         if !clips.is_empty() {
             fields.set("clippedBy", Value::list(clips))
         }
-        fields.set("visible", Value::Bool(visible && !hidden));
-        if frame.x + frame.width <= 0.
-            || frame.y + frame.height <= 0.
-            || frame.x >= screen.viewport.size.width
-            || frame.y >= screen.viewport.size.height
+        fields.set("visible", Value::Bool(visible.is_some() && !hidden));
+        if !meets(frame.x, frame.width, bounds.width)
+            || !meets(frame.y, frame.height, bounds.height)
         {
             fields.set("offscreen", Value::Bool(true))
         }
@@ -244,7 +369,11 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
                 if secure || redact(&text) {
                     Value::string("<redacted>")
                 } else {
-                    Value::string(&text.chars().take(256).collect::<String>())
+                    Value::string(
+                        &loom_strings::characters(&text)
+                            .take(256)
+                            .collect::<String>(),
+                    )
                 },
             );
         }
@@ -259,6 +388,7 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
             if kind == NodeKind::Toggle || screen.prop(i, PropKey::Binding).is_some() {
                 let value = match screen.control_value(i) {
                     Value::Bool(v) => Value::Int(i64::from(v)),
+                    v if query.detailed && v.as_double().is_none() => Value::Int(0),
                     v => v,
                 };
                 if value.as_str().is_none_or(|s| !redact(s)) {
@@ -269,24 +399,46 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
         if let Some(selected) = screen.property(i, PropKey::AccessibilitySelected) {
             fields.set("selected", selected)
         }
-        if screen.flag(i, PropKey::Disabled) {
+        if topics.all && screen.flag(i, PropKey::Disabled) {
             fields.set("disabled", Value::Bool(true))
         }
-        if kind == NodeKind::Button
-            || screen
-                .prop(i, PropKey::OnTap)
-                .is_some_and(|p| p.action.is_some())
-        {
+        if interactive {
             fields.set("tappable", Value::Bool(true))
         }
+        if query.detailed {
+            tree::describe(screen, i, query, &mut fields)
+        }
         let fields = Value::Record(fields);
-        let Some(rest) = remaining.checked_sub(encode(&fields).len() + 1) else {
+        let Some(rest) = remaining.checked_sub(printed(&fields).len() + 1) else {
+            if let Some(last) = result.last_mut() {
+                last.cut()
+            }
             break;
         };
         remaining = rest;
         result.push(Row { index: i, fields });
     }
-    result
+    Ok(result)
+}
+fn meets(start: f64, length: f64, limit: f64) -> bool {
+    start == 0. || start < limit && start + length > 0.
+}
+fn contains(outer: Frame, inner: Frame) -> bool {
+    inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x + inner.width <= outer.x + outer.width
+        && inner.y + inner.height <= outer.y + outer.height
+}
+fn shared(a: Frame, b: Frame) -> Option<Frame> {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    let width = (a.x + a.width).min(b.x + b.width) - x;
+    let height = (a.y + a.height).min(b.y + b.height) - y;
+    (width > 0. && height > 0.).then_some(Frame {
+        x,
+        y,
+        width,
+        height,
+    })
 }
 
 fn missing(screen: &Screen<'_>, scenario: &Scenario) -> Value {
@@ -434,7 +586,7 @@ pub fn serve(
         let mut calls = screen.calls.len();
         let mut events = screen.events.len();
         loop {
-            let rows = rows(screen);
+            let rows = rows(screen)?;
             let current = state(screen)?;
             let changed = Value::list(
                 previous
@@ -459,7 +611,7 @@ pub fn serve(
                 (
                     "findings",
                     Value::list(
-                        validation::validate(screen, &rows)
+                        validation::validate(screen, &rows, bounds(screen))
                             .iter()
                             .map(|f| f.value())
                             .collect(),

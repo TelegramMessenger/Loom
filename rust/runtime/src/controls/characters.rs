@@ -1,4 +1,5 @@
 use super::field::{FieldError, Grapheme};
+use loom_text_tools::{WordPart, WordRun};
 use std::{borrow::Cow, ops::Range};
 
 pub trait Characters {
@@ -94,6 +95,7 @@ enum WordKind {
 struct WordCluster {
     start: usize,
     kind: WordKind,
+    run: Option<WordRun>,
     word_body: bool,
     split: bool,
 }
@@ -109,33 +111,16 @@ impl WordMap {
         let mut clusters = Clusters::new(rules, text)?.peekable();
         self.units = 0;
         self.clusters.clear();
-        let mut prior: Option<(&str, Grapheme)> = None;
-        let hebrew = |s: &str| {
-            s.chars()
-                .next()
-                .is_some_and(|ch| matches!(ch as u32,0x5d0..=0x5f2|0xfb1d..=0xfb4f))
-        };
+        let mut prior = None;
         while let Some((s, g)) = clusters.next() {
-            let joined = prior.is_some_and(|(previous, before)| {
-                if matches!(s, "'" | "׳") && hebrew(previous) {
-                    return true;
-                }
-                let Some(&(next, after)) = clusters.peek() else {
-                    return false;
-                };
-                match s {
-                    "\"" | "״" => hebrew(previous) && hebrew(next),
-                    "," | ";" | "٫" | "٬" => before.number && after.number,
-                    "\u{ad}" | "·" => before.letter && after.letter,
-                    "'" | "’" | "." | "׳" => {
-                        before.number && after.number || before.letter && after.letter
-                    }
-                    _ => false,
-                }
-            });
+            let part = WordPart::classified(s, g.letter, g.number);
+            let after = clusters
+                .peek()
+                .map(|&(s, g)| WordPart::classified(s, g.letter, g.number));
+            let run = part.run(prior, after);
             let kind = if g.newline {
                 WordKind::Newline
-            } else if g.letter || g.number || s == "_" || joined {
+            } else if run == Some(WordRun::Letters) {
                 WordKind::Word
             } else if g.whitespace {
                 WordKind::Space
@@ -145,11 +130,12 @@ impl WordMap {
             self.clusters.push(WordCluster {
                 start: self.units,
                 kind,
-                word_body: g.letter || g.number || s == "_",
+                run,
+                word_body: part.is_word_body(),
                 split: false,
             });
             self.units += s.encode_utf16().count();
-            prior = Some((s, g));
+            prior = Some(part);
         }
         Ok(())
     }
@@ -173,20 +159,20 @@ impl WordMap {
         if !forward && self.unit(i) < snapped_offset {
             i += 1;
         }
-        for words in [false, true] {
-            while let Some(g) = if forward {
-                self.clusters.get(i)
+        let mut run = None;
+        while let Some(g) = if forward {
+            self.clusters.get(i)
+        } else {
+            i.checked_sub(1).and_then(|i| self.clusters.get(i))
+        } {
+            if run.is_some() && g.run != run {
+                break;
+            }
+            run = g.run;
+            if forward {
+                i += 1;
             } else {
-                i.checked_sub(1).and_then(|i| self.clusters.get(i))
-            } {
-                if (g.kind == WordKind::Word) != words {
-                    break;
-                }
-                if forward {
-                    i += 1;
-                } else {
-                    i -= 1;
-                }
+                i -= 1;
             }
         }
         self.unit(i)

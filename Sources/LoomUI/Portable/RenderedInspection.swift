@@ -2,8 +2,20 @@ import Foundation
 import LoomCore
 
 public extension LoomView {
+    internal func visualStyle(ofElement id: String) -> ElementStyle? {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let style = rustPage?.style(of: id) { return style }
+        #endif
+        return element(id: id)?.style
+    }
+
     func element(id: String) -> Element? {
-        element(id: id, within: runtime.root)
+        #if os(macOS) && !LOOM_PORTABLE
+        if let field = rustPage?.inputField(id: id) { return field }
+        if !id.isEmpty, rustPage?.excludesElement(id) == true { return nil }
+        if LoomSwiftTrial.enabled { prepareInput() } else { wakeSwiftLayout() }
+        #endif
+        return element(id: id, within: runtime.root)
     }
 
     func element(id: String, within root: Element) -> Element? {
@@ -11,11 +23,17 @@ public extension LoomView {
     }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
-        RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
+        #if os(macOS) && !LOOM_PORTABLE
+        wakeSwiftLayout()
+        #endif
+        return RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
     }
 
     func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
+        #if os(macOS) && !LOOM_PORTABLE
+        wakeSwiftLayout()
+        #endif
+        return RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
     }
 }
 

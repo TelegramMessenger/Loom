@@ -45,8 +45,10 @@ extension LoomPhysicsSimulation {
             }
         }
         if handlers.contains("physicsContactBegin") {
-            for event in world.contactBeginEvents where reportsContact(event.bodyA, event.bodyB) {
-                append("physicsContactBegin", [.string(eventID(event.bodyA)), .string(eventID(event.bodyB)), .double(Double(world.contactImpulse(event)))])
+            let reported = world.contactBeginEvents.lazy.filter { self.reportsContact($0.bodyA, $0.bodyB) }
+            let events = Array(reported.prefix(max(0, Self.maxEventsPerFrame - notes.count)))
+            for (event, impulse) in zip(events, world.contactImpulses(events)) {
+                append("physicsContactBegin", [.string(eventID(event.bodyA)), .string(eventID(event.bodyB)), .double(Double(impulse))])
             }
         }
         if handlers.contains("physicsContactImpulse") || hasBreakableBodies {
@@ -77,9 +79,12 @@ extension LoomPhysicsSimulation {
             }
         }
         if hasBreakableJoints {
-            for i in records.indices.reversed() where records[i].breakImpulse > 0 {
+            let breakable = records.indices.reversed().filter { records[$0].breakImpulse > 0 }
+            var impulses = world.jointImpulses(breakable.flatMap { records[$0].joints })[...]
+            for i in breakable {
                 let record = records[i]
-                let impulse = record.joints.map { world.jointImpulse($0) }.max() ?? record.coupling?.impulse ?? 0
+                let impulse = impulses.prefix(record.joints.count).max() ?? record.coupling?.impulse ?? 0
+                impulses.removeFirst(record.joints.count)
                 if impulse >= record.breakImpulse {
                     append("physicsBreak", [.string(eventID(record.owner)), .string("joint"), .double(Double(impulse))])
                     if let owner = byBody[record.owner] { bodies[owner].brokenJoints.insert(record.slot) }

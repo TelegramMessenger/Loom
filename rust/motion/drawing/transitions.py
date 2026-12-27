@@ -24,7 +24,7 @@ renderer = read("LoomUI/Renderer/Transitions.swift")
 animation = read("LoomUI/Renderer/Animations.swift")
 fixture = (here / "transition.swift.in").read_text()
 header, run = fixture.split("    func sample(")
-source = "\n".join(["import CoreGraphics",
+source = "\n".join(["#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif",
     read("LoomCoreAnimation/ResidualCurve.swift"), read("LoomCoreAnimation/Timing.swift"),
     between(core,"public enum LoomTiming:", "    public static func parse") + "}",
     between(core,"public typealias LoomCurve", "    private static func spread") + "}",
@@ -63,7 +63,12 @@ for _ in range(1600):
     inputs.append(f"{enter}@{rng.random():.17g}/{rng.random():.17g}/linear+x{rng.randint(-130000,130000)}|{leave}{rng.choice(extras)}")
 data = ("\n".join(inputs)+"\n").encode()
 outputs = [subprocess.check_output([runner],input=data).splitlines() for runner in (swift, out/"rust/release/examples/element_transition")]
-for i, (a,b) in enumerate(itertools.zip_longest(*outputs)):
+samples = 8
+expected = samples * len(inputs)
+for engine, rows in zip(("Swift", "Rust"), outputs):
+    if len(rows) != expected:
+        sys.exit(f"{engine} returned {len(rows)} transition poses, expected {expected}")
+for i, (a,b) in enumerate(zip(*outputs)):
     if a != b:
-        sys.exit(f"input {inputs[i//8]!r} sample {i%8}: Swift {a}, Rust {b}")
+        sys.exit(f"input {inputs[i//samples]!r} sample {i%samples}: Swift {a}, Rust {b}")
 print(f"{len(outputs[0])} transition poses identical across {len(inputs)} interrupted transitions")

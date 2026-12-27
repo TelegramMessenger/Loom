@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls::{Point, tab_session::Report};
 use crate::layout::{
     box_model::Size,
     page::{PageLayout, TextHost},
@@ -24,6 +25,27 @@ impl View {
                 .map(|&v| values.transfer(v, arena, 0))
                 .collect::<Result<_>>()?,
         })
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Hovered {
+    now: Option<View>,
+    pub left: Option<View>,
+}
+
+impl Hovered {
+    pub(super) fn is_empty(&self) -> bool {
+        self.now.is_none() && self.left.is_none()
+    }
+
+    pub(super) fn views(&mut self) -> impl Iterator<Item = &mut View> {
+        self.now.iter_mut().chain(&mut self.left)
+    }
+
+    pub(super) fn transfer(&self, values: Values<'_>, arena: &mut Arena) -> Result<Self> {
+        let mut carry = |view: &Option<View>| view.as_ref().map(|view| view.transfer(values, arena)).transpose();
+        Ok(Self { now: carry(&self.now)?, left: carry(&self.left)? })
     }
 }
 
@@ -54,6 +76,24 @@ fn chosen(layout: &mut PageLayout, index: usize) -> Result<bool> {
 }
 
 impl Session<'_> {
+    pub(crate) fn hold_hovered(&mut self, instance: Option<u32>, last: Point) {
+        self.frame.hovered.now = instance.and_then(|at| {
+            let item = self.instances().get(at as usize)?;
+            let props = item.properties.slice(self.properties())?;
+            let leave = props.iter().find(|p| p.key == 160)?.action;
+            let mut locals = item.locals.slice(&self.frame.locals)?.to_vec();
+            locals.push(Value::Bool(false));
+            if props.iter().any(|p| p.key == 289 && p.value == Value::Bool(true)) {
+                locals.extend([Value::Double(last.x), Value::Double(last.y)]);
+            }
+            Some(View { id: item.identity, leave, locals })
+        });
+    }
+
+    pub(crate) fn lose_hovered(&mut self) {
+        self.frame.hovered.left = self.frame.hovered.now.take();
+    }
+
     pub(crate) fn dispatch_scrolls(&mut self, layout: &mut PageLayout) -> Result<()> {
         if self.frame.effects.is_empty() {
             return Ok(());
@@ -102,11 +142,12 @@ impl Session<'_> {
                 continue;
             }
             let label = if note.event.is_some() { "spriteEvent" } else { "spriteEnd" };
-            if self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(label)) {
+            if self.has_handler(label) {
                 let args = [Input::Text(note.event.as_deref().unwrap_or("")), Input::Text(&note.name), Input::Text(&note.clip)];
                 self.step(&[Event::Handler(label, &args[usize::from(note.event.is_none())..])])?;
             }
         }
+        self.report_tabs(layout)?;
         self.project(|session| session.publish_view_size(viewport))?;
         self.arrange(layout, host, viewport)
     }
@@ -127,8 +168,25 @@ impl Session<'_> {
                     layout.show(session, host, proposal)?;
                 }
             }
-            Ok(())
+            layout.note_tabs(session)
         })
+    }
+
+    pub(crate) fn report_tabs(&mut self, layout: &mut PageLayout) -> Result<()> {
+        for report in layout.tabs.take_reports() {
+            let index = |value| Input::Int(value as i64);
+            let (name, args) = match report {
+                Report::Preview(tab, animated) => ("tabPreview", [index(tab), Input::Bool(animated)]),
+                Report::Select(tab, dragged) => ("tabSelect", [index(tab as isize), Input::Bool(dragged)]),
+                Report::Repeat(tab) => ("tabRepeat", [index(tab as isize), Input::Null]),
+                Report::Reorder(from, to) => ("tabReorder", [index(from as isize), index(to as isize)]),
+            };
+            let count = args.len() - usize::from(matches!(report, Report::Repeat(_)));
+            if self.has_handler(name) {
+                self.step(&[Event::Handler(name, &args[..count])])?;
+            }
+        }
+        Ok(())
     }
 
     pub fn run_appearance_handlers(&mut self, layout: &mut PageLayout) -> Result<bool> {

@@ -3,7 +3,7 @@ use super::{
     batch::{Change, Target},
     seek::{Drag, Finish, Release, ScrubState, Scrubber, Track, VerticalTrack},
     swift_max, swift_min,
-    widgets::{Release as ToggleRelease, Slider, ToggleDrag},
+    widgets::{Control, Release as ToggleRelease, Slider, ToggleDrag},
 };
 use crate::{
     identity::InstanceId,
@@ -44,7 +44,7 @@ pub struct SliderInput {
     pub scrubber: Scrubber,
 }
 
-pub(super) fn current(session: &Session<'_>, props: &[EvaluatedProperty]) -> f64 {
+pub(crate) fn current(session: &Session<'_>, props: &[EvaluatedProperty]) -> f64 {
     let read = |key| props.iter().find(|p| p.key == key);
     let value = read(37)
         .and_then(|p| p.binding)
@@ -205,6 +205,19 @@ impl SliderInput {
         self.report(Phase::Move, value, out);
     }
 
+    pub(super) fn is_vertical(&self) -> bool {
+        matches!(self.track, Track::Vertical(_))
+    }
+
+    pub(super) fn nudge(&mut self, points: f64, out: &mut Vec<Change>) {
+        if let Track::Vertical(track) = self.track
+            && !self.scrubber.disabled
+            && let Some(value) = track.nudged(self.current, points, self.slider)
+        {
+            self.set(value, out);
+        }
+    }
+
     fn vertical_knob(self, track: VerticalTrack, p: Point, scale: f64) -> bool {
         let span = self.slider.max - self.slider.min;
         let f = if span > 0. {
@@ -256,6 +269,7 @@ impl SliderInput {
         Some(Slide {
             id: element.id,
             grab,
+            previewed: matches!(self.track, Track::Seek { live: false, .. }),
         })
     }
 
@@ -285,6 +299,7 @@ impl SliderInput {
 pub struct Slide {
     id: InstanceId,
     grab: Option<f64>,
+    previewed: bool,
 }
 
 impl Slide {
@@ -299,14 +314,12 @@ impl Slide {
         if e.id != self.id || e.disabled || e.busy || e.detached {
             return;
         }
-        if let Track::Vertical(track) = slider.track {
-            if let Some(last) = self.grab {
-                self.grab = Some(point.y);
-                if let Some(value) = track.nudged(slider.current, last - point.y, slider.slider) {
-                    slider.set(value, out);
-                }
+        if slider.is_vertical() {
+            if let Some(last) = self.grab.as_mut() {
+                slider.nudge(std::mem::replace(last, point.y) - point.y, out);
             }
         } else {
+            self.previewed |= matches!(slider.track, Track::Seek { live: false, .. });
             slider.drag(slider.local(point), scrub, out);
         }
     }
@@ -319,7 +332,7 @@ impl Slide {
         out: &mut Vec<Change>,
     ) {
         let e = slider.scrubber;
-        if matches!(slider.track, Track::Seek { live: false, .. }) {
+        if self.previewed || matches!(slider.track, Track::Seek { live: false, .. }) {
             out.push(Change::Preview {
                 instance: slider.instance,
                 fraction: None,
@@ -381,20 +394,17 @@ impl Slide {
 pub(super) enum Tracking {
     #[default]
     None,
-    Switch(ToggleDrag),
+    Switch(ToggleDrag, u32),
     Slider(Slide),
+    Titles(Box<super::segments::Segments>),
+    Steps,
+    Bar(Option<f64>, Point),
 }
 
 impl Tracking {
-    pub fn toggle(
-        &mut self,
-        instance: u32,
-        target: Target,
-        size: Point,
-        point: Point,
-        out: &mut Vec<Change>,
-    ) {
-        let Self::Switch(drag) = self else { return };
+    pub fn toggle(&mut self, target: Target, point: Point, out: &mut Vec<Change>) {
+        let Self::Switch(drag, toggle) = self else { return };
+        let (instance, size) = (*toggle, target.switch);
         let unit = swift_max(0., swift_min(size.x / 44., size.y / 24.));
         if drag.move_to(point, unit, target.control.mirrored) {
             out.push(Change::SwitchPreview {
@@ -408,16 +418,17 @@ impl Tracking {
     pub fn release_toggle(
         &self,
         instance: u32,
+        pressed: Control,
         target: Target,
         size: Point,
         out: &mut Vec<Change>,
     ) -> bool {
-        let Self::Switch(drag) = self else {
+        let Self::Switch(drag, toggle) = self else {
             return false;
         };
         match drag.release(
-            target.control,
-            target.control.disabled,
+            pressed,
+            instance == *toggle && target.control.disabled,
             None,
             target.toggled,
             true,
@@ -428,6 +439,7 @@ impl Tracking {
             ToggleRelease::Turn(side) => {
                 out.push(Change::Turn {
                     instance,
+                    toggle: *toggle,
                     side,
                     center: Point {
                         x: size.x / 2.,

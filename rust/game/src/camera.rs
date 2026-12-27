@@ -187,6 +187,7 @@ impl CameraRig {
             let share = if gap == [0.0; 3] { 1.0 } else { 1.0 - (-dt / self.look_ahead_smoothing).exp() };
             lead = towards(self.lead, gap, share);
         }
+        let share = if self.smoothing > 0.0 { 1.0 - (-dt / self.smoothing).exp() } else { 1.0 };
         let anchor = from_fn(|axis| {
             let half = self.dead_zone[axis] * 0.5;
             let delta = target[axis] - self.anchor[axis];
@@ -197,15 +198,14 @@ impl CameraRig {
         (self.lead, self.anchor) = (lead, anchor);
         let want = self.clamp(plus(anchor, lead));
         let gap = minus(want, from);
-        let mut position = want;
-        if self.smoothing > 0.0 && gap != [0.0; 3] {
-            let share = 1.0 - (-dt / self.smoothing).exp();
+        self.position = if self.smoothing > 0.0 && gap != [0.0; 3] {
             let near = towards(from, gap, share);
             let stuck = share > 0.0 && near == from;
             let arrived = length_squared(minus(want, near)) < 1e-8;
-            position = if stuck || arrived { want } else { near };
-        }
-        self.position = self.clamp(position);
+            self.clamp(if stuck || arrived { want } else { near })
+        } else {
+            want
+        };
         self.step_shake(dt);
     }
 

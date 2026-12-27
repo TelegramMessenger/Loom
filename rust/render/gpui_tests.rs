@@ -530,6 +530,36 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
 }
 
 #[test]
+fn a_picture_that_is_still_read_leaves_its_place_empty_and_is_painted_when_it_has_come() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::media::reset();
+    let path = std::env::temp_dir().join("loom-awaited-picture.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255])).save(&path).unwrap();
+    let id = media::loom_image_open(char_p::new(path.to_string_lossy().into_owned()).as_ref());
+    let frame = loom_render::Frame { x: 8., y: 6., width: 8., height: 8. };
+    let pictures = [Picture {
+        handle: id,
+        time: 0.,
+        shape: BoxShape { frame, ..Default::default() },
+        image: frame,
+        tint: None,
+        opacity: 1.,
+        grows: 0.,
+    }];
+    let list = DisplayList { commands: &[Command::Picture(0)], pictures: &pictures, ..Default::default() };
+    let surface = Surface { width: 40., height: 30., scale: 1., effects: false };
+    let revision = Revision { session: 1, display: 1, resources: 0 };
+    let mut presenter = Presenter::default();
+    assert_eq!(presenter.update(surface, revision, list), Ok(Damage::Full));
+    let mut painted = false;
+    media::tests::wait_until(|| {
+        painted |= presenter.update(surface, revision, list).is_ok_and(|damage| damage != Damage::None);
+        painted && presenter.update(surface, revision, list) == Ok(Damage::None)
+    });
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn idle_skips_validation_and_failed_builds_preserve_the_last_frame() {
     let mut presenter = Presenter::default();
     let fixture = Fixture::read(PAINT);
@@ -1006,6 +1036,40 @@ fn retained_scaled_text_is_sharp_on_its_first_frame() {
 }
 
 #[test]
+fn a_page_in_a_window_zooms_its_text_until_the_size_stays() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::window::forget();
+    text::tests::install_bundled();
+    let mut fixture =
+        Fixture::read_at("text 1 14 12 .SystemUIFont Élan 88bbffff Rose ffffffff", 1.);
+    fixture.prepare_resources().unwrap();
+    let surface = Surface {
+        width: 96.,
+        height: 72.,
+        scale: 1.,
+        effects: false,
+    };
+    let mut page = DesktopPage::default();
+    let shown = [(1, 0.7), (2, 0.85), (2, 0.85)].map(|(display, scale)| {
+        fixture.text[0].scale = scale;
+        let revision = Revision {
+            session: 1,
+            display,
+            resources: 1,
+        };
+        page.presenter.update(surface, revision, fixture.list()).unwrap();
+        let scene = page.presenter.scene.clone().unwrap();
+        super::super::begin(super::rect(0., 0., 96., 72.), 1.);
+        page.put(&scene, surface, 4., 6., 0).unwrap();
+        let zooms = super::super::end().items().iter().any(|item| matches!(item.shape, Shape::Text(_, _, _, _, s, true, ..) if s == scale));
+        let asks = crate::desktop::window::asks();
+        crate::desktop::window::forget();
+        (zooms, asks)
+    });
+    assert_eq!(shown, [(true, true), (true, true), (false, false)]);
+}
+
+#[test]
 fn blocks_wait_for_the_last_retained_window_to_release_them() {
     text::tests::install_bundled();
     let mut fixture =
@@ -1057,6 +1121,31 @@ fn blocks_wait_for_the_last_retained_window_to_release_them() {
         )
         .unwrap();
     assert!(!text::batch::has_line(handle, 0));
+}
+
+#[test]
+fn a_cross_fade_with_one_empty_side_fades_the_other_side() {
+    let _guard = media::tests::exclusive();
+    let ground = "quad 0 0 40 30 0 204060ff 0 00000000";
+    let picture = "quad 8 6 20 12 4 ee8822ff 0 00000000";
+    for (before, alpha) in [(1, 0.75), (0, 0.25)] {
+        for opacity in [1., 0.5] {
+            let [faded, expected] = [
+                format!("{ground}\nopacity {opacity} 2\ncross 0.25 {before} 1\n{picture}"),
+                format!("{ground}\nopacity {} 1\n{picture}", opacity * alpha),
+            ]
+            .map(|source| {
+                let mut capture = Capture::open(40., 30., 1.).unwrap();
+                let revision = Revision {
+                    session: 1,
+                    display: 1,
+                    resources: 1,
+                };
+                capture.render(revision, Fixture::read(&source).list())
+            });
+            assert!(faded.unwrap() == expected.unwrap(), "{before} {opacity}");
+        }
+    }
 }
 
 #[test]
@@ -1136,7 +1225,7 @@ mod hosted_tests;
 mod vector_tests;
 
 #[path = "page_tests.rs"]
-mod page_tests;
+pub(super) mod page_tests;
 
 #[test]
 fn retained_text_pieces_reassemble_the_original_line() {

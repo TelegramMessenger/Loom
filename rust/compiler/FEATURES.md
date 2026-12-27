@@ -242,9 +242,9 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 
 | Functions | Status | Notes |
 | --- | --- | --- |
-| Every built-in function, with its other names: `count` (`len`), `str` (`string`), `upper`, `lower`, `min`, `max`, `abs`, `round`, `floor`, `ceil`, `fixed`, `clamp`, `contains`, `join`, `l10n` (`tr`), `l10nPlural`, `plural`, `range`, `first`, `last`, `sum`, `sort` (`sorted`), `reverse` (`reversed`), `slice`, `filterEq` (`where`), `keys`, `trim`, `isEmpty`, `hex`, `compact`, `utf16` (`length`), `color` (`colour`), `hsl` (`hsla`), `substring` (`substr`), `padStart`, `padEnd`, `sin`, `cos`, `tan`, `atan2`, `pow`, `sqrt`, `random`, `unique`, `zip`, `chunk`, `split`, `replace`, `startsWith`, `endsWith`, `format`, `mergeRecord`, `parseInt`, `parseDouble`, `removeAt`, `indexOf`, `capitalize`, `regexMatches`, `regexExtract`, `regexFindAll`, `sha256`, `uuid`, `base64`, `base64Decode`, `jsonParse`, `jsonEncode`, `jsonDecode`, `dateParse`, `dateFormat`, `dateDayRange`, `cubicBezier` | Supported | |
+| Every built-in function, with its other names: `count` (`len`), `str` (`string`), `upper`, `lower`, `min`, `max`, `abs`, `round`, `floor`, `ceil`, `fixed`, `clamp`, `contains`, `join`, `l10n` (`tr`), `l10nPlural`, `plural`, `range`, `first`, `last`, `sum`, `sort` (`sorted`), `reverse` (`reversed`), `slice`, `filterEq` (`where`), `keys`, `trim`, `isEmpty`, `hex`, `compact`, `utf16` (`length`), `color` (`colour`), `hsl` (`hsla`), `substring` (`substr`), `padStart`, `padEnd`, `sin`, `cos`, `tan`, `atan2`, `pow`, `sqrt`, `random`, `unique`, `zip`, `chunk`, `split`, `replace`, `startsWith`, `endsWith`, `format`, `mergeRecord`, `parseInt`, `parseDouble`, `removeAt`, `indexOf`, `capitalize`, `regexMatches`, `regexExtract`, `regexFindAll`, `sha256`, `uuid`, `base64`, `base64Decode`, `jsonParse`, `jsonEncode`, `jsonDecode`, `dateParse`, `dateFormat`, `dateDayRange`, `cubicBezier`, `percentEncode` | Supported | |
 | The functions that take a lambda: `map`, `filter`, `sortBy`, `any`, `all`, `find` (`first`), `findIndex`, `minBy`, `maxBy`, `reduce`, `groupBy` | Supported | |
-| `splitWhitespace`, `codepoints`, `fromCodepoints`, `percentEncode`, `textRuns` | Not yet | Text. |
+| `splitWhitespace`, `codepoints`, `fromCodepoints`, `textRuns` | Not yet | Text. |
 | `emojiStripSkinTone`, `emojiWithSkinTone`, `emojiNormalize` | Not yet | Emoji and their skin tones. |
 | `bitAnd`, `bitOr`, `bitXor`, `shiftLeft`, `shiftRight`, `wrapMul`, `hash32`, `log` | Supported | Integer bits, and the logarithm. |
 | `darker`, `lighter`, `mix`, `mixColors`, `oklch`, `oklchToRGB`, `luma` | Supported | Colors made from other colors. `"name.darker"` and `"name.lighter"` work on the app's colors. |
@@ -263,8 +263,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `text` | `trimCharacters`, `find`, `replacing`, `double`, `glyphCount`, `rightToLeft`, `containerSize`, `drawingSize`, `measure`, `size`, `clusters`, `frames`, `lines`, `font`, `ink` | Not yet | Reading typed text, and measuring shaped text. |
 | `time` | `tick`, `now`, `frame`, `sleep`, `cancelAwaits`, `tzOffset`, `dateParts` | Supported | |
 | `time` | `media`, `dayStart` | Not yet | |
-| `motion` | `reduced` | Supported | |
-| `motion` | `springRemaining`, `springImpulse`, `springSettle`, `springSamples`, `ease` | Not yet | Spring and easing curves, for a page to sample. |
+| `motion` | `reduced`, `springRemaining`, `springImpulse`, `springSettle`, `springSamples`, `ease` | Supported | |
 | `scroll` | `to`, `toOffset` | Supported | |
 | `scroll` | `by`, `reveal` | Supported | |
 | `ui` | `pass`, `focus`, `returnFocus` | Supported | Not in Swift Loom. The app can add its own functions to `ui`, but not replace these. |

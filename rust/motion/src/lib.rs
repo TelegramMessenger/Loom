@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod code_digit;
 mod counter_roll;
 mod counter_text;
 mod curve;
@@ -9,6 +10,7 @@ mod gesture;
 mod glide;
 mod keyframes;
 mod linear;
+mod media_clock;
 mod momentum;
 mod navigation;
 mod number;
@@ -19,13 +21,16 @@ mod rubber_band;
 mod spring;
 mod swipe;
 mod swipe_layout;
+mod text_roll;
 
+pub use code_digit::{CodeDigit, CodeDigitCells, CodeDigitMotion, CodeDigitPose};
 pub use counter_roll::{COUNTER_ROLL, ContentPose, CounterGlyph, CounterLine, CounterRoll};
 pub use counter_text::{CounterMatch, CounterSegment, digit, is_format, is_nondecreasing, numeric_value, segments};
 pub use curve::{Curve, CurveKind, Preset, SpringCurve, Timing, TimingCurve, bezier};
 pub use fire_timer::{
-    Countdown, FireTimer, FireTimerBlend, FireTimerEvents, FireTimerGeometry, FireTimerWake, PaceInput, Spark,
-    fire_angle, fire_delay, fire_longitude, fire_share, spark_diameter, sparks,
+    Countdown, FireTimer, FireTimerBlend, FireTimerEvents, FireTimerGeometry, FireTimerSpark,
+    FireTimerSparksSimulation, FireTimerWake, PaceInput, Spark, fire_angle, fire_delay,
+    fire_longitude, fire_share, spark_diameter, sparks,
 };
 pub use geometry::{Insets, Point, Rect, Size};
 pub use gesture::{
@@ -38,6 +43,7 @@ pub use keyframes::{
 pub use linear::{
     Align, LinearGeometry, LinearGlide, LinearOptions, LinearParts, LinearPlayback, LinearStep, Playback, Range,
 };
+pub use media_clock::{MediaClock, MediaEvent, MediaShown, MediaSource, MediaTimeline};
 pub use momentum::{Momentum, MomentumInput};
 pub use navigation::{Flight, Jump, NavigationPlan, REVEAL_DURATION, clamped, slide_curve};
 pub use press::{
@@ -55,10 +61,12 @@ pub use swipe::{SwipeButton, SwipeGeometry, SwipeMotion, SwipeParameters, SwipeS
 pub use swipe_layout::{
     ButtonFrame, ButtonLabel, SwipeHeader, SwipeIcon, SwipeLayout, SwipeMetrics, icon_plays, icon_plays_in,
 };
+pub use text_roll::RollingDigit;
 
 pub mod directional_slide;
 pub mod effects;
 pub mod follow;
+pub mod letter_morph;
 pub mod menu;
 pub mod modal;
 pub mod pages;
@@ -66,6 +74,7 @@ pub mod placement;
 pub mod policy;
 pub mod scale;
 pub mod scheduler;
+pub mod scroll_bend;
 pub mod transforms;
 pub mod swipe_scene;
 pub mod layer_motion;

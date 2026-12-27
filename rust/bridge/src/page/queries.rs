@@ -1,0 +1,663 @@
+use super::{PageHandle, find, frame::Writer, host, number};
+use loom_runtime::{controls::Point, session::Input};
+
+pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    let live = guard.as_mut()?;
+    let page = &mut live.page;
+    let mut w = Writer(Vec::new());
+    match *request {
+        [Input::Text("native"), Input::List(kinds), ..] => {
+            let mut wanted = [false; 256];
+            for &kind in kinds {
+                let Input::Int(k) = kind else { return None };
+                *wanted.get_mut(usize::try_from(k).ok()?)? = true;
+            }
+            let snapshot = page.snapshot().ok()?;
+            let protected = match &request[2..] {
+                [] => &[][..],
+                [Input::List(nodes)] => *nodes,
+                _ => return None,
+            };
+            let instances = snapshot.session.instances();
+            let field = !protected.is_empty() && instances.iter().any(|i| {
+                i.kind == loom_runtime::layout::tree::Kind::TextField as u8 &&
+                    protected.iter().any(|n| matches!(n, Input::Int(node) if *node == i64::from(i.node.0)))
+            });
+            let mut state = 0;
+            for (at, _) in instances.iter().enumerate().filter(|(_, i)| wanted[usize::from(i.kind)]) {
+                if !super::media_slots::is_slot(snapshot.session, at) { state = 1; break }
+                state = 3;
+            }
+            w.byte(if field { 2 } else { state })?;
+        }
+        [Input::Text("mediaSlots")] => super::media_slots::write(page, &mut w)?,
+        [Input::Text("platformNodes"), Input::Bool(pins)] => {
+            let session = page.snapshot().ok()?.session;
+            let all = session.instances();
+            let mut keep = vec![false; all.len()];
+            let mut lists = false;
+            let mut drops = false;
+            for (at, item) in all.iter().enumerate() {
+                if item.kind == 30 && item.properties.slice(session.properties())?.iter().any(|p| p.key == 192 && session.values().truth(p.value).unwrap_or(true)) { return None }
+                drops |= item.properties.slice(session.properties())?.iter().any(|p| matches!(p.key, 184 | 185) && p.action.is_some());
+                let lazy = item.kind == 16 && session.lazy_rows(item.identity).is_some();
+                if !lazy && !matches!(item.kind, 12 | 30) { continue }
+                lists |= lazy;
+                let mut parent = Some(at);
+                while let Some(index) = parent {
+                    if keep[index] { break }
+                    let ancestor = all.get(index)?;
+                    if ancestor.row_index.is_some() { return None }
+                    keep[index] = true;
+                    parent = ancestor.parent.map(|p| p as usize);
+                }
+            }
+            if !lists && !pins { return None }
+            *keep.first_mut()? = true;
+            w.byte(drops.into())?;
+            w.count(keep.iter().filter(|&&kept| kept).count())?;
+            let mut nodes = std::collections::HashSet::new();
+            for (_, item) in all.iter().enumerate().filter(|(at, _)| keep[*at]) {
+                if !nodes.insert(item.node) { return None }
+                w.u32(item.node.0)?;
+                w.u32(item.parent.map_or(u32::MAX, |parent| all[parent as usize].node.0))?;
+                let mut props = item.properties.slice(session.properties())?.iter().filter(|p| {
+                    matches!(item.kind, 12 | 30 | 13 | 33) && p.action.is_none() && p.binding.is_none()
+                });
+                w.count(props.clone().count())?;
+                for p in &mut props {
+                    w.put(&p.key.to_le_bytes())?;
+                    w.value(session.values(), p.value, 0)?;
+                }
+            }
+        }
+        [Input::Text("fieldOrder")] => {
+            for item in page.snapshot().ok()?.session.instances() {
+                if item.kind == loom_runtime::layout::tree::Kind::TextField as u8 {
+                    w.put(&item.identity.0.to_le_bytes())?;
+                }
+            }
+        }
+        [Input::Text("field"), Input::Int(instance)] => {
+            let at = u32::try_from(instance).ok()?;
+            let session = page.snapshot().ok()?.session;
+            let item = session.instances().get(at as usize)?;
+            if item.kind != loom_runtime::layout::tree::Kind::TextField as u8 {
+                return None;
+            }
+            let locals = session.instance_locals(at)?;
+            w.u32(item.node.0)?;
+            w.count(locals.len())?;
+            for &value in locals {
+                w.value(session.values(), value, 0)?;
+            }
+        }
+        [Input::Text("foreground"), x, y] => {
+            w.byte(page.foreground_hit(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
+        }
+        [Input::Text("dropShield"), x, y, width, height] => {
+            let area = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
+            if let Some(shield) = page.drop_shield(area).ok()? {
+                w.byte(shield.kinds.bits())?;
+                w.floats(&[shield.area.x, shield.area.y, shield.area.width, shield.area.height])?;
+            }
+        }
+        [Input::Text("namedPin"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            w.put(&page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0.to_le_bytes())?;
+        }
+        [Input::Text("pinEntries")] => {
+            let session = page.snapshot().ok()?.session;
+            let pins = session.instances().iter().enumerate().filter_map(|(at, instance)| {
+                let props = instance.properties.slice(session.properties())?;
+                let spec = props.iter().rev().find(|p| p.key == 292 && p.action.is_none())?.value;
+                (spec != loom_runtime::model::Value::Null).then_some((at as u32, spec))
+            }).collect::<Vec<_>>();
+            w.count(pins.len())?;
+            for (at, spec) in pins {
+                let f = page.original_pin_frame(at).ok()?;
+                let session = page.snapshot().ok()?.session;
+                let instance = session.instances().get(at as usize)?;
+                instance.parent?;
+                w.put(&instance.identity.0.to_le_bytes())?;
+                w.u32(instance.node.0)?;
+                w.u32(crate::mac_display::name(session.instances(), at as usize))?;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+                w.value(session.values(), spec, 0)?;
+            }
+        }
+        [Input::Text("positionPins"), Input::List(entries)] => {
+            let pins = entries.iter().map(|&entry| {
+                let Input::List(&[Input::Int(id), shift]) = entry else { return None };
+                Some((loom_runtime::identity::InstanceId(id as u64), number(shift)?))
+            }).collect::<Option<std::collections::HashMap<_,_>>>()?;
+            page.position_pins(pins).ok()?;
+            w.byte(1)?;
+        }
+        [Input::Text("captureMoves"), slot, field, Input::List(keys)] => {
+            live.moves.capture(page, slot, field, keys, &mut w)?;
+        }
+        [Input::Text("presentMoves"), Input::Bool(throughout)] => {
+            live.moves.present(page, throughout, &mut w)?;
+        }
+        [Input::Text("control"), x, y] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            w.byte(page.control_hit(point).ok()?.is_some().into())?;
+        }
+        [Input::Text(kind @ ("tap" | "menu" | "menuText")), x, y] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            let hit = match kind {
+                "tap" => page.control_hit(point),
+                _ => page.context_hit(point, kind == "menuText"),
+            }.ok()??;
+            let at = hit.instance;
+            let frame = page.control_frame(at).ok()?;
+            let session = page.snapshot().ok()?.session;
+            let item = session.instances().get(at as usize)?;
+            let locals = session.instance_locals(at)?;
+            w.put(&item.identity.0.to_le_bytes())?;
+            w.u32(item.node.0)?;
+            w.floats(&[hit.point.x, hit.point.y, frame.x, frame.y, frame.width, frame.height])?;
+            w.count(locals.len())?;
+            for &value in locals {
+                w.value(session.values(), value, 0)?;
+            }
+            host::append_element(session, at, &mut w.0)?;
+        }
+        [Input::Text("cursor"), x, y, Input::Bool(buttons), Input::Bool(hidden), action,
+            Input::Bool(link), Input::Bool(field), Input::Bool(selectable)] => {
+            let action = match action {
+                Input::Text(s) => Some(s),
+                Input::Null => None,
+                _ => return None,
+            };
+            let shape = loom_runtime::controls::hover::over_text(hidden, || action, || link, field, || selectable);
+            let point = Point { x: number(x)?, y: number(y)? };
+            w.string(match shape {
+                Some(name) => name,
+                None => page.cursor_at(point, buttons).ok()??,
+            })?;
+        }
+        [Input::Text("text"), x, y] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            let hit = page.text_hit(point).ok()??;
+            let snapshot = page.snapshot().ok()?;
+            let item = snapshot.session.instances().get(hit.instance as usize)?;
+            w.u32(item.node.0)?;
+            w.floats(&[hit.point.x, hit.point.y])?;
+        }
+        [Input::Text("read")] => {
+            use loom_runtime::access::Role;
+            for node in page.read_accessibility().ok()? {
+                if node.parent.is_some() || node.number.is_some() || node.value.is_some() || node.on.is_some() {
+                    return None;
+                }
+                let role = match node.role {
+                    Role::Button => 1,
+                    Role::StaticText => 2,
+                    _ => return None,
+                };
+                let item = page.snapshot().ok()?.session.instances().get(node.instance as usize)?;
+                w.put(&item.identity.0.to_le_bytes())?;
+                w.byte(role)?;
+                w.byte(node.enabled.into())?;
+                w.string(&node.label)?;
+                w.string(&node.help)?;
+                let f = page.control_frame(node.instance).ok()?;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+            }
+        }
+        [Input::Text("tooltips"), x, y, width, height, scroll, distance] => {
+            let clip = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
+            let slide = match scroll {
+                Input::Null => None,
+                Input::Int(index) => Some((u32::try_from(index).ok()?, number(distance)?)),
+                _ => return None,
+            };
+            let regions = page.slid_tooltip_regions(clip, slide).ok()?;
+            w.count(regions.len())?;
+            for region in regions {
+                let f = region.rect;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+                w.string(&region.text)?;
+            }
+        }
+        [Input::Text("heldRow"), Input::Int(instance), slide] => {
+            let snapshot = page.snapshot().ok()?;
+            let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
+            let (node, index, y) = snapshot.layout.row_in_view(scroll)?;
+            let (id, _, _) = snapshot.layout.pin_rows(scroll)?;
+            if snapshot.session.list_node(id)? != node { return None; }
+            let index = u32::try_from(index).ok()?;
+            w.floats(&[y - number(slide)?])?;
+            let end = index.checked_add(1)?;
+            page.with_session(|session| session.with_row_keys(id, index..end, |values, keys| {
+                w.value(values, *keys.first()?, 0)
+            })).ok()??;
+        }
+        [Input::Text("holdRow"), Input::Int(instance), key, offset, Input::Bool(once)] => {
+            page.hold_row(Some(u32::try_from(instance).ok()?), Some(key), number(offset)?, once).ok()?;
+            w.byte(1)?;
+        }
+        [Input::Text("releaseRow"), Input::Int(instance)] => {
+            let scroll = if instance == -1 { None } else { Some(u32::try_from(instance).ok()?) };
+            page.hold_row(scroll, None, 0., false).ok()?;
+            w.byte(1)?;
+        }
+        [Input::Text("pinRows"), Input::Int(instance)] => {
+            let snapshot = page.snapshot().ok()?;
+            let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
+            let (list, origin, rows) = snapshot.layout.pin_rows(scroll)?;
+            w.floats(&[origin])?;
+            w.count(rows.offsets.len())?;
+            let end = rows.offsets.len().try_into().ok()?;
+            let estimate = rows.resolved_estimate();
+            for (&offset, &height) in rows.offsets.iter().zip(&rows.heights) {
+                w.floats(&[offset, loom_runtime::layout::rows::known(height, estimate)])?;
+            }
+            page.with_session(|session| session.with_row_keys(list, 0..end, |values, keys| {
+                keys.iter().try_for_each(|&key| w.value(values, key, 0))
+            })).ok()??;
+        }
+        [Input::Text("rows"), Input::Int(instance), slide] => {
+            let snapshot = page.snapshot().ok()?;
+            let scroll = snapshot.layout.element(usize::try_from(instance).ok()?)?;
+            let (node, range) = snapshot.layout.visible_rows(scroll, number(slide)?)?;
+            w.u32(node)?;
+            w.count(range.start)?;
+            w.count(range.end)?;
+        }
+        [Input::Text("contains"), Input::Text(name), Input::Bool(pending)] => {
+            w.byte(page.snapshot().ok()?.session.may_have_element(name, pending).ok()?.into())?;
+        }
+        [Input::Text("findReveal"), Input::Int(node), Input::Int(name), scale, Input::List(rects)] => {
+            let snapshot = page.snapshot().ok()?;
+            let items = snapshot.session.instances();
+            let at = items.iter().enumerate().position(|(i, item)| {
+                i64::from(item.node.0) == node && i64::from(crate::mac_display::name(items, i)) == name
+            })?;
+            let frame = |value| {
+                let [x, y, width, height] = *super::list(value)? else { return None; };
+                let rect = loom_runtime::model::Frame { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? };
+                (rect.width >= 0. && rect.height > 0. && (rect.x + rect.width).is_finite() && (rect.y + rect.height).is_finite()).then_some(rect)
+            };
+            let (head, rest) = rects.split_first()?;
+            let first = frame(*head)?;
+            let mut span = first;
+            for &row in rest {
+                let r = frame(row)?;
+                let right = (span.x + span.width).max(r.x + r.width);
+                let bottom = (span.y + span.height).max(r.y + r.height);
+                span.x = span.x.min(r.x);
+                span.y = span.y.min(r.y);
+                span.width = right - span.x;
+                span.height = bottom - span.y;
+            }
+            for (at, across, target) in snapshot.layout.reveal_text(at, first, span, number(scale)?)? {
+                w.u32(at)?;
+                w.byte(u8::from(across))?;
+                w.floats(&[target])?;
+            }
+        }
+        [Input::Text("findScope"), Input::Int(node)] => {
+            let snapshot = page.snapshot().ok()?;
+            let (_, id, width) = search_list(&snapshot, u32::try_from(node).ok()?)?;
+            w.u32(snapshot.session.lazy_rows(id)?.0)?;
+            w.floats(&[width])?;
+            w.u64(snapshot.session.row_facts_revision(id).ok()?)?;
+            w.u64(id.0)?;
+        }
+        [Input::Text("findRow"), Input::Int(node), Input::Int(index)] => {
+            let snapshot = page.snapshot().ok()?;
+            let (list, id, width) = search_list(&snapshot, u32::try_from(node).ok()?)?;
+            let index = u32::try_from(index).ok()?;
+            if let Some((at, _)) = snapshot.session.instances().iter().enumerate().find(|(_, i)| i.parent == Some(list) && i.row_index == Some(index)) {
+                search_row(&mut w, snapshot.session, snapshot.layout, at)?;
+            } else {
+                let mut host = RowMeasure(live.metrics.hosted.as_mut()?);
+                page.with_session(|session| session.with_search_row(id, index, |row| {
+                    let mut layout = loom_runtime::layout::page::PageLayout::default();
+                    layout.layout(row, &mut host, super::Size { width, height: 32768. })?;
+                    Ok(search_row(&mut w, row, &layout, 1))
+                })).ok()??;
+            }
+        }
+        [Input::Text("findRowTarget"), Input::Int(node), Input::Int(index)] => {
+            let snapshot = page.snapshot().ok()?;
+            let (mut at, id, _) = search_list(&snapshot, u32::try_from(node).ok()?)?;
+            loop {
+                let item = snapshot.session.instances().get(at as usize)?;
+                if item.kind == loom_runtime::layout::tree::Kind::Scroll as u8 {
+                    let scroll = snapshot.layout.element(at as usize)?;
+                    let (list, origin, rows) = snapshot.layout.pin_rows(scroll)?;
+                    if list != id { return None; }
+                    let height = snapshot.layout.layout.tree.n(scroll).frame.height;
+                    w.u32(at)?;
+                    w.floats(&[origin + rows.offsets.get(usize::try_from(index).ok()?)? - height / 2.])?;
+                    break;
+                }
+                at = item.parent?;
+            }
+        }
+        [Input::Text("findLeaves")] => {
+            use loom_runtime::layout::{style::flag, tree::Kind};
+            let snapshot = page.snapshot().ok()?;
+            let session = snapshot.session;
+            let tree = &snapshot.layout.layout.tree;
+            let instances = session.instances();
+            let mut ancestors = Vec::with_capacity(instances.len());
+            let mut bytes = Vec::new();
+            let mut count = 0u32;
+            let mut missing = false;
+            w.byte(0)?;
+            w.u32(0)?;
+            for (at, item) in instances.iter().enumerate() {
+                let (parent, scroll) = match item.parent {
+                    Some(i) => *ancestors.get(i as usize)?,
+                    None => (true, u32::MAX),
+                };
+                let element = snapshot.layout.element(at)?;
+                let visible = parent && tree.is_live(element) && !tree.style(element).has(flag::HIDDEN)
+                    && !item.properties.slice(session.properties())?.iter().any(|p| {
+                        p.key == 22 && session.values().double(p.value).is_some_and(|opacity| opacity <= 0.)
+                    });
+                let kind = Kind::from_code(item.kind);
+                ancestors.push((visible, if matches!(kind, Some(Kind::Scroll | Kind::HScroll)) { at as u32 } else { scroll }));
+                if !visible {
+                    continue;
+                }
+                if tree.is_lazy(element) && tree.children(element).len() < tree.rows(element).count() {
+                    missing = true;
+                }
+                if kind != Some(Kind::Text) || item.properties.slice(session.properties())?.iter().any(|p| {
+                    p.key == 244 && !matches!(p.value, loom_runtime::model::Value::Null)
+                }) {
+                    continue;
+                }
+                if count >= 65536 {
+                    missing = true;
+                    break;
+                }
+                host::element_into(&snapshot, at as u32, &mut bytes)?;
+                w.u32(item.node.0)?;
+                w.u32(crate::mac_display::name(instances, at))?;
+                w.u32(scroll)?;
+                w.count(bytes.len())?;
+                w.put(&bytes)?;
+                count += 1;
+            }
+            w.0[0] = u8::from(missing);
+            w.0[1..5].copy_from_slice(&count.to_le_bytes());
+        }
+        [Input::Text("openingFrames")] => {
+            use loom_runtime::layout::tree::bit;
+            let snapshot = page.snapshot().ok()?;
+            let tree = &snapshot.layout.layout.tree;
+            let mut lazy = None;
+            for (at, item) in snapshot.session.instances().iter().enumerate() {
+                if let Some(list) = lazy {
+                    if item.parent.is_some_and(|parent| parent >= list) {
+                        continue;
+                    }
+                    lazy = None;
+                }
+                let element = snapshot.layout.element(at)?;
+                if !tree.is_live(element) {
+                    return None;
+                }
+                let node = tree.n(element);
+                if tree.is_lazy(element) {
+                    lazy = Some(at as u32);
+                }
+                w.u32(item.node.0)?;
+                w.byte(item.kind)?;
+                w.byte(u8::from(node.has(bit::RTL)) | u8::from(node.has(bit::MIRRORED)) << 1)?;
+                w.u32(u32::from(node.choice))?;
+                let f = node.frame;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+            }
+        }
+        [Input::Text("frame"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let f = page.control_frame(at).ok()?;
+            w.floats(&[f.x, f.y, f.width, f.height])?;
+        }
+        [Input::Text("style"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let snapshot = page.snapshot().ok()?;
+            host::append_element(snapshot.session, at, &mut w.0)?;
+        }
+        [Input::Text("keyframes"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let session = page.snapshot().ok()?.session;
+            let item = session.instances().get(at as usize)?;
+            let props = item.properties.slice(session.properties())?;
+            let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
+            w.value(session.values(), frames.value, 0)?;
+        }
+        _ => return None,
+    }
+    Some(w.0)
+}
+
+#[test]
+fn context_hits_keep_the_local_point_and_skip_disabled_rows() {
+    let id = super::motion_tests::test_page(r#"state hits = 0
+VStack(spacing: 0) {
+    Rect().frame(width: 80, height: 40).onMenu { hits += 1 }
+    Rect().frame(width: 80, height: 40).onMenu { hits += 1 }.disabled(true)
+}"#);
+    let hit = |y| query(id, &[Input::Text("menu"), Input::Int(202), Input::Int(y)]);
+    let bytes = hit(649).unwrap();
+    assert_eq!(f64::from_le_bytes(bytes[12..20].try_into().unwrap()), 32.);
+    assert_eq!(f64::from_le_bytes(bytes[20..28].try_into().unwrap()), 9.);
+    assert!(hit(692).is_none());
+    assert!(crate::free(id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::page::motion_tests::test_page;
+
+    #[test]
+    fn opening_frames_leave_out_lazy_rows_and_keep_following_siblings() {
+        let id = test_page("VStack { ScrollView { List { for i in range(200) key i { Rect().frame(height: 30) } } }.frame(height: 90)\nRect().frame(width: 20, height: 10) }");
+        let frames = query(id, &[Input::Text("openingFrames")]).unwrap();
+        let records = frames.chunks_exact(42);
+        assert!(records.remainder().is_empty());
+        let kinds = records.map(|row| row[4]).collect::<Vec<_>>();
+        assert_eq!(kinds, [0, 12, 13, 16, 17]);
+        let tail = &frames[frames.len() - 16..];
+        assert_eq!(f64::from_le_bytes(tail[..8].try_into().unwrap()), 20.0);
+        assert_eq!(f64::from_le_bytes(tail[8..].try_into().unwrap()), 10.0);
+        assert!(crate::free(id));
+    }
+}
+
+#[test]
+fn cursor_uses_text_before_button_and_host_cursor_targets() {
+    let id = super::motion_tests::test_page(r#"state hits = 0
+Rect().frame(width: 80, height: 40).onTap { hits += 1 }"#);
+    let hit = |buttons, hidden, action, link, selectable| {
+        query(id, &[Input::Text("cursor"), Input::Int(202), Input::Int(680),
+            Input::Bool(buttons), Input::Bool(hidden), action, Input::Bool(link),
+            Input::Bool(false), Input::Bool(selectable)]).map(|v| v[4..].to_vec())
+    };
+    assert!(hit(false, false, Input::Null, false, false).is_none());
+    assert_eq!(hit(true, false, Input::Null, false, false).unwrap(), b"pointingHand");
+    assert_eq!(hit(true, false, Input::Null, false, true).unwrap(), b"iBeam");
+    assert_eq!(hit(true, false, Input::Text("iBeam"), true, true).unwrap(), b"iBeam");
+    assert_eq!(hit(true, true, Input::Text("iBeam"), false, true).unwrap(), b"pointingHand");
+    assert!(crate::free(id));
+}
+
+#[test]
+fn text_search_reads_visible_instances_with_their_scroll_owner() {
+    let document = super::motion_tests::test_document(r#"ScrollView {
+    VStack {
+        Text("alpha")
+        VStack { Text("invisible") }.opacity(0)
+        Text("omega")
+    }
+}"#);
+    let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = host::tests::hosted(&hex, 1);
+    let data = query(id, &[Input::Text("findLeaves")]).unwrap();
+    assert_eq!(u32::from_le_bytes(data[1..5].try_into().unwrap()), 2);
+    assert_ne!(u32::from_le_bytes(data[13..17].try_into().unwrap()), u32::MAX);
+    assert!(data.windows(5).any(|word| word == b"alpha"));
+    assert!(data.windows(5).any(|word| word == b"omega"));
+    assert!(!data.windows(9).any(|word| word == b"invisible"));
+    assert!(crate::free(id));
+}
+
+struct RowMeasure<'a>(&'a mut super::Hosted);
+
+impl super::TextHost for RowMeasure<'_> {
+    fn text(&mut self, _: super::TextItem<'_>, _: f64) -> super::TextAnswer {
+        super::TextAnswer { size: super::Size::default(), reusable: false }
+    }
+
+    fn image(&mut self, _: &str) -> super::Size { super::Size::default() }
+
+    fn page_text_uses_session(&self) -> bool { true }
+
+    fn page_text(&mut self, item: super::TextItem<'_>, width: f64, session: &super::Session<'_>, _: &[super::EvaluatedProperty], _: loom_runtime::model::Value) -> super::TextAnswer {
+        self.0.text(&item, width, session).unwrap_or_else(|| self.text(item, width))
+    }
+}
+
+fn search_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: u32) -> Option<(u32, super::InstanceId, f64)> {
+    let session = snapshot.session;
+    let mut lists = session.instances().iter().enumerate().filter(|(_, i)| i.node.0 == node && session.lazy_rows(i.identity).is_some());
+    let (at, item) = lists.next()?;
+    if lists.next().is_some() { return None; }
+    use loom_runtime::layout::{tree::Kind, style::flag};
+    if session.trust() != super::Trust::App || session.instances().get(item.parent? as usize)?.kind != Kind::List as u8 {
+        return None;
+    }
+    let mut ancestor = Some(at as u32);
+    while let Some(i) = ancestor {
+        let source = session.instances().get(i as usize)?;
+        let element = snapshot.layout.element(i as usize)?;
+        let tree = &snapshot.layout.layout.tree;
+        if !tree.is_live(element) || tree.style(element).has(flag::HIDDEN)
+            || source.properties.slice(session.properties())?.iter().any(|p| p.key == 22 && session.values().double(p.value).is_some_and(|v| v <= 0.)) {
+            return None;
+        }
+        ancestor = source.parent;
+    }
+    let parent = snapshot.layout.element(item.parent? as usize)?;
+    let width = snapshot.layout.layout.tree.n(parent).frame.width;
+    (width.is_finite() && width > 0.).then_some((at.try_into().ok()?, item.identity, width))
+}
+
+fn search_row(w: &mut Writer, session: &super::Session<'_>, layout: &loom_runtime::layout::page::PageLayout, at: usize) -> Option<()> {
+    use loom_runtime::layout::{style::flag, tree::Kind};
+    let items = session.instances();
+    let row = items.get(at)?;
+    w.value(session.values(), row.row_key?, 0)?;
+    w.byte(0)?;
+    let start = w.0.len();
+    w.u32(0)?;
+    let tree = &layout.layout.tree;
+    let mut visible = vec![true];
+    let mut count = 0u32;
+    let mut bytes = Vec::new();
+    for (i, item) in items.iter().enumerate().skip(at + 1) {
+        let Some(parent) = item.parent.and_then(|p| (p as usize).checked_sub(at)) else { break };
+        let element = layout.element(i)?;
+        let props = item.properties.slice(session.properties())?;
+        let shown = *visible.get(parent)? && tree.is_live(element) && !tree.style(element).has(flag::HIDDEN)
+            && !props.iter().any(|p| p.key == 22 && session.values().double(p.value).is_some_and(|v| v <= 0.));
+        visible.push(shown);
+        if !shown || item.kind != Kind::Text as u8 || props.iter().any(|p| p.key == 244 && !matches!(p.value, loom_runtime::model::Value::Null)) {
+            continue;
+        }
+        let frame = tree.n(element).frame;
+        if frame.width <= 0. || frame.height <= 0. { continue; }
+        bytes.clear();
+        host::append_element(session, i as u32, &mut bytes)?;
+        w.u32(item.node.0)?;
+        w.u32(crate::mac_display::name(items, i))?;
+        w.u32(u32::MAX)?;
+        w.floats(&[frame.width, frame.height])?;
+        w.count(bytes.len())?;
+        w.put(&bytes)?;
+        count += 1;
+    }
+    w.0[start..start + 4].copy_from_slice(&count.to_le_bytes());
+    Some(())
+}
+
+#[test]
+fn find_reads_one_unmounted_row_without_changing_the_live_window() {
+    let document = super::motion_tests::test_document(r#"ScrollView { List { for i in range(200) key i { Text("term \(i)").frame(height: 40) } } }.frame(width: 300, height: 120)"#);
+    let hex: String = document.iter().map(|byte| format!("{byte:02x}")).collect();
+    let id = host::tests::hosted(&hex, 1);
+    let before = query(id, &[Input::Text("findLeaves")]).unwrap();
+    let handle = find::<PageHandle>(id).unwrap();
+    let node = {
+        let mut guard = handle.lock().unwrap();
+        let snapshot = guard.as_mut().unwrap().page.snapshot().unwrap();
+        snapshot.session.instances().iter().find(|i| snapshot.session.lazy_rows(i.identity).is_some()).unwrap().node.0
+    };
+    let get = |name, row| query(id, &[Input::Text(name), Input::Int(i64::from(node)), Input::Int(row)]);
+    let scope = query(id, &[Input::Text("findScope"), Input::Int(i64::from(node))]).unwrap();
+    assert_eq!(u32::from_le_bytes(scope[..4].try_into().unwrap()), 200);
+    let node_of_text = u32::from_le_bytes(before[5..9].try_into().unwrap());
+    let ordinal = u32::from_le_bytes(before[9..13].try_into().unwrap());
+    let rect = [Input::Int(1), Input::Int(40), Input::Int(52), Input::Int(16)];
+    let target = query(id, &[Input::Text("findReveal"), Input::Int(node_of_text.into()), Input::Int(ordinal.into()), Input::Int(2), Input::List(&[Input::List(&rect)])]).unwrap();
+    assert_eq!(target.len(), 13);
+    assert_eq!(target[4], 0);
+    assert!(f64::from_le_bytes(target[5..].try_into().unwrap()).is_finite());
+    let live = get("findRow", 0).unwrap();
+    assert!(live.windows(6).any(|s| s == b"term 0"));
+    let next = get("findRow", 177).unwrap();
+    assert!(next.windows(8).any(|s| s == b"term 177"));
+    assert!(get("findRow", 201).is_none());
+    assert!(get("findRowTarget", 177).is_some());
+    assert_eq!(query(id, &[Input::Text("findLeaves")]).unwrap(), before);
+    assert!(crate::free(id));
+}
+
+#[test]
+fn holding_a_key_keeps_the_same_row_in_the_window_across_insertions() {
+    use super::{Event, SlotId, Output};
+    let id = super::motion_tests::test_page("state rows = []\nScrollView { List(spacing: 0) { for i in rows key i { Rect().frame(height: 40) } } }.frame(width: 200, height: 150)");
+    let handle = find::<PageHandle>(id).unwrap();
+    let show = |items: std::ops::Range<i64>, height| {
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let values: Vec<_> = items.map(Input::Int).collect();
+        let surface = super::Surface { viewport: super::Size {width: 200., height}, ..live.surface };
+        super::perform(live, surface, &[Event::Set(SlotId(0), Input::List(&values))], &[], Output::Advance).unwrap();
+    };
+    show(0..100, 150.);
+    let scroll = {
+        let mut guard = handle.lock().unwrap();
+        let snapshot = guard.as_mut().unwrap().page.snapshot().unwrap();
+        let at = snapshot.session.instances().iter().position(|i| i.kind == 12).unwrap();
+        Input::Int(at as i64)
+    };
+    let held = || query(id,&[Input::Text("heldRow"),scroll,Input::Double(0.)]).unwrap();
+    let first = held();
+    query(id,&[Input::Text("holdRow"),scroll,Input::Int(67),Input::Double(8.),Input::Bool(false)]).unwrap();
+    show(-5..100, 150.);
+    let row = held();
+    assert_ne!(first,row);
+    assert_eq!(f64::from_le_bytes(row[..8].try_into().unwrap()),8.);
+    assert_eq!(i64::from_le_bytes(row[9..].try_into().unwrap()), 67);
+    show(-12..100, 150.);
+    assert_eq!(held(),row);
+    show(-12..100, 1360.);
+    let bottom = held();
+    assert_eq!(f64::from_le_bytes(bottom[..8].try_into().unwrap()), 0.);
+    assert_eq!(i64::from_le_bytes(bottom[9..].try_into().unwrap()), 66);
+    query(id,&[Input::Text("releaseRow"),scroll]).unwrap();
+    assert!(crate::free(id));
+}

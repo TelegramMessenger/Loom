@@ -138,7 +138,7 @@ def write_causes(rows, output):
         label = first_cause(row, Path(row.get("bundle", ".")))
         if label:
             groups[label].append(page_name(row["page"]))
-    with output.open("w") as file:
+    with output.open("w", encoding="utf-8") as file:
         print("cause\tpages\texamples", file=file)
         for label, pages in sorted(groups.items(), key=lambda item: (-len(item[1]), item[0])):
             print(label, len(pages), " | ".join(sorted(pages)[:3]), sep="\t", file=file)
@@ -149,5 +149,5 @@ if __name__ == "__main__":
     parser.add_argument("results", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    with args.results.open() as rows:
+    with args.results.open(encoding="utf-8") as rows:
         write_causes(map(json.loads, rows), args.output)

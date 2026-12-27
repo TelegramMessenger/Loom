@@ -4,6 +4,9 @@ pub struct Rearranged {
     pub before: u32,
     pub order: Vec<Range<u32>>,
     pub lists: Vec<InstanceId>,
+    pub dirty: Vec<u32>,
+    pub reused_in_fresh: bool,
+    pub from_list_ops: bool,
 }
 
 struct Edit {
@@ -72,39 +75,37 @@ impl Edit {
     }
 }
 
-struct Marks {
-    arena: crate::values::ArenaMark,
-    instances: usize,
-    properties: usize,
-    locals: usize,
-    watches: usize,
-    consumers: usize,
+pub(super) struct Marks {
+    pub(super) arena: crate::values::ArenaMark,
+    pub(super) instances: usize,
+    pub(super) properties: usize,
+    pub(super) locals: usize,
+    pub(super) watches: usize,
+    pub(super) consumers: usize,
 }
 
 #[derive(Clone, Copy, Default)]
-struct Piece {
+pub(super) struct Piece {
     old_start: u32,
     old_end: u32,
     new_start: u32,
     prop_shift: i64,
 }
 
-enum PieceMap {
+pub(super) enum PieceMap {
     Inline { items: [Piece; 8], len: usize },
     Heap(Vec<Piece>),
 }
 
 impl PieceMap {
-    fn from_pieces(mut pieces: Vec<Piece>) -> Self {
+    fn from_inline(mut items: [Piece; 8], len: usize) -> Self {
+        items[..len].sort_unstable_by_key(|p| p.old_start);
+        Self::Inline { items, len }
+    }
+
+    fn from_heap(mut pieces: Vec<Piece>) -> Self {
         pieces.sort_unstable_by_key(|p| p.old_start);
-        if pieces.len() <= 8 {
-            let mut items = [Piece::default(); 8];
-            let len = pieces.len();
-            items[..len].copy_from_slice(&pieces);
-            Self::Inline { items, len }
-        } else {
-            Self::Heap(pieces)
-        }
+        Self::Heap(pieces)
     }
 
     #[inline]
@@ -132,14 +133,49 @@ impl PieceMap {
     }
 
     #[inline]
-    fn place(&self, at: u32) -> Option<u32> {
+    fn find_cached(&self, cursor: &mut usize, at: u32) -> Option<&Piece> {
+        let slice = self.as_slice();
+        if let Some(piece) = slice.get(*cursor)
+            && at >= piece.old_start
+            && at < piece.old_end
+        {
+            return Some(piece);
+        }
+        if let Some(piece) = slice.get(*cursor + 1)
+            && at >= piece.old_start
+            && at < piece.old_end
+        {
+            *cursor += 1;
+            return Some(piece);
+        }
+        if slice.len() <= 8 {
+            for (i, piece) in slice.iter().enumerate() {
+                if at < piece.old_end {
+                    if at >= piece.old_start {
+                        *cursor = i;
+                        return Some(piece);
+                    }
+                    return None;
+                }
+            }
+            None
+        } else {
+            let i = slice.partition_point(|p| p.old_end <= at);
+            let piece = slice.get(i).filter(|p| at >= p.old_start)?;
+            *cursor = i;
+            Some(piece)
+        }
+    }
+
+    #[inline]
+    pub(super) fn place(&self, at: u32) -> Option<u32> {
         let piece = self.find(at)?;
         Some(piece.new_start + (at - piece.old_start))
     }
 
     #[inline]
-    fn follow(&self, instance: u32, property: usize) -> Option<(u32, usize)> {
-        let piece = self.find(instance)?;
+    fn follow_cached(&self, cursor: &mut usize, instance: u32, property: usize) -> Option<(u32, usize)> {
+        let piece = self.find_cached(cursor, instance)?;
         let to = piece.new_start + (instance - piece.old_start);
         Some((to, (property as i64 + piece.prop_shift) as usize))
     }
@@ -162,10 +198,34 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
         return;
     }
 
+    let mut dst = prefix_dst;
+    let mut in_place = true;
+    for &(start, end) in tail {
+        let len = (end - start) as usize;
+        if start as usize != dst && (start as usize) < new_len {
+            in_place = false;
+            break;
+        }
+        dst += len;
+    }
+    if in_place {
+        let mut dst = prefix_dst;
+        for &(start, end) in tail {
+            let len = (end - start) as usize;
+            if start as usize != dst {
+                buf.copy_within(start as usize..end as usize, dst);
+            }
+            dst += len;
+        }
+        buf.truncate(new_len);
+        return;
+    }
+
     if buf.slide(prefix_dst, tail, new_len) {
         return;
     }
-    let buf = buf.packed();
+    let (buf, scratch) = buf.packed_with_scratch();
+    scratch.clear();
     let mut left_count = 0;
     let mut dst_after_left = prefix_dst;
     let mut prev_end = 0u32;
@@ -181,9 +241,9 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
     let tail_total = new_len - prefix_dst;
     let saved_tail_len = new_len - dst_after_left;
     if left_count > 0 && saved_tail_len * 2 <= tail_total {
-        let mut saved = Vec::with_capacity(saved_tail_len);
+        scratch.reserve(saved_tail_len);
         for &(start, end) in &tail[left_count..] {
-            saved.extend_from_slice(&buf[start as usize..end as usize]);
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
         let mut dst = prefix_dst;
         for &(start, end) in &tail[..left_count] {
@@ -193,13 +253,14 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
             }
             dst += len;
         }
-        if !saved.is_empty() {
+        if !scratch.is_empty() {
             if new_len > buf.len() {
-                buf.resize(new_len, saved[0]);
+                buf.resize(new_len, scratch[0]);
             }
-            buf[dst_after_left..new_len].copy_from_slice(&saved);
+            buf[dst_after_left..new_len].copy_from_slice(scratch);
         }
         buf.truncate(new_len);
+        scratch.clear();
         return;
     }
 
@@ -227,13 +288,12 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
     if shifted_len > saved_len && shifted_len > 0 {
         let saved_head_len = dst - prefix_dst;
         let saved_back_len = new_len - mid_dst;
-        let mut saved_head = Vec::with_capacity(saved_head_len);
+        scratch.reserve(saved_head_len + saved_back_len);
         for &(start, end) in &tail[..head_end] {
-            saved_head.extend_from_slice(&buf[start as usize..end as usize]);
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
-        let mut saved_back = Vec::with_capacity(saved_back_len);
         for &(start, end) in &tail[mid_end..] {
-            saved_back.extend_from_slice(&buf[start as usize..end as usize]);
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
         if new_len > buf.len() {
             let fill = buf[0];
@@ -247,25 +307,74 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
                 buf.copy_within(start as usize..end as usize, cur_dst);
             }
         }
-        if !saved_head.is_empty() {
-            buf[prefix_dst..dst].copy_from_slice(&saved_head);
+        if saved_head_len > 0 {
+            buf[prefix_dst..dst].copy_from_slice(&scratch[..saved_head_len]);
         }
-        if !saved_back.is_empty() {
-            buf[mid_dst..new_len].copy_from_slice(&saved_back);
+        if saved_back_len > 0 {
+            buf[mid_dst..new_len].copy_from_slice(&scratch[saved_head_len..]);
         }
         buf.truncate(new_len);
+        scratch.clear();
         return;
     }
 
-    let mut tmp = Vec::with_capacity(tail_total);
+    let mut left_end = head_end;
+    let mut left_dst = dst;
+    let mut prev_left_end = 0u32;
+    while left_end < tail.len() {
+        let (start, end) = tail[left_end];
+        if left_dst <= start as usize && (left_end == head_end || start >= prev_left_end) {
+            left_dst += (end - start) as usize;
+            prev_left_end = end;
+            left_end += 1;
+        } else {
+            break;
+        }
+    }
+    let left_shifted = left_dst - dst;
+    if left_shifted > tail_total - left_shifted && left_shifted > 0 {
+        let saved_head_len = dst - prefix_dst;
+        let saved_back_len = new_len - left_dst;
+        scratch.reserve(saved_head_len + saved_back_len);
+        for &(start, end) in &tail[..head_end] {
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
+        }
+        for &(start, end) in &tail[left_end..] {
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
+        }
+        if new_len > buf.len() {
+            let fill = buf[0];
+            buf.resize(new_len, fill);
+        }
+        let mut cur_dst = dst;
+        for &(start, end) in &tail[head_end..left_end] {
+            let len = (end - start) as usize;
+            if start as usize != cur_dst {
+                buf.copy_within(start as usize..end as usize, cur_dst);
+            }
+            cur_dst += len;
+        }
+        if saved_head_len > 0 {
+            buf[prefix_dst..dst].copy_from_slice(&scratch[..saved_head_len]);
+        }
+        if saved_back_len > 0 {
+            buf[left_dst..new_len].copy_from_slice(&scratch[saved_head_len..]);
+        }
+        buf.truncate(new_len);
+        scratch.clear();
+        return;
+    }
+
+    scratch.reserve(tail_total);
     for &(start, end) in tail {
-        tmp.extend_from_slice(&buf[start as usize..end as usize]);
+        scratch.extend_from_slice(&buf[start as usize..end as usize]);
     }
     if new_len > buf.len() {
-        buf.resize(new_len, tmp[0]);
+        buf.resize(new_len, scratch[0]);
     }
-    buf[prefix_dst..new_len].copy_from_slice(&tmp);
+    buf[prefix_dst..new_len].copy_from_slice(scratch);
     buf.truncate(new_len);
+    scratch.clear();
 }
 
 struct RangeMove {
@@ -273,12 +382,38 @@ struct RangeMove {
     old_end: u32,
     new_start: u32,
     new_end: u32,
+    prop_end: usize,
     prop_shift: i64,
     local_shift: i64,
 }
 
+#[derive(Default)]
+pub(super) struct ArrangeScratch {
+    inst_spans: Vec<(u32, u32)>,
+    prop_spans: Vec<(u32, u32)>,
+    local_spans: Vec<(u32, u32)>,
+    moves: Vec<RangeMove>,
+}
+
+impl ArrangeScratch {
+    fn clear(&mut self) {
+        self.inst_spans.clear();
+        self.prop_spans.clear();
+        self.local_spans.clear();
+        self.moves.clear();
+    }
+
+    pub(super) fn trim(&mut self) {
+        if self.moves.capacity() > 256 {
+            *self = Self::default();
+        } else {
+            self.clear();
+        }
+    }
+}
+
 impl FrameState {
-    fn marks(&self) -> Marks {
+    pub(super) fn marks(&self) -> Marks {
         Marks {
             arena: self.arena.mark(),
             instances: self.instances.len(),
@@ -289,8 +424,8 @@ impl FrameState {
         }
     }
 
-    fn return_to(&mut self, marks: Marks) {
-        self.arena.rewind(marks.arena);
+    pub(super) fn return_to(&mut self, marks: Marks) {
+        self.arena.rewind_to(marks.arena);
         self.instances.truncate(marks.instances);
         self.properties.truncate(marks.properties);
         self.locals.truncate(marks.locals);
@@ -300,18 +435,22 @@ impl FrameState {
             .retain(|_, list| (list.instance as usize) < marks.instances);
     }
 
-    fn arrange(&mut self, order: &[Range<u32>], count: usize) -> PieceMap {
-        let mut inst_spans = Vec::with_capacity(order.len());
-        let mut prop_spans = Vec::with_capacity(order.len());
-        let mut local_spans = Vec::with_capacity(order.len());
-        let mut pieces = Vec::with_capacity(order.len());
-        let mut moves = Vec::with_capacity(order.len());
+    pub(super) fn arrange(&mut self, order: &[Range<u32>], count: usize) -> PieceMap {
+        let mut scratch = std::mem::take(&mut self.arrange);
+        scratch.clear();
+        let mut inline_pieces = [Piece::default(); 8];
+        let use_inline = order.len() <= 8;
+        let mut heap_pieces = if use_inline {
+            Vec::new()
+        } else {
+            Vec::with_capacity(order.len())
+        };
 
         let mut next_inst = 0u32;
         let mut next_prop = 0usize;
         let mut next_local = 0usize;
 
-        for range in order {
+        for (piece_index, range) in order.iter().enumerate() {
             let items = &self.instances[range.start as usize..range.end as usize];
             let span = |of: fn(&Instance) -> TableRange| {
                 let mut used = items.iter().map(of).filter(|r| r.count > 0);
@@ -321,7 +460,7 @@ impl FrameState {
             };
             let (used, scopes) = (span(|i| i.properties), span(|i| i.locals));
             let prop_shift = if used.start < used.end {
-                prop_spans.push((used.start, used.end));
+                scratch.prop_spans.push((used.start, used.end));
                 let shift = next_prop as i64 - i64::from(used.start);
                 next_prop += (used.end - used.start) as usize;
                 shift
@@ -329,7 +468,7 @@ impl FrameState {
                 0
             };
             let local_shift = if scopes.start < scopes.end {
-                local_spans.push((scopes.start, scopes.end));
+                scratch.local_spans.push((scopes.start, scopes.end));
                 let shift = next_local as i64 - i64::from(scopes.start);
                 next_local += (scopes.end - scopes.start) as usize;
                 shift
@@ -339,44 +478,73 @@ impl FrameState {
             let len = range.end - range.start;
             let new_start = next_inst;
             next_inst += len;
-            inst_spans.push((range.start, range.end));
-            pieces.push(Piece {
+            scratch.inst_spans.push((range.start, range.end));
+            let piece = Piece {
                 old_start: range.start,
                 old_end: range.end,
                 new_start,
                 prop_shift,
-            });
-            moves.push(RangeMove {
+            };
+            if use_inline {
+                inline_pieces[piece_index] = piece;
+            } else {
+                heap_pieces.push(piece);
+            }
+            scratch.moves.push(RangeMove {
                 old_start: range.start,
                 old_end: range.end,
                 new_start,
                 new_end: next_inst,
+                prop_end: next_prop,
                 prop_shift,
                 local_shift,
             });
         }
 
-        let map = PieceMap::from_pieces(pieces);
+        let map = if use_inline {
+            PieceMap::from_inline(inline_pieces, order.len())
+        } else {
+            PieceMap::from_heap(heap_pieces)
+        };
 
-        compact_spans(&mut self.instances, &inst_spans, count);
-        compact_spans(&mut self.properties, &prop_spans, next_prop);
-        compact_spans(&mut self.locals, &local_spans, next_local);
+        compact_spans(&mut self.instances, &scratch.inst_spans, count);
+        compact_spans(&mut self.properties, &scratch.prop_spans, next_prop);
+        compact_spans(&mut self.locals, &scratch.local_spans, next_local);
 
         let mut untouched_prefix = 0u32;
-        for m in &moves {
+        let mut untouched_prop = 0usize;
+        for m in &scratch.moves {
             if m.old_start == untouched_prefix
                 && m.new_start == untouched_prefix
                 && m.prop_shift == 0
                 && m.local_shift == 0
             {
                 untouched_prefix = m.new_end;
+                untouched_prop = m.prop_end;
             } else {
                 break;
             }
         }
 
-        for m in &moves {
+        let parents_stable = scratch
+            .moves
+            .iter()
+            .all(|m| (m.old_start as usize) >= count || m.old_start == m.new_start);
+
+        for m in &scratch.moves {
             if m.new_end <= untouched_prefix {
+                continue;
+            }
+            if parents_stable
+                && m.old_start == m.new_start
+                && m.prop_shift == 0
+                && m.local_shift == 0
+            {
+                debug_assert!(
+                    self.instances[m.new_start as usize..m.new_end as usize]
+                        .iter()
+                        .all(|item| item.parent.is_none_or(|p| map.place(p) == Some(p)))
+                );
                 continue;
             }
             let inst_delta = i64::from(m.new_start) - i64::from(m.old_start);
@@ -404,13 +572,18 @@ impl FrameState {
             }
         }
 
-        self.dependencies
-            .follow(|instance, property| map.follow(instance, property));
+        let mut dep_cursor = 0usize;
+        self.dependencies.follow(untouched_prop, |instance, property| {
+            map.follow_cached(&mut dep_cursor, instance, property)
+        });
         if !self.watches.is_empty() {
             let mut prev = 0;
             let mut sorted = true;
+            let mut watch_cursor = 0usize;
             self.watches.retain_mut(|watch| {
-                if let Some((instance, property)) = map.follow(watch.instance, watch.property) {
+                if let Some((instance, property)) =
+                    map.follow_cached(&mut watch_cursor, watch.instance, watch.property)
+                {
                     if property < prev {
                         sorted = false;
                     }
@@ -431,6 +604,8 @@ impl FrameState {
             list.instance = to.unwrap_or_default();
             to.is_some()
         });
+        scratch.trim();
+        self.arrange = scratch;
         map
     }
 }
@@ -554,6 +729,7 @@ impl Session<'_> {
             prior: None,
             target: None,
             before: None,
+            patched: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,
@@ -586,6 +762,9 @@ impl Session<'_> {
                 .filter(|edit| edit.changes())
                 .map(|edit| edit.id)
                 .collect(),
+            dirty: Vec::new(),
+            reused_in_fresh: false,
+            from_list_ops: false,
         };
         if !news.lists.is_empty() {
             let order = ordered(count as u32, &edits, placed);
@@ -646,4 +825,65 @@ fn row_windows_preserve_table_order_across_direction_changes() {
     assert_eq!(&*table, &[2, 3]);
     compact_spans(&mut table, &[], 0);
     assert!(table.is_empty());
+}
+
+#[test]
+fn compact_spans_handles_in_place_multi_hole_and_single_row_shrink() {
+    let mut table = WindowTable::default();
+    let mut expected: Vec<u32> = (0..120).collect();
+    table.extend_from_slice(&expected);
+    let mut next = 120u32;
+
+    for _ in 0..4 {
+        let end = expected.len() as u32;
+        for _ in 0..10 {
+            table.push(next);
+            expected.push(next);
+            next += 1;
+        }
+        let spans = vec![(0, 5), (15, end), (end, end + 10)];
+        expected = spans
+            .iter()
+            .flat_map(|&(a, b)| expected[a as usize..b as usize].iter().copied())
+            .collect();
+        compact_spans(&mut table, &spans, expected.len());
+        assert_eq!(&*table, expected.as_slice());
+    }
+
+    let base_len = expected.len() as u32;
+    for _ in 0..18 {
+        table.push(next);
+        expected.push(next);
+        next += 1;
+    }
+    let spans = vec![
+        (0, 10),
+        (base_len, base_len + 6),
+        (16, 40),
+        (base_len + 6, base_len + 12),
+        (46, 90),
+        (base_len + 12, base_len + 18),
+        (96, base_len),
+    ];
+    let want: Vec<u32> = spans
+        .iter()
+        .flat_map(|&(a, b)| expected[a as usize..b as usize].iter().copied())
+        .collect();
+    compact_spans(&mut table, &spans, want.len());
+    assert_eq!(&*table, want.as_slice());
+    expected = want;
+
+    let base_len = expected.len() as u32;
+    for _ in 0..3 {
+        table.push(next);
+        expected.push(next);
+        next += 1;
+    }
+    let shrink_spans = vec![(0, 12), (base_len, base_len + 3), (22, base_len)];
+    let want: Vec<u32> = shrink_spans
+        .iter()
+        .flat_map(|&(a, b)| expected[a as usize..b as usize].iter().copied())
+        .collect();
+    compact_spans(&mut table, &shrink_spans, want.len());
+    assert_eq!(&*table, want.as_slice());
 }

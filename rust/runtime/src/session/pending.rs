@@ -21,7 +21,25 @@ pub(super) struct Pending {
     calls: BTreeMap<u64, Await>,
 }
 
+impl Session<'_> {
+    pub fn cancel_awaits(&mut self) {
+        self.frame.pending.calls.clear();
+    }
+
+    pub fn waive_timeout(&mut self, id: u64) {
+        if self.trust == Trust::App
+            && let Some(call) = self.frame.pending.calls.get_mut(&id)
+        {
+            call.deadline = f64::INFINITY;
+        }
+    }
+}
+
 impl Pending {
+    pub(super) fn is_empty(&self) -> bool {
+        self.calls.is_empty()
+    }
+
     fn admit(&mut self, trust: Trust, count: usize) -> std::result::Result<(), &'static str> {
         let (maximum, rate, burst) = match trust {
             Trust::App => (256, 0.0, 0.0),
@@ -49,6 +67,7 @@ impl Pending {
         self.calls
             .values()
             .map(|c| c.deadline)
+            .filter(|d| d.is_finite())
             .min_by(f64::total_cmp)
     }
 
@@ -259,6 +278,13 @@ impl Turn<'_, '_> {
         let result = self.resume(&call.site, success, value, call.captured, 0);
         self.exclusive = previous;
         result
+    }
+
+    pub(super) fn cancel_awaits(&mut self) {
+        let calls = std::mem::take(&mut self.state.pending.calls);
+        for (request, call) in &calls {
+            self.cancel_branches(*request, call);
+        }
     }
 
     fn cancel_branches(&mut self, request: u64, call: &Await) {

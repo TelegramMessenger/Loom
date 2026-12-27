@@ -45,6 +45,7 @@ struct Pending {
     selection: Option<String>,
     url: Option<String>,
     shield: Option<bool>,
+    rust_guarded: bool,
     title: Option<String>,
     activate: bool,
     attention: bool,
@@ -125,6 +126,7 @@ struct Shown {
     scene: stage::Scene,
     steps: Option<Rc<stage::Steps>>,
     is_marked: bool,
+    waits: bool,
 }
 
 #[derive(Default)]
@@ -165,7 +167,7 @@ pub fn is_title_asked() -> bool {
 
 #[cfg(all(test, feature = "capture"))]
 pub fn is_shield_asked() -> bool {
-    PENDING.with_borrow(|p| p.shield == Some(true))
+    PENDING.with_borrow(|p| p.rust_guarded || p.shield == Some(true))
 }
 
 pub fn asks() -> bool {
@@ -205,8 +207,10 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     text::install(window.text_system().clone());
     glass::set_window_effects(window.supports_backdrop_effects() && glass::is_allowed());
     glass::ask_renderer(now(), || window.gpu_specs().map(|specs| specs.is_software_emulated));
-    stage::begin(bounds, window.scale_factor());
+    let behind = covered(window);
+    stage::begin(Bounds::new(bounds.origin, size(bounds.size.width, bounds.size.height + behind)), window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    frame::set_content_inset_bottom(f32::from(behind));
     surface::set_visible(window.is_visible());
     place::report(window, cx);
     let drawn = surface::measure(w, h);
@@ -245,17 +249,44 @@ pub fn loom_host_page_child(name: char_p::Ref<'_>, handle: u64) -> bool {
 }
 
 #[cfg(feature = "desktop")]
+fn note_rust_page_shield(guarded: bool) {
+    PENDING.with_borrow_mut(|p| {
+        if guarded {
+            p.rust_guarded = true;
+        } else {
+            p.shield = p.shield.or(Some(false));
+        }
+    });
+}
+
+#[cfg(feature = "desktop")]
+fn show_rust_page(
+    handle: u64,
+    draw: impl FnOnce(&mut stage::runtime_render::DesktopPage) -> Result<bool, stage::runtime_render::Error>,
+) -> bool {
+    let shown = RUST_PAGE.with_borrow_mut(|page| {
+        let is_seen = draw(page).ok()?;
+        Some((page.is_guarded(), page.plays(), if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY }))
+    });
+    let Some((guarded, plays, wait)) = shown else { return false };
+    note_rust_page_shield(guarded);
+    if plays { loom_host_pace(1. / 60.) }
+    if wait > 0. && wait <= SOON { loom_host_pace(wait + EARLY) } else { loom_host_wake(wait) }
+    true
+}
+
+#[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects:glass::loom_glass_supported() };
-    RUST_PAGE.with_borrow_mut(|page| page.draw(handle, surface).is_ok())
+    show_rust_page(handle, |page| page.draw(handle, surface).map(|()| true))
 }
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, background: u32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
-    RUST_PAGE.with_borrow_mut(|page| page.place(handle, surface, x, y, background).is_ok())
+    show_rust_page(handle, |page| page.place(handle, surface, x, y, background))
 }
 
 #[ffi_export]
@@ -392,19 +423,19 @@ fn restage(window: &mut Window, cx: &mut App) {
         return window.refresh();
     };
     let Some(scene) = stage_frame(shown.bounds, window, cx) else { return };
-    if scene == shown.scene && !field::moved() && !access::changed() {
+    if scene == shown.scene && !shown.waits && !field::moved() && !access::changed() {
         SHOWN.set(Some(Shown { scene, ..shown }));
         surface::unchanged();
         settle(window, cx);
     } else {
-        let is_kept = !window.is_a11y_active() && !shown.scene.has_parts() && !scene.has_parts();
+        let is_kept = !shown.waits && !window.is_a11y_active() && !shown.scene.has_parts() && !scene.has_parts();
         let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
         if steps.is_some() {
             cx.notify(shown.view);
         } else {
             window.refresh();
         }
-        NEXT.set(Some(Shown { scene, steps, ..shown }));
+        NEXT.set(Some(Shown { scene, steps, waits: false, ..shown }));
     }
 }
 
@@ -620,7 +651,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if let Some(url) = pending.url {
         cx.open_url(&url);
     }
-    if let Some(wanted) = pending.shield {
+    if pending.rust_guarded {
+        shield::settle(window, cx, panes::shield(true));
+    } else if let Some(wanted) = pending.shield {
         shield::settle(window, cx, panes::shield(wanted));
     }
     if let Some(title) = pending.title {
@@ -847,7 +880,7 @@ impl Render for Screen {
                         let staged = next.or_else(|| {
                             stage::expect_single_frame();
                             let scene = stage_frame(bounds, window, cx)?;
-                            Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None, is_marked: stage::SHOWS_DAMAGE.get() })
+                            Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None, is_marked: stage::SHOWS_DAMAGE.get(), waits: false })
                         });
                         let Some(shown) = staged else {
                             if !window.is_visible() {
@@ -863,13 +896,24 @@ impl Render for Screen {
                     },
                     |bounds, (scene, stills), window, cx| {
                         panes::enter(window);
-                        if PENDING.with_borrow_mut(|p| p.shield.take_if(|wanted| *wanted)).is_some() {
+                        if PENDING.with_borrow_mut(|p| {
+                            let shielded = p.shield.take_if(|wanted| *wanted).is_some();
+                            let guarded = p.rust_guarded;
+                            if guarded {
+                                p.shield = None;
+                            }
+                            shielded || guarded
+                        }) {
                             shield::settle(window, cx, panes::shield(true));
                         }
                         frame::fill_below(bounds, window);
                         match stills {
                             Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
                             None => scene.paint(window, cx),
+                        }
+                        if text::waits() {
+                            SHOWN.with_borrow_mut(|shown| shown.iter_mut().for_each(|shown| shown.waits = true));
+                            loom_host_redraw();
                         }
                         frame::paint(window, cx);
                         listen(window);
@@ -1318,7 +1362,7 @@ pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
         let near = if cfg!(target_os = "macos") { None } else { panes::front_display(cx) };
         let options = match place::floating(asked.id, cx) {
-            Some((frame, kind)) => floating_options(asked.id, frame, kind),
+            Some((bounds, kind)) => floating_options(asked.id, bounds, kind),
             None => options(asked.id, asked.title, place::asked_extent(asked.id, asked.width, asked.height), near, cx),
         };
         let bounds = options.window_bounds;
@@ -1347,12 +1391,12 @@ fn await_later(id: u32, window: Task<gpui::Result<WindowHandle<Screen>>>, cx: &m
     .detach();
 }
 
-fn floating_options(id: u32, frame: Bounds<Pixels>, kind: WindowKind) -> WindowOptions {
-    let (frame, display_id) = place::destination(frame);
+pub(super) fn floating_options(id: u32, bounds: WindowBounds, kind: WindowKind) -> WindowOptions {
+    let (frame, display_id) = place::destination(bounds.get_bounds());
     let is_resizable = kind == WindowKind::Normal;
     WindowOptions {
         display_id,
-        window_bounds: Some(WindowBounds::Windowed(frame)),
+        window_bounds: Some(if matches!(bounds, WindowBounds::Fullscreen(_)) { WindowBounds::Fullscreen(frame) } else { WindowBounds::Windowed(frame) }),
         titlebar: None,
         focus: false,
         kind,
@@ -2019,7 +2063,7 @@ mod tests {
 
     #[test]
     fn a_window_without_a_border_keeps_its_least_size() {
-        let frame = Bounds::new(gpui::point(px(40.), px(20.)), size(px(320.), px(180.)));
+        let frame = WindowBounds::Windowed(Bounds::new(gpui::point(px(40.), px(20.)), size(px(320.), px(180.))));
         let least = |kind| floating_options(96, frame, kind).window_min_size;
         assert_eq!(least(WindowKind::Normal), None);
         wm::loom_host_limit_window(96, wm::LoomHostLimits { least_width: 120., least_height: 67.5, ..Default::default() });
@@ -2034,6 +2078,7 @@ mod tests {
         }
         extern "C" fn page(width: f32, height: f32, _: f32, _: f64) {
             frame::loom_host_frame_inset(c"".into(), 0x336699ff);
+            stage::loom_quad(0., 0., 240., height + frame::loom_host_content_inset_bottom(), 0., 0., 0., 0., 0x224466ff, 0., 0);
             SIZES.with_borrow_mut(|sizes| sizes.push((width, height)));
         }
         let _guard = media::tests::exclusive();
@@ -2045,16 +2090,21 @@ mod tests {
             cx.update_window(handle.into(), |_, window, cx| {
                 window.refresh();
                 window.draw(cx).clear(cx);
-                let color = gpui::Background::from(gpui::rgba(0x336699ff));
-                let strips = window.painted_quads().into_iter().filter(|quad| quad.background == color);
-                let strips: Vec<_> = strips.map(|quad| quad.bounds.map(|side| side.as_f32() / window.scale_factor())).collect();
-                (SIZES.take().last().copied(), strips)
+                let quads = window.painted_quads();
+                let shown = |color| {
+                    let shown = quads.iter().filter(|quad| quad.background == gpui::Background::from(gpui::rgba(color)));
+                    shown.map(|quad| quad.bounds.intersect(&quad.content_mask.bounds).map(|side| side.as_f32() / window.scale_factor())).collect::<Vec<_>>()
+                };
+                (SIZES.take().last().copied(), shown(0x336699ff), shown(0x224466ff))
             })
             .unwrap()
         };
-        assert_eq!(shown(0.), (Some((480., 320.)), vec![]));
-        assert_eq!(shown(120.), (Some((480., 200.)), vec![Bounds::new(gpui::point(0., 200.), size(480., 120.))]));
-        assert_eq!(shown(0.), (Some((480., 320.)), vec![]));
+        let drawn = vec![Bounds::new(gpui::point(0., 0.), size(240., 320.))];
+        assert_eq!(shown(0.), (Some((480., 320.)), vec![], drawn.clone()));
+        assert_eq!(shown(120.), (Some((480., 200.)), vec![Bounds::new(gpui::point(0., 200.), size(480., 120.))], drawn.clone()));
+        assert_eq!(frame::loom_host_content_inset_bottom(), 120.);
+        assert_eq!(shown(0.), (Some((480., 320.)), vec![], drawn));
+        assert_eq!(frame::loom_host_content_inset_bottom(), 0.);
         TEST_COVERED.set(None);
         forget();
     }
@@ -2386,6 +2436,148 @@ mod tests {
         (PACES.set(false), SOFTWARE.set(false));
         glass::reset();
         assert_eq!(counts, [(0, 0), (0, 0), (0, 0), (1, 1), (0, 0), (0, 0)]);
+    }
+
+    const RING: &str = "4c4f4f4d04000300086665746368696e6707236666666666660000000000011f000500000501760004333333333333d33f120005020a0003500b000350000000000700";
+    const LIGHT: &str = "4c4f4f4d0600060006636f6c6f72730474797065072333303330333009236666666666663430077368696d6d6572010201020000000000011100040a000390030b000378130003104b000800060205030504050500000000070000";
+    const SWEEP: &str = "4c4f4f4d04000200072366666666666600000000000120000476000302120005010a0003500b000350000000000700";
+    const SPINNER: &str = "4c4f4f4d040001000000000000011500020a0003280b000328000000000700";
+    const PLAY: &str = "4c4f4f4d0400030004706c617907236666666666660000000000011f00050000050176000300120005020a0003500b000350000000000700";
+    const HOLDER: &str = "4c4f4f4d04000400056669727374067365636f6e640562656c6f770000000000061700031d0005010a000390030b000364001700031d0005020a000390030b000364001100020a000390030b0003a006001700031d0005030a000390030b000364000000010100030004000102030c000001040500000700";
+
+    #[derive(Clone, Copy)]
+    struct Shown {
+        children: &'static [(&'static str, &'static str)],
+        every: f64,
+        x: f32,
+        is_software: bool,
+        is_still: bool,
+        touches: &'static [i32],
+        steps_when_touched: bool,
+        is_hidden: bool,
+    }
+
+    const SHOWN: Shown = Shown { children: &[], every: 1001. / 120_000., x: 0., is_software: false, is_still: false, touches: &[], steps_when_touched: true, is_hidden: false };
+
+    fn open_page(document: &str, scale: f64, is_still: bool) -> u64 {
+        let config = [
+            b"LPI1\x06\x04\0\0\0\x06\x08\0\0\0".to_vec(),
+            [200., 100., 10., scale, scale].iter().flat_map(|n: &f64| [vec![4], n.to_le_bytes().to_vec()].concat()).collect(),
+            [vec![3, if is_still { 4 } else { 0 }], vec![0; 8], vec![3], vec![0; 8], [6, 0, 0, 0, 0].repeat(3)].concat(),
+        ]
+        .concat();
+        let document: Vec<_> = (0..document.len()).step_by(2).map(|at| u8::from_str_radix(&document[at..at + 2], 16).unwrap()).collect();
+        let page = loom_bridge::loom_page_open(document.as_ptr(), document.len(), 0, config.as_ptr(), config.len());
+        assert_eq!(page.state, 0);
+        page.id
+    }
+
+    fn frames_of_page(document: &str, shown: Shown) -> [u32; 8] {
+        thread_local! {
+            static PAGES: RefCell<(Vec<u64>, Shown)> = const { RefCell::new((Vec::new(), SHOWN)) };
+            static IS_TOUCHED: Cell<bool> = const { Cell::new(false) };
+        }
+        extern "C" fn page_frame(_: f32, _: f32, scale: f32, _: f64) {
+            PREPARED.set(PREPARED.get() + 1);
+            let (pages, shown) = PAGES.with_borrow(Clone::clone);
+            if shown.is_software {
+                glass::ask_renderer(now(), || Some(true));
+            }
+            let tick = [b"LPI0".as_slice(), &now().to_le_bytes()].concat();
+            if !IS_TOUCHED.take() || shown.steps_when_touched {
+                for &page in &pages {
+                    assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
+                }
+            }
+            loom_host_page_begin();
+            for (&(slot, _), &page) in shown.children.iter().zip(&pages[1..]) {
+                let slot = std::ffi::CString::new(slot).unwrap();
+                assert!(loom_host_page_child(slot.as_c_str().into(), page));
+            }
+            assert!(loom_host_page_place(pages[0], 200., 100., scale, shown.x, 0., 0));
+        }
+        extern "C" fn touched(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
+            IS_TOUCHED.set(true);
+            loom_host_redraw();
+        }
+        let _guard = media::tests::exclusive();
+        forget();
+        surface::recycle();
+        PAGES.set((std::iter::once(document).chain(shown.children.iter().map(|child| child.1)).map(|page| open_page(page, 2., shown.is_still)).collect(), shown));
+        TEST_TIME.set(Some(10.));
+        install_hooks(page_frame, touched, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), &cx);
+        visual.update(|window, _| window.activate_window());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual.run_until_parked();
+        let counts = [1, 2, 3, 4, 5, 6, 7, 8].map(|frame| {
+            let before = PREPARED.get();
+            let visibility = match frame {
+                3 => Some(gpui::WindowVisibility::Hidden),
+                6 => Some(gpui::WindowVisibility::Visible),
+                _ => None,
+            };
+            if let Some(visibility) = visibility.filter(|_| shown.is_hidden) {
+                visual.platform_window().simulate_visibility_change(visibility);
+            }
+            if shown.touches.contains(&frame) {
+                let event = MouseMoveEvent { position: gpui::point(px(20. + frame as f32), px(40.)), pressed_button: None, modifiers: Modifiers::default() };
+                visual.update(|window, cx| window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx));
+            }
+            TEST_TIME.set(Some(10. + f64::from(frame) * shown.every));
+            visual.advance_clock(Duration::from_secs_f64(shown.every));
+            visual.platform_window().simulate_scheduled_frame();
+            visual.run_until_parked();
+            PREPARED.get() - before
+        });
+        TEST_TIME.set(None);
+        drop(visual);
+        drop(cx);
+        forget();
+        surface::recycle();
+        glass::reset();
+        let pages = PAGES.with_borrow_mut(|pages| std::mem::take(&mut pages.0));
+        assert!(pages.into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        counts
+    }
+
+    #[test]
+    fn a_rust_page_asks_for_its_own_frames_while_something_moves() {
+        for page in [RING, LIGHT] {
+            assert_eq!(frames_of_page(page, SHOWN), [0, 1, 0, 1, 0, 1, 0, 1]);
+            assert_eq!(frames_of_page(page, Shown { is_software: true, ..SHOWN }), [0, 0, 0, 1, 0, 0, 0, 1]);
+            assert_eq!(frames_of_page(page, Shown { touches: &[1, 2, 3, 4, 5, 6, 7, 8], ..SHOWN }), [1; 8]);
+            assert_eq!(frames_of_page(page, Shown { is_hidden: true, ..SHOWN }), [0, 1, 0, 0, 0, 1, 0, 1]);
+        }
+        assert_eq!(frames_of_page(SWEEP, SHOWN), [1; 8]);
+        assert_eq!(frames_of_page(SWEEP, Shown { touches: &[1, 2, 3, 4, 5, 6, 7, 8], ..SHOWN }), [1; 8]);
+        assert_eq!(frames_of_page(SWEEP, Shown { every: 0.1, ..SHOWN }), [1, 1, 1, 1, 1, 1, 1, 0]);
+        assert_eq!(frames_of_page(SPINNER, SHOWN), [0, 0, 0, 0, 1, 0, 0, 0]);
+        for steps_when_touched in [true, false] {
+            assert_eq!(frames_of_page(SPINNER, Shown { touches: &[3], steps_when_touched, ..SHOWN }), [0, 0, 1, 0, 1, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn a_rust_page_at_rest_asks_for_no_frame() {
+        assert_eq!(frames_of_page(PLAY, SHOWN), [0; 8]);
+        assert_eq!(frames_of_page(RING, Shown { is_still: true, ..SHOWN }), [0; 8]);
+        assert_eq!(frames_of_page(LIGHT, Shown { x: 900., ..SHOWN }), [0; 8]);
+    }
+
+    #[test]
+    fn a_rust_page_asks_for_the_earliest_frame_of_its_shown_children() {
+        let frames = |children| frames_of_page(HOLDER, Shown { children, ..SHOWN });
+        assert_eq!(frames(&[]), [0; 8]);
+        assert_eq!(frames(&[("first", PLAY), ("second", PLAY)]), [0; 8]);
+        assert_eq!(frames(&[("first", PLAY), ("second", LIGHT)]), [0, 1, 0, 1, 0, 1, 0, 1]);
+        assert_eq!(frames(&[("first", SPINNER), ("second", PLAY)]), [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(frames(&[("first", SPINNER), ("second", RING)]), [0, 1, 0, 1, 1, 1, 0, 1]);
+        assert_eq!(frames(&[("first", SPINNER), ("below", RING)]), [0, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(frames(&[("below", RING), ("elsewhere", LIGHT)]), [0; 8]);
     }
 
     #[test]
@@ -3226,5 +3418,99 @@ mod tests {
         if let Ok(mut signals) = SIGNALS.lock() {
             signals.send = None;
         }
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn a_guarded_rust_page_keeps_protection_across_host_clear_until_next_unguarded_frame() {
+        extern "C" fn guarded_with_host_clear(_: f32, _: f32, _: f32, _: f64) {
+            note_rust_page_shield(true);
+            loom_host_shield(false);
+        }
+        extern "C" fn unguarded_rust(_: f32, _: f32, _: f32, _: f64) {
+            note_rust_page_shield(false);
+        }
+        let _guard = media::tests::exclusive();
+        install_hooks(frame, mouse, scroll, key);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.run_until_parked();
+        assert!(!shield::tests::is_wanted());
+
+        install_hooks(guarded_with_host_clear, mouse, scroll, key);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            let drawn = window.draw(cx);
+            assert!(shield::tests::is_wanted());
+            drawn.clear(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(shield::tests::is_wanted());
+
+        install_hooks(unguarded_rust, mouse, scroll, key);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            let drawn = window.draw(cx);
+            drawn.clear(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!shield::tests::is_wanted());
+    }
+
+    #[test]
+    fn a_rust_page_is_the_same_picture_wherever_it_is_placed() {
+        const CHECK: &str = "4c4f4f4d04000500134d38203230204c3136203238204c3332203132086f726967696e616c072366666666666605726f756e64000000000001110007500005017e00050214000503150003065a0005040a0003500b000350000000000700";
+        const CHECK_RING_SPINNER_PLAY: &str = "4c4f4f4d04000700134d38203230204c3136203238204c3332203132086f726967696e616c072366666666666605726f756e64086665746368696e6704706c6179000000000005110007500005017e00050214000503150003065a0005040a0003500b000350001f000500000505760004333333333333d33f120005030a0003500b000350001500020a0003280b000328001f00050000050676000300120005030a0003500b000350000100010100031004000102030400000700";
+        thread_local! {
+            static PLACED: Cell<(Option<u64>, f32, f32, u32, bool)> = Cell::default();
+            static IS_DRAWN: Cell<bool> = Cell::default();
+        }
+        extern "C" fn placed(_: f32, _: f32, scale: f32, _: f64) {
+            let (page, x, y, background, is_software) = PLACED.get();
+            glass::ask_renderer(now(), || Some(is_software));
+            if let Some(page) = page {
+                let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
+                let is_stepped = loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state == 0;
+                loom_host_page_begin();
+                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, background));
+            } else {
+                stage::loom_path_begin();
+                stage::loom_path_move(x + 8., y + 20.);
+                stage::loom_path_line(x + 16., y + 28.);
+                stage::loom_path_line(x + 32., y + 12.);
+                stage::loom_path_stroke(0xffff_ffff, 3., 1, 0);
+            }
+        }
+        extern "C" fn stop(_: u32) -> bool { false }
+        let _guard = media::tests::exclusive();
+        let file = std::env::temp_dir().join(format!("loom-placed-page-{}.png", std::process::id()));
+        let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        let most = |a: &image::RgbaImage, b: &image::RgbaImage| a.iter().zip(b.iter()).map(|(a, b)| a.abs_diff(*b)).max();
+        for (scale, is_software) in [(1., false), (1.5, false), (1.5, true)] {
+            let picture = |page: Option<&str>, x: f32, y: f32, background: u32| {
+                let page = page.map(|page| open_page(page, scale.into(), false));
+                PLACED.set((page, x, y, background, is_software));
+                IS_DRAWN.set(page.is_none());
+                assert!(loom_host_capture(path.as_c_str().into(), 240., 120., scale, placed, mouse, scroll, key, stop));
+                assert!(IS_DRAWN.get(), "{scale} {is_software} {x}");
+                assert!(page.is_none_or(|page| loom_bridge::loom_bridge_free(page)));
+                image::open(&file).unwrap().to_rgba8()
+            };
+            let [width, height] = [200., 100.].map(|n| (n * scale) as u32);
+            let [here, there] = [(0., 0.), (24., 12.)].map(|(x, y)| {
+                let mut whole = picture(Some(CHECK_RING_SPINNER_PLAY), x, y, 0x2040_60ff);
+                image::imageops::crop(&mut whole, (x * scale) as u32, (y * scale) as u32, width, height).to_image()
+            });
+            assert!(most(&here, &there) <= Some(1), "{scale} {is_software}");
+            for (x, y) in [(0., 0.), (10.3, 7.7)] {
+                let [hand, page] = [None, Some(CHECK)].map(|page| picture(page, x, y, 0));
+                assert!(page.pixels().any(|pixel| pixel != page.get_pixel(0, 0)));
+                assert_eq!(most(&hand, &page), Some(0), "{scale} {is_software} {x}");
+            }
+        }
+        glass::reset();
+        std::fs::remove_file(file).unwrap();
     }
 }

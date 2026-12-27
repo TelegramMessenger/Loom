@@ -8,9 +8,7 @@ enum LoomMenuPointer {
         func collect(_ element: Element) {
             let id = element.style.id
             if id.hasPrefix("menu."), elements[id] == nil { elements[id] = element }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                collect(child)
-            }
+            for child in element.children where element.hostsChosenAlternative(child) { collect(child) }
         }
         collect(root)
 

@@ -164,6 +164,7 @@ impl Timing {
         self.kind == Kind::Timing(Preset::Linear)
     }
 
+    #[inline(always)]
     pub fn progress(&self, elapsed: f64) -> f64 {
         let t = elapsed - self.delay;
         if t.is_nan() || t <= 0.0 {

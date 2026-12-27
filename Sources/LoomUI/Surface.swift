@@ -117,19 +117,23 @@ extension Renderer {
         }
         if s.alphaMorphology != .null || l.surface?.morphology != nil { applyMorphology(l, s) }
         if s.pointerTransform != .null || l.surface?.pointer != nil { bindPointer(l, e) }
-        applyBackdrop(l, s)
-        applyGlass(l, e)
-        applyMaterial(l, e)
-        applyVariableBlur(l, e)
-        applyDisplacement(l, e)
+        e.withStyle { applyBackdropSurface(l, LoomBackdropStyle($0), element: e) }
         applyTiming(l, s)
         applyReplicator(l, e)
         applyScene(l, e)
         applyEmitter(l, e)
     }
 
-    private func applyBackdrop(_ l: LoomLayer, _ s: ElementStyle) {
-        guard let plan = LoomBackdropPlan(s.backdrop, limit: limits.blur) else {
+    func applyBackdropSurface(_ l: LoomLayer, _ s: LoomBackdropStyle, element: Element? = nil) {
+        applyBackdrop(l, s.backdrop)
+        applyGlass(l, s, element)
+        applyMaterial(l, s)
+        applyVariableBlur(l, s.backdrop)
+        applyDisplacement(l, s.backdrop)
+    }
+
+    private func applyBackdrop(_ l: LoomLayer, _ backdrop: Value) {
+        guard let plan = LoomBackdropPlan(backdrop, limit: limits.blur) else {
             if l.modelHasBackgroundFilters { l.backgroundFilters = nil }
             return
         }
@@ -213,7 +217,7 @@ extension Renderer {
     private func applyEmitter(_ l: LoomLayer, _ e: Element) {
         let v = e.style.particles
         let spriteKit = effectBudget == nil && LoomParticles.usesSpriteKit(e)
-        guard (v != .null || e.kind == .particles) && !spriteKit else {
+        guard !restingRows.isOn, (v != .null || e.kind == .particles) && !spriteKit else {
             if let em = l.surface?.emitter {
                 em.retireFromSuperlayer()
                 l.surface?.emitter = nil
@@ -298,26 +302,22 @@ extension Renderer {
     }
 
     private func applyMediaDust(_ l: LoomLayer, _ surface: LoomSurface, mode: LoomMediaDustLayer.Mode, revealed: Bool) {
-        let dust: LoomMediaDustLayer
-        let created: Bool
-        if let existing = surface.emitter as? LoomMediaDustLayer {
-            dust = existing
-            created = false
-        } else {
-            dust = LoomMediaDustLayer(mode: mode)
+        let existing = surface.emitter as? LoomMediaDustLayer
+        let dust = existing ?? LoomMediaDustLayer(mode: mode)
+        if existing == nil {
             dust.windowFrozen = dustFrozen
             l.addSublayer(dust)
             surface.emitter = dust
-            mediaDust.add(dust)
-            created = true
+            if mediaDust == nil { mediaDust = .weakObjects() }
+            mediaDust?.add(dust)
         }
         dust.layout(in: l.bounds, particles: trust == .untrusted ? limits.particles : nil)
-        dust.setRevealed(revealed, animated: !created)
-        if created { cutMediaDust(dust) }
+        dust.setRevealed(revealed, animated: existing != nil)
+        if existing == nil { cutMediaDust(dust) }
     }
 
     func cutMediaDust() {
-        for d in mediaDust.allObjects { cutMediaDust(d) }
+        for d in mediaDust?.allObjects ?? [] { cutMediaDust(d) }
     }
 
     private func cutMediaDust(_ dust: LoomMediaDustLayer) {

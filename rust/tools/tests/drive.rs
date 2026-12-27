@@ -66,6 +66,60 @@ VStack {
     assert!(text.contains("<redacted>"));
 }
 #[test]
+fn rows_tell_where_an_element_is_drawn_and_what_can_be_pressed() {
+    let replies = drive(
+        "drawn",
+        r#"VStack(spacing: 20) {
+    ZStack {
+        Rect().frame(width: 160, height: 90).offset(x: 12, y: 5).id("front")
+        Rect().frame(width: 160, height: 90).rotation(90).id("next")
+    }.cube(["progress": 0.4]).offset(y: 7)
+    ScrollView {
+        List(spacing: 0) {
+            for i in range(0, 9) key i { Rect().frame(width: 60, height: 30).id("row-\(i)") }
+        }
+    }.scale(0.5).frame(width: 100, height: 80).id("page")
+    HStack(spacing: 6) {
+        Rect().frame(width: 40, height: 20).onLongPress { emit("held") }.id("hold")
+        Button("") { emit("off") }.frame(width: 40, height: 30).disabled(true).id("off")
+        Rect().frame(width: 40, height: 20).offset(x: -300).id("away")
+    }
+}
+"#,
+        "{}\n",
+    )
+    .unwrap();
+    let rows = replies[0].field("rows").as_list().unwrap();
+    let shown = |id: &str| {
+        let row = rows
+            .iter()
+            .find(|row| row.string("id") == Some(id))
+            .unwrap();
+        let is = |name: &str| row.field(name).is_truthy();
+        let frame = row.field("frame").as_list().unwrap();
+        (
+            [0, 1, 2, 3].map(|i| frame[i].as_double().unwrap()),
+            is("visible"),
+            is("offscreen"),
+            is("tappable"),
+        )
+    };
+    assert_eq!(
+        shown("front"),
+        ([132., 242., 160., 90.], true, false, false)
+    );
+    assert_eq!(shown("next"), ([155., 202., 90., 160.], true, false, false));
+    assert_eq!(shown("page"), ([175., 360., 50., 40.], true, false, false));
+    assert_eq!(shown("row-2"), ([175., 390., 50., 15.], true, false, false));
+    assert_eq!(
+        shown("row-3"),
+        ([175., 405., 50., 15.], false, false, false)
+    );
+    assert_eq!(shown("hold"), ([134., 445., 40., 20.], true, false, true));
+    assert_eq!(shown("off"), ([180., 440., 40., 30.], true, false, false));
+    assert_eq!(shown("away"), ([-74., 445., 40., 20.], false, true, false));
+}
+#[test]
 fn malformed_setup_and_stale_targets_fail() {
     for (command, error) in [
         ("[]", "expected a JSON object"),
@@ -160,4 +214,34 @@ fn contrast_uses_the_composited_theme_behind_text() {
     assert_eq!(notices[0].string("rule"), Some("contrast"));
     assert_eq!(notices[0].string("detail"), Some("3.46 below 4.5"));
     assert!(light[0].field("findings").as_list().unwrap().is_empty());
+}
+#[test]
+fn the_focus_stays_on_its_element_when_rows_before_it_go() {
+    let source = r#"state gone = false
+state name = ""
+VStack {
+    Button("Cut") { gone = true }
+    if !gone { for i in range(6) key i { Text("row \(i)") } }
+    TextField("Name", text: $name).onTap { gone = true }.onFocus { if focused { emit("in") } else { emit("out") } }
+    Button("Last") { emit("last") }
+}"#;
+    let events = |id, steps| {
+        let replies = drive(id, source, steps).unwrap();
+        let events = |reply: &Value| reply.field("events").as_list().unwrap().to_vec();
+        replies.iter().flat_map(events).collect::<Vec<_>>()
+    };
+    let tapped = r#"{}
+{"action":"focus","target":"@0.2"}
+{"action":"key","value":"tab"}
+{"action":"tap","target":"@0.0"}
+{"action":"key","value":"space"}
+"#;
+    let entered = r#"{}
+{"action":"focus","target":"@0.2"}
+{"action":"key","value":"enter"}
+{"action":"key","value":"tab"}
+"#;
+    let words = |list: &[&str]| list.iter().map(|&s| Value::string(s)).collect::<Vec<_>>();
+    assert_eq!(events("tapped", tapped), words(&["in", "out", "last"]));
+    assert_eq!(events("entered", entered), words(&["in", "out"]));
 }

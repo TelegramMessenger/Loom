@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import struct
 
+from first_causes import projection_directory
+
 
 def packet(stream):
     header = stream.read(4)
@@ -27,7 +29,7 @@ def names(stream, steps):
     for _ in range(steps):
         packet(stream)
         projection = packet(stream)
-        encoded.update(re.findall(rb"\tpaint\.image\ts([^\n]*)", projection))
+        encoded.update(re.findall(rb"\tpaint\.(?:image|checkmark)\ts([^\n]*)", projection))
     if stream.read(1):
         raise ValueError("unexpected projection after last step")
     for token in encoded:
@@ -46,7 +48,7 @@ def requested(manifest):
                 continue
             bundle = Path(row["bundle"])
             steps = int((bundle / "steps").read_text())
-            source = manifest.parent / "projection" / bundle.name / "steps.gz"
+            source = projection_directory(row, manifest.parent) / "steps.gz"
             with gzip.open(source, "rb") as stream:
                 result.update(names(stream, steps))
     return result

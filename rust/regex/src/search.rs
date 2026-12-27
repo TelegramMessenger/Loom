@@ -28,7 +28,7 @@ pub(crate) struct Search {
     lead: Option<Place>,
     group: usize,
     starts: [u64; 4],
-    listed: Option<Class>,
+    listed: Vec<(Place, Option<Place>)>,
     can_be_empty: bool,
     prefix: Vec<u8>,
     joins: Place,
@@ -59,7 +59,7 @@ pub(crate) struct Scratch {
 
 struct First {
     starts: [u64; 4],
-    wide: Vec<Place>,
+    wide: Vec<(Place, Option<Place>)>,
     accepts: bool,
     ends: bool,
     asserts: bool,
@@ -137,7 +137,7 @@ impl Search {
             group,
             start: 0,
             starts: [0; 4],
-            listed: None,
+            listed: Vec::new(),
             anchored: false,
             has_boundary: false,
             reader: Mutex::default(),
@@ -162,12 +162,9 @@ impl Search {
         search.lead = search.leading_run();
         let first = search.first(search.start);
         (search.starts, search.can_be_empty) = (first.starts, first.accepts || first.ends);
-        let mut wide = first.wide.iter().map(|&index| &search.classes[usize::from(index)]);
-        search.listed = wide
-            .next()
-            .cloned()
-            .and_then(|first| wide.try_fold(first, |all, class| all.union(class)))
-            .filter(Class::has_list);
+        if first.wide.iter().all(|&(index, _)| search.classes[usize::from(index)].has_list()) {
+            search.listed = first.wide;
+        }
         search
     }
 
@@ -247,16 +244,22 @@ impl Search {
             if std::mem::replace(&mut seen[usize::from(place)], true) {
                 continue;
             }
-            let mut add = |index: Place| {
+            let mut add = |index: Place, next| {
                 let more = self.classes[usize::from(index)].leads();
                 first.starts.iter_mut().zip(more).for_each(|(word, more)| *word |= more);
                 if self.classes[usize::from(index)].is_wide() {
-                    first.wide.push(index);
+                    first.wide.push((index, next));
                 }
             };
             match self.steps[usize::from(place)] {
                 Step::Accept => first.accepts = true,
-                Step::Class(index, _) => add(index),
+                Step::Class(index, next) => add(
+                    index,
+                    match self.steps[usize::from(next)] {
+                        Step::Class(second, _) => Some(second),
+                        _ => None,
+                    },
+                ),
                 Step::Assert(Assertion::End, _) => first.ends = true,
                 Step::Assert(_, next) => {
                     first.asserts = true;
@@ -265,7 +268,7 @@ impl Search {
                 Step::Save(_, next) => stack.push(next),
                 Step::Split(_, a, b) => stack.extend([a, b]),
                 Step::Run(_, index, next, _) => {
-                    add(index);
+                    add(index, None);
                     stack.push(next);
                 }
             }
@@ -316,8 +319,8 @@ impl Search {
         if !self.prefix.is_empty() {
             return find(text, from, &self.prefix);
         }
-        if let Some(class) = &self.listed {
-            return self.next_listed(text, from, class);
+        if !self.listed.is_empty() {
+            return self.next_listed(text, from);
         }
         self.next_byte(text, from)
     }
@@ -331,16 +334,26 @@ impl Search {
     }
 
     #[inline(never)]
-    fn next_listed(&self, text: &[u8], from: usize, class: &Class) -> Option<usize> {
-        let mut at = self.next_byte(text, from)?;
-        while text[at] >= 128 {
-            let (scalar, next) = decode(text, at);
-            if class.accepts_wide(scalar) {
-                break;
+    fn next_listed(&self, text: &[u8], from: usize) -> Option<usize> {
+        let mut at = from;
+        while let Some(&byte) = text.get(at) {
+            if self.starts[usize::from(byte >> 6)] >> (byte & 63) & 1 == 0 {
+                at += 1;
+                continue;
             }
-            at = self.next_byte(text, next)?;
+            if byte < 128 {
+                return Some(at);
+            }
+            let (scalar, next) = decode(text, at);
+            if self.listed.iter().any(|&(index, following)| {
+                self.classes[usize::from(index)].accepts_wide(scalar)
+                    && following.is_none_or(|i| self.classes[usize::from(i)].step(text, next).is_some())
+            }) {
+                return Some(at);
+            }
+            at = next;
         }
-        Some(at)
+        None
     }
 
     fn find(&self, text: &[u8], from: usize, scratch: &mut Scratch) -> Option<Match> {

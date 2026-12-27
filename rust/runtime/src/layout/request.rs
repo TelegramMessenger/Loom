@@ -3,7 +3,9 @@ use super::page::PageLayout;
 use super::tree::{Kind, Point, bit};
 use super::window::{furthest, position, starts_right};
 use crate::model::{Frame, Value};
+use crate::session::Session;
 use crate::values::{Result, Values};
+use loom_motion::{NavigationPlan, clamped};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
@@ -28,6 +30,8 @@ impl Anchor {
 pub enum Aim {
     Anchor(Anchor, f64),
     Reveal(f64),
+    Centered(f64),
+    Minimal { top: bool, previous: f64 },
     Offset(f64),
     By(f64),
 }
@@ -125,7 +129,7 @@ pub struct Destination {
 }
 
 impl PageLayout {
-    fn frame_in_page(&self, e: u32) -> Frame {
+    pub(super) fn frame_in_page(&self, e: u32) -> Frame {
         let tree = &self.layout.tree;
         let mut rect = tree.n(e).frame;
         let mut host = tree.host(e);
@@ -136,6 +140,54 @@ impl PageLayout {
             host = tree.host(h);
         }
         rect
+    }
+
+    pub fn reveal_text(&self, instance: usize, mut first: Frame, mut span: Frame, scale: f64) -> Option<Vec<(u32, bool, f64)>> {
+        if !scale.is_finite() || scale <= 0. { return None; }
+        let mut targets = Vec::new();
+        let mut element = self.element(instance)?;
+        let tree = &self.layout.tree;
+        if tree.n(element).kind != Kind::Text { return None; }
+        while let Some(scroll) = self.nearest(element, true) {
+            let seen = self.seen(scroll);
+            let content = tree.content(scroll);
+            let across = tree.n(scroll).kind == Kind::HScroll;
+            let target = if across {
+                let x = first.x + first.width / 2. - seen.viewport.x + seen.offset.x;
+                let offset = loom_motion::clamped(x - seen.size.width / 2., (content.width - seen.size.width).max(0.));
+                let delta = offset - seen.offset.x;
+                first.x -= delta;
+                span.x -= delta;
+                delta
+            } else {
+                let [top, bottom] = seen.insets;
+                if span.height > seen.size.height - bottom { span = first; }
+                let y = span.y - seen.viewport.y + seen.offset.y;
+                let offset = center(seen.size.height, top, bottom, content.height, scale, y, span.height);
+                if offset.is_finite() {
+                    first.y += seen.offset.y - offset;
+                    span.y += seen.offset.y - offset;
+                }
+                offset
+            };
+            if target.is_finite() { targets.push((self.instance(scroll)?, across, target)); }
+            element = scroll;
+        }
+        Some(targets)
+    }
+
+    pub fn reveal_location(&self, instance: u32, scroll: u32) -> Option<(Frame, f64)> {
+        let e = self.element(instance as usize)?;
+        let frame = self.frame_in_page(e);
+        let mut host = self.layout.tree.host(e);
+        while let Some(h) = host {
+            if self.instance(h) == Some(scroll) {
+                let seen = self.seen(h);
+                return Some((frame, frame.y - seen.viewport.y + seen.offset.y));
+            }
+            host = self.layout.tree.host(h);
+        }
+        Some((frame, f64::NAN))
     }
 
     fn seen(&self, scroll: u32) -> Seen {
@@ -171,6 +223,31 @@ impl PageLayout {
         None
     }
 
+    pub fn scroll_moved_by(
+        &self,
+        session: &mut Session<'_>,
+        request: &ScrollRequest,
+    ) -> Result<Option<(u32, f64)>> {
+        let (scroll, edge) = if let Some(e) = self.find(session, &request.id)? {
+            let Some(to) = self.destination(request.aim, e, None) else { return Ok(None) };
+            let limit = furthest(&self.layout.tree, to.scroll);
+            let edge = if NavigationPlan::is_settled(clamped(to.offset, limit), 0.0) {
+                -1.0
+            } else if NavigationPlan::is_settled(clamped(to.offset, limit), limit) {
+                1.0
+            } else {
+                0.0
+            };
+            (Some(to.scroll), edge)
+        } else {
+            let row = self.matching_row(session, &request.id, None)?;
+            let list = row.and_then(|(list, _)| self.live(list));
+            let across = matches!(request.aim, Aim::Anchor(..));
+            (list.and_then(|list| self.nearest(list, across)), 0.0)
+        };
+        Ok(scroll.and_then(|scroll| self.instance(scroll)).map(|scroll| (scroll, edge)))
+    }
+
     pub fn destination(&self, aim: Aim, e: u32, goal: Option<f64>) -> Option<Destination> {
         let tree = &self.layout.tree;
         let kind = tree.n(e).kind;
@@ -199,6 +276,23 @@ impl PageLayout {
                 let offset = element_offset(frame, seen, across, mirrored, anchor, offset)?;
                 Some(to(scroll, offset))
             }
+            Aim::Centered(_) | Aim::Minimal { .. } => {
+                let scroll = self.nearest(e, false)?;
+                let frame = self.frame_in_page(e);
+                let seen = self.seen(scroll);
+                let [top, bottom] = seen.insets;
+                let (viewport, content) = (seen.size.height, tree.content(scroll).height);
+                let row = frame.y - seen.viewport.y;
+                let offset = match aim {
+                    Aim::Centered(scale) => center(viewport, top, bottom, content, scale, row + seen.offset.y, frame.height),
+                    Aim::Minimal { top: start, previous } => {
+                        if shows(row, frame.height, seen.offset.y, top, bottom, viewport) { return None; }
+                        minimal(row, frame.height, viewport, seen.offset.y, content, top, bottom, furthest(tree, scroll), start, previous).0
+                    }
+                    _ => return None,
+                };
+                offset.is_finite().then(|| to(scroll, offset))
+            }
             Aim::Reveal(gap) => {
                 let scroll = self.nearest(e, false)?;
                 let offset = row_offset(self.frame_in_page(e), self.seen(scroll), gap)?;
@@ -206,4 +300,62 @@ impl PageLayout {
             }
         }
     }
+}
+
+pub fn center(
+    viewport: f64,
+    top: f64,
+    bottom: f64,
+    content: f64,
+    scale: f64,
+    row: f64,
+    row_height: f64,
+) -> f64 {
+    let height = (viewport - bottom).max(0.);
+    let document = content - top - bottom;
+    if document < height {
+        return f64::NAN;
+    }
+    let start = row - top;
+    let y = if row_height > height {
+        start
+    } else if start + row_height > height / 2. {
+        start - ((height - row_height) / 2. * scale).floor() / scale
+    } else {
+        0.
+    };
+    let y = y
+        .max(-top)
+        .min(document - height)
+        .round()
+        .min(document - viewport + bottom);
+    loom_motion::clamped(y + top, (content - viewport).max(0.))
+}
+
+pub fn shows(row: f64, height: f64, offset: f64, top: f64, bottom: f64, viewport: f64) -> bool {
+    let end = (row + offset - top).round() + height + top - offset;
+    row >= 0. && row + height <= viewport && (bottom == 0. || end <= viewport - bottom)
+}
+
+pub fn minimal(
+    row: f64, height: f64, viewport: f64, offset: f64, content: f64, top: f64, bottom: f64,
+    limit: f64, start: bool, previous: f64,
+) -> (f64, bool) {
+    let space = (viewport - bottom).max(0.);
+    let document = viewport.max(content - top - bottom);
+    let y = (row + offset - top).round();
+    let edge = if start { y - previous } else { y - (space - height) + previous };
+    let clipped = edge.max(-top).min(document - space).round().min(document - viewport + bottom);
+    let goal = if start { clipped } else { clipped + top };
+    (loom_motion::clamped(goal, limit), goal >= 0.)
+}
+
+#[test]
+fn reveal_edges_keep_the_previous_row_and_respect_bottom_insets() {
+    assert_eq!(minimal(-40., 20., 100., 90., 500., 10., 5., 400., true, 15.), (25., true));
+    assert_eq!(minimal(100., 20., 100., 90., 500., 10., 5., 400., false, 15.), (130., true));
+    assert!(!shows(76., 20., 90., 10., 5., 100.));
+    assert!(shows(75., 20., 90., 10., 5., 100.));
+    assert_eq!(minimal(-100., 20., 100., 20., 500., 10., 5., 400., true, 0.), (0., false));
+    assert_eq!(center(100., 0., 0., 500., 2., 100., 20.), 60.);
 }

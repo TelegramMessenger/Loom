@@ -5,12 +5,14 @@ use crate::{
     page_paint::ImageRequest,
     page_text::TextRequest,
     runtime::{Align, DisplayLayer, Snapshot, packed},
+    search_icon::{IconMark, SearchIcon},
 };
 use loom_runtime::{
     controls::{
         Point,
         search::{Layout, Search},
     },
+    identity::InstanceId,
     layout::{
         style::flag,
         tree::{Kind, bit},
@@ -19,6 +21,7 @@ use loom_runtime::{
 };
 
 pub struct SearchField {
+    identity: InstanceId,
     frame: Frame,
     rtl: bool,
     model: Search,
@@ -55,10 +58,16 @@ impl SearchField {
             1.,
         );
         Ok(Some(Self {
-            frame: layer.frame,
+            identity: request.identity,
+            frame: Frame {
+                width: node.frame.width,
+                height: node.frame.height,
+                ..layer.frame
+            },
             rtl: node.has(bit::RTL),
             model: Search {
-                focused: s.layout.active_field(layer.instance).is_some(),
+                focused: s.layout.search_is_open(layer.instance, request.identity),
+                loading: s.layout.search_is_loading(layer.element),
                 text: request.alignment != Align::Center,
                 ..Search::default()
             },
@@ -67,9 +76,14 @@ impl SearchField {
         }))
     }
 
-    pub fn clip(frame: Frame, rtl: bool, images: &[Picture]) -> Frame {
-        let [clear, _] = images else {
-            return frame;
+    pub fn clip(frame: Frame, rtl: bool, loading: bool, images: &[Picture], icons: &[IconMark]) -> Frame {
+        let drawn = icons.iter().find(|mark| mark.icon == SearchIcon::Clear);
+        let side = SearchIcon::Clear.side();
+        let clear = match (drawn, images) {
+            (Some(mark), _) => mark.frame,
+            _ if loading => Frame { width: side, height: side, ..frame },
+            (None, [clear, rest @ ..]) if rest.len() + icons.len() == 1 => clear.image,
+            _ => return frame,
         };
         let layout = Layout {
             size: Point {
@@ -77,8 +91,8 @@ impl SearchField {
                 y: frame.height,
             },
             clear_size: Point {
-                x: clear.image.width,
-                y: clear.image.height,
+                x: clear.width,
+                y: clear.height,
             },
             left: true,
             ..Default::default()
@@ -91,9 +105,18 @@ impl SearchField {
         }
     }
 
+    pub fn magnifier(images: &[Picture], icons: &[IconMark]) -> Option<usize> {
+        let drawn = icons.iter().position(|mark| mark.icon == SearchIcon::Magnifier);
+        drawn.map(|at| images.len() + at).or(images.len().checked_sub(1))
+    }
+
+    pub fn query_area(&self, output: &crate::page_text::TextOutput<'_>) -> Frame {
+        Self::clip(self.frame, self.rtl, self.model.loading, output.written_pictures(), output.written_icons())
+    }
+
     pub fn icon(
         request: &TextRequest<'_>,
-        name: &'static str,
+        name: impl Into<std::borrow::Cow<'static, str>>,
         side: f64,
         tint: Option<u32>,
         gray: u32,
@@ -121,6 +144,8 @@ impl SearchField {
             inline_emoji: false,
             original_colors: true,
             asked: None,
+            optional: true,
+            bitmap: false,
         }
     }
 
@@ -140,9 +165,7 @@ impl SearchField {
         assets: &[Option<ImageAsset>],
         output: &mut crate::page_text::TextOutput<'_>,
     ) -> Result<[f64; 2], Error> {
-        let Some(search) = assets.first().and_then(Option::as_ref) else {
-            return Err(Error::Resource);
-        };
+        let search = assets.first().and_then(Option::as_ref);
         let clear = assets.get(1).and_then(Option::as_ref);
         let layout = Layout {
             size: Point {
@@ -153,49 +176,33 @@ impl SearchField {
                 x: size[0].ceil() + 4.,
                 y: size[1].ceil(),
             },
-            image_size: Point {
-                x: search.size.width,
-                y: search.size.height,
-            },
-            clear_size: clear.map_or_else(Point::default, |c| Point {
-                x: c.size.width,
-                y: c.size.height,
-            }),
+            image_size: SearchIcon::Magnifier.size(search),
+            clear_size: SearchIcon::Clear.size(clear),
             left: self.model.shows_text(),
             ..Default::default()
         };
-        let mut draw = |asset: &ImageAsset, mut frame: Frame| {
+        let placed = |mut frame: Frame| {
             if self.rtl {
                 frame.x = self.frame.width - frame.x - frame.width;
             }
             frame.x += self.frame.x;
             frame.y += self.frame.y;
-            output.attachment(Picture {
-                handle: asset.handle,
-                time: asset.time,
-                shape: BoxShape {
-                    frame,
-                    ..Default::default()
-                },
-                image: frame,
-                tint: asset.tint,
-                opacity: 1.,
-                grows: asset.grows,
-            })
+            frame
         };
         if self.model.clear() {
-            draw(clear.ok_or(Error::Resource)?, layout.clear(scale))?;
+            SearchIcon::Clear.place(clear, placed(layout.clear(scale)), self.gray, output)?;
         }
         let holder = layout.holder();
         let icon = layout.icon();
-        draw(
-            search,
-            Frame {
-                x: holder.x + icon.x,
-                y: holder.y + icon.y,
-                ..icon
-            },
-        )?;
+        let mut place = Frame {
+            x: holder.x + icon.x,
+            y: holder.y + icon.y,
+            ..icon
+        };
+        let side = if self.rtl { self.frame.width - place.x - place.width } else { place.x };
+        let shift = output.slide_search(self.identity, side, self.model.focused);
+        place.x += if self.rtl { -shift } else { shift };
+        SearchIcon::Magnifier.place(search, placed(place), self.tint.unwrap_or(self.gray), output)?;
         let x = if !self.model.text {
             let left = holder.x + layout.placeholder().x + 2.;
             if self.rtl {
@@ -204,10 +211,11 @@ impl SearchField {
                 left
             }
         } else {
+            output.shift_query(shift);
             layout.label_area(false, self.rtl).0.x
         };
         Ok([
-            self.frame.x + x,
+            self.frame.x + x + shift,
             self.frame.y + (self.frame.height - size[1]) / 2.,
         ])
     }
@@ -239,9 +247,18 @@ mod tests {
             grows: 0.,
         };
         let icons = [picture(13.), picture(12.)];
-        assert_eq!(SearchField::clip(bounds, false, &icons[..1]), bounds);
-        let left = SearchField::clip(bounds, false, &icons);
-        let right = SearchField::clip(bounds, true, &icons);
+        let mark = |icon| IconMark { icon, frame: bounds, color: 0 };
+        let (clear, magnifier) = (mark(SearchIcon::Clear), mark(SearchIcon::Magnifier));
+        assert_eq!(SearchField::magnifier(&icons, &[]), Some(1));
+        assert_eq!(SearchField::magnifier(&icons[..1], &[clear]), Some(0));
+        assert_eq!(SearchField::magnifier(&icons[..1], &[magnifier]), Some(1));
+        assert_eq!(SearchField::magnifier(&[], &[clear, magnifier]), Some(1));
+        assert_eq!(SearchField::magnifier(&[], &[]), None);
+        assert_eq!(SearchField::clip(bounds, false, false, &icons[..1], &[]), bounds);
+        let loading = SearchField::clip(bounds, false, true, &icons[..1], &[]);
+        assert_eq!(loading, Frame { x: 68., width: 113., ..bounds });
+        let left = SearchField::clip(bounds, false, false, &icons, &[]);
+        let right = SearchField::clip(bounds, true, false, &icons, &[]);
         assert_eq!(
             left,
             Frame {

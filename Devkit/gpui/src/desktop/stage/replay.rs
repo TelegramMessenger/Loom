@@ -1,4 +1,4 @@
-use super::{Fill, Frame, Group, Item, Shape, Stage, stage};
+use super::{Fill, Frame, Group, Item, Pattern, Shape, Stage, stage};
 use crate::desktop::{media::Draw, window::loom_host_redraw};
 use gpui::{Bounds, Pixels, Point, point, px};
 use safer_ffi::prelude::*;
@@ -86,15 +86,43 @@ pub(super) fn moved(shape: &Shape, by: Point<Pixels>, stops: impl FnOnce(u32, u1
     };
     Some(match shape {
         Shape::Quad(bounds, radii, fill, border, color) => Shape::Quad(*bounds + by, *radii, filled(fill), *border, *color),
+        Shape::Blend(blend, bounds, radii, fill) => Shape::Blend(*blend, *bounds + by, *radii, filled(fill)),
         Shape::Path(outline, fill) if by == Point::default() => Shape::Path(outline.clone(), filled(fill)),
         Shape::Shadow(bounds, radii, shadow) => Shape::Shadow(*bounds + by, *radii, shadow.clone()),
         Shape::Text(id, line, x, baseline, scale, zooms, opacity, ink) => {
             Shape::Text(*id, *line, x + f32::from(by.x), baseline + f32::from(by.y), *scale, *zooms, *opacity, *ink)
         }
         Shape::Image(draw) => Shape::Image(Draw { bounds: draw.bounds + by, image: draw.image + by, radii: draw.radii, opacity: draw.opacity, data: Arc::clone(&draw.data) }),
+        Shape::Pattern(pattern) => Shape::Pattern(Box::new(Pattern { bounds: pattern.bounds + by, tile: pattern.tile + by, ..(**pattern).clone() })),
         Shape::Group(group, bounds) => Shape::Group(*group, *bounds + by),
+        Shape::Backdrop(drop) => {
+            let mut drop = drop.clone();
+            drop.place(drop.bounds + by, 1., 1.);
+            Shape::Backdrop(drop)
+        }
         _ => return None,
     })
+}
+
+pub(super) fn set_down(shape: &Shape, by: Point<Pixels>, outer: &Bounds<Pixels>, stops: impl FnOnce(u32, u16) -> u32) -> Option<Shape> {
+    match shape {
+        Shape::Group(group, bounds) => Some(Shape::Group(*group, (*bounds + by).intersect(outer))),
+        Shape::Turned(t) if by == Point::default() => Some(Shape::Turned(t.clone())),
+        Shape::Turned(t) => Some(Shape::Turned(Rc::new(super::Turned {
+            id: t.id,
+            place: t.place.moved(by.x.into(), by.y.into()),
+            reach: t.reach + by,
+            picture: t.picture.clone(),
+            clips: t.clips.iter().map(|(clip, radii)| (*clip + by, *radii)).collect(),
+            opacity: t.opacity,
+        }))),
+        Shape::Masked(inner, bands) => {
+            let inner = set_down(inner, by, outer, stops)?;
+            let bands = if by == Point::default() { bands.clone() } else { bands.iter().map(|band| *band + by).collect() };
+            Some(Shape::Masked(Box::new(inner), bands))
+        }
+        shape => moved(shape, by, stops),
+    }
 }
 
 impl Stage {
@@ -224,6 +252,85 @@ mod tests {
     }
 
     #[test]
+    fn nested_groups_are_set_down_at_the_place_of_their_page() {
+        let _guard = exclusive();
+        reset();
+        set_window_effects(true);
+        let page = frame(|| {
+            assert!(loom_group_begin(20., 20., 100., 80., true));
+            assert!(loom_group_begin(30., 30., 40., 40., true));
+            loom_quad(30., 30., 40., 40., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+            assert!(loom_group_end(1, 0.5));
+            assert!(loom_group_end(1, 1.));
+        });
+        set_window_effects(false);
+        let (by, outer) = (point(px(13.5), px(7.)), rect(0., 0., 120., 90.));
+        let groups: Vec<_> = page
+            .items()
+            .iter()
+            .filter_map(|item| match set_down(&item.shape, by, &outer, |start, _| start) {
+                Some(Shape::Group(_, bounds)) => Some((bounds, (item.clip + by).intersect(&outer))),
+                Some(_) => None,
+                None => panic!("an item of the page stays behind"),
+            })
+            .collect();
+        assert_eq!(groups.len(), 4);
+        assert!(groups.iter().all(|(bounds, clip)| bounds == clip));
+        assert_eq!(groups[0].0, rect(33.5, 27., 86.5, 63.));
+        assert_eq!(groups[1].0, rect(43.5, 37., 40., 40.));
+    }
+
+    #[test]
+    fn turned_text_a_picture_and_a_mask_move_with_the_page() {
+        use crate::desktop::stage::{image, loom_shadow, soft::{loom_reveal_begin, loom_reveal_end, loom_turn_begin, loom_turn_clip, loom_turn_end}};
+
+        let _guard = exclusive();
+        reset();
+        text::reset();
+        text::tests::install_bundled();
+        set_window_effects(true);
+        let page = frame(|| {
+            assert!(loom_turn_begin());
+            text::loom_text_begin();
+            text::loom_text_span(c"Turn".into(), c"IBM Plex Sans".into(), 14., 400., 0, 0xff, 0., 0.);
+            text::loom_text_line(0, u32::MAX, false, 0, 0);
+            loom_text_paint(text::loom_text_end(), 0, 10., 24., 1., 1., false, 0);
+            loom_turn_clip(10., 10., 40., 40., 4., 4., 4., 4.);
+            assert!(loom_turn_end(0., 1., -1., 0., 50., 0., 1.));
+            assert!(loom_turn_begin());
+            image(Draw::whole(rect(10., 10., 40., 30.), crate::desktop::media::tests::dummy_image(4, 3)));
+            assert!(loom_turn_end(0., 1., -1., 0., 100., 0., 0.5));
+            loom_reveal_begin();
+            loom_shadow(0., 60., 40., 40., 0., 0., 0., 0., 0., 0., 3., 0., true, 0x000000ff);
+            assert!(loom_reveal_end(20., 20., 8., false, 1., 0., 0., 1., 10., 70.));
+        });
+        set_window_effects(false);
+        text::reset();
+        let outer = rect(0., 0., 200., 200.);
+        let offsets = [Point::default(), point(px(12.), px(8.))];
+        let placements = offsets.map(|by| page.items().iter().map(|item| set_down(&item.shape, by, &outer, |start, _| start)).collect::<Vec<_>>());
+        for (by, placed) in offsets.into_iter().zip(placements) {
+            let [Some(_), Some(Shape::Turned(text)), Some(Shape::Turned(picture)), Some(Shape::Masked(inner, bands))] = &placed[..] else {
+                panic!("the turned text, picture or mask was left behind at {by:?}");
+            };
+            for (item, next) in page.items()[1..3].iter().zip([text, picture]) {
+                let Shape::Turned(first) = &item.shape else { panic!() };
+                assert_eq!(Rc::ptr_eq(first, next), by == Point::default());
+                assert!(Rc::ptr_eq(&first.picture, &next.picture));
+                assert!(next.place == first.place.moved(by.x.into(), by.y.into()));
+                assert_eq!(next.reach, first.reach + by);
+                assert_eq!(next.opacity, first.opacity);
+            }
+            assert_eq!(text.clips, [(rect(10., 10., 40., 40.) + by, [4.; 4])]);
+            let Shape::Masked(_, original) = &page.items()[3].shape else { panic!() };
+            assert_eq!(Arc::ptr_eq(original, bands), by == Point::default());
+            assert!(!bands.is_empty() && bands.iter().copied().eq(original.iter().map(|b| *b + by)));
+            assert!(matches!(**inner, Shape::Shadow(bounds, ..) if bounds == rect(0., 60., 40., 40.) + by));
+        }
+        reset();
+    }
+
+    #[test]
     fn a_replayed_row_matches_a_painted_one() {
         reset();
         let (mut row_at, mut number) = (LoomStretch::default(), 0);
@@ -236,6 +343,22 @@ mod tests {
         let painted = frame(|| row(30.));
         assert_eq!(places(&replayed), places(&painted));
         assert_eq!(places(&replayed).len(), 3);
+        reset();
+    }
+
+    #[test]
+    fn a_backdrop_moves_with_its_page_and_keeps_its_look() {
+        use crate::desktop::backdrop::{LoomBackdrop, loom_backdrop};
+        reset();
+        set_window_effects(true);
+        let look = LoomBackdrop { blur: 6., saturation: 1.8, edge: -40., opacity: 0.5, tone: 0x1e1e1e99, ..Default::default() };
+        let levels = [0.25; 32];
+        let paint = |x, y| frame(|| assert!(loom_backdrop(x, y, 100., 60., 1., 2., 3., 4., look, levels[..].into())));
+        let (first, second) = (paint(10., 50.), paint(17., 30.));
+        let [_, below] = first.items() else { panic!("a quad and a backdrop") };
+        let carried = moved(&below.shape, point(px(7.), px(-20.)), |start, _| start);
+        assert!(carried.as_ref() == Some(&second.items()[1].shape));
+        assert!(carried.as_ref() != Some(&below.shape));
         reset();
     }
 
@@ -257,6 +380,13 @@ mod tests {
         let painted = frame(|| picture(30.));
         assert!(replayed.items()[1].shape == painted.items()[1].shape);
         reset();
+    }
+
+    #[test]
+    fn a_blended_box_moves_with_its_page() {
+        let blend = crate::desktop::stage::Blend::new(2, false).unwrap();
+        let mixed = |y: f32, start: u32| Shape::Blend(blend, rect(10., y, 40., 40.), Default::default(), Fill::Gradient { angle: 90., start, len: 2 });
+        assert!(moved(&mixed(50., 3), point(px(0.), px(-20.)), |start, _| start + 4) == Some(mixed(30., 7)));
     }
 
     #[test]

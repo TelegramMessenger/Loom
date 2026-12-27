@@ -583,6 +583,24 @@ final class PhysicsTests: XCTestCase {
         }
     }
 
+    func testManyImpulsesInOneAnswerEqualTheSingleOnes() {
+        let w = P2World()
+        let floor = w.createBody(P2BodyDef(type: .static))
+        w.addShape(floor, .box(20, 1))
+        let balls = (0..<6).map { w.createBody(P2BodyDef(position: V2(Float($0) * 1.5, 2))) }
+        for ball in balls { w.addShape(ball, .circle(0.5)) }
+        let joints = zip(balls, balls.dropFirst()).map { w.createJoint(P2JointDef(type: .distance, bodyA: $0, bodyB: $1)) }
+        while w.contactBeginEvents.isEmpty && w.stepCount < 120 { w.step(1 / 60) }
+        w.destroyJoint(joints[2])
+        let asked = joints + [-1, 99]
+        XCTAssertEqual(w.jointImpulses(asked), asked.map(w.jointImpulse))
+        XCTAssertGreaterThan(w.jointImpulses(joints).max() ?? 0, 0)
+        let begun = w.contactBeginEvents
+        XCTAssertGreaterThan(w.contactImpulses(begun).max() ?? 0, 0)
+        XCTAssertEqual(w.contactImpulses(begun), begun.map(w.contactImpulse))
+        XCTAssertEqual(w.jointImpulses([]), [])
+    }
+
     func testPrismaticReactionForcePushesAcrossTheAxis() {
         let w = P2World()
         w.gravity = V2(0, 10)

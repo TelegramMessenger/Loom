@@ -2,6 +2,7 @@ use crate::blocks::rounded;
 use crate::number::{least, most};
 use crate::power::Power;
 use crate::strips::{Block, across, down, share, workers};
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Blur {
@@ -99,11 +100,20 @@ pub fn kernel(sigma: f32) -> Vec<f32> {
     if !sigma.is_finite() || sigma <= 0.01 {
         return vec![1.0];
     }
-    let reach = least(4096.0, most(1.0, (sigma * 3.0).ceil())) as i64;
+    let reach = least(4096.0, most(1.0, (sigma * 3.0).ceil())) as usize;
     let spread = f64::from(2.0 * sigma * sigma);
-    let weights: Vec<f32> = (-reach..=reach).map(|k| (-((k * k) as f64) / spread).exp() as f32).collect();
+    let mut weights = vec![0.0_f32; reach * 2 + 1];
+    weights[reach] = 1.0;
+    for k in 1..=reach {
+        let w = (-((k * k) as f64) / spread).exp() as f32;
+        weights[reach - k] = w;
+        weights[reach + k] = w;
+    }
     let total = weights.iter().fold(0.0, |total: f32, weight| total + weight);
-    weights.iter().map(|weight| weight / total).collect()
+    for weight in &mut weights {
+        *weight /= total;
+    }
+    weights
 }
 
 pub fn taps(sigma: f32) -> Vec<f32> {
@@ -183,14 +193,16 @@ pub fn convolve(
     if kernel.len() > 1 {
         let before = kernel.len() / 2;
         let edges = (before, kernel.len() - 1 - before);
-        let sum = |source: &mut [Floats], target: &mut [Floats]| {
+        let sum = |strip: &mut [Floats], length: usize| {
             if extends_edges {
-                let end = before + target.len();
-                let (first, last) = (source[before], source[end - 1]);
-                source[..before].fill(first);
-                source[end..].fill(last);
+                let end = before + length;
+                let (first, last) = (strip[before], strip[end - 1]);
+                strip[..before].fill(first);
+                strip[end..].fill(last);
+            } else {
+                strip[..before].fill([[0.0; 4]; LANES]);
             }
-            weighted_sums(source, target, kernel);
+            weighted_sums(strip, length, kernel);
         };
         let pixels = pixels.as_chunks_mut().0;
         if horizontal {
@@ -202,20 +214,32 @@ pub fn convolve(
     true
 }
 
-const LANES: usize = 8;
+const LANES: usize = 4;
 
 type Floats = Block<f32, LANES>;
 
-fn weighted_sums(source: &[Floats], target: &mut [Floats], kernel: &[f32]) {
-    for (window, out) in source.windows(kernel.len()).zip(target) {
-        let mut sums = [0.0f32; LANES * 4];
-        for (block, weight) in window.iter().zip(kernel) {
-            for (sum, value) in sums.iter_mut().zip(block.as_flattened()) {
-                *sum += value * weight;
+fn weighted_sums(mut strip: &mut [Floats], length: usize, kernel: &[f32]) {
+    for _ in 0..length / 4 {
+        let sums = weighted_sum::<4>(strip, kernel);
+        strip[..4].copy_from_slice(&sums);
+        strip = &mut strip[4..];
+    }
+    for _ in 0..length % 4 {
+        strip[0] = weighted_sum::<1>(strip, kernel)[0];
+        strip = &mut strip[1..];
+    }
+}
+
+fn weighted_sum<const N: usize>(source: &[Floats], kernel: &[f32]) -> [Floats; N] {
+    let mut sums = [[[0.0; 4]; LANES]; N];
+    for (blocks, weight) in source.windows(N).zip(kernel) {
+        for (sum, block) in sums.iter_mut().zip(blocks) {
+            for (channel, value) in sum.as_flattened_mut().iter_mut().zip(block.as_flattened()) {
+                *channel += value * weight;
             }
         }
-        out.as_flattened_mut().copy_from_slice(&sums);
     }
+    sums
 }
 
 fn each_color(pixels: &mut [f32], change: impl Fn(f32) -> f32 + Sync) {
@@ -223,32 +247,88 @@ fn each_color(pixels: &mut [f32], change: impl Fn(f32) -> f32 + Sync) {
     let workers = workers(count * 8, count);
     share(pixels.chunks_mut(count.div_ceil(workers) * 4), workers, |part| {
         for [red, green, blue, alpha] in part.as_chunks_mut::<4>().0 {
-            if *alpha > 0.0 {
-                for channel in [red, green, blue] {
-                    *channel = change(*channel / *alpha) * *alpha;
-                }
+            let a = *alpha;
+            if a == 1.0 {
+                *red = change(*red);
+                *green = change(*green);
+                *blue = change(*blue);
+            } else if a > 0.0 {
+                *red = change(*red / a) * a;
+                *green = change(*green / a) * a;
+                *blue = change(*blue / a) * a;
             }
         }
     });
 }
 
+static LINEAR_POWER: LazyLock<Power> = LazyLock::new(|| Power::new(2.4));
+static GAMMA_POWER: LazyLock<Power> = LazyLock::new(|| Power::new(1.0 / 2.4));
+static LINEAR_STEPS: LazyLock<[f32; 256]> = LazyLock::new(|| {
+    let power = &*LINEAR_POWER;
+    std::array::from_fn(|step| {
+        let value = step as f32 / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            power.of(f64::from((value + 0.055) / 1.055), |power| power)
+        }
+    })
+});
+
 fn to_linear(pixels: &mut [f32]) {
-    let power = Power::new(2.4);
-    let linear = |value: f32| {
-        if value <= 0.04045 { value / 12.92 } else { power.of(f64::from((value + 0.055) / 1.055), |power| power) }
-    };
-    let steps: Vec<f32> = (0..=255).map(|step| linear(step as f32 / 255.0)).collect();
+    let power = &*LINEAR_POWER;
+    let steps = &*LINEAR_STEPS;
     each_color(pixels, |value| {
         let value = least(1.0, value);
         let step = (most(0.0, value) * 255.0).round() as usize;
-        if step as f32 / 255.0 == value { steps[step] } else { linear(value) }
+        if step as f32 / 255.0 == value {
+            steps[step]
+        } else if value <= 0.04045 {
+            value / 12.92
+        } else {
+            power.of(f64::from((value + 0.055) / 1.055), |power| power)
+        }
     });
 }
 
 fn to_gamma(pixels: &mut [f32]) {
-    let power = Power::new(1.0 / 2.4);
+    let power = &*GAMMA_POWER;
     each_color(pixels, |value| {
         let value = most(0.0, least(1.0, value));
         if value <= 0.0031308 { value * 12.92 } else { power.of(f64::from(value), |power| 1.055 * power - 0.055) }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symmetric_kernel_and_cached_linear_tables_stay_bit_exact() {
+        for sigma in [0.5_f32, 3.0, 12.0] {
+            let k = kernel(sigma);
+            let n = k.len();
+            assert_eq!(n % 2, 1);
+            for i in 0..n / 2 {
+                assert_eq!(k[i], k[n - 1 - i]);
+            }
+            let sum: f32 = k.iter().sum();
+            assert!((sum - 1.0).abs() < 1e-6);
+        }
+        let mut pixels = vec![0.0_f32; 256 * 4];
+        for i in 0..256 {
+            let a = if i % 2 == 0 { 1.0 } else { 0.5 };
+            let v = (i as f32 / 255.0) * a;
+            pixels[i * 4] = v;
+            pixels[i * 4 + 1] = v * 0.5;
+            pixels[i * 4 + 2] = v;
+            pixels[i * 4 + 3] = a;
+        }
+        let original = pixels.clone();
+        to_linear(&mut pixels);
+        to_gamma(&mut pixels);
+        for (a, b) in pixels.iter().zip(&original) {
+            assert!((a - b).abs() < 1e-5, "{a} vs {b}");
+        }
+    }
 }

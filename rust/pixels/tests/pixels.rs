@@ -1,4 +1,4 @@
-use loom_pixels::{Area, Canvas, Error, Image, Page, Runs, blur, bounds, box_blur, coverage, draw};
+use loom_pixels::{Area, Blur, Canvas, Error, Image, Page, Runs, blur, bounds, box_blur, coverage, draw};
 
 struct Dice(u64);
 
@@ -56,6 +56,82 @@ fn box_blur_is_the_rounded_mean_of_its_box() {
                 let mut pixels = source.clone();
                 box_blur(&mut pixels, width, height, width * 4, kernel, 1);
                 assert_eq!(pixels, box_mean(&source, width, height, kernel), "{width}x{height} kernel {kernel}");
+            }
+        }
+    }
+}
+
+fn gaussian_mean(mut pixels: Vec<f32>, width: usize, height: usize, look: &Blur) -> Vec<f32> {
+    if look.radius == 0.0 && look.radius_y == 0.0 && look.within.is_none() {
+        return pixels;
+    }
+    let convert = |pixels: &mut [f32], change: fn(f32) -> f32| {
+        for [red, green, blue, alpha] in pixels.as_chunks_mut::<4>().0 {
+            if *alpha > 0.0 {
+                for channel in [red, green, blue] {
+                    *channel = change((*channel / *alpha).min(1.0)) * *alpha;
+                }
+            }
+        }
+    };
+    if look.linear_light {
+        let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { f64::from((v + 0.055) / 1.055).powf(2.4) as f32 };
+        convert(&mut pixels, linear);
+    }
+    if let Some(within) = look.within {
+        assert!(loom_pixels::extend(&mut pixels, width, height, within));
+    }
+    for (radius, length, step) in [(look.radius, width, 1), (look.radius_y, height, width)] {
+        let weights = loom_pixels::kernel(radius);
+        let source = pixels.clone();
+        for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let at = index / step % length;
+            pixel.fill(0.0);
+            for (tap, weight) in weights.iter().enumerate() {
+                let place = (at + tap) as isize - (weights.len() / 2) as isize;
+                let clamped = place.clamp(0, length as isize - 1) as usize;
+                if look.extends_edges || place == clamped as isize {
+                    let first = (index - at * step + clamped * step) * 4;
+                    for channel in 0..4 {
+                        pixel[channel] += source[first + channel] * weight;
+                    }
+                }
+            }
+        }
+    }
+    if look.linear_light {
+        let gamma =
+            |v: f32| if v <= 0.0031308 { v * 12.92 } else { (1.055 * f64::from(v).powf(1.0 / 2.4) - 0.055) as f32 };
+        convert(&mut pixels, gamma);
+    }
+    pixels
+}
+
+#[test]
+fn gaussian_blur_matches_the_weighted_mean_to_the_last_bit() {
+    let mut dice = Dice(19);
+    for (width, height, radius, radius_y) in [
+        (1, 1, 40.0, 40.0),
+        (5, 7, 0.0, 0.0),
+        (3, 9, 40.0, 0.0),
+        (6, 2, 0.0, 1.5),
+        (17, 16, 2.5, 4.0),
+        (217, 153, 20.0, 20.0),
+    ] {
+        let bytes = dice.bytes(width * height * 4);
+        let source = loom_pixels::floats(&bytes, width, height, width * 4).unwrap();
+        for extends_edges in [false, true] {
+            for within in [None, Some([0.2, 0.1, 0.8, 0.9])] {
+                for linear_light in [false, true] {
+                    let size = [width as f64, height as f64];
+                    let look = Blur { radius, radius_y, within, extends_edges, linear_light, size, scale: 1.0 };
+                    let mut pixels = source.clone();
+                    assert!(blur(&mut pixels, width, height, &look));
+                    let expected = gaussian_mean(source.clone(), width, height, &look);
+                    for (i, (got, want)) in pixels.iter().zip(expected).enumerate() {
+                        assert_eq!(got.to_bits(), want.to_bits(), "{look:?} channel {i}");
+                    }
+                }
             }
         }
     }

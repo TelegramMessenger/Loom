@@ -4,8 +4,13 @@ use crate::number;
 use std::borrow::Cow;
 
 use crate::session::{Amounts, same_bytes};
+pub(crate) mod lazy;
 mod shapes;
 mod sweep;
+pub(crate) use lazy::{
+    CHUNK_ROWS, CHUNKED, LAZY_BASE, LazyBacking, LazyChunk, MAX_CHUNKS, MAX_LOCAL, is_lazy,
+    lazy_id, lazy_parts,
+};
 pub(crate) use sweep::Sweep;
 
 pub const STRING_BYTES: usize = 1 << 20;
@@ -121,6 +126,7 @@ fn room<T>(table: &mut Vec<T>, more: usize) {
 }
 
 const SAMPLED_ROWS: usize = 64;
+const HELD_BYTES: usize = 1 << 20;
 
 impl Amounts {
     fn add(&mut self, value: crate::session::Input<'_>, depth: usize) {
@@ -162,6 +168,10 @@ struct Copies {
 pub(crate) struct Arena {
     copies: Copies,
     pub(crate) rewinds: u64,
+    builds: u64,
+    building: Option<u64>,
+    held: Option<ArenaMark>,
+    spare: usize,
     orders: KnownOrders,
     shapes: shapes::Shapes,
     field_cache: Vec<[FieldSlot; FIELD_CACHE_WAYS]>,
@@ -172,6 +182,8 @@ pub(crate) struct Arena {
     empty_string: Option<u32>,
     pub(crate) forms: Option<std::sync::Arc<crate::builtins::canonical::Forms>>,
     pub(crate) spans: crate::span_storage::SpanStorage,
+    chunks: Vec<LazyChunk>,
+    list_slack: Option<(u32, u32)>,
     text: String,
     ends: Vec<u32>,
     items: Vec<Value>,
@@ -181,6 +193,23 @@ pub(crate) struct Arena {
 }
 
 impl Arena {
+    pub(crate) fn has_lazy_rows(&self) -> bool {
+        self.app && !self.chunks.is_empty()
+    }
+
+    pub(crate) fn with_row_items(items: Vec<Value>) -> Self {
+        Self { items, ..Self::default() }
+    }
+
+    pub(crate) fn release_row_items(&mut self) -> Vec<Value> {
+        lazy::release_chunk_buffers(&mut self.chunks);
+        if self.items.capacity() * size_of::<Value>() > 256 * 1024 {
+            return Vec::new();
+        }
+        self.items.clear();
+        std::mem::take(&mut self.items)
+    }
+
     pub(crate) fn limit(&self) -> usize {
         if self.app {
             APP_ARENA_BYTES
@@ -407,6 +436,72 @@ impl Arena {
             start,
             count: items.len() as u32,
         }))
+    }
+
+    pub(crate) fn clone_list_with_slack(
+        &mut self,
+        constants: &Constants<'_>,
+        range: TableRange,
+        slack: usize,
+    ) -> Result<(Value, usize)> {
+        let count = range.count as usize;
+        if count > COLLECTION_LIMIT {
+            return Err(Error::Limit("list"));
+        }
+        let slack = slack.min(COLLECTION_LIMIT - count);
+        self.charge(count * size_of::<Value>())?;
+        let dst = self.items.len();
+        room(&mut self.items, count + slack);
+        if range.start >= LAZY_BASE {
+            let (chunk_idx, local) = lazy_parts(range.start);
+            let chunk = self.chunks.get(chunk_idx).ok_or(Error::InvalidReference)?;
+            let src = chunk.list(chunk_idx, local, count)?;
+            self.items.extend_from_slice(src);
+        } else if range.start >= DYNAMIC {
+            let src = (range.start - DYNAMIC) as usize;
+            let end = src
+                .checked_add(count)
+                .filter(|&end| end <= self.items.len())
+                .ok_or(Error::InvalidReference)?;
+            self.items.extend_from_within(src..end);
+        } else {
+            let src = constants.list(range).ok_or(Error::InvalidReference)?;
+            self.items.extend_from_slice(src);
+        }
+        let start = DYNAMIC | dst as u32;
+        if slack > 0 {
+            self.items.resize(dst + count + slack, Value::Null);
+            self.list_slack = Some((start, (count + slack) as u32));
+        }
+        Ok((
+            Value::List(TableRange {
+                start,
+                count: range.count,
+            }),
+            dst,
+        ))
+    }
+
+    #[inline]
+    pub(crate) fn list_append_room(&self, range: TableRange) -> usize {
+        if let Some((start, cap)) = self.list_slack
+            && start == range.start
+            && cap >= range.count
+        {
+            (cap - range.count) as usize
+        } else {
+            0
+        }
+    }
+
+    #[inline]
+    pub(crate) fn list_item(&self, start: usize, index: usize) -> Value {
+        self.items[start + index]
+    }
+
+    #[inline]
+    pub(crate) fn set_list_item(&mut self, start: usize, index: usize, value: Value) {
+        self.items[start + index] = value;
     }
 
     pub(crate) fn record(
@@ -672,7 +767,7 @@ impl Arena {
     }
 
     fn copy_of(&self, source: &Self, record: u32) -> Option<u32> {
-        (self.copies.source == std::ptr::from_ref(source).addr())
+        (record < LAZY_BASE && self.copies.source == std::ptr::from_ref(source).addr())
             .then(|| self.copies.records.get((record - DYNAMIC) as usize))
             .flatten()
             .copied()
@@ -736,11 +831,155 @@ impl Arena {
     }
 
     pub(crate) fn with_field(&mut self, id: u32, at: usize, value: Value) -> Result<Value> {
+        if is_lazy(id) {
+            return self.with_lazy_field(id, at, value);
+        }
         let known = id.checked_sub(DYNAMIC).and_then(|id| self.records.get(id as usize));
         let &(shape, fields) = known.ok_or(Error::InvalidReference)?;
         let mut fields = fields.slice(&self.items).ok_or(Error::InvalidReference)?.to_vec();
         *fields.get_mut(at).ok_or(Error::InvalidReference)? = value;
         self.shaped(shape, &fields)
+    }
+
+    fn with_lazy_field(&mut self, id: u32, at: usize, value: Value) -> Result<Value> {
+        let (chunk_idx, local) = lazy_parts(id);
+        let (keys_range, mut fields, copied_keys) = {
+            let chunk = self.chunks.get(chunk_idx).ok_or(Error::InvalidReference)?;
+            let data = chunk.data(chunk_idx);
+            let &(keys_range, vals_range) = data.records.get(local).ok_or(Error::InvalidReference)?;
+            let fields = vals_range
+                .slice(&data.items)
+                .ok_or(Error::InvalidReference)?
+                .to_vec();
+            let copied_keys = if keys_range.start >= CHUNKED {
+                let raw = TableRange {
+                    start: keys_range.start - CHUNKED,
+                    ..keys_range
+                }
+                .slice(&data.keys)
+                .ok_or(Error::InvalidReference)?;
+                let mut owned = Vec::with_capacity(raw.len());
+                for &k in raw {
+                    if is_lazy(k.0) {
+                        let (kc, kl) = lazy_parts(k.0);
+                        let s = self
+                            .chunks
+                            .get(kc)
+                            .ok_or(Error::InvalidReference)?
+                            .string(kc, kl)?;
+                        owned.push(s.to_owned());
+                    } else {
+                        owned.push(String::new());
+                    }
+                }
+                Some((raw.to_vec(), owned))
+            } else {
+                None
+            };
+            (keys_range, fields, copied_keys)
+        };
+        *fields.get_mut(at).ok_or(Error::InvalidReference)? = value;
+        if let Some((raw, owned)) = copied_keys {
+            let mut keys = Vec::with_capacity(raw.len());
+            for (k, s) in raw.into_iter().zip(owned) {
+                if is_lazy(k.0) {
+                    let Value::String(sid) = self.push_text(&s)? else {
+                        return Err(Error::InvalidReference);
+                    };
+                    keys.push(sid);
+                } else {
+                    keys.push(k);
+                }
+            }
+            if let Some(shape) = self.recent_shape(&keys) {
+                return self.shaped(shape, &fields);
+            }
+            self.charge(size_of_val(keys.as_slice()))?;
+            let shape = TableRange {
+                start: self.keys.len() as u32,
+                count: keys.len() as u32,
+            };
+            self.keys.extend_from_slice(&keys);
+            self.shapes.learn(shape);
+            return self.shaped(shape, &fields);
+        }
+        self.shaped(keys_range, &fields)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn import_lazy_rows(
+        &mut self,
+        constants: &Constants<'_>,
+        data: std::sync::Arc<lazy::CompactData>,
+        chunks: &[(u32, u16)],
+        shape_names: &[&str],
+        input_for_sorted: [u8; 32],
+        sorted_for_input: [u8; 32],
+        sorted_input: bool,
+        arena_charge: usize,
+    ) -> Result<Option<Value>> {
+        if self.chunks.len() + chunks.len() > MAX_CHUNKS {
+            return Ok(None);
+        }
+        let mark = self.mark();
+        let outcome = (|| -> Result<Value> {
+            let shape = if let Some(shape) =
+                self.shared_shape(constants, shape_names.iter().map(|&name| Ok(name)))?
+            {
+                shape
+            } else {
+                let mut keys = Vec::with_capacity(shape_names.len());
+                for &name in shape_names {
+                    let Value::String(sid) = self.push_text(name)? else {
+                        return Err(Error::Limit("input value"));
+                    };
+                    keys.push(sid);
+                }
+                self.charge(size_of_val(keys.as_slice()))?;
+                let shape = TableRange {
+                    start: self.keys.len() as u32,
+                    count: keys.len() as u32,
+                };
+                self.keys.extend_from_slice(&keys);
+                self.shapes.learn(shape);
+                shape
+            };
+            self.charge(arena_charge)?;
+            let count = data.snapshot.as_ref().map_or(data.offsets.len(), |s| s.count);
+            let backing = std::sync::Arc::new(LazyBacking {
+                data,
+                shape,
+                field_count: shape_names.len() as u16,
+                input_for_sorted,
+                sorted_for_input,
+                sorted_input,
+            });
+            let first_chunk = self.chunks.len();
+            self.chunks.reserve(chunks.len());
+            for &(first_row, row_count) in chunks {
+                self.chunks
+                    .push(LazyChunk::new(backing.clone(), first_row, row_count));
+            }
+            let list_start = self.items.len();
+            room(&mut self.items, count + (count / 8).min(256));
+            for (i, &(_, row_count)) in chunks.iter().enumerate() {
+                let chunk_idx = first_chunk + i;
+                for r in 0..row_count as usize {
+                    self.items.push(Value::Record(lazy_id(chunk_idx, r)));
+                }
+            }
+            Ok(Value::List(TableRange {
+                start: DYNAMIC | list_start as u32,
+                count: count as u32,
+            }))
+        })();
+        match outcome {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                self.rewind(mark);
+                Err(error)
+            }
+        }
     }
 
     pub(crate) fn shaped(&mut self, shape: TableRange, items: &[Value]) -> Result<Value> {
@@ -772,6 +1011,15 @@ impl<'a> Values<'a> {
         if id.0 < DYNAMIC {
             return self.constants.string(id).ok_or(Error::InvalidReference);
         }
+        if is_lazy(id.0) {
+            let (chunk_idx, local) = lazy_parts(id.0);
+            return self
+                .arena
+                .chunks
+                .get(chunk_idx)
+                .ok_or(Error::InvalidReference)?
+                .string(chunk_idx, local);
+        }
         let i = (id.0 - DYNAMIC) as usize;
         let end = *self.arena.ends.get(i).ok_or(Error::InvalidReference)?;
         let start = if i == 0 { 0 } else { self.arena.ends[i - 1] };
@@ -789,7 +1037,7 @@ impl<'a> Values<'a> {
             return Ok(Cow::Borrowed(text));
         }
         match self.arena.forms.as_deref() {
-            Some(forms) => forms.key(text).map(Cow::Borrowed),
+            Some(forms) => Ok(forms.key(text)),
             None => Ok(loom_strings::canonical(text)),
         }
     }
@@ -802,6 +1050,15 @@ impl<'a> Values<'a> {
         if range.start < DYNAMIC {
             return self.constants.list(range).ok_or(Error::InvalidReference);
         }
+        if is_lazy(range.start) {
+            let (chunk_idx, local) = lazy_parts(range.start);
+            return self
+                .arena
+                .chunks
+                .get(chunk_idx)
+                .ok_or(Error::InvalidReference)?
+                .list(chunk_idx, local, range.count as usize);
+        }
         TableRange {
             start: range.start - DYNAMIC,
             ..range
@@ -813,6 +1070,15 @@ impl<'a> Values<'a> {
     pub fn record(self, id: u32) -> Result<(&'a [StringId], &'a [Value])> {
         if id < DYNAMIC {
             return self.constants.record(id).ok_or(Error::InvalidReference);
+        }
+        if is_lazy(id) {
+            let (chunk_idx, local) = lazy_parts(id);
+            return self
+                .arena
+                .chunks
+                .get(chunk_idx)
+                .ok_or(Error::InvalidReference)?
+                .record(chunk_idx, local, &self.arena.keys);
         }
         let (keys, values) = self
             .arena
@@ -910,6 +1176,11 @@ impl<'a> Values<'a> {
         let mut out = String::new();
         self.append(value, &mut out, 0)?;
         Ok(out)
+    }
+
+    pub(crate) fn write_text(self, value: Value, out: &mut String) -> Result<()> {
+        out.clear();
+        self.append(value, out, 0)
     }
 
     fn append(self, value: Value, out: &mut String, depth: usize) -> Result<()> {
@@ -1047,7 +1318,8 @@ impl Values<'_> {
                     return Ok(Value::Record(copy));
                 }
                 let made = self.transfer_record(id, into, depth)?;
-                if let Value::Record(copy) = made
+                if !is_lazy(id)
+                    && let Value::Record(copy) = made
                     && into.copies.source == std::ptr::from_ref(self.arena).addr()
                     && let Some(known) = into.copies.records.get_mut((id - DYNAMIC) as usize)
                 {
@@ -1076,24 +1348,29 @@ impl Values<'_> {
         }
         let items = &*copies;
         let names = keys.iter().map(|&key| self.string(key));
-        let &(from, _) = self
-            .arena
-            .records
-            .get((id - DYNAMIC) as usize)
-            .ok_or(Error::InvalidReference)?;
-        let at = from.start as usize;
         if let Some(shape) = into.shared_shape(self.constants, names.clone())? {
             return into.shaped(shape, items);
         }
-        if let Some(&start) = into.moved.get(at) {
-            let shape = TableRange {
-                start,
-                count: from.count,
-            };
-            if into.has_names(self.constants, shape, names)? {
-                return into.shaped(shape, items);
+        let from_at = if !is_lazy(id) {
+            let &(from, _) = self
+                .arena
+                .records
+                .get((id - DYNAMIC) as usize)
+                .ok_or(Error::InvalidReference)?;
+            let at = from.start as usize;
+            if let Some(&start) = into.moved.get(at) {
+                let shape = TableRange {
+                    start,
+                    count: from.count,
+                };
+                if into.has_names(self.constants, shape, names)? {
+                    return into.shaped(shape, items);
+                }
             }
-        }
+            Some(at)
+        } else {
+            None
+        };
         let keys = keys
             .iter()
             .map(|&key| {
@@ -1106,7 +1383,9 @@ impl Values<'_> {
             })
             .collect::<Result<Vec<_>>>()?;
         let made = into.record_ordered(self.constants, &keys, items)?;
-        if let Some(&(shape, _)) = into.records.last() {
+        if let Some(at) = from_at
+            && let Some(&(shape, _)) = into.records.last()
+        {
             if into.moved.len() <= at {
                 into.moved
                     .resize(self.arena.keys.len().max(at + 1), u32::MAX);
@@ -1117,13 +1396,14 @@ impl Values<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct ArenaMark {
     ends: usize,
     items: usize,
     keys: usize,
     records: usize,
     spans: (usize, usize),
+    chunks: usize,
     bytes: usize,
 }
 
@@ -1144,6 +1424,21 @@ impl Arena {
         self.bytes + ((self.limit() - self.bytes) / 8).min(STATE_BYTES / 16)
     }
 
+    pub(crate) fn is_young_list(&self, range: TableRange, mark: ArenaMark) -> bool {
+        range.start >= DYNAMIC
+            && range.start < LAZY_BASE
+            && (range.start - DYNAMIC) as usize >= mark.items
+    }
+
+    pub(crate) fn list_mut(&mut self, range: TableRange) -> Option<&mut [Value]> {
+        if range.start < DYNAMIC || range.start >= LAZY_BASE {
+            return None;
+        }
+        let first = (range.start - DYNAMIC) as usize;
+        let end = first.checked_add(range.count as usize)?;
+        self.items.get_mut(first..end)
+    }
+
     pub(crate) fn last_shape(&self) -> Option<TableRange> {
         self.records.last().map(|r| r.0)
     }
@@ -1152,6 +1447,19 @@ impl Arena {
         let current = self.last_shape();
         current == prior || matches!((current, prior), (Some(a), Some(b))
             if a.count <= 16 && a.count == b.count && a.slice(&self.keys) == b.slice(&self.keys))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn chunk_count(&self) -> usize {
+        self.chunks.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn materialized_chunks(&self) -> usize {
+        self.chunks
+            .iter()
+            .filter(|chunk| chunk.materialized().is_some())
+            .count()
     }
 
     pub(crate) fn used_bytes(&self) -> usize {
@@ -1164,6 +1472,7 @@ impl Arena {
             keys: self.keys.len(),
             records: self.records.len(),
             spans: self.spans.mark(),
+            chunks: self.chunks.len(),
             bytes: self.bytes,
         }
     }
@@ -1171,12 +1480,28 @@ impl Arena {
     fn keeps_after(&self, mark: ArenaMark, value: Value) -> bool {
         match value {
             Value::Null | Value::Bool(_) | Value::Int(_) | Value::Double(_) => false,
-            Value::String(id) => id.0 >= DYNAMIC && (id.0 - DYNAMIC) as usize >= mark.ends,
-            Value::List(range) => {
-                range.start >= DYNAMIC
-                    && (range.start - DYNAMIC) as usize + range.count as usize > mark.items
+            Value::String(id) => {
+                if is_lazy(id.0) {
+                    lazy_parts(id.0).0 >= mark.chunks
+                } else {
+                    id.0 >= DYNAMIC && (id.0 - DYNAMIC) as usize >= mark.ends
+                }
             }
-            Value::Record(id) => id >= DYNAMIC && (id - DYNAMIC) as usize >= mark.records,
+            Value::List(range) => {
+                if is_lazy(range.start) {
+                    lazy_parts(range.start).0 >= mark.chunks
+                } else {
+                    range.start >= DYNAMIC
+                        && (range.start - DYNAMIC) as usize + range.count as usize > mark.items
+                }
+            }
+            Value::Record(id) => {
+                if is_lazy(id) {
+                    lazy_parts(id).0 >= mark.chunks
+                } else {
+                    id >= DYNAMIC && (id - DYNAMIC) as usize >= mark.records
+                }
+            }
             Value::Spans(id) => id >= DYNAMIC && (id - DYNAMIC) as usize >= mark.spans.0,
         }
     }
@@ -1251,12 +1576,156 @@ impl Arena {
         Ok(value)
     }
     #[inline]
+    fn resolve_shape_field(
+        &mut self,
+        constants: &Constants<'_>,
+        keys_range: TableRange,
+        field_id: StringId,
+    ) -> Result<Option<usize>> {
+        let pos = self.resolve_field_pos(constants, keys_range, field_id)?;
+        Ok((pos != u32::MAX).then_some(pos as usize))
+    }
+
+    #[inline]
+    pub(crate) fn compare_lazy_field_eq(
+        &mut self,
+        constants: &Constants<'_>,
+        a_rec: u32,
+        b_rec: u32,
+        field_id: StringId,
+    ) -> Result<Option<(bool, usize)>> {
+        if !is_lazy(a_rec) || !is_lazy(b_rec) || field_id.0 >= DYNAMIC {
+            return Ok(None);
+        }
+        let (ac, al) = lazy_parts(a_rec);
+        let (bc, bl) = lazy_parts(b_rec);
+        let (shape_a, row_a, shape_b, row_b) = {
+            let ca = self.chunks.get(ac).ok_or(Error::InvalidReference)?;
+            let cb = self.chunks.get(bc).ok_or(Error::InvalidReference)?;
+            if ca.materialized().is_some()
+                || cb.materialized().is_some()
+                || al >= ca.row_count as usize
+                || bl >= cb.row_count as usize
+            {
+                return Ok(None);
+            }
+            (
+                ca.backing.shape,
+                ca.first_row as usize + al,
+                cb.backing.shape,
+                cb.first_row as usize + bl,
+            )
+        };
+        let pos_a = self.resolve_shape_field(constants, shape_a, field_id)?;
+        let pos_b = if shape_a == shape_b {
+            pos_a
+        } else {
+            self.resolve_shape_field(constants, shape_b, field_id)?
+        };
+        let (Some(pa), Some(pb)) = (pos_a, pos_b) else {
+            return Ok(None);
+        };
+        let ca = &self.chunks[ac];
+        let cb = &self.chunks[bc];
+        let (Some(sa), Some(sb)) = (
+            lazy::peek_str_bytes(&ca.backing, row_a, pa),
+            lazy::peek_str_bytes(&cb.backing, row_b, pb),
+        ) else {
+            return Ok(None);
+        };
+        let extra = (sa.len() >> 5) + (sb.len() >> 5);
+        if same_bytes(sa, sb) {
+            return Ok(Some((true, extra)));
+        }
+        if sa.is_ascii() && sb.is_ascii() {
+            return Ok(Some((false, extra)));
+        }
+        Ok(None)
+    }
+
+    fn lookup_lazy_record_field(
+        &mut self,
+        constants: &Constants<'_>,
+        rec_id: u32,
+        field_id: StringId,
+    ) -> Result<Value> {
+        let (chunk_idx, local) = lazy_parts(rec_id);
+        let state = {
+            let chunk = self.chunks.get(chunk_idx).ok_or(Error::InvalidReference)?;
+            if chunk.backing.data.snapshot.is_some() || chunk.materialized().is_some() {
+                let data = chunk.data(chunk_idx);
+                let &(keys_range, vals_range) =
+                    data.records.get(local).ok_or(Error::InvalidReference)?;
+                Ok((keys_range, vals_range))
+            } else {
+                if local >= chunk.row_count as usize {
+                    return Err(Error::InvalidReference);
+                }
+                Err((chunk.backing.shape, chunk.first_row as usize + local))
+            }
+        };
+        match state {
+            Ok((keys_range, vals_range)) => {
+                if keys_range.start < CHUNKED {
+                    let Some(pos) = self.resolve_shape_field(constants, keys_range, field_id)?
+                    else {
+                        return Ok(Value::Null);
+                    };
+                    let data = self.chunks[chunk_idx].data(chunk_idx);
+                    return data
+                        .items
+                        .get(vals_range.start as usize + pos)
+                        .copied()
+                        .ok_or(Error::InvalidReference);
+                }
+                let field = constants.string(field_id).ok_or(Error::InvalidReference)?;
+                let (keys, vals) = self.chunks[chunk_idx].record(chunk_idx, local, &self.keys)?;
+                let pos = Values {
+                    constants,
+                    arena: self,
+                }
+                .field_position(keys, field)?;
+                Ok(pos.map_or(Value::Null, |i| vals[i]))
+            }
+            Err((shape, row_index)) => {
+                let Some(sorted_pos) = self.resolve_shape_field(constants, shape, field_id)?
+                else {
+                    return Ok(Value::Null);
+                };
+                let is_text = match lazy::peek_field(&self.chunks[chunk_idx].backing, row_index, sorted_pos)
+                    .ok_or(Error::InvalidReference)?
+                {
+                    lazy::Peeked::Ready(value) => return Ok(value),
+                    lazy::Peeked::Text => true,
+                    lazy::Peeked::Complex => false,
+                };
+                if is_text {
+                    let backing = std::sync::Arc::clone(&self.chunks[chunk_idx].backing);
+                    let Some(s) = lazy::peek_str_at(&backing, row_index, sorted_pos) else {
+                        return Err(Error::InvalidReference);
+                    };
+                    return self.push_text(s);
+                }
+                let data = self.chunks[chunk_idx].data(chunk_idx);
+                let &(_, vals_range) = data.records.get(local).ok_or(Error::InvalidReference)?;
+                data.items
+                    .get(vals_range.start as usize + sorted_pos)
+                    .copied()
+                    .ok_or(Error::InvalidReference)
+            }
+        }
+    }
+
+    #[inline]
     pub(crate) fn lookup_record_field(
         &mut self,
         constants: &Constants<'_>,
         rec_id: u32,
         field_id: StringId,
     ) -> Result<Value> {
+        if is_lazy(rec_id) && field_id.0 < DYNAMIC {
+            return self.lookup_lazy_record_field(constants, rec_id, field_id);
+        }
         if rec_id >= DYNAMIC && field_id.0 < DYNAMIC {
             let &(keys_range, vals_range) = self
                 .records
@@ -1352,8 +1821,167 @@ impl Arena {
         .lookup(Value::Record(rec_id), field)
     }
 
-    pub(crate) fn rewind(&mut self, m: ArenaMark) {
+    #[inline]
+    pub(crate) fn lazy_row(&self, rec_id: u32) -> Option<(&std::sync::Arc<lazy::LazyBacking>, usize)> {
+        if !is_lazy(rec_id) {
+            return None;
+        }
+        let (chunk_idx, local) = lazy_parts(rec_id);
+        let chunk = self.chunks.get(chunk_idx)?;
+        (local < chunk.row_count as usize)
+            .then_some((&chunk.backing, chunk.first_row as usize + local))
+    }
+
+    #[inline]
+    pub(crate) fn lazy_chunk_rows(&self, chunk_idx: usize) -> usize {
+        self.chunks[chunk_idx].row_count as usize
+    }
+
+    #[inline]
+    pub(crate) fn dynamic_record_parts(&self, rec_id: u32) -> Option<(TableRange, TableRange)> {
+        (rec_id >= DYNAMIC && rec_id < LAZY_BASE)
+            .then(|| self.records.get((rec_id - DYNAMIC) as usize).copied())
+            .flatten()
+    }
+
+    #[inline]
+    pub(crate) fn item_at(&self, vals: TableRange, pos: u32) -> Option<Value> {
+        if pos == u32::MAX {
+            return Some(Value::Null);
+        }
+        (pos < vals.count)
+            .then(|| self.items.get(vals.start as usize + pos as usize).copied())
+            .flatten()
+    }
+
+    #[inline]
+    pub(crate) fn dynamic_list_base(&self, range: TableRange, need: usize) -> Option<usize> {
+        if range.start >= LAZY_BASE {
+            return None;
+        }
+        let base = range.start.checked_sub(DYNAMIC)? as usize;
+        (need <= range.count as usize && base.checked_add(need).is_some_and(|end| end <= self.items.len()))
+            .then_some(base)
+    }
+
+    #[inline]
+    pub(crate) fn item_direct(&self, index: usize) -> Value {
+        self.items[index]
+    }
+
+    #[inline]
+    pub(crate) fn dynamic_str_span(&self, id: StringId) -> Option<(usize, usize)> {
+        if id.0 >= LAZY_BASE {
+            return None;
+        }
+        let i = id.0.checked_sub(DYNAMIC)? as usize;
+        let end = *self.ends.get(i)? as usize;
+        let start = if i == 0 { 0 } else { self.ends[i - 1] as usize };
+        (start <= end && end <= self.text.len()).then_some((start, end))
+    }
+
+    #[inline]
+    pub(crate) fn text_bytes(&self) -> &[u8] {
+        self.text.as_bytes()
+    }
+
+    pub(crate) fn resolve_field_pos(
+        &mut self,
+        constants: &Constants<'_>,
+        keys_range: TableRange,
+        field_id: StringId,
+    ) -> Result<u32> {
+        if keys_range.count == 0 {
+            constants.string(field_id).ok_or(Error::InvalidReference)?;
+            return Ok(u32::MAX);
+        }
+        let tag = keys_range.start;
+        let idx = field_id.0 as usize;
+        if let Some(slots) = self.field_cache.get_mut(idx) {
+            if slots[0].keys_start == tag {
+                return Ok(slots[0].pos);
+            }
+            for way in 1..FIELD_CACHE_WAYS {
+                if slots[way].keys_start == tag {
+                    let hit = slots[way];
+                    slots.swap(0, way);
+                    return Ok(hit.pos);
+                }
+            }
+        }
+        let field = constants.string(field_id).ok_or(Error::InvalidReference)?;
+        let keys = keys_range
+            .slice(&self.keys)
+            .ok_or(Error::InvalidReference)?;
+        let pos = Values {
+            constants,
+            arena: self,
+        }
+        .field_position(keys, field)?;
+        let stored_pos = pos.map_or(u32::MAX, |i| i as u32);
+        if idx >= self.field_cache.len() {
+            self.field_cache
+                .resize(idx + 1, [EMPTY_FIELD_SLOT; FIELD_CACHE_WAYS]);
+        }
+        let slots = &mut self.field_cache[idx];
+        slots.copy_within(0..FIELD_CACHE_WAYS - 1, 1);
+        slots[0] = FieldSlot {
+            keys_start: tag,
+            pos: stored_pos,
+        };
+        Ok(stored_pos)
+    }
+
+    pub(crate) fn begin_build(&mut self) {
+        self.builds += 1;
+        self.building = Some(self.rewinds);
+    }
+
+    pub(crate) fn end_build(&mut self) {
+        self.building = None;
+        self.held = None;
+        self.bytes = (self.bytes + std::mem::take(&mut self.spare)).min(self.limit());
+    }
+
+    pub(crate) fn current_build(&self) -> Option<u64> {
+        self.building.map(|_| self.builds)
+    }
+
+    pub(crate) fn holds(&self, rewinds: u64) -> bool {
+        self.building.is_some_and(|start| rewinds >= start)
+    }
+
+    pub(crate) fn hold(&mut self, bytes: usize) -> bool {
+        let holds = self.building.is_some() && self.spare + bytes <= HELD_BYTES;
+        if holds {
+            self.held = Some(self.mark());
+        }
+        holds
+    }
+
+    pub(crate) fn rewind_to(&mut self, mark: ArenaMark) {
+        if self.mark() != mark {
+            self.rewind(mark);
+        }
+    }
+
+    pub(crate) fn rewind(&mut self, mut m: ArenaMark) {
         self.rewinds = self.rewinds.wrapping_add(1);
+        if let Some(held) = &mut self.held
+            && m.bytes <= held.bytes
+        {
+            self.spare += held.bytes - m.bytes;
+            held.bytes = m.bytes;
+            m = ArenaMark {
+                ends: m.ends.max(held.ends),
+                items: m.items.max(held.items),
+                keys: m.keys.max(held.keys),
+                records: m.records.max(held.records),
+                spans: (m.spans.0.max(held.spans.0), m.spans.1.max(held.spans.1)),
+                chunks: m.chunks.max(held.chunks),
+                bytes: m.bytes,
+            };
+        }
         self.string_field = None;
         let kept = DYNAMIC | m.records as u32;
         if self.records.len() > m.records {
@@ -1370,6 +1998,11 @@ impl Arena {
         self.text
             .truncate(self.ends.last().copied().unwrap_or(0) as usize);
         self.items.truncate(m.items);
+        if let Some((start, cap)) = self.list_slack
+            && (start - DYNAMIC) as usize + cap as usize > m.items
+        {
+            self.list_slack = None;
+        }
         if self.keys.len() > m.keys && !self.field_cache.is_empty() {
             self.field_cache.clear();
         }
@@ -1381,6 +2014,7 @@ impl Arena {
         }
         self.records.truncate(m.records);
         self.spans.rewind(m.spans);
+        self.chunks.truncate(m.chunks);
         self.bytes = m.bytes;
     }
 }

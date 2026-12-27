@@ -380,17 +380,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testFixedWidthGridInsideAListKeepsItsColumns() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                Rect().frame(height: 20).fillWidth()
-                LazyGrid(columns: 3, spacing: 10) {
-                    for item in items key item.id { Rect().fill("#3366cc").frame(height: 50).id("c\\(item.id)") }
-                }.frame(width: 320).margin(leading: 16)
-            }
-        }
-        """, keys: Array(0..<6), width: 400)
+        let view = try make(Self.fixture("platform-scroll-grid"), keys: Array(0..<6), width: 400)
         XCTAssertEqual(view.element(id: "c1").map { view.rect(of: $0) }?.minX, 16 + 110)
         XCTAssertEqual(frame(view, 4)?.size.width, 100)
     }
@@ -421,9 +411,7 @@ final class LazyGridTests: LoomUITestCase {
         XCTAssertEqual(view.element(id: "c")?.frame, CGRect(x: 0, y: 36, width: 100, height: 30))
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomView) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
+    private func mouse(_ type: NSEvent.EventType, _ p: NSPoint, in view: LoomView) -> NSEvent { event(view, type, p, at: 0) }
 
     private func center(_ view: LoomView, _ id: Int) throws -> NSPoint {
         let r = view.rect(of: try XCTUnwrap(view.element(id: "c\(id)")))
@@ -540,16 +528,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testDraggingARowReordersAPlainLazyList() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                for item in items key item.id {
-                    Rect().fill("#3366cc").frame(height: 40).fillWidth().id("c\\(item.id)")
-                }.onMove { emit("move", from, to) }
-            }
-        }
-        """, keys: Array(0..<500))
+        let view = try make(Self.fixture("platform-scroll-reorder"), keys: Array(0..<500))
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
         XCTAssertTrue(fe.isLazy)
         XCTAssertLessThan(fe.children.count, 100)
@@ -570,16 +549,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     private func makeListWithFixedEnds() throws -> LoomView {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                for item in items key item.id {
-                    Rect().fill("#3366cc").frame(height: 40).fillWidth().id("c\\(item.id)").moveDisabled(item.id == 0 || item.id == 499)
-                }.onMove { emit("move", from, to) }
-            }
-        }
-        """, keys: Array(0..<500))
+        let view = try make(Self.fixture("platform-scroll-fixed-ends"), keys: Array(0..<500))
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 4000)
         view.updateNow()
@@ -618,16 +588,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testAccessibilityMoveUsesTheDataIndexOfALazyRow() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                for item in items key item.id {
-                    Rect().fill("#3366cc").frame(height: 40).fillWidth().id("c\\(item.id)")
-                }.onMove { emit("move", from, to) }
-            }
-        }
-        """, keys: Array(0..<500))
+        let view = try make(Self.fixture("platform-scroll-data-index"), keys: Array(0..<500))
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 4000)
         view.updateNow()
@@ -639,20 +600,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testRevealFindsAnUnrealisedRow() throws {
-        let view = try make("""
-        state items = []
-        ScrollView {
-            List(spacing: 0) {
-                for item in items key item.id {
-                    if item.id % 2 == 0 {
-                        HStack { Rect().fill("#3366cc").frame(height: 40).fillWidth().id("c\\(item.id)") }
-                    } else {
-                        Rect().fill("#cc6633").frame(height: 40).fillWidth().id("c\\(item.id)")
-                    }
-                }
-            }
-        }
-        """, keys: Array(0..<2000))
+        let view = try make(Self.fixture("platform-scroll-unrealized"), keys: Array(0..<2000))
         XCTAssertNil(view.element(id: "c1500"))
         XCTAssertTrue(view.reveal(id: "c1500", animated: false, flash: false))
         let scroll = try XCTUnwrap(view.firstScroll())
@@ -667,15 +615,7 @@ final class LazyGridTests: LoomUITestCase {
     }
 
     func testHorizontalRevealRealisesAnUnrealisedColumn() throws {
-        let view = try loomView("""
-        state items = []
-        state selected = "c250"
-        ScrollView(.horizontal, reveal: selected) {
-            List(.horizontal, spacing: 0) {
-                for item in items key item.id { Rect().fill("#3366cc").frame(width: 50, height: 30).id("c\\(item.id)") }
-            }
-        }.frame(height: 30)
-        """, width: 300, height: 30)
+        let view = try loomView(Self.fixture("platform-scroll-column"), width: 300, height: 30)
         view.runtime.set("items", items(Array(0..<300)))
         view.updateNow()
         let cell = try XCTUnwrap(view.element(id: "c250"))

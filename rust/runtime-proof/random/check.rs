@@ -137,8 +137,8 @@ pub fn check_snapshot(snapshot: &Snapshot<'_, '_>) -> Result<(), String> {
                         && ok_rgba(filter.tone)
                         && ok_rgba(filter.darken)
                         && ok_rgba(filter.tint)
-                        && filter.plate.is_none_or(ok_rgba)
-                        && filter.fade.is_none_or(|f| !f.edge.is_nan() && f.edge > 0.0)
+                        && filter.covered(shell, false).is_none_or(|(_, color)| ok_rgba(color))
+                        && filter.fade().is_none_or(|f| !f.edge.is_nan() && f.edge > 0.0)
                 }
                 Step::Shader { shell, .. } => {
                     ok_frame(shell.frame) && shell.radii.into_iter().all(ok_f64)
@@ -155,6 +155,7 @@ pub fn check_snapshot(snapshot: &Snapshot<'_, '_>) -> Result<(), String> {
                         && ok_rgba(color)
                 }
                 Step::Dust { frame, opacity, .. } => ok_frame(frame) && ok_f64(opacity),
+                Step::Letters { frame, color, .. } => ok_frame(frame) && ok_rgba(color),
                 Step::Control { frame, .. } => ok_frame(frame),
                 Step::Group { effect, .. } => match effect {
                     Effect::Transform(a) => {

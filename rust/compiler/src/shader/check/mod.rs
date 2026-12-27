@@ -224,7 +224,7 @@ fn zero(t: Type) -> E {
         Scalar::Int => E::Int(0),
         Scalar::Bool => E::Bool(false),
     };
-    if t.is_scalar() { v } else { E::Construct(t, vec![v]) }
+    if t.is_scalar() { v } else { E::Construct(t, vec![v; if t.is_matrix() { t.components() } else { 1 }]) }
 }
 
 impl<'t, 'a> Checker<'t, 'a> {

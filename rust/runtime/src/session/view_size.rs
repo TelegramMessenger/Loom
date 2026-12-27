@@ -4,6 +4,12 @@ use crate::model::{SlotId, Value};
 use crate::values::{Error, Result};
 
 impl Session<'_> {
+    pub(crate) fn state_named(&self, name: &str) -> Option<Value> {
+        let document = &self.document;
+        let index = document.slots.iter().position(|slot| document.constants.string(slot.name) == Some(name))?;
+        self.state().get(index).copied()
+    }
+
     pub(super) fn publish_view_size(&mut self, size: Size) -> Result<()> {
         if self.published_size == Some(size) {
             return Ok(());

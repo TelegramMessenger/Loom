@@ -203,7 +203,8 @@ enum HeaderStep {
     },
 }
 
-struct HeaderPlan {
+pub(super) struct HeaderPlan {
+    sticky_nodes: Vec<u32>,
     steps: Vec<HeaderStep>,
     links: Vec<u32>,
     roots: Range<usize>,
@@ -213,8 +214,11 @@ struct HeaderPlan {
 }
 
 impl HeaderPlan {
-    fn compile(doc: &Document<'_>, children: &[NodeId], item_local: Option<u8>) -> Result<Self> {
+    fn compile(doc: &Document<'_>, values: Values<'_>, list: &Node) -> Result<Self> {
+        let item_local = Some(list.locals);
+        let children = list.children.slice(&doc.tree.children).ok_or(Error::InvalidReference)?;
         let mut plan = Self {
+            sticky_nodes: Vec::new(),
             steps: Vec::new(),
             links: Vec::new(),
             roots: 0..0,
@@ -225,6 +229,7 @@ impl HeaderPlan {
         let mut root_ids = Vec::with_capacity(children.len());
         let mut any = false;
         for &child in children {
+            sticky_nodes(doc, values, child, &mut plan.sticky_nodes, 0)?;
             let (step, headed) = plan.compile_node(doc, child, item_local, 0)?;
             root_ids.push(step);
             any |= headed;
@@ -490,6 +495,7 @@ impl Turn<'_, '_> {
             }
             FastExpr::ItemField(field, fallback) => {
                 if let Value::Record(rec_id) = row.item {
+                    let _probe = crate::probe::evaluation(fallback);
                     self.budget.charge(2)?;
                     return self.state.arena.lookup_record_field(
                         &self.doc.constants,
@@ -507,6 +513,7 @@ impl Turn<'_, '_> {
                 expr,
             } => {
                 if let Value::Record(rec_id) = row.item {
+                    let _probe = crate::probe::evaluation(expr);
                     let val =
                         self.state
                             .arena
@@ -533,6 +540,25 @@ impl Turn<'_, '_> {
                         .list(list_range)?
                         .get((row.index - 1) as usize)
                 {
+                    let _probe = crate::probe::evaluation(expr);
+                    if let Some((eq, extra)) = self.state.arena.compare_lazy_field_eq(
+                        &self.doc.constants,
+                        cur_rec,
+                        prev_rec,
+                        field,
+                    )? {
+                        let expr_limit = if self.trust == Trust::App {
+                            4_000_000
+                        } else {
+                            100_000
+                        };
+                        let cost = 13usize.saturating_add(extra);
+                        if cost > expr_limit {
+                            return Err(Error::Limit("instruction limit"));
+                        }
+                        self.budget.charge(cost)?;
+                        return Ok(Value::Bool(!eq));
+                    }
                     let cur = self.state.arena.lookup_record_field(
                         &self.doc.constants,
                         cur_rec,
@@ -668,11 +694,801 @@ impl Turn<'_, '_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FastHeader {
+    None,
+    PrevFieldIf {
+        field: StringId,
+        then_step: u32,
+        before_skips: usize,
+        after_skips: usize,
+        const_sticky: Option<bool>,
+    },
+}
+
+fn classify_fast_header(
+    plan: &HeaderPlan,
+    values: Values<'_>,
+    slots: &[Value],
+    items: Value,
+) -> Result<Option<FastHeader>> {
+    if !plan.has_headed {
+        return Ok(Some(FastHeader::None));
+    }
+    let mut found = None;
+    let mut before_skips = 0usize;
+    let mut after_skips = 0usize;
+    for link_idx in plan.roots.clone() {
+        let step_idx = plan.links[link_idx] as usize;
+        match plan.steps[step_idx] {
+            HeaderStep::Skip => {
+                if found.is_none() {
+                    before_skips += 1;
+                } else {
+                    after_skips += 1;
+                }
+            }
+            HeaderStep::If {
+                cond: FastExpr::PrevFieldNeq { slot, field, .. },
+                then_step: Some(then_idx),
+                else_step: None,
+            } if found.is_none()
+                && field.0 < crate::values::DYNAMIC
+                && slots.get(slot.0 as usize) == Some(&items) =>
+            {
+                let const_sticky = match plan.steps[then_idx as usize] {
+                    HeaderStep::Leaf {
+                        sticky: Some(FastExpr::Const(sticky_val)),
+                        section: None,
+                    } if values.truth(sticky_val)? => {
+                        Some(matches!(sticky_val, Value::String(id) if values.string(id)? == "fixed"))
+                    }
+                    _ => None,
+                };
+                found = Some((field, then_idx, const_sticky));
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(found.map(|(field, then_step, const_sticky)| FastHeader::PrevFieldIf {
+        field,
+        then_step,
+        before_skips,
+        after_skips,
+        const_sticky,
+    }))
+}
+
+#[derive(Clone, Copy)]
+struct PrevField {
+    valid: bool,
+    value: Value,
+    str_id: StringId,
+    start: usize,
+    end: usize,
+    is_dynamic_str: bool,
+    is_ascii: bool,
+}
+
+impl PrevField {
+    const EMPTY: Self = Self {
+        valid: false,
+        value: Value::Null,
+        str_id: StringId(0),
+        start: 0,
+        end: 0,
+        is_dynamic_str: false,
+        is_ascii: false,
+    };
+
+    #[inline]
+    fn from_value(arena: &Arena, value: Value) -> Self {
+        if let Value::String(id) = value
+            && let Some((start, end)) = arena.dynamic_str_span(id)
+        {
+            return Self {
+                valid: true,
+                value,
+                str_id: id,
+                start,
+                end,
+                is_dynamic_str: true,
+                is_ascii: arena.text_bytes()[start..end].is_ascii(),
+            };
+        }
+        Self {
+            valid: true,
+            value,
+            str_id: StringId(0),
+            start: 0,
+            end: 0,
+            is_dynamic_str: false,
+            is_ascii: false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Header {
     sticky: Option<Value>,
     section: Option<Value>,
     sticks: bool,
+}
+
+impl Turn<'_, '_> {
+    fn eval_general_row(
+        &mut self,
+        index: u32,
+        item: Value,
+        node_locals: usize,
+        needs_scope: bool,
+        key_uses_item_directly: bool,
+        key_plan: FastExpr,
+        height: Option<FastExpr>,
+        header_plan: &HeaderPlan,
+        scope: &mut Vec<Value>,
+        saved_outer: &mut Vec<Value>,
+        facts: &mut RowFacts,
+    ) -> Result<()> {
+        self.state.reads.clear();
+        self.budget.charge(1)?;
+        let mut row = RowCursor {
+            node_locals,
+            index,
+            item,
+            scope,
+            scope_ready: false,
+            saved_outer,
+        };
+        if needs_scope {
+            row.ensure_scope();
+        }
+        let key = if key_uses_item_directly {
+            item
+        } else {
+            self.eval_fast(key_plan, &mut row)?
+        };
+        facts
+            .keys
+            .push(crate::layout::page::fingerprint(self.values(), key)?);
+        if let Some(height) = height {
+            let value = self.eval_fast(height, &mut row)?;
+            let height = self.values().double(value).unwrap_or(0.0);
+            let known = (0.0..=i32::MAX as f64).contains(&height);
+            facts.heights.push(if known { height } else { 0.0 });
+        }
+        if !header_plan.has_headed {
+            return Ok(());
+        }
+        let mut found = Header::default();
+        self.run_header_children(header_plan, header_plan.roots.clone(), &mut row, &mut found)?;
+        if let Some(value) = found.sticky.filter(|_| found.sticks) {
+            facts.fixed |= matches!(value, Value::String(id) if self.values().string(id)? == "fixed");
+            facts.sticky.push(index as usize);
+            facts.sections.push(index as usize);
+        } else if let Some(value) = found.section
+            && self.values().truth(value)?
+        {
+            facts.sections.push(index as usize);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_fast_lazy_facts(
+        &mut self,
+        base: usize,
+        rows: Range<u32>,
+        key_in_pos: Option<usize>,
+        day_in_pos: Option<usize>,
+        fast_header: FastHeader,
+        node_locals: usize,
+        key_plan: FastExpr,
+        header_plan: &HeaderPlan,
+        scope: &mut Vec<Value>,
+        saved_outer: &mut Vec<Value>,
+        facts: &mut RowFacts,
+        backing: std::sync::Arc<crate::values::lazy::LazyBacking>,
+    ) -> Result<()> {
+        let enforced = self.budget.is_enforced();
+        let expr_limit = if self.trust == Trust::App {
+            4_000_000
+        } else {
+            100_000
+        };
+        let mut charged = 0usize;
+        let mut prev_slice: Option<(&[u8], bool)> = None;
+        if let Some(dpos) = day_in_pos
+            && rows.start > 0
+            && let Value::Record(rec_id) = self.state.arena.item_direct(base + (rows.start - 1) as usize)
+            && let Some((b, prev_row)) = self.state.arena.lazy_row(rec_id)
+            && std::sync::Arc::ptr_eq(b, &backing)
+            && let Some((Some(ds), _)) =
+                crate::values::lazy::peek_two_slices(&backing, prev_row, Some(dpos), None)
+            && let Some(bytes) = crate::values::lazy::slice_str_bytes(&backing, ds)
+        {
+            prev_slice = Some((bytes, bytes.is_ascii()));
+        }
+        let mut last_chunk_idx = usize::MAX;
+        let mut last_first_row = 0usize;
+        let mut last_row_count = 0usize;
+        for index in rows {
+            let item = self.state.arena.item_direct(base + index as usize);
+            let row_index = match item {
+                Value::Record(rec_id) if crate::values::is_lazy(rec_id) => {
+                    let (chunk_idx, local) = crate::values::lazy_parts(rec_id);
+                    if chunk_idx == last_chunk_idx {
+                        (local < last_row_count).then_some(last_first_row + local)
+                    } else if let Some((b, row_idx)) = self.state.arena.lazy_row(rec_id)
+                        && std::sync::Arc::ptr_eq(b, &backing)
+                    {
+                        last_chunk_idx = chunk_idx;
+                        last_first_row = row_idx - local;
+                        last_row_count = self.state.arena.lazy_chunk_rows(chunk_idx);
+                        Some(row_idx)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            let Some(row_index) = row_index else {
+                if charged > 0 {
+                    self.budget.charge(charged)?;
+                    charged = 0;
+                }
+                self.eval_general_row(
+                    index,
+                    item,
+                    node_locals,
+                    false,
+                    false,
+                    key_plan,
+                    None,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                )?;
+                prev_slice = None;
+                continue;
+            };
+            if day_in_pos.is_some() && index > 0 && prev_slice.is_none() {
+                if charged > 0 {
+                    self.budget.charge(charged)?;
+                    charged = 0;
+                }
+                self.eval_general_row(
+                    index,
+                    item,
+                    node_locals,
+                    false,
+                    false,
+                    key_plan,
+                    None,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                )?;
+                if let Some((Some(ds), _)) =
+                    crate::values::lazy::peek_two_slices(&backing, row_index, day_in_pos, None)
+                    && let Some(bytes) = crate::values::lazy::slice_str_bytes(&backing, ds)
+                {
+                    prev_slice = Some((bytes, bytes.is_ascii()));
+                }
+                continue;
+            }
+            let (key_slice, day_slice) =
+                crate::values::lazy::peek_two_slices(&backing, row_index, key_in_pos, day_in_pos)
+                    .ok_or(Error::InvalidReference)?;
+            let fp = match key_slice {
+                None => Some(crate::layout::page::fingerprint(self.values(), Value::Null)?),
+                Some(s) => match crate::values::lazy::peek_key_value(&backing, s) {
+                    Some(crate::values::lazy::PeekKey::Null) => {
+                        Some(crate::layout::page::fingerprint(self.values(), Value::Null)?)
+                    }
+                    Some(crate::values::lazy::PeekKey::Bool(flag)) => Some(
+                        crate::layout::page::fingerprint(self.values(), Value::Bool(flag))?,
+                    ),
+                    Some(crate::values::lazy::PeekKey::Int(v)) => {
+                        Some(crate::layout::page::fingerprint_int(v))
+                    }
+                    Some(crate::values::lazy::PeekKey::Double(d)) => Some(
+                        crate::layout::page::fingerprint(self.values(), Value::Double(d))?,
+                    ),
+                    Some(crate::values::lazy::PeekKey::Text(b)) => {
+                        let text = std::str::from_utf8(b).map_err(|_| Error::InvalidReference)?;
+                        Some(crate::layout::page::fingerprint_str(text))
+                    }
+                    None => None,
+                },
+            };
+            let cur_day = if day_in_pos.is_some() {
+                day_slice.and_then(|s| crate::values::lazy::slice_str_bytes(&backing, s))
+            } else {
+                None
+            };
+            if fp.is_none() || (day_in_pos.is_some() && cur_day.is_none()) {
+                if charged > 0 {
+                    self.budget.charge(charged)?;
+                    charged = 0;
+                }
+                self.eval_general_row(
+                    index,
+                    item,
+                    node_locals,
+                    false,
+                    false,
+                    key_plan,
+                    None,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                )?;
+                prev_slice = cur_day.map(|b| (b, b.is_ascii()));
+                continue;
+            }
+            facts.keys.push(fp.unwrap());
+            let row_cost = match fast_header {
+                FastHeader::None => 3,
+                FastHeader::PrevFieldIf {
+                    then_step,
+                    before_skips,
+                    after_skips,
+                    const_sticky,
+                    ..
+                } => {
+                    let cur_b = cur_day.unwrap();
+                    let (branch, cond_cost) = if index == 0 {
+                        prev_slice = Some((cur_b, cur_b.is_ascii()));
+                        (true, 4usize)
+                    } else {
+                        let (prev_b, prev_ascii) = prev_slice.unwrap();
+                        let extra = (cur_b.len() >> 5) + (prev_b.len() >> 5);
+                        let (eq, cur_ascii) = if same_bytes(cur_b, prev_b) {
+                            (true, prev_ascii)
+                        } else {
+                            let cur_ascii = cur_b.is_ascii();
+                            let eq = if cur_ascii && prev_ascii {
+                                false
+                            } else {
+                                let cur_s = std::str::from_utf8(cur_b)
+                                    .map_err(|_| Error::InvalidReference)?;
+                                let prev_s = std::str::from_utf8(prev_b)
+                                    .map_err(|_| Error::InvalidReference)?;
+                                loom_strings::equal(cur_s, prev_s)
+                            };
+                            (eq, cur_ascii)
+                        };
+                        let eq_total = 13usize.saturating_add(extra);
+                        if eq_total > expr_limit {
+                            if charged > 0 {
+                                self.budget.charge(charged)?;
+                            }
+                            return Err(Error::Limit("instruction limit"));
+                        }
+                        prev_slice = Some((cur_b, cur_ascii));
+                        (!eq, eq_total)
+                    };
+                    if branch {
+                        if let Some(fixed) = const_sticky {
+                            facts.fixed |= fixed;
+                            facts.sticky.push(index as usize);
+                            facts.sections.push(index as usize);
+                            1 + 2 + before_skips + 1 + cond_cost + 1
+                        } else {
+                            let pre = charged.saturating_add(1 + 2 + before_skips + 1 + cond_cost);
+                            if pre > 0 {
+                                self.budget.charge(pre)?;
+                                charged = 0;
+                            }
+                            self.state.reads.clear();
+                            let mut row = RowCursor {
+                                node_locals,
+                                index,
+                                item,
+                                scope,
+                                scope_ready: false,
+                                saved_outer,
+                            };
+                            let mut found = Header::default();
+                            self.run_header_step(header_plan, then_step, &mut row, &mut found)?;
+                            if let Some(value) = found.sticky.filter(|_| found.sticks) {
+                                facts.fixed |= matches!(value, Value::String(id) if self.values().string(id)? == "fixed");
+                                facts.sticky.push(index as usize);
+                                facts.sections.push(index as usize);
+                                0
+                            } else {
+                                if let Some(value) = found.section
+                                    && self.values().truth(value)?
+                                {
+                                    facts.sections.push(index as usize);
+                                }
+                                after_skips
+                            }
+                        }
+                    } else {
+                        1 + 2 + before_skips + 1 + cond_cost + after_skips
+                    }
+                }
+            };
+            if enforced {
+                self.budget.charge(row_cost)?;
+            } else {
+                charged = charged.saturating_add(row_cost);
+            }
+        }
+        if charged > 0 {
+            self.budget.charge(charged)?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_fast_facts(
+        &mut self,
+        list_range: TableRange,
+        rows: Range<u32>,
+        key_field: StringId,
+        fast_header: FastHeader,
+        node_locals: usize,
+        key_plan: FastExpr,
+        header_plan: &HeaderPlan,
+        scope: &mut Vec<Value>,
+        saved_outer: &mut Vec<Value>,
+        facts: &mut RowFacts,
+    ) -> Result<()> {
+        let enforced = self.budget.is_enforced();
+        let expr_limit = if self.trust == Trust::App {
+            4_000_000
+        } else {
+            100_000
+        };
+        let mut shape = TableRange {
+            start: u32::MAX,
+            count: u32::MAX,
+        };
+        let mut key_pos = u32::MAX;
+        let mut day_pos = u32::MAX;
+        let mut charged = 0usize;
+        let mut prev = PrevField::EMPTY;
+        let list_base = self
+            .state
+            .arena
+            .dynamic_list_base(list_range, rows.end as usize);
+        if let Some(base) = list_base
+            && !rows.is_empty()
+            && let Value::Record(first_rec) = self.state.arena.item_direct(base + rows.start as usize)
+            && let Some((backing, _)) = self.state.arena.lazy_row(first_rec)
+        {
+            let backing = std::sync::Arc::clone(backing);
+            let kpos = self
+                .state
+                .arena
+                .resolve_field_pos(&self.doc.constants, backing.shape, key_field)?;
+            let key_in_pos = backing.input_pos_for_sorted(kpos);
+            let day_in_pos = match fast_header {
+                FastHeader::None => Some(None),
+                FastHeader::PrevFieldIf { field, .. } => {
+                    let dpos = self.state.arena.resolve_field_pos(
+                        &self.doc.constants,
+                        backing.shape,
+                        field,
+                    )?;
+                    backing.input_pos_for_sorted(dpos).map(Some)
+                }
+            };
+            if let Some(day_in_pos) = day_in_pos
+                && backing.data.snapshot.as_ref().is_none_or(|s| s.prepare(key_in_pos, day_in_pos))
+            {
+                return self.run_fast_lazy_facts(
+                    base,
+                    rows,
+                    key_in_pos,
+                    day_in_pos,
+                    fast_header,
+                    node_locals,
+                    key_plan,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                    backing,
+                );
+            }
+        }
+        if let FastHeader::PrevFieldIf { field, .. } = fast_header
+            && rows.start > 0
+        {
+            let prev_item = match list_base {
+                Some(base) => self.state.arena.item_direct(base + (rows.start - 1) as usize),
+                None => *self
+                    .values()
+                    .list(list_range)?
+                    .get((rows.start - 1) as usize)
+                    .ok_or(Error::InvalidReference)?,
+            };
+            if let Value::Record(rec_id) = prev_item
+                && let Some((keys_range, vals_range)) =
+                    self.state.arena.dynamic_record_parts(rec_id)
+            {
+                key_pos = self
+                    .state
+                    .arena
+                    .resolve_field_pos(&self.doc.constants, keys_range, key_field)?;
+                day_pos = self
+                    .state
+                    .arena
+                    .resolve_field_pos(&self.doc.constants, keys_range, field)?;
+                shape = keys_range;
+                let val = self
+                    .state
+                    .arena
+                    .item_at(vals_range, day_pos)
+                    .ok_or(Error::InvalidReference)?;
+                prev = PrevField::from_value(&self.state.arena, val);
+            }
+        }
+        for index in rows {
+            let item = match list_base {
+                Some(base) => self.state.arena.item_direct(base + index as usize),
+                None => *self
+                    .values()
+                    .list(list_range)?
+                    .get(index as usize)
+                    .ok_or(Error::InvalidReference)?,
+            };
+            let Value::Record(rec_id) = item else {
+                if charged > 0 {
+                    self.budget.charge(charged)?;
+                    charged = 0;
+                }
+                self.eval_general_row(
+                    index,
+                    item,
+                    node_locals,
+                    false,
+                    false,
+                    key_plan,
+                    None,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                )?;
+                prev = PrevField::EMPTY;
+                continue;
+            };
+            let Some((keys_range, vals_range)) = self.state.arena.dynamic_record_parts(rec_id)
+            else {
+                if charged > 0 {
+                    self.budget.charge(charged)?;
+                    charged = 0;
+                }
+                self.eval_general_row(
+                    index,
+                    item,
+                    node_locals,
+                    false,
+                    false,
+                    key_plan,
+                    None,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                )?;
+                prev = PrevField::EMPTY;
+                continue;
+            };
+            if keys_range != shape {
+                key_pos = self
+                    .state
+                    .arena
+                    .resolve_field_pos(&self.doc.constants, keys_range, key_field)?;
+                if let FastHeader::PrevFieldIf { field, .. } = fast_header {
+                    day_pos = self.state.arena.resolve_field_pos(
+                        &self.doc.constants,
+                        keys_range,
+                        field,
+                    )?;
+                }
+                shape = keys_range;
+            }
+            if matches!(fast_header, FastHeader::PrevFieldIf { .. }) && index > 0 && !prev.valid
+            {
+                if charged > 0 {
+                    self.budget.charge(charged)?;
+                    charged = 0;
+                }
+                self.eval_general_row(
+                    index,
+                    item,
+                    node_locals,
+                    false,
+                    false,
+                    key_plan,
+                    None,
+                    header_plan,
+                    scope,
+                    saved_outer,
+                    facts,
+                )?;
+                let val = self
+                    .state
+                    .arena
+                    .item_at(vals_range, day_pos)
+                    .ok_or(Error::InvalidReference)?;
+                prev = PrevField::from_value(&self.state.arena, val);
+                continue;
+            }
+            let key_val = self
+                .state
+                .arena
+                .item_at(vals_range, key_pos)
+                .ok_or(Error::InvalidReference)?;
+            let fp = if let Value::Int(v) = key_val {
+                crate::layout::page::fingerprint_int(v)
+            } else {
+                crate::layout::page::fingerprint(self.values(), key_val)?
+            };
+            facts.keys.push(fp);
+            let row_cost = match fast_header {
+                FastHeader::None => 3,
+                FastHeader::PrevFieldIf {
+                    then_step,
+                    before_skips,
+                    after_skips,
+                    const_sticky,
+                    ..
+                } => {
+                    let cur_val = self
+                        .state
+                        .arena
+                        .item_at(vals_range, day_pos)
+                        .ok_or(Error::InvalidReference)?;
+                    let (branch, cond_cost) = if index == 0 {
+                        prev = PrevField::from_value(&self.state.arena, cur_val);
+                        (true, 4usize)
+                    } else {
+                        let (eq, extra, next_prev) = match cur_val {
+                            Value::String(cur_id) if prev.is_dynamic_str => {
+                                if cur_id == prev.str_id {
+                                    let len = prev.end - prev.start;
+                                    (true, (len >> 5) * 2, prev)
+                                } else if let Some((cs, ce)) =
+                                    self.state.arena.dynamic_str_span(cur_id)
+                                {
+                                    let bytes = self.state.arena.text_bytes();
+                                    let cur_b = &bytes[cs..ce];
+                                    let prev_b = &bytes[prev.start..prev.end];
+                                    let extra = (cur_b.len() >> 5) + (prev_b.len() >> 5);
+                                    if cur_b == prev_b {
+                                        (
+                                            true,
+                                            extra,
+                                            PrevField {
+                                                valid: true,
+                                                value: cur_val,
+                                                str_id: cur_id,
+                                                start: cs,
+                                                end: ce,
+                                                is_dynamic_str: true,
+                                                is_ascii: prev.is_ascii,
+                                            },
+                                        )
+                                    } else {
+                                        let cur_ascii = cur_b.is_ascii();
+                                        let eq = if cur_ascii && prev.is_ascii {
+                                            false
+                                        } else {
+                                            self.values().equivalent(cur_val, prev.value)?
+                                        };
+                                        (
+                                            eq,
+                                            extra,
+                                            PrevField {
+                                                valid: true,
+                                                value: cur_val,
+                                                str_id: cur_id,
+                                                start: cs,
+                                                end: ce,
+                                                is_dynamic_str: true,
+                                                is_ascii: cur_ascii,
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    let eq_cost = self.fast_value_cost(cur_val)?
+                                        + ((prev.end - prev.start) >> 5);
+                                    let eq = self.values().equivalent(cur_val, prev.value)?;
+                                    (eq, eq_cost, PrevField::from_value(&self.state.arena, cur_val))
+                                }
+                            }
+                            Value::Int(a) => {
+                                let eq = match prev.value {
+                                    Value::Int(b) => a == b,
+                                    _ => self.values().equivalent(cur_val, prev.value)?,
+                                };
+                                let extra = if matches!(prev.value, Value::Int(_)) {
+                                    0
+                                } else {
+                                    self.fast_value_cost(prev.value)?
+                                };
+                                (eq, extra, PrevField::from_value(&self.state.arena, cur_val))
+                            }
+                            _ => {
+                                let extra = self.fast_value_cost(cur_val)?
+                                    + self.fast_value_cost(prev.value)?;
+                                let eq = self.values().equivalent(cur_val, prev.value)?;
+                                (eq, extra, PrevField::from_value(&self.state.arena, cur_val))
+                            }
+                        };
+                        let eq_total = 13usize.saturating_add(extra);
+                        if eq_total > expr_limit {
+                            if charged > 0 {
+                                self.budget.charge(charged)?;
+                            }
+                            return Err(Error::Limit("instruction limit"));
+                        }
+                        prev = next_prev;
+                        (!eq, eq_total)
+                    };
+                    if branch {
+                        if let Some(fixed) = const_sticky {
+                            facts.fixed |= fixed;
+                            facts.sticky.push(index as usize);
+                            facts.sections.push(index as usize);
+                            1 + 2 + before_skips + 1 + cond_cost + 1
+                        } else {
+                            let pre = charged.saturating_add(1 + 2 + before_skips + 1 + cond_cost);
+                            if pre > 0 {
+                                self.budget.charge(pre)?;
+                                charged = 0;
+                            }
+                            self.state.reads.clear();
+                            let mut row = RowCursor {
+                                node_locals,
+                                index,
+                                item,
+                                scope,
+                                scope_ready: false,
+                                saved_outer,
+                            };
+                            let mut found = Header::default();
+                            self.run_header_step(header_plan, then_step, &mut row, &mut found)?;
+                            if let Some(value) = found.sticky.filter(|_| found.sticks) {
+                                facts.fixed |= matches!(value, Value::String(id) if self.values().string(id)? == "fixed");
+                                facts.sticky.push(index as usize);
+                                facts.sections.push(index as usize);
+                                0
+                            } else {
+                                if let Some(value) = found.section
+                                    && self.values().truth(value)?
+                                {
+                                    facts.sections.push(index as usize);
+                                }
+                                after_skips
+                            }
+                        }
+                    } else {
+                        1 + 2 + before_skips + 1 + cond_cost + after_skips
+                    }
+                }
+            };
+            if enforced {
+                self.budget.charge(row_cost)?;
+            } else {
+                charged = charged.saturating_add(row_cost);
+            }
+        }
+        if charged > 0 {
+            self.budget.charge(charged)?;
+        }
+        Ok(())
+    }
 }
 
 impl Session<'_> {
@@ -688,9 +1504,10 @@ impl Session<'_> {
         known: &mut RowFacts,
         edit: Option<Edit>,
     ) -> Result<bool> {
-        let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
-        let (count, items) = (list.count, list.items);
-        let instance = &self.frame.instances[list.instance as usize];
+        let list = self.frame.lists.get_mut(&id).ok_or(Error::InvalidReference)?;
+        let (count, items, list_instance) = (list.count, list.items, list.instance);
+        let pending_touched = list.pending_touched.take();
+        let instance = &self.frame.instances[list_instance as usize];
         let node = *self
             .document
             .tree
@@ -717,22 +1534,15 @@ impl Session<'_> {
             key_prop,
             Some(PropertyValue::Expression(_) | PropertyValue::Constant(_))
         );
-        let children = node
-            .children
-            .slice(&self.document.tree.children)
-            .ok_or(Error::InvalidReference)?
-            .to_vec();
-        let mut facts = RowFacts::default();
-        for &child in &children {
-            sticky_nodes(
-                &self.document,
-                self.values(),
-                child,
-                &mut facts.sticky_nodes,
-                0,
-            )?;
-        }
-        let header_plan = HeaderPlan::compile(&self.document, &children, item_local)?;
+        let header_plan = match self.plans.headers.get(&instance.node) {
+            Some(plan) => plan.clone(),
+            None => {
+                let plan = std::sync::Arc::new(HeaderPlan::compile(&self.document, self.values(), &node)?);
+                self.plans.headers.insert(instance.node, plan.clone());
+                plan
+            }
+        };
+        let mut facts = RowFacts { sticky_nodes: header_plan.sticky_nodes.clone(), ..Default::default() };
         let mut ties = header_plan.ties;
         for expr in [Some(key_plan), height].into_iter().flatten() {
             ties.add(expr);
@@ -748,15 +1558,156 @@ impl Session<'_> {
                 && !(known.fixed && sticks)
                 && known.keys.len() + edit.new_end == count as usize + edit.old_end
         });
+        if let (Some(edit), Some(mut touched)) = (edit, pending_touched)
+            && edit.old_end == edit.new_end
+            && known.keys.len() == count as usize
+            && (height.is_none() || known.heights.len() == count as usize)
+        {
+            if edit.is_nothing() || touched.is_empty() {
+                return Ok(false);
+            }
+            if ties.before.is_some() {
+                let extra: Vec<u32> = touched
+                    .iter()
+                    .filter_map(|&i| (i + 1 < count).then_some(i + 1))
+                    .collect();
+                touched.extend(extra);
+                touched.sort_unstable();
+                touched.dedup();
+            }
+            let needs_scope = header_plan.needs_scope
+                || key_plan.needs_scope()
+                || height.is_some_and(FastExpr::needs_scope);
+            let mut scope = if needs_scope {
+                instance
+                    .locals
+                    .slice(&self.frame.locals)
+                    .ok_or(Error::InvalidReference)?
+                    .to_vec()
+            } else {
+                Vec::new()
+            };
+            let mut saved_outer = Vec::new();
+            let mark = self.frame.arena.mark();
+            let mut changed = false;
+            let result = self.with_turn(|turn| {
+                for &index in &touched {
+                    let idx = index as usize;
+                    if idx >= count as usize {
+                        continue;
+                    }
+                    turn.state.reads.clear();
+                    turn.budget.charge(1)?;
+                    let item = if let Value::List(range) = items {
+                        *turn
+                            .values()
+                            .list(range)?
+                            .get(idx)
+                            .ok_or(Error::InvalidReference)?
+                    } else {
+                        Value::Int(i64::from(index))
+                    };
+                    let mut row = RowCursor {
+                        node_locals: node.locals as usize,
+                        index,
+                        item,
+                        scope: &mut scope,
+                        scope_ready: false,
+                        saved_outer: &mut saved_outer,
+                    };
+                    if needs_scope {
+                        row.ensure_scope();
+                    }
+                    let key = if key_uses_item_directly {
+                        item
+                    } else {
+                        turn.eval_fast(key_plan, &mut row)?
+                    };
+                    let fp = if let Value::Int(v) = key {
+                        crate::layout::page::fingerprint_int(v)
+                    } else {
+                        crate::layout::page::fingerprint(turn.values(), key)?
+                    };
+                    if known.keys[idx] != fp {
+                        known.keys[idx] = fp;
+                        changed = true;
+                    }
+                    if let Some(height) = height {
+                        let value = turn.eval_fast(height, &mut row)?;
+                        let h = turn.values().double(value).unwrap_or(0.0);
+                        let h = if (0.0..=i32::MAX as f64).contains(&h) { h } else { 0.0 };
+                        if known.heights[idx] != h {
+                            known.heights[idx] = h;
+                            changed = true;
+                        }
+                    }
+                    if !header_plan.has_headed {
+                        continue;
+                    }
+                    let mut found = Header::default();
+                    turn.run_header_children(
+                        &header_plan,
+                        header_plan.roots.clone(),
+                        &mut row,
+                        &mut found,
+                    )?;
+                    let mut is_sticky = false;
+                    let mut is_section = false;
+                    if let Some(value) = found.sticky.filter(|_| found.sticks) {
+                        let is_fixed = matches!(value, Value::String(id) if turn.values().string(id)? == "fixed");
+                        if is_fixed && !known.fixed {
+                            known.fixed = true;
+                            changed = true;
+                        }
+                        is_sticky = true;
+                        is_section = true;
+                    } else if let Some(value) = found.section
+                        && turn.values().truth(value)?
+                    {
+                        is_section = true;
+                    }
+                    for (list, want) in [(&mut known.sticky, is_sticky), (&mut known.sections, is_section)] {
+                        match (list.binary_search(&idx), want) {
+                            (Ok(_), true) | (Err(_), false) => {}
+                            (Ok(pos), false) => {
+                                list.remove(pos);
+                                changed = true;
+                            }
+                            (Err(pos), true) => {
+                                list.insert(pos, idx);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            });
+            self.frame.arena.rewind(mark);
+            result?;
+            known.linked = facts.linked;
+            return Ok(changed);
+        }
         let rows = match edit {
             Some(edit) if edit.is_nothing() => return Ok(false),
             Some(edit) => edit.start as u32..(edit.new_end as u32 + 1).min(count),
             None => 0..count,
         };
+        if edit.is_none() && known.keys.is_empty() {
+            facts.keys = std::mem::take(&mut known.keys);
+        }
         facts.keys.reserve_exact(rows.len());
         if height.is_some() {
             facts.heights.reserve_exact(rows.len());
         }
+        let fast_header = if height.is_none()
+            && !key_uses_item_directly
+            && matches!(key_plan, FastExpr::ItemField(field, _) if field.0 < crate::values::DYNAMIC)
+            && matches!(items, Value::List(_))
+        {
+            classify_fast_header(&header_plan, self.values(), &self.frame.slots, items)?
+        } else {
+            None
+        };
         let needs_scope = header_plan.needs_scope
             || key_plan.needs_scope()
             || height.is_some_and(FastExpr::needs_scope);
@@ -768,9 +1719,23 @@ impl Session<'_> {
         let mut saved_outer = Vec::new();
         let mark = self.frame.arena.mark();
         let result = self.with_turn(|turn| {
+            if let (Some(fast_header), Value::List(list_range), FastExpr::ItemField(key_field, _)) =
+                (fast_header, items, key_plan)
+            {
+                return turn.run_fast_facts(
+                    list_range,
+                    rows,
+                    key_field,
+                    fast_header,
+                    node.locals as usize,
+                    key_plan,
+                    &header_plan,
+                    &mut scope,
+                    &mut saved_outer,
+                    &mut facts,
+                );
+            }
             for index in rows {
-                turn.state.reads.clear();
-                turn.budget.charge(1)?;
                 let item = if let Value::List(range) = items {
                     *turn
                         .values()
@@ -780,51 +1745,19 @@ impl Session<'_> {
                 } else {
                     Value::Int(i64::from(index))
                 };
-                let mut row = RowCursor {
-                    node_locals: node.locals as usize,
+                turn.eval_general_row(
                     index,
                     item,
-                    scope: &mut scope,
-                    scope_ready: false,
-                    saved_outer: &mut saved_outer,
-                };
-                if needs_scope {
-                    row.ensure_scope();
-                }
-                let key = if key_uses_item_directly {
-                    item
-                } else {
-                    turn.eval_fast(key_plan, &mut row)?
-                };
-                facts
-                    .keys
-                    .push(crate::layout::page::fingerprint(turn.values(), key)?);
-                if let Some(height) = height {
-                    let value = turn.eval_fast(height, &mut row)?;
-                    let height = turn.values().double(value).unwrap_or(0.0);
-                    let known = (0.0..=i32::MAX as f64).contains(&height);
-                    facts.heights.push(if known { height } else { 0.0 });
-                }
-                if !header_plan.has_headed {
-                    continue;
-                }
-                let mut found = Header::default();
-                turn.run_header_children(
+                    node.locals as usize,
+                    needs_scope,
+                    key_uses_item_directly,
+                    key_plan,
+                    height,
                     &header_plan,
-                    header_plan.roots.clone(),
-                    &mut row,
-                    &mut found,
+                    &mut scope,
+                    &mut saved_outer,
+                    &mut facts,
                 )?;
-                if let Some(value) = found.sticky.filter(|_| found.sticks) {
-                    facts.fixed |=
-                        matches!(value, Value::String(id) if turn.values().string(id)? == "fixed");
-                    facts.sticky.push(index as usize);
-                    facts.sections.push(index as usize);
-                } else if let Some(value) = found.section
-                    && turn.values().truth(value)?
-                {
-                    facts.sections.push(index as usize);
-                }
             }
             Ok(())
         });
@@ -1226,5 +2159,114 @@ mod tests {
 
         assert!(facts.sticky.is_empty());
         assert_eq!(facts.sections, vec![1]);
+    }
+
+    #[test]
+    fn fast_prev_field_if_matches_let_body_shape_changes_and_incremental_edits() {
+        let strings = vec!["items", "id", "day", "extra"];
+        let mut program = Program::default();
+        let key_expr = push_expr(
+            &mut program,
+            &[Instruction::Local(0), Instruction::Field(StringId(1))],
+        );
+        let cond_expr = push_expr(
+            &mut program,
+            &[
+                Instruction::Local(1),
+                Instruction::Push(Value::Int(0)),
+                Instruction::Binary(5),
+                Instruction::ShortCircuit(12, 13),
+                Instruction::Local(0),
+                Instruction::Field(StringId(2)),
+                Instruction::Slot(SlotId(0)),
+                Instruction::Local(1),
+                Instruction::Push(Value::Int(1)),
+                Instruction::Binary(1),
+                Instruction::Index,
+                Instruction::Field(StringId(2)),
+                Instruction::Binary(6),
+            ],
+        );
+        let title_expr = push_expr(
+            &mut program,
+            &[Instruction::Local(0), Instruction::Field(StringId(2))],
+        );
+
+        let mut tree = NodeTable::default();
+        let leaf = push_node(
+            &mut tree,
+            1,
+            0,
+            &[Property {
+                key: STICKY,
+                value: PropertyValue::Constant(Value::Bool(true)),
+            }],
+            &[],
+        );
+        let let_node = push_node(
+            &mut tree,
+            28,
+            2,
+            &[Property {
+                key: 0,
+                value: PropertyValue::Expression(title_expr),
+            }],
+            &[leaf],
+        );
+        let cond_node = push_node(
+            &mut tree,
+            15,
+            0,
+            &[Property {
+                key: CONDITION,
+                value: PropertyValue::Expression(cond_expr),
+            }],
+            &[let_node],
+        );
+        let skip_leaf = push_node(&mut tree, 1, 0, &[], &[]);
+        let each = push_node(
+            &mut tree,
+            16,
+            0,
+            &[
+                Property {
+                    key: 39,
+                    value: PropertyValue::Binding(SlotId(0)),
+                },
+                Property {
+                    key: KEY,
+                    value: PropertyValue::Expression(key_expr),
+                },
+            ],
+            &[cond_node, skip_leaf],
+        );
+        let list = push_node(&mut tree, 13, 0, &[], &[each]);
+        let doc = base_doc(strings, program, tree, list);
+
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        let rows = [
+            Input::Record(&[("id", Input::Int(1)), ("day", Input::Text("Mon"))]),
+            Input::Record(&[("id", Input::Int(2)), ("day", Input::Text("Mon"))]),
+            Input::Record(&[
+                ("id", Input::Int(3)),
+                ("day", Input::Text("Mon")),
+                ("extra", Input::Int(9)),
+            ]),
+            Input::Record(&[("id", Input::Int(4)), ("day", Input::Text("Tue"))]),
+            Input::Record(&[("id", Input::Int(5)), ("day", Input::Text("cafe\u{0301}"))]),
+            Input::Record(&[("id", Input::Int(6)), ("day", Input::Text("caf\u{00e9}"))]),
+            Input::Record(&[("id", Input::Int(7)), ("day", Input::Text("Wed"))]),
+        ];
+        session
+            .step(&[Event::Set(SlotId(0), Input::List(&rows))])
+            .unwrap();
+        let list_id = session.instances()[1].identity;
+        let facts = session.row_facts(list_id).unwrap();
+
+        assert_eq!(facts.keys.len(), 7);
+        assert_eq!(facts.sticky, vec![0, 3, 4, 6]);
+        assert_eq!(facts.sections, vec![0, 3, 4, 6]);
+        assert_eq!(facts.sticky_nodes, vec![leaf.0]);
+        assert!(!facts.fixed);
     }
 }

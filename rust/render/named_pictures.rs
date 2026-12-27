@@ -33,6 +33,25 @@ mod hosted_frames;
 type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32) -> HostPicture;
 thread_local! { static RESOLVE: Cell<Option<Resolve>> = const { Cell::new(None) }; }
 
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct Asked {
+    name: String,
+    mode: String,
+    size: [u64; 2],
+    scale: u64,
+    current: u32,
+}
+
+impl Asked {
+    fn answer(&self, resolve: Resolve) -> Option<HostPicture> {
+        let name = char_p::Box::try_from(self.name.clone()).ok()?;
+        let mode = char_p::Box::try_from(self.mode.clone()).ok()?;
+        let [width, height] = self.size.map(f64::from_bits);
+        let picture = resolve(name.as_ref().into(), mode.as_ref().into(), width, height, f64::from_bits(self.scale), self.current);
+        (picture.id != 0).then_some(picture)
+    }
+}
+
 #[ffi_export]
 pub fn loom_host_page_image_source(source: Option<Resolve>) {
     RESOLVE.set(source);
@@ -93,13 +112,16 @@ pub struct NamedPictures {
     session: u64,
     pub proof_appearance: Option<bool>,
     catalog: std::collections::HashMap<(bool, String), HostPicture>,
-    symbols: std::collections::HashMap<SymbolKey, Option<symbol::SymbolImage>>,
+    symbols: std::collections::HashMap<SymbolKey, (Option<symbol::SymbolImage>, u64)>,
+    frame: u64,
     owned: Vec<still::DerivedImage>,
     slot_images: Vec<still::DerivedImage>,
     samples: Samples,
     reported: HashSet<String>,
     pub missing: std::collections::BTreeSet<String>,
     revision: Option<Revision>,
+    absent: HashSet<Asked>,
+    arrivals: u64,
 }
 
 impl NamedPictures {
@@ -132,33 +154,68 @@ impl NamedPictures {
         image
     }
 
-    fn release(&mut self) {
-        if super::STORE
+    pub fn arrivals(&self) -> u64 {
+        self.arrivals
+    }
+
+    pub fn has_arrived(&mut self) -> bool {
+        let Some(resolve) = RESOLVE.get() else { return false };
+        let Some(picture) = self.absent.iter().find_map(|asked| asked.answer(resolve)) else { return false };
+        if picture.ticket != 0 {
+            still::loom_image_close_derived(still::DerivedImage { id: picture.id, ticket: picture.ticket });
+        }
+        self.absent.clear();
+        self.revision = None;
+        self.arrivals += 1;
+        true
+    }
+
+    fn is_live(&self) -> bool {
+        super::STORE
             .try_with(|s| s.borrow().generation == self.session)
             .unwrap_or(false)
-        {
-            self.begin_slots();
-            for symbol in self.symbols.drain().filter_map(|(_, symbol)| symbol) {
+    }
+
+    fn close_symbols(&mut self, keeps: impl Fn(u64) -> bool) {
+        let is_live = self.is_live();
+        self.symbols.retain(|_, (symbol, frame)| {
+            let stays = is_live && keeps(*frame);
+            if is_live && !stays && let Some(symbol) = symbol {
                 symbol::loom_image_symbol_close(symbol.id);
             }
+            stays
+        });
+    }
+
+    fn release_pictures(&mut self) {
+        if self.is_live() {
+            self.begin_slots();
             for image in self.owned.drain(..) {
                 still::loom_image_close_derived(image);
             }
         } else {
-            self.symbols.clear();
             self.owned.clear();
             self.slot_images.clear();
         }
     }
 
+    fn release(&mut self) {
+        self.close_symbols(|_| false);
+        self.release_pictures();
+    }
+
     pub fn prepare(&mut self, rows: &mut PageImages, page: &Snapshot<'_, '_>) -> Result<(), Error> {
         let revision = Revision::from(page);
         if self.revision != Some(revision) {
-            self.release();
+            let last = self.frame;
+            self.close_symbols(|frame| frame == last);
+            self.release_pictures();
             self.catalog.clear();
             self.session = loom_image_session();
+            self.frame += 1;
             self.samples.begin_frame();
             self.missing.clear();
+            self.absent.clear();
         }
         rows.prepare_placed(page, Affine::IDENTITY, |request, instance| {
             self.resolve(request, page.layout.layout.scale, Some((page, instance)))
@@ -198,36 +255,35 @@ impl NamedPictures {
             scale: (scale + 0.).to_bits(),
             fills,
         };
-        if let Some(&known) = self.symbols.get(&key) {
-            return known;
+        if let Some((known, frame)) = self.symbols.get_mut(&key) {
+            *frame = self.frame;
+            return *known;
         }
         if self.symbols.len() >= SYMBOL_LIMIT {
-            for symbol in self.symbols.drain().filter_map(|(_, symbol)| symbol) {
-                symbol::loom_image_symbol_close(symbol.id);
-            }
+            let now = self.frame;
+            self.close_symbols(|frame| frame == now);
         }
         let made = symbol::loom_image_symbol(raw, points, weight, scale, fills);
         let found = (made.id != 0).then_some(made);
-        self.symbols.insert(key, found);
+        self.symbols.insert(key, (found, self.frame));
         found
     }
 
-    pub fn natural(&mut self, name: &str, symbol: Option<(f64, f32)>) -> Option<Size> {
-        let plain = !name.is_empty()
+    pub(crate) fn is_symbol(name: &str) -> bool {
+        !name.is_empty()
             && name
                 .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.');
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.')
+    }
+
+    pub fn natural(&mut self, name: &str, symbol: Option<(f64, f32)>) -> Option<Size> {
         self.settle();
         let art = self.art(name);
-        let Some((points, weight)) = symbol.filter(|s| plain && s.0 > 0.) else {
+        let Some((points, weight)) = symbol.filter(|s| Self::is_symbol(name) && s.0 > 0.) else {
             return art;
         };
         if let Some(art) = art {
-            let side = art.width.max(art.height);
-            return (side > 0. && side.is_finite()).then(|| Size {
-                width: art.width * points / side,
-                height: art.height * points / side,
-            });
+            return Self::symbol_size(art, points);
         }
         let named = char_p::Box::try_from(name.to_owned()).ok().filter(|_| name.len() <= 128)?;
         let points = ((points * 2.).round() / 2.).max(1.) as f32;
@@ -239,28 +295,26 @@ impl NamedPictures {
     }
 
     fn art(&mut self, name: &str) -> Option<Size> {
-        let mut image = HostPicture::default();
-        if let Some(resolve) = RESOLVE.get() {
-            let named = char_p::Box::try_from(name.to_owned()).ok()?;
-            let mode = char_p::Box::try_from(String::new()).ok()?;
-            image = resolve(named.as_ref().into(), mode.as_ref().into(), 0., 0., 1., 0);
-            if image.ticket != 0 {
-                self.owned.push(still::DerivedImage {
-                    id: image.id,
-                    ticket: image.ticket,
-                });
-            }
-        }
-        if image.id == 0 && !name.starts_with('\x1f') && let Some(dark) = self.proof_appearance {
-            image = self.proof(name, dark);
-        }
-        (image.id != 0).then_some(Size {
-            width: image.width,
-            height: image.height,
-        })
+        self.plain(name).map(|image| Size { width: image.width, height: image.height })
     }
 
     pub(crate) fn sprite(&mut self, name: &str) -> Option<(usize, usize, Vec<u8>)> {
+        still::image_rgba(self.plain(name)?.id)
+    }
+
+    pub(crate) fn texture(&mut self, name: &str, [width, height]: [f64; 2], scale: f64) -> Option<(u32, u32)> {
+        let hosted = Some(self.slot(name, "fill", width, height, scale, 0., 0)).filter(|image| image.id != 0);
+        let image = hosted.or_else(|| self.plain(name));
+        if image.is_none() {
+            self.missing.insert(name.to_owned());
+        }
+        image.map(|HostPicture { id, .. }| {
+            super::loom_image_keep(id, 0);
+            (id, super::loom_image_stamp(id))
+        })
+    }
+
+    fn plain(&mut self, name: &str) -> Option<HostPicture> {
         let mut image = HostPicture::default();
         if let Some(resolve) = RESOLVE.get() {
             let named = char_p::Box::try_from(name.to_owned()).ok()?;
@@ -276,10 +330,7 @@ impl NamedPictures {
         if image.id == 0 && !name.starts_with('\x1f') && let Some(dark) = self.proof_appearance {
             image = self.proof(name, dark);
         }
-        if image.id == 0 {
-            return None;
-        }
-        still::image_rgba(image.id)
+        (image.id != 0).then_some(image)
     }
 
     fn proof(&mut self, name: &str, dark: bool) -> HostPicture {
@@ -343,6 +394,18 @@ impl NamedPictures {
                 id: image.id,
                 ticket: image.ticket,
             });
+            if request.bitmap {
+                return Ok(None);
+            }
+        }
+        if image.id == 0 && self.proof_appearance.is_none() {
+            self.absent.insert(Asked {
+                name: request.name.to_string(),
+                mode: request.mode.to_string(),
+                size: [width, height].map(f64::to_bits),
+                scale: scale.to_bits(),
+                current: request.current_rgba,
+            });
         }
         if image.id == 0 && request.inline_emoji {
             let Some(dark) = self.proof_appearance else { return Ok(None) };
@@ -366,11 +429,26 @@ impl NamedPictures {
                 hosted = true;
             }
         }
+        if image.id == 0 && request.optional {
+            return Ok(None);
+        }
         if image.id == 0
             && let Some(name) = name.as_ref()
         {
             let element = source.and_then(|(page, instance)| instance.map(|i| (page, i)));
             image = self.symbol_fill(request, name.as_ref(), scale, element)?;
+        } else if let Some((page, _)) = source {
+            self.place_symbol(request, &mut image, hosted, scale, page);
+        }
+        if image.id == 0
+            && let Some((page, _)) = source
+            && Self::is_symbol(&request.name)
+            && let Some(fallback) = loom_render::page_font::symbol_fallback(page.session.values(), request.symbol)
+            && fallback != request.name
+        {
+            request.name = fallback.to_owned().into();
+            request.tint_rgba.get_or_insert(request.accent_rgba);
+            return self.resolve(request, scale, source);
         }
         if image.id == 0 {
             let name = request.name.as_ref();
@@ -388,7 +466,14 @@ impl NamedPictures {
             if request.grayscale && tint.is_none() {
                 id = self.samples.gray(id).unwrap_or(id);
             }
-            id = self.samples.picture(id, request.sampling, [frame.width * scale, frame.height * scale]);
+            if request.sampling != loom_render::sampling::Sampling::Linear
+                && !matches!(request.placement, loom_render::placement::Placement::Slice(_))
+            {
+                let source = Size { width: image.width, height: image.height };
+                request.placement.parts(source, request.shape.frame, Affine::IDENTITY, scale, None, |_, placed| {
+                    id = self.samples.picture(id, request.sampling, [placed.width * scale, placed.height * scale]);
+                })?;
+            }
         }
         Ok(Some(ImageAsset {
             handle: id,
@@ -452,6 +537,20 @@ mod tests {
     }
 
     #[test]
+    fn a_texture_takes_the_picture_of_its_size_before_the_plain_one_and_reports_a_missing_one() {
+        let mut pictures = NamedPictures::default();
+        pictures.proof_appearance = Some(false);
+        for (key, id) in [("preview", 1), ("\x1f4069000000000000x4046800000000000\x1fpreview", 2)] {
+            pictures.catalog.insert((false, key.into()), HostPicture { id, ..Default::default() });
+        }
+        assert_eq!(pictures.texture("preview", [200., 45.], 2.).unwrap().0, 2);
+        assert_eq!(pictures.texture("preview", [200., 60.], 2.).unwrap().0, 1);
+        assert!(pictures.missing.is_empty());
+        assert_eq!(pictures.texture("nowhere", [200., 60.], 2.), None);
+        assert_eq!(pictures.missing.first().unwrap(), "nowhere");
+    }
+
+    #[test]
     fn appearance_changes_do_not_reuse_another_catalog_entry() {
         let mut pictures = NamedPictures::default();
         pictures.catalog.insert((false, "icon.test".into()), HostPicture {
@@ -491,6 +590,8 @@ mod tests {
             inline_emoji: false,
             original_colors: false,
             asked: None,
+            optional: false,
+            bitmap: false,
         }
     }
 

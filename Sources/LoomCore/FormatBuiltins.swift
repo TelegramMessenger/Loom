@@ -497,6 +497,8 @@ extension LoomLocaleFormatters {
         let locale = environment?.loomLocale ?? LoomEnvironmentDefaults.locale
         let first = arg(0)
         switch fn {
+        case .oklch:
+            return VM.oklch(first, nativeFields: true)
         case .formatNumber, .formatCurrency:
             guard let n = first.asFiniteDouble else { return [.null] }
             let code = fn == .formatCurrency ? arg(1).asString : nil
@@ -512,10 +514,7 @@ extension LoomLocaleFormatters {
         case .formatFileSize:
             guard let n = first.asFiniteDouble, n >= 0 else { return [.null] }
             let (count, exponent) = LoomFormatters.scaledFileSize(n)
-            let label: Value
-            if #available(macOS 10.15, *) { label = LoomFormatters.formatFileSize(n, locale: locale).map(Value.string) ?? .null }
-            else { label = .string(ByteCountFormatter.string(fromByteCount: first.asInt.map(Int64.init) ?? Int64.max, countStyle: .file)) }
-            return [.double(count), .int(exponent), label]
+            return [.double(count), .int(exponent), VM.localizedFormat(fn, ValueBuffer(arguments), environment)]
         case .formatDuration:
             guard let n = first.asFiniteDouble, (0...253_402_300_799).contains(n) else { return [.null] }
             if arg(1).asString == "full" { return [LoomFormatters.formatFullDuration(n, locale: locale).map(Value.string) ?? .null] }

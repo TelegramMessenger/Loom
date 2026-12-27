@@ -1,3 +1,4 @@
+import base64
 import gzip
 import json
 from pathlib import Path, PureWindowsPath
@@ -122,6 +123,40 @@ class PictureCatalogTests(unittest.TestCase):
         folder = self.output / "bundles/42/1/day"
         self.assertEqual((folder / self.key).read_bytes(), (self.folder / "host").read_bytes())
         self.assertEqual((folder / "peer:2".encode().hex()).read_bytes(), self.packet)
+
+    def test_named_samples_follow_projected_images_only(self):
+        samples = Path(__file__).with_name("samples")
+        images = json.loads((samples / "images.json").read_text())
+        name = "duck-frost:duck-blue-rest@121.0x121.0"
+        records = []
+        for bundle, icon in (("42", name), ("43", "other")):
+            directory = self.folder / "bundles" / bundle
+            directory.mkdir(parents=True)
+            (directory / "steps").write_text("1")
+            projection = self.folder / "projection" / bundle
+            projection.mkdir(parents=True)
+            frame = b"0\t@1\tdisplay.2\t[image,[" + b",".join([b"d405e400000000000"] * 4) + b"]]\n"
+            frame += b"0\t@1\tpaint.image\ts" + base64.b64encode(icon.encode()) + b"\n"
+            (projection / "steps.gz").write_bytes(gzip.compress(struct.pack("<II", 0, len(frame)) + frame))
+            records.append(dict(page="generated/" + bundle, bundle=str(directory), recorded=True))
+        self.assertEqual(prepare_recording(self.output, [], samples, images, records), 1)
+        self.assertFalse((self.output / "bundles/43").exists())
+        for scale in (1, 2):
+            folder = catalog_for(self.output, Path("42"), scale)
+            for mode in ("day", "night"):
+                packet = (folder / mode / name.encode().hex()).read_bytes()
+                self.assertEqual(struct.unpack_from("<4sIId", packet), (b"LPIB", 121 * scale, 121 * scale, scale))
+                alpha = packet[23::4]
+                self.assertEqual((min(alpha), max(alpha)), (0, 255))
+
+        shared = self.shared / "day" / name.encode().hex()
+        shared.write_bytes(self.packet)
+        output = self.folder / "extended"
+        prepare_recording(output, [self.shared], self.folder, {}, records, [samples])
+        catalog = catalog_for(output, Path("42"), 1)
+        self.assertEqual((catalog / "day" / shared.name).read_bytes(), self.packet)
+        self.assertEqual((catalog / "night" / shared.name).read_bytes(),
+                         (self.output / "bundles/42/1/night" / shared.name).read_bytes())
 
     def test_recording_rejects_ambiguous_bundles_and_escaping_paths(self):
         record = dict(page="/new/generated/a.loom", bundle="/bundles/42", recorded=True)

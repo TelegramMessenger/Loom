@@ -16,14 +16,24 @@ const STEPS: [usize; 8] = [0, 8, 8, 6, 8, 5, 6, 7];
 
 #[inline(always)]
 pub fn repeat(output: &mut [u8], start: usize, distance: usize, length: usize) {
-    if length > LONG || distance == 1 {
+    if distance == 1 {
+        if length <= 32 {
+            let byte = output[start - 1];
+            output[start..start + 16].copy_from_slice(&[byte; 16]);
+            if length > 16 {
+                output[start + 16..start + 32].copy_from_slice(&[byte; 16]);
+            }
+            return;
+        }
+        return repeat_long(&mut output[start - 1..start + length], 1);
+    }
+    if length > LONG {
         return repeat_long(&mut output[start - distance..start + length], distance);
     }
     let window = &mut output[start - distance..start + length + OVERRUN];
     if distance >= WIDTH {
         window.copy_within(..WIDTH, distance);
-        window.copy_within(WIDTH..2 * WIDTH, distance + WIDTH);
-        let mut place = 2 * WIDTH;
+        let mut place = WIDTH;
         while place < length {
             window.copy_within(place..place + WIDTH, distance + place);
             place += WIDTH;
@@ -52,6 +62,7 @@ fn repeat_long(window: &mut [u8], distance: usize) {
     }
 }
 
+#[inline(always)]
 fn repeat_word(window: &mut [u8], distance: usize) {
     let end = window.len() - OVERRUN;
     let Some(first) = window.first_chunk() else {
@@ -59,6 +70,17 @@ fn repeat_word(window: &mut [u8], distance: usize) {
     };
     let unit = u64::from_le_bytes(*first) & ((1 << (distance * 8)) - 1);
     let word = unit.wrapping_mul(REPEATS[distance]).to_le_bytes();
+    if distance == 4 && end <= 36 {
+        let quad = [
+            word[0], word[1], word[2], word[3], word[0], word[1], word[2], word[3], word[0],
+            word[1], word[2], word[3], word[0], word[1], word[2], word[3],
+        ];
+        window[4..20].copy_from_slice(&quad);
+        if end > 20 {
+            window[20..36].copy_from_slice(&quad);
+        }
+        return;
+    }
     let mut place = distance;
     while place < end {
         window[place..place + 8].copy_from_slice(&word);

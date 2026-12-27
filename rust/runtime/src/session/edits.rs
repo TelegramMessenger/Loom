@@ -181,6 +181,15 @@ impl Turn<'_, '_> {
     }
 
     pub(super) fn assign(&mut self, slot: SlotId, value: Value) -> Result<()> {
+        let before = self.state.written.len();
+        self.put(slot, value)?;
+        if self.state.written.len() != before {
+            self.state.moved.replace(slot);
+        }
+        Ok(())
+    }
+
+    pub(super) fn put(&mut self, slot: SlotId, value: Value) -> Result<()> {
         let old = *self
             .state
             .slots
@@ -198,6 +207,7 @@ impl Turn<'_, '_> {
             };
             self.state.usage.replace(values, slot, value)?;
         }
+        self.journal(Moment::State { slot, value, previous: old });
         self.state.list_nodes.remove(&slot);
         self.state.written.push(slot);
         self.state.slots[slot.0 as usize] = value;

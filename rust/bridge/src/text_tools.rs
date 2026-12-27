@@ -7,12 +7,36 @@ pub(crate) fn links(text: &[u16], answer: &mut [u32]) -> bool {
     if u32::try_from(text.len()).is_err() {
         return false;
     }
-    let links = loom_text_tools::links(text);
-    *count = links.len() as u32;
-    for (place, link) in ends.as_chunks_mut().0.iter_mut().zip(links) {
-        *place = [link.start as u32, link.end as u32];
-    }
+    write_links(text, 0, count, ends, usize::MAX);
     true
+}
+
+fn write_links(
+    text: &[u16],
+    start: usize,
+    count: &mut u32,
+    ends: &mut [u32],
+    limit: usize,
+) -> usize {
+    let mut places = ends.as_chunks_mut::<2>().0.iter_mut();
+    *count = 0;
+    start
+        + loom_text_tools::link_batch(&text[start..], limit, |link| {
+            if let Some(place) = places.next() {
+                *place = [(start + link.start) as u32, (start + link.end) as u32];
+            }
+            *count += 1;
+        })
+}
+
+pub(crate) fn link_batch(text: &[u16], start: usize, answer: &mut [u32]) -> usize {
+    let Some((count, ends)) = answer.split_first_mut() else {
+        return 0;
+    };
+    if u32::try_from(text.len()).is_err() || start >= text.len() || ends.len() < 2 {
+        return 0;
+    }
+    write_links(text, start, count, ends, ends.len() / 2)
 }
 
 #[repr(C)]
@@ -74,6 +98,106 @@ pub(crate) fn pairs(
     true
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct LoomTextEditMark {
+    offset: i64,
+    length: i64,
+    replacement_start: usize,
+    replacement_end: usize,
+}
+
+fn number(output: &mut Vec<u8>, value: usize) -> Option<()> {
+    output.extend(u32::try_from(value).ok()?.to_le_bytes());
+    Some(())
+}
+
+pub(crate) fn edits(
+    text: &[u8],
+    marks: &[LoomTextEditMark],
+    replacements: &[u8],
+) -> Option<Vec<u8>> {
+    use loom_text_tools::{TextEdits, TextMark};
+    if text.len() > TextEdits::MAX_BYTES || marks.len() > TextEdits::MAX_MARKS {
+        return None;
+    }
+    let text = std::str::from_utf8(text).ok()?;
+    let replacements = std::str::from_utf8(replacements).ok()?;
+    let marks = marks
+        .iter()
+        .map(|mark| {
+            let replacement = if mark.replacement_end < mark.replacement_start {
+                None
+            } else {
+                Some(replacements.get(mark.replacement_start..mark.replacement_end)?)
+            };
+            Some(TextMark {
+                offset: mark.offset,
+                length: mark.length,
+                replacement,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let edits = TextEdits::new(text, &marks)?;
+    let mut output = Vec::with_capacity(4 * (1 + edits.units.len() + 2 * edits.ranges.len()));
+    number(&mut output, edits.units.len())?;
+    for unit in edits.units {
+        number(&mut output, unit.into())?;
+    }
+    for range in edits.ranges {
+        match range {
+            Some(range) => {
+                number(&mut output, range.start)?;
+                number(&mut output, range.end)?;
+            }
+            None => output.extend([255; 8]),
+        }
+    }
+    Some(output)
+}
+
+pub(crate) fn field_runs(
+    text: &[u8],
+    starts: &[i64],
+    backwards: &[i64],
+) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(text).ok()?;
+    // Negative starts are already reached at byte zero in Swift.
+    let starts: Vec<_> = starts
+        .iter()
+        .map(|&start| usize::try_from(start.max(0)).unwrap_or(usize::MAX))
+        .collect();
+    let mut backwards = backwards
+        .iter()
+        .map(|&byte| usize::try_from(byte).unwrap_or(0))
+        .peekable();
+    let runs = loom_text_tools::FieldTextRuns::new(text, &starts, |_, bytes| {
+        while backwards.next_if(|&byte| byte < bytes.start).is_some() {}
+        backwards.next_if_eq(&bytes.start).is_some()
+    });
+    let mut output = Vec::new();
+    for (index, run) in runs.runs().enumerate() {
+        let (offset, units) = runs.run_units(index)?;
+        for value in [
+            run.line,
+            run.bytes.start,
+            run.bytes.end,
+            offset,
+            usize::from(run.joins_previous)
+                | (usize::from(run.is_backwards) << 1)
+                | (usize::from(run.ends_with_break) << 2),
+            run.characters.len(),
+            run.words.len(),
+        ] {
+            number(&mut output, value)?;
+        }
+        output.extend(run.characters);
+        output.extend(units);
+        output.extend(run.words);
+    }
+    Some(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +216,19 @@ mod tests {
         assert!(!pairs(&old, &new, part, false, &mut matches[..2]));
         assert!(pairs(&old, &new, part, false, &mut matches));
         assert_eq!(matches, [1, 0, 3]);
+    }
+
+    #[test]
+    fn a_batch_finishes_the_word_and_keeps_absolute_offsets() {
+        let text: Vec<_> = "(a.de)(b.de) c.de".encode_utf16().collect();
+        let mut one = [0; 3];
+        let end = link_batch(&text, 0, &mut one);
+        assert_eq!((end, one), (12, [2, 1, 5]));
+        let mut both = [0; 5];
+        assert_eq!(link_batch(&text[..end], 0, &mut both), end);
+        assert_eq!(both, [2, 1, 5, 7, 11]);
+        assert_eq!(link_batch(&text, end, &mut one), text.len());
+        assert_eq!(one, [1, 13, 17]);
     }
 
     #[test]

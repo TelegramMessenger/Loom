@@ -559,25 +559,19 @@ impl World {
             return 0.0;
         }
         let index = self.pairs.find(pair_key(shape_a, shape_b));
-        if index < 0 { 0.0 } else { self.strongest_push(index as usize) }
+        if index < 0 { 0.0 } else { self.contacts.touch(index as usize).push(self.contacts[index as usize].points) }
     }
 
     pub fn visit_contact_impulses(&self, mut visit: impl FnMut(i32, i32, f32)) {
-        for (i, c) in self.contacts.iter().enumerate() {
+        for (c, touch) in self.contacts.touches() {
             if c.flags & (TOUCHING | SENSOR) != TOUCHING || !(self.is_awake(c.body_a) || self.is_awake(c.body_b)) {
                 continue;
             }
-            let impulse = self.strongest_push(i);
+            let impulse = touch.push(c.points);
             if impulse > 0.0 {
                 visit(c.body_a, c.body_b, impulse);
             }
         }
-    }
-
-    fn strongest_push(&self, i: usize) -> f32 {
-        let points = &self.contacts.touch(i).points;
-        let push = |k: usize| if usize::from(self.contacts[i].points) > k { points[k].max_normal_impulse } else { 0.0 };
-        push(0) + push(1)
     }
 
     pub fn solver_stats(&self) -> SolverStats {

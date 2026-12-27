@@ -1,4 +1,5 @@
 use super::Node;
+use loom_runtime::display::Affine;
 use loom_runtime::hashing::Map;
 use std::collections::HashSet;
 
@@ -10,9 +11,39 @@ pub(super) struct Tree {
     pub(super) nodes: Vec<(u64, Node)>,
     pub(super) places: Vec<Place>,
     pub(super) underlays: HashSet<(u64, u64)>,
+    pub(super) exits: Vec<(u64, u32, u32, Affine)>,
+    pub(super) matched: Vec<(u64, u64, u32)>,
+    pub(super) entered: Vec<(u64, loom_motion::element_transition::Pose)>,
+    pub(super) left: Vec<super::leaving::Left>,
+    pub(super) labels: Vec<String>,
+    pub(super) child_lists: Vec<Vec<u64>>,
+    pub(super) stop_lists: Vec<Vec<[f64; 5]>>,
+    pub(super) operand_lists: Vec<Vec<f64>>,
 }
 
 impl Tree {
+    pub(super) fn take_children(&mut self) -> Vec<u64> {
+        self.child_lists.pop().unwrap_or_default()
+    }
+
+    pub(super) fn take_stops(&mut self) -> Vec<[f64; 5]> {
+        self.stop_lists.pop().unwrap_or_default()
+    }
+
+    pub(super) fn take_operands(&mut self) -> Vec<f64> {
+        self.operand_lists.pop().unwrap_or_default()
+    }
+
+    pub(super) fn push_child(&mut self, parent: usize, id: u64) -> Option<()> {
+        let owner = &mut self.nodes.get_mut(parent)?.1;
+        if owner.children.capacity() == 0
+            && let Some(buf) = self.child_lists.pop()
+        {
+            owner.children = buf;
+        }
+        owner.children.push(id);
+        Some(())
+    }
     pub(super) fn root(&self, index: usize) -> Place {
         let key = (u64::MAX, u32::MAX, index as u32);
         (key, self.places.get(index).is_some_and(|place| place.0 == key).then_some(index))
@@ -27,22 +58,47 @@ impl Tree {
         Some(&self.nodes.get(next.places.get(at)?.1?)?.1)
     }
 
-    pub(super) fn find(&self, key: Key, near: usize, all: &mut Option<Map<Key, usize>>) -> Option<usize> {
+    pub(super) fn find(&self, key: Key, near: usize, all: &mut Map<Key, usize>) -> Option<usize> {
         let start = near.saturating_sub(1);
         let mut close = self.places.iter().enumerate().skip(start).take(3);
         if let Some((at, _)) = close.find(|(_, place)| place.0 == key) {
             return Some(at);
         }
-        let all = all.get_or_insert_with(|| {
-            self.places.iter().enumerate().map(|(at, place)| (place.0, at)).collect()
-        });
+        if all.is_empty() {
+            all.extend(self.places.iter().enumerate().map(|(at, place)| (place.0, at)));
+        }
         all.get(&key).copied()
     }
 
     pub(super) fn emptied(mut self) -> Self {
-        self.nodes.clear();
+        self.labels.clear();
+        self.child_lists.clear();
+        self.stop_lists.clear();
+        self.operand_lists.clear();
+        while let Some((_, mut node)) = self.nodes.pop() {
+            if node.style.kind == 9 && (1..=256).contains(&node.name.capacity()) && self.labels.len() < 256 {
+                node.name.clear();
+                self.labels.push(node.name);
+            }
+            if (1..=4096).contains(&node.children.capacity()) && self.child_lists.len() < 512 {
+                node.children.clear();
+                self.child_lists.push(node.children);
+            }
+            if (1..=64).contains(&node.stops.capacity()) && self.stop_lists.len() < 256 {
+                node.stops.clear();
+                self.stop_lists.push(node.stops);
+            }
+            if (1..=256).contains(&node.operands.capacity()) && self.operand_lists.len() < 256 {
+                node.operands.clear();
+                self.operand_lists.push(node.operands);
+            }
+        }
         self.places.clear();
         self.underlays.clear();
+        self.exits.clear();
+        self.matched.clear();
+        self.entered.clear();
+        self.left.clear();
         self
     }
 }
@@ -80,7 +136,7 @@ mod tests {
                 }
             }
             let known = tree(&old);
-            let (mut near, mut all) = (1, None);
+            let (mut near, mut all) = (1, Map::default());
             for key in new {
                 let found = known.find(key, near, &mut all);
                 assert_eq!(found, old.iter().position(|other| *other == key));
@@ -92,13 +148,13 @@ mod tests {
     #[test]
     fn layers_in_the_same_order_need_no_table() {
         let keys: Vec<Key> = (0..50).map(|at| (at, 9, 0)).collect();
-        let (old, mut all) = (tree(&keys), None);
+        let (old, mut all) = (tree(&keys), Map::default());
         for (at, key) in keys.iter().enumerate() {
             assert_eq!(old.find(*key, at, &mut all), Some(at));
         }
-        assert!(all.is_none());
+        assert_eq!(all.capacity(), 0);
         assert_eq!(old.find((50, 9, 0), 50, &mut all), None);
-        assert!(all.is_some());
+        assert_eq!(all.len(), keys.len());
     }
 
     #[test]

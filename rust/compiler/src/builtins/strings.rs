@@ -14,39 +14,10 @@ pub(super) fn entries(value: &Value) -> Value {
     )
 }
 
-pub(super) fn percent(text: &str, mode: &Value) -> Value {
-    let allowed: &[u8] = match mode.as_str() {
-        None if mode.is_null() => b"!$&'()*+,;=@/",
-        Some("path") => b"!$&'()*+,;=@/",
-        Some("segment") => b"!$&'()*+,;=:@",
-        Some("query" | "fragment") => b"!$&'()*+,;=:@/?",
-        Some("host") if text.starts_with('[') && text.ends_with(']') => b"!$&'()*+,;=:[]",
-        Some("host") => b"!$&'()*+,;=",
-        Some("unreserved") => b"",
-        _ => return Value::Null,
-    };
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let path = mode.is_null() || mode.as_str() == Some("path");
-    let mut after_slash = false;
-    let mut out = String::with_capacity(text.len().min(STRING_LIMIT));
-    for b in text.bytes() {
-        if b.is_ascii_alphanumeric()
-            || b"-._~".contains(&b)
-            || allowed.contains(&b)
-            || (path && after_slash && b == b':')
-        {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 15) as usize] as char);
-        }
-        after_slash |= b == b'/';
-        if out.len() > STRING_LIMIT {
-            return Value::Null;
-        }
-    }
-    string(out)
+pub(super) fn percent(text: &str, part: &Value) -> Value {
+    let part = if part.is_null() { Some("path") } else { part.as_str() };
+    part.and_then(|part| loom_strings::percent_encoded(text, part))
+        .map_or(Value::Null, |text| string(text.into_owned()))
 }
 
 pub(super) fn capitalize(text: &str) -> Value {

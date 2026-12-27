@@ -36,15 +36,16 @@ pub enum ListOp<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Extractor {
+pub(super) enum Extractor {
     Id,
     Identity,
     Constant(Value),
+    LocalField(StringId, ExprId, usize),
     Expression(ExprId, usize),
 }
 
 impl Extractor {
-    fn for_slot(doc: &Document<'_>, slot: SlotId, field: Option<&str>) -> Result<Self> {
+    pub(super) fn for_slot(doc: &Document<'_>, slot: SlotId, field: Option<&str>) -> Result<Self> {
         for node in doc.tree.nodes.iter().filter(|n| n.kind == 16) {
             let props = node
                 .properties
@@ -75,7 +76,22 @@ impl Extractor {
             if bound {
                 return Ok(match props.iter().find(|p| p.key == 40).map(|p| p.value) {
                     Some(PropertyValue::Constant(v)) => Self::Constant(v),
-                    Some(PropertyValue::Expression(e)) => Self::Expression(e, node.locals as usize),
+                    Some(PropertyValue::Expression(e)) => {
+                        let code = doc
+                            .program
+                            .expressions
+                            .get(e.0 as usize)
+                            .and_then(|r| r.slice(&doc.program.instructions))
+                            .ok_or(Error::InvalidReference)?;
+                        match code {
+                            [Instruction::Local(at), Instruction::Field(name)]
+                                if *at == node.locals =>
+                            {
+                                Self::LocalField(*name, e, node.locals as usize)
+                            }
+                            _ => Self::Expression(e, node.locals as usize),
+                        }
+                    }
                     _ => Self::Identity,
                 });
             }
@@ -84,20 +100,45 @@ impl Extractor {
     }
 }
 
-struct Keys {
-    extractor: Extractor,
-    scope: Vec<Value>,
-    hashes: RandomState,
-    index: Option<HashMap<u64, usize>>,
+impl Extractor {
+    pub(super) fn reads_only_the_row(&self, doc: &Document<'_>) -> bool {
+        let Self::Expression(expr, base) = *self else { return true };
+        let code = doc.program.expressions[expr.0 as usize].slice(&doc.program.instructions);
+        code.unwrap_or_default().iter().all(|step| match *step {
+            Instruction::Local(at) => at as usize == base,
+            Instruction::Slot(_) | Instruction::Host(..) | Instruction::Apply(..) | Instruction::Each(..) => false,
+            _ => true,
+        })
+    }
+}
+
+pub(super) struct Keys {
+    pub(super) extractor: Extractor,
+    pub(super) scope: Vec<Value>,
+    pub(super) hashes: Option<RandomState>,
+    pub(super) index: Option<HashMap<u64, usize>>,
 }
 
 impl Keys {
-    fn key(&mut self, turn: &mut Turn<'_, '_>, row: Value, index: usize) -> Result<Value> {
+    pub(super) fn key(&mut self, turn: &mut Turn<'_, '_>, row: Value, index: usize) -> Result<Value> {
         turn.budget.charge(1)?;
         match self.extractor {
             Extractor::Id => turn.values().lookup(row, "id"),
             Extractor::Identity => Ok(row),
             Extractor::Constant(v) => Ok(v),
+            Extractor::LocalField(field, expr, base) => match row {
+                Value::Record(id) => turn
+                    .state
+                    .arena
+                    .lookup_record_field(&turn.doc.constants, id, field),
+                _ => {
+                    self.scope.resize(base, Value::Null);
+                    self.scope
+                        .extend_from_slice(&[row, Value::Int(index as i64)]);
+                    turn.state.reads.clear();
+                    turn.eval(expr, &self.scope)
+                }
+            },
             Extractor::Expression(expr, base) => {
                 self.scope.resize(base, Value::Null);
                 self.scope
@@ -108,15 +149,18 @@ impl Keys {
         }
     }
 
-    fn hash(&self, values: Values<'_>, key: Value) -> Result<Option<u64>> {
+    fn hash(&mut self, values: Values<'_>, key: Value) -> Result<Option<u64>> {
         Ok(match key {
             Value::Int(n) => Some(n as u64),
-            Value::String(s) => Some(self.hashes.hash_one(values.key(s)?)),
+            Value::String(s) => {
+                let hashes = self.hashes.get_or_insert_with(RandomState::new);
+                Some(hashes.hash_one(values.key(s)?))
+            }
             _ => None,
         })
     }
 
-    fn matches(
+    pub(super) fn matches(
         &mut self,
         turn: &mut Turn<'_, '_>,
         row: Value,
@@ -130,7 +174,7 @@ impl Keys {
         )
     }
 
-    fn find(
+    pub(super) fn find(
         &mut self,
         turn: &mut Turn<'_, '_>,
         rows: &[Value],
@@ -171,6 +215,12 @@ impl Keys {
     }
 }
 
+pub(super) fn same_item(values: Values<'_>, a: Value, b: Value) -> Result<bool> {
+    Ok(a == b
+        || (std::mem::discriminant(&a) == std::mem::discriminant(&b)
+            && values.equivalent(a, b)?))
+}
+
 impl Turn<'_, '_> {
     pub(super) fn list_ops(
         &mut self,
@@ -205,11 +255,15 @@ impl Turn<'_, '_> {
         let mut keys = Keys {
             extractor: Extractor::for_slot(self.doc, slot, field)?,
             scope: Vec::new(),
-            hashes: RandomState::new(),
+            hashes: None,
             index: None,
         };
         self.budget.charge(list.count as usize)?;
         let old_len = self.values().list(list)?.len();
+        let mut moved = self.state.moved.take_places(slot, field);
+        let follows = !self.state.moved.is_replaced(slot)
+            && keys.extractor.reads_only_the_row(self.doc)
+            && (ops.len() <= 64 || ops.len() * 2 <= old_len);
         let front = ops
             .iter()
             .take(COLLECTION_LIMIT.saturating_sub(old_len))
@@ -217,6 +271,7 @@ impl Turn<'_, '_> {
             .take_while(|(i, op)| matches!(op, ListOp::Insert { at, .. } if *at == *i as i64))
             .count();
         let (prefix, ops) = ops.split_at(front);
+        moved.iter_mut().for_each(|at| *at += front);
         let mut rows = Vec::with_capacity(old_len + front);
         for op in prefix {
             if let ListOp::Insert { record, .. } = op {
@@ -232,6 +287,7 @@ impl Turn<'_, '_> {
                         let i = at.clamp(0, rows.len() as i64) as usize;
                         self.budget.charge(rows.len() - i)?;
                         rows.insert(i, record.value(&self.doc.constants, &mut self.state.arena)?);
+                        moved.iter_mut().filter(|at| **at >= i).for_each(|at| *at += 1);
                         keys.index = None;
                     }
                     continue;
@@ -251,7 +307,10 @@ impl Turn<'_, '_> {
                         .iter()
                         .map(|record| record.value(&self.doc.constants, &mut self.state.arena))
                         .collect::<Result<Vec<_>>>()?;
+                    let added = records.len();
                     rows.splice(at..end, records);
+                    moved.retain(|row| !(at..end).contains(row));
+                    moved.iter_mut().filter(|row| **row >= end).for_each(|row| *row = *row - count + added);
                     keys.index = None;
                     continue;
                 }
@@ -268,6 +327,8 @@ impl Turn<'_, '_> {
                 ListOp::Remove { .. } => {
                     self.budget.charge(rows.len() - i)?;
                     rows.remove(i);
+                    moved.retain(|&at| at != i);
+                    moved.iter_mut().filter(|at| **at > i).for_each(|at| *at -= 1);
                     keys.index = None;
                 }
                 ListOp::Move { to, .. } => {
@@ -278,6 +339,14 @@ impl Turn<'_, '_> {
                             rows[i..=dest].rotate_left(1);
                         } else {
                             rows[dest..=i].rotate_right(1);
+                        }
+                        moved.retain(|&at| at != i);
+                        for at in &mut moved {
+                            *at -= usize::from(*at > i);
+                            *at += usize::from(*at >= dest);
+                        }
+                        if follows {
+                            moved.push(dest);
                         }
                         keys.index = None;
                     }
@@ -314,7 +383,12 @@ impl Turn<'_, '_> {
         if let Some((id, name)) = parent {
             value = self.write_record(id, name, value)?;
         }
-        self.assign(slot, value)
+        if follows {
+            self.state.moved.put_places(slot, field, moved);
+        } else {
+            self.state.moved.replace(slot);
+        }
+        self.put(slot, value)
     }
 }
 

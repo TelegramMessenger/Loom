@@ -353,3 +353,19 @@ fn nan_hue_does_not_shift_the_color() {
     analyzer.analyze(&f, Glyphs::default(), None, &mut out).expect("no hue shift");
     assert_eq!(out[0].ink, [255, 63, 185]);
 }
+
+#[test]
+fn streamed_bands_match_the_full_map_across_an_odd_row_count() {
+    let (width, height, cols, rows) = (385, 521, 64, 65);
+    let n = width * height;
+    let pixels: Vec<_> = (0..4 * n).map(|i| (i / 9) as u8).collect();
+    let info: Vec<_> = (0..n).map(|i| [if i / width < 256 { 65 } else { 190 }, 4, 0, (i / 31) as u8]).collect();
+    let depth: Vec<_> = info.iter().map(|p| p[0] as f32 / 255.).collect();
+    let frame = Frame { width, height, cols, rows, pixels: &pixels, info: &info, depth: &depth, ..Frame::default() };
+    let mut analyzer = Analyzer::default();
+    let mut full = vec![Cell::default(); cols * rows];
+    let mut streamed = full.clone();
+    analyzer.analyze(&frame, Glyphs::default(), None, &mut full).expect("full");
+    analyzer.analyze_cells(&frame, Glyphs::default(), &mut streamed).expect("bands");
+    assert_eq!(streamed, full);
+}

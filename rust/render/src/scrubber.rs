@@ -57,5 +57,7 @@ fn named(
         inline_emoji: false,
         original_colors: false,
         asked: None,
+        optional: false,
+        bitmap: false,
     })
 }

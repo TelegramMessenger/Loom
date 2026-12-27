@@ -1,4 +1,5 @@
 pub(crate) mod fills;
+pub(crate) mod pictures;
 use super::*;
 use loom_raster_3d::SpriteLayer;
 use loom_shader_program::{Kind, Machine, PlacedLayer, Placement, Program, Target, Value as Input};
@@ -96,8 +97,8 @@ pub(crate) struct Sprites {
     count: usize,
     front: bool,
     args: [V4; 8],
-    fragment: Arc<Program>,
-    placer: Arc<Program>,
+    fragment: Option<Machine<8>>,
+    placer: Option<Machine<8>>,
 }
 impl Sprites {
     pub(super) fn read(
@@ -109,13 +110,15 @@ impl Sprites {
         let count =
             r.float("instances", 0.)
                 .clamp(0., if trust == Trust::App { 16384. } else { 512. }) as usize;
+        let fragment = programs.lookup(r.values, r.text("name")?, Kind::Instance)?;
+        let placer = programs.lookup(r.values, r.text("place")?, Kind::Place)?;
         Some(Self {
             order,
             count,
             front: r.text("depth") != Some("back"),
             args: arguments(r),
-            fragment: programs.lookup(r.values, r.text("name")?, Kind::Instance)?,
-            placer: programs.lookup(r.values, r.text("place")?, Kind::Place)?,
+            fragment: Machine::<8>::new(&fragment).ok(),
+            placer: Machine::<8>::new(&placer).ok(),
         })
     }
 }
@@ -149,10 +152,10 @@ pub(crate) fn draw(
         {
             continue;
         }
-        let Ok(mut fragment) = Machine::<8>::new(&s.fragment) else {
+        let Some(mut fragment) = s.fragment.clone() else {
             continue;
         };
-        let Ok(mut placer) = Machine::<8>::new(&s.placer) else {
+        let Some(mut placer) = s.placer.clone() else {
             continue;
         };
         let layer = &mut layers[usize::from(s.front)];

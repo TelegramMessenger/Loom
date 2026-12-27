@@ -89,6 +89,14 @@ impl Painter<'_> {
     ) -> Result<(), Error> {
         let page = self.layout.ok_or(Error::Resource)?;
         let (titles, rtl) = page.segment_titles(element).ok_or(Error::Resource)?;
+        let shape = BoxShape {
+            frame,
+            radii: [(frame.height / 2.) as f32; 4],
+            smooth: false,
+        };
+        if let Some(back) = page.paint(element).background.shown() {
+            fill(batch, canvas, shape, page.theme.rgba(back))?;
+        }
         if titles.labels.is_empty() {
             return Ok(());
         }
@@ -113,6 +121,7 @@ impl Painter<'_> {
             .theme
             .token(if titles.white { "white" } else { "text" });
         let offset = self.scene.segment_offset(page, element);
+        let icons = self.scene.segment_icons(page, element);
         let draw = |batch: &mut Batch<'_>| {
             if let Some(pill) = self.scene.selection_pill(page, element, &layout) {
                 let mut wash = ink;
@@ -135,12 +144,15 @@ impl Painter<'_> {
                 let frame =
                     |icon| place(titles.contents(&layout, tab, label.size, placed, scale, icon));
                 label.draw(batch, canvas, frame(None), packed(ink, 1.))?;
-                for (index, _) in titles.icons.get(tab).into_iter().flatten().enumerate() {
+                for (index, icon) in icons.iter().enumerate() {
+                    if icon.tab != tab || icon.opacity <= 0. {
+                        continue;
+                    }
                     batch.spend(1)?;
-                    let Some(asset) = self.frame.resources.segment_icon(element, tab, index) else {
+                    let Some(asset) = self.frame.resources.segment_icon(element, index) else {
                         continue;
                     };
-                    let image = frame(Some(index));
+                    let image = frame(Some(icon));
                     drawing.prepare(
                         super::Picture {
                             handle: asset.handle,
@@ -151,7 +163,7 @@ impl Painter<'_> {
                             },
                             image,
                             tint: asset.tint,
-                            opacity: canvas.alpha as f32,
+                            opacity: (canvas.alpha * icon.opacity) as f32,
                             grows: asset.grows,
                         },
                         loom_render::placement::Placement::Fit,
@@ -170,11 +182,7 @@ impl Painter<'_> {
             super::clipped(
                 batch,
                 canvas,
-                BoxShape {
-                    frame,
-                    radii: [(frame.height / 2.) as f32; 4],
-                    smooth: false,
-                },
+                shape,
                 draw,
             )
         } else {

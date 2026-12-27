@@ -1,4 +1,4 @@
-use super::{ChartKind, ChartSource, ChartStage, Values};
+use super::{ChartKind, Charts, ChartSource, ChartStage, Values};
 use crate::{
     display::Stage, hashing::Map, layout::tree::Tree, session::EvaluatedProperty, values::Result,
 };
@@ -47,8 +47,9 @@ pub(super) fn scales(
     right: Option<Span>,
     height: f64,
     visible: [bool; 2],
+    percent: bool,
 ) -> (VerticalScale, Option<VerticalScale>) {
-    let left = vertical_scale(left, height, false);
+    let left = vertical_scale(left, height, percent);
     if let Some(right) = right {
         let (a, b) = align_scales(
             left,
@@ -103,8 +104,11 @@ impl StepScales {
     pub(crate) fn forget(&mut self, element: u32) {
         self.tracks.remove(&element);
     }
-    pub(crate) fn update(&mut self, element: u32, values: Values<'_>, props: &[EvaluatedProperty]) {
-        let axes = ChartSource::read(values, props).and_then(|s| s.target());
+    pub(crate) fn update(&mut self, element: u32, values: Values<'_>, props: &[EvaluatedProperty], charts: &Charts) {
+        let axes = ChartSource::read(values, props).and_then(|mut s| {
+            s.choose(charts, element);
+            s.target()
+        });
         if let Ok(Some(axes)) = axes {
             self.tracks
                 .entry(element)
@@ -126,7 +130,7 @@ impl StepScales {
             let axes = track.axes;
             let height =
                 (tree.n(element).frame.height - if axes.header { 75. } else { 47. }).max(1.);
-            let (left, right) = scales(axes.left, axes.right, height, axes.visible);
+            let (left, right) = scales(axes.left, axes.right, height, axes.visible, false);
             let target = Shown {
                 left: left.range(),
                 right: right.map(|r| r.range()),

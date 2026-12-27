@@ -27,7 +27,7 @@ extension TextSystem {
         }
     }
 
-    static func naturalSymbolSize(_ element: Element) -> CGSize? { nil }
+    static func naturalSymbolSize(_ style: borrowing Style, font: FontSpec) -> CGSize? { nil }
 }
 
 extension LoomMultilineField {

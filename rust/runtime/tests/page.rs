@@ -9,7 +9,7 @@ use loom_runtime::{
     },
     model::{Trust, Value},
     page::{Page, Scroll, Surface},
-    session::{Event, OpenError, Session},
+    session::{Event, HostRows, OpenError, Session},
     values::Error,
 };
 
@@ -58,6 +58,213 @@ fn surface() -> Surface {
         accessibility: true,
         ..Surface::default()
     }
+}
+
+#[test]
+fn accessibility_press_prefers_the_app_action_and_falls_back_to_tap() {
+    use loom_runtime::{controls::actions::Tap, model::SlotId, page::AccessAction, session::Input};
+
+    let hex = concat!(
+        "4c4f4f4d0900070006726573756c740864697361626c6564046275737904426f74680354",
+        "61700a5072657373206f6e6c790000030103000201030100060100030201000304010101",
+        "010102010003060100030804010000000100000101000004010000050403000500000504",
+        "230300df03013a010203050300030002000005052303020003000200000506df03030000",
+        "000003000102030000070000",
+    );
+    let data: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let surface = surface();
+    let row = |page: &Page<'_>, label: &str| {
+        let view = page.snapshot().unwrap();
+        let index = view
+            .access
+            .iter()
+            .position(|node| node.label == label)
+            .unwrap();
+        (view.revision, u32::try_from(index).unwrap())
+    };
+    let press = |page: &mut Page<'_>, host: &mut Host, (revision, row)| {
+        page.accessibility_action(revision, row, AccessAction::Press, Tap::default(), host)
+            .unwrap()
+    };
+    let result = |page: &Page<'_>| page.snapshot().unwrap().session.state()[0];
+
+    for trust in [Trust::Untrusted, Trust::User] {
+        let mut page = Page::open_bytes(&data, trust, &[], &[], surface, &mut host).unwrap();
+        let both = row(&page, "Both");
+        assert!(press(&mut page, &mut host, both));
+        assert_eq!(result(&page), Value::Int(1));
+    }
+
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let stale = row(&page, "Both");
+    let tap = row(&page, "Tap");
+    assert!(press(&mut page, &mut host, tap));
+    assert!(!press(&mut page, &mut host, stale));
+    assert_eq!(result(&page), Value::Int(3));
+
+    for flag in [SlotId(1), SlotId(2)] {
+        let enabled = Event::Set(flag, Input::Bool(true));
+        page.step(&[enabled], &[], surface, &mut host).unwrap();
+        let both = row(&page, "Both");
+        assert!(!press(&mut page, &mut host, both));
+        assert_eq!(result(&page), Value::Int(3));
+        let cleared = Event::Set(flag, Input::Bool(false));
+        page.step(&[cleared], &[], surface, &mut host).unwrap();
+    }
+
+    let both = row(&page, "Both");
+    assert!(press(&mut page, &mut host, both));
+    assert_eq!(result(&page), Value::Int(2));
+    let authored = row(&page, "Press only");
+    assert!(press(&mut page, &mut host, authored));
+    assert_eq!(result(&page), Value::Int(4));
+}
+
+#[test]
+fn an_accessibility_adjust_handler_receives_the_direction_before_the_default_step() {
+    use loom_runtime::{
+        access::Role, controls::actions::Tap, model::SlotId, page::AccessAction, session::Input,
+    };
+
+    let hex = concat!(
+        "4c4f4f4d09000e0006726573756c740576616c756505706c61696e0473746570036f6666",
+        "0777616974696e6706437573746f6d0f417574686f72656420736c696465720c506c6169",
+        "6e20736c69646572034f6e650354776f0554687265650e417574686f7265642073746570",
+        "730000060103000204000000000000e03f0304000000000000e03f04030205010601000a",
+        "010200030100000302060003010000030406010101040101050301000003140600030100",
+        "00032806010101030301000003c801060003010000039003060103010700010000010100",
+        "000201070001000005010000060107000100000801000009051100060a0003280b000328",
+        "31000507ff03003a0103030504000a00062502011f000300200003028000040000000000",
+        "00d03f31000508ff0301000a00052502021f00030020000302800004000000000000d03f",
+        "31000509001600041e010741000603050a050b050c3100050dff03020000000004000102",
+        "03040000070000",
+    );
+    let data: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let surface = surface();
+    let row = |page: &Page<'_>, label: &str| {
+        let view = page.snapshot().unwrap();
+        let (index, node) = view
+            .access
+            .iter()
+            .enumerate()
+            .find(|(_, node)| node.label == label)
+            .unwrap();
+        assert_eq!(node.role, Role::Slider);
+        (view.revision, u32::try_from(index).unwrap())
+    };
+    let adjust = |page: &mut Page<'_>, host: &mut Host, (revision, row), direction| {
+        page.accessibility_action(revision, row, direction, Tap::default(), host)
+            .unwrap()
+    };
+    let (up, down) = (AccessAction::Increment, AccessAction::Decrement);
+    for trust in [Trust::App, Trust::User, Trust::Untrusted] {
+        let mut page = Page::open_bytes(&data, trust, &[], &[], surface, &mut host).unwrap();
+        for (label, increment, decrement) in [
+            ("Custom", 1, -1),
+            ("Authored slider", 9, -11),
+            ("Authored steps", 89, -111),
+        ] {
+            let first = row(&page, label);
+            assert!(adjust(&mut page, &mut host, first, up), "increment {label}");
+            assert!(!adjust(&mut page, &mut host, first, down), "stale {label}");
+            assert_eq!(
+                page.snapshot().unwrap().session.state()[0],
+                Value::Int(increment)
+            );
+            let current = row(&page, label);
+            assert!(
+                adjust(&mut page, &mut host, current, down),
+                "decrement {label}"
+            );
+            assert_eq!(
+                page.snapshot().unwrap().session.state()[0],
+                Value::Int(decrement)
+            );
+        }
+        let normal = row(&page, "Plain slider");
+        {
+            use loom_runtime::access::{ControlAction::Slider, control_actions};
+            let snapshot = page.snapshot().unwrap();
+            let slider = snapshot.access[normal.1 as usize].instance;
+            let offered = control_actions(snapshot.session, snapshot.layout, slider).unwrap();
+            assert!(matches!(offered.as_slice(), [Slider(true), Slider(false)]));
+        }
+        assert!(adjust(&mut page, &mut host, normal, up));
+        assert_eq!(
+            page.snapshot().unwrap().session.state()[..4],
+            [
+                Value::Int(-111),
+                Value::Double(0.5),
+                Value::Double(0.75),
+                Value::Int(1)
+            ]
+        );
+        for slot in [SlotId(4), SlotId(5)] {
+            page.step(
+                &[Event::Set(slot, Input::Bool(true))],
+                &[],
+                surface,
+                &mut host,
+            )
+            .unwrap();
+            let disabled = row(&page, "Custom");
+            assert!(!adjust(&mut page, &mut host, disabled, up));
+            assert_eq!(
+                page.snapshot().unwrap().session.state()[0],
+                Value::Int(-111)
+            );
+            page.step(
+                &[Event::Set(slot, Input::Bool(false))],
+                &[],
+                surface,
+                &mut host,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn accessibility_adjust_keeps_its_direction_when_the_tap_shares_the_action() {
+    use loom_runtime::{controls::actions::Tap, page::AccessAction};
+
+    let hex = concat!(
+        "4c4f4f4d0400060003696e630364656303746170054c6576656c06736c69646572000000",
+        "010102000201070001040100010402000104030001030005000005043100050445000505",
+        "ff0300230300000000000700",
+    );
+    let data: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let at = page.snapshot().unwrap();
+    assert_eq!(at.access[0].label, "Level");
+    let revision = at.revision;
+    assert!(
+        page.accessibility_action(
+            revision,
+            0,
+            AccessAction::Increment,
+            Tap::default(),
+            &mut host
+        )
+        .unwrap()
+    );
+    let at = page.snapshot().unwrap();
+    let [Effect::Emit { name, .. }] = at.session.effects() else {
+        panic!("expected one direction-specific event");
+    };
+    assert_eq!(at.session.values().string(*name).unwrap(), "inc");
 }
 
 #[test]
@@ -637,6 +844,11 @@ fn focused_editor_draws_preedit_without_committing_and_restarts_the_clock() {
         .unwrap();
     assert_eq!(label.text, "文字");
     assert_eq!(view.layout.content(view.session, instance).unwrap().0, "ab");
+    let mut buffer = String::from("previous value");
+    let storage = buffer.as_ptr();
+    view.layout.content_into(view.session, instance, &mut buffer).unwrap();
+    assert_eq!(buffer, "ab");
+    assert_eq!(buffer.as_ptr(), storage);
     let edit = TextEdit::new("ab", 0, false);
     surface.now = 1.1;
     let (view, _) = page
@@ -782,6 +994,84 @@ fn a_view_of_the_host_decides_the_height_of_its_place() {
 }
 
 #[test]
+fn a_zoomed_window_stands_its_views_on_pixels() {
+    use loom_runtime::display::Grid;
+    let hex = "4c4f4f4d0400020008696e66696e6974790000000000061100020b0003500d000501001100020b0003500d00050100010002010003000d0005010200011100020a0003280b000328000200020b0003660d0005010103000002010003000d0005010202040500000700";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let window = |factor, backing| Surface {
+        viewport: Size { width: 301., height: 200. },
+        grid: Grid { factor, backing },
+        ..Surface::default()
+    };
+    let places = |page: &Page| {
+        let shown = page.snapshot().unwrap().layout;
+        let [row, share, middle] = [1, 3, 5].map(|at| shown.layout.n(shown.element(at).unwrap()).frame);
+        [row.y, share.x, share.width, middle.x, middle.y]
+    };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], window(1., 1.), &mut host).unwrap();
+    for (factor, backing, expected) in [
+        (1., 2., [54., 150., 151., 140., 15.]),
+        (1.25, 1., [54.4, 150.4, 150.4, 140., 15.2]),
+        (1.5, 1., [54., 150., 226. / 1.5, 140., 23. / 1.5]),
+        (1.25, 2., [54.4, 150.4, 150.4, 140.4, 15.2]),
+        (1., 1., [54., 150., 151., 140., 15.]),
+    ] {
+        let next = window(factor, backing);
+        page.step(&[], &[], next, &mut host).unwrap();
+        let opened = Page::open_bytes(&data, Trust::App, &[], &[], next, &mut host).unwrap();
+        assert_eq!([places(&page), places(&opened)], [expected; 2], "{factor} {backing}");
+    }
+}
+
+#[test]
+fn a_legend_is_as_high_as_the_rows_of_its_chips() {
+    use loom_runtime::{layout::tree::Kind, model::SlotId, session::Input};
+
+    struct Letters;
+    impl AccessHost for Letters {}
+    impl TextHost for Letters {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer { size: Size::default(), reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+        fn segment_width(&mut self, title: &str, _: f32) -> Option<f64> {
+            let width = |letter| match letter {
+                'W' | 'M' => 13.,
+                'i' | 'l' | ' ' => 4.,
+                _ => 7.,
+            };
+            Some(title.chars().map(width).sum())
+        }
+    }
+    let hex = include_str!("fixtures/chart-legend.txt").trim();
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let surface = Surface { viewport: Size { width: 300., height: 480. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Letters).unwrap();
+    let heights = |page: &Page| {
+        let nodes = &page.snapshot().unwrap().layout.layout.tree.nodes;
+        let charts = nodes.iter().filter(|n| matches!(n.kind, Kind::Chart | Kind::ChartLegend));
+        charts.map(|n| n.frame.height).collect::<Vec<_>>()
+    };
+    assert_eq!(heights(&page), [68., 30., 338.]);
+    for (names, height) in [
+        (["iiiiiiiiii", "llllllllll"], 30.),
+        (["WWWWWWWWWW", "llllllllll"], 30.),
+        (["WWWWWWWWWW   ", "llllllllll"], 30.),
+        (["WWWWWWWWWWWWWWWWWWWWWWWWW", "l"], 68.),
+        (["😀WWWWWWWWWWWWWWWWWWWWWWWW", "l"], 68.),
+    ] {
+        let names = names.map(|name| [("name", Input::Text(name))]);
+        let series = names.each_ref().map(|name| Input::Record(name));
+        let named = Event::Set(SlotId(0), Input::List(&series));
+        page.step(&[named], &[], surface, &mut Letters).unwrap();
+        assert_eq!(heights(&page), [height, 30., 338.]);
+    }
+}
+
+#[test]
 fn a_dragged_pager_shows_the_neighbor_and_glides_back_when_it_is_let_go() {
     use loom_runtime::layout::tree::Kind;
     let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
@@ -810,4 +1100,279 @@ fn a_dragged_pager_shows_the_neighbor_and_glides_back_when_it_is_let_go() {
     assert!(x > 0. && x < 160., "{x}");
     assert!(!page.step(&[], &[], time(6.), &mut host).unwrap().moves_on);
     assert_eq!(place(&page).1, 0.);
+}
+
+#[test]
+fn a_field_is_as_high_as_the_lines_typed_in_it() {
+    use loom_runtime::{layout::tree::Kind, model::SlotId, session::{EvaluatedProperty, Input, Session}};
+
+    struct Lines;
+    impl AccessHost for Lines {}
+    impl TextHost for Lines {
+        fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+            let limit = if item.line_limit > 0 { item.line_limit as usize } else { usize::MAX };
+            let height = item.text.lines().count().min(limit) as f64 * 16.;
+            TextAnswer { size: Size { width, height }, reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+        fn field_prompt(&mut self, item: TextItem<'_>, width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
+            Some(self.text(item, width))
+        }
+    }
+    let hex = "4c4f4f4d04000900056472616674074d65737361676505410a420a4305486f75727302310a020a68084f6e65206c696e65076c656164696e67000101050000000005090003210005022502001b00030a00090004210005032502001b0003049700030000090005210005042502001b00030aa6000505af000506000900022100050725020000000002010003000200050804000102030400000700";
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut surface = surface();
+    surface.viewport.height = 600.;
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    for (draft, heights) in [
+        ("", [28., 60., 60., 28.]),
+        ("a\nb\nc", [60., 60., 92., 28.]),
+        ("1\n2\n3\n4\n5\n6\n7", [92., 60., 92., 28.]),
+        ("a", [28., 60., 60., 28.]),
+        ("a\n\n", [60., 60., 92., 28.]),
+    ] {
+        let event = Event::Set(SlotId(0), Input::Text(draft));
+        let view = page.step(&[event], &[], surface, &mut Lines).unwrap();
+        let nodes = &view.layout.layout.tree.nodes;
+        let shown: Vec<_> = nodes.iter().filter(|n| n.kind == Kind::TextField).map(|n| n.frame.height).collect();
+        assert_eq!(shown, heights, "{draft:?}");
+    }
+}
+
+#[test]
+fn scene_only_skips_flat_display_and_materializes_layers_on_demand() {
+    let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let mut full = Page::open_owned_with_environment(&data, Trust::App, &[], &[], Default::default(), surface(), &mut host).unwrap();
+    let mut scene_only = Page::open_scene_only_with_environment(&data, Trust::App, &[], &[], Default::default(), surface(), &mut host).unwrap();
+    assert!(scene_only.snapshot().unwrap().display.layers.is_empty());
+    assert!(scene_only.snapshot().unwrap().display.drawing().is_some());
+    scene_only.ensure_display().unwrap();
+    assert!(scene_only.snapshot().unwrap().display.drawing().is_some());
+    assert_eq!(
+        scene_only.snapshot().unwrap().display.layers,
+        full.snapshot().unwrap().display.layers
+    );
+    assert_eq!(
+        scene_only.snapshot().unwrap().display.ops,
+        full.snapshot().unwrap().display.ops
+    );
+    let instance = (0..scene_only.snapshot().unwrap().session.instances().len())
+        .find(|&at| {
+            let s = scene_only.snapshot().unwrap();
+            s.layout.element(at).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_runtime::layout::tree::Kind::HScroll)
+        })
+        .unwrap() as u32;
+    let time = |now| Surface { now, ..surface() };
+    full.step(&[], &[Scroll { instance, distance: 160. }], time(1.), &mut host).unwrap();
+    scene_only.step(&[], &[Scroll { instance, distance: 160. }], time(1.), &mut host).unwrap();
+    assert!(scene_only.snapshot().unwrap().display.layers.is_empty());
+    full.step(&[], &[Scroll { instance, distance: -160. }], time(2.), &mut host).unwrap();
+    scene_only.step(&[], &[Scroll { instance, distance: -160. }], time(2.), &mut host).unwrap();
+    assert_eq!(scene_only.slide_targets(), full.slide_targets());
+    scene_only.ensure_display().unwrap();
+    assert_eq!(
+        scene_only.snapshot().unwrap().display.layers,
+        full.snapshot().unwrap().display.layers
+    );
+    assert_eq!(
+        scene_only.snapshot().unwrap().display.ops,
+        full.snapshot().unwrap().display.ops
+    );
+}
+
+#[test]
+fn open_hosted_applies_insets_wallpaper_and_native_loops_in_one_present() {
+    let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let backdrop = (loom_runtime::display::HostWallpaper::Color([0.1, 0.2, 0.3, 1.0]), 3);
+    let mut host = Host::default();
+    let mut two_step = Page::open_scene_only_with_environment(&data, Trust::App, &[], &[], Default::default(), surface(), &mut host).unwrap();
+    two_step.set_native_loops();
+    two_step.set_host_insets(Some([48., 32.])).unwrap();
+    two_step.set_wallpaper(backdrop.0.clone(), backdrop.1);
+    two_step.step(&[], &[], surface(), &mut host).unwrap();
+
+    let mut one_step = Page::open_hosted_with_environment(
+        &data,
+        Trust::App,
+        &[],
+        &[],
+        Default::default(),
+        surface(),
+        Some([48., 32.]),
+        backdrop,
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(one_step.snapshot().unwrap().revision, 1);
+    one_step.ensure_display().unwrap();
+    two_step.ensure_display().unwrap();
+    assert_eq!(
+        one_step.snapshot().unwrap().display.layers,
+        two_step.snapshot().unwrap().display.layers
+    );
+    assert_eq!(
+        one_step.snapshot().unwrap().display.ops,
+        two_step.snapshot().unwrap().display.ops
+    );
+}
+
+#[test]
+fn rows_move_when_no_table_shows_the_page() {
+    use loom_runtime::{display::Step, model::SlotId, session::Input};
+
+    let hex = include_str!("fixtures/table-rows.txt").trim();
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let at = |now| Surface { now, ..surface() };
+    let opened =
+        Page::open_scene_only_with_environment(&data, Trust::App, &[], &[], Default::default(), at(0.), &mut host);
+    let mut page = opened.unwrap();
+    let items = [9, 1, 2, 3].map(Input::Int);
+    page.step(&[Event::Set(SlotId(0), Input::List(&items))], &[], at(1.), &mut host).unwrap();
+    page.step(&[], &[], at(1.5), &mut host).unwrap();
+    let scene = page.snapshot().unwrap().display.drawing().unwrap();
+    let rows = scene.commands.iter().filter_map(|command| match command.step {
+        Step::Fill { shell, .. } => Some(shell.frame.y),
+        _ => None,
+    });
+    let pushed = 20. * loom_motion::Curve::named("easeOut", 1., 0.).progress(0.5);
+    assert_eq!(rows.collect::<Vec<_>>(), [0., pushed, 20. + pushed, 40. + pushed]);
+}
+
+#[test]
+fn host_rows_controls_lazy_realization_and_retirement() {
+    use loom_runtime::{model::SlotId, session::Input};
+    let hex = "4c4f4f4d0900070004726f7773016b0168072363633333323208696e66696e69747906626f74746f6d0000010106000003010100020200030202020003030004110003110005040b01020d0005050010000327010028010122050201000d00010100030001010c0003550005060d0005050f0005050102030000070000";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let rows_data: Vec<[(&str, Input<'_>); 2]> = (0..2000)
+        .map(|i| [("k", Input::Int(i)), ("h", Input::Double(40.0))])
+        .collect();
+    let rows_inputs: Vec<Input<'_>> = rows_data.iter().map(|r| Input::Record(r)).collect();
+    let initial = [(SlotId(0), Input::List(&rows_inputs))];
+    let mut host = Host::default();
+    let mut page = Page::open_hosted_with_chunks(
+        &data,
+        Trust::App,
+        &initial,
+        None,
+        &[],
+        Default::default(),
+        surface(),
+        None,
+        vec![HostRows { node: 1, range: 1985..2000, retained: vec![] }],
+        (loom_runtime::display::HostWallpaper::Plain, 0),
+        &mut host,
+    )
+    .unwrap();
+    let list_id = page.snapshot().unwrap().session.instances().iter().find(|i| i.node.0 == 1).unwrap().identity;
+    assert_eq!(page.snapshot().unwrap().session.lazy_rows(list_id), Some((2000, 1985..2000)));
+    page.set_host_rows(vec![HostRows { node: 1, range: 1960..1980, retained: vec![1940] }]);
+    page.step(&[], &[], surface(), &mut host).unwrap();
+    assert_eq!(page.snapshot().unwrap().session.lazy_rows(list_id), Some((2000, 1960..1980)));
+    assert_eq!(page.snapshot().unwrap().session.retained_rows(list_id), Some(&[1940][..]));
+    page.set_host_rows(vec![HostRows { node: 1, range: 0..0, retained: vec![] }]);
+    page.step(&[], &[], surface(), &mut host).unwrap();
+    assert_eq!(page.snapshot().unwrap().session.lazy_rows(list_id), Some((2000, 0..0)));
+    assert_eq!(page.snapshot().unwrap().session.retained_rows(list_id), Some(&[][..]));
+}
+
+#[test]
+fn what_stands_with_its_clock_asks_for_no_frames() {
+    use loom_runtime::session::Input;
+    let hex = include_str!("fixtures/clocks-apart.txt").trim_end();
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let time = |now| Surface { now, ..surface() };
+    for name in ["roll", "travel"] {
+        let mut host = Host::default();
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], time(1.), &mut host).unwrap();
+        page.step(&[Event::Handler("still", &[])], &[], time(1.1), &mut host).unwrap();
+        page.step(&[Event::Handler(name, &[])], &[], time(1.2), &mut host).unwrap();
+        assert!(page.step(&[], &[], time(3.), &mut host).unwrap().moves_on, "{name}");
+        page.step(&[Event::Handler("run", &[Input::Int(0)])], &[], time(3.1), &mut host).unwrap();
+        assert!(!page.step(&[], &[], time(4.), &mut host).unwrap().moves_on, "{name}");
+        let runs = page.step(&[Event::Handler("run", &[Input::Int(100)])], &[], time(4.1), &mut host).unwrap();
+        assert!(runs.moves_on, "{name}");
+        page.step(&[Event::Handler("run", &[Input::Int(0)])], &[], time(4.2), &mut host).unwrap();
+        for (at, handler) in ["rest", "clock"].into_iter().enumerate() {
+            let rests = page.step(&[Event::Handler(handler, &[])], &[], time(4.3 + at as f64), &mut host).unwrap();
+            assert!(!rests.moves_on, "{name} {at}");
+        }
+    }
+}
+
+#[test]
+fn a_secure_field_with_the_focus_holds_dots_and_never_the_letters() {
+    use loom_runtime::{
+        controls::{
+            batch::{Input, TimedInput},
+            field::TextEdit,
+            field_display::FieldUpdate,
+            field_label::FieldLabel,
+        },
+        layout::tree::Kind,
+        model::SlotId,
+        session::Input as State,
+    };
+    let hex = include_str!("fixtures/secure-field.txt").trim_end();
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let field = |page: &Page<'_>| {
+        let view = page.snapshot().unwrap();
+        let at = view.session.instances().iter().position(|i| i.kind == Kind::TextField as u8).unwrap();
+        (at as u32, view.session.instances()[at].identity)
+    };
+    let (instance, identity) = field(&page);
+    let mut typed = TextEdit::new("q\u{301}👩‍👧Zж", 0, false);
+    let length = typed.length();
+    let mut composed = typed.clone();
+    composed.mark("語", None);
+    let mut shown = |edit: Option<&TextEdit>, text: &str| {
+        let field = edit.map(|edit| Input::Field(FieldUpdate { identity, edit, key_window: true }));
+        let inputs: Vec<_> = [Input::Focus(Some(instance))].into_iter().chain(field).map(|event| TimedInput { time: 0., event }).collect();
+        let state = [Event::Set(SlotId(0), State::Text(text))];
+        let (view, _) = page.step_inputs(&state, &inputs, surface(), &mut host, |_, _, _| unreachable!()).unwrap();
+        let active = &view.layout.active_field(instance).expect("a secure field shows its caret").edit;
+        let layer = view.display.layers.iter().find(|layer| layer.instance == instance).unwrap();
+        let label = FieldLabel::read(view.layout, view.session, layer).unwrap().unwrap().text;
+        let steps: Vec<_> = view.display.drawing().unwrap().commands.iter().map(|command| command.step).collect();
+        let told = format!("{:?} {:?} {steps:?} {:?}", view.display.layers, view.display.ops, view.access);
+        for letters in [label.as_str(), active.text(), active.committed_text(), &told] {
+            assert!(!letters.contains(['q', '👩', '👧', 'Z', 'ж', '語']), "{letters}");
+        }
+        assert!(view.access.iter().any(|node| node.label == "Password" && node.value.is_none()));
+        assert_eq!(label, if text.is_empty() { "Password" } else { active.text() });
+        (label, active.anchor(), active.caret(), active.marked())
+    };
+    let text = typed.text().to_owned();
+    assert_eq!(shown(None, &text), ("••••".into(), 4, 4, None));
+    let places: Vec<_> = (0..=length).map(|unit| {
+        typed.select(length, unit);
+        shown(Some(&typed), &text).2
+    }).collect();
+    assert_eq!(places, [0, 0, 1, 1, 1, 1, 1, 2, 3, 4]);
+    typed.select(2, length);
+    assert_eq!(shown(Some(&typed), &text), ("••••".into(), 1, 4, None));
+    assert_eq!(shown(None, &text), ("••••".into(), 1, 4, None));
+    assert_eq!(shown(Some(&composed), &text), ("•••••".into(), 5, 5, Some(4..5)));
+    assert_eq!(shown(None, "Zж"), ("••".into(), 2, 2, None));
+    assert_eq!(shown(None, "").0, "Password");
+    typed.select(2, length);
+    shown(Some(&typed), &text);
+    let mut switched = |hidden| {
+        let state = [Event::Set(SlotId(1), State::Bool(hidden))];
+        let view = page.step(&state, &[], surface(), &mut host).unwrap();
+        let edit = &view.layout.active_field(instance).unwrap().edit;
+        (edit.text().to_owned(), edit.anchor(), edit.caret())
+    };
+    assert_eq!(switched(false), (text, 2, length));
+    assert_eq!(switched(true), ("••••".into(), 1, 4));
 }

@@ -3,6 +3,7 @@ from effect_reference import extend as effects
 from collider_reference import extend as colliders
 import argparse
 import os
+import platform
 import random
 import struct
 import shutil
@@ -11,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+last_swift = "4c03cdd225645f379c66cf796f33039265b69527"
 parser = argparse.ArgumentParser()
 parser.add_argument("out", type=Path)
 parser.add_argument("--cases", type=int, default=2000)
@@ -24,7 +25,7 @@ rust = out / "target/release/examples/scene_compare"
 
 
 def source(name, start="", end=""):
-    text = (sources / (name + ".swift")).read_text()
+    text = subprocess.check_output(["git", "show", f"{last_swift}:Sources/{name}.swift"], cwd=crate, encoding="utf-8")
     if start:
         text = text[text.index(start):]
     if end:
@@ -37,7 +38,7 @@ def portable(name, *parts):
 
 
 def reference():
-    code = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n" + source("LoomGame/Tilemap") + source("LoomGame/Sprites") + source("LoomGame/PixelArt")
+    code = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n" + source("LoomWorkers/PhysicsBuffer") + "typealias P2Buffer = PhysicsBuffer\n" + source("LoomGame/Tilemap") + source("LoomGame/Sprites") + source("LoomGame/PixelArt")
     code += portable("Tiles2D", "", "extension P2World")
     code += portable("GamePictures2D", "", "extension LoomPhysicsSimulation")
     code += r"""
@@ -138,12 +139,21 @@ def cases():
         yield "p", rng.getrandbits(63), *part, rng.randint(0, 36), rng.randint(0, 32), flip, single(number(rng.random())), single(number(rng.random())), *(rng.choice([0, 1, 2, 3]) | rng.randrange(8) << 29 for _ in range(24))
 
 
+negative_nans = {b"4290772992": b"2143289344", b"18444492273895866368": b"9221120237041090560"}
+if platform.machine().lower() not in ("x86_64", "amd64"):
+    negative_nans = {}
+
+
+def words(line):
+    return line and [negative_nans.get(word, word) for word in line.split(b" ")]
+
+
 def compare(rows):
     data = "".join(" ".join(map(str, row)) + "\n" for row in rows).encode()
     outputs = [subprocess.check_output([p], input=data).splitlines() for p in (swift, rust)]
     for i, row in enumerate(rows):
         a, b = (lines[i] if i < len(lines) else None for lines in outputs)
-        if a is None or a != b:
+        if a is None or words(a) != words(b):
             raise SystemExit(f"input {row}\nSwift {a!r}\nRust {b!r}")
     if any(len(lines) != len(rows) for lines in outputs):
         raise SystemExit("unexpected output count")

@@ -1,4 +1,5 @@
 use super::{Point, swift_max};
+use crate::layout::tree::Kind;
 use crate::model::Frame;
 use std::ops::RangeInclusive;
 
@@ -23,6 +24,15 @@ impl Mode {
             (start + size, start)
         } else {
             (start, start + size)
+        }
+    }
+    pub fn autoscroll(self, p: Point, frame: Frame) -> f64 {
+        let main = self.main(p);
+        let (start, end) = self.bounds(frame);
+        if main < start {
+            main - start
+        } else {
+            swift_max(0., main - end)
         }
     }
     pub fn target(
@@ -183,13 +193,7 @@ impl Drag {
         first && !self.mode.grid && !(self.mode.horizontal && self.mode.hold)
     }
     pub fn autoscroll(&self, p: Point, frame: Frame) -> f64 {
-        let main = self.mode.main(p);
-        let (start, end) = self.mode.bounds(frame);
-        if main < start {
-            main - start
-        } else {
-            swift_max(0., main - end)
-        }
+        self.mode.autoscroll(p, frame)
     }
     pub fn destination(&self, index: isize, mut movable: impl FnMut(usize) -> bool) -> usize {
         let target = (index.max(0) as usize).clamp(*self.range.start(), *self.range.end());
@@ -354,3 +358,15 @@ pub fn actions<'a>(
 #[cfg(test)]
 #[path = "reorder_tests.rs"]
 mod tests;
+
+pub fn row_group(row: u8, parent: u8) -> bool {
+    row == Kind::Group as u8 && parent == Kind::ForEach as u8
+}
+
+pub fn descends(child: Kind) -> bool {
+    matches!(child, Kind::Conditional | Kind::Group | Kind::Bind)
+}
+
+pub fn horizontal(kind: Kind) -> bool {
+    matches!(kind, Kind::HStack | Kind::HScroll | Kind::HList)
+}

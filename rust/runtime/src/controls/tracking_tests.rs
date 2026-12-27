@@ -81,8 +81,10 @@ fn scene(kind: Kind, test: impl FnOnce(&mut Controls, &mut Scene<'_>)) {
         },
         targets: &mut [target],
         sliders: &mut sliders,
+        choices: &[],
         scale: 1.,
         focus_order: &[],
+        focus_left_out: &[],
         root: 0,
     };
     test(&mut Controls::default(), &mut s);

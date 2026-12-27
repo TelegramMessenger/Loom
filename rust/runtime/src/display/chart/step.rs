@@ -6,13 +6,46 @@ use loom_charts::{
     x_label, x_tick_indices,
 };
 
+pub struct Sector {
+    pub series: usize,
+    pub path: loom_vectors::path::Path,
+    pub label: Option<(String, f64, [f64; 2])>,
+}
+
+impl Sector {
+    fn new(area: Frame, slice: loom_charts::PieSlice) -> Option<Self> {
+        let [x, y] = [area.x + area.width / 2., area.y + area.height / 2.];
+        let radius = area.width.min(area.height) / 2.;
+        let reach = radius - radius / 15.;
+        let (start, end) = (slice.start_angle, slice.end_angle);
+        let path = super::super::outline::Traces::path(|pen| {
+            pen.start([x, y]);
+            pen.line([x + reach * start.cos(), y + reach * start.sin()]);
+            super::super::infinite::sweep([x, y], reach, start, end, pen);
+            pen.close();
+        })?;
+        let label = (slice.fraction >= 0.015).then(|| {
+            let angle = (start + end) / 2.;
+            let share = (slice.fraction * 8.).min(1.);
+            let distance = reach * (1. - share / 2.);
+            let size = (4. + (radius / 7. - 4.) * share).ceil().max(1.);
+            let center = [x + distance * angle.cos(), y + distance * angle.sin()];
+            (format!("{}%", slice.percent), size, center)
+        });
+        Some(Self { series: slice.series, path, label })
+    }
+}
+
 pub struct StepChart {
+    pub sectors: Vec<Sector>,
     pub title: String,
     pub zoom: Option<(String, bool)>,
     pub plot: Frame,
     pub colors: Vec<String>,
+    pub bands: Vec<(usize, Vec<loom_charts::Point>)>,
     pub strokes: Vec<(usize, Vec<loom_charts::Point>)>,
     pub dual_axis: bool,
+    pub currency: String,
     pub horizontal: Vec<(f64, String)>,
     pub vertical: Vec<(f64, String, bool, Option<usize>)>,
 }
@@ -128,7 +161,7 @@ impl ChartSource<'_> {
         Ok(loom_charts::VisualStyle::parse(self.option("style")?.unwrap_or("")).is_glass())
     }
 
-    fn zoom_label(&self) -> Result<Option<(String, bool)>> {
+    pub(crate) fn zoom_label(&self) -> Result<Option<(String, bool)>> {
         let zoomed = self.option_value("zoomed")?.unwrap_or(Value::Null);
         if !self.values.truth(zoomed)? {
             return Ok(None);
@@ -141,8 +174,19 @@ impl ChartSource<'_> {
         Ok(Some((format!("‹ {label}"), self.glass()?)))
     }
 
+    pub fn area_fill_alpha(&self) -> Option<f64> {
+        (self.kind == ChartKind::Area).then_some(loom_charts::PlotPlan::FILL_ALPHA)
+    }
+
     pub fn mitered_stroke(&self) -> bool {
         self.kind == ChartKind::Step
+    }
+
+    pub fn uses_bar_grid(&self, dual_axis: bool) -> bool {
+        matches!(
+            self.kind,
+            ChartKind::Bars | ChartKind::StackedBars | ChartKind::Percent
+        ) || (self.kind == ChartKind::Step && !dual_axis)
     }
 
     pub fn step_chart(&self, bounds: Frame, scale: f64, dark: bool) -> Result<Option<StepChart>> {
@@ -153,7 +197,16 @@ impl ChartSource<'_> {
     }
 
     pub fn stroke_chart(&self, bounds: Frame, scale: f64, dark: bool) -> Result<Option<StepChart>> {
-        if !matches!(self.kind, ChartKind::Step | ChartKind::Line) || bounds.width <= 32. {
+        if !matches!(
+            self.kind,
+            ChartKind::Step
+                | ChartKind::Line
+                | ChartKind::Area
+                | ChartKind::StackedArea
+                | ChartKind::Percent
+                | ChartKind::Pie
+        ) || bounds.width <= 32.
+        {
             return Ok(None);
         }
         let data = self.data(1 << 20)?;
@@ -196,7 +249,9 @@ impl ChartSource<'_> {
             };
         }
         let colors = self.series_colors(dark)?;
+        let mut bands = Vec::new();
         let mut strokes = Vec::new();
+        let mut sectors = Vec::new();
         let mut plot = Frame::default();
         ChartPlot {
             shown: self.shown,
@@ -204,15 +259,47 @@ impl ChartSource<'_> {
         }
         .draw(&data, self.kind, &selection, bounds, scale, |area, mark| {
             plot = area;
-            if let ChartMark::Series(series) = mark
-                && let Shape::Line { points, .. } = series.shape
+            if let ChartMark::Pie(slice) = mark
+                && let Some(sector) = Sector::new(area, slice)
             {
-                strokes.push((series.series, points.to_vec()));
+                sectors.push(sector);
+            }
+            if let ChartMark::Series(series) = mark {
+                match series.shape {
+                    Shape::Line { points, .. } => strokes.push((series.series, points.to_vec())),
+                    Shape::Band { points } => bands.push((series.series, points.to_vec())),
+                    Shape::Bars { .. } => {}
+                }
             }
         })
         .map_err(|_| Error::InvalidReference)?;
         if plot.width <= 0. {
             return Ok(None);
+        }
+        let currency = self.option("currency")?.unwrap_or("");
+        let rate = self
+            .option_value("rate")?
+            .and_then(|v| self.values.double(v))
+            .filter(|r| r.is_finite() && *r > 0.);
+        let mut chart = StepChart {
+            sectors,
+            title,
+            zoom: if selection.header {
+                self.zoom_label()?
+            } else {
+                None
+            },
+            plot,
+            colors,
+            bands,
+            strokes,
+            dual_axis: selection.dual_axis,
+            currency: currency.to_owned(),
+            horizontal: Vec::new(),
+            vertical: Vec::new(),
+        };
+        if self.kind == ChartKind::Pie {
+            return Ok(Some(chart));
         }
         let mut indices = Vec::new();
         x_tick_indices(
@@ -227,7 +314,6 @@ impl ChartSource<'_> {
             },
             &mut indices,
         );
-        let mut horizontal = Vec::new();
         let start = data.x_min() - data.leading_interval(self.kind);
         let span = (data.x_max() - start).max(1e-9);
         let low = start + selection.range.lower * span;
@@ -236,27 +322,21 @@ impl ChartSource<'_> {
             let x = data.x()[index];
             let label = x_label(x, format)
                 .text(|t, s| Date::read(self.values, t).map_or_else(String::new, |d| d.format(s)));
-            horizontal.push((plot.x + (x - low) / width * plot.width, label));
+            chart.horizontal.push((plot.x + (x - low) / width * plot.width, label));
         }
         let (left, right) = selection
             .y_range(&data, self.kind, None)
             .map_err(|_| Error::InvalidReference)?;
         let visible = std::array::from_fn(|i| selection.visible.get(i).copied().unwrap_or(true));
-        let (left, right) = super::scale_motion::scales(left, right, plot.height, visible);
-        let currency = self.option("currency")?.unwrap_or("");
-        let mut vertical = Vec::new();
-        for (index, s) in [Some(left), right].into_iter().enumerate() {
-            let Some(s) = s else {
-                continue;
-            };
-            let current = self.shown.and_then(|range| {
-                if index == 0 {
-                    Some(range.left)
-                } else {
-                    range.right
-                }
-            });
-            let ticks = vertical_ticks(s, current.unwrap_or_else(|| s.range()), currency, None);
+        let (left, right) = super::scale_motion::scales(
+            left,
+            right,
+            plot.height,
+            visible,
+            self.kind == ChartKind::Percent,
+        );
+        let mut push_ticks = |ticks: loom_charts::YTicks, is_right: bool| {
+            let index = usize::from(is_right);
             for tick in ticks.ticks {
                 let label = match tick.label {
                     TickLabel::Text(value) => value,
@@ -265,33 +345,32 @@ impl ChartSource<'_> {
                     }
                 };
                 let y = plot.y + plot.height - tick.normalized_y * plot.height;
-                vertical.push((
+                chart.vertical.push((
                     y,
                     label,
-                    index == 1,
-                    (selection.dual_axis && index < colors.len()).then_some(index),
+                    is_right,
+                    (selection.dual_axis && index < chart.colors.len()).then_some(index),
                 ));
             }
+        };
+        let shown_left = self.shown.map_or_else(|| left.range(), |range| range.left);
+        push_ticks(vertical_ticks(left, shown_left, currency, None), false);
+        if !currency.is_empty() && rate.is_some() {
+            push_ticks(vertical_ticks(left, shown_left, currency, rate), true);
+        } else if let Some(s) = right {
+            let shown_right = self
+                .shown
+                .and_then(|range| range.right)
+                .unwrap_or_else(|| s.range());
+            push_ticks(vertical_ticks(s, shown_right, "", None), true);
         }
-        Ok(Some(StepChart {
-            title,
-            zoom: if selection.header {
-                self.zoom_label()?
-            } else {
-                None
-            },
-            plot,
-            colors,
-            strokes,
-            dual_axis: selection.dual_axis,
-            horizontal,
-            vertical,
-        }))
+        Ok(Some(chart))
     }
 }
 
 pub struct StepPreview {
     pub colors: Vec<String>,
+    pub bands: Vec<(usize, Vec<loom_charts::Point>)>,
     pub strokes: Vec<(usize, Vec<loom_charts::Point>)>,
     pub lower: f64,
     pub upper: f64,
@@ -366,7 +445,17 @@ impl ChartSource<'_> {
 
     pub fn stroke_preview(&self, area: Frame, scale: f64, dark: bool) -> Result<Option<StepPreview>> {
         use loom_charts::{PlotInput, PlotLayout, Size, Span, y_range};
-        if !matches!(self.kind, ChartKind::Step | ChartKind::Line) || area.width <= 1. || area.height <= 1. {
+        if !matches!(
+            self.kind,
+            ChartKind::Step
+                | ChartKind::Line
+                | ChartKind::Area
+                | ChartKind::StackedArea
+                | ChartKind::Percent
+                | ChartKind::Pie
+        ) || area.width <= 1.
+            || area.height <= 1.
+        {
             return Ok(None);
         }
         let data = self.data(1 << 20)?;
@@ -374,21 +463,27 @@ impl ChartSource<'_> {
         if selection.stage != ChartStage::Plot || data.is_empty() {
             return Ok(None);
         }
+        let preview_kind = if self.kind == ChartKind::Pie {
+            ChartKind::Percent
+        } else {
+            self.kind
+        };
         let colors = self.series_colors(dark)?;
         let weights: Vec<_> = selection.visible.iter().map(|&v| f64::from(v)).collect();
         let (left, right) = y_range(
             &data,
-            self.kind,
+            preview_kind,
             &selection.visible,
             Some(&weights),
             0..data.len(),
             selection.dual_axis,
         )
         .map_err(|_| Error::InvalidReference)?;
+        let mut bands = Vec::new();
         let mut strokes = Vec::new();
         let input = PlotInput {
             data: &data,
-            kind: self.kind,
+            kind: preview_kind,
             size: Size {
                 width: area.width,
                 height: area.height,
@@ -402,15 +497,16 @@ impl ChartSource<'_> {
             preview: true,
         };
         PlotLayout::default()
-            .paths(&input, |path| {
-                if let Shape::Line { points, .. } = path.shape {
-                    strokes.push((path.series, points.to_vec()));
-                }
+            .paths(&input, |path| match path.shape {
+                Shape::Line { points, .. } => strokes.push((path.series, points.to_vec())),
+                Shape::Band { points } => bands.push((path.series, points.to_vec())),
+                Shape::Bars { .. } => {}
             })
             .map_err(|_| Error::InvalidReference)?;
         let glass = self.glass()?;
         Ok(Some(StepPreview {
             colors,
+            bands,
             strokes,
             lower: selection.range.lower,
             upper: selection.range.upper,

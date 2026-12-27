@@ -58,15 +58,10 @@ pub(crate) fn new() -> LoomBridgeAnswer {
 
 pub(crate) fn find_path(
     id: u64,
-    blocked: Option<&[u8]>,
+    blocked: &[u8],
     question: &LoomGridQuestion,
+    cells: &mut [i32],
 ) -> LoomGridPath {
-    let Some(blocked) = blocked else {
-        return LoomGridPath {
-            state: REFUSED,
-            ..Default::default()
-        };
-    };
     let [from, to] = question.ends();
     let answer = with(id, |Finder { finder, path }| {
         let is_found = finder.find_path(
@@ -80,6 +75,10 @@ pub(crate) fn find_path(
             question.max_expanded,
             path,
         );
+        let found = path.as_flattened();
+        if let Some(cells) = cells.get_mut(..found.len()) {
+            cells.copy_from_slice(found);
+        }
         LoomGridPath {
             expanded: finder.last_expanded(),
             count: path.len(),

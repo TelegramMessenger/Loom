@@ -18,7 +18,7 @@ from pathlib import Path
 from corpus import uses_telegram
 from first_causes import first_cause, page_name, projection_directory, visible
 from picture_catalog import catalog_for
-from swift_frames import cache_path, default_store, populate
+from swift_frames import cache_path, default_store, linked_libraries, populate
 
 
 @contextmanager
@@ -103,7 +103,7 @@ def frame_header(stream, side, step):
 
 def dimensions(header, signature, step, scale, side):
     magic, index, factor, width, height = header
-    if magic != signature or index != step or factor != scale:
+    if magic != signature or index != step or factor != (scale if scale in (1, 2) else scale * 100):
         raise ValueError(f"{side} frame header at step {step}")
     if not (0 < width <= 8192 and 0 < height <= 8192 and width * height <= 16777216):
         raise ValueError(f"{side} dimensions at step {step}: {width}x{height}")
@@ -146,8 +146,8 @@ def compare(left, right, steps, scale, sizes, signature=b"LPX1"):
         width, height = frames[0]
         if scale == 1:
             sizes.append((width, height))
-        elif step < len(sizes) and any(abs(a - 2 * b) > 1 for a, b in zip(frames[0], sizes[step])):
-            raise ValueError(f"inconsistent 2x dimensions at step {step}")
+        elif step < len(sizes) and any(abs(a - scale * b) > 1 for a, b in zip(frames[0], sizes[step])):
+            raise ValueError(f"inconsistent {scale}x dimensions at step {step}")
         first_pixel = None
         solid = True
         for y in range(0, height, 32):
@@ -198,7 +198,7 @@ def projected_ink(source):
     return False
 
 
-def page(row, swift, rust, timeout, corpus, store=None):
+def page(row, swift, rust, timeout, corpus, store=None, libraries=None, scales=(1, 2)):
     bundle = Path(row["bundle"])
     result = dict(page=row["page"], bundle=str(bundle), status="unavailable")
     if not row["recorded"]:
@@ -238,7 +238,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
         document = bundle / "page.loomb"
         code = document.read_bytes() if document.is_file() else b""
         view_size = any(key in code for key in (b"widthState", b"heightState"))
-        measured = any(key in code for key in (b"text.measure", b"text.size", b"text.drawingSize"))
+        measured = any(key in code for key in (b"text.measure", b"text.size", b"text.drawingSize", b"text.clusters"))
     except OSError as exc:
         return dict(result, error=str(exc))
 
@@ -257,7 +257,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
                     shutil.copyfileobj(source, output)
 
         if store:
-            key = cache_path(store, [swift, "pixels", bundle, str(scale)], environment)
+            key = cache_path(store, [swift, "pixels", bundle, str(scale)], environment, libraries)
             cached = key.with_suffix(f".{mode}.gz")
             populate(cached, record)
             if not hosts.exists():
@@ -265,6 +265,32 @@ def page(row, swift, rust, timeout, corpus, store=None):
                     shutil.copyfileobj(source, output)
         else:
             record(None)
+
+    def project_events(folder, environment, hosts):
+        hosts.touch()
+        events = Path(folder) / "steps.gz"
+        with capture([swift, "project", bundle, hosts], timeout, environment) as stream:
+            with gzip.open(events, "wb", compresslevel=1) as output:
+                shutil.copyfileobj(stream, output)
+        return events
+
+    def compare_drawing(scale, sizes, environment, hosts, drawn):
+        start = len(sizes)
+        result = compare_hosts(scale, sizes, environment, hosts, source, drawn)
+        if not drawn and "unrecorded host call " in result.get("error", ""):
+            del sizes[start:]
+            with tempfile.TemporaryDirectory() as folder:
+                captured = Path(folder) / "hosts"
+                drawing_replies(scale, environment, captured, "pixels")
+                retried = compare_drawing(scale, sizes, environment, captured, True)
+                return dict(retried, drawingError=result["error"])
+        if "unsupported event move with coordinates" not in result.get("error", ""):
+            return result
+        del sizes[start:]
+        with tempfile.TemporaryDirectory() as folder:
+            events = project_events(folder, environment, Path(folder) / "projection-hosts")
+            retried = compare_hosts(scale, sizes, environment, hosts, events, drawn)
+            return dict(retried, eventError=result["error"])
 
     def replay(scale, sizes, environment):
         if catalog := environment.get("LOOM_PROOF_PICTURE_CATALOG"):
@@ -288,13 +314,15 @@ def page(row, swift, rust, timeout, corpus, store=None):
                 with tempfile.TemporaryDirectory() as folder:
                     hosts = Path(folder) / "hosts"
                     drawing_replies(scale, environment, hosts, mode)
-                    return compare_hosts(scale, sizes, environment, hosts, source, not view_size)
+                    return compare_drawing(scale, sizes, environment, hosts, not view_size)
             except (OSError, EOFError, ValueError) as exc:
                 return dict(status="unavailable", error=f"{mode}: {exc}")
         if original["status"] != "unavailable":
             return original
         stale_move = "unsupported event move with coordinates" in original["error"]
         drawing = any(word in original["error"] for word in ("host arguments ", "unrecorded host call ", "UnboundFunction("))
+        if measured and ("standard library function" in original["error"] or not view_size and "MissingReply(" in original["error"]):
+            drawing = True
         if not stale_move and not drawing and "MissingReply(" not in original["error"]:
             return original
         del sizes[start:]
@@ -302,16 +330,12 @@ def page(row, swift, rust, timeout, corpus, store=None):
         try:
             with tempfile.TemporaryDirectory() as folder:
                 hosts = Path(folder) / "hosts"
-                events = source
                 if stale_move:
-                    hosts.touch()
-                    events = Path(folder) / "steps.gz"
-                    with capture([swift, mode, bundle, hosts], timeout, environment) as stream:
-                        with gzip.open(events, "wb", compresslevel=1) as output:
-                            shutil.copyfileobj(stream, output)
+                    events = project_events(folder, environment, hosts)
+                    result = compare_hosts(scale, sizes, environment, hosts, events)
                 else:
                     drawing_replies(scale, environment, hosts, mode)
-                result = compare_hosts(scale, sizes, environment, hosts, events, drawing and not stale_move)
+                    result = compare_drawing(scale, sizes, environment, hosts, drawing)
                 return dict(result, projectionError=original["error"])
         except (OSError, EOFError, ValueError) as exc:
             return dict(status="unavailable", error=f"{original['error']}, {mode}: {exc}")
@@ -326,7 +350,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
                     save_frames(stream, output, steps, scale, signature)
 
             if store:
-                cached = cache_path(store, command, environment)
+                cached = cache_path(store, command, environment, libraries)
                 populate(cached, record)
             with ExitStack() as stack:
                 right = stack.enter_context(capture([rust, bundle, hosts, str(scale)], timeout, dict(environment, LOOM_PROOF_DRAWING_HOSTS="1") if drawn else environment, events))
@@ -343,20 +367,21 @@ def page(row, swift, rust, timeout, corpus, store=None):
             return dict(status="unavailable", error=str(exc))
 
     sizes = []
-    for scale in (1, 2):
+    names = [str(scale) for scale in scales]
+    for scale in scales:
         result[str(scale)] = replay(scale, sizes, env)
-    if (all(result[s]["status"] == "equal" for s in ("1", "2"))
-            and any(not result[s]["nonuniformFrames"] for s in ("1", "2"))
+    if (all(result[s]["status"] == "equal" for s in names)
+            and any(not result[s]["nonuniformFrames"] for s in names)
             and projected_ink(source)):
         light_sizes = []
-        for scale in (1, 2):
+        for scale in scales:
             original = result[str(scale)]
             light = replay(scale, light_sizes, dict(env, LOOM_PROOF_WHITE_HOST="1"))
             if light["status"] == "equal":
                 original["whiteHost"] = light
             else:
                 result[str(scale)] = dict(light, host="white", original=original)
-    statuses = {result[s]["status"] for s in ("1", "2")}
+    statuses = {result[s]["status"] for s in names}
     result["status"] = "different" if "different" in statuses else "equal" if statuses == {"equal"} else "unavailable"
     return result
 
@@ -366,7 +391,7 @@ class Difference(Exception):
 
 
 def select_pages(rows, previous, causes, corpus=None):
-    with previous.open() as source:
+    with previous.open(encoding="utf-8") as source:
         prior = {page_name(row["page"]): row for row in map(json.loads, source)
                  if row.get("recorded") is not False}
     selected = []
@@ -417,20 +442,24 @@ def main():
     swift, rust = args.swift.resolve(), args.rust.resolve()
     corpus = args.manifest.resolve().parent
 
+    @functools.cache
+    def libraries():
+        return linked_libraries(swift, os.environ)
+
     def run(row):
-        result = page(row, swift, rust, args.timeout, corpus, args.swift_frames)
+        result = page(row, swift, rust, args.timeout, corpus, args.swift_frames, libraries)
         if row["recorded"] and (label := first_cause(result, Path(row["bundle"]))):
             result["firstCause"] = label
         return result
 
-    with args.manifest.open() as source:
+    with args.manifest.open(encoding="utf-8") as source:
         rows = list(map(json.loads, source))
     if args.cause:
         try:
             rows = select_pages(rows, args.previous, args.cause, corpus)
         except ValueError as error:
             parser.error(str(error))
-    with args.output.open("x", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:
+    with args.output.open("x", encoding="utf-8", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:
         for result in workers.map(run, rows):
             print(json.dumps(result, ensure_ascii=False), file=output)
             counts[result["status"]] += 1

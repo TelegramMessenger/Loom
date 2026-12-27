@@ -263,16 +263,28 @@ pub(crate) fn step(handle: u64, input: &[u8], output: &mut [u8]) -> bool {
                 if output.len() < words_for(held.timeline.running(), count) * 8 {
                     return false;
                 }
-                held.changes.clear();
-                for _ in 0..count {
-                    let Some(change) = words.change() else {
+                match count {
+                    0 => held.timeline.advance(time, &mut held.out),
+                    1 => {
+                        let Some(change) = words.change() else {
+                            return false;
+                        };
+                        held.timeline
+                            .commit(time, std::slice::from_ref(&change), &mut held.out);
+                    }
+                    _ => {
                         held.changes.clear();
-                        return false;
-                    };
-                    held.changes.push(change);
+                        for _ in 0..count {
+                            let Some(change) = words.change() else {
+                                held.changes.clear();
+                                return false;
+                            };
+                            held.changes.push(change);
+                        }
+                        held.timeline.commit(time, &held.changes, &mut held.out);
+                        held.changes.clear();
+                    }
                 }
-                held.timeline.commit(time, &held.changes, &mut held.out);
-                held.changes.clear();
             }
             _ => return false,
         }

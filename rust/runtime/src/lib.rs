@@ -9,10 +9,15 @@ pub mod model;
 pub mod number;
 pub mod values;
 mod operations;
-mod letters;
+pub mod letters;
 mod text_facts;
 mod builtins;
 mod vm;
+#[cfg(feature = "probe")]
+pub mod probe;
+#[cfg(not(feature = "probe"))]
+mod probe;
+pub mod journal;
 pub mod session;
 mod format;
 pub mod span_storage;

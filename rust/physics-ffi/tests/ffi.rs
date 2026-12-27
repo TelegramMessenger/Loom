@@ -581,6 +581,101 @@ fn malformed_protocol_fuzzing_is_safe() {
 }
 
 #[test]
+fn updating_the_previous_snapshot_matches_a_full_read_after_sleep_and_wake() {
+    let h = loom_physics_world_create(ptr::null(), 0);
+    let mut setup = Enc::new();
+    setup.u32(3);
+    for id in 0..3 {
+        setup.u8(WORLD_OP_CREATE_BODY);
+        setup.body_def(if id == 1 { 2 } else { 0 }, [0.0, id as f32, 0.0], id);
+    }
+    world_exec_ok(h, &setup.0);
+
+    let mut snapshot = vec![0; 1];
+    for op in [None, Some(WORLD_OP_SLEEP), None, Some(WORLD_OP_WAKE), None] {
+        let mut batch = Enc::new();
+        batch.u32(if op.is_some() { 2 } else { 1 });
+        if let Some(op) = op {
+            batch.u8(op);
+            batch.i32(1);
+        }
+        batch.u8(WORLD_OP_STEP);
+        batch.f32(1.0 / 60.0);
+        batch.u32(4);
+        batch.u32(SNAP_ALL);
+        let needed = loom_physics_world_update(
+            h, batch.0.as_ptr(), batch.0.len(), snapshot.as_mut_ptr(), snapshot.len(),
+        );
+        let mut full = vec![0; needed];
+        let mut len = 0;
+        let rc = loom_physics_world_read_out(h, full.as_mut_ptr(), full.len(), &mut len);
+        assert_eq!(rc, LOOM_PHYSICS_OK);
+        assert_eq!(needed, len);
+        if snapshot.len() == 1 {
+            snapshot = full;
+        } else {
+            assert_eq!(snapshot, full);
+        }
+    }
+    assert_eq!(loom_physics_world_destroy(h), LOOM_PHYSICS_OK);
+}
+
+#[test]
+fn step_matches_a_fresh_snapshot_when_a_sleeping_body_is_pushed() {
+    use loom_physics::math::V3;
+    use loom_physics::shapes::Geometry;
+    use loom_physics::world_types::{BodyDef, BodyType, WorldDef};
+    use WorldCommand::*;
+
+    let h = world_create(&[], Kernels::default()).unwrap();
+    let run = |commands| {
+        let mut bytes = Vec::new();
+        let status = world_exec_decoded(h, Ok(commands), |out| {
+            bytes.extend_from_slice(out);
+            LOOM_PHYSICS_OK
+        });
+        assert_eq!(status, LOOM_PHYSICS_OK);
+        bytes
+    };
+    run(vec![
+        SetDef(WorldDef {
+            enable_sleep: false,
+            ..WorldDef::default()
+        }),
+        SceneGround(10.0),
+    ]);
+    for (body, body_type) in [(1, BodyType::Kinematic), (2, BodyType::Dynamic)] {
+        run(vec![
+            CreateBody(BodyDef {
+                body_type,
+                position: V3::new(0.0, 5.0 + body as f32 * 0.9, 0.0),
+                ..BodyDef::default()
+            }),
+            AddShape {
+                body,
+                geometry: Geometry::Sphere { radius: 0.5 },
+                def: Default::default(),
+            },
+        ]);
+    }
+    let step = || Step {
+        dt: 1.0 / 60.0,
+        substeps: 4,
+        snapshot_flags: SNAP_ALL,
+    };
+    run(vec![
+        SetLinearVelocity {
+            body: 1,
+            velocity: V3::new(0.0, 0.3, 0.0),
+        },
+        step(),
+    ]);
+    run(vec![Sleep(2), step()]);
+    assert_eq!(run(vec![step()]), run(vec![GetSnapshot(SNAP_ALL)]));
+    assert_eq!(world_destroy(h), LOOM_PHYSICS_OK);
+}
+
+#[test]
 fn world_full_round_trip_and_queries() {
     let mut def = Enc::new();
     def.world_def_default();
@@ -1830,4 +1925,52 @@ fn new_stateless_opcodes_work() {
     assert!((pa[1] - 0.1).abs() < 1e-3);
     assert!((pb[1] - 0.05).abs() < 1e-3);
     assert_eq!(pdd.remaining(), 0);
+}
+
+#[test]
+fn deformable_step_without_colliders_matches_the_general_path() {
+    for kind in 0..5u8 {
+        for pinned in [false, true] {
+            let run = |zero_accelerations: bool| {
+                let mut spec = Enc::new();
+                spec.deformable_spec(kind, [0.0, 0.0, 0.0], [1.0, 1.0, 0.0], 24, false, pinned, 1.2);
+                let mut out = vec![0u8; 8192];
+                let mut out_len = 0;
+                let handle = loom_physics_deformable_create(
+                    spec.0.as_ptr(),
+                    spec.0.len(),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &mut out_len,
+                );
+                assert_ne!(handle, 0);
+                let mut step = Enc::new();
+                step.u32(1);
+                step.u8(DEFORM_OP_STEP);
+                step.u32(4);
+                step.v3(0.0, -9.8, 0.0);
+                step.bool(zero_accelerations);
+                if zero_accelerations {
+                    step.u32(128);
+                    for _ in 0..128 {
+                        step.v3(0.0, 0.0, 0.0);
+                    }
+                }
+                step.u32(0);
+                step.u32(0);
+                step.bool(false);
+                step.bool(true);
+                for edge in [-0.75, -0.75, 0.75, 0.75] {
+                    step.f32(edge);
+                }
+                step.bool(false);
+                step.u32(0);
+                let replies: Vec<Vec<u8>> =
+                    (0..90).map(|_| deform_exec_ok(handle, &step.0)).collect();
+                assert_eq!(loom_physics_deformable_destroy(handle), LOOM_PHYSICS_OK);
+                replies
+            };
+            assert_eq!(run(false), run(true), "kind {kind} pinned {pinned}");
+        }
+    }
 }

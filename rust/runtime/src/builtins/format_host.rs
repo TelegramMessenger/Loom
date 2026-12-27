@@ -238,7 +238,7 @@ pub(crate) fn finish(
             let hi = locale::record(c, arena, &[("seconds", Double(*end))])?;
             arena.list(&[lo, hi])
         }
-        (55..=60 | 66 | 82 | 84 | 85 | 103 | 108, [s @ String(_)]) => {
+        (55..=60 | 66 | 82 | 84 | 85 | 103, [s @ String(_)]) => {
             string(*s)?;
             Ok(*s)
         }

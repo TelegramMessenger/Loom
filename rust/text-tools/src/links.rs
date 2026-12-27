@@ -38,12 +38,24 @@ const fn sorted<const N: usize>(names: [&str; N]) -> [u64; N] {
 
 pub fn links(text: &[u16]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
+    link_batch(text, usize::MAX, |link| found.push(link));
+    found
+}
+
+pub fn link_batch(text: &[u16], limit: usize, mut found: impl FnMut(Range<usize>)) -> usize {
+    let mut count = 0;
     for word in words_with_a_mark(text) {
         if text[word.clone()].iter().any(|&unit| unit >= 0x80 || is(unit, LETTER | SIGN)) {
-            scan(&text[..word.end], word.start, &mut found);
+            scan(&text[..word.end], word.start, &mut |link| {
+                found(link);
+                count += 1;
+            });
+            if count >= limit {
+                return word.end;
+            }
         }
     }
-    found
+    text.len()
 }
 
 fn words_with_a_mark(text: &[u16]) -> impl Iterator<Item = Range<usize>> {
@@ -71,7 +83,7 @@ pub fn has_complete_tail(text: &[u16], range: Range<usize>) -> bool {
 }
 
 fn next_mark(text: &[u16], from: usize) -> Option<usize> {
-    let is_mark = |unit: u16| (unit == DOT) | (unit == COLON) | (unit == AT);
+    let is_mark = |unit: u16| (unit == DOT) | (unit == COLON);
     let (chunks, rest) = text[from..].as_chunks::<32>();
     let plain =
         chunks.iter().take_while(|chunk| !chunk.iter().fold(false, |found, &unit| found | is_mark(unit))).count();
@@ -80,7 +92,8 @@ fn next_mark(text: &[u16], from: usize) -> Option<usize> {
     rest.iter().position(|&unit| is_mark(unit)).map(|i| from + i)
 }
 
-fn scan(units: &[u16], word: usize, found: &mut Vec<Range<usize>>) {
+#[inline]
+fn scan(units: &[u16], word: usize, found: &mut impl FnMut(Range<usize>)) {
     let (mut cursor, mut free, mut name_end) = (word, word, word);
     while cursor < units.len() {
         if host(units, cursor, false).is_none() {
@@ -122,7 +135,7 @@ fn scan(units: &[u16], word: usize, found: &mut Vec<Range<usize>>) {
         };
         if let Some(link) = link {
             free = link.end;
-            found.push(link);
+            found(link);
         }
         cursor = atom.end.max(free);
     }

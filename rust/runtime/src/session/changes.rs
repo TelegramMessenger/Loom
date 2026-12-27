@@ -65,6 +65,7 @@ impl FrameState {
         prior: &mut Self,
         constants: &crate::binary::Constants<'_>,
         fresh: u64,
+        places: &mut HashMap<InstanceId, usize>,
     ) {
         let values = Values {
             constants,
@@ -75,7 +76,6 @@ impl FrameState {
         changed.clear();
         let mut same_shape = self.instances.len() == prior.instances.len()
             && self.properties.len() == prior.properties.len();
-        let mut places: Option<HashMap<InstanceId, usize>> = None;
         let mut next = 0;
         let mut index = 0;
         let mut kept = self.kept.iter().peekable();
@@ -100,10 +100,10 @@ impl FrameState {
                 if current.identity.0 >= fresh {
                     continue;
                 }
-                let places = places.get_or_insert_with(|| {
+                if places.is_empty() {
                     let rest = prior.instances.iter().enumerate().skip(next);
-                    rest.map(|(at, old)| (old.identity, at)).collect()
-                });
+                    places.extend(rest.map(|(at, old)| (old.identity, at)));
+                }
                 let Some(&at) = places.get(&current.identity) else {
                     return;
                 };
@@ -194,6 +194,7 @@ impl Turn<'_, '_> {
                 break;
             }
             batch.sort_by_key(|(s, ..)| s.map(|s| s.0));
+            let written = self.state.written.len();
             for (_, index, action, new, old) in batch {
                 let instance = &self.state.instances[index as usize];
                 self.target = Some(instance.identity);
@@ -210,8 +211,11 @@ impl Turn<'_, '_> {
                 let subscriptions = std::mem::take(&mut self.state.subscriptions);
                 self.sources(None, 0, Some((&subscriptions, None)))?;
             }
+            if self.trust == Trust::App && self.update_tree(written) {
+                break;
+            }
             prior = self.state.observed();
-            self.ids = Identities::resume(self.ids.next(), &self.state.instances, self.values())?;
+            self.ids = Identities::resume(self.ids.next(), &self.state.instances, self.values(), None)?;
             self.prior = None;
             self.before = None;
             self.windows = self
@@ -229,8 +233,21 @@ impl Turn<'_, '_> {
             self.state.locals.clear();
             self.state.properties.clear();
             self.state.dependencies = Default::default();
-            self.build(self.doc.root, None, &[], 0)?;
+            self.build_page()?;
         }
         Ok(())
+    }
+
+    fn update_tree(&mut self, written: usize) -> bool {
+        let mut tree = std::mem::take(&mut *self.state);
+        tree.trade_values(self.state);
+        self.state.written = tree.written[written..].to_vec();
+        let update = self.update_written(&tree);
+        tree.trade_values(self.state);
+        *self.state = tree;
+        let Some(update) = update else { return false };
+        self.state.apply(update, &self.doc.constants);
+        self.state.changed = None;
+        true
     }
 }

@@ -1,0 +1,7 @@
+state changed = false
+ZStack {
+    MetalView("walletAmountGlyph", instances: map(range(changed ? 8 : 30), i => ["glyph": changed ? "C" : "W", "x": i * 4, "y": 2, "width": 4, "height": 8]), textures: [["glyphs": changed ? "Continue" : "Wallet.SendController.Continue"]]).frame(width: 160, height: 20)
+    MetalView("walletCardClear", passes: [["shader": "walletCardBevel", "scale": changed ? [0.25, 0.25] : [0.125, 0.125]]]).frame(width: 160, height: 80)
+    if changed { Rectangle().frame(width: 1, height: 1) }
+    MetalView("aurora", 1).frame(width: 100, height: 50)
+}

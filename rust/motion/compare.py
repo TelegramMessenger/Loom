@@ -3,10 +3,12 @@ import concurrent.futures
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 GRAPHICS = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n"
+LINUX = sys.platform == "linux"
 LAST_SWIFT = "bafc8765e105830cbe12506c0305a81c8ddf7950"
 GONE = ["LoomGeometry/RadialProgressTrack", "LoomGeometry/RadialProgressRingMotion", "LoomCore/RadialProgressModel"]
 PARTS = ["swipe", "momentum", "band", "gesture", "glide", "keyframes", "radial", "linear", "press", "fire"]
@@ -37,7 +39,7 @@ parser.add_argument("--part", choices=PARTS, action="append", help="compare only
 parser.add_argument("--cases", type=int, default=20_000, help="random movements for each model")
 parser.add_argument("--first", type=int, default=0, help="number of the first movement")
 parser.add_argument("--checks", action="store_true", help="build the Rust side with overflow checks and debug assertions")
-parser.add_argument("--measure", action="store_true", help="measure one frame of each model instead of comparing")
+parser.add_argument("--measure", action="store_true", help="measure one frame of each model instead of comparing (CPU time only on Linux)")
 arguments = parser.parse_args()
 crate = Path(__file__).resolve().parent
 sources = crate.parents[1] / "Sources"
@@ -129,14 +131,22 @@ def compare(pool, part):
           f"{endless} have no end, {shortened} lists of keys cut after a minute", flush=True)
 
 
-def cost(program, name, count):
+def cost(program: Path, name: str, count: int) -> tuple[float, float | None, float | None, float]:
+    command = [program, "measure", name, str(count)]
+    if not LINUX:
+        command = ["/usr/bin/time", "-l", *command]
     with tempfile.TemporaryFile("w+") as report:
-        run = subprocess.Popen(["/usr/bin/time", "-l", program, "measure", name, str(count)], text=True, stdout=subprocess.PIPE, stderr=report)
-        total = float(run.stdout.read())
-        _, status, usage = os.wait4(run.pid, 0)
-        run.returncode = status
+        with subprocess.Popen(command, text=True, stdout=subprocess.PIPE, stderr=report) as run:
+            output = run.stdout.read()
+            _, status, usage = os.wait4(run.pid, 0)
+            run.returncode = os.waitstatus_to_exitcode(status)
         report.seek(0)
         text = report.read()
+    if run.returncode:
+        raise SystemExit(f"{name}: {program} exited with status {run.returncode}\n{text.strip()}".rstrip())
+    total = float(output)
+    if LINUX:
+        return usage.ru_utime * 1e9, None, None, total
     cycles, memory = (float(re.search(rf"(\d+)\s+{label}", text)[1]) for label in ("cycles elapsed", "peak memory footprint"))
     return usage.ru_utime * 1e9, cycles, memory, total
 
@@ -148,8 +158,12 @@ def frame_costs(name, count):
             runs[program].append(cost(program, name, count))
             starts[program].append(cost(program, name, 1))
     for program, own in runs.items():
-        nanoseconds, cycles = ((min(run[column] for run in own) - min(run[column] for run in starts[program])) / count for column in (0, 1))
-        yield nanoseconds, cycles, min(run[2] for run in own), own[0][3]
+        nanoseconds = (min(run[0] for run in own) - min(run[0] for run in starts[program])) / count
+        if LINUX:
+            yield nanoseconds, None, None, own[0][3]
+        else:
+            cycles = (min(run[1] for run in own) - min(run[1] for run in starts[program])) / count
+            yield nanoseconds, cycles, min(run[2] for run in own), own[0][3]
 
 
 def measure():
@@ -158,8 +172,11 @@ def measure():
         old, new = frame_costs(name, count)
         if abs(old[3] - new[3]) > 1e-9 * abs(old[3]):
             raise SystemExit(f"{name}: the measured frames differ, {old[3]} and {new[3]}")
-        print(f"{name:<15} {old[0]:>9.1f} {new[0]:>9.1f} {old[1]:>13.0f} {new[1]:>12.0f} {old[1] / new[1]:>6.2f} "
-              f"{old[2] / 1024:>10.0f} {new[2] / 1024:>8.0f}", flush=True)
+        if LINUX:
+            details = f"{'-':>13} {'-':>12} {'-':>6} {'-':>10} {'-':>8}"
+        else:
+            details = f"{old[1]:>13.0f} {new[1]:>12.0f} {old[1] / new[1]:>6.2f} {old[2] / 1024:>10.0f} {new[2] / 1024:>8.0f}"
+        print(f"{name:<15} {old[0]:>9.1f} {new[0]:>9.1f} {details}", flush=True)
 
 
 build()

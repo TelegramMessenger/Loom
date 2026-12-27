@@ -22,10 +22,13 @@ fn together<T: Send>(first: impl FnOnce() -> T, mut second: impl FnMut() -> T + 
 }
 
 fn to_bytes(words: Vec<u32>) -> Option<Vec<u8>> {
+    let length = words.len().checked_mul(4)?;
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(words.len().checked_mul(4)?).ok()?;
-    for word in words {
-        bytes.extend_from_slice(&word.to_le_bytes());
+    bytes.try_reserve_exact(length).ok()?;
+    bytes.resize(length, 0);
+    let (places, _) = bytes.as_chunks_mut::<4>();
+    for (place, word) in places.iter_mut().zip(words) {
+        *place = word.to_le_bytes();
     }
     Some(bytes)
 }
@@ -45,8 +48,8 @@ fn mesh_words(mesh: &Mesh) -> Option<Vec<u32>> {
     words.extend(mesh.lo.map(f32::to_bits));
     words.extend(mesh.hi.map(f32::to_bits));
     for vertex in &mesh.vertices {
-        words.extend(vertex.position.map(f32::to_bits));
-        words.extend([vertex.normal, vertex.color]);
+        let [x, y, z] = vertex.position.map(f32::to_bits);
+        words.extend_from_slice(&[x, y, z, vertex.normal, vertex.color]);
     }
     words.extend_from_slice(&mesh.indices);
     Some(words)

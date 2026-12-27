@@ -1,4 +1,4 @@
-use super::effects::Fields;
+use super::effects::{Fields, key};
 use super::motion::FRAME;
 use super::scene::{Effect, Pen, SceneGradient, Shell, Step, axial};
 use super::theme::{Ink, Rgba, Theme};
@@ -14,7 +14,7 @@ pub struct Shimmer {
     base: Ink,
     shine: Ink,
     fill: Ink,
-    pub outside: Option<Ink>,
+    outside: Option<Ink>,
     area: Option<[f64; 2]>,
     origin: [f64; 2],
     band: f64,
@@ -44,22 +44,19 @@ impl Shimmer {
         };
         let vertical = fields.input("vertical")?.truthy();
         let is_static = fields.input("static")?.truthy();
-        let number = |name| -> Result<Option<f64>> {
-            Ok(fields.find(name)?.and_then(|v| fields.values.double(v)).filter(|v| !v.is_nan()))
+        let area = if let Some(&[w, h]) = fields.list("within")?
+            && let (Some(width), Some(height)) = (fields.values.double(w), fields.values.double(h))
+            && width > 0.0
+            && height > 0.0
+        {
+            Some([width.min(WIDEST), height.min(WIDEST)])
+        } else {
+            None
         };
-        let pair = |name| -> Result<Option<[Option<f64>; 2]>> {
-            let list = fields.list(name)?.filter(|list| list.len() == 2);
-            Ok(list.map(|list| [fields.values.double(list[0]), fields.values.double(list[1])]))
+        let origin = match fields.list("at")? {
+            Some(&[x, y]) => [fields.coordinate(x)?, fields.coordinate(y)?],
+            _ => [0.0; 2],
         };
-        let area = match pair("within")? {
-            Some([Some(width), Some(height)]) if width > 0.0 && height > 0.0 => {
-                Some([width.min(WIDEST), height.min(WIDEST)])
-            }
-            _ => None,
-        };
-        let origin = pair("at")?.map_or([0.0; 2], |at| {
-            at.map(|at| at.filter(|at| at.is_finite()).unwrap_or(0.0))
-        });
         Ok(Some(Self {
             base,
             shine,
@@ -67,8 +64,16 @@ impl Shimmer {
             outside,
             area,
             origin,
-            band: number("band")?.unwrap_or(if vertical { 250.0 } else { 320.0 }).max(1.0),
-            duration: number("duration")?.unwrap_or(if is_static { 0.7 } else { 1.5 }).max(0.05),
+            band: fields
+                .input("band")?
+                .double()
+                .unwrap_or(if vertical { 250.0 } else { 320.0 })
+                .max(1.0),
+            duration: fields
+                .input("duration")?
+                .double()
+                .unwrap_or(if is_static { 0.7 } else { 1.5 })
+                .max(0.05),
             is_static,
             vertical,
         }))
@@ -89,6 +94,9 @@ impl Shimmer {
     }
 
     pub(super) fn draw(&self, theme: &Theme, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {
+        if pen.into.native_loops && self.outside.is_some() {
+            pen.into.missing.push((pen.element, key::GRADIENT));
+        }
         self.band(theme, shell, time, pen);
         if let Some(ink) = self.outside.and_then(Ink::shown)
             && shell.radii != [0.; 4]
@@ -96,7 +104,7 @@ impl Shimmer {
         {
             let color = theme.rgba(ink);
             if color[3] > 0. {
-                let path = pen.store_path(surround(shell));
+                let path = pen.trace(|tracer| trace_surround(shell, tracer));
                 pen.put(Step::Path {
                     path, frame: shell.frame, fits: false, fill: Some(color), even_odd: true, stroke: None,
                 });
@@ -136,6 +144,14 @@ impl Shimmer {
             return;
         }
         let Some(moment) = time.map(|time| self.moment(size, time)) else { return };
+        let light = [(0.0, clear(shine)), (0.5, shine), (1.0, clear(shine))];
+        if pen.scene().native_loops && self.outside.is_none() {
+            if base[3] <= 0.0 {
+                let to = if self.vertical { [0.0, self.band] } else { [self.band, 0.0] };
+                shade(pen, shell, [0.0; 2], to, &light);
+            }
+            return;
+        }
         let (way, until_next) = match moment {
             Moment::Resting(seconds) => return pen.again(seconds),
             Moment::Moving { way, until_next } => (way, until_next),
@@ -172,7 +188,7 @@ impl Shimmer {
             let stops = [(0.0, clear(fill)), (0.0, fill), (1.0, fill), (1.0, clear(fill))];
             shade(pen, shell, [x, y], to, &stops);
         }
-        shade(pen, shell, [x, y], to, &[(0.0, clear(shine)), (0.5, shine), (1.0, clear(shine))]);
+        shade(pen, shell, [x, y], to, &light);
         pen.close(above);
     }
 }
@@ -188,6 +204,23 @@ fn shade(pen: &mut Pen<'_>, shell: Shell, from: [f64; 2], to: [f64; 2], colors: 
     pen.put(Step::Shade { shell, gradient });
 }
 
+fn trace_surround(shell: Shell, tracer: &mut super::outline::Tracer<'_>) {
+    use loom_vectors::geometry::{Rect, contour};
+
+    let bounds = Rect { x: 0., y: 0., width: shell.frame.width, height: shell.frame.height };
+    for corners in [[0.; 4], shell.radii] {
+        contour(bounds, corners, 0.5522847498, |verb, points| match verb {
+            0 if points.len() >= 2 => tracer.start([points[0], points[1]]),
+            1 if points.len() >= 2 => tracer.line([points[0], points[1]]),
+            3 if points.len() >= 6 => {
+                tracer.curve([points[0], points[1]], [points[2], points[3]], [points[4], points[5]])
+            }
+            _ => tracer.close(),
+        });
+    }
+}
+
+#[cfg(test)]
 fn surround(shell: Shell) -> String {
     use loom_vectors::geometry::{Rect, contour};
     use std::fmt::Write;
@@ -203,6 +236,27 @@ fn surround(shell: Shell) -> String {
         });
     }
     path
+}
+
+#[test]
+fn traced_surround_matches_parsed_svg_surround() {
+    use super::outline::Outline;
+    use super::scene::Scene;
+
+    let shell = Shell {
+        frame: Frame { x: 18., y: 72., width: 72., height: 40. },
+        radii: [8., 0., 8., 4.],
+        smooth: false,
+    };
+    let text = surround(shell);
+    let (expected_path, expected_whole) = Outline::Text(&text).prefix().unwrap();
+    let mut scene = Scene::default();
+    let mut pen = scene.pen(0, 0);
+    let path = pen.trace(|tracer| trace_surround(shell, tracer));
+    let (actual_path, actual_whole) = scene.outline(path).unwrap().prefix().unwrap();
+    assert_eq!(actual_path.verbs, expected_path.verbs);
+    assert_eq!(actual_path.points, expected_path.points);
+    assert_eq!(actual_whole, expected_whole);
 }
 
 #[test]

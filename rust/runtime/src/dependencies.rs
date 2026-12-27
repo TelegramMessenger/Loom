@@ -36,6 +36,10 @@ impl Clone for Reads {
 }
 
 impl Consumer {
+    pub(crate) fn slots(&self) -> &[SlotId] {
+        self.reads.slots()
+    }
+
     pub(crate) fn reads_any(&self, slots: &[SlotId]) -> bool {
         self.reads.slots().iter().any(|slot| slots.contains(slot))
     }
@@ -81,8 +85,33 @@ impl Dependencies {
         &rest[..rest.partition_point(|c| c.property < properties.end)]
     }
 
+    pub(crate) fn find(&self, property: usize) -> Option<usize> {
+        let at = self.consumers.partition_point(|consumer| consumer.property < property);
+        self.consumers.get(at).is_some_and(|consumer| consumer.property == property).then_some(at)
+    }
+
     pub(crate) fn copy(&mut self, consumer: &Consumer, instance: u32, property: usize) {
         self.insert(instance, property, consumer.source, consumer.reads.clone());
+    }
+
+    pub(crate) fn copy_within(
+        &mut self,
+        properties: std::ops::Range<usize>,
+        instance_shift: i64,
+        property_shift: i64,
+    ) {
+        if properties.is_empty() || self.consumers.is_empty() {
+            return;
+        }
+        let start = self.consumers.partition_point(|c| c.property < properties.start);
+        let count = self.consumers[start..].partition_point(|c| c.property < properties.end);
+        for index in start..start + count {
+            let instance = (i64::from(self.consumers[index].instance) + instance_shift) as u32;
+            let property = (self.consumers[index].property as i64 + property_shift) as usize;
+            let source = self.consumers[index].source;
+            let reads = self.consumers[index].reads.clone();
+            self.insert(instance, property, source, reads);
+        }
     }
 
     pub(crate) fn truncate(&mut self, count: usize) {
@@ -92,15 +121,92 @@ impl Dependencies {
         }
     }
 
-    pub(crate) fn follow(&mut self, to: impl Fn(u32, usize) -> Option<(u32, usize)>) {
+    pub(crate) fn follow(
+        &mut self,
+        untouched_prop: usize,
+        mut to: impl FnMut(u32, usize) -> Option<(u32, usize)>,
+    ) {
+        if self.consumers.is_empty() {
+            return;
+        }
+        let start = if untouched_prop > 0 {
+            self.consumers.partition_point(|c| c.property < untouched_prop)
+        } else {
+            0
+        };
+        debug_assert!(self.consumers[..start].iter().all(|c| {
+            to(c.instance, c.property) == Some((c.instance, c.property))
+        }));
+        let old_len = self.consumers.len();
+        let mut prev = if start > 0 {
+            self.consumers[start - 1].property
+        } else {
+            0
+        };
+        let mut sorted = true;
+        let mut write = start;
+        for read in start..old_len {
+            let consumer = &self.consumers[read];
+            if let Some((instance, property)) = to(consumer.instance, consumer.property) {
+                if property < prev {
+                    sorted = false;
+                }
+                prev = property;
+                if write != read {
+                    self.consumers.swap(write, read);
+                }
+                self.consumers[write].instance = instance;
+                self.consumers[write].property = property;
+                write += 1;
+            }
+        }
+        self.consumers.truncate(write);
+        if write == old_len && sorted {
+            return;
+        }
+        if !sorted {
+            self.consumers[start..].sort_by_key(|consumer| consumer.property);
+            if start > 0
+                && self
+                    .consumers
+                    .get(start)
+                    .is_some_and(|c| c.property < self.consumers[start - 1].property)
+            {
+                self.consumers.sort_by_key(|consumer| consumer.property);
+            }
+        }
+        self.index();
+    }
+
+    pub(crate) fn sort(&mut self) {
+        self.consumers.sort_by_key(|consumer| consumer.property);
+        self.index();
+    }
+
+    fn index(&mut self) {
+        self.by_slot.iter_mut().for_each(Vec::clear);
+        for (index, consumer) in self.consumers.iter().enumerate() {
+            for slot in consumer.reads.slots() {
+                let slot = slot.0 as usize;
+                if self.by_slot.len() <= slot {
+                    self.by_slot.resize_with(slot + 1, Vec::new);
+                }
+                self.by_slot[slot].push(index);
+            }
+        }
+    }
+
+    pub(crate) fn remap(&mut self, to: impl Fn(usize, u32, usize) -> Option<(u32, usize)>) {
         if self.consumers.is_empty() {
             return;
         }
         let mut prev = 0;
         let mut sorted = true;
+        let mut at = 0usize;
         self.consumers.retain_mut(|consumer| {
-            let to = to(consumer.instance, consumer.property);
-            if let Some((instance, property)) = to {
+            let index = at;
+            at += 1;
+            if let Some((instance, property)) = to(index, consumer.instance, consumer.property) {
                 if property < prev {
                     sorted = false;
                 }
@@ -118,7 +224,11 @@ impl Dependencies {
         self.by_slot.iter_mut().for_each(Vec::clear);
         for (index, consumer) in self.consumers.iter().enumerate() {
             for slot in consumer.reads.slots() {
-                self.by_slot[slot.0 as usize].push(index);
+                let slot = slot.0 as usize;
+                if self.by_slot.len() <= slot {
+                    self.by_slot.resize_with(slot + 1, Vec::new);
+                }
+                self.by_slot[slot].push(index);
             }
         }
     }

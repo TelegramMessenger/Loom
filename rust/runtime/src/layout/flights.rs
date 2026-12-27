@@ -23,8 +23,18 @@ struct Motion {
     sticks_to_bottom: bool,
 }
 
+struct HeldRow {
+    scroll: InstanceId,
+    key: crate::model::Value,
+    storage: crate::values::Arena,
+    offset: f64,
+    index: Option<u32>,
+    once: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Flights {
+    anchors: Vec<HeldRow>,
     pending: Vec<(ScrollRequest, Option<InstanceId>)>,
     moving: Vec<Motion>,
     kept: Vec<InstanceId>,
@@ -47,6 +57,7 @@ pub struct Turn {
 pub struct Moved {
     pub moves_on: bool,
     pub turns: Vec<Turn>,
+    pub strips: Vec<InstanceId>,
 }
 
 struct Mover<'a, 's, H> {
@@ -55,9 +66,62 @@ struct Mover<'a, 's, H> {
     viewport: Size,
     moment: Moment,
     turns: Vec<Turn>,
+    strips: Vec<InstanceId>,
 }
 
 impl PageLayout {
+    pub(crate) fn hold_row(&mut self, session: &Session<'_>, instance: Option<u32>, key: Option<crate::session::Input<'_>>, offset: f64, once: bool) -> Result<bool> {
+        let Some(instance) = instance else {
+            self.flights.anchors.clear();
+            return Ok(false);
+        };
+        let Some(scroll) = self.element(instance as usize) else { return Ok(false); };
+        let id = self.identity(scroll);
+        let next = if let Some(value) = key {
+            let mut storage = crate::values::Arena::default();
+            let key = value.value(&session.document().constants, &mut storage)?;
+            Some(HeldRow {scroll: id, key, storage, offset, index: None, once})
+        } else { None };
+        self.flights.anchors.retain(|a| a.scroll != id);
+        if let Some(anchor) = next {
+            self.cancel_scroll(scroll);
+            self.flights.anchors.push(anchor);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn place_held_rows<H: TextHost>(&mut self, session: &mut Session<'_>, host: &mut H, viewport: Size) -> Result<()> {
+        if self.flights.anchors.is_empty() { return Ok(()); }
+        let mut anchors = std::mem::take(&mut self.flights.anchors);
+        for _ in 0..SETTLING_ROUNDS {
+            let mut moved = false;
+            for hold in &mut anchors {
+                let Some(scroll) = self.live(hold.scroll) else { continue };
+                let Some((list, origin, rows)) = self.pin_rows(scroll) else { continue };
+                if session.lazy_rows(list).is_none() { continue; }
+                hold.index = session.held_row_index(list, hold.key, &hold.storage, hold.index).unwrap_or(None);
+                let Some(top) = hold.index.and_then(|i| rows.offsets.get(i as usize)) else { continue };
+                let target = clamped(origin + top - hold.offset, furthest(&self.layout.tree, scroll));
+                let by = target - position(&self.layout.tree, scroll);
+                if by.abs() > 0.01 { moved |= self.scroll_by(scroll, by); }
+            }
+            if !moved { break; }
+            session.show(self, host, viewport)?;
+        }
+        anchors.retain_mut(|hold| {
+            if hold.once { return false; }
+            let Some(scroll) = self.live(hold.scroll) else { return false };
+            if let Some((_, origin, rows)) = self.pin_rows(scroll)
+                && let Some(top) = hold.index.and_then(|i| rows.offsets.get(i as usize)) {
+                hold.offset = origin + top - position(&self.layout.tree, scroll);
+            }
+            true
+        });
+        self.flights.anchors = anchors;
+        Ok(())
+    }
+
     pub fn scroll_to(&mut self, request: ScrollRequest) {
         self.flights.pending.push((request, None));
     }
@@ -123,17 +187,18 @@ impl PageLayout {
         }
         self.keep_targets();
         session.project(|session| {
-            let mut mover = Mover { session, host, viewport, moment, turns: Vec::new() };
+            let mut mover = Mover { session, host, viewport, moment, turns: Vec::new(), strips: Vec::new() };
             let result = mover.answer(self).and_then(|()| mover.advance(self));
             self.rested = None;
             result.map(|()| Moved {
                 moves_on: !self.flights.moving.is_empty(),
                 turns: mover.turns,
+                strips: mover.strips,
             })
         })
     }
 
-    fn carries(&self, session: &Session<'_>, e: u32, id: &str) -> Result<bool> {
+    pub(crate) fn carries(&self, session: &Session<'_>, e: u32, id: &str) -> Result<bool> {
         let (values, text) = (session.values(), self.id(session, e));
         Ok(values.canonical(&text)? == values.canonical(id)?)
     }
@@ -142,14 +207,14 @@ impl PageLayout {
         self.text_of(session, e, ID)
     }
 
-    fn text_of(&self, session: &Session<'_>, e: u32, key: u16) -> String {
+    pub(crate) fn text_of(&self, session: &Session<'_>, e: u32, key: u16) -> String {
         let instance = &session.instances()[self.instance_of(e) as usize];
         let props = instance.properties.slice(session.properties()).unwrap_or_default();
         let id = props.iter().rev().find(|p| p.key == key).map(|p| p.value);
         id.and_then(|id| session.values().text(id).ok()).unwrap_or_default()
     }
 
-    fn find(&self, session: &Session<'_>, id: &str) -> Result<Option<u32>> {
+    pub(crate) fn find(&self, session: &Session<'_>, id: &str) -> Result<Option<u32>> {
         for index in 0..session.instances().len() {
             let Some(e) = self.element(index) else { break };
             let transparent = self.layout.tree.n(e).kind.transparent();
@@ -166,10 +231,17 @@ impl PageLayout {
         id: &str,
         within: Option<InstanceId>,
     ) -> Result<Option<InstanceId>> {
+        let Some((identity, row)) = self.matching_row(session, id, within)? else { return Ok(None) };
+        self.build_row_at(session, identity, row)
+    }
+
+    pub(crate) fn matching_row(
+        &self, session: &mut Session<'_>, id: &str, within: Option<InstanceId>,
+    ) -> Result<Option<(InstanceId, u32)>> {
         let within = within.and_then(|row| self.live(row));
         let (mut shown, mut left) = (Vec::new(), Vec::new());
         for &list in &self.lists {
-            if within.is_some_and(|row| !self.lies_in(list, row)) {
+            if self.host_rows(list).is_some() || within.is_some_and(|row| !self.lies_in(list, row)) {
                 continue;
             }
             if self.is_left_out(list, false) { &mut left } else { &mut shown }.push(list);
@@ -177,22 +249,34 @@ impl PageLayout {
         shown.extend(left);
         for list in shown {
             let identity = self.identity(list);
-            let Some((_, now)) = session.lazy_rows(identity) else { continue };
+            if session.lazy_rows(identity).is_none() {
+                continue;
+            }
             let Some(row) = session.row_with_id(identity, id)? else { continue };
-            let mut built = session.retained_rows(identity).unwrap_or_default().to_vec();
-            built.extend(now);
-            built.push(row);
-            built.sort_unstable();
-            let (range, retained) = split(built, &(row..row + 1));
-            session.step(&[Event::RowsWith(identity, range, &retained)])?;
-            self.note(session);
-            self.learn(session)?;
-            self.sync_rows(session)?;
-            self.flights.built = true;
-            let made = self.live(identity).and_then(|e| built_row(&self.layout.tree, e, row));
-            return Ok(made.map(|e| self.identity(e)));
+            return Ok(Some((identity, row)));
         }
         Ok(None)
+    }
+
+    pub(crate) fn build_row_at(
+        &mut self,
+        session: &mut Session<'_>,
+        list: InstanceId,
+        row: u32,
+    ) -> Result<Option<InstanceId>> {
+        let Some((_, now)) = session.lazy_rows(list) else { return Ok(None) };
+        let mut built = session.retained_rows(list).unwrap_or_default().to_vec();
+        built.extend(now);
+        built.push(row);
+        built.sort_unstable();
+        let (range, retained) = split(built, &(row..row + 1));
+        session.step(&[Event::RowsWith(list, range, &retained)])?;
+        self.note(session);
+        self.learn(session)?;
+        self.sync_rows(session)?;
+        self.flights.built = true;
+        let made = self.live(list).and_then(|e| built_row(&self.layout.tree, e, row));
+        Ok(made.map(|e| self.identity(e)))
     }
 
     fn pending_reveal(&mut self, list: u32) -> Option<u32> {
@@ -338,7 +422,10 @@ impl<H: TextHost> Mover<'_, '_, H> {
         if tree.is_pager(scroll) {
             self.turns.push(Turn { pager: scroll, offset });
         } else if tree.n(scroll).kind == Kind::HScroll {
-            tree.own_scroll(scroll).offset.x = offset;
+            let state = tree.own_scroll(scroll);
+            state.offset.x = offset;
+            state.reveal_from = f64::NAN;
+            self.strips.push(page.identity(scroll));
         } else {
             let limit = tree.max_offset(scroll);
             let state = tree.own_scroll(scroll);
@@ -402,17 +489,22 @@ impl<H: TextHost> Mover<'_, '_, H> {
             let goal = self.goal(page, e)?;
             let found = page.destination(request.aim, e, goal);
             let Some(to) = found.filter(|d| d.offset.is_finite()) else { continue };
-            page.cancel_scroll(to.scroll);
             let scroll = page.identity(to.scroll);
             let tree = &page.layout.tree;
-            let current = position(tree, to.scroll);
-            let mut end = clamped(to.offset, furthest(tree, to.scroll));
+            let (current, limit) = (position(tree, to.scroll), furthest(tree, to.scroll));
+            let mut end = clamped(to.offset, limit);
             let up = tree.n(to.scroll).kind == Kind::Scroll;
             let animates = request.animated
                 && !self.moment.reduces_motion
                 && !tree.is_pager(to.scroll)
                 && current != end
                 && page.is_seen(e);
+            let over = current - clamped(current, limit);
+            if up && NavigationPlan::ignores_overscroll(animates, over, current, end, limit) {
+                self.stick(page, scroll, to.sticks_to_bottom);
+                continue;
+            }
+            page.cancel_scroll(to.scroll);
             let (mut from, mut to_bottom) = (current, false);
             if !animates || up {
                 self.put(page, to.scroll, end);
@@ -421,6 +513,9 @@ impl<H: TextHost> Mover<'_, '_, H> {
                 let Some(s) = page.live(scroll).filter(|_| animates) else { continue };
                 let tree = &page.layout.tree;
                 end = position(tree, s);
+                if NavigationPlan::is_settled(current, end) {
+                    continue;
+                }
                 let plan = NavigationPlan::new(Jump {
                     old: current,
                     presented: current,

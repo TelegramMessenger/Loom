@@ -49,6 +49,7 @@ public protocol LoomViewSurface: AnyObject {
     func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func shownShaderFrames(of element: Element) -> Int
     func snapshot(scale: CGFloat) -> LoomPixelImage?
+    func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage?
     func nextPicture(scale: CGFloat) -> LoomPixelImage?
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage?
     func tokenRect(_ element: Element, token id: Int64) -> CGRect?
@@ -242,6 +243,7 @@ public extension LoomViewSurface {
     func rotate(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func shownShaderFrames(of element: Element) -> Int { 0 }
     func snapshot(scale: CGFloat) -> LoomPixelImage? { nil }
+    func snapshot(scale: CGFloat, pixels: CGRect) -> LoomPixelImage? { snapshot(scale: scale)?.cropping(to: pixels) }
     func nextPicture(scale: CGFloat) -> LoomPixelImage? { snapshot(scale: scale) }
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { nil }
     func tokenRect(_ element: Element, token id: Int64) -> CGRect? { nil }
@@ -469,6 +471,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var claimsHitBeforeSubviews: ((CGPoint) -> Bool)?
     public var claimsUnhandledHit: ((CGPoint) -> Bool)?
     public var passesThroughNonInteractive = false
+    public var drawsBelow: CGFloat = 0
     public var bypassesLoomParentResponder = false
     public var onUpdate: ((LoomMetrics) -> Void)?
     public private(set) var metrics = LoomMetrics()
@@ -485,6 +488,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var hostRules = LoomView.defaultHostRules { didSet { surface.session.hostRules = hostRules } }
     weak var scrollContentHost: LoomHostView?
     var viewportFollowers = LoomWeakSet<LoomHostView>()
+    weak var rowPinSource: LoomView?
+    var rowPinFollowers = LoomWeakSet<LoomView>()
     var viewportSlide: (end: Double, timing: LoomTiming)?
     public override var needsLayout: Bool { didSet { if needsLayout { enqueue() } } }
     var explicitLayoutDirection: LoomInterfaceDirection?
@@ -993,6 +998,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         contextEnvironment = ContextEnvironment(context)
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
+        ([self] + rowPinFollowers.live).forEach { $0.surface.pinRows(of: $0.rowPinSource?.surface) }
         for (name, text) in secretTexts {
             old.setSecretText(nil, for: name)
             surface.setSecretText(text, for: name)
@@ -1570,7 +1576,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             anchoredPopover?.refreshAnchor(settled: false)
             return
         }
-        updateNow()
+        if isUpdating { needsLayout = true } else { updateNow() }
     }
 
     private static var defaultHostRules: LoomHostRules {

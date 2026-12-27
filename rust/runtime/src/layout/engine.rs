@@ -14,6 +14,9 @@ pub struct TextAnswer {
 
 pub trait Measurer {
     fn text(&mut self, tree: &Tree, element: u32, max_width: f64) -> TextAnswer;
+    fn text_size_only(&self) -> bool {
+        false
+    }
     fn text_broke(&mut self, _tree: &Tree, _element: u32) -> Option<bool> {
         None
     }
@@ -259,6 +262,15 @@ impl Layout {
             pass.restore_resize_anchors();
         }
         self.tree.recycle();
+    }
+
+    pub fn probe_size<M: Measurer>(&mut self, host: &mut M, root: u32, viewport: Size) {
+        let mut pass = Pass { l: self, host };
+        pass.start_pass();
+        pass.hold_hidden_pages(root);
+        let previous = pass.enter_top_down(root);
+        let _ = pass.size(root, viewport);
+        (pass.top_down, pass.baseline_depth) = previous;
     }
 
     pub fn root_size<M: Measurer>(&mut self, host: &mut M, root: u32, proposal: Size) -> Size {
@@ -1296,7 +1308,7 @@ impl<M: Measurer> Pass<'_, M> {
             } else {
                 previous == width_key(inner.width) || (previous.is_finite() && inner.width >= floor)
             };
-            if !matched {
+            if !matched && (previous.is_nan() || !self.host.text_size_only()) {
                 self.measure_text(e, inner.width, true);
             }
         } else {

@@ -1,6 +1,6 @@
 use super::stages;
 use gpui::{
-    App, Bounds, DecorationRun, Font, FontFallbacks, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString,
+    App, Bounds, DecorationRun, DevicePixels, Font, FontFallbacks, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, RenderGlyphParams, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString,
     SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{
@@ -143,6 +143,12 @@ pub struct LoomTextGlyph {
     emoji: bool,
 }
 
+impl LoomTextGlyph {
+    pub(crate) fn edges(&self) -> [f32; 2] {
+        [self.left, self.right]
+    }
+}
+
 struct QuickClasses;
 
 impl BidiDataSource for QuickClasses {
@@ -283,6 +289,10 @@ impl Storage {
             _ => None,
         }
     }
+}
+
+fn system_line(size: f32) -> Option<[f32; 2]> {
+    (!cfg!(target_os = "macos")).then(|| [1950., 494.].map(|units| (f64::from(size) * units / 2048.) as f32))
 }
 
 pub struct Block {
@@ -465,6 +475,8 @@ static SHARED: Mutex<Option<Arc<dyn PlatformTextSystem>>> = Mutex::new(None);
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod registered;
+mod zoomed;
+pub(super) use zoomed::{sweep, waits};
 
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| {
@@ -539,6 +551,29 @@ pub fn platform() -> Option<Arc<dyn PlatformTextSystem>> {
     STATE.with_borrow(|s| s.platform.clone())
 }
 
+pub(super) fn raster(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+    if params.font_size <= Pixels::ZERO {
+        return Some((Bounds::default(), Vec::new()));
+    }
+    let system = platform()?;
+    let place = system.glyph_raster_bounds(params).ok()?;
+    if place.is_empty() {
+        return Some((place, Vec::new()));
+    }
+    let (size, pixels) = system.rasterize_glyph(params, place).ok()?;
+    Some((Bounds::new(place.origin, size), pixels))
+}
+
+pub(super) fn emoji(params: &RenderGlyphParams) -> Option<(Bounds<DevicePixels>, Vec<u8>)> {
+    let (place, mut pixels) = raster(params)?;
+    for [colors @ .., alpha] in pixels.as_chunks_mut::<4>().0 {
+        for color in colors {
+            *color = ((u16::from(*color) * u16::from(*alpha) + 127) / 255) as u8;
+        }
+    }
+    Some((place, pixels))
+}
+
 pub struct FrozenLine(pub u32);
 
 impl FrozenLine {
@@ -584,6 +619,7 @@ pub fn reset() {
             ..State::default()
         };
     });
+    zoomed::reset();
 }
 
 fn f32_key(value: f32) -> u32 {
@@ -1971,6 +2007,12 @@ impl Block {
         self.drawing(line).map(|(line, segments, _)| (line, segments)).filter(|(_, segments)| segments.iter().any(|s| s.layout.is_some()))
     }
 
+    fn line_height(&self) -> [f32; 2] {
+        let base = self.source.as_ref().map(|source| &source.base);
+        let system = base.filter(|base| base.font.family == ".SystemUIFont").and_then(|base| system_line(base.size));
+        system.unwrap_or([self.ascent, self.descent])
+    }
+
     pub fn area(&self, line: usize, x: f32, baseline: f32, scale: f32) -> Option<Bounds<Pixels>> {
         let (line, _) = self.drawn_line(line)?;
         let (top, bottom) = (line.reach_top.min(-self.ascent * 1.5), line.reach_bottom.max(self.descent * 1.5));
@@ -2032,13 +2074,21 @@ impl Block {
             });
         }
         letters.reset();
+        let is_apart = zooms || zoomed::settles();
         for s in segments {
             let Some(layout) = &s.layout else { continue };
             let size = s.styles[0].1.size * scale;
             let uniform = ink.or_else(|| (s.styles.len() == 1).then_some(s.styles[0].1.color)).map(|color| color.opacity(opacity));
             for run in part.runs(layout) {
-                for glyphs in part.glyphs(run).chunk_by(|a, b| !zooms || a.is_emoji == b.is_emoji) {
+                for glyphs in part.glyphs(run).chunk_by(|a, b| !is_apart || a.is_emoji == b.is_emoji) {
                     let emoji = glyphs[0].is_emoji;
+                    if is_apart && emoji {
+                        letters.paint(window, cx);
+                        for glyph in glyphs {
+                            s.paint_glyph(run.font_id, glyph, x, baseline, scale, zooms, opacity, ink, window);
+                        }
+                        continue;
+                    }
                     let side = raster_size(size, zooms, emoji, device);
                     if side != letters.line.font_size {
                         letters.paint(window, cx);
@@ -2122,9 +2172,13 @@ impl Letters {
 }
 
 impl Segment {
-    fn glyph_spot(&self, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, side: Pixels, device: f32) -> Point<Pixels> {
+    fn glyph_origin(&self, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32) -> Point<Pixels> {
         let gx = self.x + f32::from(glyph.position.x);
-        let origin = point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale));
+        point(px(x + gx * scale), px(baseline + f32::from(glyph.position.y) * scale))
+    }
+
+    fn glyph_spot(&self, glyph: &ShapedGlyph, x: f32, baseline: f32, scale: f32, side: Pixels, device: f32) -> Point<Pixels> {
+        let origin = self.glyph_origin(glyph, x, baseline, scale);
         if glyph.is_emoji { emoji_spot(origin, device) } else { spot(origin, side, device) }
     }
 
@@ -2138,7 +2192,10 @@ impl Segment {
         let result = if !glyph.is_emoji {
             window.paint_glyph(at, font, glyph.id, side, color)
         } else if color.a > 0. {
-            window.with_element_opacity(Some(color.a), |window| window.paint_emoji(at, font, glyph.id, side))
+            window.with_element_opacity(Some(color.a), |window| {
+                let origin = if zooms { self.glyph_origin(glyph, x, baseline, scale) } else { at };
+                if zoomed::paint(origin, font, glyph.id, style.size, scale, zooms, window)? { Ok(()) } else { window.paint_emoji(at, font, glyph.id, side) }
+            })
         } else {
             Ok(())
         };
@@ -2740,14 +2797,18 @@ fn read_line<T: Default>(id: u32, line: u32, f: impl FnOnce(&Line) -> T) -> T {
     read(id, |b| b.lines.get(line as usize).map_or_else(T::default, |l| f(l)))
 }
 
+pub(crate) fn line_bytes(id: u32, line: u32) -> Range<usize> {
+    read_line(id, line, |l| l.row.range.clone())
+}
+
 #[ffi_export]
 pub fn loom_text_ascent(id: u32) -> f32 {
-    read(id, |b| b.ascent)
+    read(id, |b| b.line_height()[0])
 }
 
 #[ffi_export]
 pub fn loom_text_descent(id: u32) -> f32 {
-    read(id, |b| b.descent)
+    read(id, |b| b.line_height()[1])
 }
 
 #[ffi_export]
@@ -4114,8 +4175,18 @@ pub mod tests {
         bundled_on(gpui_platform::current_text_system())
     }
 
+    #[cfg(target_os = "linux")]
+    fn without_system_fonts() -> Arc<dyn PlatformTextSystem> {
+        Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans"))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn without_system_fonts() -> Arc<dyn PlatformTextSystem> {
+        gpui_platform::current_text_system()
+    }
+
     pub fn install_bundled() {
-        let platform = gpui_platform::current_text_system();
+        let platform = without_system_fonts();
         STATE.with_borrow_mut(|s| s.platform = Some(platform.clone()));
         install(bundled_on(platform));
     }
