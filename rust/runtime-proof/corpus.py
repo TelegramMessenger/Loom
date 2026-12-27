@@ -52,7 +52,7 @@ def telegram(repo, folder):
     profile.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(repo / "Telegram-Mac/en.lproj/Localizable.strings", profile / "Localizable.strings")
     libraries = []
-    for library in json.loads((resources / "TelegramLibraries.json").read_text()):
+    for library in json.loads((resources / "TelegramLibraries.json").read_text(encoding="utf-8")):
         if library.get("scope") == "host":
             continue
         prefix = library["name"] + "."
@@ -69,10 +69,10 @@ def telegram(repo, folder):
                     for n, t in zip(names, function["parameterTypes"])
                 ]
         name = f"library-{len(libraries)}.json"
-        (profile / name).write_text(json.dumps(library, ensure_ascii=False))
+        (profile / name).write_text(json.dumps(library, ensure_ascii=False), encoding="utf-8")
         libraries.append(name)
-    contracts = json.loads((resources / "contracts.json").read_text())["contracts"]
-    core = (resources / "prelude.loom").read_text() + "\n"
+    contracts = json.loads((resources / "contracts.json").read_text(encoding="utf-8"))["contracts"]
+    core = (resources / "prelude.loom").read_text(encoding="utf-8") + "\n"
 
     def component(name):
         return contracts.get(name, {}).get("component", name)
@@ -90,14 +90,14 @@ def telegram(repo, folder):
             call += " { content }"
         core += f"component {component(name)}({', '.join(params)}) {{ {call} }}\n"
     for family in sorted((resources / "families").glob("*.loom")):
-        core += "\n//@family " + family.stem + "\n" + family.read_text()
+        core += "\n//@family " + family.stem + "\n" + family.read_text(encoding="utf-8")
     t = [i / 32 for i in range(33)]
     alphas = [0.6] + [0.6 * (1 - x ** 3 * (x * (x * 6 - 15) + 10)) for x in t]
     colors = ", ".join(f"color(.background, opacity: {a})" for a in alphas)
     stops = ", ".join(str(0.4 + 0.6 * x) for x in t)
     core = core.replace("{{barFadeColors}}", f"[{colors}]").replace("{{barFadeStops}}", f"[0.0, {stops}]")
-    (profile / "prelude.loom").write_text(core)
-    (profile / "profile.json").write_text(json.dumps(dict(name="Telegram", prelude="prelude.loom", libraries=libraries)))
+    (profile / "prelude.loom").write_text(core, encoding="utf-8")
+    (profile / "profile.json").write_text(json.dumps(dict(name="Telegram", prelude="prelude.loom", libraries=libraries)), encoding="utf-8")
     shutil.copytree(resources / "modules", profile / "modules", dirs_exist_ok=True)
     pages = []
     for pattern in ("*/Sources/Loom", "*/Sources/*/Loom"):

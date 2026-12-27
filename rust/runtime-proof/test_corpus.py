@@ -1,10 +1,11 @@
+import json
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from corpus import prepare_fixture, uses_telegram
+from corpus import prepare_fixture, telegram, uses_telegram
 
 
 class GalleryProfile(unittest.TestCase):
@@ -43,3 +44,51 @@ class GalleryProfile(unittest.TestCase):
                 self.assertIs(raised.exception, errors[-1])
                 self.assertEqual(run.call_count, len(errors))
             self.assertFalse(uses_telegram(source, self.bundle, self.profile))
+
+
+class TelegramProfileEncoding(unittest.TestCase):
+    def test_profile_preserves_utf8_with_non_utf8_defaults(self):
+        text = "\u041f\u0440\u0438\u0432\u0435\u0442 \u4f60\u597d \U0001f600 \U0001f680 \u0401"
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            repo = root / "repo"
+            resources = repo / "packages/LoomTelegram/Sources/LoomTelegram/Resources"
+            (resources / "families").mkdir(parents=True)
+            (resources / "modules").mkdir()
+            strings = repo / "Telegram-Mac/en.lproj/Localizable.strings"
+            strings.parent.mkdir(parents=True)
+            strings.write_bytes(text.encode("utf-16"))
+            (resources / "TelegramLibraries.json").write_text(json.dumps([{
+                "name": "test", "functions": [{"name": "label", "description": text}],
+            }], ensure_ascii=False), encoding="utf-8")
+            (resources / "contracts.json").write_text(json.dumps({"contracts": {
+                "Label": {"base": "Text", "parameters": [f'text = "{text}"']},
+            }}, ensure_ascii=False), encoding="utf-8")
+            (resources / "prelude.loom").write_text(f'component Title() {{ Text("{text}") }}', encoding="utf-8")
+            (resources / "families/labels.loom").write_text(f'component Family() {{ Text("{text}") }}', encoding="utf-8")
+            module = resources / "modules/label.loom"
+            module.write_bytes(text.encode("utf-8"))
+            page = repo / "packages/Example/Sources/Example/Loom/page.loom"
+            page.parent.mkdir(parents=True)
+            page.write_bytes(f'Text("{text}")'.encode("utf-8"))
+            read_text, write_text = Path.read_text, Path.write_text
+            for fallback in ("cp1251", "cp1252"):
+                def read(path, encoding=None, **kwargs):
+                    return read_text(path, encoding=encoding or fallback, **kwargs)
+
+                def write(path, data, encoding=None, **kwargs):
+                    return write_text(path, data, encoding=encoding or fallback, **kwargs)
+
+                with self.subTest(fallback=fallback), patch.object(Path, "read_text", read), patch.object(Path, "write_text", write):
+                    destination = root / fallback
+                    pages = telegram(repo, destination)
+                    profile = destination / "profile"
+                    self.assertEqual(json.loads((profile / "library-0.json").read_text(encoding="utf-8"))["functions"][0]["description"], text)
+                    self.assertEqual(json.loads((profile / "profile.json").read_text(encoding="utf-8"))["libraries"], ["library-0.json"])
+                    prelude = (profile / "prelude.loom").read_text(encoding="utf-8")
+                    self.assertIn(f'component Title() {{ Text("{text}") }}', prelude)
+                    self.assertIn(f'component Label(text = "{text}")', prelude)
+                    self.assertIn(f'component Family() {{ Text("{text}") }}', prelude)
+                    self.assertEqual((profile / "Localizable.strings").read_bytes(), strings.read_bytes())
+                    self.assertEqual((profile / "modules/label.loom").read_bytes(), module.read_bytes())
+                    self.assertEqual([p.read_bytes() for p in pages], [page.read_bytes()])
