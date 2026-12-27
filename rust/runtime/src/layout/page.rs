@@ -883,13 +883,21 @@ impl PageLayout {
         self.flights.built || self.dirty.revision != self.revision
     }
 
+    fn needs_list_scan(&self, session: &Session<'_>) -> bool {
+        if self.dirty.all || !self.dirty.rows {
+            return self.dirty.all;
+        }
+        let &[list] = self.lists.as_slice() else { return true };
+        !session.is_only_lazy_list(self.identity(list))
+    }
+
     pub(super) fn learn(&mut self, session: &mut Session<'_>) -> Result<()> {
         self.note(session);
         if self.learned == session.revision() {
             return Ok(());
         }
         let mut fresh = Vec::new();
-        let elements: &[u32] = if self.dirty.all || self.dirty.rows {
+        let elements: &[u32] = if self.needs_list_scan(session) {
             fresh = session.instances().iter()
                 .filter(|i| i.kind == Kind::ForEach as u8)
                 .map(|i| i.identity)
@@ -1630,5 +1638,54 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
                 Size::default()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::binary::DecodeProfile;
+    use crate::document::decode;
+    use crate::model::Trust;
+    use crate::session::Event;
+
+    #[test]
+    fn learning_tracks_lists_that_enter_and_leave_with_a_row() {
+        let hex = include_str!("../../tests/fixtures/nested-lists.txt").trim();
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let mut document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        let root = document.tree.node(document.root).unwrap();
+        let list = root.children.slice(&document.tree.children).unwrap()[0];
+        document.tree.nodes[list.0 as usize].children.count = 1;
+        let mut session = Session::open(document, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        page.learn(&mut session).unwrap();
+        page.sync(&session).unwrap();
+        let outer = page.identity(page.lists[0]);
+        assert!(session.is_only_lazy_list(outer));
+        assert!(!session.is_only_lazy_list(InstanceId(u64::MAX)));
+        for range in [0..1, 1..3, 0..0, 1..1, 3..4] {
+            session.step(&[Event::RowsWith(outer, range.clone(), &[])]).unwrap();
+            page.note(&session);
+            assert!(page.dirty.rows && !page.dirty.all);
+            page.learn(&mut session).unwrap();
+            let mut fresh = PageLayout::default();
+            fresh.learn(&mut session).unwrap();
+            assert_eq!(page.facts.len(), fresh.facts.len());
+            assert_eq!(session.is_only_lazy_list(outer), range.is_empty());
+            for (id, expected) in fresh.facts {
+                assert_eq!(page.facts[&id].facts, expected.facts);
+            }
+            page.sync(&session).unwrap();
+        }
+        session.step(&[Event::RowsWith(outer, 4..5, &[])]).unwrap();
+        session.step(&[Event::RowsWith(outer, 0..0, &[])]).unwrap();
+        page.learn(&mut session).unwrap();
+        assert!(page.dirty.all);
+        assert_eq!(page.facts.len(), 1);
+        assert!(page.facts.contains_key(&outer));
     }
 }

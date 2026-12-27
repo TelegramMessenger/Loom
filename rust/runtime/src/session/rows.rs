@@ -290,6 +290,10 @@ impl Turn<'_, '_> {
 }
 
 impl Session<'_> {
+    pub(crate) fn is_only_lazy_list(&self, id: InstanceId) -> bool {
+        self.frame.lists.len() == 1 && self.frame.lists.contains_key(&id)
+    }
+
     pub fn lazy_rows(&self, id: InstanceId) -> Option<(u32, Range<u32>)> {
         self.frame
             .lists
