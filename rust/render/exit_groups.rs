@@ -112,6 +112,7 @@ pub(super) struct Source {
     items: Range<usize>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
     shadow_alphas: std::collections::BTreeMap<usize, f64>,
+    scales: Vec<(Range<usize>, drawing::ExitScale)>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
     matched: Vec<(Range<usize>, u32)>,
@@ -159,7 +160,8 @@ pub(super) fn walk(
             return Err(Error::Group);
         }
         cuts.extend([source.start, source.end]);
-        for (range, _) in &source.fades {
+        let scales = source.scales.iter().map(|(range, _)| range);
+        for range in source.fades.iter().map(|(range, _)| range).chain(scales) {
             if range.start < source.start || range.end > source.end || range.is_empty() {
                 return Err(Error::Group);
             }
@@ -211,6 +213,12 @@ pub(super) fn walk(
         if end < start || end == start && joined.is_empty() && arrivals.is_empty() {
             continue;
         }
+        let mut scales = Vec::new();
+        if batch.depth == 0 {
+            for (range, track) in &source.scales {
+                scales.push((items(range)?, track.clone()));
+            }
+        }
         let mut fades = Vec::with_capacity(source.fades.len());
         for (range, track) in &source.fades {
             fades.push((items(range)?, track.clone()));
@@ -234,7 +242,7 @@ pub(super) fn walk(
             .collect();
         batch.sources.push(Source {
             waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end,
-            arrivals, drops, shadow_alphas, fades, colors, matched, saved: None,
+            arrivals, drops, shadow_alphas, scales, fades, colors, matched, saved: None,
         });
     }
     for source in sources().filter(|source| source.is_unseen) {
@@ -263,6 +271,7 @@ fn hold_unseen(
         lenses: batch.lenses.split_off(lenses),
         joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
         id: source.id,
+        scales: Vec::new(),
         fades: source.fades.iter().take(1).map(|(_, track)| (items.clone(), track.clone())).collect(),
         colors: source.colors.iter().filter(|(span, _)| *span == whole).map(|(_, track)| (items.clone(), track.clone())).collect(),
         matched: source.matched.iter().take(1).map(|&(_, element)| (items.clone(), element)).collect(),
@@ -329,6 +338,9 @@ pub(super) fn preserve(sources: &mut [Source]) {
         let delta = range.start as isize - old_start as isize;
         let shift = |at: usize| (at as isize + delta) as usize;
         source.items = range;
+        for (span, _) in &mut source.scales {
+            *span = shift(span.start)..shift(span.end);
+        }
         for (fade, _) in &mut source.fades {
             *fade = shift(fade.start)..shift(fade.end);
         }
@@ -515,6 +527,7 @@ impl Groups {
                     let has_skipped = !scene.exits.skipped.is_empty()
                         && !source.matched.is_empty()
                         && scene.exits.skipped.iter().any(|&(id, _)| id == sample.id);
+                    let mut child_scales = source.scales.iter().peekable();
                     let mut fades = source.fades.iter().peekable();
                     let mut arrivals = source.arrivals.iter().peekable();
                     let mut remaining = 0..=items.len();
@@ -559,6 +572,17 @@ impl Groups {
                             }
                             if !masks_only && let Some((_, track)) = source.colors.iter().find(|(span, _)| span.contains(&index)) {
                                 recolor(&mut shape, |alpha| track.at(sample.time, alpha));
+                            }
+                            while child_scales.peek().is_some_and(|(span, _)| span.end <= index) {
+                                child_scales.next();
+                            }
+                            if let Some((span, track)) = child_scales.peek()
+                                && span.contains(&index)
+                                && matches!(shape, Shape::Quad(..))
+                                && let Some((factor, center)) = track.sample(sample.time)
+                                && factor != 1.
+                            {
+                                rescale(&mut shape, factor, center);
                             }
                             if let Some((factor, center)) = zoom {
                                 rescale(&mut shape, factor, center);
@@ -1078,6 +1102,7 @@ mod tests {
             arrivals: Vec::new(),
             drops: Default::default(),
             shadow_alphas: Default::default(),
+            scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
             matched: vec![(1..2, 42)],
@@ -1121,6 +1146,7 @@ mod tests {
             joined: Vec::new(),
             id: 42,
             items: 0..1,
+            scales: Vec::new(),
             fades: Vec::new(),
             matched: Vec::new(),
             saved: None,
@@ -1208,6 +1234,7 @@ mod tests {
             joined: Vec::new(),
             arrivals: Vec::new(),
             shadow_alphas: Default::default(),
+            scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
             matched: Vec::new(),
@@ -1289,6 +1316,7 @@ mod tests {
                     arrivals: Vec::new(),
                     drops: Default::default(),
                     shadow_alphas: Default::default(),
+                    scales: Vec::new(),
                     fades: Vec::new(),
                     colors: Vec::new(),
                     matched: Vec::new(),
