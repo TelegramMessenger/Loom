@@ -68,6 +68,66 @@ class PixelComparison(unittest.TestCase):
                 self.assertEqual((fresh / "steps").read_text(), str(5 + frames))
                 self.assertEqual((fresh / "page.mock.json").read_text(), "{}")
 
+    def test_timing_replay_keeps_the_corpus_from_the_content_replay(self):
+        import subprocess
+
+        tool = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            corpus = root / "corpus"
+            bundle = corpus / "bundles/1"
+            bundle.mkdir(parents=True)
+            (bundle / "steps").write_text("1")
+            projection = corpus / "projection/1"
+            projection.mkdir(parents=True)
+            rect = b",".join(b"d" + struct.pack(">d", n).hex().encode() for n in (0, 0, 10, 10))
+            frame = (b"0\t@0\tpaint.image\tsaWNvbi5zdGFy\n" +
+                     b"0\t@0\tdisplay.0\t[image,[" + rect + b"]]\n")
+            with gzip.open(projection / "steps.gz", "wb") as stream:
+                for data in (b"", frame):
+                    stream.write(struct.pack("<I", len(data)) + data)
+            row = dict(page=str(corpus / "page.loomb"), bundle=str(bundle), recorded=True)
+            manifest = corpus / "results.jsonl"
+            manifest.write_text(json.dumps(row))
+            previous = corpus / "pixels.jsonl"
+            empty = dict(status="equal", nonuniformFrames=0)
+            previous.write_text(json.dumps(dict(row, status="equal", **{"1": empty, "2": empty})))
+
+            def run(name, *args):
+                return subprocess.check_output([sys.executable, "-B", tool / name, *args], text=True)
+
+            original = run("picture_requests.py", manifest)
+            self.assertEqual([request["name"] for request in json.loads(original)["requests"]],
+                             ["icon.star", "icon.star"])
+            content = root / "content"
+            run("pixel_content.py", manifest, previous, "unused-recorder", content)
+            self.assertEqual(run("picture_requests.py", content / "drawing.jsonl"), original)
+            timed = root / "timed"
+            run("pixel_content.py", content / "drawing.jsonl", previous, "unused-recorder", timed, "--reveal-taps")
+            self.assertEqual(json.loads((timed / "drawing.jsonl").read_text())["corpus"], str(corpus))
+            self.assertEqual(run("picture_requests.py", timed / "drawing.jsonl"), original)
+
+    def test_content_replay_prepares_with_the_recorded_profile(self):
+        from unittest.mock import patch
+        import pixel_content
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            corpus = root / "corpus"
+            bundle = corpus / "bundles/1"
+            bundle.mkdir(parents=True)
+            (bundle / "script.json").write_text(json.dumps(dict(scripts=[dict(steps=[])])))
+            projection = corpus / "projection/1"
+            projection.mkdir(parents=True)
+            (projection / "clusters").write_bytes(b"clusters")
+            row = dict(page=str(corpus / "telegram/packages/example.loom"), bundle=str(bundle),
+                       recorded=True, corpus=str(corpus))
+            output = root / "content"
+            with patch.object(pixel_content, "prepare") as prepare:
+                self.assertTrue(pixel_content.populate(row, {"title": "Loom"}, "recorder", root / "earlier", output))
+            self.assertEqual(prepare.call_args.args[3], corpus / "telegram/profile")
+            self.assertEqual((output / "projection/1/clusters").read_bytes(), b"clusters")
+
     def test_desktop_ink_reuses_the_measured_replies_and_checks_every_pixel(self):
         from contextlib import contextmanager
         from unittest.mock import patch
