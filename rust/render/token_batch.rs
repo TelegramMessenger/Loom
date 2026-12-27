@@ -223,7 +223,9 @@ impl Batch<'_> {
                     frame,
                     color: layer.view.colors.clear,
                 };
-                mark.draw(|list| runtime_batch::drawing(self, list, alpha, exact))?;
+                mark.draw(exact.unwrap_or(Affine::IDENTITY), |list| {
+                    runtime_batch::drawing(self, list, alpha, None)
+                })?;
             }
         }
         Ok(())
