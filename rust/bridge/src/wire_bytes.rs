@@ -2,8 +2,8 @@
 
 use crate::{LoomBridgeAnswer, bytes};
 use loom_wire_bytes::{
-    adler32, crc32, decode_zstandard, decode_zstandard_into, inflate_raw, inflate_raw_into,
-    inflate_zlib, inflate_zlib_into, xxhash64,
+    adler32, crc32, decode_base64_into, decode_zstandard, decode_zstandard_into, inflate_raw,
+    inflate_raw_into, inflate_zlib, inflate_zlib_into, xxhash64,
 };
 
 pub(crate) fn unpack(kind: u32, input: Option<&[u8]>, expected: usize) -> LoomBridgeAnswer {
@@ -20,6 +20,10 @@ pub(crate) fn unpack_into(kind: u32, input: &[u8], output: &mut [u8]) -> bool {
         0 => inflate_raw_into(input, output),
         1 => inflate_zlib_into(input, output),
         2 => decode_zstandard_into(input, output),
+        3 => {
+            let (groups, rest) = input.as_chunks::<4>();
+            return rest.is_empty() && decode_base64_into(groups, output).is_some();
+        }
         _ => None,
     };
     unpacked.is_some()
@@ -79,5 +83,25 @@ mod tests {
         let sums = [0, 1, 2, 3].map(sum);
         assert_eq!(sums[..2], [Some(0xCBF4_3926), Some(0x091E_01DE)]);
         assert_eq!(sums[2..], [Some(xxhash64(b"123456789")), None]);
+    }
+
+    #[test]
+    fn base64_fills_three_bytes_per_group_including_padding() {
+        let mut output = [0; 7];
+        for length in 5..=7 {
+            assert_eq!(
+                unpack_into(3, b"YWJjZA==", &mut output[..length]),
+                length == 6
+            );
+        }
+        assert_eq!(&output[..6], b"abcd\0\0");
+        for text in [
+            b"YWJjZA=".as_slice(),
+            b"YWJjZB==",
+            b"YWJjZA==A",
+            b"YW=jZA==",
+        ] {
+            assert!(!unpack_into(3, text, &mut output[..6]));
+        }
     }
 }

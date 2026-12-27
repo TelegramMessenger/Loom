@@ -25,10 +25,19 @@ pub fn decode(source: &[u8]) -> Option<Vec<u8>> {
     let (groups, []) = source.as_chunks::<4>() else {
         return None;
     };
-    let Some((last, whole)) = groups.split_last() else {
-        return Some(Vec::new());
-    };
     let mut output = vec![0; groups.len() * 3];
+    let size = decode_into(groups, &mut output)?;
+    output.truncate(size);
+    Some(output)
+}
+
+pub fn decode_into(groups: &[[u8; 4]], output: &mut [u8]) -> Option<usize> {
+    if output.len() != groups.len() * 3 {
+        return None;
+    }
+    let Some((last, whole)) = groups.split_last() else {
+        return Some(0);
+    };
     let mut seen = 0;
     for (group, bytes) in whole.iter().zip(output.as_chunks_mut::<3>().0) {
         let (unpacked, digits) = unpack(*group);
@@ -41,11 +50,9 @@ pub fn decode(source: &[u8]) -> Option<Vec<u8>> {
         letters => (letters, 0),
     };
     let (unpacked, digits) = unpack(letters);
-    let size = output.len() - padding;
     if (seen | digits) & WRONG != 0 || unpacked[3 - padding..].iter().any(|byte| *byte != 0) {
         return None;
     }
     output[whole.len() * 3..].copy_from_slice(&unpacked);
-    output.truncate(size);
-    Some(output)
+    Some(output.len() - padding)
 }
