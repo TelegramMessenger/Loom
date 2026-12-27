@@ -147,6 +147,15 @@ impl ChoiceInput {
         let slots: Vec<_> = state.layout.slots(state.scroll_offset).collect();
         state.layout.hit(point.x, &slots)
     }
+
+    pub fn over_step(&self, point: Point) -> bool {
+        let Shape::Steps(geometry) = &self.shape else {
+            return false;
+        };
+        geometry.step_rects().any(|r| {
+            point.x >= r.x && point.x < r.x + r.width && point.y >= r.y && point.y < r.y + r.height
+        })
+    }
 }
 
 struct Thumb {

@@ -292,6 +292,7 @@ fn flush_specks(batch: &mut Vec<LoomSpeck>) {
 struct Batch<'a> {
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
+    arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
     exit_skips: Vec<usize>,
     exit_shadows: std::collections::BTreeMap<usize, f64>,
     lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
@@ -328,6 +329,7 @@ impl<'a> Batch<'a> {
             retrying: false,
             previous: None,
             sources: Vec::new(),
+            arrivals: Vec::new(),
             exit_skips: Vec::new(),
             exit_shadows: Default::default(),
             lenses: Vec::new(),

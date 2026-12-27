@@ -15,21 +15,12 @@ final class LoomRustHandle {
 }
 
 struct LoomRustPacket {
-    private struct PackedKey {
-        let w0: UInt64
-        let w1: UInt64
-        let length: Int
-        let offset: Int
-    }
+    private struct PackedKey { let w0: UInt64, w1: UInt64, length: Int32, offset: Int32 }
 
     private struct ShapeTable {
-        var ids: [ObjectIdentifier] = []
-        var keyBase: [Int] = []
-        var totals: [Int] = []
-        var keys: [PackedKey] = []
-        var longBytes: [UInt8] = []
-        var lastId: ObjectIdentifier?
-        var lastIndex = -1
+        var ids: [ObjectIdentifier] = [], keyBase: [Int] = [], totals: [Int] = []
+        var keys: [PackedKey] = [], longBytes: [UInt8] = []
+        var lastId: ObjectIdentifier?, lastIndex = -1
 
         mutating func index(for shape: LoomShape) -> Int {
             let id = ObjectIdentifier(shape)
@@ -39,34 +30,19 @@ struct LoomRustPacket {
             var total = 0
             keys.reserveCapacity(base &+ shape.keys.count)
             for key in shape.keys {
-                let utf8 = key.utf8
-                let count = utf8.count
-                let length = 4 &+ count
+                let utf8 = key.utf8, count = utf8.count, length = 4 &+ count, offset = longBytes.count, number = UInt32(count)
                 total &+= length
-                let offset = longBytes.count
-                let number = UInt32(count)
-                longBytes.append(UInt8(truncatingIfNeeded: number))
-                longBytes.append(UInt8(truncatingIfNeeded: number &>> 8))
-                longBytes.append(UInt8(truncatingIfNeeded: number &>> 16))
-                longBytes.append(UInt8(truncatingIfNeeded: number &>> 24))
+                for shift in stride(from: 0, to: 32, by: 8) { longBytes.append(UInt8(truncatingIfNeeded: number &>> shift)) }
                 longBytes.append(contentsOf: utf8)
-                var w0: UInt64 = 0
-                var w1: UInt64 = 0
+                var w0: UInt64 = 0, w1: UInt64 = 0
                 if length <= 16 {
-                    let first = min(length, 8)
-                    for j in 0 ..< first { w0 |= UInt64(longBytes[offset &+ j]) &<< (UInt64(j) &* 8) }
-                    if length > 8 {
-                        for j in 8 ..< length { w1 |= UInt64(longBytes[offset &+ j]) &<< (UInt64(j &- 8) &* 8) }
-                    }
+                    for j in 0 ..< min(length, 8) { w0 |= UInt64(longBytes[offset &+ j]) &<< (UInt64(j) &* 8) }
+                    if length > 8 { for j in 8 ..< length { w1 |= UInt64(longBytes[offset &+ j]) &<< (UInt64(j &- 8) &* 8) } }
                 }
-                keys.append(PackedKey(w0: w0, w1: w1, length: length, offset: offset))
+                keys.append(PackedKey(w0: w0, w1: w1, length: Int32(length), offset: Int32(offset)))
             }
             let index = ids.count
-            ids.append(id)
-            keyBase.append(base)
-            totals.append(total)
-            lastId = id
-            lastIndex = index
+            ids.append(id); keyBase.append(base); totals.append(total); lastId = id; lastIndex = index
             return index
         }
 
@@ -82,16 +58,11 @@ struct LoomRustPacket {
     let bytes: [UInt8]
 
     init(_ value: Value) {
-        if #available(macOS 26.0, *) {
-            bytes = Self.encodeFast(value)
-        } else {
-            bytes = Self.encodeFallback(value)
-        }
+        if #available(macOS 26.0, *) { bytes = Self.encodeFast(value) } else { bytes = Self.encodeFallback(value) }
     }
 
     static func size(_ size: CGSize) -> [UInt8] {
-        let w = Double(size.width).bitPattern
-        let h = Double(size.height).bitPattern
+        let w = Double(size.width).bitPattern, h = Double(size.height).bitPattern
         return [
             0x4c, 0x50, 0x49, 0x31, 6, 2, 0, 0, 0,
             4, UInt8(truncatingIfNeeded: w), UInt8(truncatingIfNeeded: w &>> 8), UInt8(truncatingIfNeeded: w &>> 16), UInt8(truncatingIfNeeded: w &>> 24),
@@ -101,50 +72,57 @@ struct LoomRustPacket {
         ]
     }
 
+    @inline(__always)
+    private static func fieldsSize(_ values: [Value], base: Int, _ shapes: inout ShapeTable, _ spans: inout [Value]) -> Int {
+        var total = base
+        for item in values {
+            switch item {
+            case .null, .bool: total &+= 1
+            case .int, .double: total &+= 9
+            case let .string(string): total &+= 5 &+ string.utf8.count
+            default: total &+= sizeOf(item, &shapes, &spans)
+            }
+        }
+        return total
+    }
+
     private static func sizeOf(_ value: Value, _ shapes: inout ShapeTable, _ spans: inout [Value]) -> Int {
         switch value {
         case .null, .bool: return 1
         case .int, .double: return 9
         case let .string(string): return 5 &+ string.utf8.count
         case let .list(items):
-            var total = 5
-            for item in items {
-                if case .double = item { total &+= 9 } else { total &+= sizeOf(item, &shapes, &spans) }
-            }
-            return total
-        case let .record(record):
-            let index = shapes.index(for: record.shape)
-            var total = 5 &+ shapes.totals[index]
-            for item in record.values {
-                switch item {
-                case .null, .bool: total &+= 1
-                case .int, .double: total &+= 9
-                case let .string(string): total &+= 5 &+ string.utf8.count
-                default: total &+= sizeOf(item, &shapes, &spans)
+            let count = items.count
+            var total = 5, i = 0
+            if count == 0 { return total }
+            if case .double = items[0] {
+                while i < count { if case .double = items[i] { total &+= 9; i &+= 1 } else { break } }
+            } else if case let .record(first) = items[0], count > 1 {
+                let firstId = ObjectIdentifier(first.shape), baseTotal = 5 &+ shapes.totals[shapes.index(for: first.shape)]
+                while i < count {
+                    guard case let .record(record) = items[i], ObjectIdentifier(record.shape) == firstId else { break }
+                    total &+= fieldsSize(record.values, base: baseTotal, &shapes, &spans)
+                    i &+= 1
                 }
             }
+            while i < count { total &+= sizeOf(items[i], &shapes, &spans); i &+= 1 }
             return total
+        case let .record(record):
+            return fieldsSize(record.values, base: 5 &+ shapes.totals[shapes.index(for: record.shape)], &shapes, &spans)
         case let .spans(parsed):
-            let list = parsed.asValueList()
-            spans.append(list)
+            let list = parsed.asValueList(); spans.append(list)
             return sizeOf(list, &shapes, &spans)
         }
     }
 
     @available(macOS 26.0, *)
     private static func encodeFast(_ value: Value) -> [UInt8] {
-        var shapes = ShapeTable()
-        var spans: [Value] = []
-        let total = 4 &+ sizeOf(value, &shapes, &spans)
-        var out = [UInt8](repeating: 0, count: total)
+        var shapes = ShapeTable(), spans: [Value] = []
+        var out = [UInt8](repeating: 0, count: 4 &+ sizeOf(value, &shapes, &spans))
         do {
-            var span = out.mutableSpan
+            var span = out.mutableSpan, spanIndex = 0, lastId: ObjectIdentifier? = nil, lastIndex = -1
             store4(0x3149_504c, into: &span, at: 0)
-            var pos = 4
-            var spanIndex = 0
-            var lastId: ObjectIdentifier?
-            var lastIndex = -1
-            write(value, into: &span, at: &pos, shapes: shapes, keys: shapes.keys.span, longSpan: shapes.longBytes.span, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+            _ = write(value, into: &span, at: 4, shapes: shapes, keys: shapes.keys.span, longSpan: shapes.longBytes.span, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
         }
         return out
     }
@@ -153,61 +131,77 @@ struct LoomRustPacket {
     @inline(__always)
     private static func store8(_ word: UInt64, into span: inout MutableSpan<UInt8>, at p: Int) {
         guard p >= 0, p <= span.count - 8 else { preconditionFailure() }
-        span[p + 7] = UInt8(truncatingIfNeeded: word &>> 56)
-        span[p + 6] = UInt8(truncatingIfNeeded: word &>> 48)
-        span[p + 5] = UInt8(truncatingIfNeeded: word &>> 40)
-        span[p + 4] = UInt8(truncatingIfNeeded: word &>> 32)
-        span[p + 3] = UInt8(truncatingIfNeeded: word &>> 24)
-        span[p + 2] = UInt8(truncatingIfNeeded: word &>> 16)
-        span[p + 1] = UInt8(truncatingIfNeeded: word &>> 8)
-        span[p] = UInt8(truncatingIfNeeded: word)
+        span[p + 7] = UInt8(truncatingIfNeeded: word &>> 56); span[p + 6] = UInt8(truncatingIfNeeded: word &>> 48)
+        span[p + 5] = UInt8(truncatingIfNeeded: word &>> 40); span[p + 4] = UInt8(truncatingIfNeeded: word &>> 32)
+        span[p + 3] = UInt8(truncatingIfNeeded: word &>> 24); span[p + 2] = UInt8(truncatingIfNeeded: word &>> 16)
+        span[p + 1] = UInt8(truncatingIfNeeded: word &>> 8); span[p] = UInt8(truncatingIfNeeded: word)
+    }
+
+    @available(macOS 26.0, *)
+    @inline(__always)
+    private static func store16(_ w0: UInt64, _ w1: UInt64, into span: inout MutableSpan<UInt8>, at p: Int) {
+        guard p >= 0, p <= span.count - 16 else { preconditionFailure() }
+        span[p + 15] = UInt8(truncatingIfNeeded: w1 &>> 56); span[p + 14] = UInt8(truncatingIfNeeded: w1 &>> 48)
+        span[p + 13] = UInt8(truncatingIfNeeded: w1 &>> 40); span[p + 12] = UInt8(truncatingIfNeeded: w1 &>> 32)
+        span[p + 11] = UInt8(truncatingIfNeeded: w1 &>> 24); span[p + 10] = UInt8(truncatingIfNeeded: w1 &>> 16)
+        span[p + 9] = UInt8(truncatingIfNeeded: w1 &>> 8); span[p + 8] = UInt8(truncatingIfNeeded: w1)
+        span[p + 7] = UInt8(truncatingIfNeeded: w0 &>> 56); span[p + 6] = UInt8(truncatingIfNeeded: w0 &>> 48)
+        span[p + 5] = UInt8(truncatingIfNeeded: w0 &>> 40); span[p + 4] = UInt8(truncatingIfNeeded: w0 &>> 32)
+        span[p + 3] = UInt8(truncatingIfNeeded: w0 &>> 24); span[p + 2] = UInt8(truncatingIfNeeded: w0 &>> 16)
+        span[p + 1] = UInt8(truncatingIfNeeded: w0 &>> 8); span[p] = UInt8(truncatingIfNeeded: w0)
     }
 
     @available(macOS 26.0, *)
     @inline(__always)
     private static func store4(_ word: UInt32, into span: inout MutableSpan<UInt8>, at p: Int) {
         guard p >= 0, p <= span.count - 4 else { preconditionFailure() }
-        span[p + 3] = UInt8(truncatingIfNeeded: word &>> 24)
-        span[p + 2] = UInt8(truncatingIfNeeded: word &>> 16)
-        span[p + 1] = UInt8(truncatingIfNeeded: word &>> 8)
-        span[p] = UInt8(truncatingIfNeeded: word)
+        span[p + 3] = UInt8(truncatingIfNeeded: word &>> 24); span[p + 2] = UInt8(truncatingIfNeeded: word &>> 16)
+        span[p + 1] = UInt8(truncatingIfNeeded: word &>> 8); span[p] = UInt8(truncatingIfNeeded: word)
     }
 
     @available(macOS 26.0, *)
     @inline(__always)
-    private static func putU32(_ value: UInt32, tag: UInt8, into span: inout MutableSpan<UInt8>, at pos: inout Int) {
-        let p = pos
+    private static func putU32(_ value: UInt32, tag: UInt8, into span: inout MutableSpan<UInt8>, at p: Int) -> Int {
         guard p >= 0, p <= span.count - 5 else { preconditionFailure() }
-        store4(value, into: &span, at: p + 1)
+        span[p + 4] = UInt8(truncatingIfNeeded: value &>> 24); span[p + 3] = UInt8(truncatingIfNeeded: value &>> 16)
+        span[p + 2] = UInt8(truncatingIfNeeded: value &>> 8); span[p + 1] = UInt8(truncatingIfNeeded: value)
         span[p] = tag
-        pos = p &+ 5
+        return p + 5
     }
 
     @available(macOS 26.0, *)
     @inline(__always)
-    private static func putU64(_ value: UInt64, tag: UInt8, into span: inout MutableSpan<UInt8>, at pos: inout Int) {
-        let p = pos
+    private static func putU64(_ value: UInt64, tag: UInt8, into span: inout MutableSpan<UInt8>, at p: Int) -> Int {
         guard p >= 0, p <= span.count - 9 else { preconditionFailure() }
-        store8(value, into: &span, at: p + 1)
+        span[p + 8] = UInt8(truncatingIfNeeded: value &>> 56); span[p + 7] = UInt8(truncatingIfNeeded: value &>> 48)
+        span[p + 6] = UInt8(truncatingIfNeeded: value &>> 40); span[p + 5] = UInt8(truncatingIfNeeded: value &>> 32)
+        span[p + 4] = UInt8(truncatingIfNeeded: value &>> 24); span[p + 3] = UInt8(truncatingIfNeeded: value &>> 16)
+        span[p + 2] = UInt8(truncatingIfNeeded: value &>> 8); span[p + 1] = UInt8(truncatingIfNeeded: value)
         span[p] = tag
-        pos = p &+ 9
+        return p + 9
     }
 
     @available(macOS 26.0, *)
     @inline(__always)
-    private static func copy(_ src: Span<UInt8>, from start: Int, count n: Int, into span: inout MutableSpan<UInt8>, at pos: inout Int) {
-        let p = pos
+    private static func copy(_ src: Span<UInt8>, from start: Int, count n: Int, into span: inout MutableSpan<UInt8>, at p: Int) -> Int {
         guard p >= 0, start >= 0, n >= 0, p <= span.count - n, start <= src.count - n else { preconditionFailure() }
         #if compiler(>=6.4)
-        let raw = src.bytes
-        if n >= 8 {
+        if n >= 64 {
+            for i in 0 ..< n { span[p + i] = src[start + i] }
+        } else if n >= 16 {
+            let raw = src.bytes
             var i = 0
-            while i + 8 < n {
-                store8(UInt64(littleEndian: raw.load(fromByteOffset: start + i, as: UInt64.self)), into: &span, at: p + i)
-                i += 8
+            while i + 16 < n {
+                store16(UInt64(littleEndian: raw.load(fromByteOffset: start + i, as: UInt64.self)), UInt64(littleEndian: raw.load(fromByteOffset: start + i + 8, as: UInt64.self)), into: &span, at: p + i)
+                i += 16
             }
+            store16(UInt64(littleEndian: raw.load(fromByteOffset: start + n - 16, as: UInt64.self)), UInt64(littleEndian: raw.load(fromByteOffset: start + n - 8, as: UInt64.self)), into: &span, at: p + n - 16)
+        } else if n >= 8 {
+            let raw = src.bytes
+            store8(UInt64(littleEndian: raw.load(fromByteOffset: start, as: UInt64.self)), into: &span, at: p)
             store8(UInt64(littleEndian: raw.load(fromByteOffset: start + n - 8, as: UInt64.self)), into: &span, at: p + n - 8)
         } else if n >= 4 {
+            let raw = src.bytes
             store4(UInt32(littleEndian: raw.load(fromByteOffset: start, as: UInt32.self)), into: &span, at: p)
             store4(UInt32(littleEndian: raw.load(fromByteOffset: start + n - 4, as: UInt32.self)), into: &span, at: p + n - 4)
         } else {
@@ -216,169 +210,174 @@ struct LoomRustPacket {
         #else
         for i in 0 ..< n { span[p + i] = src[start + i] }
         #endif
-        pos = p &+ n
+        return p + n
+    }
+
+    @available(macOS 26.0, *)
+    @inline(never)
+    private static func writeDoubles(_ list: Span<Value>, into span: inout MutableSpan<UInt8>, at startPos: Int) -> (Int, Int) {
+        let count = list.count
+        var i = 0
+        var p = startPos
+        while i < count {
+            guard case let .double(double) = list[i] else { break }
+            p = putU64(double.bitPattern, tag: 4, into: &span, at: p)
+            i += 1
+        }
+        return (i, p)
+    }
+
+    @available(macOS 26.0, *)
+    @inline(never)
+    private static func writeString(_ string: String, into span: inout MutableSpan<UInt8>, at p: Int) -> Int {
+        let utf8 = string.utf8Span.span
+        let n = utf8.count
+        let q = putU32(UInt32(n), tag: 5, into: &span, at: p)
+        return copy(utf8, from: 0, count: n, into: &span, at: q)
+    }
+
+    @available(macOS 26.0, *)
+    @inline(__always)
+    private static func writeFields(
+        _ values: [Value], base: Int, into span: inout MutableSpan<UInt8>, at startPos: Int,
+        shapes: ShapeTable, keys: Span<PackedKey>, longSpan: Span<UInt8>, spans: [Value],
+        spanIndex: inout Int, lastId: inout ObjectIdentifier?, lastIndex: inout Int
+    ) -> Int {
+        let count = values.count
+        var p = putU32(UInt32(count), tag: 7, into: &span, at: startPos)
+        let limit = span.count
+        for at in 0 ..< count {
+            let key = keys[base + at]
+            let length = Int(key.length)
+            if length <= 8 && p >= 0 && p <= limit - 8 {
+                store8(key.w0, into: &span, at: p); p += length
+            } else if length <= 16 && p >= 0 && p <= limit - 16 {
+                store16(key.w0, key.w1, into: &span, at: p); p += length
+            } else {
+                p = copy(longSpan, from: Int(key.offset), count: length, into: &span, at: p)
+            }
+            switch values[at] {
+            case .null:
+                guard p >= 0, p < limit else { preconditionFailure() }
+                span[p] = 0; p += 1
+            case let .bool(flag):
+                guard p >= 0, p < limit else { preconditionFailure() }
+                span[p] = flag ? 2 : 1; p += 1
+            case let .int(int): p = putU64(UInt64(bitPattern: Int64(int)), tag: 3, into: &span, at: p)
+            case let .double(double): p = putU64(double.bitPattern, tag: 4, into: &span, at: p)
+            case let .string(string):
+                p = string.isEmpty ? putU32(0, tag: 5, into: &span, at: p) : writeString(string, into: &span, at: p)
+            case let .list(items):
+                p = writeList(items, into: &span, at: p, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+            case let .record(sub):
+                p = writeRecord(sub, into: &span, at: p, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+            case .spans:
+                let list = spans[spanIndex]; spanIndex &+= 1
+                p = write(list, into: &span, at: p, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+            }
+        }
+        return p
+    }
+
+    @available(macOS 26.0, *)
+    @inline(never)
+    private static func writeRecord(
+        _ record: LoomRecord, into span: inout MutableSpan<UInt8>, at pos: Int,
+        shapes: ShapeTable, keys: Span<PackedKey>, longSpan: Span<UInt8>, spans: [Value],
+        spanIndex: inout Int, lastId: inout ObjectIdentifier?, lastIndex: inout Int
+    ) -> Int {
+        let index = shapes.lookup(record.shape, lastId: &lastId, lastIndex: &lastIndex)
+        return writeFields(record.values, base: shapes.keyBase[index], into: &span, at: pos, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+    }
+
+    @available(macOS 26.0, *)
+    @inline(never)
+    private static func writeRecordList(
+        _ items: [Value], into span: inout MutableSpan<UInt8>, at startPos: Int,
+        shapes: ShapeTable, keys: Span<PackedKey>, longSpan: Span<UInt8>, spans: [Value],
+        spanIndex: inout Int, lastId: inout ObjectIdentifier?, lastIndex: inout Int
+    ) -> (Int, Int) {
+        let count = items.count
+        var p = startPos
+        var i = 0
+        guard case let .record(first) = items[0] else { return (0, p) }
+        let firstId = ObjectIdentifier(first.shape)
+        let base = shapes.keyBase[shapes.lookup(first.shape, lastId: &lastId, lastIndex: &lastIndex)]
+        while i < count {
+            guard case let .record(record) = items[i], ObjectIdentifier(record.shape) == firstId else { break }
+            p = writeFields(record.values, base: base, into: &span, at: p, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+            i += 1
+        }
+        return (i, p)
+    }
+
+    @available(macOS 26.0, *)
+    private static func writeList(
+        _ items: [Value], into span: inout MutableSpan<UInt8>, at startPos: Int,
+        shapes: ShapeTable, keys: Span<PackedKey>, longSpan: Span<UInt8>, spans: [Value],
+        spanIndex: inout Int, lastId: inout ObjectIdentifier?, lastIndex: inout Int
+    ) -> Int {
+        let count = items.count
+        var p = putU32(UInt32(count), tag: 6, into: &span, at: startPos)
+        if count == 0 { return p }
+        var i = 0
+        switch items[0] {
+        case .double: (i, p) = writeDoubles(items.span, into: &span, at: p)
+        case .record where count > 1: (i, p) = writeRecordList(items, into: &span, at: p, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+        default: break
+        }
+        while i < count {
+            p = write(items[i], into: &span, at: p, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+            i += 1
+        }
+        return p
     }
 
     @available(macOS 26.0, *)
     private static func write(
-        _ value: Value,
-        into span: inout MutableSpan<UInt8>,
-        at pos: inout Int,
-        shapes: ShapeTable,
-        keys: Span<PackedKey>,
-        longSpan: Span<UInt8>,
-        spans: [Value],
-        spanIndex: inout Int,
-        lastId: inout ObjectIdentifier?,
-        lastIndex: inout Int
-    ) {
+        _ value: Value, into span: inout MutableSpan<UInt8>, at p: Int,
+        shapes: ShapeTable, keys: Span<PackedKey>, longSpan: Span<UInt8>, spans: [Value],
+        spanIndex: inout Int, lastId: inout ObjectIdentifier?, lastIndex: inout Int
+    ) -> Int {
         switch value {
-        case .null:
-            span[pos] = 0
-            pos &+= 1
-        case let .bool(flag):
-            span[pos] = flag ? 2 : 1
-            pos &+= 1
-        case let .int(int):
-            putU64(UInt64(bitPattern: Int64(int)), tag: 3, into: &span, at: &pos)
-        case let .double(double):
-            putU64(double.bitPattern, tag: 4, into: &span, at: &pos)
+        case .null: span[p] = 0; return p + 1
+        case let .bool(flag): span[p] = flag ? 2 : 1; return p + 1
+        case let .int(int): return putU64(UInt64(bitPattern: Int64(int)), tag: 3, into: &span, at: p)
+        case let .double(double): return putU64(double.bitPattern, tag: 4, into: &span, at: p)
         case let .string(string):
-            let utf8 = string.utf8Span.span
-            let count = utf8.count
-            putU32(UInt32(count), tag: 5, into: &span, at: &pos)
-            if count > 0 { copy(utf8, from: 0, count: count, into: &span, at: &pos) }
+            return string.isEmpty ? putU32(0, tag: 5, into: &span, at: p) : writeString(string, into: &span, at: p)
         case let .list(items):
-            let list = items.span
-            let count = list.count
-            putU32(UInt32(count), tag: 6, into: &span, at: &pos)
-            var i = 0
-            while i + 8 <= count {
-                if case let .double(d0) = list[i],
-                   case let .double(d1) = list[i + 1],
-                   case let .double(d2) = list[i + 2],
-                   case let .double(d3) = list[i + 3],
-                   case let .double(d4) = list[i + 4],
-                   case let .double(d5) = list[i + 5],
-                   case let .double(d6) = list[i + 6],
-                   case let .double(d7) = list[i + 7] {
-                    let p = pos
-                    guard p >= 0, p <= span.count - 72 else { preconditionFailure() }
-                    let b0 = d0.bitPattern, b1 = d1.bitPattern, b2 = d2.bitPattern, b3 = d3.bitPattern
-                    let b4 = d4.bitPattern, b5 = d5.bitPattern, b6 = d6.bitPattern, b7 = d7.bitPattern
-                    store8(b7, into: &span, at: p + 64)
-                    store8((b6 &>> 8) | (UInt64(4) &<< 56), into: &span, at: p + 56)
-                    store8((b5 &>> 16) | (UInt64(4) &<< 48) | (b6 &<< 56), into: &span, at: p + 48)
-                    store8((b4 &>> 24) | (UInt64(4) &<< 40) | (b5 &<< 48), into: &span, at: p + 40)
-                    store8((b3 &>> 32) | (UInt64(4) &<< 32) | (b4 &<< 40), into: &span, at: p + 32)
-                    store8((b2 &>> 40) | (UInt64(4) &<< 24) | (b3 &<< 32), into: &span, at: p + 24)
-                    store8((b1 &>> 48) | (UInt64(4) &<< 16) | (b2 &<< 24), into: &span, at: p + 16)
-                    store8((b0 &>> 56) | (UInt64(4) &<< 8) | (b1 &<< 16), into: &span, at: p + 8)
-                    store8(UInt64(4) | (b0 &<< 8), into: &span, at: p)
-                    pos = p &+ 72
-                    i += 8
-                    continue
-                }
-                break
-            }
-            while i < count {
-                if case let .double(double) = list[i] {
-                    putU64(double.bitPattern, tag: 4, into: &span, at: &pos)
-                } else {
-                    write(list[i], into: &span, at: &pos, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
-                }
-                i += 1
-            }
+            return writeList(items, into: &span, at: p, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
         case let .record(record):
-            let values = record.values
-            let count = values.count
-            putU32(UInt32(count), tag: 7, into: &span, at: &pos)
-            let index = shapes.lookup(record.shape, lastId: &lastId, lastIndex: &lastIndex)
-            let base = shapes.keyBase[index]
-            let limit = span.count
-            for at in 0 ..< count {
-                let key = keys[base &+ at]
-                let length = key.length
-                let p = pos
-                if length <= 8 && p >= 0 && p <= limit - 8 {
-                    store8(key.w0, into: &span, at: p)
-                    pos = p &+ length
-                } else if length <= 16 && p >= 0 && p <= limit - 16 {
-                    store8(key.w1, into: &span, at: p + 8)
-                    store8(key.w0, into: &span, at: p)
-                    pos = p &+ length
-                } else {
-                    copy(longSpan, from: key.offset, count: length, into: &span, at: &pos)
-                }
-                let item = values[at]
-                switch item {
-                case .null:
-                    span[pos] = 0
-                    pos &+= 1
-                case let .bool(flag):
-                    span[pos] = flag ? 2 : 1
-                    pos &+= 1
-                case let .int(int):
-                    putU64(UInt64(bitPattern: Int64(int)), tag: 3, into: &span, at: &pos)
-                case let .double(double):
-                    putU64(double.bitPattern, tag: 4, into: &span, at: &pos)
-                case let .string(string):
-                    let utf8 = string.utf8Span.span
-                    let n = utf8.count
-                    putU32(UInt32(n), tag: 5, into: &span, at: &pos)
-                    if n > 0 { copy(utf8, from: 0, count: n, into: &span, at: &pos) }
-                default:
-                    write(item, into: &span, at: &pos, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
-                }
-            }
+            return writeRecord(record, into: &span, at: p, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
         case .spans:
-            let list = spans[spanIndex]
-            spanIndex &+= 1
-            write(list, into: &span, at: &pos, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+            let list = spans[spanIndex]; spanIndex &+= 1
+            return write(list, into: &span, at: p, shapes: shapes, keys: keys, longSpan: longSpan, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
         }
     }
 
     static func encodeFallback(_ value: Value) -> [UInt8] {
-        var shapes = ShapeTable()
-        var spans: [Value] = []
-        let total = 4 &+ sizeOf(value, &shapes, &spans)
+        var shapes = ShapeTable(), spans: [Value] = []
         var out: [UInt8] = []
-        out.reserveCapacity(total)
+        out.reserveCapacity(4 &+ sizeOf(value, &shapes, &spans))
         out.append(contentsOf: [0x4c, 0x50, 0x49, 0x31])
-        var spanIndex = 0
-        var lastId: ObjectIdentifier?
-        var lastIndex = -1
+        var spanIndex = 0, lastId: ObjectIdentifier? = nil, lastIndex = -1
         append(value, to: &out, shapes: shapes, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
         return out
     }
 
     private static func appendNumber(_ value: UInt32, to out: inout [UInt8]) {
-        out.append(UInt8(truncatingIfNeeded: value))
-        out.append(UInt8(truncatingIfNeeded: value &>> 8))
-        out.append(UInt8(truncatingIfNeeded: value &>> 16))
-        out.append(UInt8(truncatingIfNeeded: value &>> 24))
+        for shift in stride(from: 0, to: 32, by: 8) { out.append(UInt8(truncatingIfNeeded: value &>> shift)) }
     }
 
     private static func appendNumber(_ tag: UInt8, _ value: UInt64, to out: inout [UInt8]) {
         out.append(tag)
-        out.append(UInt8(truncatingIfNeeded: value))
-        out.append(UInt8(truncatingIfNeeded: value &>> 8))
-        out.append(UInt8(truncatingIfNeeded: value &>> 16))
-        out.append(UInt8(truncatingIfNeeded: value &>> 24))
-        out.append(UInt8(truncatingIfNeeded: value &>> 32))
-        out.append(UInt8(truncatingIfNeeded: value &>> 40))
-        out.append(UInt8(truncatingIfNeeded: value &>> 48))
-        out.append(UInt8(truncatingIfNeeded: value &>> 56))
+        for shift in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: value &>> shift)) }
     }
 
     private static func append(
-        _ value: Value,
-        to out: inout [UInt8],
-        shapes: ShapeTable,
-        spans: [Value],
-        spanIndex: inout Int,
-        lastId: inout ObjectIdentifier?,
-        lastIndex: inout Int
+        _ value: Value, to out: inout [UInt8], shapes: ShapeTable, spans: [Value],
+        spanIndex: inout Int, lastId: inout ObjectIdentifier?, lastIndex: inout Int
     ) {
         switch value {
         case .null: out.append(0)
@@ -386,30 +385,23 @@ struct LoomRustPacket {
         case let .int(int): appendNumber(3, UInt64(bitPattern: Int64(int)), to: &out)
         case let .double(double): appendNumber(4, double.bitPattern, to: &out)
         case let .string(string):
-            out.append(5)
-            appendNumber(UInt32(string.utf8.count), to: &out)
-            out.append(contentsOf: string.utf8)
+            out.append(5); appendNumber(UInt32(string.utf8.count), to: &out); out.append(contentsOf: string.utf8)
         case let .list(items):
-            out.append(6)
-            appendNumber(UInt32(items.count), to: &out)
+            out.append(6); appendNumber(UInt32(items.count), to: &out)
             for item in items {
                 if case let .double(double) = item { appendNumber(4, double.bitPattern, to: &out) }
                 else { append(item, to: &out, shapes: shapes, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex) }
             }
         case let .record(record):
-            out.append(7)
-            appendNumber(UInt32(record.count), to: &out)
-            let index = shapes.lookup(record.shape, lastId: &lastId, lastIndex: &lastIndex)
-            let base = shapes.keyBase[index]
-            let values = record.values
-            for at in values.indices {
-                let key = shapes.keys[base &+ at]
-                out.append(contentsOf: shapes.longBytes[key.offset ..< key.offset &+ key.length])
-                append(values[at], to: &out, shapes: shapes, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
+            out.append(7); appendNumber(UInt32(record.count), to: &out)
+            let base = shapes.keyBase[shapes.lookup(record.shape, lastId: &lastId, lastIndex: &lastIndex)]
+            for at in record.values.indices {
+                let key = shapes.keys[base &+ at], start = Int(key.offset)
+                out.append(contentsOf: shapes.longBytes[start ..< start &+ Int(key.length)])
+                append(record.values[at], to: &out, shapes: shapes, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
             }
         case .spans:
-            let list = spans[spanIndex]
-            spanIndex &+= 1
+            let list = spans[spanIndex]; spanIndex &+= 1
             append(list, to: &out, shapes: shapes, spans: spans, spanIndex: &spanIndex, lastId: &lastId, lastIndex: &lastIndex)
         }
     }

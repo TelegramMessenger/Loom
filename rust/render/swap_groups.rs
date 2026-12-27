@@ -94,14 +94,14 @@ fn count() -> usize {
     stage(|s| s.frame.items.len())
 }
 
-fn rewind(start: usize) {
+pub(super) fn rewind(start: usize) {
     stage(|s| {
         s.frame.items.truncate(start);
         s.layers.forget(start);
     });
 }
 
-fn copied(items: Range<usize>) -> Option<Rc<Recorded>> {
+pub(super) fn copied(items: Range<usize>) -> Option<Rc<Recorded>> {
     stage(|s| {
         let mut record = Recorded::default();
         for item in s.frame.items.get(items)? {

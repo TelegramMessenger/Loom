@@ -307,6 +307,7 @@ impl<'a> Reader<'a> {
         doc: &Document<'a>,
         budget: &mut usize,
         unpacked: &mut std::slice::Iter<'_, &'a [u8]>,
+        inflater: &mut loom_wire_bytes::InflateScratch,
     ) -> Result<Cel<'a>> {
         let layer = self.short()? as usize;
         let x = self.short()? as i16;
@@ -356,7 +357,7 @@ impl<'a> Reader<'a> {
                     match (size > 0).then(|| unpacked.next()).flatten() {
                         Some(&block) if block.len() == size => Cow::Borrowed(block),
                         _ if size == 0 => Cow::Owned(Vec::new()),
-                        _ => Cow::Owned(loom_wire_bytes::inflate_zlib(self.0, size).ok_or_else(
+                        _ => Cow::Owned(inflater.zlib(self.0, size).ok_or_else(
                             || {
                                 format!(
                                     "aseprite compressed cel does not inflate to {w} by {h} pixels"
@@ -442,6 +443,7 @@ pub fn parse_with<'a>(bytes: &'a [u8], unpacked: &[&'a [u8]]) -> Result<Document
     };
     let mut budget = 1 << 24;
     let mut new_palette = false;
+    let mut inflater = loom_wire_bytes::InflateScratch::default();
     for _ in 0..frames {
         let size = input.word()? as usize;
         if size < 16 {
@@ -482,7 +484,7 @@ pub fn parse_with<'a>(bytes: &'a [u8], unpacked: &[&'a [u8]]) -> Result<Document
                     if cels.len() >= 4096 {
                         return Err("aseprite frame has more than 4096 cels".into());
                     }
-                    cels.push(chunk.cel(&doc, &mut budget, &mut unpacked)?);
+                    cels.push(chunk.cel(&doc, &mut budget, &mut unpacked, &mut inflater)?);
                 }
                 0x2018 => chunk.tags(frames, &mut doc.tags)?,
                 4 if !new_palette => chunk.old_palette(&mut doc.palette)?,

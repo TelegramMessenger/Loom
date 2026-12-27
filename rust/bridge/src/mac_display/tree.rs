@@ -11,9 +11,34 @@ pub(super) struct Tree {
     pub(super) places: Vec<Place>,
     pub(super) underlays: HashSet<(u64, u64)>,
     pub(super) labels: Vec<String>,
+    pub(super) child_lists: Vec<Vec<u64>>,
+    pub(super) stop_lists: Vec<Vec<[f64; 5]>>,
+    pub(super) operand_lists: Vec<Vec<f64>>,
 }
 
 impl Tree {
+    pub(super) fn take_children(&mut self) -> Vec<u64> {
+        self.child_lists.pop().unwrap_or_default()
+    }
+
+    pub(super) fn take_stops(&mut self) -> Vec<[f64; 5]> {
+        self.stop_lists.pop().unwrap_or_default()
+    }
+
+    pub(super) fn take_operands(&mut self) -> Vec<f64> {
+        self.operand_lists.pop().unwrap_or_default()
+    }
+
+    pub(super) fn push_child(&mut self, parent: usize, id: u64) -> Option<()> {
+        let owner = &mut self.nodes.get_mut(parent)?.1;
+        if owner.children.capacity() == 0
+            && let Some(buf) = self.child_lists.pop()
+        {
+            owner.children = buf;
+        }
+        owner.children.push(id);
+        Some(())
+    }
     pub(super) fn root(&self, index: usize) -> Place {
         let key = (u64::MAX, u32::MAX, index as u32);
         (key, self.places.get(index).is_some_and(|place| place.0 == key).then_some(index))
@@ -42,10 +67,25 @@ impl Tree {
 
     pub(super) fn emptied(mut self) -> Self {
         self.labels.clear();
-        for (_, mut node) in self.nodes.drain(..) {
+        self.child_lists.clear();
+        self.stop_lists.clear();
+        self.operand_lists.clear();
+        while let Some((_, mut node)) = self.nodes.pop() {
             if node.style.kind == 9 && (1..=256).contains(&node.name.capacity()) && self.labels.len() < 256 {
                 node.name.clear();
                 self.labels.push(node.name);
+            }
+            if (1..=4096).contains(&node.children.capacity()) && self.child_lists.len() < 512 {
+                node.children.clear();
+                self.child_lists.push(node.children);
+            }
+            if (1..=64).contains(&node.stops.capacity()) && self.stop_lists.len() < 256 {
+                node.stops.clear();
+                self.stop_lists.push(node.stops);
+            }
+            if (1..=256).contains(&node.operands.capacity()) && self.operand_lists.len() < 256 {
+                node.operands.clear();
+                self.operand_lists.push(node.operands);
             }
         }
         self.places.clear();

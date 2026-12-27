@@ -330,6 +330,70 @@ fn released_page_handle_refuses_before_preparing_window_resources() {
 }
 
 #[test]
+fn entering_child_keeps_fading_in_as_its_parent_leaves() {
+    use loom_render::runtime::PageEvent;
+
+    let hex = concat!(
+        "4c4f4f4d040008000573686f776e0723666630303030072366666666666611666164652f302e327c",
+        "666164652f302e321c6e6f6e657c736872696e6b40302e30312f302e322f656173654f7574047368",
+        "6f770468696465000101010003010100010002010001020100000101000002071100030a0003500b",
+        "00035012000502001100030a0003280b00032812000503000200030a0003280b0003283300050401",
+        "010200030a0003500b0003503300050502000213000001030f000126010001040200000105060206",
+        "0000070001000700",
+    );
+    let bytes: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let _guard = media::tests::exclusive();
+    let mut host = NativeHost::default();
+    let surface = PageSurface {
+        viewport: Size {
+            width: 96.,
+            height: 96.,
+        },
+        ..Default::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let screen = Surface {
+        width: 96.,
+        height: 96.,
+        scale: 1.,
+        effects: true,
+    };
+    let resources = PageResources::default();
+    let mut presenter = Presenter::default();
+    let mut draw = |snapshot: loom_render::runtime::Snapshot<'_, '_>| {
+        let scene = resources.scene(&snapshot, Prepared::default());
+        presenter
+            .update(screen, scene.revision(), scene.frame())
+            .unwrap();
+        presenter
+            .scene
+            .as_ref()
+            .unwrap()
+            .items()
+            .iter()
+            .find_map(|item| match &item.shape {
+                Shape::Quad(_, _, Fill::Solid(color), ..) if color.l == 1. => {
+                    Some((color.a * 255.).round() as u8)
+                }
+                _ => None,
+            })
+    };
+    assert_eq!(draw(page.snapshot().unwrap()), None);
+    let show = PageEvent::Handler("show", &[]);
+    assert_eq!(draw(page.step(&[show], &[], surface, &mut host).unwrap()), None);
+    let hide = PageEvent::Handler("hide", &[]);
+    assert_eq!(draw(page.step(&[hide], &[], surface, &mut host).unwrap()), None);
+    let tick = PageSurface {
+        now: 1. / 60.,
+        ..surface
+    };
+    assert_eq!(draw(page.step(&[], &[], tick, &mut host).unwrap()), Some(3));
+}
+
+#[test]
 fn exiting_shadow_fades_before_alpha_is_packed() {
     use loom_render::runtime::PageEvent;
 

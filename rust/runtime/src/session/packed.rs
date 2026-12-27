@@ -1,9 +1,13 @@
 use crate::binary::Constants;
 use crate::model::{TableRange, Value};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering::Relaxed},
+};
 use crate::values::{
     Arena, CHUNK_ROWS, COLLECTION_LIMIT, Error, Known, MAX_CHUNKS, MAX_LOCAL, Result,
     STRING_BYTES, VALUE_DEPTH,
+    lazy::{CompactData, CompactPacker},
 };
 
 const LIMIT: Error = Error::Limit("input value");
@@ -21,7 +25,6 @@ pub(crate) struct Amounts {
 struct RowShape<'a> {
     n: usize,
     names: [&'a str; SMALL],
-    key_wire_lens: [u16; SMALL],
     input_for_sorted: [u8; SMALL],
     sorted_for_input: [u8; SMALL],
     sorted_input: bool,
@@ -31,7 +34,7 @@ pub struct Rows<'a> {
     data: &'a [u8],
     count: usize,
     amounts: Amounts,
-    offsets: Vec<u32>,
+    compact: Option<Arc<CompactData>>,
     chunks: Vec<(u32, u16)>,
     shape: Option<RowShape<'a>>,
     input_bytes: usize,
@@ -217,7 +220,6 @@ impl<'a> Rows<'a> {
         let mut stats = PassStats::default();
         let mut nested = NestedShapes::default();
         let mut cursor = Cursor(data);
-        let mut offsets = Vec::with_capacity(count + 1);
         let mut chunks = Vec::with_capacity(count.div_ceil(CHUNK_ROWS));
         let mut chunk_first = 0u32;
         let mut chunk_rows = 0u16;
@@ -226,29 +228,49 @@ impl<'a> Rows<'a> {
         let mut chunk_records = 0usize;
         let mut lazy_ok = count <= COLLECTION_LIMIT && base_len <= u32::MAX as usize;
         let mut wire_shape: Option<WireShape<'a>> = None;
+        let mut packer = lazy_ok.then(|| CompactPacker::new(count));
 
         for row_idx in 0..count {
             let row_start = base_len - cursor.0.len();
-            offsets.push(row_start as u32);
             let prev_values = stats.amounts.values;
             let prev_texts = stats.amounts.texts + stats.nested_keys;
             let prev_records = stats.amounts.records;
             if row_idx == 0 {
-                wire_shape = cursor.pass_first_row(level, left, &mut stats, &mut nested)?;
+                if let Some(p) = packer.as_mut() {
+                    p.begin_row();
+                }
+                wire_shape =
+                    cursor.pass_first_row(level, left, &mut stats, &mut nested, packer.as_mut())?;
                 if wire_shape.is_none() {
                     lazy_ok = false;
+                    packer = None;
+                } else if let Some(p) = packer.as_mut() {
+                    p.end_row();
                 }
             } else if let Some(ref ws) = wire_shape {
-                if !cursor.pass_shaped_row(ws, level, left, &mut stats, &mut nested)? {
+                if let Some(p) = packer.as_mut() {
+                    p.begin_row();
+                }
+                if !cursor.pass_shaped_row(
+                    ws,
+                    level,
+                    left,
+                    &mut stats,
+                    &mut nested,
+                    packer.as_mut(),
+                )? {
                     wire_shape = None;
                     lazy_ok = false;
+                    packer = None;
                     cursor = Cursor(&data[row_start..]);
                     stats.amounts.values = prev_values;
                     stats.amounts.records = prev_records;
-                    cursor.pass(level, 1, left, &mut stats, &mut nested)?;
+                    cursor.pass(level, 1, left, &mut stats, &mut nested, None)?;
+                } else if let Some(p) = packer.as_mut() {
+                    p.end_row();
                 }
             } else {
-                cursor.pass(level, 1, left, &mut stats, &mut nested)?;
+                cursor.pass(level, 1, left, &mut stats, &mut nested, None)?;
             }
             if lazy_ok {
                 let dv = stats.amounts.values - prev_values;
@@ -256,6 +278,7 @@ impl<'a> Rows<'a> {
                 let dr = stats.amounts.records - prev_records;
                 if dv > MAX_LOCAL || dt > MAX_LOCAL || dr > MAX_LOCAL {
                     lazy_ok = false;
+                    packer = None;
                 } else if chunk_rows > 0
                     && (chunk_rows as usize >= CHUNK_ROWS
                         || chunk_values + dv > MAX_LOCAL
@@ -280,15 +303,15 @@ impl<'a> Rows<'a> {
             chunks.push((chunk_first, chunk_rows));
         }
         let rows_len = base_len - cursor.0.len();
-        offsets.push(rows_len as u32);
         let (rows, rest) = data.split_at(rows_len);
         *data = rest;
         let lazy_ok = lazy_ok && chunks.len() <= MAX_CHUNKS;
+        let compact = lazy_ok.then(|| packer.map(CompactPacker::finish)).flatten();
         Some(Self {
             data: rows,
             count,
             amounts: stats.amounts,
-            offsets,
+            compact,
             chunks,
             shape: wire_shape.map(|ws| ws.shape),
             input_bytes: stats.input_bytes,
@@ -323,6 +346,7 @@ impl<'a> Rows<'a> {
             return Err(LIMIT);
         }
         if let Some(shape) = &self.shape
+            && let Some(compact) = &self.compact
             && self.lazy_ok
             && (self.max_collection as usize) <= COLLECTION_LIMIT
             && depth + self.max_rel_depth as usize <= VALUE_DEPTH
@@ -338,15 +362,12 @@ impl<'a> Rows<'a> {
                 + self.nested_shape_bytes;
             if let Some(made) = arena.import_lazy_rows(
                 constants,
-                self.data,
-                self.offsets.clone(),
+                Arc::clone(compact),
                 &self.chunks,
                 &shape.names[..shape.n],
-                shape.key_wire_lens,
                 shape.input_for_sorted,
                 shape.sorted_for_input,
                 shape.sorted_input,
-                false,
                 arena_charge,
             )? {
                 *left = remaining;
@@ -587,20 +608,21 @@ impl<'a> Cursor<'a> {
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        mut packer: Option<&mut CompactPacker>,
     ) -> Option<Option<WireShape<'a>>> {
         let save = *self;
         let save_left = *left;
         if level >= 63 || self.byte()? != 7 {
             *self = save;
             *left = save_left;
-            self.pass(level, 1, left, stats, nested)?;
+            self.pass(level, 1, left, stats, nested, None)?;
             return Some(None);
         }
         let n = self.items(left, 5)?;
         if n == 0 || n > SMALL {
             *self = save;
             *left = save_left;
-            self.pass(level, 1, left, stats, nested)?;
+            self.pass(level, 1, left, stats, nested, None)?;
             return Some(None);
         }
         stats.amounts.values += n;
@@ -611,7 +633,6 @@ impl<'a> Cursor<'a> {
         let mut raw_names = [""; SMALL];
         let mut wire_keys = Vec::with_capacity(n * 12);
         let mut key_matches = [WireKeyMatch::EMPTY; SMALL];
-        let mut key_wire_lens = [0u16; SMALL];
         let mut total_name_bytes = 0usize;
         let mut ascii = true;
         let mut sorted = true;
@@ -638,11 +659,10 @@ impl<'a> Cursor<'a> {
                 let wire = &before_key[..wire_len];
                 wire_keys.extend_from_slice(wire);
                 key_matches[i] = WireKeyMatch::from_wire(wire, s);
-                key_wire_lens[i] = wire_len as u16;
             } else {
                 keys_fit = false;
             }
-            self.pass_inline_value(level + 1, 2, left, stats, nested)?;
+            self.pass_inline_value(level + 1, 2, left, stats, nested, packer.as_deref_mut())?;
         }
         if !ascii || !keys_fit {
             return Some(None);
@@ -675,7 +695,6 @@ impl<'a> Cursor<'a> {
             shape: RowShape {
                 n,
                 names,
-                key_wire_lens,
                 input_for_sorted,
                 sorted_for_input,
                 sorted_input: sorted,
@@ -694,6 +713,7 @@ impl<'a> Cursor<'a> {
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        mut packer: Option<&mut CompactPacker>,
     ) -> Option<bool> {
         let save_left = *left;
         let save_input = stats.input_bytes;
@@ -734,7 +754,7 @@ impl<'a> Cursor<'a> {
                 stats.max_collection = save_coll;
                 return Some(false);
             }
-            cur.pass_inline_value(level + 1, 2, left, stats, nested)?;
+            cur.pass_inline_value(level + 1, 2, left, stats, nested, packer.as_deref_mut())?;
         }
         self.0 = cur.0;
         Some(true)
@@ -748,28 +768,43 @@ impl<'a> Cursor<'a> {
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        packer: Option<&mut CompactPacker>,
     ) -> Option<()> {
         match self.0 {
-            [0..=2, rest @ ..] => {
+            [tag @ 0..=2, rest @ ..] => {
                 self.0 = rest;
                 stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_tag(*tag);
+                }
                 Some(())
             }
-            [3 | 4, rest @ ..] => {
-                self.0 = rest.get(8..)?;
+            [tag @ (3 | 4), rest @ ..] => {
+                let (&bytes, tail) = rest.split_first_chunk::<8>()?;
+                self.0 = tail;
                 stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    if *tag == 3 {
+                        p.emit_int(bytes);
+                    } else {
+                        p.emit_double(bytes);
+                    }
+                }
                 Some(())
             }
             [5, rest @ ..] => {
                 self.0 = rest;
-                self.pass_text(stats)
+                self.pass_text(stats, packer)
             }
             [6, 0, 0, 0, 0, rest @ ..] if level < 64 => {
                 self.0 = rest;
                 stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_empty_list();
+                }
                 Some(())
             }
-            _ => self.pass(level, rel_depth, left, stats, nested),
+            _ => self.pass(level, rel_depth, left, stats, nested, packer),
         }
     }
 
@@ -782,16 +817,19 @@ impl<'a> Cursor<'a> {
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        mut packer: Option<&mut CompactPacker>,
     ) -> Option<bool> {
         let len = nested.len;
         for idx in 0..len {
             if nested.shapes[idx].n as usize != n {
                 continue;
             }
+            let key0_src = self.0;
             let mut probe = self.0;
             if !nested.shapes[idx].keys[0].matches_short(&mut probe) {
                 continue;
             }
+            let key0_len = nested.shapes[idx].keys[0].len as usize;
             let save_cur = *self;
             let save_left = *left;
             let save_values = stats.amounts.values;
@@ -803,15 +841,39 @@ impl<'a> Cursor<'a> {
             let save_nested_shape = stats.nested_shape_bytes;
             let save_depth = stats.max_rel_depth;
             let save_coll = stats.max_collection;
+            let save_out = packer.as_deref().map(CompactPacker::buf_len);
+            if let Some(p) = packer.as_deref_mut() {
+                p.emit_record_header(n);
+                p.emit_raw_wire_key(&key0_src[..key0_len]);
+            }
             let mut cur = Cursor(probe);
-            cur.pass_inline_value(level + 1, child_depth, left, stats, nested)?;
+            cur.pass_inline_value(
+                level + 1,
+                child_depth,
+                left,
+                stats,
+                nested,
+                packer.as_deref_mut(),
+            )?;
             let mut matched = true;
             for k in 1..n {
+                let key_src = cur.0;
                 if !nested.shapes[idx].keys[k].matches_short(&mut cur.0) {
                     matched = false;
                     break;
                 }
-                cur.pass_inline_value(level + 1, child_depth, left, stats, nested)?;
+                if let Some(p) = packer.as_deref_mut() {
+                    let key_len = nested.shapes[idx].keys[k].len as usize;
+                    p.emit_raw_wire_key(&key_src[..key_len]);
+                }
+                cur.pass_inline_value(
+                    level + 1,
+                    child_depth,
+                    left,
+                    stats,
+                    nested,
+                    packer.as_deref_mut(),
+                )?;
             }
             if matched {
                 stats.input_bytes = stats
@@ -820,6 +882,9 @@ impl<'a> Cursor<'a> {
                 stats.nested_keys += n;
                 self.0 = cur.0;
                 return Some(true);
+            }
+            if let (Some(p), Some(out)) = (packer.as_deref_mut(), save_out) {
+                p.truncate_buf(out);
             }
             *self = save_cur;
             *left = save_left;
@@ -843,26 +908,40 @@ impl<'a> Cursor<'a> {
         left: &mut usize,
         stats: &mut PassStats,
         nested: &mut NestedShapes,
+        mut packer: Option<&mut CompactPacker>,
     ) -> Option<()> {
         if level >= 64 {
             return None;
         }
         stats.max_rel_depth = stats.max_rel_depth.max(rel_depth);
         match self.byte()? {
-            0..=2 => {
+            tag @ 0..=2 => {
                 stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    p.emit_tag(tag);
+                }
             }
-            3 | 4 => {
-                self.eight()?;
+            tag @ (3 | 4) => {
+                let bytes = self.eight()?;
                 stats.input_bytes = stats.input_bytes.saturating_add(16);
+                if let Some(p) = packer {
+                    if tag == 3 {
+                        p.emit_int(bytes);
+                    } else {
+                        p.emit_double(bytes);
+                    }
+                }
             }
-            5 => self.pass_text(stats)?,
+            5 => self.pass_text(stats, packer)?,
             6 => {
                 let n = self.items(left, 1)?;
                 stats.input_bytes = stats.input_bytes.saturating_add(16);
                 stats.amounts.values += n;
                 stats.max_collection = stats.max_collection.max(n as u32);
                 if n == 0 {
+                    if let Some(p) = packer {
+                        p.emit_empty_list();
+                    }
                     return Some(());
                 }
                 if level == 63 {
@@ -874,6 +953,14 @@ impl<'a> Cursor<'a> {
                     && let Some(total) = n.checked_mul(9)
                     && let Some(body) = self.0.get(..total)
                 {
+                    if body[0] == 4
+                        && let Some(p) = packer.as_deref_mut()
+                        && p.try_emit_double_list(body, n)
+                    {
+                        self.0 = &self.0[total..];
+                        stats.input_bytes = stats.input_bytes.saturating_add(n * 16);
+                        return Some(());
+                    }
                     let mut ok = true;
                     let chunks36 = body.chunks_exact(36);
                     let rem = chunks36.remainder();
@@ -897,13 +984,26 @@ impl<'a> Cursor<'a> {
                         }
                     }
                     if ok {
+                        if let Some(p) = packer {
+                            p.emit_numeric_list(body, n);
+                        }
                         self.0 = &self.0[total..];
                         stats.input_bytes = stats.input_bytes.saturating_add(n * 16);
                         return Some(());
                     }
                 }
+                if let Some(p) = packer.as_deref_mut() {
+                    p.emit_list_header(n);
+                }
                 for _ in 0..n {
-                    self.pass_inline_value(level + 1, child_depth, left, stats, nested)?;
+                    self.pass_inline_value(
+                        level + 1,
+                        child_depth,
+                        left,
+                        stats,
+                        nested,
+                        packer.as_deref_mut(),
+                    )?;
                 }
             }
             7 => {
@@ -923,9 +1023,20 @@ impl<'a> Cursor<'a> {
                     && n > 0
                     && n <= NESTED_KEYS
                     && nested.len > 0
-                    && self.pass_cached_nested(n, level, child_depth, left, stats, nested)?
+                    && self.pass_cached_nested(
+                        n,
+                        level,
+                        child_depth,
+                        left,
+                        stats,
+                        nested,
+                        packer.as_deref_mut(),
+                    )?
                 {
                     return Some(());
+                }
+                if let Some(p) = packer.as_deref_mut() {
+                    p.emit_record_header(n);
                 }
                 let mut hash = n as u64;
                 let mut keys_bytes = 0usize;
@@ -949,13 +1060,24 @@ impl<'a> Cursor<'a> {
                         if can_cache {
                             let wire_len = 4 + key.len();
                             if wire_len <= 16 {
-                                cached_keys[i] = WireKeyMatch::from_wire(&before_key[..wire_len], 0);
+                                cached_keys[i] =
+                                    WireKeyMatch::from_wire(&before_key[..wire_len], 0);
                             } else {
                                 can_cache = false;
                             }
                         }
                     }
-                    self.pass_inline_value(level + 1, child_depth, left, stats, nested)?;
+                    if let Some(p) = packer.as_deref_mut() {
+                        p.emit_record_key(key);
+                    }
+                    self.pass_inline_value(
+                        level + 1,
+                        child_depth,
+                        left,
+                        stats,
+                        nested,
+                        packer.as_deref_mut(),
+                    )?;
                 }
                 if rel_depth > 1 && n > 0 {
                     stats.nested_keys += n;
@@ -980,7 +1102,7 @@ impl<'a> Cursor<'a> {
     }
 
     #[inline(always)]
-    fn pass_text(&mut self, stats: &mut PassStats) -> Option<()> {
+    fn pass_text(&mut self, stats: &mut PassStats, packer: Option<&mut CompactPacker>) -> Option<()> {
         let bytes = self.bytes()?;
         let size = bytes.len();
         if size > STRING_BYTES || !valid_utf8(bytes) {
@@ -989,6 +1111,9 @@ impl<'a> Cursor<'a> {
         stats.amounts.texts += 1;
         stats.amounts.bytes += size;
         stats.input_bytes = stats.input_bytes.saturating_add(16 + size);
+        if let Some(p) = packer {
+            p.emit_text(bytes);
+        }
         Some(())
     }
 

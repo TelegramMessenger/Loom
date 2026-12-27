@@ -347,6 +347,15 @@ impl PageLayout {
         None
     }
 
+    pub fn nested_entrance(&self, element: u32) -> Option<&loom_motion::element_transition::Moving> {
+        let moving = self.entrances.active.get(&element)?;
+        if moving.travels() || moving.pose(self.entrances.time).opacity != 0. {
+            return None;
+        }
+        let parent = self.layout.tree.n(element).parent;
+        self.exit_owner(parent, None).map(|_| moving)
+    }
+
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
             if self.entrances.has_style(e) || self.leaves_alone(e) {
@@ -591,13 +600,15 @@ impl ExitGroups {
                 waves: std::mem::take(&mut source.waves),
             };
             if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(page), data, now) {
-                let parent = source.parent.filter(|_| !source.departure.sinks && !source.departure.lifts);
-                let rank = parent.map_or(0, |(owner, _)| {
-                    let earlier = places.iter().take_while(|place| place.start < source.start);
-                    earlier.filter(|place| place.scope == source.scope && place.parent == owner).count()
-                });
-                let start = if source.departure.lifts { usize::MAX } else { source.start };
-                let order = Order { painted: self.active.len(), parent, rank };
+                let (start, rank) = match source.parent {
+                    _ if source.departure.lifts => (usize::MAX, usize::MAX),
+                    Some((owner, _)) => {
+                        let earlier = places.iter().take_while(|place| place.start < source.start);
+                        (source.start, earlier.filter(|place| place.scope == source.scope && place.parent == owner).count())
+                    }
+                    None => (source.start, 0),
+                };
+                let order = Order { painted: self.active.len(), parent: source.parent, rank };
                 self.active.push(OrderedExit { exit, followers: followers(&places, source), place: (start, true), order });
                 self.taken.extend(page.matching.taker(source.element).map(|new| (source.id, new)));
                 for &(_, matched) in &source.matched {
@@ -795,6 +806,9 @@ impl ExitGroups {
                 }
                 let place = entry.followers.iter().find_map(|&(element, id)| {
                     self.places.iter().find(|place| place.host == sample.host && place.element == element && place.id == id)
+                }).map(|next| match entry.order.parent {
+                    Some((owner, _)) if owner != next.parent => sibling_start(page, &self.places, owner, next),
+                    _ => next,
                 });
                 (sample.before, sample.scope) = place.map(|place| (place.start, place.scope)).unzip();
                 entry.place = (sample.before.unwrap_or(usize::MAX), false);
@@ -911,13 +925,37 @@ fn arrange(samples: &mut [Sample], orders: &[Order]) {
     let mut order: Vec<_> = (0..samples.len()).filter(|&at| !samples[at].sinks).collect();
     order.sort_by_key(|&at| (place(&samples[at]), orders[at].painted));
     for siblings in order.chunk_by_mut(|&a, &b| place(&samples[a]) == place(&samples[b]) && orders[a].parent == orders[b].parent) {
-        siblings.sort_by_key(|&at| orders[at].rank);
+        siblings.sort_by_key(|&at| (orders[at].rank, at));
     }
     let sorted: Vec<_> = order.iter().map(|&at| samples[at]).collect();
     order.sort_by_key(|&at| (place(&samples[at]), at));
     for (slot, sample) in order.into_iter().zip(sorted) {
         samples[slot] = sample;
     }
+}
+
+fn sibling_start<'a>(page: &PageLayout, places: &'a [Place], parent: u32, next: &'a Place) -> &'a Place {
+    let mut sibling = next.element;
+    while let Some(outer) = page.layout.tree.host(sibling) {
+        if outer == parent || page.is_inside(parent, outer) {
+            break;
+        }
+        sibling = outer;
+    }
+    if sibling == next.element {
+        return next;
+    }
+    let at = places.partition_point(|place| place.start < next.start);
+    let mut first = next;
+    for place in places[..at].iter().rev() {
+        if place.scope != next.scope || place.host != next.host
+            || (place.element != sibling && !page.is_inside(place.element, sibling))
+        {
+            break;
+        }
+        first = place;
+    }
+    first
 }
 
 fn followers(places: &[Place], source: &Source) -> Followers {
