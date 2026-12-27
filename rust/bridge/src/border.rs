@@ -4969,6 +4969,41 @@ mod page_tests {
     }
 
     #[test]
+    fn a_host_action_changes_the_live_session_before_the_next_display() {
+        let doc = document();
+        let cfg = packet(list(&[]), list(&[list(&[int(0), int(40)])]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        let transact = |args: &[Vec<u8>]| {
+            let mut data = b"LPS1LPI1".to_vec();
+            data.extend(list(args));
+            let result = loom_page_advance(page.id, data.as_ptr(), data.len());
+            assert_eq!(result.state, DONE);
+            let mut bytes = vec![0; result.length];
+            assert!(loom_bridge_read(result.id, bytes.as_mut_ptr(), bytes.len()));
+            assert!(loom_bridge_free(result.id));
+            bytes
+        };
+        let label = |word: &[u8; 4]| [b"\x05\x04\0\0\0".as_slice(), word].concat();
+        let read = || transact(&[label(b"read"), int(0)]);
+        let send = |event| transact(&[label(b"send"), int(1), event]);
+        let revision = || crate::with_page_snapshot(page.id, |s| s.revision).unwrap();
+        let first = revision();
+        assert_eq!(read(), int(40));
+        let changed = send(list(&[int(9), int(0), list(&[])]));
+        assert_eq!(&changed[12..], &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let next = read();
+        assert_ne!(next, int(40));
+        assert_eq!(revision(), first);
+        let unchanged = send(list(&[int(0), int(0), next.clone()]));
+        assert_eq!(&unchanged[12..], &[0; 8]);
+        let empty = packet(list(&[]), list(&[]));
+        frame(loom_page_step(page.id, empty.as_ptr(), empty.len()));
+        assert_ne!(revision(), first);
+        assert_eq!(next, read());
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
     fn host_observations_share_the_frame_revision_and_preserve_page_state() {
         let doc = document();
         let cfg = packet(list(&[]), list(&[list(&[int(0), int(40)])]));
@@ -6384,7 +6419,7 @@ use loom_runtime::access as spoken;
 
 control_calls! {
     fn loom_access_chevron(point:u32) -> bool = false, char::from_u32(point).is_some_and(spoken::is_chevron);
-    fn loom_access_frame(clipped:bool,offscreen:bool,trusted:bool,visible:bool) -> u8 = 0, if trusted && !clipped && (offscreen || visible) {1} else if visible {2} else {0};
+    fn loom_access_shown_frame(clipped:bool,offscreen:bool,trusted:bool,visible:bool) -> u8 = 0, if trusted && !clipped && (offscreen || visible) {1} else if visible {2} else {0};
     fn loom_access_allowed(disabled:bool,hidden:bool,handler:bool,offered:bool) -> bool = false, !disabled && !hidden && handler && offered;
     fn loom_access_slider(kind:u8,disabled:bool,interactive:bool) -> bool = false, access::actions(kind,disabled,false,interactive,false,false,false).edit;
     fn loom_access_index(index:f64,length:usize) -> isize = -1, if index>=0. && index.fract()==0. && index<length as f64 {index as isize} else {-1};
