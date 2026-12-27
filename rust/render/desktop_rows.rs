@@ -834,7 +834,7 @@ pub(super) fn shape(
         let size = measured.answer(true).size;
         let origin = search.paint([size.width, size.height], scale, &assets, output)?;
         measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
-    } else if let Some(field) = field_lines.filter(|lines| lines.text_field()) {
+    } else if let Some(field) = field_lines {
         let mut origin = measured.origin(request);
         let alignment = if field.single_line() {
             if request.alignment == loom_render::runtime::Align::End {
@@ -844,7 +844,9 @@ pub(super) fn shape(
         } else {
             request.alignment
         };
-        origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
+        if field.text_field() {
+            origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
+        }
         if let Some(font) = spans.first().map(|span| span.face)
             && let Some(dots) = field.dots(font.size.into(), font.weight.into())
         {
