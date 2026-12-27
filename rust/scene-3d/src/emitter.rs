@@ -626,6 +626,43 @@ impl Particles {
             angle: s.angle,
         }
     }
+    fn retain_live(&mut self, runs: &mut Vec<(usize, usize)>) {
+        const BLOCK: usize = 64;
+        let n = self.len();
+        let age = &self.age[..n];
+        let life = &self.life[..n];
+        let mut live_tail = n;
+        while live_tail >= BLOCK {
+            let mut all_alive = true;
+            for i in live_tail - BLOCK..live_tail {
+                all_alive &= age[i] < life[i];
+            }
+            if !all_alive {
+                break;
+            }
+            live_tail -= BLOCK;
+        }
+        while live_tail > 0 && age[live_tail - 1] < life[live_tail - 1] {
+            live_tail -= 1;
+        }
+        if live_tail == 0 {
+            return;
+        }
+        runs.clear();
+        let mut start = 0;
+        for i in 0..live_tail {
+            if age[i] >= life[i] {
+                if start < i {
+                    runs.push((start, i));
+                }
+                start = i + 1;
+            }
+        }
+        if start < n {
+            runs.push((start, n));
+        }
+        self.compact(runs);
+    }
     fn compact(&mut self, runs: &[(usize, usize)]) {
         fn pack<T: Copy>(buf: &mut Vec<T>, runs: &[(usize, usize)]) {
             let mut dst = 0usize;
@@ -856,24 +893,7 @@ impl Emitter {
                 pz[i] += vz[i] * dt;
                 age[i] += dt;
             }
-            let life = &p.life[..n];
-            self.runs.clear();
-            let mut i = 0usize;
-            while i < n {
-                while i < n && age[i] >= life[i] {
-                    i += 1;
-                }
-                let start = i;
-                while i < n && age[i] < life[i] {
-                    i += 1;
-                }
-                if start < i {
-                    self.runs.push((start, i));
-                }
-            }
-            if !(self.runs.len() == 1 && self.runs[0] == (0, n)) {
-                self.particles.compact(&self.runs);
-            }
+            p.retain_live(&mut self.runs);
             let kept = self.particles.len();
             let s = &self.spec;
             let [gx, gy, gz] = s.gravity;

@@ -304,3 +304,32 @@ fn testBudgetsAndHostileValuesStayBounded() {
             .all(|p| p.position.into_iter().all(f32::is_finite))
     )
 }
+
+#[test]
+fn testExpiryKeepsTheLiveTailInBirthOrder() {
+    let dt = 1. / 60.;
+    for count in [63, 64, 65, 127, 128, 129, 8000] {
+        let mut s = EmitterSpec {
+            rate: 8000.,
+            life: [1., 1.5],
+            area: [3.; 3],
+            velocity: [0.; 2],
+            ..Default::default()
+        };
+        let mut e = Emitter::new(&s);
+        e.advance(1., IDENTITY, count);
+        assert_eq!(e.len(), count);
+        s.rate = 0.;
+        e.update(&s);
+        let mut expected = e.particles();
+        for _ in 0..91 {
+            expected.retain_mut(|p| {
+                p.age += dt;
+                p.age < p.life
+            });
+            e.advance(dt, IDENTITY, count);
+            assert_eq!(e.particles(), expected);
+        }
+        assert!(e.is_empty());
+    }
+}
