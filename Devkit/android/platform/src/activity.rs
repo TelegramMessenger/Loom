@@ -26,6 +26,7 @@ struct Host {
 
 static HOST: OnceLock<Host> = OnceLock::new();
 static MEMORY_ASKED: AtomicBool = AtomicBool::new(false);
+static APPEARANCE_HEARD: Mutex<Option<extern "C" fn(bool)>> = Mutex::new(None);
 static SURROUNDINGS: Mutex<Surroundings> = Mutex::new(Surroundings { insets: [0; 4], dark: false });
 
 #[derive(Clone, Copy, PartialEq)]
@@ -83,8 +84,19 @@ fn keep(env: &Env<'_>, state: &JIntArray<'_>) -> jni::errors::Result<()> {
     let mut values = [0; 5];
     state.get_region(env, 0, &mut values)?;
     let [left, top, right, bottom, dark] = values;
-    *SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner) = Surroundings { insets: [left, top, right, bottom], dark: dark != 0 };
+    let next = Surroundings { insets: [left, top, right, bottom], dark: dark != 0 };
+    let last = std::mem::replace(&mut *SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner), next);
+    if last.dark != next.dark {
+        tell_appearance();
+    }
     Ok(())
+}
+
+fn tell_appearance() {
+    let heard = APPEARANCE_HEARD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(changed) = *heard {
+        changed(surroundings().dark);
+    }
 }
 
 extern "system" fn native_host_changed<'local>(mut env: EnvUnowned<'local>, _class: JClass<'local>, state: JIntArray<'local>) {
@@ -184,13 +196,18 @@ pub fn loom_android_restart() {
     unsafe { libc::_exit(0) }
 }
 
+pub fn show_page_color(color: u32) {
+    with_activity(|env, activity| env.call_method(activity, jni_str!("showPageColor"), jni_sig!("(I)V"), &[JValue::Int(color as i32)]).map(drop));
+}
+
 pub fn show_keyboard(visible: bool) {
     with_activity(|env, activity| env.call_method(activity, jni_str!("showKeyboard"), jni_sig!("(Z)V"), &[JValue::Bool(visible)]).map(drop));
 }
 
 #[ffi_export]
-pub fn loom_android_dark() -> bool {
-    surroundings().dark
+pub fn loom_android_appearance(changed: extern "C" fn(bool)) {
+    *APPEARANCE_HEARD.lock().unwrap_or_else(PoisonError::into_inner) = Some(changed);
+    tell_appearance();
 }
 
 #[ffi_export]

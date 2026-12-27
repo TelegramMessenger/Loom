@@ -1,6 +1,7 @@
 import LoomCore
 
 enum FrameWorkCheck {
+    static let name = "frame-work"
     static let message = "This sorts, filters or joins a list on every frame of a scroll, drag or animation, so frames drop once the list is long. Compute it once, in a state slot or a let that depends only on the data and not on the offset, or in a func of the data only, and use the result here (loom docs lists)"
 
     private static let builtins: Set<Builtin> = [.sort, .filterEq, .unique, .join]

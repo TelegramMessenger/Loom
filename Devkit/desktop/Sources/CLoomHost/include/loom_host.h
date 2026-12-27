@@ -19,7 +19,7 @@ typedef struct {
 } LoomHostRect;
 
 #ifdef __ANDROID__
-bool loom_android_dark(void);
+void loom_android_appearance(void (*_Nonnull changed)(bool dark));
 void loom_android_leave(void);
 LoomHostRect loom_android_insets(void);
 #endif

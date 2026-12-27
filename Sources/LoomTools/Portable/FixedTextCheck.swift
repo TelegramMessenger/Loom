@@ -1,6 +1,7 @@
 import LoomCore
 
 enum FixedTextCheck {
+    static let name = "fixed-text"
     static let message = "Translated text in a fixed width and height: a longer language wraps to more lines than the frame holds, and they are cut. Drop the fixed height so the text can grow, or end it with .lineLimit(n) where an ellipsis is meant (loom docs text)"
 
     static func sites(_ document: Document) -> [LoomSourceSite] {

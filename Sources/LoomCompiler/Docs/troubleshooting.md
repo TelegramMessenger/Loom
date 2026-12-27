@@ -149,6 +149,43 @@ It misses a search in a function that also gets the row, such as `steps(task.id)
 
 An ordinary compile doesn't run it. A host that checks the text of an editor passes `performanceChecks: true`.
 
+## Exempt a place that is right on purpose
+
+A warning is right in most places and wrong in a few. A place that is right on purpose is exempted on its line, with a reason, so the warning stays for every other place:
+
+```loom
+VStack {
+    Text(l10n("Badge.Count")).frame(width: 24, height: 24) // loom check: allow fixed-text: a number in a round badge
+    Text(l10n("Settings.Title")).frame(width: 80, height: 18)
+}
+```
+
+The exemption is a comment, `// loom check: allow <check>: <reason>`, on the line of the place or alone on the line above it.
+`<check>` is the name `loomc check --json` gives the warning in `check`. These are the names:
+`fixed-text`, `frame-work`, `animated-layout`, `eager-loop`, `unscrolled-list`, `row-height`, `row-effect`, `unsized-picture`,
+`frame-padding`, `dropped-modifiers`, `invisible-button`, `text-transition`, `idle-clock`, `timeline-end`, `repeated-search`, `string-escape`, `bad-constant`, `terrain-static` and `svg`.
+
+It drops that one warning at that place and nothing else: another check on the same line still warns, and so does the same check on the next line. `loomc check --fix` leaves an exempted place as it is.
+
+`loomc check` warns about an exemption of its own when it has no reason, when its name is not one of the above or when it is not written in this form, and when it matches nothing, so a stale one doesn't pile up. A wrong one doesn't exempt anything:
+
+```loom
+VStack {
+    Text(l10n("Settings.Title")).frame(width: 80, height: 18) // loom check: allow fixed-text
+    Text("12:30").frame(width: 80, height: 18) // loom check: allow fixed-text: not translated, so nothing to exempt
+}
+```
+
+The first line warns twice, once for the text and once for the missing reason; the second warns that nothing there needed it. Write the reason instead:
+
+```loom
+VStack {
+    Text(l10n("Settings.Title")).frame(width: 80, height: 18) // loom check: allow fixed-text: the label is a fixed icon-sized chip
+}
+```
+
+Errors can't be exempted. An exemption is read in the checked document and, for a warning in an imported file, in that file; only the checked document is searched for stale ones. An ordinary compile reads no exemptions.
+
 ## Test messages
 
 | Message | Cause | Fix |
