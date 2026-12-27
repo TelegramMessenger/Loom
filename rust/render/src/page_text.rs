@@ -11,7 +11,13 @@ use loom_runtime::{
     identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
 };
 
-pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, frame: Frame, images: &[Picture], icons: &[IconMark]) -> Option<Frame> {
+pub fn field_clip(
+    layout: &crate::runtime::PageLayout,
+    layer: &DisplayLayer,
+    frame: Frame,
+    images: &[Picture],
+    icons: &[IconMark],
+) -> Option<Frame> {
     use loom_runtime::layout::tree::{Kind, bit};
     match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
         Kind::SearchField if images.len() + icons.len() > 0 => Some(crate::search_field::SearchField::clip(
@@ -478,7 +484,17 @@ impl PageText {
             .map_err(|_| Error::Resource)?
             {
                 let empty = TableRange { start: 0, count: 0 };
-                self.entries.push(Entry { instance: layer.instance, lines: empty, turns: empty, pictures: empty, icons: empty, backgrounds: empty, spoilers: empty, quote: None, clip: None });
+                self.entries.push(Entry {
+                    instance: layer.instance,
+                    lines: empty,
+                    turns: empty,
+                    pictures: empty,
+                    icons: empty,
+                    backgrounds: empty,
+                    spoilers: empty,
+                    quote: None,
+                    clip: None,
+                });
                 return Ok(());
             }
             let node = s.layout.layout.tree.n(layer.element);
