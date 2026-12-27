@@ -217,7 +217,8 @@ impl<'doc> Page<'doc> {
             matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
         });
         let document = session.document();
-        let reads_media = document.functions.iter().any(|&id| document.constants.string(id) == Some("time.media"));
+        let reads_media = document.functions.iter().any(|&id| document.constants.string(id) == Some("time.media"))
+            || document.constants.has_string("since");
         let mut page = Self {
             media: reads_media.then(MediaTime::default),
             interaction: None,

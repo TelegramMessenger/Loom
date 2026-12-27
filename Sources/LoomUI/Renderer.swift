@@ -11,6 +11,7 @@ extension ImageLayer: LoomPostponableImage {
 extension LoomLayer: LoomThemeBoundLayer {}
 
 final class Renderer {
+    var isPiece = false
     var theme: LoomTheme {
         didSet {
             wallpaperColors = nil

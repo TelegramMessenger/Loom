@@ -339,6 +339,23 @@ const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
 const MOST_ROUTES: usize = 64;
 const PINNED: u32 = 43;
 
+fn name(list: &[loom_runtime::session::Instance], at: usize) -> u32 {
+    const PLACES: u32 = 12;
+    let row = |at: usize| {
+        let mut found = None;
+        let mut next = Some(at as u32);
+        for _ in 0..=list.len() {
+            let Some(item) = next.and_then(|at| list.get(at as usize)) else { break };
+            found = item.row_index.or(found);
+            next = item.parent;
+        }
+        found
+    };
+    let own = row(at);
+    let before = (0..at).filter(|&other| list[other].node == list[at].node && row(other) == own).count() as u32;
+    own.map_or(0, |row| row.wrapping_add(1) << PLACES) | before & ((1 << PLACES) - 1)
+}
+
 fn is_root(id: u64) -> bool {
     id == 0 || id > UPPER_ROOT - 2 * MOST_ROUTES as u64 - 1
 }
@@ -690,10 +707,9 @@ impl Presenter {
                 }
                 pins.open = Some((pin, end));
                 let owner = s.session.instances().get(pin as usize)?;
-                let before = s.session.instances()[..pin as usize].iter().filter(|other| other.node == owner.node);
                 let mut style = Style { kind: PINNED, ..Style::default() };
                 style.rect(canvas);
-                style.args = [f64::from(owner.node.0), before.count() as f64, 0., 0., 0., 0.];
+                style.args = [f64::from(owner.node.0), f64::from(name(s.session.instances(), pin as usize)), 0., 0., 0., 0.];
                 let holder = Node { identity: owner.identity.0, instance: pin, style, ..Node::default() };
                 let (found, id) = reserve(holder.identity, PINNED)?;
                 tree.add(id, holder, found);
@@ -2084,8 +2100,9 @@ pub(crate) fn route(handle: u64, page: u64, index: usize, element: Option<(u32, 
             return None;
         }
         let found = with_page_snapshot(page, |s| {
-            let mut same = s.session.instances().iter().filter(|item| item.node.0 == node);
-            same.nth(ordinal as usize).map(|item| item.identity.0)
+            let list = s.session.instances();
+            let mut same = (0..list.len()).filter(|&at| list[at].node.0 == node);
+            same.find(|&at| name(list, at) == ordinal).map(|at| list[at].identity.0)
         });
         let identity = found.flatten().unwrap_or(u64::MAX);
         routes.resize(routes.len().max(index + 1), u64::MAX);
@@ -2415,7 +2432,7 @@ fn an_element_level_with_a_row_has_a_layer_the_app_can_move() {
     let state = state.lock().unwrap();
     let nodes = &state.previous.nodes;
     let pinned: Vec<_> = nodes.iter().filter(|(_, node)| node.style.kind == PINNED).collect();
-    assert_eq!(pinned.iter().map(|(_, node)| node.style.args[1]).collect::<Vec<_>>(), [0., 1.]);
+    assert_eq!(pinned.iter().map(|(_, node)| node.style.args[1]).collect::<Vec<_>>(), [4096., 8192.]);
     assert_eq!(pinned[0].1.style.args[0], pinned[1].1.style.args[0]);
     assert!(pinned.iter().all(|(_, node)| node.children.len() == 2));
     let page_children = &nodes.iter().find(|(id, _)| *id == 0).unwrap().1.children;
@@ -2468,5 +2485,53 @@ fn a_page_whose_keyframes_drive_a_control_is_shown() {
     let names: Vec<_> = state.previous.nodes.iter().filter(|(_, node)| node.style.kind == 9).map(|(_, node)| node.name.as_str()).collect();
     assert_eq!(names, ["A", "A"]);
     drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_row_shown_by_another_host_returns_to_its_list() {
+    type Shown = std::collections::BTreeMap<u64, Vec<u64>>;
+    static SHOWN: Mutex<Shown> = Mutex::new(Shown::new());
+    extern "C" fn keep_order(_: usize, event: u32, id: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, count: usize) -> bool {
+        if event == 3 {
+            SHOWN.lock().unwrap().insert(id, vec![0; count]);
+        }
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d06000a0004726f7773072333333636666607236666666666660a746f704c656164696e6708696e66696e69747906626f74746f6d057461626c650c61626f76654e617469766573046b6565700201070208090001010604030203040306030800030101000102000302000003040609000a110003110005020a0003a0010b00032800020001130003100100110003110005030a0003140b0003140013000001020f00012601020103020003020005040b00033c0d00050502010410000227010028010101050d00010100030001060c0003550005060d0005050f0005050107020003020005040d0005050f00050501080900000800080102030200");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
+    let picture = |display: u64| {
+        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let state = state.lock().unwrap();
+        fn walk(tree: &Tree, id: u64, by: [f64; 2], out: &mut Vec<(u32, [f64; 4])>) {
+            let node = &tree.nodes.iter().find(|(other, _)| *other == id).unwrap().1;
+            let frame = node.style.frame;
+            let at = [frame[0] + node.style.shift[0] - by[0], frame[1] + node.style.shift[1] - by[1]];
+            out.push((node.style.kind, [at[0], at[1], frame[2], frame[3]]));
+            for &child in &node.children {
+                walk(tree, child, [by[0] + node.style.inner[0], by[1] + node.style.inner[1]], out);
+            }
+        }
+        let mut out = Vec::new();
+        for root in ROOTS {
+            walk(&state.previous, root, [0.; 2], &mut out);
+        }
+        out
+    };
+    let first = picture(id.id);
+    let row = with_page_snapshot(page, |s| {
+        let list = s.session.instances();
+        let node = list.iter().filter(|item| item.kind == Kind::ZStack as u8).map(|item| item.node.0).find(|node| list.iter().filter(|item| item.node.0 == *node).count() == 4);
+        node.unwrap()
+    }).unwrap();
+    for index in [3, 2, 0] {
+        assert_eq!(route(id.id, page, 0, Some((row, (index + 1) << 12))), Some(()));
+        assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
+        assert_ne!(picture(id.id), first);
+        assert_eq!(route(id.id, page, 0, None), Some(()));
+        assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
+        assert_eq!(picture(id.id), first);
+    }
     assert!(crate::free(id.id) && crate::free(page));
 }
