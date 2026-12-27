@@ -59,6 +59,6 @@ final class UnsafeInventoryTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(modules, ["Loom2DAtomics", "LoomAtomic"], "Only the atomics are written in C. Moving unsafe Swift into C, C++ or Objective-C does not remove it: see docs/unsafe.md")
+        XCTAssertEqual(modules, ["LoomAtomic"], "Only the atomics are written in C. Moving unsafe Swift into C, C++ or Objective-C does not remove it: see docs/unsafe.md")
     }
 }
