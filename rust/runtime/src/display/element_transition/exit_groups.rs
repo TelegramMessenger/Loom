@@ -816,18 +816,10 @@ fn arrange(samples: &mut [Sample], orders: &[Order]) {
     for siblings in order.chunk_by_mut(|&a, &b| place(&samples[a]) == place(&samples[b]) && orders[a].parent == orders[b].parent) {
         siblings.sort_by_key(|&at| orders[at].rank);
     }
-    let mut slots = order.clone();
-    slots.sort_by_key(|&at| (place(&samples[at]), at));
-    let mut from: Vec<_> = (0..samples.len()).collect();
-    for (slot, at) in slots.into_iter().zip(order) {
-        from[slot] = at;
-    }
-    for slot in 0..samples.len() {
-        let mut at = from[slot];
-        while at < slot {
-            at = from[at];
-        }
-        samples.swap(slot, at);
+    let sorted: Vec<_> = order.iter().map(|&at| samples[at]).collect();
+    order.sort_by_key(|&at| (place(&samples[at]), at));
+    for (slot, sample) in order.into_iter().zip(sorted) {
+        samples[slot] = sample;
     }
 }
 
