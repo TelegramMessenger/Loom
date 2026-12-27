@@ -728,6 +728,7 @@ public final class LoomMenuPresenter {
     private var observers: [NSObjectProtocol] = []
     private var tick: Timer?
     private var interacted = false
+    private var swallowingOutsideClick = false
     private var query = ""
     private var queryTimer: Timer?
     private var hoverCloseTimer: Timer?
@@ -1219,6 +1220,13 @@ public final class LoomMenuPresenter {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             if inMenu { return event }
             if appearMode == .click {
+                if event.type == .leftMouseDown {
+                    // Dismissing a menu must consume the same click. Forwarding it
+                    // to the parent lets the underlying control activate as well.
+                    swallowingOutsideClick = true
+                    interacted = true
+                    return nil
+                }
                 if (event.type == .rightMouseDown && isParentEvent && !blockedParentEvent) || event.type == .otherMouseDown {
                     close(animated: false)
                     return blockedParentEvent ? nil : routedEvent
@@ -1229,6 +1237,11 @@ public final class LoomMenuPresenter {
             }
             return blockedParentEvent ? nil : routedEvent
         case .leftMouseUp, .rightMouseUp:
+            if event.type == .leftMouseUp, swallowingOutsideClick {
+                swallowingOutsideClick = false
+                closeAll()
+                return nil
+            }
             if event.type == .leftMouseUp, let routedEvent, isTopPanelEvent(routedEvent) {
                 if !consumeKeepOpen() {
                     DispatchQueue.main.async { [weak self] in self?.closeAll() }
@@ -1602,5 +1615,6 @@ public final class LoomMenuPresenter {
         hoverCloseTimer = nil
         if restoreMouseMoved == false { parentWindow?.acceptsMouseMovedEvents = false }
         restoreMouseMoved = nil
+        swallowingOutsideClick = false
     }
 }

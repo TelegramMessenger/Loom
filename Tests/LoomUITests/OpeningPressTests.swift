@@ -90,6 +90,53 @@ final class OpeningPressTests: XCTestCase {
         XCTAssertTrue(menu.isClosed)
     }
 
+    func testOutsideClickDismissesMenuWithoutActivatingTheUnderlyingControl() throws {
+        _ = NSApplication.shared
+        var underlyingActivations = 0
+        let libraries = LoomLibraries([LoomLibrary(name: "ui", summary: "Presentation", functions: [
+            LoomFunction("menu", kind: .action, access: .app, summary: "Show the overlay"),
+            LoomFunction("underlying", kind: .action, access: .app, summary: "Underlying control")
+        ])])
+        let menu = try menu()
+        libraries.implementAction("ui.menu") { _, call in
+            guard let view = call.origin as? LoomView, let event = view.pressTapEvent else { return }
+            menu.show(event: event, from: view)
+        }
+        libraries.implementAction("ui.underlying") { _, _ in underlyingActivations += 1 }
+        let document = try LoomCompiler.compile("""
+        import ui
+        ZStack {
+            Rect().frame(width: 100, height: 30).id("opener")
+                .onTap { ui.menu() }
+            Rect().frame(width: 100, height: 30).offset(y: 60).id("underlying")
+                .onTap { ui.underlying() }
+        }
+        """, libraries: libraries, trust: .app)
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.libraries = libraries
+        let frame = NSRect(x: 200, y: 200, width: 360, height: 240)
+        let window = Window(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = LoomView(document: document, context: context, frame: NSRect(origin: .zero, size: frame.size), trust: .app)
+        window.contentView = view
+        window.orderFront(nil)
+        view.updateNow()
+        defer { menu.close(); window.close() }
+
+        let opener = try XCTUnwrap(view.element(id: "opener"))
+        let openerPoint = view.convert(NSPoint(x: view.rect(of: opener).midX, y: view.rect(of: opener).midY), to: nil)
+        view.mouseDown(with: try event(.leftMouseDown, openerPoint, in: window, number: 1))
+        XCTAssertFalse(menu.isClosed)
+
+        let underlying = try XCTUnwrap(view.element(id: "underlying"))
+        let outsidePoint = view.convert(NSPoint(x: view.rect(of: underlying).midX, y: view.rect(of: underlying).midY), to: nil)
+        NSApp.sendEvent(try event(.leftMouseDown, outsidePoint, in: window, number: 2))
+        NSApp.sendEvent(try event(.leftMouseUp, outsidePoint, in: window, number: 3))
+
+        XCTAssertTrue(menu.isClosed)
+        XCTAssertEqual(underlyingActivations, 0)
+    }
+
     func testPressDragReleaseSelectsMenuItem() throws {
         let menu = try menu()
         let (window, view, point) = try opener(action: "menu") { view in
