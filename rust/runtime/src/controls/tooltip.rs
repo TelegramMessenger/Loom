@@ -159,21 +159,21 @@ impl TooltipState {
 
 #[derive(Default)]
 pub(crate) struct RestingPointer {
-    places: [u64; 5],
+    places: [u64; 2],
     is_stirred: bool,
     checked: Option<(Point, f64)>,
 }
 
 impl RestingPointer {
     const PAUSE: f64 = 0.05;
-    const SHAPE: usize = 3;
+    const SHAPE: usize = 1;
 
-    pub fn settle(&mut self, places: [u64; 5]) {
+    pub fn settle(&mut self, places: [u64; 2]) {
         self.places = places;
         self.is_stirred = false;
     }
 
-    pub fn stir(&mut self, places: [u64; 5], is_moving: bool) -> bool {
+    pub fn stir(&mut self, places: [u64; 2], is_moving: bool) -> bool {
         let is_new = is_moving || places != self.places;
         if places[Self::SHAPE] != self.places[Self::SHAPE] {
             self.checked = None;
@@ -321,28 +321,28 @@ mod tests {
         let point = Point { x: 20., y: 20. };
         let mut resting = RestingPointer::default();
         assert!(!resting.looks_again(point, 1., false));
-        assert!(resting.stir([1; 5], false));
+        assert!(resting.stir([1; 2], false));
         assert!(resting.looks_again(point, 1., false));
-        resting.settle([1; 5]);
-        assert!(!resting.stir([1; 5], false));
+        resting.settle([1; 2]);
+        assert!(!resting.stir([1; 2], false));
         assert!(!resting.looks_again(point, 2., false));
 
         let mut looks = 0;
         for frame in 0..60 {
-            resting.stir([1; 5], true);
+            resting.stir([1; 2], true);
             if resting.looks_again(point, 3. + f64::from(frame) / 60., true) {
                 looks += 1;
-                resting.settle([1; 5]);
+                resting.settle([1; 2]);
             }
         }
         assert!((15..=20).contains(&looks), "{looks}");
-        resting.stir([2; 5], false);
+        resting.stir([2; 2], false);
         assert!(resting.looks_again(Point { x: 21., y: 20. }, 3.99, true));
         assert!(resting.looks_again(point, 3.991, true));
         assert!(!resting.looks_again(point, 3.992, true));
         assert!(resting.looks_again(point, 3.993, false));
         assert!(!resting.looks_again(point, 3.994, true));
-        resting.stir([2, 2, 2, 3, 2], false);
+        resting.stir([2, 3], false);
         assert!(resting.looks_again(point, 3.995, true));
     }
 }

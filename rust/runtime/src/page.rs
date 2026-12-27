@@ -1162,9 +1162,8 @@ impl<'doc> Page<'doc> {
         Ok(())
     }
 
-    fn places(&self) -> [u64; 5] {
-        let [serial, revision, shape] = self.layout.shape();
-        [self.session.revision(), serial, revision, shape, self.layout.layout.tree.scroll_print()]
+    fn places(&self) -> [u64; 2] {
+        [self.session.revision(), self.layout.layout.tree.shape()]
     }
 
     fn follow_places(&mut self) -> Result<()> {

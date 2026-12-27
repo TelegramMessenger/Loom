@@ -19,7 +19,7 @@ use loom_runtime::{
         page::{TextHost, TextItem},
     },
     model::{SlotId, Trust},
-    page::{Page, Surface},
+    page::{Page, Scroll, Surface},
     session::{Event as Call, Input},
 };
 use loom_tools::Value;
@@ -290,6 +290,23 @@ fn a_page_that_moves_under_a_resting_pointer_answers_as_in_the_recording_of_swif
         let color = player.colored();
         state.values.extend(color.map(|name| ("color".to_owned(), quoted(&name))));
     });
+}
+
+#[test]
+fn a_scroll_by_the_host_and_a_taller_window_change_the_tooltip_under_a_resting_pointer() {
+    let source = [Value::from(
+        r#"ScrollView { VStack(spacing: 0) { for i in range(4) key i { Rect().frame(width: 200, height: 40).tooltip("" + i) } } }"#,
+    )];
+    let (width, height) = (200., 100.);
+    let mut player = Player::new(&source, Size { width, height }, 0.);
+    player.rest(Point { x: 20., y: 30. }, 0.);
+    let tip = |name: &str| Some(name.to_owned());
+    assert_eq!(player.wake(1.).0, tip("0"));
+    let scroll = Scroll { instance: 0, distance: 60. };
+    player.page.step(&[], &[scroll], player.surface, &mut Host).unwrap();
+    assert_eq!(player.wake(2.).0, tip("2"));
+    player.surface.viewport.height = 160.;
+    assert_eq!(player.wake(2.1).0, tip("0"));
 }
 
 #[test]

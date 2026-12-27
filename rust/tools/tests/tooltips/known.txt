@@ -89,8 +89,6 @@
 > {"at": 140.5, "kind": "move", "x": 21, "y": 310}
   - at 21 310
 
-# A plain ScrollView that jumps: Swift looks again only when the pointer moves, also with #4697.
-
 == tooltips: the page scrolls by itself under a resting pointer
 > {"at": 133.0, "kind": "call", "name": "jump"}
   + tip "Row 1"
