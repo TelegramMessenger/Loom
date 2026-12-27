@@ -2931,3 +2931,42 @@ Segments(
         .unwrap();
     assert!((opacity_of(disabled.display.drawing().unwrap()) - 0.36).abs() < 1e-6);
 }
+
+#[test]
+fn pictures_inside_turned_content_have_the_size_the_painter_draws_them_in() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    let sizes = |content: &str, turn: &str, scale: f64| {
+        let source = format!(
+            r##"
+shader plain """
+LOOM_FILL(plain) {{
+    return half4(1);
+}}
+"""
+
+ZStack {{
+    ZStack {{
+        {content}.frame(width: 40, height: 40)
+    }}.frame(width: 40, height: 40){turn}
+}}.frame(width: 80, height: 80)
+"##
+        );
+        let bytes = compiled(&source);
+        let surface = Surface { viewport: Size { width: 80., height: 80. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let mut pictures = ScenePictures::default();
+        pictures.prepare_frame(&page.snapshot().unwrap(), scale, true).unwrap();
+        pictures.images().iter().map(|image| [image.width, image.height]).collect::<Vec<_>>()
+    };
+    let tilt = "[0.98, 0, -0.2, 0.0005, 0, 1, 0, 0, 0.2, 0, 0.98, -0.0025, 0, 0, 0, 1]";
+    let scene = "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), paused: true) { Mesh(.box).size(2) }";
+    for content in ["MetalView(\"plain\")", scene] {
+        assert_eq!(sizes(content, "", 1.), [[40, 40]]);
+        assert_eq!(sizes(content, ".rotation(30)", 1.), [[40, 40]]);
+        assert_eq!(sizes(content, ".scale(x: 1.3, y: 1)", 1.), [[45, 45]]);
+        assert_eq!(sizes(content, &format!(".transform(matrix: {tilt})"), 1.), [[50, 50]]);
+        assert_eq!(sizes(content, &format!(".transform(matrix: {tilt})"), 2.), [[100, 100]]);
+        assert_eq!(sizes(content, &format!(".transform(matrix: {tilt}).scale(2)"), 1.), [[90, 90]]);
+    }
+}

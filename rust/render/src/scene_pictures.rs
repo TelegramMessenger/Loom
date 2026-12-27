@@ -2,6 +2,7 @@ use crate::{
     Frame,
     list::{Error, Revision},
     runtime::Snapshot,
+    turns::OpenTurns,
 };
 use loom_raster_3d::Renderer;
 pub use loom_raster_3d::Texture as PanelTexture;
@@ -276,26 +277,16 @@ impl ScenePictures {
             self.session = Some(snapshot.session_id);
         }
         if let Some(scene) = snapshot.display.drawing() {
-            let mut transforms = Vec::new();
-            let mut magnitude = scale;
+            let mut turns = OpenTurns::default();
             let mut containers = None;
             self.fills.begin(snapshot.session);
             for (index, cmd) in scene.commands.iter().enumerate() {
                 if let Step::Group { effect: Effect::Shader { shader, .. }, .. } = cmd.step {
                     self.keep_effect(snapshot.session, &scene.shaders.get(shader as usize).ok_or(Error::Index)?.name);
                 }
-                while transforms.last().is_some_and(|&(end, _)| end == index) {
-                    if let Some((_, previous)) = transforms.pop() {
-                        magnitude = previous;
-                    }
-                }
-                if let Step::Group { effect, end } = cmd.step
-                    && let Some(t) = scene.flat_turn(effect)
-                {
-                    transforms.push((end as usize, magnitude));
-                    magnitude *= (t.a * t.d - t.b * t.c).abs().sqrt();
-                }
+                turns.enter(scene, index);
                 if let Step::Shader { shell, shader } = cmd.step {
+                    let magnitude = turns.scale(scene, snapshot.layout, scale);
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
                     let size = [shell.frame.width, shell.frame.height];
                     let atlas = program
@@ -327,6 +318,7 @@ impl ScenePictures {
                 else {
                     continue;
                 };
+                let magnitude = turns.scale(scene, snapshot.layout, scale);
                 let Some([width, height]) = dimensions(frame, magnitude) else {
                     continue;
                 };
