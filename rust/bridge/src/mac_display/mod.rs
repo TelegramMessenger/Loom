@@ -149,7 +149,12 @@ fn apply_uniform_span(
 
 fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
     use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, Path, QUAD};
-    let path = Path::parse(data.as_bytes())?;
+    if data.len() > loom_vectors::path::MAX_BYTES {
+        return None;
+    }
+    let Some(path) = Path::parse(data.as_bytes()) else {
+        return Some(Vec::new());
+    };
     let mut rows = Vec::with_capacity(path.verbs.len());
     let mut points = path.points.iter();
     for verb in path.verbs {
@@ -197,9 +202,22 @@ impl Presenter {
             self.reason = "Scene requires capture protection".into();
             return None;
         }
-        if let Some((element, properties)) = scene.missing.first() {
-            self.reason = format!("Missing display operands {properties:#x} at element {element}");
-            return None;
+        if !scene.missing.is_empty() {
+            const PARTICLES: u16 = 82;
+            let emitters: std::collections::HashSet<_> = scene
+                .commands
+                .iter()
+                .filter_map(|cmd| match cmd.step {
+                    Step::Control { kind: Kind::Particles, .. } => Some(cmd.element),
+                    _ => None,
+                })
+                .collect();
+            for &(element, key) in &scene.missing {
+                if key != PARTICLES || !emitters.contains(&element) {
+                    self.reason = format!("Missing display operands {key:#x} at element {element}");
+                    return None;
+                }
+            }
         }
         if self.pictures.prepare(&s, scale).is_err() {
             self.reason = "3D scene picture unavailable".into();
@@ -218,6 +236,7 @@ impl Presenter {
         let mut occurrences = HashMap::new();
         let mut stencil_starts = HashMap::new();
         let mut clip_fill = None;
+        let mut toggle_shadow = None;
         let page = PagePaint::new(s.session);
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
@@ -336,6 +355,16 @@ impl Presenter {
                     ];
                     node.pixels = Some(image.clone());
                 }
+                Step::Fill { shell, color } if item.kind == Kind::Toggle as u8
+                    && shell.radii.iter().all(|&radius| radius == shell.radii[0]) =>
+                {
+                    style.kind = 30;
+                    style.shell(shell);
+                    style.color = color;
+                    if let Some((_, shadow)) = toggle_shadow.take().filter(|(index, _)| *index == i) {
+                        style.args = shadow;
+                    }
+                }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::TextField as u8
                         && color == s.layout.theme.token("surface")
@@ -361,11 +390,11 @@ impl Presenter {
                             style.kind = 28;
                         }
                     }
-                    if style.kind == 1 && scene.commands.get(i + 1).is_some_and(|next| {
+                    if scene.commands.get(i + 1).is_some_and(|next| {
                         next.instance == cmd.instance
                             && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
                     }) {
-                        clip_fill = Some((i + 1, color));
+                        clip_fill = Some((i + 1, color, style.kind == 28));
                         continue;
                     }
                     style.shell(shell);
@@ -390,6 +419,17 @@ impl Presenter {
                     offset,
                     radius,
                 } => {
+                    if item.kind == Kind::Toggle as u8
+                        && color[..3] == [0.; 3]
+                        && shell.radii.iter().all(|&radius| radius == shell.radii[0])
+                        && scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Fill { shell: fill, .. } if fill == shell)
+                        })
+                    {
+                        toggle_shadow = Some((i + 1, [offset[0], -offset[1], radius, color[3], 0., 0.]));
+                        continue;
+                    }
                     style.kind = 3;
                     style.shell(shell);
                     style.color = color;
@@ -401,8 +441,8 @@ impl Presenter {
                         Effect::Clip(shell) => {
                             style.kind = 4;
                             style.shell(shell);
-                            if let Some((_, color)) = clip_fill.take().filter(|(index, _)| *index == i) {
-                                style.flags |= 2;
+                            if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
+                                style.flags |= 2 | u32::from(hard) << 2;
                                 style.color = color;
                             }
                         }
@@ -722,13 +762,18 @@ impl Presenter {
                         }
                     }
                 }
-                step => {
-                    let kind = match step {
-                        Step::Pattern { .. } => "wallpaper pattern",
-                        Step::Shader { .. } => "shader",
-                        _ => "drawing command",
-                    };
-                    self.reason = format!("Unsupported {kind} at element {}", cmd.element);
+                Step::Shader { shell, shader } => {
+                    let program = scene.shaders.get(shader as usize)?;
+                    style.kind = 29;
+                    style.shell(shell);
+                    style.args[5] = scale;
+                    node.resource = s.resources;
+                    node.name = program.name.to_string();
+                    node.operands.push(f64::from(program.seconds));
+                    node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
+                }
+                Step::Pattern { .. } => {
+                    self.reason = format!("Unsupported wallpaper pattern at element {}", cmd.element);
                     return None;
                 }
             }
@@ -861,4 +906,16 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
     state.previous = next;
     state.stamp = Some(stamp);
     Some(changed.into())
+}
+
+#[test]
+fn mac_path_clears_malformed_geometry_but_keeps_the_byte_limit() {
+    let limit = loom_vectors::path::MAX_BYTES;
+    assert_eq!(mac_path("M0 0 H V H0 Z"), Some(Vec::new()));
+    assert_eq!(mac_path(""), Some(Vec::new()));
+    let mut path = String::from("M0 0 L2 3");
+    path.push_str(&" ".repeat(limit - path.len()));
+    assert_eq!(mac_path(&path).map(|rows| rows.len()), Some(2));
+    path.push(' ');
+    assert_eq!(mac_path(&path), None);
 }

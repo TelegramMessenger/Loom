@@ -416,3 +416,29 @@ pub fn failed_ids(values: Values<'_>, value: Value) -> Result<impl Iterator<Item
 #[cfg(test)]
 #[path = "token_tests.rs"]
 mod tests;
+
+pub fn empty_input(width: f64, leading: f64, trailing: f64, top: f64, rtl: bool) -> Frame {
+    let room = (width - leading - trailing).max(0.);
+    let input = (room - 15.).max(0.);
+    Frame {
+        x: leading + if rtl { room - 10. - input } else { 10. },
+        y: top + 4.,
+        width: input,
+        height: 22.,
+    }
+}
+
+#[test]
+fn input_reserves_the_extra_gap_after_the_last_token() {
+    let field = empty_input(190., 3., 7., 2., false);
+    assert_eq!(
+        field,
+        Frame {
+            x: 13.,
+            y: 6.,
+            width: 165.,
+            height: 22.
+        }
+    );
+    assert_eq!(empty_input(190., 3., 7., 2., true).x, 8.);
+}

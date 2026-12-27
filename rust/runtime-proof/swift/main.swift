@@ -8,6 +8,9 @@ import LoomCompiler
 import LoomNavigation
 @_spi(LoomDesktop) import LoomTools
 import LoomUI
+#if LOOM_PIXEL_PROOF
+import CLoomHost
+#endif
 
 struct Step: Codable {
     var op: String
@@ -360,6 +363,8 @@ do {
     LoomStandardLibrary.reduceMotionOverride = false
     LoomView.makeSurface = { ProofSurface($0) }
     #if LOOM_PIXEL_PROOF
+    let borrowedFonts = args[0] == "pixels" && loom_ink_begin()
+    defer { if borrowedFonts { loom_ink_end() } }
     if args[0] == "pixels" { try PixelCapture.install(args.last) }
     #endif
     switch (args[0], args.count) {

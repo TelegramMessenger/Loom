@@ -118,7 +118,7 @@ public final class Images {
     let bitmapScale = 2.0
     public var probe: (UInt32) -> (state: UInt32, size: CGSize) = { (loom_image_state($0), CGSize(width: Double(loom_image_width($0)), height: Double(loom_image_height($0)))) }
     var close: (UInt32) -> Void = loom_image_close
-    private let session = loom_image_session()
+    private var session = loom_image_session()
 
     public init(icons: URL?, media: URL?) throws {
         #if DEBUG && (os(Linux) || os(Windows))
@@ -168,9 +168,7 @@ public final class Images {
 
     func registeredPicture(_ source: LoomMediaSource) -> (image: LoomLottieImage, revision: Int)? {
         guard source.kind == "lottie", let id = source.dataID, let payload = source.payload else { return nil }
-        if let known = registeredImages[id], known.revision == payload.revision, loom_image_lottie_exists(known.image) {
-            return known
-        }
+        if let known = registeredImages[id], known.revision == payload.revision, loom_image_lottie_exists(known.image) { return known }
         closeRegisteredImage(id)
         guard !payload.data.isEmpty, payload.data.count <= loom_image_lottie_limit() else { return nil }
         let bytes = [UInt8](payload.data)
@@ -187,9 +185,7 @@ public final class Images {
         return id
     }
 
-    public func art(_ name: String) -> Art? {
-        hostHandles(name) ? nil : themeArt(name)
-    }
+    public func art(_ name: String) -> Art? { hostHandles(name) ? nil : themeArt(name) }
 
     func themeArt(_ name: String) -> Art? {
         if let known = arts[name] { return known }
@@ -229,10 +225,7 @@ public final class Images {
 
     private func note(_ name: String) -> Note? {
         guard let note = notes[name] else { return nil }
-        if leaving.contains(name), isWatched(name) {
-            drop(name)
-            return nil
-        }
+        if leaving.contains(name), isWatched(name) { drop(name); return nil }
         keep(note)
         return note
     }
@@ -243,6 +236,12 @@ public final class Images {
     }
 
     func beginFrame() {
+        let current = loom_image_session()
+        if session != current {
+            session = current
+            (handles, symbols, registeredImages) = ([:], [:], [:])
+            wear(icons: iconSet, pictures: themed, named: named)
+        }
         for name in leaving where !mayShow(name) || isWatched(name) { drop(name) }
         samples.beginFrame()
         frame &+= 1

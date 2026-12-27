@@ -18,8 +18,10 @@ impl PictureBitmap {
     }
 
     pub fn coverage(size: [usize; 2], even_odd: bool, program: &[f64]) -> Result<Vec<f32>, Error> {
-        Self::byte_count(size)?;
-        loom_pixels::coverage(program, size[0], size[1], even_odd).map_err(|_| Error::Resource)
+        let mut values = vec![0.0; Self::byte_count(size)? / 4];
+        loom_pixels::coverage(program, size[0], size[1], even_odd, &mut values)
+            .map_err(|_| Error::Resource)?;
+        Ok(values)
     }
 
     pub fn from_bgra(

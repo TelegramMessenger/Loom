@@ -14,7 +14,7 @@ pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, fra
         Kind::SearchField if !images.is_empty() => Some(crate::search_field::SearchField::clip(
             layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), images,
         )),
-        Kind::TextField | Kind::SearchField => Some(frame),
+        Kind::TextField | Kind::SearchField | Kind::TokenField => Some(frame),
         _ => None,
     }
 }
@@ -110,6 +110,9 @@ pub struct QuoteBox {
 }
 
 pub struct TextOutput<'a> {
+    view: Frame,
+    clip: &'a mut Option<Frame>,
+    first_background: usize,
     quote: &'a mut Option<QuoteBox>,
     backgrounds: &'a mut Vec<TextBackground>,
     spoilers: &'a mut Vec<Frame>,
@@ -117,7 +120,33 @@ pub struct TextOutput<'a> {
     pictures: &'a mut Vec<Picture>,
 }
 
+fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>, backgrounds: &[TextBackground]) -> Option<Frame> {
+    if view.width <= 0. || view.height <= 0. {
+        return Some(Frame::default());
+    }
+    if bounds.x >= view.x - 2. && bounds.y >= view.y - 3.
+        && bounds.x + bounds.width <= view.x + view.width + 2.
+        && bounds.y + bounds.height <= view.y + view.height + 3.
+    {
+        return None;
+    }
+    let figures = backgrounds.iter().map(|b| (b.frame.y, b.frame.y + b.frame.height));
+    let pad = lines.chain(figures).fold(3_f64, |pad, (top, bottom)| {
+        pad.max(bounds.y - top).max(bottom - (bounds.y + bounds.height))
+    }).ceil();
+    Some(Frame {
+        x: view.x - 2.,
+        y: view.y - pad,
+        width: view.width + 4.,
+        height: view.height + 2. * pad,
+    })
+}
+
 impl TextOutput<'_> {
+    pub fn fit(&mut self, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>) {
+        *self.clip = text_clip(self.view, bounds, lines, &self.backgrounds[self.first_background..]);
+    }
+
     pub fn quote(&mut self, quote: QuoteBox) -> Result<(), Error> {
         if !crate::list::frame_ok(quote.frame) {
             return Err(Error::Geometry);
@@ -174,6 +203,7 @@ struct Entry {
     backgrounds: TableRange,
     spoilers: TableRange,
     quote: Option<QuoteBox>,
+    clip: Option<Frame>,
 }
 
 #[derive(Default)]
@@ -249,7 +279,7 @@ impl PageText {
             .map_err(|_| Error::Resource)?
             {
                 let empty = TableRange { start: 0, count: 0 };
-                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty, spoilers: empty, quote: None });
+                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty, spoilers: empty, quote: None, clip: None });
                 return Ok(());
             }
             let field =
@@ -284,6 +314,7 @@ impl PageText {
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
             let mut quote = None;
+            let mut clip = None;
             let place = TextPlace {
                 inner,
                 color,
@@ -294,6 +325,9 @@ impl PageText {
                 shape(
                     layer, field_lines, request,
                     &mut TextOutput {
+                        view: frame,
+                        first_background: backgrounds,
+                        clip: &mut clip,
                         backgrounds: &mut self.backgrounds,
                         spoilers: &mut self.spoilers,
                         quote: &mut quote,
@@ -309,6 +343,7 @@ impl PageText {
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
                 spoilers: appended(spoilers, self.spoilers.len())?,
                 quote,
+                clip,
             });
             Ok(())
         })?;
@@ -332,6 +367,9 @@ impl PageText {
     pub fn lines(&self, layer: &DisplayLayer) -> Result<&[TextLine], Error> {
         self.entry(layer)?.lines.slice(&self.lines).ok_or(Error::Index)
     }
+    pub fn clip(&self, layer: &DisplayLayer) -> Result<Option<Frame>, Error> {
+        Ok(self.entry(layer)?.clip)
+    }
     pub fn backgrounds(&self, layer: &DisplayLayer) -> Result<&[TextBackground], Error> {
         self.entry(layer)?.backgrounds.slice(&self.backgrounds).ok_or(Error::Index)
     }
@@ -347,4 +385,55 @@ impl PageText {
             .slice(&self.pictures)
             .ok_or(Error::Index)
     }
+}
+
+#[cfg(test)]
+mod text_clipping_tests {
+    use super::*;
+
+    #[test]
+    fn clip_only_overflow_and_preserve_ink_beyond_the_line_box() {
+        let view = Frame { x: 10., y: 20., width: 80., height: 16. };
+        let near = Frame { x: 8., y: 17., width: 84., height: 22. };
+        assert_eq!(text_clip(view, near, std::iter::empty(), &[]), None);
+        let bounds = Frame { height: 32., ..view };
+        let cut = text_clip(view, bounds, [(19., 36.), (36., 56.1)].into_iter(), &[]);
+        assert_eq!(cut, Some(Frame { x: 8., y: 15., width: 84., height: 26. }));
+        let mark = TextBackground {
+            frame: Frame { y: 13.5, ..view },
+            color: 0xff,
+            radius: 2.,
+        };
+        let cut = text_clip(view, bounds, std::iter::empty(), &[mark]);
+        assert_eq!(cut, Some(Frame { x: 8., y: 13., width: 84., height: 30. }));
+        assert_eq!(text_clip(Frame::default(), bounds, std::iter::empty(), &[]), Some(Frame::default()));
+    }
+}
+
+
+pub fn between_pixels(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, bounds: Frame, scale: f64) -> bool {
+    use loom_runtime::layout::{style::flag, tree::Kind};
+    let tree = &layout.layout.tree;
+    tree.nodes.get(layer.element as usize).is_some_and(|n| n.kind == Kind::Text)
+        && tree.style(layer.element).has(flag::FRACTIONAL)
+        && off_grid(bounds, scale)
+}
+
+fn off_grid(bounds: Frame, scale: f64) -> bool {
+    [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height]
+        .into_iter()
+        .any(|edge| {
+            let at = edge * scale;
+            (at - at.round()).abs() >= 0.01
+        })
+}
+
+#[test]
+fn fractional_text_checks_all_four_device_edges() {
+    let bounds = Frame { x: 6., y: 3.5, width: 5., height: 17. };
+    assert!(off_grid(bounds, 1.));
+    assert!(!off_grid(bounds, 2.));
+    assert!(off_grid(Frame { width: 5.125, ..bounds }, 2.));
+    assert!(off_grid(Frame { height: 17.1, ..bounds }, 2.));
+    assert!(!off_grid(Frame { x: 6.004, ..bounds }, 2.));
 }

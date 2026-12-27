@@ -1,9 +1,10 @@
+import gzip
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
 import unittest
 
-from picture_catalog import catalog_for, prepare
+from picture_catalog import catalog_for, prepare, prepare_recording
 
 
 class PictureCatalogTests(unittest.TestCase):
@@ -40,6 +41,22 @@ class PictureCatalogTests(unittest.TestCase):
         prepare(self.output, [], self.folder, {"12": rows})
         catalog = catalog_for(self.output, Path("12"), 1)
         self.assertEqual((catalog / "day" / self.key).read_bytes(), data)
+
+    def test_recording_maps_compressed_host_packets_by_source_path(self):
+        (self.folder / "stored.gz").write_bytes(gzip.compress(self.packet))
+        pages = {"generated/a.loom": dict(bundle="12", images=[dict(self.entry, file="stored")])}
+        records = [dict(recorded=False), dict(page="/new/generated/a.loom", bundle="/bundles/42", recorded=True)]
+        self.assertEqual(prepare_recording(self.output, [], self.folder, pages, records), 1)
+        self.assertEqual((self.output / "bundles/42/1/day" / self.key).read_bytes(), self.packet)
+        self.assertFalse((self.output / "bundles/12").exists())
+
+    def test_recording_rejects_ambiguous_bundles_and_escaping_paths(self):
+        record = dict(page="/new/generated/a.loom", bundle="/bundles/42", recorded=True)
+        for count, file in [(2, "host"), (1, "../host"), (1, "/host")]:
+            pages = {"generated/a.loom": dict(images=[dict(self.entry, file=file)])}
+            with self.assertRaises(ValueError):
+                prepare_recording(self.output, [], self.folder, pages, [record] * count)
+            self.assertFalse(self.output.exists())
 
     def test_rejects_conflicting_images_and_truncated_rows_atomically(self):
         (self.folder / "another").write_bytes(self.packet)

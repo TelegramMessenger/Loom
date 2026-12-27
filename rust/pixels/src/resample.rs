@@ -184,14 +184,18 @@ impl<'a> Resampler<'a> {
             }
             sum.iter_mut().zip(line).for_each(|(sum, value)| *sum += value * across);
         }
-        const WHOLE: f64 = 6_755_399_441_055_744.0;
-        let color = sum.map(|value| {
-            let near = value + WHOLE;
-            (near + if value - (near - WHOLE) >= 0.5 { 1.0 } else { 0.0 }).to_bits() as i32
-        });
-        let alpha = color[3].clamp(0, 255);
-        color.map(|value| value.min(alpha).max(0) as u8)
+        level(sum)
     }
+}
+
+fn level(sum: [f64; 4]) -> Level {
+    const WHOLE: f64 = 6_755_399_441_055_744.0;
+    let color = sum.map(|value| {
+        let near = value + WHOLE;
+        (near + if value - (near - WHOLE) >= 0.5 { 1.0 } else { 0.0 }).to_bits() as i32
+    });
+    let alpha = color[3].clamp(0, 255);
+    color.map(|value| value.min(alpha).max(0) as u8)
 }
 
 fn under_alpha(level: Level) -> Level {
@@ -281,5 +285,118 @@ impl Taps {
     fn loss(&self) -> f64 {
         let steps = self.longest().min(TAPS_PER_SUM) + self.longest().div_ceil(TAPS_PER_SUM) + 3;
         self.gain() * steps as f64 * f64::from(f32::EPSILON) / 2.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grid::Quality;
+
+    const SCALED: [Quality; 2] = [Quality::Medium, Quality::High];
+
+    fn noise(width: usize, height: usize, padding: usize, mut state: u32) -> Vec<u8> {
+        let mut pixels = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let alpha = if y % 3 == 0 || x % 5 == 0 { 255 } else { state >> 24 };
+                pixels.extend([0, 8, 16].map(|shift| ((state >> shift & 255) * alpha / 255) as u8));
+                pixels.push(alpha as u8);
+            }
+            pixels.extend(vec![77; padding]);
+        }
+        pixels
+    }
+
+    fn taps(count: usize, length: usize, quality: Quality) -> Taps {
+        let (step, mut taps) = (length as f64 / count as f64, Taps::default());
+        for index in 0..count {
+            taps.add(step / 2.0 + index as f64 * step, step, length, quality);
+        }
+        taps
+    }
+
+    #[test]
+    fn levels_round_away_from_zero_and_stay_under_alpha() {
+        for step in -40..=8240 {
+            let value = f64::from(step) / 32.0;
+            for near in [value.next_down(), value, value.next_up()] {
+                assert_eq!(level([near; 4]), [near.round().clamp(0.0, 255.0) as u8; 4]);
+            }
+        }
+        assert_eq!(level([200.0, 10.5, -90.0, 100.25]), [100, 11, 0, 100]);
+    }
+
+    #[test]
+    fn scaled_pictures_are_the_weighted_sums_of_their_pixels() {
+        let pixels = noise(24, 18, 12, 7);
+        let image = Image::new(&pixels, 24, 18, 108).unwrap();
+        for quality in SCALED {
+            for (width, height) in [(24, 18), (19, 14), (12, 9), (7, 5), (1, 1), (60, 18), (24, 45), (31, 7)] {
+                let (columns, rows) = (taps(width, 24, quality), taps(height, 18, quality));
+                let mut expected = Vec::new();
+                for y in 0..height {
+                    for x in 0..width {
+                        let mut sums = [0.0; 4];
+                        for (column, across) in (columns.first[x]..).zip(columns.weights(x)) {
+                            let mut parts = [0.0; 4];
+                            for (row, share) in (rows.first[y]..).zip(rows.weights(y)) {
+                                let level = image.row(row)[column];
+                                parts.iter_mut().zip(level).for_each(|(part, level)| *part += f64::from(level) * share);
+                            }
+                            sums.iter_mut().zip(parts).for_each(|(sum, part)| *sum += part * across);
+                        }
+                        let levels = sums.map(|sum: f64| sum.round().clamp(0.0, 255.0) as u8);
+                        expected.extend(levels.map(|level| level.min(levels[3])));
+                    }
+                }
+                assert_eq!(Resampler::new(image, columns, rows).whole(), expected, "{width} {height} {quality:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_reduced_picture_uses_all_of_its_pixels() {
+        for width in [8193, 2_000_000] {
+            let mut pixels = vec![255; width * 4];
+            let (mut all, mut half, mut one) = (Taps::default(), Taps::default(), Taps::default());
+            all.add(width as f64 / 2.0, width as f64, width, Quality::Medium);
+            half.add(1.0, 2.0, 2, Quality::Medium);
+            one.add(0.5, 1.0, 1, Quality::Medium);
+            let white = Image::new(&pixels, width, 1, width * 4).unwrap();
+            assert_eq!(Resampler::new(white, all, one).whole(), [255; 4]);
+            pixels.resize(width * 8, 0);
+            let mut all = Taps::default();
+            all.add(width as f64 / 2.0, width as f64, width, Quality::Medium);
+            let mixed = Resampler::new(Image::new(&pixels, width, 2, width * 4).unwrap(), all, half).whole();
+            assert!(mixed.iter().all(|level| (127..=128).contains(level)));
+        }
+    }
+
+    #[test]
+    fn taps_stay_inside_the_picture_and_add_up_to_one() {
+        for quality in [Quality::High, Quality::Low, Quality::Medium] {
+            for count in [1, 2, 7] {
+                for step in [0.1, 1.0, 1.5, 40.0] {
+                    for center in [-5.0, 0.0, 0.3, 1.0, 3.5, 7.0, 90.0] {
+                        let mut taps = Taps::default();
+                        taps.add(center, step, count, quality);
+                        assert!(taps.first[0] + taps.weights.len() <= count);
+                        let sum: f64 = taps.weights.iter().sum();
+                        assert!((sum - 1.0).abs() <= 1e-9, "{quality:?} {count} {step} {center}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_at_its_own_size_keeps_its_pixels() {
+        let pixels = [10, 20, 30, 40, 200, 100, 50, 80, 0, 0, 0, 0, 255, 254, 253, 255];
+        let taps = || taps(2, 2, Quality::High);
+        let image = Image::new(&pixels, 2, 2, 8).unwrap();
+        let expected = [10, 20, 30, 40, 80, 80, 50, 80, 0, 0, 0, 0, 255, 254, 253, 255];
+        assert_eq!(Resampler::new(image, taps(), taps()).whole(), expected);
     }
 }

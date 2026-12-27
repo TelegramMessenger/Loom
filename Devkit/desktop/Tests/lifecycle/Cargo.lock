@@ -3155,14 +3155,18 @@ version = "0.1.0"
 dependencies = [
  "loom-ascii-3d",
  "loom-charts",
+ "loom-game",
  "loom-motion",
  "loom-physics-ffi",
+ "loom-pixels",
  "loom-regex",
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-svg",
  "loom-text-tools",
  "loom-vectors",
+ "loom-wire-bytes",
 ]
 
 [[package]]
@@ -3328,6 +3332,10 @@ version = "0.1.0"
 
 [[package]]
 name = "loom-strings"
+version = "0.1.0"
+
+[[package]]
+name = "loom-svg"
 version = "0.1.0"
 
 [[package]]

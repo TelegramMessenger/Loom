@@ -215,14 +215,88 @@ impl Display {
 }
 
 pub(super) fn crossing(a: Frame, b: Frame) -> Frame {
-    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
-    let right = (a.x + a.width).min(b.x + b.width);
-    let bottom = (a.y + a.height).min(b.y + b.height);
-    Frame {
-        x,
-        y,
-        width: (right - x).max(0.0),
-        height: (bottom - y).max(0.0),
+    let (x, width) = crossing_axis(a.x, a.width, b.x, b.width);
+    let (y, height) = crossing_axis(a.y, a.height, b.y, b.height);
+    Frame { x, y, width, height }
+}
+
+fn layer_clip(frame: Frame) -> Frame {
+    let right = frame.x + frame.width;
+    let bottom = frame.y + frame.height;
+    Frame { width: right - frame.x, height: bottom - frame.y, ..frame }
+}
+
+fn crossing_axis(a: f64, a_size: f64, b: f64, b_size: f64) -> (f64, f64) {
+    let a_end = a + a_size;
+    let b_end = b + b_size;
+    let start = a.max(b);
+    let end = a_end.min(b_end);
+    const SMALLEST_POSITIVE: f64 = f64::from_bits(1);
+    let keep_a = (a >= b) & (a_end <= b_end);
+    let keep_b = (b >= a) & (b_end <= a_end);
+    let size = if keep_b { b_size } else { end - start };
+    let size = if keep_a { a_size } else { size };
+    let size = if end > start { size.max(SMALLEST_POSITIVE) } else { 0.0 };
+    (start, size)
+}
+
+#[cfg(test)]
+mod crossing_tests {
+    use super::{crossing, empty};
+    use crate::model::Frame;
+
+    #[test]
+    fn layer_clip_uses_the_distance_between_absolute_edges() {
+        let viewport = Frame { x: 0., y: 0., width: 1024., height: 2048. };
+        let frame = Frame { x: 590., y: 1235., width: 180. * 0.33, height: 12.6 };
+        let bounded = crossing(viewport, frame);
+        assert_eq!(bounded.width.to_bits(), frame.width.to_bits());
+        let clip = super::layer_clip(bounded);
+        assert_eq!(clip.width.to_bits(), (649.4_f64 - 590.).to_bits());
+        assert_eq!(clip.height.to_bits(), (1247.6_f64 - 1235.).to_bits());
+    }
+
+    #[test]
+    fn crossing_preserves_the_smallest_positive_width() {
+        let a = Frame { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+        let b = Frame { width: f64::from_bits(1), ..a };
+        assert_eq!(crossing(a, b).width.to_bits(), b.width.to_bits());
+    }
+
+    #[test]
+    fn crossing_preserves_a_contained_size_on_each_axis() {
+        let a = Frame { x: 10.2, y: 0.0, width: 3.4, height: 12.0 };
+        let b = Frame { x: 0.0, y: 6.1, width: 20.0, height: 2.3 };
+
+        for result in [crossing(a, b), crossing(b, a)] {
+            assert_eq!(result.x.to_bits(), a.x.to_bits());
+            assert_eq!(result.y.to_bits(), b.y.to_bits());
+            assert_eq!(result.width.to_bits(), a.width.to_bits());
+            assert_eq!(result.height.to_bits(), b.height.to_bits());
+        }
+    }
+
+    #[test]
+    fn crossing_subtracts_only_a_partially_clipped_size() {
+        let a = Frame { x: 0.0, y: 0.0, width: 12.0, height: 12.0 };
+        let b = Frame { x: 10.2, y: 6.1, width: 3.4, height: 2.3 };
+        let result = crossing(a, b);
+
+        assert_eq!(result.width.to_bits(), (12.0_f64 - b.x).to_bits());
+        assert_eq!(result.height.to_bits(), b.height.to_bits());
+    }
+
+    #[test]
+    fn crossing_keeps_empty_intervals_empty() {
+        let a = Frame { x: 0.0, y: 0.0, width: 12.0, height: 12.0 };
+        for x in [12.0, 13.0] {
+            let b = Frame { x, y: 6.1, width: 3.4, height: 2.3 };
+            assert!(empty(crossing(a, b)));
+        }
+
+        let a = Frame { x: 9_007_199_254_740_992.0, y: 0.0, width: 4.0, height: 12.0 };
+        let b = Frame { x: a.x, y: 0.0, width: 0.5, height: 12.0 };
+        assert!(empty(crossing(a, b)));
     }
 }
 
@@ -415,6 +489,9 @@ impl PageLayout {
         into.rests = into.rests.saturating_sub(1);
         let known = same && into.turn == self.turn && into.pictures == self.pictures;
         let keeps = records && known && !into.overflow;
+        if keeps {
+            into.discard_field_labels(|e| self.layout.tree.nodes.get(e as usize).map(|node| node.kind));
+        }
         into.turn_over(keeps);
         into.renumbered = into.shown.is_none_or(|(old, ..)| old[1] != stamp[1]);
         into.shown = shown;
@@ -482,7 +559,7 @@ impl PageLayout {
                 let instance = self.instance_of(e);
                 swipe.buttons(frame, |clip,shell,color| {
                     if into.layers.len() >= MAX_LAYERS { into.overflow=true; return; }
-                    into.layers.push(DisplayLayer {element:e,instance,frame:shell.frame,clip:crossing(scope.clip,clip),opacity:1.,ops:into.ops.len() as u32});
+                    into.layers.push(DisplayLayer {element:e,instance,frame:shell.frame,clip:layer_clip(crossing(scope.clip,clip)),opacity:1.,ops:into.ops.len() as u32});
                     into.ops.push(Op::Fill {frame:shell.frame,color,radius:shell.radii[0],ellipse:false});
                 });
                 let shift=super::Affine::moved(swipe.offset(),0.);
@@ -605,7 +682,7 @@ impl PageLayout {
         for (layer, place) in into.layers[held..].iter_mut().zip(&mut into.places[held..]) {
             place.at = [place.at[0] + by[0], place.at[1] + by[1]];
             let [x, y] = along(place.at, above);
-            (layer.frame.x, layer.frame.y, layer.clip) = (x, y, scope.clip);
+            (layer.frame.x, layer.frame.y, layer.clip) = (x, y, layer_clip(scope.clip));
             layer.ops = (op - from + start) as u32;
             if into.renumbered {
                 layer.instance = self.instance_of(layer.element);
@@ -627,7 +704,7 @@ impl PageLayout {
                     let clipper = clipper as usize - first + held;
                     let around = into.layers[clipper];
                     into.places[at].clipper = clipper as u32;
-                    into.layers[at].clip = crossing(around.clip, around.frame);
+                    into.layers[at].clip = layer_clip(crossing(around.clip, around.frame));
                 }
             }
         } else if scope.clipper != NIL {
@@ -671,7 +748,7 @@ impl PageLayout {
                 element: e,
                 instance: self.instance_of(e),
                 frame,
-                clip,
+                clip: layer_clip(clip),
                 opacity: paint.opacity,
                 ops: into.ops.len() as u32,
             });
@@ -874,7 +951,7 @@ impl PageLayout {
         grid: Grid,
         ops: &mut Vec<Op>,
     ) {
-        if kind == Kind::SearchField && self.layout.tree.style(e).has(flag::BARE_SEARCH) {
+        if matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH) {
             return;
         }
         let theme = &self.theme;
@@ -964,6 +1041,7 @@ impl PageLayout {
                 },
             },
             Kind::Image => {
+                let frame = inset(frame, self.insets(e));
                 let half = frame.width.min(frame.height) / 2.0;
                 Op::Picture { frame, radius: if paint.clips { paint.radius.min(half) } else { 0.0 } }
             }

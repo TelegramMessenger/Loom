@@ -1,3 +1,5 @@
+#[path = "slider_fill.rs"]
+mod slider_fill;
 #[path = "segment_titles.rs"]
 mod segment_titles;
 use super::super as host;
@@ -408,6 +410,10 @@ impl Painter<'_> {
                     at = end;
                     continue;
                 }
+            }
+            if matches!(step, Step::Fill { .. }) && self.slider_fill(batch, canvas, at, range_end)? {
+                at += 2;
+                continue;
             }
             at = if let Step::Group { end, .. } = step {
                 let end = end as usize;
@@ -1105,10 +1111,7 @@ impl Painter<'_> {
                     let picture = Picture {
                         handle,
                         time: 0.,
-                        shape: BoxShape {
-                            frame,
-                            ..Default::default()
-                        },
+                        shape: self.frame.resources.scene_shape(command.instance, command.element, frame)?,
                         image: frame,
                         tint: None,
                         opacity: canvas.alpha as f32,
@@ -1127,7 +1130,7 @@ impl Painter<'_> {
                 }
                 if kind == Kind::Segments { return self.titles(batch, canvas, command.element, frame); }
                 match self.fields.get(command.instance) {
-                    Some(label) if matches!(kind, Kind::TextField | Kind::SearchField) => {
+                    Some(label) if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
                         let layer = self.layer(command.element, command.instance, frame);
                         self.draw(batch, &layer, &[label], canvas)
                     }
@@ -1202,6 +1205,22 @@ impl Painter<'_> {
     ) -> Result<(), Error> {
         let frame = ops[0].frame();
         let layer = self.layer(element, instance, frame);
+        if let [Op::Text { .. }] = ops
+            && let Some(layout) = self.layout
+            && even(canvas.t)
+            && loom_render::page_text::between_pixels(
+                layout, &layer, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)),
+            )
+        {
+            let local = Canvas { t: moved(frame.x, frame.y).then(canvas.t), ..canvas };
+            let mut draw = |batch: &mut Batch<'_>, mut inner: Canvas| {
+                inner.t = moved(-frame.x, -frame.y).then(inner.t);
+                self.draw(batch, &layer, ops, inner)
+            };
+            if turned(batch, local, &mut draw)? {
+                return Ok(());
+            }
+        }
         self.draw(batch, &layer, ops, canvas)
     }
 

@@ -35,7 +35,7 @@ typedef struct {
     LoomRadialBody drawn, body;
 } LoomRadialFrame;
 
-uint32_t loom_radial_change(uint32_t kind, double time, double glyph, double progress, uint32_t flags, double *_Nonnull model, size_t length);
-uint32_t loom_radial_frames(uint32_t kind, double time, const double *_Nonnull model, size_t count, double *_Nonnull output, size_t length);
+uint32_t loom_radial_change(uint32_t kind, double time, double glyph, double progress, uint32_t flags, void *_Nonnull model, size_t length);
+uint32_t loom_radial_frames(uint32_t kind, double time, const void *_Nonnull model, size_t count, void *_Nonnull output, size_t length);
 
 #endif

@@ -5,8 +5,12 @@ import re
 import statistics
 import struct
 import subprocess
+import sys
 import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
 
 parser = argparse.ArgumentParser(description="Make Aseprite files with a program, then parse, compose every frame and build the sprite sheet with Swift and Rust in turns on one core: time, peak memory and page faults.")
 parser.add_argument("out", type=Path, help="directory for build products and the sprite files")
@@ -24,7 +28,8 @@ env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 swiftc = os.environ.get("SWIFTC", "swiftc")
 swift_program = out / "swift-bench"
 rust_program = out / "target" / "release" / "examples" / "bench"
-flags = ["-O", "-wmo", "-package-name", "Loom", "-module-cache-path", str(out / "modules")]
+flags = ["-O", "-wmo", "-package-name", "Loom", "-module-cache-path", str(out / "modules"), *swift_bridge.include(out / "target")]
+bridge = swift_bridge.build(out / "target", [swiftc, *flags])
 objects = []
 for module, names in (("LoomWireBytes", ["LoomInflater.swift", "ByteWords.swift", "WireBytes.swift"]), ("LoomGame", ["Sprites.swift", "PixelArt.swift"])):
     obj = out / f"{module}.o"
@@ -32,7 +37,7 @@ for module, names in (("LoomWireBytes", ["LoomInflater.swift", "ByteWords.swift"
                     "-emit-module-path", out / f"{module}.swiftmodule", *[sources / module / name for name in names], "-o", obj], check=True, cwd=out)
     objects.append(obj)
 (out / "main.swift").write_text((crate / "bench.swift").read_text())
-subprocess.run([swiftc, *flags, "-I", out, *sorted((sources / "LoomAsepriteImport").glob("*.swift")), out / "main.swift", *objects, "-o", swift_program],
+subprocess.run([swiftc, *flags, "-I", out, *sorted((sources / "LoomAsepriteImport").glob("*.swift")), out / "main.swift", *objects, *bridge, "-o", swift_program],
                check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "bench"], env=env, check=True)
 

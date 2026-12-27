@@ -23,9 +23,15 @@ def projected_op(bundle, outcome, scale):
     y = (outcome["y"] + 0.5) / scale
     with gzip.open(source, "rb") as stream:
         for _ in range(outcome["step"] * 2 + 1):
-            length, = struct.unpack("<I", stream.read(4))
+            header = stream.read(4)
+            if len(header) != 4:
+                return None
+            length, = struct.unpack("<I", header)
             stream.seek(length, 1)
-        length, = struct.unpack("<I", stream.read(4))
+        header = stream.read(4)
+        if len(header) != 4:
+            return None
+        length, = struct.unpack("<I", header)
         if length > 64 << 20:
             return None
         transcript = stream.read(length)
@@ -95,6 +101,8 @@ def first_cause(row, bundle):
         if "1" not in row or visible(row):
             return None
         return "uniform frames"
+    if row.get("firstCause"):
+        return row["firstCause"]
     issues = [cause(row[s], bundle, int(s)) for s in ("1", "2")
               if s in row and row[s]["status"] != "equal"]
     label = min(issues, key=lambda issue: issue[0])[1] if issues else row["error"]

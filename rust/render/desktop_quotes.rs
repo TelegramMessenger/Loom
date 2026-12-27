@@ -207,6 +207,17 @@ impl Layout {
         for (index, band) in bands.iter().enumerate() {
             output.line(line(block.handle(), index as u32, band.origin))?;
         }
+        output.fit(
+            Frame {
+                x,
+                y,
+                width: self.size.width,
+                height: self.size.height,
+            },
+            bands
+                .iter()
+                .map(|b| (b.origin[1] - b.ascent, b.origin[1] + b.descent)),
+        );
         Ok(bands)
     }
 }

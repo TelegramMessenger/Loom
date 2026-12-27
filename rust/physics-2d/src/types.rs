@@ -210,6 +210,11 @@ impl BodySim {
     }
 
     #[inline]
+    pub fn anchor(&self, local: V2) -> V2 {
+        rotate(self.q, local - self.local_center)
+    }
+
+    #[inline]
     pub fn transform(&self) -> Transform {
         Transform { p: self.origin(), q: self.q }
     }

@@ -8,7 +8,7 @@ typedef NS_ENUM(uint32_t, LoomMacDisplayResult) {
 
 typedef NS_ENUM(uint32_t, LoomMacResource) {
     LoomMacResourceText = 9, LoomMacResourcePicture, LoomMacResourceMedia,
-    LoomMacResourceVector, LoomMacResourceControl
+    LoomMacResourceVector, LoomMacResourceControl, LoomMacResourceShader = 29
 };
 
 @interface LoomMacDisplay : NSObject

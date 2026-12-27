@@ -1502,7 +1502,9 @@ pub fn loom_host_cut(x: u32, y: u32, width: u32, height: u32) {
 #[cfg(feature = "capture")]
 pub(super) fn capture_context() -> gpui::TestAppContext {
     let loaded = CAPTURE_FONTS.with(|fonts| fonts.get().is_some());
-    let fonts = CAPTURE_FONTS.with(|fonts| fonts.get_or_init(gpui_platform::current_text_system).clone());
+    let fonts = CAPTURE_FONTS.with(|fonts| {
+        fonts.get_or_init(|| text::platform().unwrap_or_else(gpui_platform::current_text_system)).clone()
+    });
     text::install_platform(fonts.clone());
     let cx = gpui::TestAppContext::builder().with_text_system(fonts).with_renderer_factory(gpui_platform::current_headless_renderer).build();
     if !loaded || cfg!(target_os = "macos") {
@@ -1524,7 +1526,7 @@ pub fn loom_host_capture(
     key: extern "C" fn(u32, u32, u32),
     step: extern "C" fn(u32) -> bool,
 ) -> bool {
-    HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
+    HOOKS.set(None);
     CUT.set(None);
     drag_out::released();
     let result = (|| -> gpui::Result<()> {
@@ -1532,6 +1534,7 @@ pub fn loom_host_capture(
         let extent = size(px(width.clamp(16., 8192.)), px(height.clamp(16., 8192.)));
         let window: gpui::AnyWindowHandle = cx.open_headless_window(extent, screen)?.into();
         cx.platform().window(window).unwrap().simulate_scale_factor_change(scale.clamp(1., 4.));
+        HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
         let draw = |cx: &mut gpui::TestAppContext| -> gpui::Result<()> {
             for _ in 0..16 {
                 cx.update_window(window, |_, window, cx| {
@@ -1938,6 +1941,37 @@ mod tests {
 
     thread_local! {
         static RECEIVED: RefCell<Vec<Received>> = RefCell::default();
+    }
+
+    #[test]
+    fn capture_uses_the_font_platform_that_measured_the_initial_document() {
+        std::thread::spawn(|| {
+            assert!(text::loom_ink_begin());
+            let measured = text::platform().unwrap();
+            let _cx = capture_context();
+            assert!(std::sync::Arc::ptr_eq(&measured, &text::platform().unwrap()));
+            text::loom_ink_end();
+        }).join().unwrap();
+    }
+
+    #[test]
+    fn capture_only_delivers_frames_at_the_requested_scale() {
+        thread_local! { static SCALES: RefCell<Vec<f32>> = RefCell::default(); }
+        extern "C" fn record(_: f32, _: f32, scale: f32, _: f64) {
+            SCALES.with_borrow_mut(|scales| scales.push(scale));
+        }
+        extern "C" fn stop(_: u32) -> bool { false }
+        let _guard = crate::desktop::media::tests::exclusive();
+        let file = std::env::temp_dir().join(format!("loom-capture-scale-{}.png", std::process::id()));
+        let path = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+        for scale in [2., 1., 2.] {
+            assert!(loom_host_capture(path.as_c_str().into(), 32., 32., scale, record, mouse, scroll, key, stop));
+            let frames = SCALES.take();
+            assert!(!frames.is_empty());
+            assert!(frames.iter().all(|&value| value == scale), "{frames:?}");
+            assert_eq!(image::image_dimensions(&file).unwrap(), (32 * scale as u32, 32 * scale as u32));
+        }
+        std::fs::remove_file(file).unwrap();
     }
 
     extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}

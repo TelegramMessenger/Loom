@@ -10,6 +10,9 @@ import subprocess
 import sys
 from corpus import documents, fixtures, root, sources, operations, sprite_programs
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 crate = Path(__file__).resolve().parent
 exe = ".exe" if os.name == "nt" else ""
 
@@ -32,15 +35,15 @@ def build(out, scratch, tools):
     code = (crate / "reference.swift").read_text(encoding="utf-8") + "\n" + fixtures()
     (out / "main.swift").write_text(code, encoding="utf-8")
     modules = ["LoomCompiler", "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomGame", "LoomSIMD",
-               "LoomPortableSIMD", "LoomWireBytes", "LoomTiledImport", "LoomAsepriteImport"]
+               "LoomPortableSIMD", "LoomWireBytes", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"]
     objects = [p for name in modules for p in (products / (name + suffix + ".build")).glob("*.o")]
     testing = []
     if sys.platform == "darwin":
         platform = Path(subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-platform-path"], text=True).strip()) / "Developer"
         frameworks, libraries = platform / "Library/Frameworks", platform / "usr/lib"
         testing = ["-F", frameworks, "-I", libraries, "-L", libraries, "-Xlinker", "-rpath", "-Xlinker", frameworks, "-Xlinker", "-rpath", "-Xlinker", libraries]
-    subprocess.run(["swiftc", "-O", *linker, *testing, "-wmo", "-package-name", "loom", "-I", products / ("Modules" + suffix),
-                    out / "main.swift", *objects, "-o", out / ("swift" + exe)], cwd=root, check=True)
+    subprocess.run(["swiftc", "-O", *linker, *testing, "-wmo", "-package-name", "loom", "-I", products / ("Modules" + suffix), *swift_bridge.include(out / "target"),
+                    out / "main.swift", *objects, *swift_bridge.library(out / "target"), "-o", out / ("swift" + exe)], cwd=root, check=True)
     subprocess.run(["cargo", "build", "-j", "8", "--release", "--example", "compare", "--target-dir", out / "target"], cwd=crate, check=True)
 
 

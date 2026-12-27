@@ -15,6 +15,7 @@ use crate::values::{Result, Values};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SegmentTitles {
     pub labels: Vec<String>,
+    pub icons: Vec<Vec<String>>,
     pub compact: bool,
     pub overlapping: bool,
     pub fit: bool,
@@ -33,14 +34,35 @@ impl SegmentTitles {
                 30 | 37 => output.value = v.double().unwrap_or_default(),
                 65 => {
                     output.labels.clear();
+                    output.icons.clear();
                     if let Value::List(range) = p.value {
                         for &record in values.list(range)? {
                             let fields = Fields { values, record };
+                            let mut icons = Vec::new();
                             let title = match (fields.find("id")?, fields.find("title")?) {
-                                (Some(Value::String(_)), Some(t @ Value::String(_))) => t,
+                                (Some(Value::String(_)), Some(t @ Value::String(_))) => {
+                                    let mut add = |v: Value| -> Result<()> {
+                                        if let Value::String(_) = v {
+                                            let name = values.text(v)?;
+                                            if !name.is_empty() {
+                                                icons.push(name);
+                                            }
+                                        }
+                                        Ok(())
+                                    };
+                                    if let Some(list) = fields.list("icons")? {
+                                        for &item in list {
+                                            add(item)?;
+                                        }
+                                    } else if let Some(item) = fields.find("icon")? {
+                                        add(item)?;
+                                    }
+                                    t
+                                }
                                 _ => record,
                             };
                             output.labels.push(values.text(title)?);
+                            output.icons.push(icons);
                         }
                     }
                 }
@@ -60,7 +82,51 @@ impl SegmentTitles {
                 _ => {}
             }
         }
+        output.fit |= output.icons.iter().any(|icons| !icons.is_empty());
         Ok(output)
+    }
+
+    pub fn item(&self, index: usize, text: Size) -> Size {
+        let count = self.icons.get(index).map_or(0, Vec::len);
+        if count == 0 {
+            return text;
+        }
+        Size {
+            width: text.width + 2. + count as f64 * 18. + (count - 1) as f64,
+            height: text.height.max(18.),
+        }
+    }
+
+    pub fn contents(
+        &self,
+        layout: &Layout,
+        index: usize,
+        text: Size,
+        origin: Frame,
+        scale: f64,
+        icon: Option<usize>,
+    ) -> Frame {
+        let item = self.item(index, text);
+        let label = Point {
+            x: item.width,
+            y: item.height,
+        };
+        let frame = match icon {
+            Some(i) => layout.style.icon_frame(i, text.width, label, scale),
+            None => layout.style.text_frame(
+                Point {
+                    x: text.width,
+                    y: text.height,
+                },
+                label,
+                scale,
+            ),
+        };
+        Frame {
+            x: origin.x + frame.x,
+            y: origin.y + frame.y,
+            ..frame
+        }
     }
 
     pub fn font_size(&self) -> f32 {
@@ -366,5 +432,31 @@ fn narrow_strip_reveals_the_selection_then_clamps_when_resized() {
         );
         strip.update(&titles, Some(0.5));
         assert_eq!(strip.state.layout.maximum, 0.);
+    }
+}
+
+#[test]
+fn icon_strip_extends_the_title_and_mirrors_as_one_item() {
+    let titles = SegmentTitles {
+        labels: vec!["Tab".into()],
+        icons: vec![vec!["a".into(), "b".into()]],
+        ..Default::default()
+    };
+    let text = Size {
+        width: 30.,
+        height: 17.,
+    };
+    let size = titles.item(0, text);
+    assert_eq!(
+        size,
+        Size {
+            width: 69.,
+            height: 18.
+        }
+    );
+    for (rtl, x) in [(false, 32.), (true, 19.)] {
+        let layout = titles.layout(Frame::default(), rtl, &[size.width]);
+        let icon = titles.contents(&layout, 0, text, Frame::default(), 2., Some(0));
+        assert_eq!((icon.x, icon.width), (x, 18.));
     }
 }

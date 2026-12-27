@@ -98,7 +98,11 @@ impl Painter<'_> {
             .iter()
             .map(|title| Label::new(title, titles.font_size()))
             .collect::<Result<Vec<_>, _>>()?;
-        let widths = labels.iter().map(|l| l.size.width).collect::<Vec<_>>();
+        let widths = labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| titles.item(i, l.size).width)
+            .collect::<Vec<_>>();
         let layout = titles.layout(frame, rtl, &widths);
         let place = |f: Frame| Frame {
             x: frame.x + f.x,
@@ -125,9 +129,39 @@ impl Painter<'_> {
                 )?;
             }
             let scale = stage(|s| f64::from(s.scale));
-            for (label, slot) in labels.into_iter().zip(layout.slots(offset)) {
-                let placed = titles.label(&layout, label.size, slot, scale);
-                label.draw(batch, canvas, place(placed), packed(ink, canvas.alpha))?;
+            let mut drawing = loom_render::placement::ImageDrawing::default();
+            for (tab, (label, slot)) in labels.into_iter().zip(layout.slots(offset)).enumerate() {
+                let placed = titles.label(&layout, titles.item(tab, label.size), slot, scale);
+                let frame =
+                    |icon| place(titles.contents(&layout, tab, label.size, placed, scale, icon));
+                label.draw(batch, canvas, frame(None), packed(ink, canvas.alpha))?;
+                for (index, _) in titles.icons.get(tab).into_iter().flatten().enumerate() {
+                    batch.spend(1)?;
+                    let Some(asset) = self.frame.resources.segment_icon(element, tab, index) else {
+                        continue;
+                    };
+                    let image = frame(Some(index));
+                    drawing.prepare(
+                        super::Picture {
+                            handle: asset.handle,
+                            time: asset.time,
+                            shape: BoxShape {
+                                frame: image,
+                                ..Default::default()
+                            },
+                            image,
+                            tint: asset.tint,
+                            opacity: canvas.alpha as f32,
+                            grows: asset.grows,
+                        },
+                        loom_render::placement::Placement::Fit,
+                        asset.size,
+                        loom_render::geometry::Affine::IDENTITY,
+                        scale,
+                        asset.viewport,
+                    )?;
+                    list(batch, canvas, drawing.list(), 1.)?;
+                }
                 batch.labels.push(label.block);
             }
             Ok(())

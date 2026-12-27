@@ -9,6 +9,7 @@ use loom_render::{
 pub struct Measured<'a> {
     block: &'a ShapedText,
     pub(in crate::desktop) size: Size,
+    reach: f64,
     flow: TextFlow<'a>,
     ascent: f64,
     descent: f64,
@@ -32,6 +33,7 @@ impl ShapedText {
             return Err(Error::Geometry);
         }
         let [ascent, descent] = self.measure_lines(storage)?;
+        let reach = storage.iter().fold(0_f64, |w, line| w.max(line.width));
         let flow = TextFlow::measure(storage, grid, max_width, indent, indent_first);
         let (width, height) = flow.size();
         if !width.is_finite() || !height.is_finite() {
@@ -40,6 +42,7 @@ impl ShapedText {
         Ok(Measured {
             block: self,
             size: Size { width, height },
+            reach,
             flow,
             ascent,
             descent,
@@ -94,12 +97,24 @@ impl Measured<'_> {
         request: &loom_render::page_text::TextRequest<'_>,
         output: &mut loom_render::page_text::TextOutput<'_>,
     ) -> Result<(), Error> {
-        self.paint_at(
-            self.origin(request),
-            request.alignment,
-            request.natural,
-            output,
-        )
+        let [x, y] = self.origin(request);
+        let over = (self.reach - self.size.width).max(0.);
+        let bounds = loom_render::Frame {
+            x: x - over,
+            y,
+            width: self.size.width + over * 2.,
+            height: self.size.height,
+        };
+        output.fit(
+            bounds,
+            self.flow
+                .place(alignment(request.alignment), request.natural)
+                .map(|line| {
+                    let baseline = line.baseline + y;
+                    (baseline - self.ascent, baseline + self.descent)
+                }),
+        );
+        self.paint_at([x, y], request.alignment, request.natural, output)
     }
 
     pub fn paint_at(
