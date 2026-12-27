@@ -1961,8 +1961,9 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         if tree.n(e).kind == Kind::TextField {
             let (instance, props) = self.properties(e);
+            let (bound, _) = content(self.session.values(), Kind::TextField, props).ok()?;
             return crate::controls::field_label::measure_field(
-                self.session, instance, props, max_width, tree.style(e).padding, self.host,
+                self.session, instance, props, bound, max_width, tree.style(e).padding, self.host,
             );
         }
         if tree.n(e).kind != Kind::Segments { return None; }
