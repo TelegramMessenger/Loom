@@ -686,6 +686,10 @@ extern "C" fn loom_spelling_finished(text: *const u16, length: usize) -> LoomBri
     guard(FAILED_ANSWER, || lend(text, length, spelling::finished))
 }
 
+crate::border! {
+    fill loom_dictionary_flags = spelling::flags;
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_open(
     affixes: *const u8,

@@ -1247,9 +1247,9 @@ mod tests {
     fn nearest_forms_and_order_match_simple() {
         let mut dice = Dice::new();
         for _ in 0..3 {
-            assert!(compare(&mut dice, "", "abst", 700, 10) > 10);
-            assert!(compare(&mut dice, "", "abcdefghijklmnopABCD-'", 700, 10) > 10);
-            assert!(compare(&mut dice, "", "привет", 300, 10) > 10);
+            assert!(compare(&mut dice, "", "abst", 700, 20) > 10);
+            assert!(compare(&mut dice, "", "abcdefghijklmnopABCD-'", 700, 20) > 10);
+            assert!(compare(&mut dice, "", "привет", 300, 20) > 10);
         }
     }
 

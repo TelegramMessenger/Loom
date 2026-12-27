@@ -4,6 +4,7 @@ import LoomBridge
 public final class LoomSpellingDictionary: Sendable {
     private let object: LoomBridgeObject
     public let wordCount: Int
+    let usesMiddleDot: Bool
 
     var id: UInt64 { object.id }
 
@@ -12,6 +13,8 @@ public final class LoomSpellingDictionary: Sendable {
         guard let object = try? LoomBridgeObject(answer) else { return nil }
         self.object = object
         wordCount = answer.length
+        var dots: UInt8 = 0
+        usesMiddleDot = object.use { loom_dictionary_flags($0, [], 0, &dots, 1) == LOOM_BRIDGE_DONE && dots != 0 }
     }
 
     public func accepts(_ word: String) -> Bool {
