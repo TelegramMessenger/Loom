@@ -336,6 +336,10 @@ impl ControlPage {
                     pose,
                 )?);
             }
+            if let Some(face) = page.resting_cube_side(e) {
+                node.pose = Some(self.poses.len() as u32);
+                self.poses.push(super::pose::cube_side(face, n.frame));
+            }
             match target.control.kind {
                 Kind::Toggle => target.toggled = super::tracking::current(session, props) != 0.,
                 Kind::Slider => self.sliders.push(super::tracking::SliderInput::read(

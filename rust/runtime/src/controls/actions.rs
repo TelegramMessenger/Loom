@@ -385,7 +385,7 @@ impl Actions {
                     &[Input::Text(phase.name()), value.map_or(Input::Null, Double)],
                 )?,
                 Change::EndSwitchPreview { .. }
-                | Change::ScrollTitles { .. }
+                | Change::TouchTitles { .. }
                 | Change::Preview { .. }
                 | Change::SwitchPreview { .. } => (),
                 Change::Pinch {

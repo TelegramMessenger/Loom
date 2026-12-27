@@ -7,14 +7,13 @@ use loom_physics_2d::{
     geometry::Geometry,
     joints::{JointDef, JointType},
     math::{Transform, V2},
-    types::{BodyDef, BodyType, ContactEvent, ShapeDef},
+    types::{BodyDef, BodySim, BodyState, BodyType, ContactEvent, ShapeDef},
     world::World,
 };
 
 use crate::{LoomBridgeAnswer, bytes, find, keep};
 
 const STATUS: usize = 11;
-const ROW: usize = 16;
 
 type Kept = Mutex<World>;
 
@@ -40,7 +39,7 @@ mod command {
     pub const SET_TARGET: u32 = 18;
     pub const SET_ANCHOR: u32 = 19;
     pub const SET_MOTOR_SPEED: u32 = 20;
-    pub const BODIES: u32 = 21;
+    pub const SET_ISLAND: u32 = 21;
     pub const EVENTS: u32 = 22;
     pub const RAY: u32 = 23;
     pub const POINT: u32 = 24;
@@ -59,7 +58,6 @@ mod command {
     pub const UPDATE_PAIRS: u32 = 37;
     pub const SLEEP_ISLANDS: u32 = 38;
     pub const ISLAND: u32 = 39;
-    pub const SET_ISLAND: u32 = 40;
 }
 
 mod list {
@@ -82,6 +80,41 @@ const JOINTS: [JointType; 7] = [
     JointType::Prismatic,
     JointType::Wheel,
 ];
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoomPhysicsBody {
+    origin: [f32; 2],
+    turn: [f32; 2],
+    center: [f32; 2],
+    center_before: [f32; 2],
+    turn_before: [f32; 2],
+    local_center: [f32; 2],
+    velocity: [f32; 2],
+    spin: f32,
+    mass: f32,
+    inertia: f32,
+    flags: u32,
+}
+
+impl LoomPhysicsBody {
+    fn new(sim: &BodySim, state: &BodyState) -> Self {
+        let point = |v: V2| [v.x, v.y];
+        Self {
+            origin: point(sim.origin()),
+            turn: point(sim.q),
+            center: point(sim.c),
+            center_before: point(sim.c0),
+            turn_before: point(sim.q0),
+            local_center: point(sim.local_center),
+            velocity: point(state.v),
+            spin: state.w,
+            mass: sim.mass,
+            inertia: sim.inertia,
+            flags: state.flags,
+        }
+    }
+}
 
 pub(crate) fn open(kernels: Kernels) -> LoomBridgeAnswer {
     keep(
@@ -107,13 +140,28 @@ pub(crate) fn run(id: u64, commands: &[u32], answer: &mut [u32]) -> bool {
         input: Input(commands),
         output: Output(room),
     };
-    while !turn.input.0.is_empty() {
-        if turn.follow().is_none() {
-            return false;
-        }
+    let is_done = turn.follow_all();
+    if is_done {
+        *status = turn.status();
     }
-    *status = turn.status();
-    true
+    is_done
+}
+
+pub(crate) fn bodies(id: u64, commands: &[u32], bodies: &mut [LoomPhysicsBody]) -> bool {
+    let kept = find::<Kept>(id);
+    let Some(mut world) = kept.as_ref().and_then(|kept| kept.lock().ok()) else {
+        return false;
+    };
+    let mut turn = Turn {
+        world: &mut world,
+        input: Input(commands),
+        output: Output(&mut []),
+    };
+    let is_whole = turn.follow_all() && bodies.len() == world.body_slots();
+    if is_whole {
+        world.take_changes(|body, sim, state| bodies[body] = LoomPhysicsBody::new(sim, state));
+    }
+    is_whole
 }
 
 pub(crate) fn list(id: u64, what: u32) -> LoomBridgeAnswer {
@@ -366,19 +414,6 @@ impl Output<'_> {
         self.word(def.workers as u32)
     }
 
-    fn bodies(&mut self, world: &World, first: usize) {
-        let bodies = world.sims().iter().zip(world.states()).skip(first);
-        let (rows, _) = take(&mut self.0).as_chunks_mut::<ROW>();
-        for (row, (sim, state)) in rows.iter_mut().zip(bodies) {
-            let vectors = [sim.c, sim.q, sim.c0, sim.q0, sim.local_center, state.v()];
-            let numbers = [state.w(), sim.mass, sim.inertia].map(f32::to_bits);
-            let vectors = vectors.map(|v| [v.x.to_bits(), v.y.to_bits()]);
-            row[..12].copy_from_slice(vectors.as_flattened());
-            row[12..15].copy_from_slice(&numbers);
-            row[15] = state.flags();
-        }
-    }
-
     fn events(&mut self, events: &[ContactEvent]) {
         let (rows, _) = take(&mut self.0).as_chunks_mut::<7>();
         for (row, event) in rows.iter_mut().zip(events) {
@@ -424,6 +459,15 @@ impl Turn<'_> {
             self.world.sensor_end_events().len(),
         ]
         .map(|count| count as u32)
+    }
+
+    fn follow_all(&mut self) -> bool {
+        while !self.input.0.is_empty() {
+            if self.follow().is_none() {
+                return false;
+            }
+        }
+        true
     }
 
     fn follow(&mut self) -> Option<()> {
@@ -486,7 +530,6 @@ impl Turn<'_> {
             output,
         } = self;
         match question {
-            command::BODIES => output.bodies(world, input.word()? as usize),
             command::EVENTS => output.events(match input.word()? {
                 0 => world.contact_begin_events(),
                 1 => world.contact_end_events(),
@@ -635,17 +678,22 @@ mod tests {
         assert_eq!(ask(id, &circle(0), 1).unwrap()[STATUS], 0);
         assert_eq!(ask(id, &[body(2, 1.5), circle(1)].concat(), 2).unwrap()[STATUS..], [1, 1]);
         let step = [command::STEP, (1.0_f32 / 60.0).to_bits(), 4];
-        let [bodies, ray] = [vec![command::BODIES, 1], {
-            let mut words = vec![command::RAY];
-            words.extend(floats([0.0, 5.0, 0.0, -5.0]));
-            words.push(u32::MAX);
-            words
-        }];
-        let answer = ask(id, &[step.repeat(25), bodies].concat(), ROW).unwrap();
-        assert_eq!(answer[..STATUS], [2, 2, 1, 0, 25, 1, 0, 0, 0, 0, 0]);
-        let row = &answer[STATUS..];
-        assert!((f32::from_bits(row[1]) - 1.0).abs() < 0.01);
-        assert_eq!(row[15] & 3, 3);
+        let mut ray = vec![command::RAY];
+        ray.extend(floats([0.0, 5.0, 0.0, -5.0]));
+        ray.push(u32::MAX);
+        let answer = ask(id, &step.repeat(25), 0).unwrap();
+        assert_eq!(answer, [2, 2, 1, 0, 25, 1, 0, 0, 0, 0, 0]);
+        let mut rows = [LoomPhysicsBody::default(); 2];
+        assert!(!bodies(id, &[], &mut rows[..1]));
+        assert!(!bodies(id, &ray, &mut rows));
+        assert!(bodies(id, &[], &mut rows));
+        assert!((rows[1].center[1] - 1.0).abs() < 0.01);
+        assert_eq!(rows[1].flags & 3, 3);
+        let known = rows;
+        rows[0].mass = 5.0;
+        assert!(bodies(id, &[command::SLEEP, 1], &mut rows));
+        assert_eq!((rows[0].mass, rows[1].center), (5.0, known[1].center));
+        assert_eq!((rows[1].velocity, rows[1].flags & 2), ([0.0; 2], 0));
         let hit = &ask(id, &ray, 8).unwrap()[STATUS..];
         assert_eq!(hit[..3], [1, 1, 1]);
         assert!((f32::from_bits(hit[4]) - 1.5).abs() < 0.01);
@@ -661,7 +709,7 @@ mod tests {
             assert_eq!(ask(id, &whole[..length], 1), None);
         }
         assert_eq!(ask(id, &whole, 0), None);
-        assert_eq!(ask(id, &[command::SET_ISLAND + 1], 9), None);
+        assert_eq!(ask(id, &[command::ISLAND + 1], 9), None);
         assert_eq!(ask(id, &body(3, 0.0), 1), None);
         assert_eq!(ask(id, &[command::OUTLINE, 3, 0, u32::MAX, 0], 9), None);
         assert_eq!(ask(id, &[command::EVENTS, 4], 7), None);
@@ -685,9 +733,8 @@ mod tests {
                 }
             }
         }
-        let after = ask(id, &[command::BODIES, u32::MAX], ROW).unwrap();
+        let after = ask(id, &[], 0).unwrap();
         assert_eq!(after[..4], empty.unwrap()[..4]);
-        assert_eq!(after[STATUS..], [0; ROW]);
         assert!(crate::free(id));
     }
 }

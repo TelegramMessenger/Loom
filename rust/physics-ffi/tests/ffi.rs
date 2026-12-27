@@ -581,6 +581,46 @@ fn malformed_protocol_fuzzing_is_safe() {
 }
 
 #[test]
+fn updating_the_previous_snapshot_matches_a_full_read_after_sleep_and_wake() {
+    let h = loom_physics_world_create(ptr::null(), 0);
+    let mut setup = Enc::new();
+    setup.u32(3);
+    for id in 0..3 {
+        setup.u8(WORLD_OP_CREATE_BODY);
+        setup.body_def(if id == 1 { 2 } else { 0 }, [0.0, id as f32, 0.0], id);
+    }
+    world_exec_ok(h, &setup.0);
+
+    let mut snapshot = vec![0; 1];
+    for op in [None, Some(WORLD_OP_SLEEP), None, Some(WORLD_OP_WAKE), None] {
+        let mut batch = Enc::new();
+        batch.u32(if op.is_some() { 2 } else { 1 });
+        if let Some(op) = op {
+            batch.u8(op);
+            batch.i32(1);
+        }
+        batch.u8(WORLD_OP_STEP);
+        batch.f32(1.0 / 60.0);
+        batch.u32(4);
+        batch.u32(SNAP_ALL);
+        let needed = loom_physics_world_update(
+            h, batch.0.as_ptr(), batch.0.len(), snapshot.as_mut_ptr(), snapshot.len(),
+        );
+        let mut full = vec![0; needed];
+        let mut len = 0;
+        let rc = loom_physics_world_read_out(h, full.as_mut_ptr(), full.len(), &mut len);
+        assert_eq!(rc, LOOM_PHYSICS_OK);
+        assert_eq!(needed, len);
+        if snapshot.len() == 1 {
+            snapshot = full;
+        } else {
+            assert_eq!(snapshot, full);
+        }
+    }
+    assert_eq!(loom_physics_world_destroy(h), LOOM_PHYSICS_OK);
+}
+
+#[test]
 fn step_matches_a_fresh_snapshot_when_a_sleeping_body_is_pushed() {
     use loom_physics::math::V3;
     use loom_physics::shapes::Geometry;

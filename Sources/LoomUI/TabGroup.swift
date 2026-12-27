@@ -144,12 +144,10 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
         }
     }
 
-    #if DEBUG
     func show(in page: LoomRustPage) {
         guard let container, let containerLayer = layer(container), host.superlayer != nil, let view else { return }
         page.adopt(host, frame: containerLayer.convert(containerLayer.bounds, to: view.content))
     }
-    #endif
 
     private func raise(_ lens: LoomLensLayers, picked: Bool = false) {
         guard let container, container !== group, let layer = layer(container) else { return }

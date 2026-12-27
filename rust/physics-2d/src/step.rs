@@ -85,6 +85,7 @@ impl World {
             self.islands.make_room(self.states.len());
         }
         self.solve(dt, substeps.clamp(1, 16));
+        self.mark_pushed();
         profile.solve = clock.lap();
         let longest_rest = self.finalize(dt);
         profile.finalize = clock.lap();
@@ -182,6 +183,7 @@ impl World {
         for (bodies, group) in awake.as_slice().chunks(BODIES).zip(&mut groups) {
             let ends = &group.get_mut().unwrap_or_else(PoisonError::into_inner).ends;
             for (&body, &End { c, q, how }) in bodies.iter().zip(ends) {
+                self.changes.mark(body);
                 let sim = &mut self.sims[body as usize];
                 sim.c0 = replace(&mut sim.c, c);
                 sim.q0 = replace(&mut sim.q, q);
@@ -244,11 +246,32 @@ impl World {
         (&mut self.islands, world)
     }
 
+    fn mark_pushed(&mut self) {
+        let contacts = self.solved_contacts.as_slice().iter().map(|&i| {
+            let contact = &self.contacts[i as usize];
+            (contact.body_a, contact.body_b)
+        });
+        let joints = self.active_joints.as_slice().iter().map(|&i| {
+            let joint = &self.joints[i as usize];
+            (joint.body_a, joint.body_b)
+        });
+        for (a, b) in contacts.chain(joints) {
+            self.changes.mark(a);
+            self.changes.mark(b);
+        }
+    }
+
+    fn mark_listed(&mut self) {
+        self.awake.as_slice().iter().for_each(|&body| self.changes.mark(body));
+    }
+
     pub fn sleep_islands(&mut self) {
+        self.mark_listed();
         let time_to_sleep = self.def.time_to_sleep;
         let (islands, world) = self.island_world();
         let platform = |body: i32, states: &mut [SharedState], _: &mut [BodySim]| states[body as usize].stop();
         self.awake_body_count = islands.sleep_world(world, time_to_sleep, platform, keep_driven_awake);
+        self.mark_listed();
     }
 
     fn all_stay_awake(&mut self) -> bool {

@@ -121,6 +121,7 @@ fn room<T>(table: &mut Vec<T>, more: usize) {
 }
 
 const SAMPLED_ROWS: usize = 64;
+const HELD_BYTES: usize = 1 << 20;
 
 impl Amounts {
     fn add(&mut self, value: crate::session::Input<'_>, depth: usize) {
@@ -162,6 +163,10 @@ struct Copies {
 pub(crate) struct Arena {
     copies: Copies,
     pub(crate) rewinds: u64,
+    builds: u64,
+    building: Option<u64>,
+    held: Option<ArenaMark>,
+    spare: usize,
     orders: KnownOrders,
     shapes: shapes::Shapes,
     field_cache: Vec<[FieldSlot; FIELD_CACHE_WAYS]>,
@@ -912,6 +917,11 @@ impl<'a> Values<'a> {
         Ok(out)
     }
 
+    pub(crate) fn write_text(self, value: Value, out: &mut String) -> Result<()> {
+        out.clear();
+        self.append(value, out, 0)
+    }
+
     fn append(self, value: Value, out: &mut String, depth: usize) -> Result<()> {
         if depth > 128 {
             return Err(Error::Limit("value depth"));
@@ -1352,8 +1362,49 @@ impl Arena {
         .lookup(Value::Record(rec_id), field)
     }
 
-    pub(crate) fn rewind(&mut self, m: ArenaMark) {
+    pub(crate) fn begin_build(&mut self) {
+        self.builds += 1;
+        self.building = Some(self.rewinds);
+    }
+
+    pub(crate) fn end_build(&mut self) {
+        self.building = None;
+        self.held = None;
+        self.bytes = (self.bytes + std::mem::take(&mut self.spare)).min(self.limit());
+    }
+
+    pub(crate) fn current_build(&self) -> Option<u64> {
+        self.building.map(|_| self.builds)
+    }
+
+    pub(crate) fn holds(&self, rewinds: u64) -> bool {
+        self.building.is_some_and(|start| rewinds >= start)
+    }
+
+    pub(crate) fn hold(&mut self, bytes: usize) -> bool {
+        let holds = self.building.is_some() && self.spare + bytes <= HELD_BYTES;
+        if holds {
+            self.held = Some(self.mark());
+        }
+        holds
+    }
+
+    pub(crate) fn rewind(&mut self, mut m: ArenaMark) {
         self.rewinds = self.rewinds.wrapping_add(1);
+        if let Some(held) = &mut self.held
+            && m.bytes <= held.bytes
+        {
+            self.spare += held.bytes - m.bytes;
+            held.bytes = m.bytes;
+            m = ArenaMark {
+                ends: m.ends.max(held.ends),
+                items: m.items.max(held.items),
+                keys: m.keys.max(held.keys),
+                records: m.records.max(held.records),
+                spans: (m.spans.0.max(held.spans.0), m.spans.1.max(held.spans.1)),
+                bytes: m.bytes,
+            };
+        }
         self.string_field = None;
         let kept = DYNAMIC | m.records as u32;
         if self.records.len() > m.records {

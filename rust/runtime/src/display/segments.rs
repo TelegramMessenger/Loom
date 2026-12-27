@@ -4,6 +4,7 @@ use crate::controls::{
     segments::{Layout, Style},
     widgets::SegmentSelection,
 };
+use crate::identity::InstanceId;
 use crate::layout::box_model::Size;
 use crate::layout::page::{PageLayout, input};
 use crate::layout::style::LayoutStyle;
@@ -299,12 +300,12 @@ mod tests {
 }
 
 use super::motion::{Paces, Track};
-use crate::controls::segments::{Change, Segments, Transition};
+use crate::controls::segments::{Change, Segments, Touch, Transition};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[derive(Default)]
 pub(super) struct Strip {
     state: Segments,
-    labels: Vec<String>,
     track: Option<Track<f64>>,
     position: Option<f64>,
     pub drawn: bool,
@@ -320,12 +321,17 @@ impl Strip {
         let count = titles.labels.len();
         let overlaps = titles.overlapping;
         let index = SegmentSelection::index(titles.value, count, overlaps);
-        let resets = overlaps && self.labels != titles.labels;
-        if resets {
-            self.labels.clone_from(&titles.labels);
-        } else if !overlaps {
-            self.labels.clear();
+        if titles.disabled {
+            let cancelled = self.state.cancel();
+            self.perform(cancelled, time);
         }
+        let options = overlaps.then(|| {
+            let mut options = DefaultHasher::new();
+            (&titles.labels, &titles.icons).hash(&mut options);
+            options.finish()
+        });
+        let (resets, change) = self.state.follow(options, overlaps, index, count);
+        self.perform(change, time);
         self.state.layout.style.overlapping = overlaps;
         let change = self.state.apply(
             index,
@@ -334,6 +340,22 @@ impl Strip {
             resets,
             SegmentSelection::allows_none(titles.value, overlaps),
         );
+        self.perform(change, time);
+        self.state.fit_viewport();
+        self.position = self
+            .track
+            .as_mut()
+            .zip(self.state.position)
+            .map(|(track, target)| track.aim(target, None, false, time.unwrap_or_default()));
+        self.track.as_ref().is_some_and(Track::runs)
+    }
+
+    fn touch(&mut self, touch: Touch, time: Option<f64>) {
+        let change = self.state.touch(touch);
+        self.perform(change, time);
+    }
+
+    fn perform(&mut self, change: Change, time: Option<f64>) {
         let now = time.unwrap_or_default();
         if let Change::Selection(target, animated) = change {
             let movement =
@@ -350,21 +372,33 @@ impl Strip {
         } else if self.state.position.is_none() || time.is_none() {
             self.track = self.state.position.map(Track::new);
         }
-        self.state.fit_viewport();
-        self.position = self
-            .track
-            .as_mut()
-            .zip(self.state.position)
-            .map(|(track, target)| track.aim(target, None, false, now));
-        self.track.as_ref().is_some_and(Track::runs)
     }
 }
 
 impl super::Scene {
-    pub(crate) fn scroll_titles(&mut self, id: crate::identity::InstanceId, offset: f64) {
+    pub(crate) fn touch_titles(&mut self, id: InstanceId, touch: Touch, time: Option<f64>) {
         if let Some(strip) = self.strips.get_mut(&id) {
-            strip.state.scroll(offset);
+            strip.touch(touch, time);
         }
+    }
+
+    pub(crate) fn let_titles_go(&mut self, held: Option<InstanceId>, time: Option<f64>) -> bool {
+        let mut changed = false;
+        for (&id, strip) in &mut self.strips {
+            if strip.state.tracking() && Some(id) != held {
+                strip.touch(Touch::Cancel, time);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn moved_selection(&self, page: &PageLayout, element: u32) -> Option<f64> {
+        let (titles, _) = page.segment_titles(element)?;
+        let position = self.strips.get(&page.identity(element))?.position?;
+        let count = titles.labels.len();
+        let index = SegmentSelection::index(titles.value, count, titles.overlapping);
+        (titles.position.is_none() && index.map(|i| i as f64) != Some(position)).then_some(position)
     }
 
     pub fn segment_offset(&self, page: &PageLayout, element: u32) -> f64 {

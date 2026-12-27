@@ -390,6 +390,7 @@ pub struct World {
     pub dynamic_tree: BoxTree,
     pub move_buffer: Vec<i32>,
     pub awake: Vec<i32>,
+    rebuild_awake: bool,
     pub fast: Vec<i32>,
     pub collide_results: Vec<u8>,
     pub finalize_results: Vec<u8>,
@@ -487,6 +488,7 @@ impl World {
             dynamic_tree: BoxTree::new(),
             move_buffer: Vec::with_capacity(64),
             awake: Vec::with_capacity(64),
+            rebuild_awake: false,
             fast: Vec::with_capacity(16),
             collide_results: Vec::with_capacity(256),
             finalize_results: Vec::with_capacity(64),
@@ -754,6 +756,7 @@ impl World {
         self.body_count += 1;
         if (st.flags() & BodyFlags::AWAKE) != 0 {
             self.awake_body_count += 1;
+            self.rebuild_awake = true;
         }
         index
     }
@@ -1157,7 +1160,9 @@ impl World {
         if !self.is_valid(body) {
             return;
         }
+        let before = self.awake_body_count;
         wake_world_body(body, &mut self.states, &mut self.sims, &mut self.awake_body_count);
+        self.rebuild_awake |= before != self.awake_body_count;
     }
 
     pub fn sleep(&mut self, body: i32) {
@@ -1463,6 +1468,7 @@ impl World {
         let shapes = &mut self.shapes;
         let states = &mut self.states;
         let sims = &mut self.sims;
+        let before = self.awake_body_count;
         let awake_body_count = &mut self.awake_body_count;
         let move_buffer = &mut self.move_buffer;
         self.dynamic_tree.visit(inflated, |id| {
@@ -1475,6 +1481,7 @@ impl World {
             }
             mark_shape_moved(id, shapes, move_buffer);
         });
+        self.rebuild_awake |= before != self.awake_body_count;
     }
 
     pub fn add_poly(&mut self, b: &HullBuild, is_box: bool) -> i32 {
@@ -2162,11 +2169,16 @@ impl World {
             None
         };
         let awake_mask = BodyFlags::AWAKE | BodyFlags::ALIVE;
-        self.awake.clear();
-        for (i, st) in self.states.iter().enumerate().take(self.sims.len()) {
-            if (st.flags() & awake_mask) == awake_mask {
-                self.awake.push(i as i32);
+        if self.rebuild_awake || self.awake.len() == self.sims.len() {
+            self.awake.clear();
+            for (i, st) in self.states.iter().enumerate().take(self.sims.len()) {
+                if (st.flags() & awake_mask) == awake_mask {
+                    self.awake.push(i as i32);
+                }
             }
+            self.rebuild_awake = false;
+        } else {
+            self.awake.retain(|&id| self.states[id as usize].flags() & awake_mask == awake_mask);
         }
         self.awake_body_count = self.awake.len();
         if !self.awake.is_empty() {

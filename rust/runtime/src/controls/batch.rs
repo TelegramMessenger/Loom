@@ -1,5 +1,6 @@
 use super::{
     choice::{ChoiceInput, Steps},
+    segments::Touch,
     Point,
     gesture::{DragGesture, DragReport, FingerDrag, FingerEvent, FingerStep, Reach},
     hit::{Hit, HitTree, HitWalk},
@@ -223,9 +224,9 @@ pub enum Change {
         instance: u32,
         index: usize,
     },
-    ScrollTitles {
+    TouchTitles {
         instance: u32,
-        offset: f64,
+        touch: Touch,
     },
     ContextMenu {
         instance: u32,
@@ -342,6 +343,7 @@ pub struct Controls {
     dynamics: super::stretch::Dynamics,
     scrub: super::seek::ScrubState,
     steps: Steps,
+    pub(crate) reduces_motion: bool,
     walk: HitWalk,
     press: Option<Press>,
     hover: Option<u32>,
@@ -537,7 +539,7 @@ impl Controls {
                                 let p = mirrored(scene, hit.instance, t.control, hit.point);
                                 match choice {
                                     Some(c) if t.control.kind == Kind::StepSlider => {
-                                        if self.steps.press(t.identity, c, p, input.time) {
+                                        if self.steps.press(t.identity, c, p, self.reduces_motion, input.time) {
                                             Tracking::Steps
                                         } else {
                                             Tracking::None
@@ -551,6 +553,8 @@ impl Controls {
                                         Tracking::None
                                     }
                                     Some(c) => c.press(p).map_or(Tracking::None, |titles| {
+                                        let (instance, touch) = (hit.instance, Touch::Press(p));
+                                        self.changes.push(Change::TouchTitles { instance, touch });
                                         Tracking::Titles(Box::new(titles))
                                     }),
                                     None => Tracking::None,
@@ -600,10 +604,11 @@ impl Controls {
                             if let Tracking::Titles(titles) = &mut press.tracking {
                                 let p = mirrored(scene, id, t.control, p);
                                 if !press.state.held
-                                    && let Some(offset) = choice.and_then(|c| c.drag(titles, p))
+                                    && let Some(choice) = choice
                                 {
-                                    let instance = id;
-                                    self.changes.push(Change::ScrollTitles { instance, offset });
+                                    choice.drag(titles, p);
+                                    let (instance, touch) = (id, Touch::Drag(p));
+                                    self.changes.push(Change::TouchTitles { instance, touch });
                                 }
                             } else if let Tracking::Steps = press.tracking {
                                 let p = mirrored(scene, id, t.control, p);
@@ -710,7 +715,7 @@ impl Controls {
                         if cancelled || c.busy || c.disabled {
                             self.steps.cancel();
                         } else {
-                            self.steps.release(t.identity, input.time);
+                            self.steps.release(t.identity, self.reduces_motion, input.time);
                         }
                         continue;
                     }
@@ -730,13 +735,10 @@ impl Controls {
                                 self.walk.local_point(&scene.tree, scene.root, id, point)
                         {
                             choice.follow(&mut titles);
-                            let (instance, before) = (id, titles.scroll_offset);
-                            let pick = titles.release(mirrored(scene, id, c, p)).0;
-                            let offset = titles.scroll_offset;
-                            if offset != before {
-                                self.changes.push(Change::ScrollTitles { instance, offset });
-                            }
-                            if let Some(pick) = pick {
+                            let p = mirrored(scene, id, c, p);
+                            let (instance, touch) = (id, Touch::Release(p));
+                            self.changes.push(Change::TouchTitles { instance, touch });
+                            if let Some(pick) = titles.release(p).0 {
                                 let index = pick.index;
                                 self.changes.push(Change::Pick { instance, index });
                             }
@@ -1273,8 +1275,21 @@ impl Controls {
         next.map(|index| Change::Pick { instance, index })
     }
 
-    pub fn reports_at(&self) -> Option<f64> {
-        self.steps.wakes_at()
+    pub fn holds_steps(&self) -> bool {
+        !self.steps.is_empty()
+    }
+
+    pub fn steps_move(&self, time: f64) -> bool {
+        self.steps.moving(time)
+    }
+
+    pub fn thumbs(&self, time: f64) -> Vec<(InstanceId, f64)> {
+        self.steps.places(time)
+    }
+
+    pub fn held_titles(&self) -> Option<u32> {
+        let press = self.press.as_ref()?;
+        matches!(press.tracking, Tracking::Titles(_)).then_some(press.instance)
     }
 
     fn follow_steps(&mut self, scene: &Scene<'_>, events: &[TimedInput<'_>]) {

@@ -96,18 +96,7 @@ public struct P2Profile {
 
 public final class P2World {
     static let start = P2Count.allCases.count
-    private static let row = 16, rows = 32
     private static let alive: UInt32 = 1, awake: UInt32 = 2, isPushed: UInt32 = 1 << 31
-
-    private enum Place {
-        static let center = 0, turn = 2, centerBefore = 4, turnBefore = 6, localCenter = 8
-        static let velocity = 10, spin = 12, mass = 13, inertia = 14, flags = 15
-    }
-
-    private struct Page {
-        var words = [UInt32](repeating: 0, count: P2World.start + P2World.rows * P2World.row)
-        var change: UInt32 = 0
-    }
 
     private let kept = try? LoomBridgeObject(loom_physics_2d_open())
     private var hasFailed = false
@@ -116,7 +105,8 @@ public final class P2World {
     private var counts = [UInt32](repeating: 0, count: P2World.start)
     private var isCounted = false
     private var change: UInt32 = 1
-    private var pages: [Page] = []
+    private var bodies: [LoomPhysicsBody] = []
+    private var isCurrent = true
     private var types: [P2BodyType] = []
     private var ground: Int32?
     private var events = [(change: UInt32, list: [P2ContactEvent])](repeating: (0, []), count: 4)
@@ -152,6 +142,7 @@ public final class P2World {
         commands.removeAll(keepingCapacity: true)
         if !isDone {
             hasFailed = true
+            isCurrent = false
             room = [UInt32](repeating: 0, count: room.count)
         }
         for i in counts.indices { counts[i] = room[i] }
@@ -179,24 +170,23 @@ public final class P2World {
         return Int(counts[what.rawValue])
     }
 
-    private func tell(_ command: P2Command, _ id: Int32) {
+    @inline(__always) private func tell(_ command: P2Command, _ id: Int32, _ more: (inout [UInt32]) -> Void = { _ in }) {
         if commands.count > 4096 { ask() }
-        commands.add(command)
-        commands.add(id)
+        write { $0.add(command); $0.add(id); more(&$0) }
     }
+
+    @inline(__always) private func write(_ words: (inout [UInt32]) -> Void) { words(&commands) }
 
     private func changed(_ body: Int32) {
         isCounted = false
-        let page = Int(body) / Self.rows
-        if body >= 0 && page < pages.count { pages[page].words[Self.place(body) + Place.flags] |= Self.isPushed }
+        if bodies.indices.contains(Int(body)) { bodies[Int(body)].flags |= Self.isPushed }
     }
 
     func changedAll() {
         isCounted = false
+        isCurrent = false
         change &+= 1
     }
-
-    @inline(__always) private static func place(_ body: Int32) -> Int { start + Int(body) % rows * row }
 
     private func created() -> Int32 {
         ask(1)
@@ -206,29 +196,29 @@ public final class P2World {
     private func added(_ body: Int32, _ type: P2BodyType) {
         while types.count < count(.slots) { types.append(.static) }
         types[Int(body)] = type
-        let page = Int(body) / Self.rows
-        if page < pages.count { pages[page].change = change &- 1 }
+        isCurrent = false
     }
 
     @inline(__always) private func isKnown(_ body: Int32) -> Bool { body >= 0 && Int(body) < count(.slots) }
 
-    @inline(__always) private func read<T>(_ body: Int32, _ none: T, moving: Bool = false, _ take: ([UInt32], Int) -> T) -> T {
-        guard isKnown(body) else { return none }
-        let page = Int(body) / Self.rows, place = Self.place(body)
-        if page < pages.count && pages[page].change == change {
-            let words = pages[page].words
-            if !moving || words[place + Place.flags] & Self.isPushed == 0 { return take(words, place) }
+    @inline(__always) private func read<T>(_ body: Int32, _ none: T, moving: Bool = false, _ take: (LoomPhysicsBody) -> T) -> T {
+        let place = Int(UInt32(bitPattern: body))
+        if isCurrent, place < bodies.count {
+            let known = bodies[place]
+            if !moving || known.flags & Self.isPushed == 0 { return take(known) }
         }
-        load(page)
-        return hasFailed ? none : take(pages[page].words, place)
+        guard isKnown(body) else { return none }
+        load()
+        return hasFailed ? none : take(bodies[place])
     }
 
-    private func load(_ page: Int) {
-        while pages.count <= page { pages.append(Page()) }
-        commands.add(.bodies)
-        commands.append(UInt32(page * Self.rows))
-        run(&pages[page].words, Self.rows * Self.row)
-        pages[page].change = change
+    private func load() {
+        guard !hasFailed, let kept else { return }
+        let missing = count(.slots) - bodies.count
+        if missing > 0 { bodies += repeatElement(LoomPhysicsBody(), count: missing) }
+        isCurrent = loom_physics_2d_bodies(kept.id, commands, commands.count, &bodies, bodies.count) == LOOM_BRIDGE_DONE
+        hasFailed = !isCurrent
+        commands.removeAll(keepingCapacity: true)
     }
 
     // MARK: counts
@@ -266,7 +256,7 @@ public final class P2World {
             let parts = line.split(separator: " ")
             return parts.count == 2 ? Int(parts[1]).map { (String(parts[0]), $0) } : nil
         }
-        let words = pages.reduce(commands.capacity + answer.capacity) { $0 + $1.words.capacity }
+        let words = commands.capacity + answer.capacity + bodies.capacity * 18
         let events = events.reduce(0) { $0 + $1.list.capacity * MemoryLayout<P2ContactEvent>.stride }
         return rows + [("border", words * 4 + types.capacity + events)]
     }
@@ -284,7 +274,7 @@ public final class P2World {
         return id
     }
 
-    public func isValid(_ body: Int32) -> Bool { read(body, false) { $0[$1 + Place.flags] & Self.alive != 0 } }
+    public func isValid(_ body: Int32) -> Bool { read(body, false) { $0.flags & Self.alive != 0 } }
 
     public func destroyBody(_ body: Int32) {
         tell(.destroyBody, body)
@@ -305,74 +295,63 @@ public final class P2World {
         return Int(answer[Self.start + 1])
     }
 
-    @inline(__always) private static func pose(_ words: [UInt32], _ at: Int) -> P2Transform {
-        let q = words.vector(at + Place.turn)
-        return P2Transform(p: words.vector(at + Place.center) - rotate(q, words.vector(at + Place.localCenter)), q: q)
+    @inline(__always) private static func pose(_ body: LoomPhysicsBody) -> P2Transform {
+        P2Transform(p: V2(body.origin), q: V2(body.turn))
     }
 
-    public func transform(_ body: Int32) -> P2Transform { read(body, P2Transform()) { Self.pose($0, $1) } }
+    public func transform(_ body: Int32) -> P2Transform { read(body, P2Transform()) { Self.pose($0) } }
     public func position(_ body: Int32) -> V2 { transform(body).p }
-    public func center(_ body: Int32) -> V2 { read(body, .zero) { $0.vector($1 + Place.center) } }
+    public func center(_ body: Int32) -> V2 { read(body, .zero) { V2($0.center) } }
     public func angle(_ body: Int32) -> Float { isKnown(body) ? transform(body).angle : 0 }
-    public func linearVelocity(_ body: Int32) -> V2 { read(body, .zero, moving: true) { $0.vector($1 + Place.velocity) } }
-    public func angularVelocity(_ body: Int32) -> Float { read(body, 0, moving: true) { $0.number($1 + Place.spin) } }
-    public func mass(_ body: Int32) -> Float { read(body, 0) { $0.number($1 + Place.mass) } }
-    public func inertia(_ body: Int32) -> Float { read(body, 0) { $0.number($1 + Place.inertia) } }
-    public func isAwake(_ body: Int32) -> Bool { read(body, false, moving: true) { $0[$1 + Place.flags] & Self.awake != 0 } }
+    public func linearVelocity(_ body: Int32) -> V2 { read(body, .zero, moving: true) { V2($0.velocity) } }
+    public func angularVelocity(_ body: Int32) -> Float { read(body, 0, moving: true) { $0.spin } }
+    public func mass(_ body: Int32) -> Float { read(body, 0) { $0.mass } }
+    public func inertia(_ body: Int32) -> Float { read(body, 0) { $0.inertia } }
+    public func isAwake(_ body: Int32) -> Bool { read(body, false, moving: true) { $0.flags & Self.awake != 0 } }
 
     public func interpolatedTransform(_ body: Int32, alpha: Float) -> P2Transform {
-        read(body, P2Transform(), moving: true) { words, at in
-            guard words[at + Place.flags] & Self.awake != 0, alpha < 1 else { return Self.pose(words, at) }
+        read(body, P2Transform(), moving: true) { body in
+            guard body.flags & Self.awake != 0, alpha < 1 else { return Self.pose(body) }
             let alpha = max(0, alpha)
-            let q = nlerpRotation(words.vector(at + Place.turnBefore), words.vector(at + Place.turn), alpha)
-            let before = words.vector(at + Place.centerBefore)
-            let c = before + (words.vector(at + Place.center) - before) * alpha
-            return P2Transform(p: c - rotate(q, words.vector(at + Place.localCenter)), q: q)
+            let q = nlerpRotation(V2(body.turn_before), V2(body.turn), alpha)
+            let before = V2(body.center_before)
+            let c = before + (V2(body.center) - before) * alpha
+            return P2Transform(p: c - rotate(q, V2(body.local_center)), q: q)
         }
     }
 
     public func setLinearVelocity(_ body: Int32, _ v: V2) {
-        tell(.setLinearVelocity, body)
-        commands.add(v)
+        tell(.setLinearVelocity, body) { $0.add(v) }
         if bodyType(body) == .kinematic { changedAll() } else { changed(body) }
     }
 
     public func setAngularVelocity(_ body: Int32, _ w: Float) {
-        tell(.setAngularVelocity, body)
-        commands.add(w)
+        tell(.setAngularVelocity, body) { $0.add(w) }
         if bodyType(body) == .kinematic { changedAll() } else { changed(body) }
     }
 
     public func applyLinearImpulse(_ body: Int32, _ impulse: V2, at point: V2? = nil) {
-        tell(.applyImpulse, body)
-        commands.add(impulse)
-        commands.add(point)
+        tell(.applyImpulse, body) { $0.add(impulse); $0.add(point) }
         changed(body)
     }
 
     public func applyAngularImpulse(_ body: Int32, _ impulse: Float) {
-        tell(.applyAngularImpulse, body)
-        commands.add(impulse)
+        tell(.applyAngularImpulse, body) { $0.add(impulse) }
         changed(body)
     }
 
     public func applyForce(_ body: Int32, _ force: V2, at point: V2? = nil) {
-        tell(.applyForce, body)
-        commands.add(force)
-        commands.add(point)
+        tell(.applyForce, body) { $0.add(force); $0.add(point) }
         changed(body)
     }
 
     public func applyTorque(_ body: Int32, _ torque: Float) {
-        tell(.applyTorque, body)
-        commands.add(torque)
+        tell(.applyTorque, body) { $0.add(torque) }
         changed(body)
     }
 
     public func setTransform(_ body: Int32, position: V2, angle: Float) {
-        tell(.setTransform, body)
-        commands.add(position)
-        commands.add(angle)
+        tell(.setTransform, body) { $0.add(position); $0.add(angle) }
         changedAll()
     }
 
@@ -445,26 +424,22 @@ public final class P2World {
     }
 
     public func setJointTarget(_ joint: Int32, _ target: V2) {
-        tell(.setTarget, joint)
-        commands.add(target)
+        tell(.setTarget, joint) { $0.add(target) }
         changedAll()
     }
 
     public func setJointAnchorA(_ joint: Int32, _ local: V2) {
-        tell(.setAnchor, joint)
-        commands.add(local)
+        tell(.setAnchor, joint) { $0.add(local) }
         changedAll()
     }
 
     public func setMotorSpeed(_ joint: Int32, _ speed: Float) {
-        tell(.setMotorSpeed, joint)
-        commands.add(speed)
+        tell(.setMotorSpeed, joint) { $0.add(speed) }
         changedAll()
     }
 
     func restartTurns(of body: Int32, at given: Float) {
-        tell(.restartTurns, body)
-        commands.add(given)
+        tell(.restartTurns, body) { $0.add(given) }
     }
 
     private func askJoint(_ joint: Int32) {
@@ -495,7 +470,7 @@ public final class P2World {
         commands.add(.step)
         commands.add(dt)
         commands.add(Int32(clamping: substeps))
-        change &+= 1
+        changedAll()
         guard profiling else { return ask() }
         commands.add(.profile)
         ask(7)

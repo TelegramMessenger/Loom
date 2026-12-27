@@ -274,7 +274,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.reports_at().is_some() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.interaction.as_ref().is_some_and(|i| i.controls.steps_move(self.surface.now)) || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -304,7 +304,7 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
         }
-        if self.reports_at().is_some_and(|time| surface.now >= time) {
+        if self.interaction.as_ref().is_some_and(|i| i.controls.holds_steps()) {
             let report = TimedInput {
                 time: surface.now,
                 event: crate::controls::batch::Input::ReportSteps,
@@ -312,10 +312,6 @@ impl<'doc> Page<'doc> {
             self.control(&[report], surface, host, |_, _, _| Tap::default())?;
         }
         self.snapshot()
-    }
-
-    fn reports_at(&self) -> Option<f64> {
-        self.interaction.as_ref()?.controls.reports_at()
     }
 
     pub fn refresh_environment(
@@ -438,6 +434,9 @@ impl<'doc> Page<'doc> {
             {
                 return Ok(false);
             }
+            if self.display.show_thumbs(state.controls.thumbs(self.surface.now)) {
+                self.layout.redraw();
+            }
             self.pager_turns.clear();
             self.present(self.surface, host, false)?;
             if let Some(state) = &mut self.interaction {
@@ -505,6 +504,8 @@ impl<'doc> Page<'doc> {
             let before = self.session.revision();
             let changed = self.session.project(|session| {
                 interaction.view.reduces_motion = surface.reduces_motion;
+                interaction.controls.reduces_motion = surface.reduces_motion;
+                let time = (!surface.reduces_motion).then_some(surface.now);
                 let changes = interaction.view.step(
                     &mut interaction.controls,
                     &mut interaction.actions,
@@ -519,12 +520,15 @@ impl<'doc> Page<'doc> {
                         changed |= self.layout.point_at(Some([point.x, point.y]));
                     }
                 }
+                let mut redraws = false;
                 for &change in changes {
                     changed |= matches!(change, Change::Focus(_));
-                    if let Change::ScrollTitles { instance, offset } = change {
+                    if let Change::TouchTitles { instance, touch } = change {
                         let id = session.instances()[instance as usize].identity;
-                        self.display.scroll_titles(id, offset);
-                        changed = true;
+                        if let Some(scene) = self.display.drawing_mut() {
+                            scene.touch_titles(id, touch, time);
+                        }
+                        redraws = true;
                     }
                     if let Change::RowSwipe(gesture) = change {
                         changed |= self.layout.track_row(gesture,session,host,surface.reduces_motion)?;
@@ -538,7 +542,16 @@ impl<'doc> Page<'doc> {
                         changed = true;
                     }
                 }
-                Ok(changed)
+                let held = interaction.controls.held_titles();
+                let held = held.map(|at| session.instances()[at as usize].identity);
+                if let Some(scene) = self.display.drawing_mut() {
+                    redraws |= scene.let_titles_go(held, time);
+                }
+                redraws |= self.display.show_thumbs(interaction.controls.thumbs(surface.now));
+                if redraws {
+                    self.layout.redraw();
+                }
+                Ok(changed || redraws)
             })?;
             let field = interaction.controls.pending_field.take().and_then(|index| {
                 match inputs[index].event {

@@ -439,3 +439,98 @@ fn the_map_of_a_bending_backdrop_is_not_drawn() {
         .collect();
     assert_eq!(fills, [100.]);
 }
+
+#[test]
+fn resetting_a_strip_does_not_move_its_leaving_child() {
+    let source = bytes("4c4f4f4d060008000776697369626c65072366663030303003656e642667726f7740302e352f312f6c696e6561727c736872696e6b40302e32352f312f6c696e6561720663656e7465720468696465137374727563747572616c416e696d6174696f6e0101070001010200020101000100010101000001070500020a0003280b000320000200040a0003180b000320110005023000050300010002010003003300050402000113000001020f000126010001030100010100030001041e0004000005033c0005050a0003300b00032001050601060000000800049a9999999999c93f00");
+    let doc = decode(&source, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    let size = Size { width: 24., height: 16. };
+    page.show(&mut session, &mut Host, size).unwrap();
+    let strip = page.root();
+    assert_eq!(page.layout.own_scroll(strip).offset.x, 8.);
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    assert_eq!(page.layout.own_scroll(strip).offset.x, 0.);
+    for time in [0., 0.1] {
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        let [sample] = scene.exits.samples.as_slice() else {
+            panic!("expected one leaving sample");
+        };
+        assert_eq!(sample.pose.offset.x, 0.);
+    }
+}
+
+#[test]
+fn an_ordinary_scroll_moves_a_leaving_row_but_a_carried_scroll_does_not() {
+    use loom_runtime::layout::tree::Kind;
+    use loom_runtime::model::{Node, NodeId, TableRange};
+    let bytes = conditional_page();
+    for (duration, expected) in [(0., 8.), (0.2, 0.)] {
+        let mut doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        doc.tree.nodes[doc.root.0 as usize].kind = Kind::List as u8;
+        let root = NodeId(doc.tree.nodes.len() as u32);
+        doc.tree.nodes.push(Node {
+            kind: Kind::Scroll as u8,
+            locals: 0,
+            properties: TableRange { start: 0, count: 0 },
+            children: TableRange { start: doc.tree.children.len() as u32, count: 1 },
+        });
+        doc.tree.children.push(doc.root);
+        doc.root = root;
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let mut scene = Scene::default();
+        let size = Size { width: 40., height: 16. };
+        session.step(&[Event::Handler("show", &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        page.structural_animation = duration;
+        let list = page.root();
+        page.layout.own_scroll(list).offset.y = 8.;
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        session.step(&[Event::Handler("hide", &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        assert_eq!(page.layout.own_scroll(list).offset.y, 0.);
+        page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+        let [sample] = scene.exits.samples.as_slice() else {
+            panic!("expected one leaving row");
+        };
+        assert_eq!(sample.pose.offset.y, expected);
+    }
+}
+
+#[test]
+fn a_reveal_carries_an_exit_through_a_plain_stack_but_not_its_own_layer() {
+    use loom_runtime::layout::tree::Kind;
+    use loom_runtime::model::{Property, PropertyValue, TableRange, Value};
+    let source = bytes("4c4f4f4d06000a00066265666f7265036f6c6403656e640723666630303030072330306666303032736f667447726f7740302e342f302e342f737072696e677c736f6674536872696e6b40302e342f302e31382f65617365496e0663656e746572077265706c616365137374727563747572616c416e696d6174696f6e010109000101020003050100080400050207050005030101000100010101000002080200040a0003280b00032011000504300005020013000001000500020a0003b4060b000320000200050a0003300b000320110005053000050333000506001300000202030f00012601010201040100010100030001051e00040001003c0005070a0003300b00032001060701080000000800049a9999999999c93f00");
+    for (painted, shift) in [(false, 410.), (true, 0.)] {
+        let mut doc = decode(&source, DecodeProfile::Bundled).unwrap();
+        if painted {
+            let stack = doc.tree.nodes.iter_mut().find(|n| n.kind == Kind::HStack as u8).unwrap();
+            let mut props = stack.properties.slice(&doc.tree.properties).unwrap().to_vec();
+            props.push(Property { key: 42, value: PropertyValue::Constant(Value::Bool(true)) });
+            stack.properties = TableRange { start: doc.tree.properties.len() as u32, count: props.len() as u32 };
+            doc.tree.properties.extend(props);
+        }
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let mut scene = Scene::default();
+        let size = Size { width: 24., height: 16. };
+        page.show(&mut session, &mut Host, size).unwrap();
+        page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+        session.step(&[Event::Handler("replace", &[])]).unwrap();
+        page.show(&mut session, &mut Host, size).unwrap();
+        let strip = page.root();
+        assert_eq!(page.layout.own_scroll(strip).offset.x, 410.);
+        page.layout.own_scroll(strip).offset.x = 0.;
+        page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+        let [sample] = scene.exits.samples.as_slice() else {
+            panic!("expected one leaving child");
+        };
+        assert_eq!(sample.pose.offset.x, shift);
+    }
+}

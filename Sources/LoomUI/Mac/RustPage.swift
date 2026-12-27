@@ -100,6 +100,7 @@ struct LoomRustReader {
     mutating func values() -> [Value]? {
         guard let count = count() else { return nil }
         var items: [Value] = []
+        items.reserveCapacity(min(count, 64))
         for _ in 0 ..< count {
             guard let item = value() else { return nil }
             items.append(item)
@@ -118,7 +119,7 @@ struct LoomRustReader {
         case 6: return values().map { .list($0) }
         case 7:
             guard let count = count() else { return nil }
-            var fields: [String: Value] = [:]
+            var fields = Dictionary<String, Value>(minimumCapacity: min(count, 64))
             for _ in 0 ..< count {
                 guard let key = text(), let item = value() else { return nil }
                 fields[key] = item
@@ -128,6 +129,7 @@ struct LoomRustReader {
             guard let string = text(), byte() != nil, let count = count() else { return nil }
             let source = string as NSString
             var runs: [Value] = []
+            runs.reserveCapacity(min(count, 64))
             for _ in 0 ..< count {
                 guard let location = self.count(), let length = self.count(), let attributes = value(), location + length <= source.length else { return nil }
                 var fields: [String: Value] = [:]
@@ -145,6 +147,7 @@ struct LoomRustReader {
         while !isAtEnd {
             guard let kind = byte().flatMap(NodeKind.init(rawValue:)), let count = count() else { return nil }
             var properties: [(PropKey, Value)] = []
+            properties.reserveCapacity(min(count, 64))
             for _ in 0 ..< count {
                 guard let code = integer(2), let value = value() else { return nil }
                 if let key = PropKey(rawValue: UInt16(code)) { properties.append((key, value)) }

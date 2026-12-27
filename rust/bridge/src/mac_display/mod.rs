@@ -2,6 +2,8 @@ mod border;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
+mod copy_tests;
+#[cfg(test)]
 mod shader_tests;
 mod places;
 mod slide;
@@ -457,6 +459,34 @@ impl Planes {
     }
 }
 
+const COPY_SHIFT: u32 = 32;
+const MOST_COPIES: u32 = (1 << 15) - 1;
+
+#[derive(Default)]
+struct Copies {
+    open: Vec<(usize, u32)>,
+    last: Option<(u32, usize, u32)>,
+}
+
+impl Copies {
+    fn at(&mut self, index: usize) -> u32 {
+        while self.open.last().is_some_and(|copy| copy.0 <= index) {
+            self.open.pop();
+        }
+        self.open.last().map_or(0, |copy| copy.1)
+    }
+
+    fn open(&mut self, element: u32, start: usize, end: usize) {
+        let outer = self.at(start);
+        let number = match self.last {
+            Some((same, stop, number)) if same == element && stop == start => number + 1,
+            _ => 1,
+        };
+        self.last = Some((element, end, number));
+        self.open.push((end, outer.wrapping_mul(1021).wrapping_add(number) & MOST_COPIES));
+    }
+}
+
 #[derive(Default)]
 struct Pins {
     known: HashMap<u32, Option<u32>>,
@@ -645,6 +675,7 @@ impl Presenter {
         self.counts.clear();
         let mut near = tree.nodes.len();
         let mut all = std::mem::take(&mut self.by_place);
+        let mut copies = Copies::default();
         let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
             let ordinal = self.counts.entry((identity, kind)).or_insert(0);
             let key = (identity, kind, *ordinal);
@@ -690,10 +721,14 @@ impl Presenter {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
+            let copy = u64::from(copies.at(i)) << COPY_SHIFT;
             if i < painted || clip_borders.remove(&i) {
                 continue;
             }
-            let mut panel = None;
+            let mut panel = match cmd.step {
+                Step::Backdrop { shell, filter } if filter.plate.is_some() => Some(shell),
+                _ => None,
+            };
             if let Some(&end) = glass.get(&i) {
                 painted = end;
                 panel = scene.commands[i..end].iter().find_map(|c| match c.step {
@@ -759,8 +794,9 @@ impl Presenter {
                 groups.push((end, parent, plane));
             }
             let item = s.session.instances().get(cmd.instance as usize)?;
+            debug_assert_eq!(item.identity.0 >> COPY_SHIFT, 0);
             let mut node = Node {
-                identity: item.identity.0,
+                identity: item.identity.0 | copy,
                 instance: cmd.instance,
                 ..Node::default()
             };
@@ -1101,11 +1137,6 @@ impl Presenter {
                     if let Some(fade) = filter.fade {
                         let edge = fade.edge.min(shell.frame.height).max(0.);
                         style.args[3] = if fade.rises { -edge } else { edge };
-                    }
-                    if filter.plate.is_some() {
-                        node.operands.extend(filter.tone);
-                        node.operands.extend(filter.darken);
-                        node.operands.extend(filter.tint);
                     }
                 }
                 Step::Shade { shell, .. } if gradient_tracks.contains(&cmd.element) => {
@@ -1765,7 +1796,15 @@ impl Presenter {
                                 node.operands.extend(stage);
                             }
                         }
-                        Effect::Replica { .. } | Effect::Shader { .. } => return None,
+                        Effect::Replica { transform: t, opacity } => {
+                            style.kind = 6;
+                            style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
+                            style.flags = 64;
+                            style.color[3] = opacity;
+                            copies.open(cmd.element, i, stop as usize);
+                            shimmer_done.clear();
+                        }
+                        Effect::Shader { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
                             node.name = match mode {
@@ -1836,15 +1875,16 @@ impl Presenter {
                                 width: (frame.width - pad.horizontal()).max(0.),
                                 height: (frame.height - pad.vertical()).max(0.),
                             }));
-                            let (label, spans) = match shown_letters {
+                            node.name = tree.labels.pop().unwrap_or_default();
+                            let spans = match shown_letters {
                                 Some((text, copy)) => {
                                     node.instance = crate::page::host::lettered(cmd.instance, copy)?;
                                     node.identity |= u64::from(copy) << 48;
-                                    (text.to_string(), Value::Null)
+                                    node.name.push_str(text);
+                                    Value::Null
                                 }
-                                None => s.layout.content(s.session, cmd.instance).ok()?,
+                                None => s.layout.content_into(s.session, cmd.instance, &mut node.name).ok()?,
                             };
-                            node.name = label;
                             let values = s.session.values();
                             let text = |key| match last(key) {
                                 Value::String(i) => values.string(i).unwrap_or(""),
@@ -2058,7 +2098,7 @@ impl Presenter {
                 style.args[5] = scale;
                 use std::hash::{DefaultHasher, Hash, Hasher};
                 let mut hasher = DefaultHasher::new();
-                crate::page::host::element_into(s.session, cmd.instance, &mut look)
+                crate::page::host::element_into(&s, cmd.instance, &mut look)
                     .map(|()| look.as_slice())
                     .hash(&mut hasher);
                 node.look = hasher.finish();
@@ -2418,6 +2458,22 @@ fn content_below_and_above_natives_has_its_own_root_and_a_pattern_holds_its_pape
         assert_eq!([UPPER_ROOT - 1, UPPER_ROOT - 2].map(children), if roots[0] == 0 { [3, 2] } else { [0, 0] });
     }
     assert!(route(id.id, page, MOST_ROUTES, Some((whole, 0))).is_none());
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn named_materials_use_the_mac_surface_while_plain_and_variable_blur_keep_their_filters() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d06000700076368616e676564086d6174657269616c09756c7472614461726b04626c7572086564676553697a650c7661726961626c65426c7572030102010402050200010101000000040200030a000380010b00038001570008000503000200030a000380010b00038001570008010308000200030a000380010b0003800157000802031405060000000003000102030000070000");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let kinds: Vec<_> = state.previous.nodes.iter().filter(|(id, _)| !is_root(*id)).map(|(_, node)| node.style.kind).collect();
+    assert_eq!(kinds, [40, 23, 23]);
+    drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }
 

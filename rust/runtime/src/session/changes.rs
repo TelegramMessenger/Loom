@@ -233,7 +233,7 @@ impl Turn<'_, '_> {
             self.state.locals.clear();
             self.state.properties.clear();
             self.state.dependencies = Default::default();
-            self.build(self.doc.root, None, &[], 0)?;
+            self.build_page()?;
         }
         Ok(())
     }

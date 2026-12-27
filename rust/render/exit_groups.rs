@@ -51,6 +51,7 @@ impl Lens {
 }
 
 pub(super) struct Source {
+    scroll_snap: [f64; 2],
     lenses: Vec<(usize, Rc<Lens>)>,
     joined: Vec<Rc<Lens>>,
     id: u64,
@@ -133,7 +134,7 @@ pub(super) fn walk(
         }
         let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
         let skip = batch.exit_skips.iter().copied().filter(|at| (start..end).contains(at)).collect();
-        batch.sources.push(Source { lenses, joined, id: source.id, items: start..end, skip, fades, matched, saved: None });
+        batch.sources.push(Source { scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end, skip, fades, matched, saved: None });
     }
     Ok(())
 }
@@ -274,8 +275,6 @@ impl Groups {
         {
             let pose = sample.pose;
             let rect = sample.frame;
-            let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5);
-            let y = pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5);
             for (source, record) in self
                 .previous
                 .iter()
@@ -285,6 +284,9 @@ impl Groups {
                     continue;
                 };
                 batch.spend(items.len())?;
+                let [dx, dy] = source.scroll_snap;
+                let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5) + (batch.scroll_snap[0] - pose.scale * dx);
+                let y = pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5) + (batch.scroll_snap[1] - pose.scale * dy);
                 let blur = pose.blur_radius > 0.;
                 let transformed = x != 0. || y != 0. || pose.scale != 1.;
                 let lens = |index: usize| source.lenses.iter().find(|(at, _)| *at == index).map(|(_, lens)| lens);
@@ -703,6 +705,7 @@ mod tests {
         begin(super::super::rect(0., 0., 100., 100.), 1.);
         loom_quad(10., 10., 20., 20., 0., 0., 0., 0., 0xff0000ff, 0., 0);
         let mut sources = vec![Source {
+            scroll_snap: [0.; 2],
             lenses: Vec::new(),
             joined: Vec::new(),
             id: 7,
@@ -723,9 +726,20 @@ mod tests {
 
     #[test]
     fn skipped_hosted_media_items_are_not_replayed() {
+        replay_quad(0., 0., 1.);
+    }
+
+    #[test]
+    fn a_leaving_quad_follows_the_difference_of_two_snapped_scroll_offsets() {
+        assert_eq!(replay_quad(2.375, 1.625, 1.), gpui::px(0.));
+        assert_eq!(replay_quad(2.375, 1.625, 2.), gpui::px(1.));
+    }
+
+    fn replay_quad(old: f64, new: f64, scale: f64) -> gpui::Pixels {
         use super::super::super::{self as host, Fill};
         use super::super::{DisplayList, Stage, rect};
         use loom_render::drawing::{ExitSample, Scene as DrawingScene};
+        let shift = |x| loom_render::clip::scroll_shift(loom_render::geometry::Affine::IDENTITY, [x, 0.], scale);
         let bounds = gpui::Bounds {
             origin: gpui::point(gpui::px(0.), gpui::px(0.)),
             size: gpui::size(gpui::px(24.), gpui::px(24.)),
@@ -755,6 +769,7 @@ mod tests {
         let groups = Groups {
             previous: vec![(
                 Source {
+                    scroll_snap: shift(old),
                     lenses: Vec::new(),
                     joined: Vec::new(),
                     id: 42,
@@ -776,7 +791,7 @@ mod tests {
             sinks: false,
             frame: pic_frame,
             pose: loom_render::motion::element_transition::Pose {
-                offset: loom_render::motion::Point { x: 0., y: 0. },
+                offset: loom_render::motion::Point { x: old - new, y: 0. },
                 scale: 1.,
                 opacity: 0.5,
                 blur_radius: 0.,
@@ -788,10 +803,12 @@ mod tests {
         scene.exits.samples.push(sample);
         host::begin(rect(0., 0., 64., 64.), 1.);
         let mut batch = Batch::new(DisplayList::default(), false);
+        batch.scroll_snap = shift(new);
         groups.draw(&scene, &mut batch, false, None, |_| true).unwrap();
         let built = host::end();
         host::swap(&mut local);
         assert_eq!(built.items().len(), 1);
-        assert!(matches!(built.items()[0].shape, Shape::Quad(..)));
+        let Shape::Quad(bounds, ..) = &built.items()[0].shape else { panic!("expected only the quad") };
+        bounds.origin.x
     }
 }

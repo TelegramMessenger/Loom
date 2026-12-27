@@ -27,6 +27,13 @@ int32_t loom_physics_world_exec(
     size_t out_cap,
     size_t *out_len
 );
+size_t loom_physics_world_update(
+    uint64_t handle,
+    const uint8_t *in_ptr,
+    size_t in_len,
+    uint8_t *previous_snapshot,
+    size_t capacity
+);
 int32_t loom_physics_world_read_out(
     uint64_t handle,
     uint8_t *out_ptr,
