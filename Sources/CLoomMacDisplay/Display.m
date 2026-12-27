@@ -137,18 +137,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     CGRect frame = CGRectMake(s->frame[0],s->frame[1],s->frame[2],s->frame[3]);
     switch (event) {
         case 0: {
-            if (s->kind == 18 || (s->kind == LoomMacResourcePicture && display.decodedPicture)) {
-                NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-                uint64_t handle = display.decodedPicture ? display.decodedPicture(name) : 0;
-                CALayer *image = decodedLayer(handle,s->kind == 18 ? display->_presentingPage : 0,(uint32_t)s->args[0]);
-                if (image) { display->_prepared[key] = image; return true; }
-                if (s->kind == 18) {
-                    return missingPicture(display,key,name,YES);
-                }
-            }
-            if (s->kind != LoomMacResourceShader && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
+            BOOL mask = s->kind == 18;
+            if (!mask && s->kind != LoomMacResourceShader && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-            CALayer *content = display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
+            CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
+            if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
+                content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0]);
+            }
+            if (!content && mask) return missingPicture(display,key,name,YES);
             if (!content && s->kind == LoomMacResourcePicture) {
                 if (length) return missingPicture(display,key,name,NO);
                 content = CALayer.layer;
@@ -229,6 +225,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             break;
         case 4: {
+            if (@available(macOS 10.15, *)) {
+                layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
+            }
             layer.edgeAntialiasingMask = s->flags & 4 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerTopEdge | kCALayerBottomEdge;
             layer.backgroundColor = s->flags & 2 ? color : NULL;
             layer.masksToBounds = YES;

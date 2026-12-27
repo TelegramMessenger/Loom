@@ -17,6 +17,7 @@ pub mod distance;
 mod fused;
 pub mod geometry;
 mod joint_plan;
+mod joint_rows;
 mod joint_solver;
 pub mod joints;
 pub mod lanes;

@@ -3,6 +3,7 @@ module CLoomBridge {
     header "loom_charts.h"
     header "loom_physics.h"
     header "loom_picture.h"
+    header "loom_pixels.h"
     header "loom_radial.h"
     header "loom_regex.h"
     header "loom_spelling.h"

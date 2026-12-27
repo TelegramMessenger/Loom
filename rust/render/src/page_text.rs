@@ -409,3 +409,31 @@ mod text_clipping_tests {
         assert_eq!(text_clip(Frame::default(), bounds, std::iter::empty(), &[]), Some(Frame::default()));
     }
 }
+
+
+pub fn between_pixels(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, bounds: Frame, scale: f64) -> bool {
+    use loom_runtime::layout::{style::flag, tree::Kind};
+    let tree = &layout.layout.tree;
+    tree.nodes.get(layer.element as usize).is_some_and(|n| n.kind == Kind::Text)
+        && tree.style(layer.element).has(flag::FRACTIONAL)
+        && off_grid(bounds, scale)
+}
+
+fn off_grid(bounds: Frame, scale: f64) -> bool {
+    [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height]
+        .into_iter()
+        .any(|edge| {
+            let at = edge * scale;
+            (at - at.round()).abs() >= 0.01
+        })
+}
+
+#[test]
+fn fractional_text_checks_all_four_device_edges() {
+    let bounds = Frame { x: 6., y: 3.5, width: 5., height: 17. };
+    assert!(off_grid(bounds, 1.));
+    assert!(!off_grid(bounds, 2.));
+    assert!(off_grid(Frame { width: 5.125, ..bounds }, 2.));
+    assert!(off_grid(Frame { height: 17.1, ..bounds }, 2.));
+    assert!(!off_grid(Frame { x: 6.004, ..bounds }, 2.));
+}

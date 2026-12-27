@@ -5,6 +5,7 @@ mod charts;
 mod mac_display;
 mod page;
 pub use page::with_page_snapshot;
+mod pixels;
 mod radial;
 mod raster;
 mod regex;

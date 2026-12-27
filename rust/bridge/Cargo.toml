@@ -13,6 +13,7 @@ loom-charts = { path = "../charts" }
 loom-motion = { path = "../motion" }
 loom-physics-ffi = { path = "../physics-ffi" }
 loom-regex = { path = "../regex" }
+loom-pixels = { path = "../pixels" }
 loom-spelling = { path = "../spelling" }
 loom-runtime = { path = "../runtime" }
 loom-render = { path = "../render" }

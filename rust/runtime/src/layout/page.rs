@@ -770,17 +770,20 @@ impl PageLayout {
         if self.learned == session.revision() {
             return Ok(());
         }
-        let lists: Vec<InstanceId> = if self.dirty.all || self.dirty.rows {
-            let instances = session.instances().iter();
-            instances
+        let mut fresh = Vec::new();
+        let elements: &[u32] = if self.dirty.all || self.dirty.rows {
+            fresh = session.instances().iter()
                 .filter(|i| i.kind == Kind::ForEach as u8)
                 .map(|i| i.identity)
                 .filter(|&id| session.lazy_rows(id).is_some())
-                .collect()
+                .collect();
+            &[]
         } else {
-            self.lists.iter().map(|&e| self.identity(e)).collect()
+            self.lists.as_slice()
         };
-        for &id in &lists {
+        let known = elements.iter().map(|&e| self.bound[e as usize].identity);
+        let lists = fresh.iter().copied().chain(known);
+        for id in lists.clone() {
             let node = session.list_node(id).ok_or(Error::InvalidReference)?;
             let revision = match self.inputs.entry(node) {
                 Entry::Occupied(known) => session.newest(known.get())?,
@@ -807,8 +810,8 @@ impl PageLayout {
             let version = self.versions;
             self.facts.insert(id, Learned { facts, edit, revision, version });
         }
-        if self.facts.len() > lists.len() {
-            self.facts.retain(|id, _| lists.contains(id));
+        if self.facts.len() > fresh.len() + elements.len() {
+            self.facts.retain(|id, _| lists.clone().any(|known| known == *id));
         }
         self.learned = session.revision();
         Ok(())

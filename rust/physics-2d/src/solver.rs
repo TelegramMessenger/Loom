@@ -2,6 +2,7 @@ use crate::contact_coloring::Run;
 use crate::contact_softness::ContactSoftness;
 #[cfg(target_arch = "x86_64")]
 use crate::fused;
+use crate::joint_rows::{self, JointRun};
 use crate::lanes::{F4, I4, LANES, Lanes, Two, transpose};
 use crate::math::{cross, cross_sv, dot, right_perp};
 use crate::physics_world::body_flags::DYNAMIC;
@@ -593,11 +594,12 @@ pub(crate) enum Stage<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct Kernels {
     run: fn(Stage, &mut Part, &[SharedState]),
+    pub(crate) joints: JointRun,
 }
 
 impl Default for Kernels {
     fn default() -> Self {
-        Self { run: run::<F4> }
+        Self { run: run::<F4>, joints: joint_rows::run }
     }
 }
 
@@ -612,7 +614,7 @@ impl Kernels {
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2,fma")]
     pub fn fused() -> Self {
-        Self { run: run_fused }
+        Self { run: run_fused, joints: joint_rows::run_fused }
     }
 }
 

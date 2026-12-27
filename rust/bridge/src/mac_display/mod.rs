@@ -149,7 +149,12 @@ fn apply_uniform_span(
 
 fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
     use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, Path, QUAD};
-    let path = Path::parse(data.as_bytes())?;
+    if data.len() > loom_vectors::path::MAX_BYTES {
+        return None;
+    }
+    let Some(path) = Path::parse(data.as_bytes()) else {
+        return Some(Vec::new());
+    };
     let mut rows = Vec::with_capacity(path.verbs.len());
     let mut points = path.points.iter();
     for verb in path.verbs {
@@ -197,9 +202,22 @@ impl Presenter {
             self.reason = "Scene requires capture protection".into();
             return None;
         }
-        if let Some((element, properties)) = scene.missing.first() {
-            self.reason = format!("Missing display operands {properties:#x} at element {element}");
-            return None;
+        if !scene.missing.is_empty() {
+            const PARTICLES: u16 = 82;
+            let emitters: std::collections::HashSet<_> = scene
+                .commands
+                .iter()
+                .filter_map(|cmd| match cmd.step {
+                    Step::Control { kind: Kind::Particles, .. } => Some(cmd.element),
+                    _ => None,
+                })
+                .collect();
+            for &(element, key) in &scene.missing {
+                if key != PARTICLES || !emitters.contains(&element) {
+                    self.reason = format!("Missing display operands {key:#x} at element {element}");
+                    return None;
+                }
+            }
         }
         if self.pictures.prepare(&s, scale).is_err() {
             self.reason = "3D scene picture unavailable".into();
@@ -866,4 +884,16 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
     state.previous = next;
     state.stamp = Some(stamp);
     Some(changed.into())
+}
+
+#[test]
+fn mac_path_clears_malformed_geometry_but_keeps_the_byte_limit() {
+    let limit = loom_vectors::path::MAX_BYTES;
+    assert_eq!(mac_path("M0 0 H V H0 Z"), Some(Vec::new()));
+    assert_eq!(mac_path(""), Some(Vec::new()));
+    let mut path = String::from("M0 0 L2 3");
+    path.push_str(&" ".repeat(limit - path.len()));
+    assert_eq!(mac_path(&path).map(|rows| rows.len()), Some(2));
+    path.push(' ');
+    assert_eq!(mac_path(&path), None);
 }

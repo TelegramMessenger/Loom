@@ -1,8 +1,11 @@
 use std::arch::x86_64::*;
 
-use crate::lanes::{F4, I4};
+use crate::contact_softness::ContactSoftness;
+use crate::joint_rows::{JointStage, RevoluteRow};
+use crate::lanes::{F4, I4, LANES};
 use crate::shared_state::SharedState;
 use crate::solver::{Bounce, Bundle, PointW, Restitution, Rolling, Solve};
+use crate::wide_vector::V2W;
 
 type V = __m256;
 type Bundles<'a> = [&'a mut Bundle; 2];
@@ -113,12 +116,19 @@ macro_rules! held {
     }};
 }
 
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+fn words(v: __m128) -> [u64; 2] {
+    let v = _mm_castps_pd(v);
+    [_mm_cvtsd_f64(v).to_bits(), _mm_cvtsd_f64(_mm_unpackhi_pd(v, v)).to_bits()]
+}
+
 macro_rules! gather {
     ($word:literal, $held:expr) => {{
         let [a, b, c, d, e, f, g, h] = $held;
         let four = |a: &SharedState, b: &SharedState, c: &SharedState, d: &SharedState| {
-            let word = |state: &SharedState| state.word::<$word>() as i64;
-            _mm256_castsi256_ps(_mm256_setr_epi64x(word(a), word(b), word(c), word(d)))
+            let word = |state: &SharedState| f64::from_bits(state.word::<$word>());
+            _mm256_castpd_ps(_mm256_setr_pd(word(a), word(b), word(c), word(d)))
         };
         let (first, last) = (four(a, b, e, f), four(c, d, g, h));
         (_mm256_shuffle_ps::<0x88>(first, last), _mm256_shuffle_ps::<0xdd>(first, last))
@@ -130,12 +140,12 @@ macro_rules! scatter {
         let (motion, held, writes): (Motion, _, u8) = ($motion, $held, $writes);
         let [a, b, c, d, e, f, g, h]: [&SharedState; 8] = held;
         let two = |bits: u8, places: __m128, turns: __m128, first: &SharedState, second: &SharedState| {
-            let (places, turns) = (_mm_castps_si128(places), _mm_castps_si128(turns));
+            let ([place, place2], [turn, turn2]) = (words(places), words(turns));
             if writes & bits & 0x55 != 0 {
-                first.set_words([_mm_cvtsi128_si64(places) as u64, _mm_cvtsi128_si64(turns) as u64]);
+                first.set_words([place, turn]);
             }
             if writes & bits & 0xaa != 0 {
-                second.set_words([_mm_extract_epi64::<1>(places) as u64, _mm_extract_epi64::<1>(turns) as u64]);
+                second.set_words([place2, turn2]);
             }
         };
         let (places, turns) = (_mm256_unpacklo_ps(motion.x, motion.y), _mm256_unpacklo_ps(motion.w, motion.flags));
@@ -145,6 +155,50 @@ macro_rules! scatter {
         two(0x0c, _mm256_castps256_ps128(places), _mm256_castps256_ps128(turns), c, d);
         two(0xc0, _mm256_extractf128_ps::<1>(places), _mm256_extractf128_ps::<1>(turns), g, h);
     }};
+}
+
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+fn four(F4([a, b, c, d]): F4) -> __m128 {
+    _mm_setr_ps(a, b, c, d)
+}
+
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+fn lanes(v: __m128) -> F4 {
+    F4([
+        _mm_cvtss_f32(v),
+        _mm_cvtss_f32(_mm_movehdup_ps(v)),
+        _mm_cvtss_f32(_mm_movehl_ps(v, v)),
+        _mm_cvtss_f32(_mm_shuffle_ps::<3>(v, v)),
+    ])
+}
+
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+pub fn columns([a, b, c, d]: [[u64; 2]; LANES]) -> [F4; LANES] {
+    let row = |row: [u64; 2]| {
+        let [low, high] = row.map(f64::from_bits);
+        _mm_castpd_ps(_mm_setr_pd(low, high))
+    };
+    let (a, b, c, d) = (row(a), row(b), row(c), row(d));
+    let (xy, xy2) = (_mm_unpacklo_ps(a, b), _mm_unpacklo_ps(c, d));
+    let (zw, zw2) = (_mm_unpackhi_ps(a, b), _mm_unpackhi_ps(c, d));
+    [
+        lanes(_mm_movelh_ps(xy, xy2)),
+        lanes(_mm_movehl_ps(xy2, xy)),
+        lanes(_mm_movelh_ps(zw, zw2)),
+        lanes(_mm_movehl_ps(zw2, zw)),
+    ]
+}
+
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+pub fn rows([x, y, w, flags]: [F4; LANES]) -> [[u64; 2]; LANES] {
+    let (x, y, w, flags) = (four(x), four(y), four(w), four(flags));
+    let ([a, b], [c, d]) = (words(_mm_unpacklo_ps(x, y)), words(_mm_unpackhi_ps(x, y)));
+    let ([e, f], [g, h]) = (words(_mm_unpacklo_ps(w, flags)), words(_mm_unpackhi_ps(w, flags)));
+    [[a, e], [b, f], [c, g], [d, h]]
 }
 
 macro_rules! motion {
@@ -360,4 +414,135 @@ pub fn restitution<const P: usize>(
     }
     scatter!(pair.a, ha, c[0].write_a | c[1].write_a << 4);
     scatter!(pair.b, hb, c[0].write_b | c[1].write_b << 4);
+}
+
+type Rows<'a> = &'a mut [RevoluteRow; 2];
+
+#[derive(Clone, Copy)]
+struct Two {
+    x: V,
+    y: V,
+}
+
+impl Two {
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    fn of(rows: &[RevoluteRow; 2], field: impl Fn(&RevoluteRow) -> &V2W) -> Self {
+        let [first, second] = rows.each_ref().map(field);
+        Self { x: both(first.x, second.x), y: both(first.y, second.y) }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    fn rotate(self, v: Self) -> Self {
+        Self {
+            x: sub(mul(self.x, v.x), mul(self.y, v.y)),
+            y: add(mul(self.y, v.x), mul(self.x, v.y)),
+        }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    fn cross(self, v: Self) -> V {
+        sub(mul(self.x, v.y), mul(self.y, v.x))
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    fn turned(self, speed: V) -> Self {
+        Self { x: mul(flipped(speed), self.y), y: mul(speed, self.x) }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    fn plus(self, v: Self) -> Self {
+        Self { x: add(self.x, v.x), y: add(self.y, v.y) }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    fn minus(self, v: Self) -> Self {
+        Self { x: sub(self.x, v.x), y: sub(self.y, v.y) }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    fn times(self, k: V) -> Self {
+        Self { x: mul(k, self.x), y: mul(k, self.y) }
+    }
+}
+
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+fn flipped(v: V) -> V {
+    _mm256_xor_ps(v, splat(-0.0))
+}
+
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+fn writes(m: &Motion, moves: u8, fixed: u8) -> u8 {
+    if fixed == 0 {
+        return moves;
+    }
+    let zero = _mm256_setzero_ps();
+    let zeros = add(add(mul(m.x, zero), mul(m.y, zero)), mul(m.w, zero));
+    let finite = _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_EQ_OQ>(zeros, zero)) as u8;
+    moves | fixed & !finite
+}
+
+#[target_feature(enable = "avx2,fma")]
+pub fn revolute(stage: JointStage, rows: Rows, soft: ContactSoftness, states: &[SharedState]) {
+    let (ha, hb) = (held!(states, [rows[0].a, rows[1].a]), held!(states, [rows[0].b, rows[1].b]));
+    let (mut a, mut b) = (motion!(ha), motion!(hb));
+    let two = |(x, y): (V, V)| Two { x, y };
+    let field = |field: fn(&RevoluteRow) -> F4| both(field(&rows[0]), field(&rows[1]));
+    let (m_a, i_a) = (field(|row| row.m_a), field(|row| row.i_a));
+    let (m_b, i_b) = (field(|row| row.m_b), field(|row| row.i_b));
+    let ra = two(gather!(3, ha)).rotate(Two::of(rows, |row| &row.anchor_a));
+    let rb = two(gather!(3, hb)).rotate(Two::of(rows, |row| &row.anchor_b));
+    let old = Two::of(rows, |row| &row.linear_impulse);
+    let (mut p, mut turn_a, mut turn_b) = (old, ra.cross(old), rb.cross(old));
+    match stage {
+        JointStage::WarmStart => {
+            let axial = field(|row| row.axial);
+            (turn_a, turn_b) = (add(turn_a, axial), add(turn_b, axial));
+        }
+        JointStage::Solve(use_bias) => {
+            let speed = Two { x: b.x, y: b.y }.plus(rb.turned(b.w)).minus(Two { x: a.x, y: a.y }).minus(ra.turned(a.w));
+            let mut bias = Two { x: splat(0.0), y: splat(0.0) };
+            let (mut mass_scale, mut impulse_scale) = (splat(-1.0), splat(0.0));
+            if use_bias {
+                let moved = two(gather!(2, hb)).minus(two(gather!(2, ha)));
+                let apart = moved.plus(rb).minus(ra).plus(Two::of(rows, |row| &row.delta_center));
+                bias = apart.times(splat(soft.bias_rate));
+                (mass_scale, impulse_scale) = (splat(-soft.mass_scale), splat(soft.impulse_scale));
+            }
+            let speed = speed.plus(bias);
+            let mass = add(m_a, m_b);
+            let k11 = add(add(mass, mul(mul(ra.y, ra.y), i_a)), mul(mul(rb.y, rb.y), i_b));
+            let k12 = sub(mul(mul(flipped(ra.y), ra.x), i_a), mul(mul(rb.y, rb.x), i_b));
+            let k22 = add(add(mass, mul(mul(ra.x, ra.x), i_a)), mul(mul(rb.x, rb.x), i_b));
+            let det = sub(mul(k11, k22), mul(k12, k12));
+            let is_zero = _mm256_cmp_ps::<_CMP_EQ_OQ>(det, splat(0.0));
+            let det = _mm256_blendv_ps(_mm256_div_ps(splat(1.0), det), det, is_zero);
+            let solved = Two {
+                x: sub(mul(k22, speed.x), mul(k12, speed.y)),
+                y: sub(mul(k11, speed.y), mul(k12, speed.x)),
+            };
+            p = solved.times(det).times(mass_scale).minus(old.times(impulse_scale));
+            (turn_a, turn_b) = (ra.cross(p), rb.cross(p));
+            let next = old.plus(p);
+            let ([x, x2], [y, y2]) = (halves(next.x), halves(next.y));
+            rows[0].linear_impulse = V2W { x, y };
+            rows[1].linear_impulse = V2W { x: x2, y: y2 };
+        }
+    }
+    (a.x, a.y) = (sub(a.x, mul(m_a, p.x)), sub(a.y, mul(m_a, p.y)));
+    (b.x, b.y) = (add(b.x, mul(m_b, p.x)), add(b.y, mul(m_b, p.y)));
+    a.w = sub(a.w, mul(i_a, turn_a));
+    b.w = add(b.w, mul(i_b, turn_b));
+    let writes_a = writes(&a, rows[0].moves_a | rows[1].moves_a << 4, rows[0].fixed_a | rows[1].fixed_a << 4);
+    let writes_b = writes(&b, rows[0].moves_b | rows[1].moves_b << 4, rows[0].fixed_b | rows[1].fixed_b << 4);
+    scatter!(a, ha, writes_a);
+    scatter!(b, hb, writes_b);
 }

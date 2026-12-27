@@ -47,14 +47,14 @@ def frame_requests(frame):
 
 
 DISPLAY = re.compile(rb"^\d+\t[^\t]+\tdisplay\.\d+\t\[(?:text|group|sdGV4dA==|sZ3JvdXA=),[^\n]+", re.M)
-EMOJI = re.compile(rb"\[sZW1vamk=,s([A-Za-z0-9+/=]+)\]")
+SPAN_IMAGE = re.compile(rb"\[(saW1hZ2U=|sZW1vamk=),s([A-Za-z0-9+/=]+)\]")
 
 
 def inline_names(frame):
     for command in DISPLAY.finditer(frame):
-        for match in EMOJI.finditer(frame, command.start(), command.end()):
-            name = base64.b64decode(match[1], validate=True).decode()
-            if name.startswith("image:") and name[6:]:
+        for match in SPAN_IMAGE.finditer(frame, command.start(), command.end()):
+            name = base64.b64decode(match[2], validate=True).decode()
+            if match[1] == b"saW1hZ2U=" or (name.startswith(("image:", "lottie:")) and name.split(":", 1)[1]):
                 yield name
 
 

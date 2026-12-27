@@ -1158,6 +1158,7 @@ impl<'a> Session<'a> {
             .checked_add(1)
             .ok_or(Error::Limit("revision"))?;
         let mark = self.frame.arena.mark();
+        let patch_start = self.frame.arena.pending.len();
         let mut rebuild = false;
         let result = (|| {
             let mut turn = Turn {
@@ -1184,7 +1185,7 @@ impl<'a> Session<'a> {
             }
             turn.state.list_nodes.remove(&slot);
             turn.state.slots[index] = value;
-            let mut patches = Vec::new();
+            let mut changed_reads = Vec::new();
             let mut local_update = None;
             for n in 0..turn.state.dependencies.affected(slot).len() {
                 let id = turn.state.dependencies.affected(slot)[n];
@@ -1210,8 +1211,10 @@ impl<'a> Session<'a> {
                     rebuild = true;
                     return Ok(None);
                 }
-                let reads = turn.state.dependencies.updated_reads(id, &mut turn.state.reads);
-                patches.push((id, property, value, reads));
+                if let Some(reads) = turn.state.dependencies.updated_reads(id, &mut turn.state.reads) {
+                    changed_reads.push((id, reads));
+                }
+                turn.state.arena.pending.push(value);
                 if turn.state.instances[owner as usize].kind == 28 && value != prior.value {
                     if local_update.is_some() {
                         rebuild = true;
@@ -1225,10 +1228,10 @@ impl<'a> Session<'a> {
                 }
             }
             turn.budget.check_time()?;
-            Ok(Some((patches, local_update)))
+            Ok(Some((changed_reads, local_update)))
         })();
         match result {
-            Ok(Some((patches, local_update))) => {
+            Ok(Some((changed_reads, local_update))) => {
                 self.frame.reused.clear();
                 let changed = self.frame.changed.get_or_insert_with(Vec::new);
                 changed.clear();
@@ -1240,16 +1243,20 @@ impl<'a> Session<'a> {
                         changed,
                     );
                 }
-                for (id, property, value, reads) in patches {
+                let dependencies = &mut self.frame.dependencies;
+                let values = self.frame.arena.pending.drain(patch_start..);
+                for (&id, value) in dependencies.affected(slot).iter().zip(values) {
+                    let consumer = dependencies.consumer(id);
+                    let property = consumer.property;
                     if self.frame.properties[property].key != 38
                         && self.frame.properties[property].value != value
                     {
-                        changed.push(self.frame.dependencies.consumer(id).instance);
+                        changed.push(consumer.instance);
                     }
                     self.frame.properties[property].value = value;
-                    if let Some(reads) = reads {
-                        self.frame.dependencies.replace(id, reads);
-                    }
+                }
+                for (id, reads) in changed_reads {
+                    dependencies.replace(id, reads);
                 }
                 changed.sort_unstable();
                 changed.dedup();
@@ -1258,6 +1265,7 @@ impl<'a> Session<'a> {
                 Ok(true)
             }
             other => {
+                self.frame.arena.pending.truncate(patch_start);
                 self.frame.slots[index] = old;
                 self.frame.arena.rewind(mark);
                 other.map(|_| !rebuild)

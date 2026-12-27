@@ -75,14 +75,19 @@ impl<'a> Program<'a> {
             0 => Kind::Rect,
             1 => Kind::Ellipse,
             2 => Kind::Rounded(self.number()?),
-            3 => return self.path(transform, inverse),
+            3 => {
+                let path = self.path()?;
+                let Some(bounds) = path.bounds() else { return Ok(None) };
+                let frame = bounds.applying(transform);
+                return Ok(Shape::new(Kind::Path(path), &bounds, transform, inverse, frame));
+            }
             _ => return Err(Error::BadProgram),
         };
         let (bounds, frame) = (self.bounds()?, self.array()?);
         Ok(Shape::new(kind, &bounds, transform, inverse, frame))
     }
 
-    fn path(&mut self, transform: &Place, inverse: Place) -> Result<Option<Shape>, Error> {
+    pub fn path(&mut self) -> Result<Path, Error> {
         let mut path = Path::new(self.flag()?);
         for _ in 0..self.count()? {
             match self.count()? {
@@ -94,16 +99,6 @@ impl<'a> Program<'a> {
             }
         }
         path.close();
-        let Some(bounds) = path.bounds() else { return Ok(None) };
-        let corners = [
-            transform.point(bounds.min_x, bounds.min_y),
-            transform.point(bounds.max_x, bounds.min_y),
-            transform.point(bounds.min_x, bounds.max_y),
-            transform.point(bounds.max_x, bounds.max_y),
-        ];
-        let least = |axis: usize| corners.iter().fold(f64::INFINITY, |least, corner| least.min(corner[axis]));
-        let most = |axis: usize| corners.iter().fold(f64::NEG_INFINITY, |most, corner| most.max(corner[axis]));
-        let frame = [least(0), least(1), most(0), most(1)];
-        Ok(Shape::new(Kind::Path(path), &bounds, transform, inverse, frame))
+        Ok(path)
     }
 }

@@ -124,10 +124,7 @@ public struct RadialProgressModel {
     }
 
     private mutating func change(_ kind: UInt32, at time: Double = 0, glyph: Double = 0, progress: CGFloat = 0, flags: UInt32 = 0) -> Bool {
-        withUnsafeMutableBytes(of: &numbers) {
-            let model = $0.bindMemory(to: Double.self)
-            return loom_radial_change(kind, time, glyph, progress, flags, model.baseAddress!, model.count) == LOOM_BRIDGE_DONE
-        }
+        loom_radial_change(kind, time, glyph, progress, flags, &numbers, Self.length) == LOOM_BRIDGE_DONE
     }
 
     public mutating func set(_ new: RadialState, animated: Bool, at time: Double, reduceMotion: Bool) {
@@ -139,22 +136,20 @@ public struct RadialProgressModel {
         if !change(LOOM_RADIAL_ADVANCE, at: time) { self = RadialProgressModel() }
     }
 
-    fileprivate func read<Answer>(_ kind: UInt32, at time: Double, most count: Int = 1, _ use: (UnsafeMutableBufferPointer<LoomRadialFrame>) -> Answer) -> Answer {
-        withUnsafeTemporaryAllocation(of: LoomRadialFrame.self, capacity: count) { frames in
-            let isDone = frames.withMemoryRebound(to: Double.self) { output in
-                withUnsafeBytes(of: numbers) {
-                    let model = $0.bindMemory(to: Double.self)
-                    return loom_radial_frames(kind, time, model.baseAddress!, model.count, output.baseAddress!, output.count) == LOOM_BRIDGE_DONE
-                }
-            }
-            if !isDone { frames.initialize(repeating: LoomRadialFrame()) }
-            return use(frames)
-        }
+    private static let length = MemoryLayout<LoomRadialModel>.size / MemoryLayout<Double>.size
+    private static let frameLength = MemoryLayout<LoomRadialFrame>.size / MemoryLayout<Double>.size
+
+    fileprivate func read(_ kind: UInt32, at time: Double) -> RadialFrame {
+        var numbers = numbers, frame = LoomRadialFrame()
+        if loom_radial_frames(kind, time, &numbers, Self.length, &frame, Self.frameLength) != LOOM_BRIDGE_DONE { frame = LoomRadialFrame() }
+        return RadialFrame(frame, glyph: glyph)
     }
 
-    public func frame(at time: Double) -> RadialFrame { read(LOOM_RADIAL_LATER, at: time) { RadialFrame($0[0], glyph: glyph) } }
+    public func frame(at time: Double) -> RadialFrame { read(LOOM_RADIAL_LATER, at: time) }
     public func frames(from time: Double) -> [RadialFrame] {
-        read(LOOM_RADIAL_TO_THE_END, at: time, most: 7) { $0.prefix { $0.is_shown != 0 }.map { RadialFrame($0, glyph: glyph) } }
+        var numbers = numbers, frames = [LoomRadialFrame](repeating: LoomRadialFrame(), count: 7)
+        guard loom_radial_frames(LOOM_RADIAL_TO_THE_END, time, &numbers, Self.length, &frames, frames.count * Self.frameLength) == LOOM_BRIDGE_DONE else { return [] }
+        return frames.prefix { $0.is_shown != 0 }.map { RadialFrame($0, glyph: glyph) }
     }
 }
 
@@ -226,7 +221,7 @@ public struct RadialFrame {
     public let body: RadialBodyKey
     private let drawn: RadialBodyKey
 
-    public init(_ m: RadialProgressModel, at time: Double) { self = m.read(LOOM_RADIAL_AS_IT_IS, at: time) { RadialFrame($0[0], glyph: m.glyph) } }
+    public init(_ m: RadialProgressModel, at time: Double) { self = m.read(LOOM_RADIAL_AS_IT_IS, at: time) }
 
     fileprivate init(_ frame: LoomRadialFrame, glyph: (Double) -> RadialGlyph) {
         (time, rotating, rotationBegin, rotationFrom) = (frame.time, frame.rotates != 0, frame.rotation_begin, frame.rotation_from)

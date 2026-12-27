@@ -17,6 +17,7 @@ from pathlib import Path
 
 from first_causes import first_cause, page_name, visible
 from picture_catalog import catalog_for
+from swift_frames import cache_path, default_store, populate
 
 
 @contextmanager
@@ -99,24 +100,46 @@ def frame_header(stream, side, step):
     return absent, struct.unpack("<4sIIII", magic + read(stream, 16, side, step))
 
 
+def dimensions(header, signature, step, scale, side):
+    magic, index, factor, width, height = header
+    if magic != signature or index != step or factor != scale:
+        raise ValueError(f"{side} frame header at step {step}")
+    if not (0 < width <= 8192 and 0 < height <= 8192 and width * height <= 16777216):
+        raise ValueError(f"{side} dimensions at step {step}: {width}x{height}")
+    return width, height
+
+
+def save_frames(stream, output, steps, scale, signature):
+    class Recorder:
+        def read(self, length):
+            data = stream.read(length)
+            output.write(data)
+            return data
+
+    source = Recorder()
+    for step in range(steps):
+        _, header = frame_header(source, "Swift", step)
+        width, height = dimensions(header, signature, step, scale, "Swift")
+        for y in range(0, height, 32):
+            read(source, min(32, height - y) * width * 4, "Swift", step)
+    if stream.read(1):
+        raise ValueError("extra pixel frames")
+
+
 def compare(left, right, steps, scale, sizes, signature=b"LPX1"):
     varied = 0
     unbound = set()
     for step in range(steps):
         frames = []
         for side, stream in (("Swift", left), ("Rust", right)):
-            absent, (magic, index, factor, width, height) = frame_header(stream, side, step)
+            absent, header = frame_header(stream, side, step)
             if side == "Swift":
                 expected = absent
             elif expected != absent:
                 name = next(iter((expected - absent) or (absent - expected)))
                 raise ValueError(f"hosted slot {name} at step {step}: Swift unbound {expected[name]}, Rust unbound {absent[name]}")
             unbound.update(absent)
-            if magic != signature or index != step or factor != scale:
-                raise ValueError(f"{side} frame header at step {step}")
-            if not (0 < width <= 8192 and 0 < height <= 8192 and width * height <= 16777216):
-                raise ValueError(f"{side} dimensions at step {step}: {width}x{height}")
-            frames.append((width, height))
+            frames.append(dimensions(header, signature, step, scale, side))
         if frames[0] != frames[1]:
             return dict(status="different", step=step, swiftSize=frames[0], rustSize=frames[1])
         width, height = frames[0]
@@ -174,7 +197,7 @@ def projected_ink(source):
     return False
 
 
-def page(row, swift, rust, timeout, corpus):
+def page(row, swift, rust, timeout, corpus, store=None):
     bundle = Path(row["bundle"])
     result = dict(page=row["page"], bundle=str(bundle), status="unavailable")
     if not row["recorded"]:
@@ -213,12 +236,21 @@ def page(row, swift, rust, timeout, corpus):
             folder = catalog_for(Path(catalog), bundle, scale)
             environment = dict(environment, LOOM_PROOF_PICTURE_CATALOG=str(folder))
         try:
+            command = [swift, "pixels", bundle, str(scale)]
+            signature = b"LPXW" if "LOOM_PROOF_WHITE_HOST" in environment else b"LPX1"
+
+            def record(output):
+                with capture(command, timeout, environment) as stream:
+                    save_frames(stream, output, steps, scale, signature)
+
+            if store:
+                cached = cache_path(store, command, environment)
+                populate(cached, record)
             with ExitStack() as stack:
                 right = stack.enter_context(capture([rust, bundle, directory / "hosts", str(scale)], timeout, environment, source))
                 if not right.peek(1):
                     raise ValueError("Rust emitted no frame")
-                left = stack.enter_context(capture([swift, "pixels", bundle, str(scale)], timeout, environment))
-                signature = b"LPXW" if "LOOM_PROOF_WHITE_HOST" in environment else b"LPX1"
+                left = stack.enter_context(gzip.open(cached, "rb") if store else capture(command, timeout, environment))
                 outcome = compare(left, right, steps, scale, sizes, signature)
                 if outcome["status"] == "different":
                     raise Difference(outcome)
@@ -276,6 +308,9 @@ def main():
     parser = argparse.ArgumentParser()
     for name in ("manifest", "swift", "rust", "output"):
         parser.add_argument(name, type=Path)
+    cache = parser.add_mutually_exclusive_group()
+    cache.add_argument("--swift-frames", type=Path, default=os.environ.get("LOOM_SWIFT_FRAMES", default_store()))
+    cache.add_argument("--no-swift-frames", dest="swift_frames", action="store_const", const=None)
     parser.add_argument("--picture-catalog", type=Path, default=os.environ.get("LOOM_PROOF_PICTURE_CATALOG"))
     parser.add_argument("--cause", action="append", help="exact first-causes.tsv label, repeat for multiple groups")
     parser.add_argument("--previous", type=Path, help="prior full pixel results JSONL for --cause")
@@ -301,7 +336,7 @@ def main():
     corpus = args.manifest.resolve().parent
 
     def run(row):
-        result = page(row, swift, rust, args.timeout, corpus)
+        result = page(row, swift, rust, args.timeout, corpus, args.swift_frames)
         if row["recorded"] and (label := first_cause(result, Path(row["bundle"]))):
             result["firstCause"] = label
         return result

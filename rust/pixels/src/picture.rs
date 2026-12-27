@@ -81,15 +81,23 @@ pub fn draw(
     Ok(())
 }
 
-pub fn coverage(program: &[f64], width: usize, height: usize, even_odd: bool) -> Result<Vec<f32>, Error> {
-    width.checked_mul(height).filter(|&count| count <= 1 << 28).ok_or(Error::BadPage)?;
+pub fn bounds(program: &[f64]) -> Result<Option<[f64; 4]>, Error> {
+    let mut program = Program::new(program);
+    Ok(program.path()?.bounds().map(|bounds| [bounds.min_x, bounds.min_y, bounds.width, bounds.height]))
+}
+
+pub fn coverage(program: &[f64], width: usize, height: usize, even_odd: bool, values: &mut [f32]) -> Result<(), Error> {
+    if width.checked_mul(height).is_none_or(|count| count > 1 << 28 || count != values.len()) {
+        return Err(Error::BadPage);
+    }
     let mut program = Program::new(program);
     let mut shapes = Vec::new();
     while !program.is_empty() {
         let (transform, inverse) = (program.place()?, program.place()?);
         shapes.extend(program.shape(&transform, inverse)?);
     }
-    Ok(joined(&shapes, even_odd, width, height))
+    joined(&shapes, even_odd, width, height, values);
+    Ok(())
 }
 
 fn visible(shape: &Shape, page: &Page) -> Option<(Range<usize>, Range<usize>)> {
