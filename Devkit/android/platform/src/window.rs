@@ -66,7 +66,6 @@ pub struct WindowInner {
     needs_frame: Cell<bool>,
     needs_redraw: Cell<bool>,
     pacing: Pacing,
-    frames: Cell<u64>,
     is_active: Cell<bool>,
     is_visible: Cell<bool>,
     is_closed: Cell<bool>,
@@ -79,10 +78,6 @@ impl WindowInner {
 
     pub fn is_active(&self) -> bool {
         self.is_active.get()
-    }
-
-    pub fn frames(&self) -> u64 {
-        self.frames.get()
     }
 
     pub fn attach(&self, surface: &Surface) {
@@ -224,7 +219,6 @@ impl WindowInner {
             self.require_redraw();
         }
         if is_presented {
-            self.frames.set(self.frames.get() + 1);
             return DrawOutcome::Presented;
         }
         self.needs_frame.set(true);
@@ -260,7 +254,6 @@ impl AndroidWindow {
             needs_frame: Cell::new(true),
             needs_redraw: Cell::new(true),
             pacing: Pacing::default(),
-            frames: Cell::default(),
             is_active: Cell::new(true),
             is_visible: Cell::new(true),
             is_closed: Cell::new(false),
@@ -364,7 +357,7 @@ impl PlatformWindow for AndroidWindow {
     fn set_title(&mut self, _title: &str) {}
 
     fn minimize(&self) {
-        activity::leave();
+        activity::loom_android_leave();
     }
 
     fn zoom(&self) {}

@@ -154,7 +154,8 @@ pub fn open_link(link: &str) {
     send(jni_str!("openLink"), link);
 }
 
-pub fn leave() {
+#[ffi_export]
+pub fn loom_android_leave() {
     with_activity(|env, activity| env.call_method(activity, jni_str!("leave"), jni_sig!("()V"), &[]).map(drop));
 }
 

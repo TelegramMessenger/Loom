@@ -7,7 +7,7 @@ import XCTest
 final class KeyTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
 
-    override func tearDown() { (Desktop.screen, Desktop.back) = (nil, nil) }
+    override func tearDown() { (Desktop.screen, Desktop.back, Desktop.leave) = (nil, nil, nil) }
 
     private func show(_ screen: Screen) -> Screen {
         screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
@@ -298,6 +298,25 @@ final class KeyTests: ScreenTestCase {
         Desktop.back = { self.events.append("back"); return true }
         XCTAssertEqual(try press("escape"), ["closed"])
         XCTAssertEqual(try press("escape"), ["back"])
+    }
+
+    func testEscapeLeavesTheAppOnlyWhenNothingTakesIt() throws {
+        _ = try openWithPass("""
+        state open = true
+        on key(name) { if name == "escape" && open { open = false; emit("closed") } else { ui.pass() } }
+        Rect().frame(width: 200, height: 100)
+        """)
+        var pages = 1
+        Desktop.back = {
+            guard pages > 0 else { return false }
+            pages -= 1
+            self.events.append("back")
+            return true
+        }
+        Desktop.leave = { self.events.append("leave") }
+        XCTAssertEqual(try press("escape"), ["closed"])
+        XCTAssertEqual(try press("escape"), ["back"])
+        XCTAssertEqual(try press("left") + press("escape"), ["leave"])
     }
 
     func testAFocusedFieldKeepsItsKeys() throws {

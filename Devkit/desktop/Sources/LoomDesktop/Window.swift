@@ -7,6 +7,11 @@ enum Desktop {
     static var retitle: (String) -> Void = { loom_host_title($0) }
     static var shield: (Bool) -> Void = { loom_host_shield($0) }
     static var signal: () -> Void = { loom_host_signal() }
+    #if os(Android)
+    static var leave: (() -> Void)? = { loom_android_leave() }
+    #else
+    static var leave: (() -> Void)?
+    #endif
     static var move: (UInt32) -> Void = { loom_host_move_window($0) }
     static var drag: () -> Void = { loom_host_drag_window() }
     static var stayOnTop: (UInt32, Bool) -> Void = { loom_host_stay_on_top($0, $1) }
@@ -234,6 +239,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
             if name == "escape" {
                 if Desktop.stage == nil, Desktop.back?() == true { return }
+                Desktop.leave?()
             } else if !windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
             if name == "enter", Desktop.documents?.reader?.takesReturn() == true { return }
         }

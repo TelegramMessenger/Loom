@@ -25,7 +25,6 @@ use std::{
 };
 
 const TASK_SHARE: Duration = Duration::from_millis(8);
-const BACK_PATIENCE: Duration = Duration::from_millis(300);
 
 struct Gestures;
 
@@ -47,12 +46,6 @@ impl PlatformKeyboardLayout for KeyboardLayout {
     }
 }
 
-#[derive(Clone, Copy)]
-struct AwaitedBack {
-    frames: u64,
-    until: Instant,
-}
-
 pub struct AndroidPlatform {
     foreground_executor: ForegroundExecutor,
     tasks: RefCell<WakeQueueReceiver<RunnableVariant>>,
@@ -62,7 +55,6 @@ pub struct AndroidPlatform {
     surface: RefCell<Option<Surface>>,
     window: RefCell<Option<(AnyWindowHandle, Rc<WindowInner>)>>,
     text_input: RefCell<TextInput>,
-    awaited_back: Cell<Option<AwaitedBack>>,
     is_quitting: Cell<bool>,
     is_resumed: Cell<bool>,
 }
@@ -89,7 +81,6 @@ impl AndroidPlatform {
             surface: RefCell::default(),
             window: RefCell::default(),
             text_input: RefCell::default(),
-            awaited_back: Cell::default(),
             is_quitting: Cell::new(false),
             is_resumed: Cell::new(false),
         }
@@ -165,23 +156,7 @@ impl AndroidPlatform {
                 }
                 Received::Key { stroke, pressed, held } => window.key(stroke, pressed, held),
                 Received::Modifiers(modifiers) => window.change_modifiers(modifiers),
-                Received::Back => self.back(window),
-            }
-        }
-    }
-
-    fn back(&self, window: &WindowInner) {
-        self.awaited_back.set(Some(AwaitedBack { frames: window.frames(), until: Instant::now() + BACK_PATIENCE }));
-        window.press("escape", Modifiers::default());
-    }
-
-    fn follow_back(&self, window: &WindowInner) {
-        let Some(awaited) = self.awaited_back.get() else { return };
-        let is_answered = window.frames() != awaited.frames;
-        if is_answered || Instant::now() >= awaited.until {
-            self.awaited_back.set(None);
-            if !is_answered {
-                activity::leave();
+                Received::Back => window.press("escape", Modifiers::default()),
             }
         }
     }
@@ -208,10 +183,7 @@ impl AndroidPlatform {
         if has_tasks {
             return Some(Duration::ZERO);
         }
-        let window = self.window()?;
-        let back = self.awaited_back.get().map(|awaited| awaited.until);
-        let due = [window.next_frame(), back].into_iter().flatten().min()?;
-        Some(due.saturating_duration_since(Instant::now()))
+        Some(self.window()?.next_frame()?.saturating_duration_since(Instant::now()))
     }
 
     fn pass(&self, timeout: Option<Duration>) -> bool {
@@ -230,7 +202,6 @@ impl AndroidPlatform {
         self.receive(&window);
         self.type_text(&window);
         window.show_frame();
-        self.follow_back(&window);
         has_tasks
     }
 }
