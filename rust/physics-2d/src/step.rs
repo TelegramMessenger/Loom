@@ -139,8 +139,9 @@ impl World {
         };
         let workers = if many { def.workers as usize } else { 1 };
         let parts = self.lend_to_solver().most_parts();
-        if workers == 1 && self.active_joints.is_empty() {
-            Shift::work_mut(&mut self.solving).solve_alone(substeps);
+        let solving = Shift::work_mut(&mut self.solving);
+        if workers == 1 && solving.settings.kernels.run.is_none() && self.active_joints.is_empty() {
+            solving.solve_alone(substeps);
         } else {
             Shift::run(&mut self.solving, workers, parts, |shift| {
                 let (joints, plan) = (&mut self.joints[..], &mut self.joint_plan);
@@ -315,5 +316,81 @@ impl Shift<Solving> {
             self.relax();
         }
         self.restitution();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    use crate::admission::WorldDef;
+    use crate::geometry::Geometry;
+    use crate::lanes::F4;
+    use crate::math::V2;
+    use crate::shared_state::SharedState;
+    use crate::solver::{self, Kernels, Part, Stage};
+    use crate::types::{BodyDef, BodyType, ShapeDef};
+    use crate::world::World;
+
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+
+    fn counted(stage: Stage, part: &mut Part, states: &[SharedState]) {
+        RUNS.fetch_add(1, Relaxed);
+        solver::run::<F4>(stage, part, states);
+    }
+
+    fn pile(kernels: Kernels) -> Vec<u32> {
+        let mut world = World::new(WorldDef::default());
+        world.set_kernels(kernels);
+        let floor = world.create_body(&BodyDef::new(BodyType::Static, V2::new(0.0, -0.5)));
+        let ground = ShapeDef { friction: 0.8, ..ShapeDef::default() };
+        world.add_shape(floor, &Geometry::rectangle(48.0, 1.0), &ground);
+        for side in [-1.0, 1.0] {
+            let center = V2::new(side * 3.45, 15.0);
+            let wall = Geometry::Box { half_width: 0.2, half_height: 15.0, center, angle: 0.0, radius: 0.0 };
+            world.add_shape(floor, &wall, &ShapeDef::default());
+        }
+        let shape = ShapeDef { friction: 0.7, rolling_resistance: 0.015, ..ShapeDef::default() };
+        let bodies: Vec<i32> = (0..48)
+            .map(|i| {
+                let (row, column) = (i / 6, i % 6);
+                let lean = if row % 2 == 0 { 0.08 } else { -0.08 };
+                let at = V2::new(
+                    ((f64::from(column) - 2.5) * 1.01 + lean) as f32,
+                    (0.55 + f64::from(row) * 1.01 + f64::from(column % 3) * 0.16 + f64::from(row) * 0.14) as f32,
+                );
+                let angle = (f64::from(column % 5 - 2) * 0.065) as f32;
+                let body = world.create_body(&BodyDef { angle, ..BodyDef::new(BodyType::Dynamic, at) });
+                world.add_shape(body, &Geometry::rectangle(0.98, 0.98), &shape);
+                body
+            })
+            .collect();
+        let mut seen = Vec::new();
+        for step in 0..360 {
+            if step == 180 {
+                let top = bodies[47];
+                let at = world.position(top) + V2::new(0.2, 0.0);
+                world.apply_linear_impulse(top, V2::new(1.6, 2.2), Some(at));
+            }
+            world.step(1.0 / 60.0, 4);
+            for &body in &bodies {
+                seen.extend([world.position(body).x, world.position(body).y, world.angle(body)].map(f32::to_bits));
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn one_worker_uses_the_chosen_kernels_and_both_ways_give_the_same_bits() {
+        let deep = std::thread::Builder::new().stack_size(16 << 20);
+        deep.spawn(compare).expect("a thread").join().expect("the same bits");
+    }
+
+    fn compare() {
+        let alone = pile(Kernels::default());
+        assert_eq!(RUNS.load(Relaxed), 0);
+        let chosen = pile(Kernels { run: Some(counted), ..Kernels::default() });
+        assert!(RUNS.load(Relaxed) > 0);
+        assert_eq!(chosen, alone);
     }
 }
