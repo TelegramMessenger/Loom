@@ -65,6 +65,25 @@ final class LoomPathBridgeTests: XCTestCase {
         XCTAssertEqual(loom_grid_path_find(finder.id, cells, cells.count, question(4, 4, to: 3)).count, 2)
     }
 
+    func testTheCallersPathKeepsItsMemory() {
+        var cells = [UInt8](repeating: 0, count: 128 * 128)
+        for y in stride(from: 2, to: 126, by: 4) {
+            for x in 0..<127 { cells[y * 128 + (y % 8 == 2 ? x : x + 1)] = 255 }
+        }
+        let finder = LoomGridPathfinder()
+        var path: [SIMD2<Int32>] = []
+        XCTAssertTrue(finder.findPath(width: 128, height: 128, blocked: cells, from: [0, 0], to: [127, 127], smooth: true, into: &path))
+        let count = path.count, capacity = path.capacity
+        XCTAssertGreaterThan(count, 30)
+        for _ in 0..<100 {
+            XCTAssertTrue(finder.findPath(width: 128, height: 128, blocked: cells, from: [0, 0], to: [127, 127], smooth: true, into: &path))
+            XCTAssertEqual(path.count, count)
+            XCTAssertEqual(path.capacity, capacity)
+        }
+        XCTAssertTrue(finder.findPath(width: 16, height: 16, blocked: [UInt8](repeating: 0, count: 256), from: [0, 0], to: [15, 15], into: &path))
+        XCTAssertEqual(path.capacity, capacity)
+    }
+
     func testAFreedObjectOrOneOfAnotherKindFails() throws {
         var freed: UInt64 = 0
         do {
