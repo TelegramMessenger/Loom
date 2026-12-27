@@ -39,7 +39,7 @@ impl Window {
         }
     }
 
-    fn of(rows: Vec<u32>) -> Self {
+    pub(super) fn of(rows: Vec<u32>) -> Self {
         let mut best = 0..0;
         let mut start = 0;
         for at in 1..=rows.len() {

@@ -56,6 +56,11 @@ pub enum Input<'a> {
     Rows(&'a packed::Rows<'a>),
 }
 
+pub struct StreamedSlots<'a> {
+    pub slots: &'a [(SlotId, usize)],
+    pub fetch: &'a mut dyn FnMut(SlotId, usize, usize, &mut Vec<u8>) -> bool,
+}
+
 impl Input<'_> {
     pub(crate) fn value(
         self,
@@ -1163,7 +1168,7 @@ impl<'a> Session<'a> {
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
     ) -> Result<Self> {
-        Self::create(document.into(), trust, initial, &[], false, None)
+        Self::create(document.into(), trust, initial, None, &[], false, None)
     }
 
     pub fn open_with_host(
@@ -1172,7 +1177,7 @@ impl<'a> Session<'a> {
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
     ) -> Result<Self> {
-        Self::create(document.into(), trust, initial, bindings, true, None)
+        Self::create(document.into(), trust, initial, None, bindings, true, None)
     }
 
     pub fn open_with_environment(
@@ -1182,10 +1187,22 @@ impl<'a> Session<'a> {
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         environment: Environment<'a>,
     ) -> Result<Self> {
+        Self::open_with_environment_and_chunks(document, trust, initial, None, bindings, environment)
+    }
+
+    pub fn open_with_environment_and_chunks(
+        document: impl Into<Arc<Document<'a>>>,
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        streamed: Option<StreamedSlots<'_>>,
+        bindings: &[crate::host::NamedBinding<'_, 'a>],
+        environment: Environment<'a>,
+    ) -> Result<Self> {
         Self::create(
             document.into(),
             trust,
             initial,
+            streamed,
             bindings,
             true,
             Some(Box::new(environment)),
@@ -1207,6 +1224,7 @@ impl<'a> Session<'a> {
         document: Arc<Document<'a>>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
+        streamed: Option<StreamedSlots<'_>>,
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         live_sources: bool,
         environment: Option<Box<Environment<'a>>>,
@@ -1218,6 +1236,7 @@ impl<'a> Session<'a> {
             document,
             trust,
             initial,
+            streamed,
             bindings,
             live_sources,
             environment,
@@ -1228,6 +1247,7 @@ impl<'a> Session<'a> {
         document: Arc<Document<'a>>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
+        streamed: Option<StreamedSlots<'_>>,
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         live_sources: bool,
         mut environment: Option<Box<Environment<'a>>>,
@@ -1260,6 +1280,20 @@ impl<'a> Session<'a> {
                 .slots
                 .get_mut(slot.0 as usize)
                 .ok_or(Error::InvalidReference)? = value;
+        }
+        if let Some(streamed) = streamed {
+            for &(slot, total) in streamed.slots {
+                let value = packed::import_streamed_list(
+                    &document.constants,
+                    &mut frame.arena,
+                    total,
+                    |start, count, buf| (streamed.fetch)(slot, start, count, buf),
+                )?;
+                *frame
+                    .slots
+                    .get_mut(slot.0 as usize)
+                    .ok_or(Error::InvalidReference)? = value;
+            }
         }
         let imported = (frame.arena.mark(), frame.arena.used_bytes());
         if trust != Trust::App {

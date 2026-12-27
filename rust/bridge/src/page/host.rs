@@ -23,6 +23,7 @@ pub(crate) const BUILTIN: u32 = 3;
 pub(crate) const REFUSAL: u32 = 4;
 pub(crate) const MEDIA: u32 = 5;
 pub(crate) const CONTROL: u32 = 6;
+pub(crate) const SLOT_CHUNK: u32 = 7;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 const COPY_SHIFT: u32 = 24;
@@ -188,7 +189,7 @@ pub(crate) fn element_look(
     h.finish().max(1)
 }
 
-static ANSWERS: Mutex<BTreeMap<u64, Vec<u8>>> = Mutex::new(BTreeMap::new());
+static ANSWERS: Mutex<BTreeMap<u64, (bool, Vec<u8>)>> = Mutex::new(BTreeMap::new());
 
 #[derive(Clone, Copy)]
 pub(crate) struct Asker {
@@ -209,6 +210,28 @@ impl Asker {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&kept.id)
+            .and_then(|(replied, buf)| replied.then_some(buf))
+    }
+
+    pub(crate) fn ask_into(&self, kind: u32, request: Vec<u8>, buf: &mut Vec<u8>) -> bool {
+        let kept = crate::bytes(|| Some(request));
+        buf.clear();
+        ANSWERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(kept.id, (false, std::mem::take(buf)));
+        (self.call)(self.host, kind, kept.id, kept.length);
+        crate::free(kept.id);
+        if let Some((replied, out)) = ANSWERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&kept.id)
+        {
+            *buf = out;
+            replied
+        } else {
+            false
+        }
     }
 
     pub(crate) fn refuse(&self, reason: String) {
@@ -223,10 +246,14 @@ pub(crate) fn answer(request: u64, bytes: Option<&[u8]>) -> bool {
     if crate::find::<Vec<u8>>(request).is_none() {
         return false;
     }
-    ANSWERS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(request, bytes.to_vec());
+    let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((replied, buf)) = answers.get_mut(&request) {
+        buf.clear();
+        buf.extend_from_slice(bytes);
+        *replied = true;
+    } else {
+        answers.insert(request, (true, bytes.to_vec()));
+    }
     true
 }
 
@@ -776,5 +803,94 @@ pub(crate) mod tests {
             super::super::open_hosted(Some(document), 2, Some(&short_color), Asker::new(1, hosted_check)).state,
             crate::REFUSED
         );
+    }
+
+    extern "C" fn streamed_host(host: u64, kind: u32, request: u64, length: usize) {
+        if kind == SLOT_CHUNK {
+            if host == 99 {
+                return;
+            }
+            let question = crate::find::<Vec<u8>>(request).unwrap();
+            assert_eq!(question.len(), 12);
+            let slot = u32::from_le_bytes(question[0..4].try_into().unwrap());
+            let start = u32::from_le_bytes(question[4..8].try_into().unwrap()) as usize;
+            let count = u32::from_le_bytes(question[8..12].try_into().unwrap()) as usize;
+            assert_eq!(slot, 0);
+            let mut w = Writer(b"LPI1".to_vec());
+            w.byte(6).unwrap();
+            w.count(count).unwrap();
+            for i in start..start + count {
+                w.byte(7).unwrap();
+                w.count(2).unwrap();
+                w.string("id").unwrap();
+                w.byte(3).unwrap();
+                w.put(&(i as i64).to_le_bytes()).unwrap();
+                w.string("label").unwrap();
+                w.byte(5).unwrap();
+                w.string("row").unwrap();
+            }
+            assert!(answer(request, Some(&w.0)));
+            return;
+        }
+        hosted_check(host, kind, request, length);
+    }
+
+    #[test]
+    fn hosted_open_streams_slot_chunks_and_rejects_missing_chunks() {
+        let text = include_str!("../../../runtime/tests/fixtures/choices.txt").trim();
+        let document: Vec<_> = (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect();
+        let mut w = Writer(b"LPI1".to_vec());
+        w.byte(6).unwrap();
+        w.count(5).unwrap();
+        w.byte(6).unwrap();
+        w.count(8).unwrap();
+        for side in [320., 480., 0., 1., 2.] {
+            w.byte(4).unwrap();
+            w.floats(&[side]).unwrap();
+        }
+        w.byte(3).unwrap();
+        w.put(&0i64.to_le_bytes()).unwrap();
+        w.byte(0).unwrap();
+        w.byte(3).unwrap();
+        w.put(&1i64.to_le_bytes()).unwrap();
+        w.byte(6).unwrap();
+        w.count(0).unwrap();
+        w.byte(6).unwrap();
+        w.count(1).unwrap();
+        w.byte(6).unwrap();
+        w.count(3).unwrap();
+        w.byte(3).unwrap();
+        w.put(&0i64.to_le_bytes()).unwrap();
+        w.byte(0).unwrap();
+        w.byte(3).unwrap();
+        w.put(&300i64.to_le_bytes()).unwrap();
+        w.byte(7).unwrap();
+        w.count(0).unwrap();
+        w.byte(0).unwrap();
+
+        let page = super::super::open_hosted(Some(&document), 2, Some(&w.0), Asker::new(1, streamed_host));
+        assert_eq!(page.state, crate::DONE);
+        let len_and_last = crate::with_page_snapshot(page.id, |s| {
+            let Value::List(range) = s.session.state()[0] else {
+                panic!()
+            };
+            let values = s.session.values();
+            let items = values.list(range).unwrap();
+            let Value::Record(rec) = items[299] else {
+                panic!()
+            };
+            let (keys, vals) = values.record(rec).unwrap();
+            let id_pos = keys.iter().position(|&k| values.string(k).ok() == Some("id")).unwrap();
+            (items.len(), vals[id_pos])
+        });
+        assert_eq!(len_and_last, Some((300, Value::Int(299))));
+        assert!(crate::free(page.id));
+
+        let refused = super::super::open_hosted(Some(&document), 2, Some(&w.0), Asker::new(99, streamed_host));
+        assert_eq!(refused.state, crate::REFUSED);
+        assert!(ANSWERS.lock().unwrap().is_empty());
     }
 }

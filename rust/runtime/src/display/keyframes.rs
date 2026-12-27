@@ -475,6 +475,33 @@ impl Playing {
         value.is_finite().then_some(value)
     }
 
+    pub(super) fn visit_values(
+        &self,
+        progress: f64,
+        sees: impl Fn(Channel) -> bool,
+        mut visit: impl FnMut(Channel, f64),
+    ) -> bool {
+        let mut seen_any = false;
+        let mut seen_mask = 0_u32;
+        for numbers in &self.source.numbers {
+            let channel = numbers.channel;
+            if !sees(channel) {
+                continue;
+            }
+            seen_any = true;
+            let bit = 1_u32 << (channel as u8);
+            if seen_mask & bit != 0 {
+                continue;
+            }
+            seen_mask |= bit;
+            let value = Track { values: &numbers.values, segments: &numbers.segments }.value(progress);
+            if value.is_finite() {
+                visit(channel, value);
+            }
+        }
+        seen_any
+    }
+
     pub fn matrix(&self, progress: f64) -> Option<Matrix> {
         let Matrices { frames, segments, .. } = self.source.matrices.as_ref()?;
         let part = segments.sample(progress)?;

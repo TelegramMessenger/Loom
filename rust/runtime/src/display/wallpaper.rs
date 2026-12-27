@@ -6,7 +6,7 @@ use crate::identity::InstanceId;
 use crate::model::{Frame, TableRange, Value};
 use crate::values::Result;
 use loom_animation_clock::snapping_bezier;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const PLACES: [[f64; 2]; 8] =
     [[0.80, 0.10], [0.60, 0.20], [0.35, 0.25], [0.25, 0.60], [0.20, 0.90], [0.40, 0.80], [0.65, 0.75], [0.75, 0.40]];
@@ -171,10 +171,42 @@ fn texel(x: f32, y: f32, points: &[([f32; 2], [f32; 3])]) -> [u8; 4] {
     [blue, green, red, 0xff]
 }
 
+const PICTURE_CACHE_LIMIT: usize = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PictureKey {
+    size: [u32; 2],
+    count: u8,
+    colors: [[u32; 3]; 4],
+    places: [[u64; 2]; 4],
+}
+
+impl PictureKey {
+    fn new(size: [f64; 2], colors: &[[f32; 3]], places: Places) -> Self {
+        let count = colors.len().min(4);
+        let mut packed = [[0u32; 3]; 4];
+        for (dst, src) in packed.iter_mut().zip(colors.iter().take(count)) {
+            *dst = [src[0].to_bits(), src[1].to_bits(), src[2].to_bits()];
+        }
+        Self {
+            size: [size[0] as u32, size[1] as u32],
+            count: count as u8,
+            colors: packed,
+            places: places.map(|pair| [pair[0].to_bits(), pair[1].to_bits()]),
+        }
+    }
+}
+
+static PICTURE_CACHE: Mutex<Vec<(PictureKey, Arc<Pixels>)>> = Mutex::new(Vec::new());
+
 fn picture(size: [f64; 2], colors: &[[f32; 3]], places: Places) -> Pixels {
     let (width, height) = (size[0] as usize, size[1] as usize);
-    let points: Vec<_> =
-        places.iter().zip(colors).map(|(at, ink)| ([at[0] as f32, (1.0 - at[1]) as f32], *ink)).collect();
+    let count = colors.len().min(4);
+    let mut points = [([0.0f32; 2], [0.0f32; 3]); 4];
+    for i in 0..count {
+        points[i] = ([places[i][0] as f32, (1.0 - places[i][1]) as f32], colors[i]);
+    }
+    let points = &points[..count];
     let mut bgra = Vec::with_capacity((width + 2) * (height + 2) * 4);
     for y in 0..height + 2 {
         if y == 1 || y > height {
@@ -185,7 +217,7 @@ fn picture(size: [f64; 2], colors: &[[f32; 3]], places: Places) -> Pixels {
         let down = y.saturating_sub(1) as f32 / height as f32;
         let start = bgra.len();
         for x in 0..width {
-            let color = texel(x as f32 / width as f32, down, &points);
+            let color = texel(x as f32 / width as f32, down, points);
             bgra.extend(color);
             if x == 0 {
                 bgra.extend(color);
@@ -194,6 +226,33 @@ fn picture(size: [f64; 2], colors: &[[f32; 3]], places: Places) -> Pixels {
         bgra.extend_from_within(start + width * 4..);
     }
     Pixels { width: width as u32 + 2, height: height as u32 + 2, bgra }
+}
+
+fn cached_picture(size: [f64; 2], colors: &[[f32; 3]], places: Places) -> Arc<Pixels> {
+    let key = PictureKey::new(size, colors, places);
+    if let Ok(mut cache) = PICTURE_CACHE.lock()
+        && let Some(pos) = cache.iter().position(|(cached, _)| *cached == key)
+    {
+        let last = cache.len() - 1;
+        if pos != last {
+            let entry = cache.remove(pos);
+            let out = entry.1.clone();
+            cache.push(entry);
+            return out;
+        }
+        return cache[pos].1.clone();
+    }
+    let made = Arc::new(picture(size, colors, places));
+    if let Ok(mut cache) = PICTURE_CACHE.lock() {
+        if let Some(pos) = cache.iter().position(|(cached, _)| *cached == key) {
+            return cache[pos].1.clone();
+        }
+        if cache.len() >= PICTURE_CACHE_LIMIT {
+            cache.remove(0);
+        }
+        cache.push((key, made.clone()));
+    }
+    made
 }
 
 struct Turning {
@@ -270,7 +329,7 @@ impl Turns {
         {
             return Some((shown.clone(), moves));
         }
-        let made = Arc::new(picture(size, colors, self.places(progress)));
+        let made = cached_picture(size, colors, self.places(progress));
         self.shown = Some((progress, made.clone()));
         Some((made, moves))
     }
@@ -404,7 +463,9 @@ impl Wallpaper {
 
 impl Scene {
     pub(super) fn begin_wallpapers(&mut self) {
-        self.turns.retain(|_, turns| std::mem::take(&mut turns.drawn));
+        if !self.turns.is_empty() {
+            self.turns.retain(|_, turns| std::mem::take(&mut turns.drawn));
+        }
     }
 }
 

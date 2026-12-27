@@ -1389,6 +1389,15 @@ impl Arena {
             && (range.start - DYNAMIC) as usize >= mark.items
     }
 
+    pub(crate) fn list_mut(&mut self, range: TableRange) -> Option<&mut [Value]> {
+        if range.start < DYNAMIC || range.start >= LAZY_BASE {
+            return None;
+        }
+        let first = (range.start - DYNAMIC) as usize;
+        let end = first.checked_add(range.count as usize)?;
+        self.items.get_mut(first..end)
+    }
+
     pub(crate) fn last_shape(&self) -> Option<TableRange> {
         self.records.last().map(|r| r.0)
     }

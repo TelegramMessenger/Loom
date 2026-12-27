@@ -7,7 +7,7 @@ use std::sync::{
 use crate::values::{
     Arena, CHUNK_ROWS, COLLECTION_LIMIT, Error, Known, MAX_CHUNKS, MAX_LOCAL, Result,
     STRING_BYTES, VALUE_DEPTH,
-    lazy::{CompactData, CompactPacker},
+    lazy::{BLOCK_ROWS, CompactData, CompactPacker},
 };
 
 const LIMIT: Error = Error::Limit("input value");
@@ -202,11 +202,16 @@ impl Default for PassStats {
     }
 }
 
-struct WireShape<'a> {
-    shape: RowShape<'a>,
+struct MatchShape {
+    n: usize,
     wire_keys: Vec<u8>,
     key_matches: [WireKeyMatch; SMALL],
     total_name_bytes: usize,
+}
+
+struct WireShape<'a> {
+    shape: RowShape<'a>,
+    matcher: MatchShape,
 }
 
 impl<'a> Rows<'a> {
@@ -252,7 +257,7 @@ impl<'a> Rows<'a> {
                     p.begin_row();
                 }
                 if !cursor.pass_shaped_row(
-                    ws,
+                    &ws.matcher,
                     level,
                     left,
                     &mut stats,
@@ -384,6 +389,217 @@ impl<'a> Rows<'a> {
         }
         made
     }
+}
+
+pub(crate) fn import_streamed_list(
+    constants: &Constants<'_>,
+    arena: &mut Arena,
+    total: usize,
+    mut fetch: impl FnMut(usize, usize, &mut Vec<u8>) -> bool,
+) -> Result<Value> {
+    if total == 0 {
+        return Ok(arena.empty_list());
+    }
+    if total > COLLECTION_LIMIT {
+        return Err(LIMIT);
+    }
+    let left_start = arena.limit().checked_sub(16).ok_or(LIMIT)?;
+    let mut left_values = 2_000_000usize.saturating_sub(2).checked_sub(total).ok_or(MALFORMED)?;
+    let mut stats = PassStats::default();
+    let mut nested = NestedShapes::default();
+    let mut chunks = Vec::with_capacity(total.div_ceil(CHUNK_ROWS));
+    let mut chunk_first = 0u32;
+    let mut chunk_rows = 0u16;
+    let mut chunk_values = 0usize;
+    let mut chunk_texts = 0usize;
+    let mut chunk_records = 0usize;
+    let mut lazy_ok = true;
+    let mut owned_names: Vec<String> = Vec::new();
+    let mut shape_meta: Option<([u8; SMALL], [u8; SMALL], bool)> = None;
+    let mut matcher: Option<MatchShape> = None;
+    let mut packer = Some(CompactPacker::new(total));
+    let mut chunk_buf = Vec::new();
+    let mut start = 0usize;
+
+    while start < total && lazy_ok {
+        let want = BLOCK_ROWS.min(total - start);
+        if !fetch(start, want, &mut chunk_buf) {
+            return Err(MALFORMED);
+        }
+        let Some(body) = chunk_buf.strip_prefix(b"LPI1\x06") else {
+            return Err(MALFORMED);
+        };
+        let Some((&count_bytes, mut rest)) = body.split_first_chunk::<4>() else {
+            return Err(MALFORMED);
+        };
+        if u32::from_le_bytes(count_bytes) as usize != want {
+            return Err(MALFORMED);
+        }
+        let mut cursor = Cursor(rest);
+        for offset in 0..want {
+            let row_idx = start + offset;
+            let prev_values = stats.amounts.values;
+            let prev_texts = stats.amounts.texts + stats.nested_keys;
+            let prev_records = stats.amounts.records;
+            if row_idx == 0 {
+                if let Some(p) = packer.as_mut() {
+                    p.begin_row();
+                }
+                let Some(ws) = cursor.pass_first_row(
+                    4,
+                    &mut left_values,
+                    &mut stats,
+                    &mut nested,
+                    packer.as_mut(),
+                ) else {
+                    return Err(MALFORMED);
+                };
+                let Some(ws) = ws else {
+                    lazy_ok = false;
+                    packer = None;
+                    break;
+                };
+                if let Some(p) = packer.as_mut() {
+                    p.end_row();
+                }
+                owned_names = ws.shape.names[..ws.shape.n]
+                    .iter()
+                    .map(|&s| s.to_string())
+                    .collect();
+                shape_meta = Some((
+                    ws.shape.input_for_sorted,
+                    ws.shape.sorted_for_input,
+                    ws.shape.sorted_input,
+                ));
+                matcher = Some(ws.matcher);
+            } else if let Some(ref ms) = matcher {
+                if let Some(p) = packer.as_mut() {
+                    p.begin_row();
+                }
+                let Some(matched) = cursor.pass_shaped_row(
+                    ms,
+                    4,
+                    &mut left_values,
+                    &mut stats,
+                    &mut nested,
+                    packer.as_mut(),
+                ) else {
+                    return Err(MALFORMED);
+                };
+                if !matched {
+                    lazy_ok = false;
+                    packer = None;
+                    break;
+                }
+                if let Some(p) = packer.as_mut() {
+                    p.end_row();
+                }
+            }
+            let dv = stats.amounts.values - prev_values;
+            let dt = (stats.amounts.texts + stats.nested_keys) - prev_texts;
+            let dr = stats.amounts.records - prev_records;
+            if dv > MAX_LOCAL || dt > MAX_LOCAL || dr > MAX_LOCAL {
+                lazy_ok = false;
+                packer = None;
+                break;
+            }
+            if chunk_rows > 0
+                && (chunk_rows as usize >= CHUNK_ROWS
+                    || chunk_values + dv > MAX_LOCAL
+                    || chunk_texts + dt > MAX_LOCAL
+                    || chunk_records + dr > MAX_LOCAL)
+            {
+                chunks.push((chunk_first, chunk_rows));
+                chunk_first = row_idx as u32;
+                chunk_rows = 1;
+                chunk_values = dv;
+                chunk_texts = dt;
+                chunk_records = dr;
+            } else {
+                chunk_rows += 1;
+                chunk_values += dv;
+                chunk_texts += dt;
+                chunk_records += dr;
+            }
+        }
+        rest = cursor.0;
+        if lazy_ok && !rest.is_empty() {
+            return Err(MALFORMED);
+        }
+        start += want;
+    }
+
+    if lazy_ok && chunk_rows > 0 {
+        chunks.push((chunk_first, chunk_rows));
+    }
+
+    if lazy_ok
+        && chunks.len() <= MAX_CHUNKS
+        && (stats.max_collection as usize) <= COLLECTION_LIMIT
+        && (stats.max_rel_depth as usize) <= VALUE_DEPTH
+        && let Some((input_for_sorted, sorted_for_input, sorted_input)) = shape_meta
+        && let Some(p) = packer.take()
+    {
+        if left_start.checked_sub(stats.input_bytes).is_none() {
+            return Err(LIMIT);
+        }
+        let arena_charge = total * size_of::<Value>()
+            + stats.amounts.values * size_of::<Value>()
+            + stats.amounts.records * size_of::<(TableRange, TableRange)>()
+            + stats.amounts.texts * size_of::<u32>()
+            + stats.amounts.bytes
+            + stats.nested_shape_bytes;
+        let mut name_refs = [""; SMALL];
+        for (dst, src) in name_refs.iter_mut().zip(&owned_names) {
+            *dst = src.as_str();
+        }
+        let compact = p.finish();
+        if let Some(made) = arena.import_lazy_rows(
+            constants,
+            compact,
+            &chunks,
+            &name_refs[..owned_names.len()],
+            input_for_sorted,
+            sorted_for_input,
+            sorted_input,
+            arena_charge,
+        )? {
+            return Ok(made);
+        }
+    }
+
+    drop(packer);
+    let mut left_input = left_start;
+    let mut pos = 0usize;
+    let made = arena.import_items(None, total, |arena, i| {
+        if i % BLOCK_ROWS == 0 {
+            if i > 0 && pos != chunk_buf.len() {
+                return Err(MALFORMED);
+            }
+            let want = BLOCK_ROWS.min(total - i);
+            if !fetch(i, want, &mut chunk_buf) {
+                return Err(MALFORMED);
+            }
+            let Some(body) = chunk_buf.strip_prefix(b"LPI1\x06") else {
+                return Err(MALFORMED);
+            };
+            let Some((&count_bytes, _)) = body.split_first_chunk::<4>() else {
+                return Err(MALFORMED);
+            };
+            if u32::from_le_bytes(count_bytes) as usize != want {
+                return Err(MALFORMED);
+            }
+            pos = 9;
+        }
+        let mut cursor = Cursor(&chunk_buf[pos..]);
+        let item = cursor.import(constants, arena, &mut left_input, 1)?;
+        pos = chunk_buf.len() - cursor.0.len();
+        Ok(item)
+    })?;
+    if pos != chunk_buf.len() {
+        return Err(MALFORMED);
+    }
+    Ok(made)
 }
 
 #[inline]
@@ -699,16 +915,19 @@ impl<'a> Cursor<'a> {
                 sorted_for_input,
                 sorted_input: sorted,
             },
-            wire_keys,
-            key_matches,
-            total_name_bytes,
+            matcher: MatchShape {
+                n,
+                wire_keys,
+                key_matches,
+                total_name_bytes,
+            },
         }))
     }
 
     #[inline(always)]
     fn pass_shaped_row(
         &mut self,
-        ws: &WireShape<'a>,
+        ms: &MatchShape,
         level: usize,
         left: &mut usize,
         stats: &mut PassStats,
@@ -730,7 +949,7 @@ impl<'a> Cursor<'a> {
             return Some(false);
         }
         let n = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
-        if n != ws.shape.n {
+        if n != ms.n {
             return Some(false);
         }
         if n > rest.len() / 5 {
@@ -740,9 +959,9 @@ impl<'a> Cursor<'a> {
         let mut cur = Cursor(rest);
         stats.amounts.values += n;
         stats.amounts.records += 1;
-        stats.input_bytes = stats.input_bytes.saturating_add(16 + ws.total_name_bytes);
-        let wire_keys = ws.wire_keys.as_slice();
-        for km in &ws.key_matches[..n] {
+        stats.input_bytes = stats.input_bytes.saturating_add(16 + ms.total_name_bytes);
+        let wire_keys = ms.wire_keys.as_slice();
+        for km in &ms.key_matches[..n] {
             if !km.matches_and_advance(&mut cur.0, wire_keys) {
                 *left = save_left;
                 stats.input_bytes = save_input;
@@ -1582,5 +1801,113 @@ mod tests {
                 assert!(!super::valid_utf8(&buf));
             }
         }
+    }
+
+    #[test]
+    fn streamed_rows_match_whole_packet_for_lazy_and_heterogeneous_lists() {
+        let constants = Constants::from_strings(vec!["day", "id", "text", "missing"]);
+        let make_row = |w: &mut Writer, i: usize, heterogeneous: bool| {
+            if heterogeneous && i == 150 {
+                w.0.push(3);
+                w.0.extend((i as i64).to_le_bytes());
+                return;
+            }
+            w.head(7, 4);
+            w.text("day");
+            w.0.push(5);
+            w.text(if i < 160 { "Monday" } else { "Today" });
+            w.text("id");
+            w.0.push(3);
+            w.0.extend((i as i64 + 1).to_le_bytes());
+            w.text("peaks");
+            w.head(6, 4);
+            for k in 0..4 {
+                w.0.push(4);
+                w.0.extend(((k as f64) * 0.25).to_le_bytes());
+            }
+            w.text("text");
+            w.0.push(5);
+            w.text(if i % 3 == 0 { "日本語" } else { "plain" });
+        };
+
+        for heterogeneous in [false, true] {
+            let total = 300;
+            let mut whole = Writer(b"LPI1".to_vec(), 1);
+            for _ in 0..3 {
+                whole.head(6, 1);
+            }
+            whole.head(6, total);
+            for i in 0..total {
+                make_row(&mut whole, i, heterogeneous);
+            }
+            let expected = packet::page(&whole.0, |root| {
+                inner(root, |value| {
+                    let mut arena = Arena::default();
+                    let list = value.value(&constants, &mut arena).unwrap();
+                    let Value::List(range) = list else { panic!() };
+                    let view = Values { constants: &constants, arena: &arena };
+                    view.list(range)
+                        .unwrap()
+                        .iter()
+                        .map(|&v| view.text(v).unwrap())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .unwrap();
+
+            let mut arena = Arena::default();
+            let list = super::import_streamed_list(
+                &constants,
+                &mut arena,
+                total,
+                |start, count, buf| {
+                    let mut w = Writer(b"LPI1".to_vec(), 1);
+                    w.head(6, count);
+                    for i in start..start + count {
+                        make_row(&mut w, i, heterogeneous);
+                    }
+                    buf.clear();
+                    buf.extend_from_slice(&w.0);
+                    true
+                },
+            )
+            .unwrap();
+            if !heterogeneous {
+                assert!(arena.chunk_count() >= 9);
+                assert_eq!(arena.materialized_chunks(), 0);
+            }
+            let Value::List(range) = list else { panic!() };
+            let view = Values { constants: &constants, arena: &arena };
+            let got: Vec<_> = view
+                .list(range)
+                .unwrap()
+                .iter()
+                .map(|&v| view.text(v).unwrap())
+                .collect();
+            assert_eq!(got, expected);
+        }
+
+        let mut arena = Arena::default();
+        assert_eq!(
+            super::import_streamed_list(&constants, &mut arena, 0, |_, _, _| false).unwrap(),
+            arena.empty_list(),
+        );
+        assert!(super::import_streamed_list(&constants, &mut arena, 4, |_, _, _| false).is_err());
+        assert!(
+            super::import_streamed_list(&constants, &mut arena, 4, |_, _, buf| {
+                buf.clear();
+                buf.extend_from_slice(b"LPI1\x06\x03\x00\x00\x00\x00\x00\x00");
+                true
+            })
+            .is_err()
+        );
+        assert!(
+            super::import_streamed_list(&constants, &mut arena, 2, |_, _, buf| {
+                buf.clear();
+                buf.extend_from_slice(b"LPI1\x06\x02\x00\x00\x00\x00\x00\x99");
+                true
+            })
+            .is_err()
+        );
     }
 }

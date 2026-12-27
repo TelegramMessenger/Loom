@@ -509,6 +509,7 @@ const UPPER_ROOT: u64 = u64::MAX - 1;
 const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
 const MOST_ROUTES: usize = 64;
 const PINNED: u32 = 43;
+const DISPLACEMENT: u32 = 44;
 const BELOW_NATIVES: u16 = 237;
 const ABOVE_NATIVES: u16 = 201;
 const ROW_PIN: u16 = 292;
@@ -718,11 +719,7 @@ impl Presenter {
         scale: f64,
         command: &mut Option<(usize, u32, u32)>,
     ) -> Option<Tree> {
-        let scene = if let Some(scene) = s.display.drawing() {
-            scene
-        } else if s.layout.display_scene(s.display, &mut self.scene) {
-            &self.scene
-        } else {
+        let Some(scene) = s.layout.native_display_scene(s.display, &mut self.scene) else {
             self.reason = "Incomplete display scene".into();
             return None;
         };
@@ -1774,6 +1771,11 @@ impl Presenter {
                                 style.args[5] = a;
                             }
                         }
+                        Effect::Composite(frame) if s.layout.displaces_backdrop(cmd.element) => {
+                            style.kind = DISPLACEMENT;
+                            style.rect(snap_frame(frame));
+                            node.resource = s.resources;
+                        }
                         Effect::Composite(_) => {
                             style.kind = 5;
                             style.args[0] = 1.;
@@ -2262,7 +2264,7 @@ impl Presenter {
             {
                 return None;
             }
-            if matches!(style.kind, 9..=13 | 29 | 40 | 41) {
+            if matches!(style.kind, 9..=13 | 29 | 40 | 41 | DISPLACEMENT) {
                 style.args[5] = scale;
                 node.look = crate::page::host::element_look(&s, cmd.instance, &mut inherited_look, &mut look_trail);
             }
@@ -2297,6 +2299,10 @@ impl Presenter {
                 && let Some(buf) = tree.child_lists.pop()
             {
                 owner.children = buf;
+            }
+            if owner.style.kind == DISPLACEMENT {
+                let frame = if owner.children.is_empty() { node.style.frame } else { owner.style.frame };
+                owner.style.args[..4].copy_from_slice(&frame);
             }
             if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
                 owner.style.args[0] += 1.;
@@ -2655,6 +2661,26 @@ fn content_below_and_above_natives_has_its_own_root_and_a_pattern_holds_its_pape
         assert_eq!([UPPER_ROOT - 1, UPPER_ROOT - 2].map(children), if roots[0] == 0 { [3, 2] } else { [0, 0] });
     }
     assert!(route(id.id, page, MOST_ROUTES, Some((whole, 0))).is_none());
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_displacement_surface_contains_its_map_on_the_first_frame() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d04000700076368616e6765640c646973706c6163656d656e74086d6174657269616c04626c7572072338303930666607236666393930300001010100010c0005020100080500032207060003120100080a000300070b0003040c030302040003110003110005050a0003400b000330000200030a0003c0010b0003a00157010001000200011100050601010200000700");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let nodes = &state.previous.nodes;
+    let (_, lens) = nodes.iter().find(|(_, n)| n.style.kind == 44).unwrap();
+    let [map] = lens.children.as_slice() else { panic!() };
+    let (_, child) = nodes.iter().find(|(id, _)| id == map).unwrap();
+    assert_eq!(child.style.frame[2..], [32., 24.]);
+    assert_eq!(lens.style.args[..4], child.style.frame);
+    drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }
 

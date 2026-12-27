@@ -141,6 +141,15 @@ impl Traces {
         self.points.clear();
     }
 
+    pub(super) fn lens(&self) -> (u32, u32) {
+        (self.verbs.len() as u32, self.points.len() as u32)
+    }
+
+    pub(super) fn copy_from(&mut self, other: &Self, verbs: std::ops::Range<usize>, points: std::ops::Range<usize>) {
+        self.verbs.extend_from_slice(&other.verbs[verbs]);
+        self.points.extend_from_slice(&other.points[points]);
+    }
+
     pub(super) fn trace(&mut self, draw: impl FnOnce(&mut Tracer<'_>)) -> PathSource {
         let (verb, point) = (self.verbs.len(), self.points.len());
         let mut tracer = Tracer { into: self, whole: true };

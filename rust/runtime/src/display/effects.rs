@@ -55,6 +55,7 @@ pub(crate) mod key {
     pub const BODY: u16 = 153;
     pub const JOINT: u16 = 159;
     pub const PREVENTS_CAPTURE: u16 = 164;
+    pub const ROLL: u16 = 173;
     pub const ALONG_PATH: u16 = 265;
     pub const BACKFACE: u16 = 182;
     pub const CUBE: u16 = 183;
@@ -225,6 +226,7 @@ pub struct Effects {
     pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
     pub(crate) text_path: Option<Box<super::TextPath>>,
+    pub(crate) text_roll: Option<Box<super::text_roll::Spec>>,
     pub(super) one_sided: bool,
     pub(super) cube: Option<Box<super::cube::Cube>>,
     pub(super) hides_turned_back: bool,
@@ -822,6 +824,7 @@ impl Effects {
                 | key::PHYSICS | key::BODY | key::JOINT
                 | key::PREVENTS_CAPTURE
                 | key::ALONG_PATH
+                | key::ROLL
                 | key::BACKFACE
                 | key::CUBE
                 | key::ALPHA_MORPHOLOGY
@@ -1088,6 +1091,9 @@ impl Effects {
                 key::JOINT => found.links = physics::links::Link::read_all(&fields, theme)?.map(Arc::new),
                 key::ALONG_PATH if matches!((kind, prop.value), (Kind::Text, Value::Record(_))) => {
                     found.text_path = Some(Box::new(super::TextPath::read(&fields)?));
+                }
+                key::ROLL if matches!((kind, prop.value), (Kind::Text, Value::Record(_))) => {
+                    found.text_roll = Some(Box::new(super::text_roll::Spec::read(&fields)?));
                 }
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::BACKFACE => found.one_sided = !value.truthy(),
