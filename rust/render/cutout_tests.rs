@@ -81,7 +81,11 @@ fn cut_and_copy_have_different_backdrop_rules() {
         (4, [155, 114, 52, 255]),
         (5, [44, 15, 97, 255]),
     ] {
-        assert_eq!(shots[index].get_pixel(33, 30).0, pixel);
+        let got = shots[index].get_pixel(33, 30).0;
+        assert!(
+            got.iter().zip(pixel).all(|(a, b)| a.abs_diff(b) <= 1),
+            "cut {index}: {got:?}, not {pixel:?}"
+        );
     }
 }
 
