@@ -493,7 +493,6 @@ impl<'doc> Page<'doc> {
         if self.failed {
             return Err(Error::PageFault);
         }
-        let shown = self.revision;
         match catch_unwind(AssertUnwindSafe(|| {
             self.advance(events, scrolls, surface, host)
         })) {
@@ -502,9 +501,6 @@ impl<'doc> Page<'doc> {
                 self.failed = true;
                 return Err(Error::PageFault);
             }
-        }
-        if self.revision != shown {
-            self.leave_unseen_focus(host)?;
         }
         if self.interaction.as_ref().is_some_and(|i| i.controls.holds_steps()) {
             let report = TimedInput {
@@ -953,6 +949,9 @@ impl<'doc> Page<'doc> {
                     .controls
                     .rebind_instances(captured, self.session.instances());
             }
+        }
+        if changed {
+            self.leave_unseen_focus(host)?;
         }
         Ok(())
     }
