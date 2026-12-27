@@ -9,7 +9,7 @@ use loom_runtime::{
 use std::collections::HashMap;
 
 #[derive(Default)]
-pub(crate) struct FieldLabels(HashMap<u32, Op>);
+pub struct FieldLabels(HashMap<u32, Op>);
 
 impl FieldLabels {
     pub fn read(scene: &Scene, display: &Display) -> Result<Self, Error> {
@@ -18,7 +18,7 @@ impl FieldLabels {
             matches!(
                 cmd.step,
                 Step::Control {
-                    kind: Kind::TextField,
+                    kind: Kind::TextField | Kind::SearchField,
                     ..
                 }
             )
@@ -71,7 +71,7 @@ pub(crate) fn visit_text(
         let op = match step {
             Step::Content(op @ Op::Text { .. }) => op,
             Step::Control {
-                kind: Kind::TextField,
+                kind: Kind::TextField | Kind::SearchField,
                 ..
             } => match fields.get(instance) {
                 Some(op) => op,
@@ -79,7 +79,10 @@ pub(crate) fn visit_text(
             },
             _ => continue,
         };
-        let Op::Text { frame, .. } = op else { continue };
+        let frame = match (step, op) {
+            (Step::Control {frame, ..}, _) | (_, Op::Text {frame, ..}) => frame,
+            _ => continue,
+        };
         let layer = DisplayLayer {
             element,
             instance,

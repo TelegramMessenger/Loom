@@ -13,12 +13,12 @@ parser.add_argument("out", type=Path, help="directory for build products and the
 parser.add_argument("--cases", type=int, default=60000, help="number of random patterns")
 parser.add_argument("--seed", type=int, default=360)
 parser.add_argument("--time", action="store_true")
+parser.add_argument("--swift", default="855bf720a", help="commit that still has the Swift version")
 parser.add_argument("--only", choices=["swift", "rust"], help="with --time: one side")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources" / "LoomCore"
 tests = crate.parents[1] / "Tests"
 suffix = ".exe" if os.name == "nt" else ""
 reference = out / "main.swift"
@@ -99,8 +99,11 @@ env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 swift_program = out / ("swift-reference" + suffix)
 rust_program = out / "target" / "release" / "examples" / ("compare" + suffix)
 if args.only != "rust":
+    for name in ("LoomRegex.swift", "RegexProblem.swift"):
+        shown = subprocess.run(["git", "show", f"{args.swift}:Sources/LoomCore/{name}"], cwd=crate.parents[1], check=True, capture_output=True)
+        (out / name).write_bytes(shown.stdout)
     subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-O", "-wmo", "-package-name", "loom", "-module-cache-path", str(out / "modules"),
-                    sources / "LoomRegex.swift", sources / "RegexProblem.swift", reference, "-o", swift_program], check=True, cwd=out)
+                    out / "LoomRegex.swift", out / "RegexProblem.swift", reference, "-o", swift_program], check=True, cwd=out)
 if args.only != "swift":
     subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                    env=env, check=True)

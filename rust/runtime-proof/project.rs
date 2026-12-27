@@ -5,7 +5,7 @@ use loom_runtime::{
     display::{Display, Theme},
     environment::{Answer, Environment, Fact},
     host::{Effect, Kind, Reply},
-    layout::{box_model::Size, page::PageLayout, style::flag, tree::Kind as Element},
+    layout::{box_model::Size, page::{PageLayout, TextHost}, style::flag, tree::Kind as Element},
     session::Event,
 };
 use loom_runtime::page::Snapshot;
@@ -676,6 +676,7 @@ impl Report {
         expected: usize,
         facts: &Resources,
         scale: f64,
+        measure: &mut impl TextHost,
         capture: &mut Option<&mut Capture>,
     ) -> Result<()> {
         let mut reader = Reader {
@@ -786,6 +787,7 @@ impl Report {
             page.layout.right_to_left = *rtl;
             page.row_keep = Some(4.0);
             page.theme = Theme::standard(*dark);
+            if capture.is_some() { page.theme = page.theme.with_desktop_defaults(); }
             let mut session = None;
             let mut environment = Some(facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources));
             let mut display = Display::default();
@@ -842,8 +844,12 @@ impl Report {
                             host.advance(s, &reader, host.now, &pure)?;
                             for pass in 0..16 {
                                 let prior = s.effects().len();
-                                s.show(&mut page, &mut page_layout::Cells, size)
-                                    .map_err(|e| format!("layout: {e:?}"))?;
+                                if capture.is_some() {
+                                    s.show(&mut page, measure, size)
+                                } else {
+                                    s.arrange(&mut page, measure, size)
+                                }
+                                .map_err(|e| format!("layout: {e:?}"))?;
                                 host.collect_from(s, &reader, prior)?;
                                 if host.pending.first().is_some_and(|(due, _)| *due <= host.now) {
                                     host.advance(s, &reader, host.now, &pure)?;
@@ -859,7 +865,7 @@ impl Report {
                                     now: host.now / 1000.0,
                                     reduces_motion: false,
                                 };
-                                pager_turns = page.move_scrolls(s, &mut page_layout::Cells, size, moment)
+                                pager_turns = page.move_scrolls(s, measure, size, moment)
                                     .map_err(|e| format!("scroll motion: {e:?}"))?.turns;
                             }
                             shown = true;
@@ -879,6 +885,7 @@ impl Report {
                             return Err("incomplete runtime display".into());
                         }
                         return capture(self.index, size, &Snapshot {
+                            seconds: host.now / 1000.0,
                             session_id: (self.index - at as usize) as u64 + 1,
                             revision: self.index as u64 + 1,
                             resources: 1,
@@ -899,7 +906,7 @@ impl Report {
                         s,
                         size,
                         &mut display,
-                        &mut page_layout::Cells,
+                        measure,
                     );
                     self.record(2, display_rows::difference(&want.paint, &paint));
                     let access = display_rows::spoken(&mut page, s);
@@ -920,10 +927,10 @@ impl Report {
 
 pub(super) fn run(bundle: &Path, mode: &str) -> Result<bool> {
     let path = std::env::args_os().nth(3).ok_or("expected host file")?;
-    replay(bundle, mode, Path::new(&path), 1., None)
+    replay(bundle, mode, Path::new(&path), 1., &mut page_layout::Cells, None)
 }
 
-pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, mut capture: Option<&mut Capture>) -> Result<bool> {
+pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, measure: &mut impl TextHost, mut capture: Option<&mut Capture>) -> Result<bool> {
     let bytes = std::fs::read(bundle.join("page.loomb")).map_err(|e| e.to_string())?;
     let expected: usize = std::fs::read_to_string(bundle.join("steps"))
         .map_err(|e| e.to_string())?
@@ -953,7 +960,7 @@ pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, mut ca
     let mut report = Report::default();
     while report.index < expected {
         let header = packet(&mut hosts)?;
-        report.script(&bytes, &mut stream, &header, expected, &facts, scale, &mut capture)?;
+        report.script(&bytes, &mut stream, &header, expected, &facts, scale, measure, &mut capture)?;
     }
     if expected == 0
         || stream.read(&mut [0]).map_err(|e| e.to_string())? != 0

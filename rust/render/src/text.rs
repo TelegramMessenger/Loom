@@ -115,8 +115,13 @@ pub fn place_lines(
     })
 }
 
+pub use loom_runtime::{
+    access::AccessHost,
+    identity::InstanceId,
+    session::{EvaluatedProperty, Session},
+};
 pub use loom_runtime::layout::{
     engine::TextAnswer,
-    page::{TextHost, TextItem},
+    page::{ImageItem, TextHost, TextItem},
     text::{FirstLineIndent, LineGrid},
 };

@@ -86,8 +86,10 @@ pub fn recycle() {
     VISIBLE.set(true);
     LOST.set(false);
     HOLD.set(false);
-    text::reset();
-    media::reset();
+    if !cfg!(feature = "capture") || std::env::var_os("LOOM_CAPTURE_RETAIN_RESOURCES").is_none() {
+        text::reset();
+        media::reset();
+    }
     glass::reset();
     shader::reset();
     field::reset();

@@ -2,6 +2,10 @@ use super::*;
 use loom_raster_3d::Light;
 pub struct Driver {
     pub scene: Scene,
+    pub(crate) materials: std::collections::HashMap<u64, document::material::MaterialProgram>,
+    pub raster_size: Option<[usize; 2]>,
+    pub(crate) sprites: std::collections::HashMap<u64, document::shaders::Sprites>,
+    pub(crate) clouds: std::collections::HashMap<u64, document::particles::Cloud>,
     trust: Trust,
     pub(crate) resources: std::collections::HashMap<u32, std::sync::Arc<ModelResource>>,
     pub camera: GameCamera,
@@ -38,6 +42,10 @@ impl Driver {
     pub const MAX_SCENES: usize = 4;
     pub fn new(trust: Trust) -> Self {
         Self {
+            materials: Default::default(),
+            sprites: Default::default(),
+            raster_size: None,
+            clouds: Default::default(),
             scene: Scene::new(trust),
             trust,
             resources: Default::default(),
@@ -230,7 +238,33 @@ impl Driver {
         } else {
             None
         };
-        let lively = snapshot.moving || snapshot.tweening || !self.camera.settled || sprites_active;
+        if !self.materials.is_empty() {
+            let viewport = self
+                .raster_size
+                .unwrap_or_else(|| size.map(|v| (v as usize).clamp(1, 1024)));
+            for (item, slot) in picture.instances.iter_mut().zip(&self.picture.slots) {
+                let Some(key) = snapshot.at(*slot).and_then(|(id, _)| snapshot.key(id)) else {
+                    continue;
+                };
+                if let Some(program) = self.materials.get(&key) {
+                    item.surface.shader =
+                        program.prepare(item.transform, &picture.view, viewport, self.time);
+                }
+            }
+        }
+        document::shaders::draw(&self.sprites, &snapshot, picture, size, self.raster_size);
+        let particles_active = document::particles::draw(
+            &self.clouds,
+            &snapshot,
+            picture,
+            self.trust,
+            self.wind.map(|v| v * self.phases.gust as f32),
+        );
+        let lively = particles_active
+            || snapshot.moving
+            || snapshot.tweening
+            || !self.camera.settled
+            || sprites_active;
         self.panels.compose(&snapshot, size, layout, picture);
         Frame {
             panels: &self.panels.views,

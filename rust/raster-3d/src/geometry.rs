@@ -271,6 +271,7 @@ pub(crate) struct Frame {
     flat_color: Option<u32>,
     discarded: usize,
     pub surfaces: Vec<Surface>,
+    pub samples: Vec<Option<crate::shader::Samples>>,
     pub bands: Vec<Vec<u32>>,
     references: usize,
     cache: GeometryCache,
@@ -352,6 +353,7 @@ impl Frame {
             && scene.instances.len() <= 20_000
             && scene.instances.iter().all(|i| {
                 i.mesh.0.model.is_none()
+                    && i.surface.shader.is_none()
                     && i.surface.glyph.is_none()
                     && i.surface.coverage == Coverage::Opaque
                     && !i.mesh.indices().is_empty()
@@ -491,6 +493,7 @@ impl Frame {
                 }
             }
         }
+        self.prepare_shaders();
         self.first_panel = self.triangles.len();
         self.add_panels(scene)?;
         self.first_emission = self.triangles.len();

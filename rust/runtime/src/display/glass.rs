@@ -9,6 +9,7 @@ pub struct GlassTints {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassStyle {
+    pub lens: bool,
     pub dark: bool,
     pub follows_system: bool,
     pub radius: Option<f64>,

@@ -104,20 +104,22 @@ impl Batch<'_> {
         children: &[super::Command],
         opacity: f64,
     ) -> bool {
-        if opacity != 1.
-            || transform.a != 1.
-            || transform.b != 0.
-            || transform.c != 0.
-            || transform.d != 1.
-        {
+        let translation = |t: Affine| t.a == 1. && t.b == 0. && t.c == 0. && t.d == 1.;
+        if opacity != 1. || !translation(transform) {
             return false;
         }
         let scale = super::stage(|stage| f64::from(stage.scale));
-        (transform.tx * scale).fract() == 0.
-            && (transform.ty * scale).fract() == 0.
-            && children
-                .iter()
-                .all(|c| matches!(c, super::Command::Quad(_) | super::Command::Shadow(_)))
+        let aligned = (transform.tx * scale).fract() == 0. && (transform.ty * scale).fract() == 0.;
+        children.iter().all(|c| match c {
+            super::Command::Quad(_) | super::Command::Shadow(_) => aligned,
+            super::Command::Path(_) => true,
+            super::Command::Group { layer, .. } => match self.list.layers.get(*layer as usize) {
+                Some(super::super::Layer::Transform(t)) => translation(*t),
+                Some(super::super::Layer::Clip(_)) => aligned,
+                _ => false,
+            },
+            _ => false,
+        })
     }
 }
 

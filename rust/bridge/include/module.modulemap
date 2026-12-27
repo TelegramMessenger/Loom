@@ -1,10 +1,14 @@
 module CLoomBridge {
     header "loom_bridge.h"
     header "loom_ascii_3d.h"
+    header "loom_charts.h"
     header "loom_physics.h"
     header "loom_picture.h"
     header "loom_radial.h"
+    header "loom_regex.h"
     header "loom_spelling.h"
     header "loom_page.h"
+    header "loom_vectors.h"
+    header "loom_text_tools.h"
     export *
 }

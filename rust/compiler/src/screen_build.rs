@@ -1,3 +1,6 @@
+mod folder;
+pub use folder::FolderResult;
+
 use crate::{Record, Value};
 use std::collections::HashMap;
 
@@ -19,9 +22,12 @@ impl Input {
 }
 
 pub fn digest(text: &str) -> String {
-    let hash =
-        text.bytes().fold(0xcbf29ce484222325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3));
+    let hash = digest_bytes(0xcbf29ce484222325, text.as_bytes());
     format!("{hash:x}")
+}
+
+fn digest_bytes(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3))
 }
 
 pub fn cache_inputs(inputs: Vec<Input>) -> Vec<Input> {
@@ -54,6 +60,16 @@ impl ScreenHeader {
         Self { id: id.into(), requires: names("requires"), libraries: names("libraries") }
     }
 
+    fn value(&self) -> Value {
+        let mut fields = vec![("id".into(), self.id.as_str().into())];
+        for (key, values) in [("libraries", &self.libraries), ("requires", &self.requires)] {
+            if !values.is_empty() {
+                fields.push((key.into(), Value::list(values.iter().map(|name| name.as_str().into()).collect())));
+            }
+        }
+        Value::Record(Record::from_pairs(fields))
+    }
+
     pub fn manifest(headers: &[Self]) -> Vec<u8> {
         let mut headers: Vec<_> = headers.iter().collect();
         headers.sort_by(|a, b| loom_strings::order(&a.id, &b.id));
@@ -62,24 +78,7 @@ impl ScreenHeader {
             if index != 0 {
                 out.push(',');
             }
-            out.push_str("{\"id\":");
-            crate::json::write_string(&header.id, &mut out);
-            for (key, values) in [("libraries", &header.libraries), ("requires", &header.requires)] {
-                if values.is_empty() {
-                    continue;
-                }
-                out.push(',');
-                crate::json::write_string(key, &mut out);
-                out.push_str(":[");
-                for (index, value) in values.iter().enumerate() {
-                    if index != 0 {
-                        out.push(',');
-                    }
-                    crate::json::write_string(value, &mut out);
-                }
-                out.push(']');
-            }
-            out.push('}');
+            crate::json::write_value(&header.value(), &mut out);
         }
         out.push(']');
         out.into_bytes()

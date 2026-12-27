@@ -1,11 +1,23 @@
+pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
     list::{Error, MAX_COMMANDS, Picture, Revision, TextLine},
     runtime::{Align, DisplayLayer, Op, Rgba},
 };
 use loom_runtime::{
-    identity::InstanceId, model::Value, page::Snapshot, session::EvaluatedProperty, values::Values,
+    identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
 };
+
+pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, frame: Frame, images: &[Picture]) -> Option<Frame> {
+    use loom_runtime::layout::tree::{Kind, bit};
+    match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
+        Kind::SearchField if !images.is_empty() => Some(crate::search_field::SearchField::clip(
+            layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), images,
+        )),
+        Kind::TextField | Kind::SearchField => Some(frame),
+        _ => None,
+    }
+}
 
 pub struct TextRequest<'a> {
     pub identity: InstanceId,
@@ -20,6 +32,51 @@ pub struct TextRequest<'a> {
     pub color: Rgba,
     pub alignment: Align,
     pub natural: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct TextPlace {
+    pub inner: Frame,
+    pub color: Rgba,
+    pub alignment: Align,
+    pub natural: bool,
+}
+
+pub fn requested<T>(
+    session: &Session<'_>,
+    instance: u32,
+    properties: &[EvaluatedProperty],
+    text: String,
+    spans: Value,
+    place: TextPlace,
+    visit: impl FnOnce(TextRequest<'_>) -> T,
+) -> Result<T, Error> {
+    let item = session.instances().get(instance as usize).ok_or(Error::Index)?;
+    let style = properties
+        .iter()
+        .rev()
+        .find(|p| p.key == 67 && p.action.is_none())
+        .map_or(Value::Null, |p| p.value);
+    let font = crate::page_font::PageFont::read(session, instance)?;
+    session
+        .values()
+        .with_markdown_runs(style, text, spans, |text, spans, span_values| {
+            visit(TextRequest {
+                identity: item.identity,
+                instance,
+                text,
+                spans,
+                properties,
+                font,
+                span_values,
+                values: session.values(),
+                inner: place.inner,
+                color: place.color,
+                alignment: place.alignment,
+                natural: place.natural,
+            })
+        })
+        .map_err(|_| Error::Resource)
 }
 
 impl TextRequest<'_> {
@@ -44,13 +101,42 @@ impl TextBackground {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct QuoteBox {
+    pub frame: Frame,
+    pub fill: u32,
+    pub color: u32,
+    pub header: Option<u32>,
+}
+
 pub struct TextOutput<'a> {
+    quote: &'a mut Option<QuoteBox>,
     backgrounds: &'a mut Vec<TextBackground>,
+    spoilers: &'a mut Vec<Frame>,
     lines: &'a mut Vec<TextLine>,
     pictures: &'a mut Vec<Picture>,
 }
 
 impl TextOutput<'_> {
+    pub fn quote(&mut self, quote: QuoteBox) -> Result<(), Error> {
+        if !crate::list::frame_ok(quote.frame) {
+            return Err(Error::Geometry);
+        }
+        *self.quote = Some(quote);
+        Ok(())
+    }
+
+    pub fn spoiler(&mut self, frame: Frame) -> Result<(), Error> {
+        if !crate::list::frame_ok(frame) {
+            return Err(Error::Geometry);
+        }
+        if self.spoilers.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        self.spoilers.push(frame);
+        Ok(())
+    }
+
     pub fn background(&mut self, background: TextBackground) -> Result<(), Error> {
         if !background.valid() { return Err(Error::Geometry); }
         if self.backgrounds.len() >= MAX_COMMANDS { return Err(Error::Limit); }
@@ -86,12 +172,15 @@ struct Entry {
     lines: TableRange,
     pictures: TableRange,
     backgrounds: TableRange,
+    spoilers: TableRange,
+    quote: Option<QuoteBox>,
 }
 
 #[derive(Default)]
 pub struct PageText {
     revision: Option<Revision>,
     backgrounds: Vec<TextBackground>,
+    spoilers: Vec<Frame>,
     entries: Vec<Entry>,
     lines: Vec<TextLine>,
     pictures: Vec<Picture>,
@@ -113,6 +202,14 @@ impl PageText {
         s: &Snapshot<'_, '_>,
         mut shape: impl FnMut(TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
     ) -> Result<bool, Error> {
+        self.prepare_layers(s, |_, _, request, output| shape(request, output))
+    }
+
+    pub fn prepare_layers(
+        &mut self,
+        s: &Snapshot<'_, '_>,
+        mut shape: impl FnMut(&DisplayLayer, Option<FieldLines>, TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         let stamp = Revision::from(s);
         if self.revision == Some(stamp) {
             return Ok(false);
@@ -120,6 +217,7 @@ impl PageText {
         self.revision = None;
         self.entries.clear();
         self.backgrounds.clear();
+        self.spoilers.clear();
         self.lines.clear();
         self.pictures.clear();
         crate::scene_content::visit_text(s.display, |layer, op| {
@@ -151,14 +249,15 @@ impl PageText {
             .map_err(|_| Error::Resource)?
             {
                 let empty = TableRange { start: 0, count: 0 };
-                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty });
+                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty, spoilers: empty, quote: None });
                 return Ok(());
             }
             let field =
                 loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
                     .map_err(|_| Error::Resource)?;
+            let field_lines = field.as_ref().and_then(|label| label.lines);
             let (text, spans, inner) = if let Some(field) = field {
-                (field.text, Value::Null, frame)
+                (field.text, Value::Null, field.frame)
             } else if s.layout.layout.tree.n(layer.element).kind
                 == loom_runtime::layout::tree::Kind::TextField
             {
@@ -180,41 +279,36 @@ impl PageText {
                     },
                 )
             };
-            let style = props.iter().rev().find(|p| p.key == 67 && p.action.is_none())
-                .map_or(Value::Null, |p| p.value);
             let lines = self.lines.len();
             let pictures = self.pictures.len();
             let backgrounds = self.backgrounds.len();
-            let font = crate::page_font::PageFont::read(s.session, layer.instance)?;
-            s.session.values().with_markdown_runs(style, text, spans, |text, spans, span_values| {
-                let request = TextRequest {
-                    identity: item.identity,
-                    instance: layer.instance,
-                    text,
-                    spans,
-                    properties: props,
-                    font,
-                    span_values,
-                    values: s.session.values(),
-                    inner,
-                    color,
-                    alignment: align,
-                    natural: s.layout.paint(layer.element).natural,
-                };
+            let spoilers = self.spoilers.len();
+            let mut quote = None;
+            let place = TextPlace {
+                inner,
+                color,
+                alignment: align,
+                natural: s.layout.paint(layer.element).natural,
+            };
+            requested(s.session, layer.instance, props, text, spans, place, |request| {
                 shape(
-                    request,
+                    layer, field_lines, request,
                     &mut TextOutput {
                         backgrounds: &mut self.backgrounds,
+                        spoilers: &mut self.spoilers,
+                        quote: &mut quote,
                         lines: &mut self.lines,
                         pictures: &mut self.pictures,
                     },
                 )
-            }).map_err(|_| Error::Resource)??;
+            })??;
             self.entries.push(Entry {
                 instance: layer.instance,
                 lines: appended(lines, self.lines.len())?,
                 pictures: appended(pictures, self.pictures.len())?,
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
+                spoilers: appended(spoilers, self.spoilers.len())?,
+                quote,
             });
             Ok(())
         })?;
@@ -240,6 +334,12 @@ impl PageText {
     }
     pub fn backgrounds(&self, layer: &DisplayLayer) -> Result<&[TextBackground], Error> {
         self.entry(layer)?.backgrounds.slice(&self.backgrounds).ok_or(Error::Index)
+    }
+    pub fn quote(&self, layer: &DisplayLayer) -> Result<Option<QuoteBox>, Error> {
+        Ok(self.entry(layer)?.quote)
+    }
+    pub fn spoilers(&self, layer: &DisplayLayer) -> Result<&[Frame], Error> {
+        self.entry(layer)?.spoilers.slice(&self.spoilers).ok_or(Error::Index)
     }
     pub fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         self.entry(layer)?

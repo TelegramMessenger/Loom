@@ -9,7 +9,7 @@ use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
-use crate::display::{EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, MotionLimits, Movers, Paint, Pose, Theme};
+use crate::display::{EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, MotionLimits, Movers, Paint, Pose, Reach, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
@@ -122,11 +122,34 @@ pub struct TextItem<'a> {
 }
 
 pub trait TextHost {
+    fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer;
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, _: Values<'_>, _: &[EvaluatedProperty]) -> TextAnswer {
         self.text(item, width)
     }
     fn image(&mut self, name: &str) -> Size;
+    fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _spans: Value) -> TextAnswer {
+        self.styled_text(item, width, session.values(), props)
+    }
+    fn page_image(&mut self, item: ImageItem<'_>, _: &Session<'_>) -> Size {
+        self.image(item.name)
+    }
+    fn text_broke(&mut self, _: InstanceId) -> Option<bool> {
+        None
+    }
+    fn first_baseline(&mut self, _: InstanceId) -> Option<f64> {
+        None
+    }
+    fn field_baseline(&mut self, _: &Session<'_>, _instance: u32, _height: f64) -> Option<f64> {
+        None
+    }
+}
+
+pub struct ImageItem<'a> {
+    pub name: &'a str,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub instance: u32,
 }
 
 pub struct PageLayout {
@@ -142,8 +165,10 @@ pub struct PageLayout {
     pub(super) scratch: ScrollScratch,
     serial: u64,
     pub(crate) paints: Vec<Paint>,
-    pub(crate) reaches: Vec<[f32; 4]>,
+    pub(crate) reaches: Vec<Reach>,
+    pub(crate) turn: u64,
     pub(crate) effects: EffectTable,
+    pub(crate) segment_widths: Map<u32, Vec<f64>>,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
@@ -195,6 +220,7 @@ impl Default for PageLayout {
             paints: Vec::new(),
             reaches: Vec::new(),
             effects: EffectTable::default(),
+            segment_widths: Map::default(),
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
@@ -202,6 +228,7 @@ impl Default for PageLayout {
             pinned: Vec::new(),
             structural_animation: 0.0,
             limits: MotionLimits::TRUSTED,
+            turn: 0,
             poses: Map::default(),
             pictures: 0,
             root: NIL,
@@ -280,7 +307,7 @@ fn describe(
     let mut legend = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
-    let mut has_effects = matches!(kind, Kind::Slider | Kind::Progress);
+    let mut has_effects = matches!(kind, Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::Segments);
     let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
@@ -294,6 +321,7 @@ fn describe(
             paint.apply(theme, prop.key, v);
         }
         match prop.key {
+            227 if kind == Kind::SearchField => style.set_flag(flag::BARE_SEARCH, v.truthy()),
             51 => transition = if let Value::String(id) = prop.value { Some(id) } else { None },
             VALUE => value = v.double().unwrap_or(0.0),
             BINDING => {
@@ -539,6 +567,7 @@ impl PageLayout {
         width: f64,
     ) -> Result<Size> {
         let mut measurer = PageMeasurer {
+            segment_widths: None,
             session,
             bound: &self.bound,
             host,
@@ -894,6 +923,7 @@ impl PageLayout {
             self.keys.remove(&e);
             self.poses.remove(&e);
             self.effects.remove(&e);
+            self.segment_widths.remove(&e);
             self.movers.forget(e);
             self.row_flights.retain(|row| row.element() != e);
             self.matching.forget(e);
@@ -956,7 +986,13 @@ impl PageLayout {
             let owns = next.effects.as_ref().is_some_and(|effects| effects.motions.is_some());
             self.record(e, owns);
         }
-        let clipped = std::mem::replace(&mut self.paints[e as usize], next.paint).clips;
+        let tree = &self.layout.tree;
+        let paint = &mut self.paints[e as usize];
+        let was_reached = tree.n(e).has(bit::REACHED);
+        let repaints = was_reached && *paint != next.paint;
+        let clips = paint.clips != next.paint.clips;
+        let lifts = paint.depth != next.paint.depth;
+        *paint = next.paint;
         let still = next.pose.is_still();
         let old = if still { self.poses.remove(&e) } else { self.poses.insert(e, next.pose) };
         let mut spreads = old != (!still).then_some(next.pose);
@@ -998,8 +1034,12 @@ impl PageLayout {
                 }
             }
         }
-        if hides || spreads || clipped != next.paint.clips {
+        if hides || spreads || clips {
             tree.forget_reach(e);
+        }
+        if lifts && tree.n(e).parent != NIL {
+            let parent = tree.n(e).parent;
+            tree.forget_reach(parent);
         }
         if kind == Kind::HScroll || kind == Kind::Scroll {
             let pager = tree.is_pager(e);
@@ -1017,6 +1057,9 @@ impl PageLayout {
                 tree.forget_laid(e);
             }
             tree.mark(e, true, change);
+        }
+        if repaints || was_reached && restyled {
+            self.repaint(e);
         }
         Ok(())
     }
@@ -1113,6 +1156,7 @@ impl PageLayout {
             return Err(Error::InvalidReference);
         }
         let mut measure = PageMeasurer {
+            segment_widths: Some(&mut self.segment_widths),
             session,
             bound: &self.bound,
             host,
@@ -1132,6 +1176,7 @@ impl PageLayout {
 }
 
 struct PageMeasurer<'a, 'd, H> {
+    segment_widths: Option<&'a mut Map<u32, Vec<f64>>>,
     session: &'a Session<'d>,
     bound: &'a [Bound],
     host: &'a mut H,
@@ -1149,24 +1194,42 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
         (index, props.unwrap_or_default())
     }
 
+    fn identity(&self, e: u32) -> Option<InstanceId> {
+        let index = self.bound[e as usize].instance;
+        self.session.instances().get(index as usize).map(|i| i.identity)
+    }
+
     fn answer(&mut self, e: u32, max_width: f64) -> Result<TextAnswer> {
         let (instance, props) = self.properties(e);
         let values = self.session.values();
         let line_limit = last(props, &[LINE_LIMIT]).and_then(|v| values.integer(v));
         let kind = Kind::from_code(self.session.instances()[instance as usize].kind);
-        let (text, _) = content(values, kind.unwrap_or(Kind::Group), props)?;
-        Ok(self.host.styled_text(
+        let (text, spans) = content(values, kind.unwrap_or(Kind::Group), props)?;
+        Ok(self.host.page_text(
             TextItem {
                 text: &text,
                 line_limit: line_limit.unwrap_or(0),
                 instance,
             },
-            max_width, values, props,
+            max_width, self.session, props, spans,
         ))
     }
 }
 
 impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
+    fn control(&mut self, tree: &Tree, e: u32, max_width: f64) -> Option<Size> {
+        if tree.n(e).kind != Kind::Segments { return None; }
+        let (_, props) = self.properties(e);
+        let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
+        let widths = self.segment_widths.as_mut()?.entry(e).or_default();
+        widths.clear();
+        for label in &titles.labels {
+            widths.push(self.host.segment_width(label, titles.font_size())?);
+        }
+        let mut measured = widths.iter().copied();
+        titles.measure(tree.style(e), max_width, |_, _| measured.next())
+    }
+
     fn text(&mut self, _: &Tree, e: u32, max_width: f64) -> TextAnswer {
         self.answer(e, max_width).unwrap_or_else(|error| {
             self.failure.get_or_insert(error);
@@ -1177,11 +1240,33 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         })
     }
 
-    fn image(&mut self, _: &Tree, e: u32) -> Size {
-        let (_, props) = self.properties(e);
+    fn text_broke(&mut self, _: &Tree, e: u32) -> Option<bool> {
+        self.host.text_broke(self.identity(e)?)
+    }
+
+    fn first_baseline(&mut self, _: &Tree, e: u32) -> Option<f64> {
+        self.host.first_baseline(self.identity(e)?)
+    }
+
+    fn field_baseline(&mut self, _: &Tree, e: u32, height: f64) -> Option<f64> {
+        self.host.field_baseline(self.session, self.bound[e as usize].instance, height)
+    }
+
+    fn image(&mut self, tree: &Tree, e: u32) -> Size {
+        let (instance, props) = self.properties(e);
         let name = last(props, &[IMAGE]).map(|v| self.session.values().text(v));
+        let style = tree.style(e);
+        let given = |side: f64| side.is_finite().then_some(side);
         match name.transpose() {
-            Ok(name) => self.host.image(name.as_deref().unwrap_or("")),
+            Ok(name) => self.host.page_image(
+                ImageItem {
+                    name: name.as_deref().unwrap_or(""),
+                    width: given(style.width),
+                    height: given(style.height),
+                    instance,
+                },
+                self.session,
+            ),
             Err(error) => {
                 self.failure.get_or_insert(error);
                 Size::default()

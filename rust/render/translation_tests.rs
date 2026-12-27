@@ -1,6 +1,8 @@
 #[test]
 fn translated_rounded_stroke_keeps_its_edge_pixels() {
-    use super::super::super::{BoxShape, Capture, Command, DisplayList, Frame, Layer, Quad, Revision};
+    use super::super::super::{
+        BoxShape, Capture, Command, DisplayList, Frame, Layer, Quad, Revision,
+    };
     use loom_render::geometry::Affine;
 
     for scale in [1., 2.] {

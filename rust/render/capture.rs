@@ -5,14 +5,20 @@ use gpui::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-struct Page(Rc<RefCell<Presenter>>);
+struct Page(Rc<RefCell<Presenter>>, Option<u32>);
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let presenter = self.0.clone();
+        let background = self.1;
         canvas(
             |_, _, _| (),
-            move |_, _, window, app| presenter.borrow_mut().paint(window, app),
+            move |bounds, _, window, app| {
+                if let Some(color) = background {
+                    window.paint_quad(gpui::fill(bounds, gpui::rgba(color)));
+                }
+                presenter.borrow_mut().paint(window, app)
+            },
         )
         .size_full()
     }
@@ -23,10 +29,20 @@ pub struct Capture {
     handle: Option<AnyWindowHandle>,
     presenter: Rc<RefCell<Presenter>>,
     surface: Surface,
+    background: Option<u32>,
 }
 
 impl Capture {
     pub fn open(width: f32, height: f32, scale: f32) -> Result<Self, Error> {
+        Self::open_on(width, height, scale, None)
+    }
+
+    pub fn open_on(
+        width: f32,
+        height: f32,
+        scale: f32,
+        background: Option<u32>,
+    ) -> Result<Self, Error> {
         let surface = Surface {
             width,
             height,
@@ -43,6 +59,7 @@ impl Capture {
             handle: None,
             presenter: Rc::new(RefCell::new(Presenter::default())),
             surface,
+            background,
         })
     }
 
@@ -53,6 +70,7 @@ impl Capture {
     ) -> Result<AnyWindowHandle, Error> {
         let presenter = self.presenter.clone();
         let surface = self.surface;
+        let background = self.background;
         let mut result = Ok(());
         let mut effects = false;
         let handle = self
@@ -71,7 +89,7 @@ impl Capture {
                         .borrow_mut()
                         .update(initial, revision, input)
                         .map(|_| ());
-                    app.new(|_| Page(presenter))
+                    app.new(|_| Page(presenter, background))
                 },
             )
             .map_err(|_| Error::Surface)?

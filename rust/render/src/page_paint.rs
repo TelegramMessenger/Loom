@@ -14,6 +14,7 @@ pub struct MediaSlot<'a> {
     pub identity: loom_runtime::identity::InstanceId,
     pub source: std::borrow::Cow<'a, str>,
     pub playback: Value,
+    pub mode: std::borrow::Cow<'a, str>,
 }
 
 pub struct ImageRequest<'a> {
@@ -137,6 +138,71 @@ impl<'a> PagePaint<'a> {
         })
     }
 
+    pub fn presented_media<'s>(
+        &'s self,
+        layout: &'s PageLayout,
+        display: &'s crate::runtime::Display,
+    ) -> impl Iterator<Item = Result<(DisplayLayer, MediaSlot<'a>), Error>> + 's {
+        let scene = display.drawing();
+        let commands = scene.into_iter().flat_map(|drawing| &drawing.commands);
+        let shown = commands.filter_map(move |command| {
+            let crate::drawing::Step::Control {
+                kind: Kind::Media,
+                frame,
+            } = command.step
+            else {
+                return None;
+            };
+            let layer = DisplayLayer {
+                element: command.element,
+                instance: command.instance,
+                frame,
+                clip: frame,
+                opacity: 1.,
+                ops: 0,
+            };
+            self.media_slot(&layer)
+                .transpose()
+                .map(|s| s.map(|slot| (layer, slot)))
+        });
+        let flat = display.layers.iter().take(if scene.is_none() {
+            display.layers.len()
+        } else {
+            0
+        });
+        shown.chain(flat.filter(|l| l.opacity > 0.).filter_map(move |layer| {
+            self.visible_media_slot(layout, layer)
+                .transpose()
+                .map(|s| s.map(|slot| (*layer, slot)))
+        }))
+    }
+
+    pub fn visible_media_slot(
+        &self,
+        layout: &PageLayout,
+        layer: &DisplayLayer,
+    ) -> Result<Option<MediaSlot<'a>>, Error> {
+        let Some(slot) = self.media_slot(layer)? else {
+            return Ok(None);
+        };
+        let nodes = &layout.layout.tree.nodes;
+        let mut element = layer.element;
+        for _ in 0..nodes.len() {
+            let parent = nodes.get(element as usize).ok_or(Error::Index)?.parent;
+            if parent == loom_runtime::layout::tree::NIL {
+                return Ok(Some(slot));
+            }
+            if parent as usize >= nodes.len() {
+                return Err(Error::Index);
+            }
+            if layout.paint(parent).opacity <= 0. {
+                return Ok(None);
+            }
+            element = parent;
+        }
+        Err(Error::Index)
+    }
+
     pub fn media_slot(&self, layer: &DisplayLayer) -> Result<Option<MediaSlot<'a>>, Error> {
         let instance = self
             .instances
@@ -155,6 +221,7 @@ impl<'a> PagePaint<'a> {
                 image
             },
             playback: last(props, 170),
+            mode: self.text(last(props, 126))?,
         }))
     }
 
@@ -301,6 +368,23 @@ pub(crate) fn visible_ops(
         .map_or(!display.ops.is_empty(), |l| l.ops != 0)
     {
         return Err(Error::Index);
+    }
+    if let Some(scene) = display.drawing() {
+        for command in &scene.commands {
+            if let loom_runtime::display::Step::Content(op) = command.step {
+                let frame = op.frame();
+                let layer = DisplayLayer {
+                    element: command.element,
+                    instance: command.instance,
+                    frame,
+                    clip: frame,
+                    opacity: 1.,
+                    ops: 0,
+                };
+                visit(&layer, op)?;
+            }
+        }
+        return Ok(());
     }
     for (i, layer) in display.layers.iter().enumerate() {
         let end = display

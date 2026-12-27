@@ -2,7 +2,7 @@ use super::mask::MaskOperand;
 use super::affine::Affine;
 use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
 use super::motion::{FRAME, Shown, ShownShadow, Stage, Tone, Turn};
-use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, crossing, empty};
+use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, Reach, crossing, empty};
 use super::paint::Paint;
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
@@ -56,6 +56,7 @@ pub enum Effect {
     Project { matrix: u32, anchor: [f64; 2] },
     AlphaFilter(u32),
     Replicate { copies: super::Replicas, frame: Frame },
+    Composite(Frame),
     Mix(Mixing),
     Opacity(f64),
     Blur(f64),
@@ -104,6 +105,10 @@ pub struct Scene {
     pub patterns: Vec<Pattern>,
     pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
+    spinners: Map<InstanceId, super::spinner::Spinner>,
+    rings: Map<InstanceId, super::infinite::Motion>,
+    pub(super) strips: Map<InstanceId, super::segments::Strip>,
+    toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
@@ -137,6 +142,14 @@ impl Scene {
             }
         }
         &self.mask_bands
+    }
+
+    pub fn glass_tint(&self, style: super::GlassStyle) -> Option<Rgba> {
+        style.shown_tint(self.glass_tints)
+    }
+
+    pub fn allows_lenses(&self) -> bool {
+        !self.reduced_transparency
     }
 
     pub fn set_glass_tints(&mut self, tints: super::GlassTints) {
@@ -228,6 +241,35 @@ impl Pen<'_> {
         let clock = self.into.clocks.entry(id).or_default();
         clock.drawn = true;
         clock
+    }
+
+    pub(super) fn ring(&mut self, id: InstanceId) -> &mut super::infinite::Motion {
+        self.into.rings.entry(id).or_default()
+    }
+
+    fn path_glass(&mut self, path: u32, frame: Frame, even_odd: bool, glass: super::GlassStyle, theme: &super::Theme) {
+        let tint = glass.shown_tint(self.into.glass_tints);
+        let fill = super::glass_fill(theme, glass.dark, tint, glass.strength, self.into.reduced_transparency);
+        let stroke = glass.border.then_some(Stroke {
+            width: 0.5, color: if glass.dark { [1., 1., 1., 0.12] } else { [0., 0., 0., 0.06] },
+            dash: TableRange::default(), phase: 0., trim: None, cap: Cap::Butt, join: Join::Miter,
+        });
+        let start = self.into.commands.len() as u32;
+        self.put(Step::Path { path, frame, fits: true, fill: Some(fill), even_odd, stroke });
+        self.into.glass.push((TableRange { start, count: 1 }, glass));
+    }
+
+    pub(super) fn store_path(&mut self, path: String) -> u32 {
+        let index = self.into.paths.len() as u32;
+        self.into.paths.push(path.into());
+        index
+    }
+
+    pub(super) fn toggle_position(&mut self, id: InstanceId, on: bool, now: Option<f64>) -> f64 {
+        let position = self.into.toggle_positions.entry(id).or_insert_with(|| super::toggle::Position::new(on));
+        let (place, moving) = position.update(on, now);
+        if moving { self.again(FRAME); }
+        place
     }
 
     pub(super) fn screen(&self) -> [f64; 2] {
@@ -417,10 +459,14 @@ impl PageLayout {
         }
         into.shown = shown;
         into.begin_wallpapers();
+        into.spinners.retain(|_, spinner| std::mem::take(&mut spinner.drawn));
+        into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
+        into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
+        into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
-            self.reaches.resize(self.paints.len(), [0.0; 4]);
+            self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
@@ -560,6 +606,10 @@ impl PageLayout {
         Some((self.effects.get(&element)?.gradient.as_ref()?, &self.theme))
     }
 
+    pub fn moves(&self, element: u32) -> bool {
+        self.movers.shown(element).is_some()
+    }
+
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();
@@ -614,7 +664,7 @@ impl Traversal<'_> {
             Self::Layout(page) => page.reaches_into(e, clip, origin),
             Self::Displayed(page) => {
                 if !page.layout.tree.n(e).has(bit::REACHED) { return true }
-                let [left, top, right, bottom] = page.reaches[e as usize].map(f64::from);
+                let [left, top, right, bottom] = page.reaches[e as usize].sides.map(f64::from);
                 let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
                 !(right < x || bottom < y || left > x + clip.width || top > y + clip.height)
             }
@@ -741,8 +791,11 @@ impl Traversal<'_> {
             height: frame.height + 2.0 * spread,
         };
         let seen = !transparent && !empty(wide) && !empty(crossing(wide, clip));
+        let bare = kind == Kind::SearchField && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
-            self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
+            if !bare {
+                self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
+            }
             if let Some(effects) = effects {
                 pen.into.guarded |= effects.guarded;
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
@@ -774,6 +827,9 @@ impl Traversal<'_> {
                 pen.open(Effect::Replicate { copies, frame });
                 next = all_source();
             }
+            if !transparent && self.holds_cut(e, 0) {
+                pen.open(Effect::Composite(crossing(frame, clip)));
+            }
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
             let outer = self.scrolled();
@@ -796,7 +852,7 @@ impl Traversal<'_> {
             mask_scope = Scope {clip, ..inner};
         }
         pen.close(body);
-        if seen {
+        if seen && !bare {
             self.edge(e, kind, &paint, effects, shell, shown.map(|shown| shown.edge.color), &mut pen);
         }
         if let Some((group, MaskKind::Content)) = stencil {
@@ -812,6 +868,14 @@ impl Traversal<'_> {
         {
             pen.into.moving_masks.push(group);
         }
+    }
+
+    fn holds_cut(&self, e: u32, depth: usize) -> bool {
+        depth < MAX_DEPTH && self.layout.tree.children(e).iter().any(|&child| {
+            let mixing = self.effects.get(&child).and_then(|fx| fx.mixing);
+            matches!(mixing, Some(Mixing::Copy | Mixing::SourceOut | Mixing::DestinationOut))
+                || self.layout.tree.n(child).kind.transparent() && self.holds_cut(child, depth + 1)
+        })
     }
 
     fn show_children(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
@@ -951,8 +1015,8 @@ impl PageLayout {
                 stroke(effects, paint.border, color, dash)
             });
             let index=pen.into.paths.len() as u32;
-            pen.into.paths.push(path.clone());
-            pen.put(Step::Path {
+            pen.into.paths.push(self.movers.shown_path(pen.element).unwrap_or(path).clone());
+            let outline = Step::Path {
                 path:index,
                 frame: shell.frame,
                 fits: !effects.original_size,
@@ -962,7 +1026,14 @@ impl PageLayout {
                 },
                 even_odd: effects.even_odd,
                 stroke,
-            });
+            };
+            if let Some(glass) = effects.glass {
+                if glass.lens { pen.put(outline); }
+                pen.path_glass(index, shell.frame, effects.even_odd, glass, theme);
+                if !glass.lens { pen.put(outline); }
+            } else {
+                pen.put(outline);
+            }
             return;
         }
         if let Some(glass) = effects.and_then(|e| e.glass) {
@@ -1107,8 +1178,38 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if let Some(titles) = self.effects.get(&e).and_then(|fx| fx.segments.as_deref()) {
+            let strip = pen.into.strips.entry(self.identity(e)).or_default();
+            if let Some(widths) = self.segment_widths.get(&e).filter(|w| w.len() == titles.labels.len()) {
+                strip.place(titles, frame, self.layout.tree.n(e).has(bit::RTL), widths);
+            }
+            if strip.update(titles, self.movers.loops()) { pen.again(FRAME); }
+        }
+        if kind == Kind::Spinner {
+            let spinner = pen.into.spinners.entry(self.identity(e)).or_default();
+            let moving = self.movers.loops().is_some();
+            let now = spinner.sample(self.movers.time.unwrap_or(0.), !moving);
+            let color = self.theme.color(paint.foreground.or(paint.tint), "text");
+            return super::spinner::fins(super::list::inset(frame, self.insets(e)), color, now, moving, pen);
+        }
+        if let Some(ring) = self.effects.get(&e).and_then(|fx| fx.ring) {
+            let color = self.theme.color(paint.foreground.or(paint.tint), "accent");
+            return ring.draw(self.identity(e), frame, color, self.movers.loops(), pen);
+        }
+        if let Some(toggle) = self.effects.get(&e).and_then(|fx| fx.toggle) {
+            let place = pen.toggle_position(self.identity(e), toggle.on, self.movers.loops());
+            return toggle.draw(super::list::inset(frame, self.insets(e)), place, paint, &self.theme, pen);
+        }
         if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider) {
             return slider.draw(super::list::inset(frame, self.insets(e)), grid, paint, &self.theme, pen);
+        }
+        if kind == Kind::CodeField {
+            let count = self.layout.tree.style(e).columns.max(1);
+            let color = self.theme.color(Ink::NONE, "surface");
+            for frame in crate::controls::code_entry::CodeCells::new(frame, count).frames() {
+                let shell = Shell { frame, radii: [10.; 4], smooth: true };
+                pen.put(Step::Fill { shell, color });
+            }
         }
         match self.content_op(e, kind, paint, frame, ink, grid) {
             Some(op) => pen.put(Step::Content(op)),

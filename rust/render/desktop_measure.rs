@@ -1,0 +1,246 @@
+use super::{desktop_rows, face, resources};
+use loom_render::{
+    Frame,
+    page_text::{TextPlace, TextRequest, requested},
+    runtime::{Align, Size, Theme},
+    text::{
+        AccessHost, EvaluatedProperty, ImageItem, InstanceId, Session, TextAnswer, TextHost,
+        TextItem, Value, Values,
+    },
+};
+use std::collections::HashMap;
+
+const KEPT: usize = 1 << 16;
+const PLAIN: f64 = 13.;
+
+#[derive(Clone, Copy)]
+struct Shape {
+    broke: Option<bool>,
+    baseline: f64,
+}
+
+pub struct DesktopMeasurer {
+    paragraphs: resources::Paragraphs,
+    pictures: resources::NamedPictures,
+    theme: Theme,
+    scale: f64,
+    shapes: HashMap<InstanceId, Shape>,
+}
+
+impl AccessHost for DesktopMeasurer {}
+
+impl DesktopMeasurer {
+    pub fn new(scale: f64) -> Self {
+        Self {
+            paragraphs: Default::default(),
+            pictures: Default::default(),
+            theme: Theme::standard(false),
+            scale,
+            shapes: HashMap::new(),
+        }
+    }
+
+    pub fn proof(&mut self, dark: bool) {
+        self.pictures.proof_appearance = Some(dark);
+    }
+
+    fn lay(&mut self, request: &TextRequest<'_>, width: f64) -> Option<(Size, Shape)> {
+        let Self {
+            paragraphs,
+            pictures,
+            theme,
+            scale,
+            ..
+        } = self;
+        let laid = desktop_rows::lay(
+            paragraphs,
+            request,
+            theme,
+            None,
+            |rows| pictures.answer_inline(rows, *scale),
+            |_, _| Ok(()),
+        )
+        .ok()?;
+        let mut widths = Vec::new();
+        let size = laid.measured(&mut widths, width).ok()?.answer(true).size;
+        let cut = laid.rows.last().is_some_and(|row| {
+            let end = (row.bytes.start + row.bytes.count) as usize;
+            row.cut.is_some()
+                || request
+                    .text
+                    .get(end..)
+                    .is_some_and(|rest| !rest.is_empty() && rest != "\n")
+        });
+        let shape = Shape {
+            broke: (!laid.rows.is_empty()).then_some(cut || laid.rows.len() > 1),
+            baseline: laid.grid.baseline(0),
+        };
+        Some((size, shape))
+    }
+
+    fn face<T>(
+        &self,
+        session: &Session<'_>,
+        instance: u32,
+        visit: impl FnOnce(resources::Face<'_>) -> Option<T>,
+    ) -> Option<T> {
+        let item = session.instances().get(instance as usize)?;
+        let props = item.properties.slice(session.properties())?;
+        requested(
+            session,
+            instance,
+            props,
+            String::new(),
+            Value::Null,
+            place(0.),
+            |request| visit(face(&request).ok()?),
+        )
+        .ok()?
+    }
+}
+
+fn place(width: f64) -> TextPlace {
+    TextPlace {
+        inner: Frame {
+            width,
+            ..Default::default()
+        },
+        color: [0., 0., 0., 1.],
+        alignment: Align::Start,
+        natural: false,
+    }
+}
+
+fn symbol(values: Values<'_>, props: &[EvaluatedProperty]) -> Option<(f64, Option<f32>)> {
+    let value = props
+        .iter()
+        .rev()
+        .find(|p| p.key == 270 && p.action.is_none())?
+        .value;
+    loom_render::page_font::symbol(values, value)
+}
+
+impl TextHost for DesktopMeasurer {
+    fn segment_width(&mut self, label: &str, size: f32) -> Option<f64> {
+        let face = resources::Face { family: ".SystemUIFont", size, weight: 500., flags: 0, color: 255 };
+        let clusters = self.paragraphs.clusters(label, face, 0., true).ok()?;
+        Some(clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>().ceil())
+    }
+
+    fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+        let face = resources::Face {
+            family: ".SystemUIFont",
+            size: PLAIN as f32,
+            weight: 400.,
+            flags: 0,
+            color: 255,
+        };
+        let width = self
+            .paragraphs
+            .clusters(item.text, face, 0., true)
+            .map_or(0., |clusters| {
+                clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>()
+            });
+        let height = face
+            .metrics()
+            .map_or(0., |m| (f64::from(m.ascent) + f64::from(m.descent)).floor());
+        TextAnswer {
+            size: Size {
+                width: width.ceil(),
+                height,
+            },
+            reusable: true,
+        }
+    }
+
+    fn image(&mut self, name: &str) -> Size {
+        self.pictures.natural(name, None).unwrap_or(Size {
+            width: PLAIN + 4.,
+            height: PLAIN + 4.,
+        })
+    }
+
+    fn page_text(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        session: &Session<'_>,
+        props: &[EvaluatedProperty],
+        spans: Value,
+    ) -> TextAnswer {
+        let answer = requested(
+            session,
+            item.instance,
+            props,
+            item.text.to_owned(),
+            spans,
+            place(width.max(0.)),
+            |request| {
+                let (size, shape) = self.lay(&request, width.max(0.))?;
+                if self.shapes.len() >= KEPT {
+                    self.shapes.clear();
+                }
+                self.shapes.insert(request.identity, shape);
+                Some(size)
+            },
+        );
+        match answer {
+            Ok(Some(size)) => TextAnswer {
+                size,
+                reusable: true,
+            },
+            _ => self.text(item, width),
+        }
+    }
+
+    fn page_image(&mut self, item: ImageItem<'_>, session: &Session<'_>) -> Size {
+        let ImageItem {
+            name,
+            width,
+            height,
+            instance,
+        } = item;
+        if width.is_none() && height.is_none() && !name.is_empty() {
+            let props = session
+                .instances()
+                .get(instance as usize)
+                .and_then(|i| i.properties.slice(session.properties()))
+                .unwrap_or_default();
+            let look = symbol(session.values(), props).map(|(size, weight)| {
+                let weight = weight
+                    .or_else(|| self.face(session, instance, |face| Some(face.weight)))
+                    .unwrap_or(400.);
+                (size, weight)
+            });
+            if let Some(size) = self.pictures.natural(name, look) {
+                return size;
+            }
+        }
+        let side = || {
+            self.face(session, instance, |face| Some(f64::from(face.size)))
+                .unwrap_or(PLAIN)
+                + 4.
+        };
+        Size {
+            width: width.or(height).unwrap_or_else(side),
+            height: height.or(width).unwrap_or_else(side),
+        }
+    }
+
+    fn text_broke(&mut self, element: InstanceId) -> Option<bool> {
+        self.shapes.get(&element)?.broke
+    }
+
+    fn first_baseline(&mut self, element: InstanceId) -> Option<f64> {
+        self.shapes.get(&element).map(|shape| shape.baseline)
+    }
+
+    fn field_baseline(&mut self, session: &Session<'_>, instance: u32, height: f64) -> Option<f64> {
+        self.face(session, instance, |face| {
+            let metrics = face.metrics().ok()?;
+            let baseline = f64::from(metrics.ascent).round();
+            let line = (baseline + f64::from(metrics.descent)).ceil();
+            Some((height - line) / 2. + baseline)
+        })
+    }
+}

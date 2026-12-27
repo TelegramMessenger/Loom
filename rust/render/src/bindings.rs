@@ -27,6 +27,7 @@ pub struct Instance {
 
 #[derive(Default)]
 pub struct Prepared<'a> {
+    pub steps: &'a [(u32, crate::step_fills::StepFills)],
     pub scene_pictures: &'a [(u32,u32)],
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
@@ -52,6 +53,10 @@ impl Prepared<'_> {
 }
 
 impl Bindings for Prepared<'_> {
+    fn step_fills(&self, instance: u32) -> Option<DisplayList<'_>> {
+        self.steps.iter().find(|p| p.0 == instance).map(|p| p.1.list())
+    }
+
     fn scene_picture(&self, instance: u32) -> Option<u32> {
         self.scene_pictures.iter().find(|p|p.0 == instance).map(|p|p.1)
     }
@@ -121,6 +126,16 @@ impl Bindings for Prepared<'_> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }
         rows.backgrounds(layer)
+    }
+    fn text_spoilers(&self, layer: &DisplayLayer) -> Result<&[crate::Frame], Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.spoilers(layer)
+    }
+    fn text_quote(&self, layer: &DisplayLayer) -> Result<Option<crate::page_text::QuoteBox>, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(None) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.quote(layer)
     }
     fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         if let Some((rows, expected)) = self.text_rows {
@@ -199,6 +214,7 @@ impl Bindings for Prepared<'_> {
 
 #[derive(Default)]
 pub struct PageResources {
+    pub steps: Vec<(u32, crate::step_fills::StepFills)>,
     pub scene_pictures: Vec<(u32,u32)>,
     pub text: crate::page_text::PageText,
     pub images: crate::page_images::PageImages,
@@ -211,6 +227,7 @@ impl PageResources {
         mut prepared: Prepared<'a>,
     ) -> PageScene<'a> {
         let revision = snapshot.into();
+        prepared.steps = &self.steps;
         prepared.scene_pictures = &self.scene_pictures;
         prepared.text_rows = Some((&self.text, revision));
         prepared.image_rows = Some((&self.images, revision));

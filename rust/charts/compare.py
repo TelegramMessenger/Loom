@@ -25,17 +25,22 @@ KINDS = range(8)
 LINE, AREA, STACKED_AREA, BARS, STACKED_BARS, PERCENT, STEP, PIE = KINDS
 AUTO, DAY, HOUR, MINUTES5, TIME_OF_DAY = range(5)
 INF, NAN = math.inf, math.nan
+MOVED = "limits ", "stack ", f"paths {STACKED_AREA} ", f"paths {PERCENT} "
 NEGATIVE_NANS = struct.unpack(">2d", bytes.fromhex("fff7d35d5aadf508fff8000000000000"))
 
 
 def build():
-    flags = ["-O", "-wmo", "-package-name", "loom", "-I", out]
+    cargo = ["cargo", "build", "--release", "--locked", "--offline", "-j", "4", "--manifest-path", crate.parent / "Cargo.toml"]
+    subprocess.run([*cargo, "-p", "loom-bridge", "-p", "loom-charts", "--lib", "--example", "compare"], check=True, env=env)
+    flags = ["-O", "-wmo", "-package-name", "loom", "-I", out, "-I", crate.parent / "bridge/include"]
     swiftc = os.environ.get("SWIFTC", "swiftc")
     objects = []
-    for module in ("LoomGeometry", "LoomCoreAnimation"):
+    for module in ("LoomBridge", "LoomGeometry", "LoomCoreAnimation"):
         objects.append(out / f"{module}.o")
         subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", module,
                         "-emit-module-path", out / f"{module}.swiftmodule", "-o", objects[-1], *sorted((sources / module).rglob("*.swift"))], check=True)
+    library = ["loom_bridge.lib", *(f"-l{name}" for name in ("ntdll", "userenv", "ws2_32", "dbghelp"))] if os.name == "nt" else ["libloom_bridge.a"]
+    objects += [out / "target/release" / library[0], *library[1:]]
     copies = []
     for name, end in (("LoomUI/Portable/ChartPlotState", None), ("LoomCore/ChartPaint", "public enum ChartAxisLine"),
                       ("LoomCore/ChartHoverOverlay", "extension ChartInteractionState")):
@@ -46,8 +51,6 @@ def build():
                ChartPreviewInteraction ChartPlotOverlay FixedText SystemLocale ChartAxisLayout ChartScales""".split()
     subprocess.run([swiftc, *flags, "-module-name", "reference", *(sources / f"LoomCore/{name}.swift" for name in names), *copies,
                     *sorted((crate / "reference").glob("*.swift")), *objects, "-o", swift_program], check=True)
-    subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
-                   check=True, env=env)
 
 
 def num(*values):
@@ -579,7 +582,8 @@ def check(batch, name):
             if old != new:
                 fail(f"Different results {place}", contexts[index], batch.lines[index], old, new)
     for index in refused:
-        if execute(swift_program, ["--run"], [contexts[index], batch.lines[index]], f"swift-{name}") is not None:
+        is_moved = batch.lines[index].startswith(MOVED)
+        if not is_moved and execute(swift_program, ["--run"], [contexts[index], batch.lines[index]], f"swift-{name}") is not None:
             fail("Rust refuses, Swift does not", contexts[index], batch.lines[index], "", actual[index])
     return len(kept) * len(places), len(refused), len(tokens) * len(places)
 

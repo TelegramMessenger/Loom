@@ -199,13 +199,6 @@ func answer(_ kind: UInt8, _ bytes: [UInt8]) -> [UInt8] {
     case UInt8(ascii: "f"):
         let box = CGRect(x: input.double(), y: input.double(), width: input.double(), height: input.double())
         output.transform(LoomPathPlacement.fit(box, in: CGSize(width: input.double(), height: input.double())))
-    case UInt8(ascii: "x"):
-        let width = input.count(), height = input.count()
-        let place = CGAffineTransform(a: input.double(), b: input.double(), c: input.double(), d: input.double(), tx: input.double(), ty: input.double())
-        let effect = effect(&input)
-        guard var pixels = VectorEffectPixels(bgra: input.rest(), width: width, height: height) else { return [33] }
-        pixels.apply(effect, at: place)
-        output.bytes += pixels.bgra
     case UInt8(ascii: "w"):
         let limits = limits(&input), vector = LoomVector(content(&input))
         output.line("\(vector.digest) \(vector.content.validate(limits) ?? "right")")
@@ -276,9 +269,7 @@ func answer(_ kind: UInt8, _ bytes: [UInt8]) -> [UInt8] {
             LoomVectorTable.Entry(name: input.text(Int(input.u8())), vector: vectors[0], scaling: input.u8() == 0 ? .vector : .raster).with(vectors[Int(input.u8())])
         }
         do { output.bytes += try LoomVectorTable.encode(entries) } catch { return Array("!\(error)".utf8) }
-    default:
-        guard let scaling = LoomVectorTable.scaling(ofSVG: String(decoding: bytes, as: UTF8.self)) else { return [33] }
-        output.text("\(scaling.rawValue)")
+    default: fatalError("unknown case \(kind)")
     }
     return output.bytes
 }

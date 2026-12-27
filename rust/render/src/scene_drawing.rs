@@ -36,6 +36,7 @@ fn clip(shell: Shell) -> Layer {
 fn group(effect: Effect, start: usize, viewport: Frame) -> Result<Layer, Error> {
     Ok(match effect {
         Effect::Clip(shell) => clip(shell),
+        Effect::Composite(bounds) => Layer::Composite(bounds),
         Effect::Opacity(alpha) => Layer::Opacity(alpha as f32),
         Effect::Blur(radius) => Layer::Blur(radius as f32),
         Effect::Transform(t) => Layer::Transform(crate::geometry::Affine {
@@ -99,8 +100,9 @@ impl SceneDrawing {
         let fields = super::scene_content::FieldLabels::read(scene, display)?;
         let mut drawing = Self::default();
         let mut following = Vec::new();
+        let mut anchors = super::scene_strokes::PathAnchors::default();
         for (at, item) in scene.commands.iter().enumerate() {
-            let cmd = match item.step {
+            let cmd = match anchors.place(at, item, resources.layout(), display) {
                 Step::Group { effect, end } => {
                     let layer = group(effect, at, viewport)?;
                     let index = drawing.layers.len() as u32;
@@ -228,7 +230,7 @@ impl SceneDrawing {
                         None => drawing.quad(Quad::default()),
                     }
                 }
-                Step::Control { kind: Kind::TextField, frame } => {
+                Step::Control { kind: Kind::TextField | Kind::SearchField, frame } => {
                     let label = fields.get(item.instance).ok_or(Error::Resource)?;
                     drawing.content(item.instance, item.element, frame, viewport, Some(label))
                 }

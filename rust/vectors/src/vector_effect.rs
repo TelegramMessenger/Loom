@@ -60,7 +60,7 @@ impl VectorEffect {
         far.reduce(|far, next| if far < next { next } else { far }).unwrap_or(0.0) + spread(self.blur)
     }
 
-    pub(crate) fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         let is_blur = |blur: f32| (0.0..=MAX_BLUR).contains(&blur);
         is_blur(self.blur)
             && self.shadows.len() <= MAX_SHADOWS

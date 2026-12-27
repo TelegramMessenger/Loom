@@ -307,3 +307,28 @@ fn the_caret_stays_after_aletter_whose_capital_has_another_small_form() {
     assert_eq!(location(&Letters, "kitap", "KITAP", 2..2), Ok(2));
     assert_eq!(location(&Letters, "KXTAP", "KıTAP", 2..2), Ok(5));
 }
+
+#[test]
+fn centered_prompt_and_editable_area_follow_the_search_holder_in_both_directions() {
+    use crate::layout::style::Align;
+    for width in [181., 212., 300.] {
+        for label_width in [0., 1., 41., 102.] {
+            let mut frames = layout();
+            frames.size.x = width;
+            frames.placeholder_size.x = label_width + 4.;
+            let (area, align) = frames.label_area(true, false);
+            assert_eq!(align, Align::Center);
+            let x = area.x + ((area.width - label_width) / 2.).round();
+            assert_eq!(x, frames.holder().x + frames.placeholder().x + 2.);
+            let (mirrored, _) = frames.label_area(true, true);
+            assert_eq!(mirrored.x, width - area.x - area.width);
+        }
+    }
+    let mut frames = layout();
+    frames.left = true;
+    frames.bare_insets = Some((32., 45.));
+    let (area, align) = frames.label_area(false, false);
+    assert_eq!(align, Align::Start);
+    assert_eq!(area.x, frames.input().x + 5.);
+    assert_eq!(area.width, frames.input().width - 10.);
+}

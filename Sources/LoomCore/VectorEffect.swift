@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -11,6 +12,8 @@ public struct VectorShadow: Hashable {
     public var isCutOut = false
 
     public init() {}
+
+    fileprivate var kind: Int { (isInner ? 1 : 0) + (isSolid ? 2 : 0) + (isCutOut ? 4 : 0) }
 
     func offset(at place: CGAffineTransform) -> SIMD2<Float> {
         let across = SIMD2(Float(place.a), Float(place.b)) * dx
@@ -30,6 +33,8 @@ public struct VectorEffect: Hashable {
     public init() {}
 
     static let maxDeviation: Float = 256
+
+    fileprivate var kind: Int { (isLinear ? 1 : 0) + (drawsSource ? 2 : 0) }
 
     public static func scale(of place: CGAffineTransform) -> Float {
         let scale = Float(abs(place.a * place.d - place.b * place.c).squareRoot())
@@ -60,11 +65,11 @@ extension VectorEffect {
         var out: [Float] = [Float(effects.count)]
         func signed(_ v: Float) -> [Float] { [max(v, 0), max(-v, 0)] }
         for effect in effects {
-            out += [effect.blur, Float((effect.isLinear ? 1 : 0) + (effect.drawsSource ? 2 : 0)), Float(effect.shadows.count)]
+            out += [effect.blur, Float(effect.kind), Float(effect.shadows.count)]
             for shadow in effect.shadows {
                 out += signed(shadow.dx) + signed(shadow.dy)
                 out += [shadow.blur, Float(shadow.color >> 16), Float(shadow.color & 0xffff)]
-                out.append(Float((shadow.isInner ? 1 : 0) + (shadow.isSolid ? 2 : 0) + (shadow.isCutOut ? 4 : 0)))
+                out.append(Float(shadow.kind))
             }
         }
         let used = nodes.indices.filter { nodes[$0].effect >= 0 }
@@ -140,26 +145,6 @@ public struct VectorEffectBudget {
     }
 }
 
-private protocol EffectLane {
-    static var empty: Self { get }
-    static func + (a: Self, b: Self) -> Self
-    static func - (a: Self, b: Self) -> Self
-    func scaled(_ factor: Float) -> Self
-    var notBelowZero: Self { get }
-}
-
-extension Float: EffectLane {
-    fileprivate static var empty: Float { 0 }
-    fileprivate func scaled(_ factor: Float) -> Float { self * factor }
-    fileprivate var notBelowZero: Float { self > 0 ? self : 0 }
-}
-
-extension SIMD4: EffectLane where Scalar == Float {
-    fileprivate static var empty: SIMD4<Float> { .zero }
-    fileprivate func scaled(_ factor: Float) -> SIMD4<Float> { self * factor }
-    fileprivate var notBelowZero: SIMD4<Float> { pointwiseMax(self, .zero) }
-}
-
 public struct VectorEffectPixels {
     public var bgra: [UInt8]
     public let width: Int
@@ -171,159 +156,10 @@ public struct VectorEffectPixels {
     }
 
     public mutating func apply(_ effect: VectorEffect, at place: CGAffineTransform) {
-        let scale = VectorEffect.scale(of: place)
-        guard scale > 0 else { return }
-        var out = [SIMD4<Float>](repeating: .zero, count: width * height)
-        for shadow in effect.shadows where !shadow.isInner {
-            let base = coverage(shadow), ink = Self.ink(shadow.color)
-            var moved = shifted(base, shadow, place)
-            blur(&moved, shadow.blur * scale)
-            for i in out.indices {
-                let shown = shadow.isCutOut ? moved[i] * (1 - base[i]) : moved[i]
-                out[i] = SIMD4(repeating: shown) * ink + out[i] * (1 - shown * ink.w)
-            }
-        }
-        if effect.drawsSource {
-            for i in out.indices {
-                let source = pixel(i)
-                out[i] = source + out[i] * (1 - source.w)
-            }
-        }
-        for shadow in effect.shadows where shadow.isInner {
-            let base = coverage(shadow), ink = Self.ink(shadow.color)
-            var moved = shifted(base, shadow, place)
-            blur(&moved, shadow.blur * scale)
-            for i in out.indices {
-                let covered = base[i] - moved[i]
-                let shown = covered > 0 ? covered : 0
-                out[i] = SIMD4(repeating: shown) * ink + out[i] * (1 - shown * ink.w)
-            }
-        }
-        if effect.blur > 0 {
-            if effect.isLinear { convert(&out, LoomLinearGray.decode) }
-            blur(&out, effect.blur * scale)
-            if effect.isLinear { convert(&out, LoomLinearGray.encode) }
-        }
-        for i in out.indices {
-            let top = min(1, max(0, out[i].w))
-            let color = out[i].clamped(lowerBound: SIMD4<Float>.zero, upperBound: SIMD4<Float>(repeating: top)) * 255
-            let bytes = color.rounded(.toNearestOrAwayFromZero)
-            for channel in 0..<4 { bgra[i * 4 + channel] = UInt8(bytes[channel]) }
-        }
+        var numbers = [Double(width), Double(height), place.a, place.b, place.c, place.d, Double(effect.blur), Double(effect.kind)]
+        for shadow in effect.shadows { numbers += [Double(shadow.dx), Double(shadow.dy), Double(shadow.blur), Double(shadow.color), Double(shadow.kind)] }
+        var drawn = [UInt8](repeating: 0, count: bgra.count)
+        guard loom_vector_effect(bgra, bgra.count, numbers, numbers.count, &drawn, drawn.count) == LOOM_BRIDGE_DONE else { return }
+        bgra = drawn
     }
-
-    private static func ink(_ color: UInt32) -> SIMD4<Float> {
-        let strength = Float(color & 0xff) / 255
-        let blue = Float((color >> 8) & 0xff), green = Float((color >> 16) & 0xff), red = Float(color >> 24)
-        return SIMD4(SIMD3(blue, green, red) / 255 * strength, strength)
-    }
-
-    private func pixel(_ i: Int) -> SIMD4<Float> {
-        let at = i * 4
-        return SIMD4<Float>(SIMD4<UInt8>(bgra[at], bgra[at + 1], bgra[at + 2], bgra[at + 3])) / 255
-    }
-
-    private func coverage(_ shadow: VectorShadow) -> [Float] {
-        (0..<width * height).map { i in
-            let alpha = pixel(i).w
-            return shadow.isSolid ? min(1, alpha * 127) : alpha
-        }
-    }
-
-    private func convert(_ out: inout [SIMD4<Float>], _ change: (Float) -> Float) {
-        for i in out.indices where out[i].w > 0 {
-            let alpha = out[i].w
-            for channel in 0..<3 { out[i][channel] = change(min(1, out[i][channel] / alpha)) * alpha }
-        }
-    }
-
-    private func shifted(_ plane: [Float], _ shadow: VectorShadow, _ place: CGAffineTransform) -> [Float] {
-        let offset = shadow.offset(at: place), dx = offset.x, dy = offset.y
-        guard dx != 0 || dy != 0 else { return plane }
-        var out = [Float](repeating: 0, count: plane.count)
-        guard abs(dx) < Float(width), abs(dy) < Float(height) else { return out }
-        let left = Int(dx.rounded(.down)), top = Int(dy.rounded(.down)), x = dx - Float(left), y = dy - Float(top)
-        func at(_ column: Int, _ row: Int) -> Float {
-            column >= 0 && row >= 0 && column < width && row < height ? plane[row * width + column] : 0
-        }
-        for row in max(0, top)..<height {
-            for column in max(0, left)..<width {
-                let c = column - left, r = row - top
-                let near: Float = at(c, r) * (1 - x) + at(c - 1, r) * x
-                let far: Float = at(c, r - 1) * (1 - x) + at(c - 1, r - 1) * x
-                out[row * width + column] = near * (1 - y) + far * y
-            }
-        }
-        return out
-    }
-
-    private func blur<Lane: EffectLane>(_ plane: inout [Lane], _ deviation: Float) {
-        let deviation = min(deviation, VectorEffect.maxDeviation)
-        guard deviation > 0.01 else { return }
-        if deviation < 2 {
-            let reach = Int((deviation * 3).rounded(.up))
-            var kernel = (0...reach).map { exp(-Float($0 * $0) / (2 * deviation * deviation)) }
-            let total = kernel[0] + 2 * kernel.dropFirst().reduce(0, +)
-            for i in kernel.indices { kernel[i] /= total }
-            for isAcross in [true, false] {
-                eachLine(&plane, isAcross: isAcross) { line, out in
-                    for i in line.indices {
-                        var sum = line[i].scaled(kernel[0])
-                        for k in 1..<kernel.count {
-                            if i >= k { sum = sum + line[i - k].scaled(kernel[k]) }
-                            if i + k < line.count { sum = sum + line[i + k].scaled(kernel[k]) }
-                        }
-                        out[i] = sum
-                    }
-                }
-            }
-            return
-        }
-        let size = Int(deviation * 1.879_971_2 + 0.5), half = size / 2
-        let windows = size % 2 == 1 ? [(half, half), (half, half), (half, half)] : [(half, half - 1), (half - 1, half), (half, half)]
-        for (before, after) in windows {
-            let share = 1 / Float(before + after + 1)
-            for isAcross in [true, false] {
-                eachLine(&plane, isAcross: isAcross) { line, out in
-                    var sum = Lane.empty
-                    for i in 0..<min(after, line.count) { sum = sum + line[i] }
-                    for i in line.indices {
-                        if i + after < line.count { sum = sum + line[i + after] }
-                        out[i] = sum.notBelowZero.scaled(share)
-                        if i >= before { sum = sum - line[i - before] }
-                    }
-                }
-            }
-        }
-    }
-
-    private func eachLine<Lane: EffectLane>(_ plane: inout [Lane], isAcross: Bool, _ work: (_ line: [Lane], _ out: inout [Lane]) -> Void) {
-        let length = isAcross ? width : height
-        var line = [Lane](repeating: .empty, count: length), out = line
-        if isAcross {
-            for start in stride(from: 0, to: plane.count, by: width) {
-                for i in 0..<length { line[i] = plane[start + i] }
-                work(line, &out)
-                for i in 0..<length { plane[start + i] = out[i] }
-            }
-            return
-        }
-        var columns = [Lane](repeating: .empty, count: length * Self.columnsAtOnce)
-        for first in stride(from: 0, to: width, by: Self.columnsAtOnce) {
-            let count = min(Self.columnsAtOnce, width - first)
-            for row in 0..<length {
-                for column in 0..<count { columns[column * length + row] = plane[row * width + first + column] }
-            }
-            for column in 0..<count {
-                for i in 0..<length { line[i] = columns[column * length + i] }
-                work(line, &out)
-                for i in 0..<length { columns[column * length + i] = out[i] }
-            }
-            for row in 0..<length {
-                for column in 0..<count { plane[row * width + first + column] = columns[column * length + row] }
-            }
-        }
-    }
-
-    private static let columnsAtOnce = 32
 }

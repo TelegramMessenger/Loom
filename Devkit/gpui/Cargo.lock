@@ -3252,11 +3252,14 @@ name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
  "loom-ascii-3d",
+ "loom-charts",
  "loom-motion",
  "loom-physics-ffi",
+ "loom-regex",
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-text-tools",
  "loom-vectors",
 ]
 
@@ -3271,6 +3274,10 @@ dependencies = [
  "loom-strings",
  "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-glass"
+version = "0.1.0"
 
 [[package]]
 name = "loom-gpui"
@@ -3368,6 +3375,7 @@ version = "0.1.0"
 name = "loom-render"
 version = "0.1.0"
 dependencies = [
+ "loom-glass",
  "loom-pixels",
  "loom-raster-3d",
  "loom-runtime",
@@ -3381,6 +3389,7 @@ version = "0.1.0"
 dependencies = [
  "loom-animation-clock",
  "loom-charts",
+ "loom-glass",
  "loom-motion",
  "loom-regex",
  "loom-strings",
@@ -3398,8 +3407,14 @@ dependencies = [
  "loom-motion",
  "loom-raster-3d",
  "loom-runtime",
+ "loom-shader-program",
  "loom-terrain-particles",
+ "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-shader-program"
+version = "0.1.0"
 
 [[package]]
 name = "loom-spelling"

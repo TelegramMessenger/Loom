@@ -62,6 +62,10 @@ impl Section {
 }
 
 impl Prelude {
+    pub(crate) fn build_sections(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.sections.iter().map(|s| (s.name.strip_prefix("prelude/").unwrap_or(""), s.source.as_str()))
+    }
+
     pub(super) fn section_names(&self) -> impl Iterator<Item = &str> {
         self.sections.iter().map(|section| section.name.as_str())
     }

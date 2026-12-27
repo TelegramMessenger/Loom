@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod effect_pixels;
+pub mod extent;
 pub mod geometry;
 pub mod keyframe_mask;
 pub mod number;

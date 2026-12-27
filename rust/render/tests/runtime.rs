@@ -488,6 +488,73 @@ fn display_preserves_mirrored_zero_and_directional_text_alignment() {
 }
 
 #[test]
+fn media_inside_an_invisible_stack_does_not_ask_the_host() {
+    use loom_render::{TableRange, page_paint::PagePaint};
+    use loom_runtime::{
+        layout::tree::Kind,
+        model::{Property, PropertyValue, Value},
+    };
+    for alpha in [0, 1] {
+        let mut doc = decode(
+            include_bytes!("../../../Tests/Fixtures/format/format.v9.loomb"),
+            DecodeProfile::Bundled,
+        )
+        .unwrap();
+        let media = doc
+            .tree
+            .nodes
+            .iter()
+            .position(|n| n.kind == Kind::Text as u8)
+            .unwrap();
+        doc.tree.nodes[media].kind = Kind::Media as u8;
+        for (node, props) in [
+            (doc.root.0 as usize, vec![(22, Value::Int(alpha))]),
+            (
+                media,
+                vec![
+                    (10, Value::Int(60)),
+                    (11, Value::Int(32)),
+                    (29, Value::String(doc.title)),
+                ],
+            ),
+        ] {
+            doc.tree.nodes[node].properties = TableRange {
+                start: doc.tree.properties.len() as u32,
+                count: props.len() as u32,
+            };
+            for (key, v) in props {
+                doc.tree.properties.push(Property {
+                    key,
+                    value: PropertyValue::Constant(v),
+                });
+            }
+        }
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size {
+            width: 400.,
+            height: 700.,
+        };
+        page.show(&mut session, &mut Lines, size).unwrap();
+        let mut display = Display::default();
+        page.display(size, Grid::default(), &mut display);
+        let source = PagePaint::new(&session);
+        let layer = display
+            .layers
+            .iter()
+            .find(|l| source.media_slot(l).unwrap().is_some())
+            .unwrap();
+        assert_eq!(
+            source.visible_media_slot(&page, layer).unwrap().is_some(),
+            alpha == 1
+        );
+        page.display_at(loom_runtime::display::Stage::at(0.), size, Grid::default(), &mut display);
+        let presented = source.presented_media(&page, &display).collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(presented.len(), alpha as usize);
+    }
+}
+
+#[test]
 fn session_media_resolves_child_pages_only_for_visible_slots() {
     use loom_render::{TableRange, page_paint::PagePaint};
     use loom_runtime::{
@@ -653,6 +720,7 @@ fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
             assert!(r.inner.width > 0.);
             assert_eq!(r.origin(r.inner.height), [r.inner.x, r.inner.y]);
             let pos = r.origin(16.);
+            out.spoiler(r.inner)?;
             out.background(loom_render::page_text::TextBackground {
                 frame: r.inner, radius: 2., color: 0x123456ff,
             })?;
@@ -692,6 +760,7 @@ fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
                 let backgrounds = frame.resources.text_backgrounds(layer).unwrap();
                 assert_eq!(backgrounds.len(), 1);
                 assert_eq!(backgrounds[0].color, 0x123456ff);
+                assert_eq!(frame.resources.text_spoilers(layer).unwrap(), &[backgrounds[0].frame]);
                 assert_eq!(runs[0].block, layer.instance);
                 assert!(frame.resources.attachments(layer).unwrap().is_empty());
                 seen += 1;

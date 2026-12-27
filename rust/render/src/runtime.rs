@@ -20,6 +20,8 @@ pub struct HostedPage<'a> {
 }
 
 pub trait Bindings {
+    fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
+
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
 
     fn hosted_pictures(&self) -> &[(u32, Picture)] {
@@ -52,6 +54,12 @@ pub trait Bindings {
     }
     fn text_backgrounds(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
         Ok(&[])
+    }
+    fn text_spoilers(&self, _layer: &DisplayLayer) -> Result<&[crate::Frame], Error> {
+        Ok(&[])
+    }
+    fn text_quote(&self, _layer: &DisplayLayer) -> Result<Option<crate::page_text::QuoteBox>, Error> {
+        Ok(None)
     }
     fn attachments(&self, _layer: &DisplayLayer) -> Result<&[Picture], Error> {
         Ok(&[])

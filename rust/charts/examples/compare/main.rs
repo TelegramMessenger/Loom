@@ -624,12 +624,7 @@ fn run(state: &mut State, input: &mut Reader, out: &mut Writer) -> Result<(), Er
     Ok(())
 }
 
-fn main() {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments[0] == "--bench" {
-        return bench::run(&arguments[1..]);
-    }
-    let cases = std::fs::read_to_string(&arguments[0]).expect("cases");
+pub fn answers(cases: &str) -> String {
     let mut state = State { data: ChartData::new(Vec::new(), Vec::new()), layout: PlotLayout::default() };
     let mut out = Writer::default();
     for line in cases.lines() {
@@ -640,5 +635,14 @@ fn main() {
         }
         out.line();
     }
-    std::fs::write(&arguments[1], out.0).expect("results");
+    out.0
+}
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments[0] == "--bench" {
+        return bench::run(&arguments[1..]);
+    }
+    let cases = std::fs::read_to_string(&arguments[0]).expect("cases");
+    std::fs::write(&arguments[1], answers(&cases)).expect("results");
 }

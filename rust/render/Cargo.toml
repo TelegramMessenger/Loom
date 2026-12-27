@@ -7,6 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+loom-glass = { path = "../glass" }
 loom-scene-3d = { path = "../scene-3d" }
 loom-raster-3d = { path = "../raster-3d" }
 loom-runtime = { path = "../runtime" }

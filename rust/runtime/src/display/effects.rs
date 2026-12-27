@@ -167,6 +167,9 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(super) segments: Option<Box<super::SegmentTitles>>,
+    pub(super) ring: Option<super::infinite::Ring>,
+    pub(super) toggle: Option<super::toggle::Toggle>,
     pub(super) slider: Option<super::slider::Slider>,
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
@@ -519,6 +522,7 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
         color[3] = alpha;
     }
     Ok(super::GlassStyle {
+        lens: fields.input("material")?.text() == Some("glass") && fields.input("look")?.text() != Some("baked") && !flag("forceBlur", false)?,
         dark,
         follows_system: !matches!(appearance.text(), Some("dark" | "light" | "chrome")),
         radius: number("radius")?.or(number("cornerRadius")?),
@@ -709,6 +713,8 @@ impl Effects {
         limits: &MotionLimits,
     ) -> Result<Option<Self>> {
         let mut found = Self::default();
+        if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
+        if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
         if matches!(kind, Kind::Slider | Kind::Progress) {
             found.slider = super::slider::Slider::read(values, props, kind)?;
         }
@@ -719,6 +725,8 @@ impl Effects {
         let mut scrub = None;
         for prop in props.iter().filter(|p| p.action.is_none()) {
             let value = input(values, prop.value)?;
+            if let Some(ring) = &mut found.ring { ring.apply(prop.key, value); }
+            if let Some(toggle) = &mut found.toggle { toggle.apply(theme, prop.key, value); }
             if prop.key == key::CORNER_RADIUS {
                 radius = or(value.finite(), 0.0);
             }
@@ -896,6 +904,15 @@ impl Effects {
         }
         if let Some(shadow) = &mut found.shadow {
             shadow.follows_content |= found.path.is_some();
+        }
+        if kind == Kind::Segments {
+            found.segments = Some(Box::new(super::SegmentTitles::read(values, props)?));
+            if found.glass.is_none() && found.backdrop.is_none() {
+                let mut panel = glass(&Fields { values, record: Value::Null }, theme)?;
+                panel.radius = Some(999.);
+                panel.lens = true;
+                found.glass = Some(panel);
+            }
         }
         Ok((found != Self::default()).then_some(found))
     }

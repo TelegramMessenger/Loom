@@ -236,6 +236,23 @@ pub(in crate::desktop) fn metrics(face: Face<'_>) -> super::LoomTextFace {
     made
 }
 
+pub(in crate::desktop) fn feature_set(tags: &[&str]) -> u32 {
+    super::STATE.with_borrow_mut(|state| {
+        for index in 0x8000..0x83ff {
+            match state.features.get(&index) {
+                Some(known) if known == tags => return index,
+                Some(_) => continue,
+                None => {
+                    let features = tags.iter().map(|tag| (*tag).to_owned()).collect();
+                    state.features.insert(index, features);
+                    return index;
+                }
+            }
+        }
+        0
+    })
+}
+
 pub(in crate::desktop) fn features(set: u16, tags: &[&str]) {
     super::STATE.with_borrow_mut(|s| {
         s.features.insert(

@@ -1,20 +1,47 @@
-use super::{Error, TableRange, resources};
+use super::{Error, TableRange, desktop_highlights::Shape, resources};
 use loom_render::page_text::TextRequest;
 use loom_render::text::{Value, for_each_run};
 
-pub(super) fn weight(name: &str) -> Option<f32> {
-    Some(match name {
-        "ultraLight" | "ultralight" => 100.,
-        "thin" => 200.,
-        "light" => 300.,
-        "regular" => 400.,
-        "medium" => 500.,
-        "semibold" => 600.,
-        "bold" => 700.,
-        "heavy" => 800.,
-        "black" => 900.,
-        _ => return None,
-    })
+pub(super) use loom_render::page_font::weight;
+
+pub(super) fn feature_flags(request: &TextRequest<'_>) -> Result<u32, Error> {
+    let Some(features) = request.font.features else {
+        return Ok(0);
+    };
+    let mut tags = Vec::new();
+    let mut add = |tag| {
+        if tags.len() < 64 && !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    };
+    let valid = |tag: &&str| tag.len() == 4 && tag.bytes().all(|b| b.is_ascii_alphanumeric());
+    let values = request.values;
+    match features {
+        Value::String(id) => {
+            for tag in values
+                .string(id)
+                .map_err(|_| Error::Index)?
+                .split(',')
+                .map(str::trim)
+                .filter(valid)
+            {
+                add(tag);
+            }
+        }
+        Value::List(range) => {
+            for &value in values.list(range).map_err(|_| Error::Index)? {
+                let tag = named(value, values)?;
+                if valid(&tag) {
+                    add(tag);
+                }
+            }
+        }
+        _ => {}
+    }
+    if tags.is_empty() {
+        return Ok(0);
+    }
+    Ok(crate::desktop::text::batch::feature_set(&tags) << 16)
 }
 
 pub(super) fn style(name: &str) -> Option<(f32, f32)> {
@@ -61,6 +88,8 @@ pub(super) fn spans<'a>(
     theme: &mut loom_render::runtime::Theme,
     inline: &mut Vec<Inline>,
     highlights: &mut Vec<super::desktop_highlights::Highlight>,
+    spoilers: &mut Vec<TableRange>,
+    quote: &mut Option<super::desktop_quotes::Quote<'a>>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
     let values = request.span_values;
@@ -79,13 +108,14 @@ pub(super) fn spans<'a>(
         .filter(|x| x.is_finite())
         .unwrap_or(0.)
         .clamp(-100., 100.) as f32;
+    let mut quoted = 0u32;
     let mut append = |range: TableRange, attrs| {
         let mut face = base;
         let mut kern = base_kern;
         let mut ink = "";
         let mut background = "";
-        let mut padding = 4.;
-        let mut decorated = false;
+        let mut padding = None;
+        let (mut badge, mut pill, mut block) = (false, false, false);
         let mut concealed = false;
         let mut link = false;
         let mut mono = false;
@@ -127,19 +157,35 @@ pub(super) fn spans<'a>(
                         "color" => ink = named(value, values)?,
                         "background" => background = named(value, values)?,
                         "backgroundPadding" => {
-                            padding = values.double(value).unwrap_or(4.).clamp(0., 16.)
+                            padding = values
+                                .double(value)
+                                .filter(|x| x.is_finite())
+                                .map(|x| x.clamp(0., 16.))
                         }
-                        shape @ ("pill" | "badge" | "block")
-                            if values.truth(value).map_err(|_| Error::Index)? =>
-                        {
-                            decorated = true;
-                            missing("span", shape)?;
+                        "pill" => pill = values.truth(value).map_err(|_| Error::Index)?,
+                        "badge" => badge = values.truth(value).map_err(|_| Error::Index)?,
+                        "block" => block = values.truth(value).map_err(|_| Error::Index)?,
+                        "link" => {
+                            link = !named(value, values)?.is_empty()
+                                || (matches!(request.spans, Value::Spans(_))
+                                    && !matches!(prop(67), Value::Null | Value::Bool(false)));
                         }
-                        "link" => link = !named(value, values)?.is_empty(),
-                        "spoiler" if values.truth(value).map_err(|_| Error::Index)? => {
-                            concealed = true;
-                            missing("span", "spoiler")?;
-                            face.color &= 0xffffff00;
+                        "quote" => {
+                            if let Some(style) = super::desktop_quotes::Quote::read(
+                                values,
+                                value,
+                                theme,
+                                &mut missing,
+                            )? {
+                                if quote.as_ref().is_some_and(|old| old != &style) {
+                                    missing("quote", "multiple styles")?;
+                                }
+                                *quote = Some(style);
+                                quoted = quoted.checked_add(range.count).ok_or(Error::Limit)?;
+                            }
+                        }
+                        "spoiler" => {
+                            concealed = values.truth(value).map_err(|_| Error::Index)?;
                         }
                         "weight" => {
                             let Value::String(id) = value else {
@@ -191,6 +237,10 @@ pub(super) fn spans<'a>(
                 face.size
             }
         });
+        if concealed {
+            spoilers.push(range);
+            face.color &= 0xffffff00;
+        }
         let hidden = face.color & 255 == 0;
         if !ink.is_empty() || link {
             if ink.is_empty() {
@@ -247,18 +297,31 @@ pub(super) fn spans<'a>(
             });
         }
         let mut gap = 0.;
-        if !background.is_empty() && !decorated && !concealed {
+        if !background.is_empty() {
             let token = theme.ink(background, false);
             let color = loom_render::runtime::packed(theme.color(token, "surface"), 1.);
-            if color & 255 != 0 {
+            if color & 255 != 0 && block && !pill {
+                missing("span", "block")?;
+            } else if color & 255 != 0 {
+                let shape = if pill {
+                    Shape::Pill
+                } else if badge {
+                    Shape::Badge
+                } else {
+                    Shape::Plain
+                };
+                let padding = padding.unwrap_or(if pill { 10. } else { 4. });
                 let metrics = face.metrics()?;
-                gap = padding as f32;
+                if shape == Shape::Plain {
+                    gap = padding as f32;
+                }
                 if let Some(previous) = result.last_mut() {
                     previous.gap += gap;
                 }
                 highlights.push(super::desktop_highlights::Highlight {
+                    shape,
                     bytes: range,
-                    color,
+                    color: if concealed { 0 } else { color },
                     padding,
                     ascent: metrics.ascent.into(),
                     descent: metrics.descent.into(),
@@ -320,6 +383,10 @@ pub(super) fn spans<'a>(
             }
         }
         _ => return Err(Error::Resource),
+    }
+    if quote.is_some() && quoted != whole.count {
+        missing("quote", "partial paragraph")?;
+        *quote = None;
     }
     Ok(result)
 }

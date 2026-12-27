@@ -1,5 +1,6 @@
 import gzip
 import io
+import json
 import os
 import struct
 import sys
@@ -7,8 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from first_causes import cause, write_causes
-from pixels import capture, compare
+from first_causes import cause, visible, write_causes
+from pixel_content import sample_state
+from pixels import capture, compare, projected_ink, select_pages
 
 
 def frame(step, scale, width, height, pixels):
@@ -28,6 +30,45 @@ class PixelComparison(unittest.TestCase):
             diff = compare(io.BytesIO(stream), io.BytesIO(changed), 2, scale, [])
             self.assertEqual((diff["step"], diff["x"], diff["y"]), (1, width - 1, height - 1))
             self.assertEqual((diff["swiftRGBA"], diff["rustRGBA"]), ([0, 1, 2, 3], [0, 1, 2, 4]))
+
+    def test_content_scenario_uses_empty_inputs_and_respects_nonvisual_roots(self):
+        states = 'state label = ""\nstate size = [0, 0]\nstate width = 42\nstate visible = false\n'
+        for root in ("", "Spacer()", "Group {}", "VStack {}"):
+            self.assertEqual(sample_state(states + root), {})
+        self.assertEqual(sample_state(states + "Text(label)"),
+                         {"label": "Loom", "size": [160, 44], "visible": True})
+
+    def test_content_scenario_exercises_rows_and_formatted_text(self):
+        source = 'state rows = []\nif visible { for row in rows key row.key { Row(fill: row.background) } }'
+        rows = sample_state(source)["rows"]
+        self.assertEqual([r["key"] for r in rows], [0, 1])
+        self.assertNotEqual(rows[0]["background"], rows[1]["background"])
+        source = 'state runs = []\nMeasuredText(spans: runs)'
+        self.assertEqual(sample_state(source), {"runs": [{"text": "Loom"}]})
+
+    def test_second_host_checks_ink_and_requires_both_recorders(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "steps.gz"
+            def packet(data):
+                return struct.pack("<I", len(data)) + data
+            spacer = packet(b"open") + packet(b"0\t@0\tdisplay.0\t[sc3BhY2Vy]")
+            source.write_bytes(gzip.compress(spacer))
+            self.assertFalse(projected_ink(source))
+            source.write_bytes(gzip.compress(packet(b"open") + packet(b"0\t@0\tdisplay.0\t[scmVjdA==,[]]")))
+            self.assertTrue(projected_ink(source))
+            source.write_bytes(gzip.compress(spacer + packet(b"set") + packet(b"1\t@0\tdisplay.1\t[text,[]]")))
+            self.assertTrue(projected_ink(source))
+        plain = frame(0, 1, 2, 1, bytes(8))
+        ink = b"LPXW" + plain[4:-1] + b"\xff"
+        with self.assertRaises(ValueError):
+            compare(io.BytesIO(ink), io.BytesIO(plain), 1, 1, [], b"LPXW")
+        second = compare(io.BytesIO(ink), io.BytesIO(ink), 1, 1, [], b"LPXW")
+        self.assertEqual(second["nonuniformFrames"], 1)
+        row = {"1": dict(nonuniformFrames=0), "2": dict(nonuniformFrames=0)}
+        row["1"]["whiteHost"] = second
+        self.assertFalse(visible(row))
+        row["2"]["whiteHost"] = second
+        self.assertTrue(visible(row))
 
     def test_compressed_replay_and_exit_status(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -56,6 +97,35 @@ class PixelComparison(unittest.TestCase):
             self.assertEqual(output.read_text().splitlines(), [
                 "cause\tpages\texamples", "named picture (peer:)\t2\tlist | pane",
             ])
+
+    def test_cause_replay_uses_current_bundles_and_requires_both_scales(self):
+        rows = [dict(page=f"/new/generated/{name}.loom", bundle=f"/new/bundles/{i}", recorded=True)
+                for i, name in enumerate(["visible", "uniform", "hosted"])]
+        visible = dict(status="equal", nonuniformFrames=1)
+        prior = [dict(row, page=row["page"].replace("/new/", "/old/"), status="equal",
+                      **{"1": visible, "2": visible}) for row in rows]
+        prior[1]["2"] = dict(status="equal", nonuniformFrames=0)
+        prior[2]["status"] = "unavailable"
+        prior[2]["1"] = dict(status="unavailable", error="frame 1: hosted slot rows")
+        with tempfile.TemporaryDirectory() as folder:
+            previous = Path(folder) / "results.jsonl"
+            previous.write_text("".join(json.dumps(row) + "\n" for row in prior))
+            self.assertEqual(select_pages(rows, previous, ["uniform frames", "hosted slot"]), rows[1:])
+            with self.assertRaisesRegex(ValueError, "no pages"):
+                select_pages(rows, previous, ["unknown"])
+
+    def test_long_picture_logs_keep_the_final_error_and_checkpoint(self):
+        command = [Path(sys.executable), "-c",
+                   "import sys; print('warning' * 2000, file=sys.stderr); sys.exit('frame 12: picture avatar:1: Resource')"]
+        with self.assertRaisesRegex(ValueError, "frame 12: picture avatar:1"):
+            with capture(command, 5, os.environ) as stream:
+                self.assertEqual(stream.read(), b"")
+        legacy = dict(status="unavailable", error='incomplete Rust pixel stream at checkpoint 6: missing picture "photo:3"')
+        self.assertEqual(cause(legacy, Path("."), 1), (6, "named picture (photo:)"))
+
+    def test_first_cause_keeps_the_unbound_media_checkpoint(self):
+        row = dict(status="unavailable", error="hosted slot rows at step 14: Swift unbound 0, Rust unbound 1")
+        self.assertEqual(cause(row, Path("."), 1), (14, "hosted slot"))
 
     def test_missing_property_uses_its_resource_name(self):
         outcome = dict(status="unavailable", error='Error: "frame 3: missing display property 164 on element 8"')

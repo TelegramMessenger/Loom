@@ -57,11 +57,7 @@ impl ScenePaths {
         style: PathStyle,
         color: u32,
     ) -> Result<Command, Error> {
-        if data.len() > loom_vectors::path::MAX_BYTES {
-            return Err(Error::Limit);
-        }
-        let mut parsed = loom_vectors::path::Path::default();
-        let _ = loom_vectors::path::read(data.as_bytes(), [0.; 2], usize::MAX, &mut parsed);
+        let parsed = super::scene_strokes::path_prefix(data).ok_or(Error::Limit)?;
         if self.verbs.len() + parsed.verbs.len() > 1 << 20
             || self.coordinates.len() + parsed.points.len() * 2 > 6 << 20
         {

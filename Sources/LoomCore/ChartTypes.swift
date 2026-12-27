@@ -39,6 +39,8 @@ public enum ChartType: String, CaseIterable, Hashable {
         isBar || self == .step
     }
 
+    var number: UInt32 { UInt32(Self.allCases.firstIndex(of: self) ?? 0) }
+
     public func leadingInterval(step: Double) -> Double { usesTrailingBuckets ? step : 0 }
 }
 

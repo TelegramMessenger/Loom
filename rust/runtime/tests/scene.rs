@@ -635,3 +635,27 @@ fn a_flat_glass_panel_uses_the_base_tint_for_its_resolved_appearance() {
     page.scene.set_glass_tints(palette);
     assert!(!page.draw(VIEWPORT));
 }
+
+#[test]
+fn cutouts_are_isolated_with_their_siblings() {
+    let original = bytes();
+    let page = Page::open(&original);
+    assert!(!page.groups().iter().any(|g| matches!(g.1, Effect::Composite(_))));
+    let name = b"\x08multiply";
+    let at = original.windows(name.len()).position(|s| s == name).unwrap();
+    for (blend, expected) in [
+        ("destinationOut", Mixing::DestinationOut),
+        ("sourceOut", Mixing::SourceOut),
+        ("copy", Mixing::Copy),
+    ] {
+        let mut data = original.clone();
+        let replacement = [vec![blend.len() as u8], blend.as_bytes().to_vec()].concat();
+        data.splice(at..at + name.len(), replacement);
+        let page = Page::open(&data);
+        let groups = page.groups();
+        let composites: Vec<_> = groups.iter().filter(|g| matches!(g.1, Effect::Composite(_))).collect();
+        assert_eq!(composites.len(), 1);
+        assert!(composites[0].2.iter().any(|command| matches!(command.step,
+            Step::Group { effect: Effect::Mix(mode), .. } if mode == expected)));
+    }
+}

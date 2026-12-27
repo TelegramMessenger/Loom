@@ -1,0 +1,3 @@
+compiler/tests/fixtures/** -text
+shader-program/src/emit/*.wgsl -text
+shader-program/tests/fixtures/** -text

@@ -4,7 +4,7 @@
 #[path = "../session.rs"]
 mod session;
 
-use loom_gpui::runtime_render::{Capture, NativePage};
+use loom_gpui::runtime_render::{Capture, DesktopMeasurer, NativePage};
 use std::{
     io::{self, Write},
     path::Path,
@@ -20,8 +20,13 @@ fn main() -> Result<(), String> {
         .and_then(|s| s.parse().ok())
         .filter(|s| [1, 2].contains(s))
         .ok_or("invalid scale")?;
+    let background = std::env::var_os("LOOM_PROOF_WHITE_HOST").map(|_| 0xffffffff);
+    let audit = std::env::var("LOOM_PROOF_SLOT_AUDIT").as_deref() == Ok("1");
     let mut window = None;
     let mut page = NativePage::default();
+    let _fonts = Capture::open(1., 1., scale as f32).map_err(|e| format!("open: {e:?}"))?;
+    let mut measure = DesktopMeasurer::new(scale.into());
+    measure.proof(false);
     let mut viewport = None;
     let mut out = io::stdout().lock();
     session::project::replay(
@@ -29,16 +34,25 @@ fn main() -> Result<(), String> {
         "project",
         Path::new(hosts),
         scale.into(),
+        &mut measure,
         Some(&mut |step, size, snapshot| {
             if viewport != Some(size) {
                 window = Some(
-                    Capture::open(size.width as f32, size.height as f32, scale as f32)
+                    Capture::open_on(size.width as f32, size.height as f32, scale as f32, background)
                         .map_err(|e| format!("open: {e:?}"))?,
                 );
                 viewport = Some(size);
             }
             let capture = window.as_mut().ok_or("no capture surface")?;
-            let scene = page.proof_scene(snapshot).map_err(|cause| format!("frame {step}: {cause}"))?;
+            let scene = page.proof_scene_with_slots(snapshot, |name| {
+                if !audit || name.starts_with("lottie:") || name.len() > 4096 {
+                    return Err(format!("hosted slot {name}"));
+                }
+                out.write_all(b"SLT1")
+                    .and_then(|_| out.write_all(&(name.len() as u32).to_le_bytes()))
+                    .and_then(|_| out.write_all(name.as_bytes()))
+                    .map_err(|e| e.to_string())
+            }).map_err(|cause| format!("frame {step}: {cause}"))?;
             let picture = match capture
                 .render(scene.revision(), scene.frame())
                 .map_err(|e| {
@@ -65,7 +79,7 @@ fn main() -> Result<(), String> {
                     return Err(format!("frame {step} dimensions differ from the requested viewport"));
                 }
             }
-            let mut header = Vec::from(*b"LPX1");
+            let mut header = Vec::from(if background.is_some() { *b"LPXW" } else { *b"LPX1" });
             for n in [
                 u32::try_from(step).map_err(|_| "too many steps")?,
                 scale,

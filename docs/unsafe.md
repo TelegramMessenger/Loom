@@ -88,7 +88,7 @@ Small bitmap snapshots copy the context's known byte count into owned data. The 
 | Input | Where it is parsed | What the host gets |
 |---|---|---|
 | `.loomb` from the host's compiler | `Document(data:)` in the host process, checked Swift | A validated document |
-| JSON, regex, dates and rich text in documents | `LoomJSON` (checked Swift: 64 KiB, 8,192 values and depth 24 by default; duplicate keys refused on request), a bounded regex automaton, fixed-width date fields | Values within the runtime limits |
+| JSON, regex, dates and rich text in documents | `LoomJSON` (checked Swift: 64 KiB, 8,192 values and depth 24 by default; duplicate keys refused on request), a bounded regex automaton in safe Rust (`rust/regex`), fixed-width date fields | Values within the runtime limits |
 | Model, audio and GID payloads; asset replies | `ModelPreviewPayload.decode`, `LoomAudioPayload.decode`, `LoomAssetValuePayload.decode`, `LoomAssetArchivePayload`, all on `LoomWireBytes`: checked `Span` loads on macOS 10.14.4 and later, checked `Data` indexing on 10.13 | Typed payloads whose counts, ranges and lengths are verified (`validate(limits:)`) |
 | Plugin archives (ZIP, deflate, CRC), legacy plist packages, JSON and plist metadata, legacy store records, localization tables | `LoomAssetCore`, run by `LoomAssetService` (`LoomAssetServer`) in an XPC helper | Files, or a flat value record |
 | CMS signatures | `LoomCMSVerifierServer`, for an XPC helper: checked Swift for the message, the certificate and the RSA or ECDSA signature | Only the signer's signature, algorithm and signed attributes (`LoomCMSSignerRecord`, bounded); the host verifies the signature against its pinned leaf key itself |

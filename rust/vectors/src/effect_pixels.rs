@@ -8,19 +8,26 @@ type Block = [f32; LANES];
 const MAX_SIDE: usize = 1 << 14;
 const ROWS: usize = LANES / 4;
 
-pub fn apply(bgra: &mut [u8], width: usize, height: usize, effect: &VectorEffect, place: &Transform) -> bool {
+pub fn apply(
+    source: &[u8],
+    out: &mut [u8],
+    [width, height]: [usize; 2],
+    effect: &VectorEffect,
+    place: &Transform,
+) -> bool {
     let is_side = |side: usize| (1..=MAX_SIDE).contains(&side);
-    if !is_side(width) || !is_side(height) || bgra.len() != width * height * 4 {
+    if !is_side(width) || !is_side(height) || [source.len(), out.len()] != [width * height * 4; 2] {
         return false;
     }
     let scale = VectorEffect::scale(place);
     if scale <= 0.0 {
+        out.copy_from_slice(source);
         return true;
     }
     let alpha: Vec<u8> = if effect.shadows.is_empty() {
         Vec::new()
     } else {
-        bgra.as_chunks::<4>().0.iter().map(|pixel| pixel[3]).collect()
+        source.as_chunks::<4>().0.iter().map(|pixel| pixel[3]).collect()
     };
     let shades = |is_inner: bool| {
         let shadows = effect.shadows.iter().filter(move |shadow| shadow.is_inner == is_inner);
@@ -39,16 +46,15 @@ pub fn apply(bgra: &mut [u8], width: usize, height: usize, effect: &VectorEffect
     let mut blur = Blur::<4>::new(width, height, if effect.blur > 0.0 { effect.blur * scale } else { 0.0 });
     let mut rows = vec![[0.0; LANES]; blur.stride * ROWS];
     let mut known = vec![(0, 0.0); if is_linear { 1 << KNOWN_BITS } else { 0 }];
-    for first in (0..height).step_by(ROWS) {
-        let count = ROWS.min(height - first);
-        let rows = &mut rows[..blur.stride * count];
+    for out in out.chunks_mut(width * 4 * ROWS) {
+        let rows = &mut rows[..blur.stride * (out.len() / (width * 4))];
         blur.next(rows, &mut |rows| {
-            layers.next(bgra, rows);
+            layers.next(source, rows);
             if is_linear {
                 decode_rows(rows, &mut known);
             }
         });
-        for (row, bytes) in rows.chunks_exact(blur.stride).zip(bgra[first * width * 4..].chunks_exact_mut(width * 4)) {
+        for (row, bytes) in rows.chunks_exact(blur.stride).zip(out.chunks_exact_mut(width * 4)) {
             store(row, bytes, is_linear);
         }
     }

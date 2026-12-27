@@ -1,8 +1,8 @@
 #![allow(unsafe_code)]
 
 use crate::{
-    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, find, free,
-    radial, read, spelling,
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, charts, find,
+    free, radial, read, regex, spelling, text_tools,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -345,6 +345,210 @@ extern "C" fn loom_ascii_3d_render(
                 ascii_3d::render(id, words, depth, buffers, output).is_some()
             },
         )
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_program(
+    pattern: *const u8,
+    length: usize,
+    group: i64,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(pattern, length, |pattern| regex::program(pattern, group))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_matches(program: u64, text: *const u8, length: usize) -> i32 {
+    guard(-1, || {
+        lend(text, length, |text| regex::matches(program, text)).map_or(-1, i32::from)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_extract(program: u64, text: *const u8, length: usize) -> u32 {
+    guard(0, || {
+        lend(text, length, |text| regex::extract(program, text)).unwrap_or(0)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_find_all(
+    program: u64,
+    text: *const u8,
+    length: usize,
+    places: *mut u32,
+    count: usize,
+) -> u32 {
+    fill(text, length, places, count, |text, places| {
+        regex::find_all(program, text, places).is_some()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_filter(pattern: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(pattern, length, regex::filter))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_allows(filter: u64, text: *const u8, length: usize) -> i32 {
+    guard(-1, || {
+        lend(text, length, |text| regex::allows(filter, text)).map_or(-1, i32::from)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_cost(input: usize, pattern: *const u8, length: usize) -> usize {
+    guard(0, || {
+        lend(pattern, length, |pattern| regex::cost(input, pattern))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_problem(pattern: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(pattern, length, regex::problem))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_effect(
+    source: *const u8,
+    count: usize,
+    numbers: *const f64,
+    number_count: usize,
+    output: *mut u8,
+    length: usize,
+) -> u32 {
+    fill_from_two(
+        (source, count),
+        (numbers, number_count),
+        (output, length),
+        crate::vectors::effect,
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_scaling(text: *const u8, length: usize, scaling: *mut u8) -> u32 {
+    fill(text, length, scaling, 1, crate::vectors::scaling)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_series(values: *const f64, count: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(values, count, charts::series))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_data(
+    x: *const f64,
+    count: usize,
+    series: *const u64,
+    series_count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(x, count, |x| {
+            lend(series, series_count, |series| charts::data(x, series))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_limits(
+    data: u64,
+    kind: u32,
+    first: usize,
+    end: usize,
+    dual_axis: bool,
+    weights: *const f64,
+    count: usize,
+    limits: *mut f64,
+    length: usize,
+) -> u32 {
+    fill(weights, count, limits, length, |weights, limits| {
+        charts::limits(data, kind, first, end, dual_axis, weights, limits)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_layout() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, charts::layout)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_stack(
+    layout: u64,
+    data: u64,
+    normalized: bool,
+    frame: charts::LoomChartFrame,
+    weights: *const f64,
+    count: usize,
+    points: *mut [f64; 2],
+    length: usize,
+) -> u32 {
+    fill(
+        weights,
+        count,
+        points.cast(),
+        length.saturating_mul(2),
+        |weights, points| charts::stack(layout, data, normalized, frame, weights, points),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_bands(
+    data: u64,
+    first: usize,
+    end: usize,
+    buckets: usize,
+    normalized: bool,
+    weights: *const f64,
+    count: usize,
+    bands: *mut f64,
+    length: usize,
+) -> u32 {
+    fill(weights, count, bands, length, |weights, bands| {
+        charts::bands(data, first, end, buckets, normalized, weights, bands)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_spreads(
+    series: u64,
+    first: usize,
+    end: usize,
+    size: usize,
+    spreads: *mut [f64; 2],
+    length: usize,
+) -> u32 {
+    guard(FAILED, || {
+        lend_mut(spreads.cast(), length.saturating_mul(2), |spreads| {
+            let is_done =
+                spreads.is_some_and(|spreads| charts::spreads(series, first, end, size, spreads));
+            if is_done { DONE } else { REFUSED }
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_links(
+    text: *const u16,
+    length: usize,
+    answer: *mut u32,
+    count: usize,
+) -> u32 {
+    fill(text, length, answer, count, text_tools::links)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_has_complete_link_tail(
+    text: *const u16,
+    length: usize,
+    start: usize,
+    end: usize,
+) -> bool {
+    guard(false, || {
+        lend(text, length, |text| {
+            text.is_some_and(|text| loom_text_tools::has_complete_tail(text, start..end))
+        })
     })
 }
 

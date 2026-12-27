@@ -22,6 +22,7 @@ impl Frame {
     pub fn uniform(&self, surface: &Surface, corners: [&Projected; 3], turned: bool) -> Option<[f32; 3]> {
         let [a, b, c] = corners;
         if self.ascii
+            || surface.shader.is_some()
             || surface.glyph.is_some()
             || surface.texture.is_some()
             || surface.normal_map.is_some()
@@ -53,6 +54,9 @@ impl Frame {
 }
 impl crate::Pass<'_> {
     pub fn shade(&self, t: &Triangle, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
+        if let Some(color) = self.shader_color(t, x, y) {
+            return color;
+        }
         let v = t.corners(self);
         let weight = t.weight_at(x, y);
         let w = shares(weight);

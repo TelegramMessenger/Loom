@@ -129,7 +129,7 @@ package struct FlatDrawing<Theme: FlatTheme> {
         for c in e.children { visit(c, origin: childOrigin, theme: theme, grid: grid, shaper: shaper, isLifted: isLifted) }
     }
 
-    package mutating func paint(_ e: Element, _ s: ElementStyle, in r: CGRect, alpha: CGFloat, roundsImage: Bool, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, skipBackground: Bool = false) {
+    package mutating func paint(_ e: Element, _ s: ElementStyle, in r: CGRect, alpha: CGFloat, roundsImage: Bool, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, skipBackground: Bool = false, surface: (color: LoomColor, radius: CGFloat)? = nil) {
         func color(_ c: LoomColor) -> LoomColor { alpha < 1 ? Theme.faded(c, by: alpha) : c }
         switch e.kind {
         case .circle:
@@ -141,16 +141,16 @@ package struct FlatDrawing<Theme: FlatTheme> {
             let ink = grid.divider(slot, slot: slot.size, vertical: e.isInRow)
             append(.fill(ink, color(theme.color(s.foreground ?? s.background, default: "separator")), 0, ellipse: false))
         default:
-            if !skipBackground, let c = theme.colorOrNil(s.background) {
+            if !skipBackground, let c = surface?.color ?? theme.colorOrNil(s.background) {
                 if let corners = Theme.drawnCorners(s) {
                     append(.drawnFill(r, color(c), corners))
                 } else {
-                    append(.fill(r, color(c), s.cornerRadius, ellipse: false))
+                    append(.fill(r, color(c), surface?.radius ?? s.cornerRadius, ellipse: false))
                 }
             }
         }
         if s.borderWidth > 0 {
-            let radius = e.kind == .circle ? min(r.width, r.height) / 2 : s.cornerRadius
+            let radius = e.kind == .circle ? min(r.width, r.height) / 2 : (surface?.radius ?? s.cornerRadius)
             append(.stroke(r, color(theme.color(s.borderColor, default: "separator")), grid.stroke(s.borderWidth), radius))
         }
         switch e.kind {

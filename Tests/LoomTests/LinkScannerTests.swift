@@ -476,11 +476,13 @@ final class LinkScannerTests: XCTestCase {
         #endif
     }
 
-    func testOnlyWordsWithADotAColonOrAnAtSignInsideAreScanned() {
-        let text = "Привет, see you at noon. The page is example.com/a, mail john@example.com or open tg:// and x: now (10:30)!"
-        var words: [String] = []
-        LoomLinkScanner.forEachWordWithLinkMark(in: Array(text.utf16)) { words.append((text as NSString).substring(with: NSRange($0))) }
-        XCTAssertEqual(words, ["example.com/a,", "john@example.com", "tg://", "(10:30)!"])
+    func testATextOfLinksOnlyGivesEachOfThem() {
+        for count in [1, 4, 5, 1_000] {
+            let units = Array(String(repeating: "a.de ", count: count).utf16)
+            XCTAssertEqual(LoomLinkScanner.ranges(in: units), (0 ..< count).map { NSRange(location: $0 * 5, length: 4) })
+        }
+        XCTAssertEqual(LoomLinkScanner.ranges(in: []), [])
+        XCTAssertTrue(LoomLinkScanner.hasCompleteLinkTail([], in: 0 ..< 0))
     }
 
     func testTheTONExpressionsRunOnlyForTextsThatTheyCanMatch() throws {
@@ -548,4 +550,13 @@ final class LinkScannerTests: XCTestCase {
         XCTAssertGreaterThan(links.count, 200)
         for link in links { XCTAssertEqual(link.text, (text as NSString).substring(with: link.range)) }
     }
+}
+
+extension LoomLinkScanner {
+    static let zones = Set("""
+    ae ai ar at au be bg bid biz bo br bs ca cc ch cl club cm cn co com cx cz de dk edu ee es eu fi fm fr gdn gl google gov gr \
+    hk hn hr hu id ie il in info io ir is it jo jp kr la lc li link lk loan lt lu lv ly ma me ms mx my net nl no nz online org \
+    ph pk pl pn pt pw ro rs ru sa se sg si site sk so social st tech th tm tn to tr tt tv tw ua uk us uy va vip vn wang win xin xyz za \
+    рф рус укр भारत ભારત ਭਾਰਤ ไทย امارات السعودية مليسيا مصر
+    """.split(separator: " ").map(String.init))
 }

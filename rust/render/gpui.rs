@@ -15,8 +15,12 @@ mod capture;
 #[cfg(feature = "capture")]
 pub use capture::Capture;
 
+#[path = "desktop_dust.rs"]
+mod desktop_dust;
 #[path = "runtime_batch.rs"]
 mod runtime_batch;
+#[path = "scene_batch.rs"]
+mod scene_batch;
 
 use loom_render::clip::RoundedRect;
 
@@ -24,7 +28,7 @@ use loom_render::clip::RoundedRect;
 mod desktop_page;
 pub(crate) use desktop_page::DesktopPage;
 #[cfg(feature = "capture")]
-pub use desktop_page::NativePage;
+pub use desktop_page::{DesktopMeasurer, NativePage};
 
 #[path = "cut.rs"]
 mod cut;
@@ -129,14 +133,16 @@ impl Presenter {
         glass::set_window_effects(surface.effects);
         super::swap(&mut self.stage);
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
+        let mut batch = Batch::new(DisplayList::default(), surface.effects);
         let compiled = match list {
-            Input::Commands(commands) => Batch::new(commands, surface.effects).submit(),
-            Input::Composed(frame, commands) => {
-                let mut batch = Batch::new(commands, surface.effects);
-                batch.runtime = Some(frame);
+            Input::Commands(commands) | Input::Composed(_, commands) => {
+                batch.list = commands;
+                if let Input::Composed(frame, _) = list {
+                    batch.runtime = Some(frame);
+                }
                 batch.submit()
             }
-            Input::Runtime(frame) => runtime_batch::submit(frame, surface.effects, solid_clip),
+            Input::Runtime(frame) => runtime_batch::submit(frame, &mut batch, solid_clip),
         };
         let committed = compiled.map(|()| {
             let next = super::end();
@@ -233,12 +239,12 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 }
 
 struct Batch<'a> {
-    scene_content: bool,
     runtime: Option<RuntimeFrame<'a>>,
     list: DisplayList<'a>,
     effects: bool,
     remaining: usize,
     hosted_depth: usize,
+    labels: Vec<resources::ShapedText>,
     clips: [RoundedRect; MAX_GROUP_DEPTH],
     depth: usize,
 }
@@ -246,18 +252,18 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn new(list: DisplayList<'a>, effects: bool) -> Self {
         Self {
-            scene_content: false,
             runtime: None,
             list,
             effects,
             remaining: MAX_COMMANDS * 2,
             hosted_depth: 0,
+            labels: Vec::new(),
             clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
             depth: 0,
         }
     }
 
-    fn submit(mut self) -> Result<(), Error> {
+    fn submit(&mut self) -> Result<(), Error> {
         let commands = self.list.commands;
         if commands.len() >= 32
             && commands.iter().all(|cmd| {
@@ -722,15 +728,6 @@ impl<'a> Batch<'a> {
             }
             Layer::Transform(t) if self.direct_translation(t, children, opacity) => self.exact(t, children, opacity),
             Layer::Transform(t) => {
-                if self.scene_content && t.a > 0. && t.a == t.d && t.b == 0. && t.c == 0.
-                    && children.iter().all(|item| match *item {
-                        Command::Quad(_) | Command::Path(_) => true,
-                        Command::Group { layer, .. } => matches!(self.list.layers[layer as usize], Layer::Opacity(_)),
-                        _ => false,
-                    })
-                {
-                    return self.exact(t, children, opacity);
-                }
                 if !soft::loom_turn_begin() {
                     return Err(Error::Effect);
                 }

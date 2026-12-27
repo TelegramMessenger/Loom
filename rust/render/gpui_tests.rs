@@ -614,7 +614,7 @@ extern "C" fn bench_frame(_: f32, _: f32, _: f32, _: f64) {
             };
             Input::Runtime(input)
                 .validated_solid_clip()
-                .and_then(|clip| runtime_batch::submit(input, false, clip))
+                .and_then(|clip| runtime_batch::submit(input, &mut Batch::new(DisplayList::default(), false), clip))
         } else {
             let list = fixture.list();
             list.validate()

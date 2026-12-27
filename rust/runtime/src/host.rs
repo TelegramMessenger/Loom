@@ -241,6 +241,13 @@ impl<'a> Hosts<'a> {
         args: &[Value],
         trust: Trust,
     ) -> Result<Value> {
+        if self
+            .functions
+            .get(function as usize)
+            .is_some_and(|entries| entries.is_empty())
+        {
+            return Ok(Value::Null);
+        }
         let entry = self.resolve_call(function, Kind::Pure, args.len(), trust)?;
         let b = entry;
         let name = doc
@@ -408,13 +415,38 @@ impl Effect {
 mod tests {
     use super::*;
     use crate::{binary::DecodeProfile, document::decode};
-    #[test]
-    fn same_name_action_and_async_keep_independent_access_and_arity() {
+    fn host_document() -> Vec<u8> {
         let hex = "4c4f4f4d0400060005636f756e740c666f726d61742e62797465730f666f726d61742e6475726174696f6e0b746578742e646967697473046132623300010103801803020304030201000d00010201000d0101020005050d02010004030001000100000300010001010003000100010200000000030001020300000700";
-        let bytes: Vec<_> = (0..hex.len())
+        (0..hex.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn missing_pure_body_is_null_only_for_a_declared_function() {
+        let bytes = host_document();
+        let mut doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        doc.functions[0] = doc.slots[0].name;
+        let hosts = Hosts::resolve(&doc, &[]).unwrap();
+        let mut arena = Arena::default();
+        assert_eq!(
+            hosts.pure(&doc, &mut arena, 0, &[], Trust::App).unwrap(),
+            Value::Null
+        );
+        assert!(matches!(
+            hosts.pure(&doc, &mut arena, u32::MAX, &[], Trust::App),
+            Err(Error::UnboundFunction(u32::MAX))
+        ));
+        assert!(matches!(
+            hosts.get(0, Kind::Action, 0, Trust::App),
+            Err(Error::UnboundFunction(0))
+        ));
+    }
+
+    #[test]
+    fn same_name_action_and_async_keep_independent_access_and_arity() {
+        let bytes = host_document();
         let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
         let name = doc.constants.string(doc.functions[0]).unwrap();
         let action = Binding {

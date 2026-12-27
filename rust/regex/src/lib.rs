@@ -60,7 +60,7 @@ enum Engine {
     Exact(Exact),
 }
 
-struct Program {
+pub struct Program {
     pattern: Box<str>,
     group: Option<usize>,
     groups: usize,
@@ -70,7 +70,13 @@ struct Program {
 }
 
 impl Program {
-    fn new(pattern: &str, group: Option<usize>) -> Program {
+    pub fn new(pattern: &str, group: Option<i64>) -> Option<Program> {
+        let group = group.map(|group| requested(group).ok_or(())).transpose().ok()?;
+        let program = (pattern.len() <= PATTERN_LIMIT).then(|| Program::compile(pattern, group))?;
+        (!matches!(program.engine, Engine::Invalid)).then_some(program)
+    }
+
+    fn compile(pattern: &str, group: Option<usize>) -> Program {
         let mut program =
             Program { pattern: pattern.into(), group, groups: 0, expanded: 0, needed: None, engine: Engine::Invalid };
         if let Some(parsed) = Pattern::parse(pattern) {
@@ -88,14 +94,20 @@ impl Program {
     }
 
     fn reads(&self, text: &str) -> bool {
-        !matches!(self.engine, Engine::Invalid) && (text.len() + 1) * (self.expanded + 1) <= WORK_LIMIT
+        !matches!(self.engine, Engine::Invalid)
+            && fits(text, &self.pattern)
+            && (text.len() + 1) * (self.expanded + 1) <= WORK_LIMIT
     }
 
     fn lacks(&self, text: &[u8]) -> bool {
         text.len() >= ENOUGH_TEXT && self.needed.is_some_and(|spans| !has_any(text, &spans))
     }
 
-    fn matches(&self, text: &[u8]) -> bool {
+    pub fn matches(&self, text: &str) -> Option<bool> {
+        self.reads(text).then(|| self.is_in(text.as_bytes()))
+    }
+
+    fn is_in(&self, text: &[u8]) -> bool {
         if self.lacks(text) {
             return false;
         }
@@ -107,7 +119,8 @@ impl Program {
                 }
             },
             Engine::Search(search) => search.matches(text),
-            _ => false,
+            Engine::Exact(exact) => exact.read(text, |find| find(0).is_some()),
+            Engine::Invalid => false,
         }
     }
 
@@ -149,14 +162,15 @@ impl Program {
         Some(Exact::new(Pattern::parse(&self.pattern)?, group).read(text, read))
     }
 
-    fn extract<'a>(&self, text: &'a str) -> Option<&'a str> {
-        let group = self.group.filter(|&group| group <= self.groups)?;
+    pub fn extract<'a>(&self, text: &'a str) -> Option<&'a str> {
+        let group = self.group.filter(|&group| group <= self.groups && self.reads(text))?;
         self.read(text.as_bytes(), group, |find| find(0)?.part(text))?
     }
 
-    fn find_all<'a>(&self, text: &'a str, limit: i64) -> Option<Vec<&'a str>> {
+    pub fn find_all<'a>(&self, text: &'a str, limit: i64) -> Option<Vec<&'a str>> {
         let cap = limit.clamp(1, MAX_MATCHES as i64) as usize;
         match self.group.filter(|&group| group <= self.groups) {
+            _ if !self.reads(text) => None,
             Some(group) => self.read(text.as_bytes(), group, |find| collect(text, cap, find)),
             None => Some(Vec::new()),
         }
@@ -172,20 +186,17 @@ fn requested(group: i64) -> Option<usize> {
 }
 
 pub fn matches(text: &str, pattern: &str) -> Option<bool> {
-    let program = fits(text, pattern).then(|| Program::new(pattern, None))?;
-    program.reads(text).then(|| program.matches(text.as_bytes()))
+    fits(text, pattern).then(|| Program::compile(pattern, None))?.matches(text)
 }
 
 pub fn extract<'a>(text: &'a str, pattern: &str, group: i64) -> Option<&'a str> {
     let group = requested(group)?;
-    let program = fits(text, pattern).then(|| Program::new(pattern, Some(group)))?;
-    program.reads(text).then(|| program.extract(text))?
+    fits(text, pattern).then(|| Program::compile(pattern, Some(group)))?.extract(text)
 }
 
 pub fn find_all<'a>(text: &'a str, pattern: &str, limit: i64, group: i64) -> Option<Vec<&'a str>> {
     let group = requested(group)?;
-    let program = fits(text, pattern).then(|| Program::new(pattern, Some(group)))?;
-    program.reads(text).then(|| program.find_all(text, limit))?
+    fits(text, pattern).then(|| Program::compile(pattern, Some(group)))?.find_all(text, limit)
 }
 
 pub fn evaluation_cost(input_bytes: usize, pattern: &str) -> usize {
@@ -204,20 +215,17 @@ pub struct Cache {
 
 impl Cache {
     pub fn matches(&self, text: &str, pattern: &str) -> Option<bool> {
-        let program = fits(text, pattern).then(|| self.program(pattern, None))?;
-        program.reads(text).then(|| program.matches(text.as_bytes()))
+        fits(text, pattern).then(|| self.program(pattern, None))?.matches(text)
     }
 
     pub fn extract<'a>(&self, text: &'a str, pattern: &str, group: i64) -> Option<&'a str> {
         let group = requested(group)?;
-        let program = fits(text, pattern).then(|| self.program(pattern, Some(group)))?;
-        program.reads(text).then(|| program.extract(text))?
+        fits(text, pattern).then(|| self.program(pattern, Some(group)))?.extract(text)
     }
 
     pub fn find_all<'a>(&self, text: &'a str, pattern: &str, limit: i64, group: i64) -> Option<Vec<&'a str>> {
         let group = requested(group)?;
-        let program = fits(text, pattern).then(|| self.program(pattern, Some(group)))?;
-        program.reads(text).then(|| program.find_all(text, limit))?
+        fits(text, pattern).then(|| self.program(pattern, Some(group)))?.find_all(text, limit)
     }
 
     fn program(&self, pattern: &str, group: Option<usize>) -> Arc<Program> {
@@ -229,7 +237,7 @@ impl Cache {
         if let Some(program) = kept.filter(|program| program.group == group && *program.pattern == *pattern) {
             return program;
         }
-        let program = Arc::new(Program::new(pattern, group));
+        let program = Arc::new(Program::compile(pattern, group));
         let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
         if programs.is_empty() {
             programs.resize(4, None);

@@ -1,7 +1,8 @@
 mod border;
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{Effect, Op, Scene, Shell, Step};
+use loom_runtime::display::{AlphaFilter, Effect, Mixing, Op, Scene, Shell, Step};
+use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
 use std::{collections::HashMap, sync::Mutex};
@@ -38,6 +39,7 @@ struct Node {
     children: Vec<u64>,
     rgba: Option<std::sync::Arc<[u8]>>,
     stops: Vec<[f64; 5]>,
+    operands: Vec<f64>,
     path: Vec<[f64; 7]>,
     pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
 }
@@ -70,6 +72,8 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
         (rgb.as_ptr(), rgb.len())
     } else if let Some(image) = node.pixels.as_ref().filter(|_| event == 2) {
         (image.bgra.as_ptr(), image.bgra.len())
+    } else if event == 2 && !node.operands.is_empty() {
+        (node.operands.as_ptr().cast(), node.operands.len() * size_of::<f64>())
     } else if event == 2 && !node.stops.is_empty() {
         (node.stops.as_ptr().cast(), node.stops.len() * size_of::<[f64; 5]>())
     } else if event == 2 && matches!(node.style.kind, 20 | 21) {
@@ -213,6 +217,7 @@ impl Presenter {
         let mut groups = vec![(scene.commands.len(), 0usize)];
         let mut occurrences = HashMap::new();
         let mut stencil_starts = HashMap::new();
+        let mut clip_fill = None;
         let page = PagePaint::new(s.session);
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
@@ -230,6 +235,24 @@ impl Presenter {
             style.rect(canvas);
             let mut end = None;
             match cmd.step {
+                Step::Backdrop { shell, filter } => {
+                    style.kind = 23;
+                    style.shell(shell);
+                    style.args[..3].copy_from_slice(&[
+                        filter.blur,
+                        filter.saturation,
+                        filter.brightness,
+                    ]);
+                    if let Some(fade) = filter.fade {
+                        let edge = fade.edge.min(shell.frame.height).max(0.);
+                        style.args[3] = if fade.rises { -edge } else { edge };
+                    }
+                    if filter.plate.is_some() {
+                        node.operands.extend(filter.tone);
+                        node.operands.extend(filter.darken);
+                        node.operands.extend(filter.tint);
+                    }
+                }
                 Step::Shade { shell, gradient } => {
                     use loom_runtime::display::{GradientShape, Shape};
                     let source = scene.gradients.get(gradient as usize)?;
@@ -314,7 +337,37 @@ impl Presenter {
                     node.pixels = Some(image.clone());
                 }
                 Step::Fill { shell, color } => {
+                    if item.kind == Kind::TextField as u8
+                        && color == s.layout.theme.token("surface")
+                        && shell.radii == [6.; 4]
+                        && scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Control { kind: Kind::TextField, frame } if frame == shell.frame)
+                        })
+                    {
+                        continue;
+                    }
                     style.kind = 1;
+                    if shell.radii[0] > 0. && shell.radii.iter().all(|&r| r == shell.radii[0]) {
+                        let props = item.properties.slice(s.session.properties())?;
+                        let last = |key| {
+                            props.iter().rev().find(|p| p.action.is_none() && p.key == key)
+                                .map_or(Value::Null, |p| p.value)
+                        };
+                        let press = s.session.values().double(last(81));
+                        if s.session.values().truth(last(150)).ok()?
+                            || press.is_some_and(|v| v.is_finite() && v != 1.)
+                        {
+                            style.kind = 28;
+                        }
+                    }
+                    if style.kind == 1 && scene.commands.get(i + 1).is_some_and(|next| {
+                        next.instance == cmd.instance
+                            && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
+                    }) {
+                        clip_fill = Some((i + 1, color));
+                        continue;
+                    }
                     style.shell(shell);
                     style.color = color;
                 }
@@ -348,6 +401,14 @@ impl Presenter {
                         Effect::Clip(shell) => {
                             style.kind = 4;
                             style.shell(shell);
+                            if let Some((_, color)) = clip_fill.take().filter(|(index, _)| *index == i) {
+                                style.flags |= 2;
+                                style.color = color;
+                            }
+                        }
+                        Effect::Composite(_) => {
+                            style.kind = 5;
+                            style.args[0] = 1.;
                         }
                         Effect::Opacity(a) => {
                             style.kind = 5;
@@ -427,28 +488,70 @@ impl Presenter {
                                 return None;
                             }
                         }
-                        Effect::Project { .. } | Effect::Replicate { .. } => {
-                            let kind = if matches!(effect, Effect::Project { .. }) {
-                                "projective transform"
-                            } else {
-                                "replica group"
-                            };
-                            self.reason = format!("Unsupported {kind} at element {}", cmd.element);
-                            return None;
+                        Effect::Project { matrix, anchor } => {
+                            style.kind = 24;
+                            style.args[..2].copy_from_slice(&anchor);
+                            node.operands.extend(scene.matrices.get(matrix as usize)?.0);
                         }
-                        Effect::AlphaFilter(_) => {
-                            self.reason =
-                                format!("Unsupported alpha filter at element {}", cmd.element);
-                            return None;
+                        Effect::Replicate { copies, frame } => {
+                            style.kind = 25;
+                            style.rect(frame);
+                            style.flags = u32::from(copies.count);
+                            style.args = [
+                                copies.offset[0],
+                                copies.offset[1],
+                                copies.rotation,
+                                copies.scale,
+                                copies.delay,
+                                copies.opacity_step,
+                            ];
+                        }
+                        Effect::AlphaFilter(index) => {
+                            style.kind = 26;
+                            for filter in scene.filters.get(index as usize)?.filters() {
+                                let stage = match filter {
+                                    AlphaFilter::Morphology(radius) => [1., radius, 0., 0., 0., 0.],
+                                    AlphaFilter::Blur(radius) => [2., radius, 0., 0., 0., 0.],
+                                    AlphaFilter::Matrix { gain, bias, rgb: [r, g, b] } => {
+                                        [3., gain, bias, r, g, b]
+                                    }
+                                    AlphaFilter::Clamp => [4., 0., 0., 0., 0., 0.],
+                                };
+                                node.operands.extend(stage);
+                            }
                         }
                         Effect::Shader { .. } => {
                             self.reason = format!("Unsupported shader at element {}", cmd.element);
                             return None;
                         }
                         Effect::Mix(mode) => {
-                            self.reason =
-                                format!("Unsupported {mode:?} blend at element {}", cmd.element);
-                            return None;
+                            style.kind = 27;
+                            node.name = match mode {
+                                Mixing::DestinationOut => "destinationOut".into(),
+                                Mixing::Copy => "copy".into(),
+                                Mixing::SourceOut => {
+                                    style.flags = 1;
+                                    "CISourceOutCompositing".into()
+                                }
+                                Mixing::Mode { linear, .. } => {
+                                    let props = item.properties.slice(s.session.properties())?;
+                                    let blend = props
+                                        .iter()
+                                        .rev()
+                                        .find(|p| p.key == 86 && p.action.is_none())?;
+                                    let Value::String(id) = blend.value else {
+                                        return None;
+                                    };
+                                    let name = s.session.values().string(id).ok()?;
+                                    if linear {
+                                        style.flags = 1;
+                                        let (first, rest) = name.split_at_checked(1)?;
+                                        format!("CI{}{rest}BlendMode", first.to_ascii_uppercase())
+                                    } else {
+                                        name.into()
+                                    }
+                                }
+                            };
                         }
                     }
                 }
@@ -621,7 +724,6 @@ impl Presenter {
                 }
                 step => {
                     let kind = match step {
-                        Step::Backdrop { .. } => "backdrop",
                         Step::Pattern { .. } => "wallpaper pattern",
                         Step::Shader { .. } => "shader",
                         _ => "drawing command",
@@ -636,11 +738,12 @@ impl Presenter {
                 .chain(&style.args)
                 .chain(&style.radii)
                 .chain(&style.color)
+                .chain(&node.operands)
                 .all(|v| v.is_finite())
             {
                 return None;
             }
-            if style.kind == 9 {
+            if matches!(style.kind, 9..=13) {
                 style.args[5] = scale;
             }
             let ordinal = occurrences.entry((node.identity, style.kind)).or_insert(0);
@@ -713,6 +816,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     || o.path != n.path
                     || o.rgba != n.rgba
                     || o.stops != n.stops
+                    || o.operands != n.operands
                     || o.name != n.name
                     || o.resource != n.resource
                     || o.instance != n.instance

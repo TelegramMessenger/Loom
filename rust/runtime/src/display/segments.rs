@@ -1,0 +1,370 @@
+use super::effects::Fields;
+use crate::controls::{
+    Point,
+    segments::{Layout, Style},
+    widgets::SegmentSelection,
+};
+use crate::layout::box_model::Size;
+use crate::layout::page::{PageLayout, input};
+use crate::layout::style::LayoutStyle;
+use crate::layout::tree::bit;
+use crate::model::{Frame, Value};
+use crate::session::EvaluatedProperty;
+use crate::values::{Result, Values};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SegmentTitles {
+    pub labels: Vec<String>,
+    pub compact: bool,
+    pub overlapping: bool,
+    pub fit: bool,
+    pub white: bool,
+    pub tinted: bool,
+    pub value: f64,
+    pub position: Option<f64>,
+}
+
+impl SegmentTitles {
+    pub(crate) fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
+        let mut output = Self::default();
+        for p in props.iter().filter(|p| p.action.is_none()) {
+            let v = input(values, p.value)?;
+            match p.key {
+                30 | 37 => output.value = v.double().unwrap_or_default(),
+                65 => {
+                    output.labels.clear();
+                    if let Value::List(range) = p.value {
+                        for &record in values.list(range)? {
+                            let fields = Fields { values, record };
+                            let title = match (fields.find("id")?, fields.find("title")?) {
+                                (Some(Value::String(_)), Some(t @ Value::String(_))) => t,
+                                _ => record,
+                            };
+                            output.labels.push(values.text(title)?);
+                        }
+                    }
+                }
+                87 => {
+                    let fields = Fields {
+                        values,
+                        record: p.value,
+                    };
+                    output.tinted = fields.find("tint")?.is_some_and(|v| v != Value::Null);
+                    output.white =
+                        output.tinted || fields.input("appearance")?.text() == Some("dark");
+                }
+                98 => output.compact = v.truthy(),
+                193 => output.position = v.double().filter(|p| p.is_finite()),
+                224 => output.overlapping = v.truthy(),
+                260 => output.fit = v.truthy(),
+                _ => {}
+            }
+        }
+        Ok(output)
+    }
+
+    pub fn font_size(&self) -> f32 {
+        if self.compact { 13. } else { 14. }
+    }
+
+    pub(crate) fn measure(
+        &self,
+        style: &LayoutStyle,
+        max_width: f64,
+        mut width: impl FnMut(&str, f32) -> Option<f64>,
+    ) -> Option<Size> {
+        let height = if self.compact { 30. } else { 40. };
+        if self.overlapping {
+            let mut sum = 0.;
+            for label in &self.labels {
+                sum += width(label, self.font_size())? + 16.;
+            }
+            return Some(Size {
+                width: if self.labels.is_empty() { 0. } else { sum + 8. },
+                height,
+            });
+        }
+        if !style.width.is_nan() || style.max_width == f64::INFINITY || !style.width_share.is_nan()
+        {
+            return None;
+        }
+        let mut needed = 6.;
+        for label in &self.labels {
+            needed += width(label, self.font_size())?.ceil() + 32.;
+        }
+        let standard = self.labels.len().max(1) as f64 * 68. + 6.;
+        if !self.fit && needed <= standard {
+            return None;
+        }
+        let available = if self.fit {
+            max_width
+        } else {
+            max_width.max(standard)
+        };
+        Some(Size {
+            width: needed.min(available),
+            height,
+        })
+    }
+
+    pub fn layout(&self, frame: Frame, rtl: bool, widths: &[f64]) -> Layout {
+        let mut layout = Layout::default();
+        layout.set(self.style(frame, rtl), widths);
+        layout
+    }
+
+    fn style(&self, frame: Frame, rtl: bool) -> Style {
+        Style {
+            size: Point {
+                x: frame.width,
+                y: frame.height,
+            },
+            compact: self.compact,
+            overlapping: self.overlapping,
+            rtl,
+            fills_height: true,
+            custom: None,
+        }
+    }
+
+    pub fn selected(&self, layout: &Layout) -> Option<Frame> {
+        let position = self.position.or_else(|| {
+            SegmentSelection::index(self.value, self.labels.len(), self.overlapping)
+                .map(|i| i as f64)
+        })?;
+        layout.selection(0., position)
+    }
+
+    pub fn label(&self, layout: &Layout, size: Size, slot: Frame, scale: f64) -> Frame {
+        layout.style.label_frame(
+            Point {
+                x: size.width,
+                y: size.height,
+            },
+            slot,
+            scale,
+        )
+    }
+
+    pub fn pill_alpha(&self, dark: bool) -> f64 {
+        if self.tinted {
+            0.15
+        } else if self.white || dark {
+            0.1
+        } else {
+            0.075
+        }
+    }
+}
+
+impl PageLayout {
+    pub fn segment_titles(&self, element: u32) -> Option<(&SegmentTitles, bool)> {
+        let titles = self.effects.get(&element)?.segments.as_deref()?;
+        let node = self.layout.tree.nodes.get(element as usize)?;
+        Some((titles, node.has(bit::RTL)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitted_titles_measure_and_follow_the_fractional_selection() {
+        let titles = SegmentTitles {
+            labels: vec!["Day".into(), "Night".into()],
+            fit: true,
+            position: Some(0.25),
+            ..Default::default()
+        };
+        let size = titles.measure(&LayoutStyle::default(), 200., |_, size| {
+            assert_eq!(size, 14.);
+            Some(31.25)
+        });
+        assert_eq!(
+            size,
+            Some(Size {
+                width: 134.,
+                height: 40.
+            })
+        );
+        let rect = Frame {
+            x: 0.,
+            y: 0.,
+            width: 134.,
+            height: 40.,
+        };
+        for (rtl, x) in [(false, 19.), (true, 51.)] {
+            let layout = titles.layout(rect, rtl, &[32., 32.]);
+            let pill = titles.selected(&layout).unwrap();
+            assert_eq!((pill.x, pill.width), (x, 64.));
+        }
+    }
+
+    #[test]
+    fn overlapping_segments_allow_no_selection() {
+        let titles = SegmentTitles {
+            overlapping: true,
+            compact: true,
+            value: -1.,
+            labels: vec!["One".into(), "Two".into()],
+            ..Default::default()
+        };
+        let size = titles.measure(&LayoutStyle::default(), 20., |_, _| Some(24.));
+        assert_eq!(
+            size,
+            Some(Size {
+                width: 88.,
+                height: 30.
+            })
+        );
+        let layout = titles.layout(Frame::default(), false, &[24., 24.]);
+        assert_eq!(titles.selected(&layout), None);
+    }
+}
+
+use super::motion::{Paces, Track};
+use crate::controls::segments::{Change, Segments, Transition};
+
+#[derive(Default)]
+pub(super) struct Strip {
+    state: Segments,
+    labels: Vec<String>,
+    track: Option<Track<f64>>,
+    position: Option<f64>,
+    pub drawn: bool,
+}
+
+impl Strip {
+    pub fn place(&mut self, titles: &SegmentTitles, frame: Frame, rtl: bool, widths: &[f64]) {
+        self.state.layout.set(titles.style(frame, rtl), widths);
+    }
+
+    pub fn update(&mut self, titles: &SegmentTitles, time: Option<f64>) -> bool {
+        self.drawn = true;
+        let count = titles.labels.len();
+        let overlaps = titles.overlapping;
+        let index = SegmentSelection::index(titles.value, count, overlaps);
+        let resets = overlaps && self.labels != titles.labels;
+        if resets {
+            self.labels.clone_from(&titles.labels);
+        } else if !overlaps {
+            self.labels.clear();
+        }
+        self.state.layout.style.overlapping = overlaps;
+        let change = self.state.apply(
+            index,
+            titles.position,
+            count,
+            resets,
+            SegmentSelection::allows_none(titles.value, overlaps),
+        );
+        let now = time.unwrap_or_default();
+        if let Change::Selection(target, animated) = change {
+            let movement =
+                self.state
+                    .select(target, animated && time.is_some(), now, time.is_none());
+            if let (Some(track), Transition::Spring(duration)) =
+                (&mut self.track, movement.transition)
+            {
+                let curve = loom_motion::slide_curve(duration);
+                track.aim(target, Paces::of(Some(curve), now), false, now);
+            } else {
+                self.track = Some(Track::new(target));
+            }
+        } else if self.state.position.is_none() || time.is_none() {
+            self.track = self.state.position.map(Track::new);
+        }
+        self.state.fit_viewport();
+        self.position = self
+            .track
+            .as_mut()
+            .zip(self.state.position)
+            .map(|(track, target)| track.aim(target, None, false, now));
+        self.track.as_ref().is_some_and(Track::runs)
+    }
+}
+
+impl super::Scene {
+    pub fn segment_offset(&self, page: &PageLayout, element: u32) -> f64 {
+        if page.segment_titles(element).is_none() {
+            return 0.;
+        }
+        self.strips
+            .get(&page.identity(element))
+            .map_or(0., |strip| strip.state.scroll_offset)
+    }
+
+    pub fn selection_pill(
+        &self,
+        page: &PageLayout,
+        element: u32,
+        layout: &Layout,
+    ) -> Option<Frame> {
+        let (titles, _) = page.segment_titles(element)?;
+        if let Some(strip) = self.strips.get(&page.identity(element)) {
+            layout.selection(strip.state.scroll_offset, strip.position?)
+        } else {
+            titles.selected(layout)
+        }
+    }
+}
+
+#[test]
+fn pill_slides_from_visible_selection_and_tracks_fractional_positions_immediately() {
+    let mut titles = SegmentTitles {
+        labels: vec!["A".into(), "B".into()],
+        value: 1.,
+        ..Default::default()
+    };
+    let mut strip = Strip::default();
+    assert!(!strip.update(&titles, Some(0.)));
+    assert_eq!(strip.position, Some(1.));
+    titles.value = 0.;
+    assert!(strip.update(&titles, Some(0.)));
+    assert_eq!(strip.position, Some(1.));
+    assert!(strip.update(&titles, Some(0.1)));
+    assert!(strip.position.is_some_and(|p| p > 0. && p < 1.));
+    titles.position = Some(0.25);
+    assert!(!strip.update(&titles, Some(0.1)));
+    assert_eq!(strip.position, Some(0.25));
+    titles.value = -1.;
+    assert!(!strip.update(&titles, Some(0.1)));
+    assert_eq!(strip.position, None);
+}
+
+#[test]
+fn narrow_strip_reveals_the_selection_then_clamps_when_resized() {
+    let mut titles = SegmentTitles {
+        labels: vec!["Item".into(); 6],
+        value: 5.,
+        ..Default::default()
+    };
+    for rtl in [false, true] {
+        let mut strip = Strip::default();
+        let frame = Frame {
+            width: 120.,
+            height: 40.,
+            ..Default::default()
+        };
+        titles.value = 5.;
+        strip.place(&titles, frame, rtl, &[60.; 6]);
+        strip.update(&titles, Some(0.));
+        assert!(strip.state.scroll_offset > 0.);
+        assert_eq!(strip.state.scroll_offset, strip.state.layout.maximum);
+        titles.value = 0.;
+        strip.update(&titles, Some(0.1));
+        assert_eq!(strip.state.scroll_offset, 0.);
+        strip.place(
+            &titles,
+            Frame {
+                width: 800.,
+                ..frame
+            },
+            rtl,
+            &[60.; 6],
+        );
+        strip.update(&titles, Some(0.5));
+        assert_eq!(strip.state.layout.maximum, 0.);
+    }
+}
