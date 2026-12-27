@@ -3,7 +3,6 @@ import itertools
 import os
 from pathlib import Path
 import random
-import re
 import statistics
 import shutil
 import struct
@@ -14,7 +13,9 @@ here = Path(__file__).resolve().parent
 crate = here.parents[1]
 loom = crate.parents[1]
 sys.path.insert(0, str(crate.parent / "bridge"))
+sys.path.insert(0, str(crate.parent / "tools"))
 import swift_bridge
+from bench_time import measure
 
 parser = argparse.ArgumentParser(description="Compare the moving-mask fields and alpha samples with LoomCore")
 parser.add_argument("out", type=Path)
@@ -37,21 +38,22 @@ def swift(command, name):
         subprocess.run(command, check=True, cwd=loom)
 
 
-if not args.reuse_modules and not args.reuse_reference:
-    swift(["env", "LOOM_PORTABLE=1", "swift", "build", "--target", "LoomCore", "--scratch-path",
-           scratch, "-c", "release", "-j", "5"], "ink-reference")
 if not args.reuse_reference:
+    archive = swift_bridge.library(target)
+    if not args.reuse_modules:
+        swift(["env", "LOOM_PORTABLE=1", f"LOOM_RUST_LIBRARY={target / 'release'}", "swift", "build",
+               "--target", "LoomCore", "--scratch-path", scratch, "-c", "release", "-j", "5"], "ink-reference")
     main = out / "main.swift"
     shutil.copyfile(here / "reference.txt", main)
     release = scratch / "release"
     modules = release / "Modules"
-    objects = sorted(release.glob("*.build/*.o"))
+    objects = sorted(p for p in release.glob("*.build/*.o") if not p.parent.name.endswith("-tool.build"))
     products = scratch / "out/Products/Release"
     if (products / "LoomCore.swiftmodule").exists():
         modules = products
         objects = sorted(products.glob("*.o"))
     swift(["swiftc", "-O", "-I", modules, *swift_bridge.include(target), main, *objects,
-           *swift_bridge.library(target), "-lz", "-o", out / "mask-reference"], "ink-link")
+           *archive, "-lz", "-o", out / "mask-reference"], "ink-link")
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "5", "--manifest-path", crate / "Cargo.toml",
                 "--example", "mask-compare"], check=True, env=dict(os.environ, CARGO_TARGET_DIR=str(target)))
 
@@ -83,23 +85,18 @@ for i, (row, expected, actual) in enumerate(itertools.zip_longest(rows, *outputs
 print(f"{len(rows)} mask cases, {sum(len(row.split()) for row in outputs[0] if row != b'-')} binary64 words equal")
 
 if args.bench:
-    if sys.platform != "darwin":
-        sys.exit("peak RSS comparison requires Darwin /usr/bin/time -l")
     timings = {exe: [] for exe in bins}
     peaks = {exe: [] for exe in bins}
     checksum = None
     for run in range(5):
         for exe in bins[::(-1 if run % 2 else 1)]:
-            measured = subprocess.run(["/usr/bin/time", "-l", exe, "--bench"], check=True, capture_output=True, text=True)
-            result, ns = measured.stdout.split()
+            output, _, peak = measure(exe, "--bench")
+            result, ns = output.split()
             if checksum is not None and result != checksum:
                 sys.exit(f"benchmark checksum differs: {result} vs {checksum}")
             checksum = result
             timings[exe].append(int(ns) / 1e6)
-            rss = re.search(r"(\d+)\s+maximum resident set size", measured.stderr)
-            if not rss:
-                sys.exit("missing peak RSS")
-            peaks[exe].append(int(rss.group(1)))
+            peaks[exe].append(peak)
     for exe in bins:
         ms = ", ".join(f"{n:.3f}" for n in timings[exe])
         print(f"{exe.name}: ms [{ms}] median {statistics.median(timings[exe]):.3f}; peak RSS bytes {peaks[exe]}")
