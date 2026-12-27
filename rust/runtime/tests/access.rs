@@ -48,14 +48,14 @@ fn a_page_is_read_in_order_and_a_button_speaks_its_content() {
     let mut page = PageLayout::default();
     let viewport = Size { width: 400.0, height: 700.0 };
     page.show(&mut session, &mut Lines, viewport).unwrap();
-    let nodes = page.access(&session, &Unattended).unwrap();
+    let nodes = page.access(&session, &Unattended, None).unwrap();
     assert!(nodes.iter().any(|node| node.role == Role::StaticText));
     assert!(nodes.iter().any(|node| node.role == Role::Button && !node.label.is_empty()));
     for (at, node) in nodes.iter().enumerate() {
         assert!(node.parent.is_none_or(|parent| (parent as usize) < at));
         assert!(node.enabled);
     }
-    let menus = page.access(&session, &Menus).unwrap();
+    let menus = page.access(&session, &Menus, None).unwrap();
     assert!(menus.iter().any(|node| node.role == Role::Group));
     assert_eq!(menus.len(), nodes.len());
 }
@@ -66,7 +66,7 @@ fn the_focused_or_spoken_element_marks_one_node() {
     let mut session = Session::open(document, Trust::App).unwrap();
     let mut page = PageLayout::default();
     page.show(&mut session, &mut Lines, Size { width: 400.0, height: 700.0 }).unwrap();
-    let mut nodes = page.access(&session, &Unattended).unwrap();
+    let mut nodes = page.access(&session, &Unattended, None).unwrap();
     assert!(nodes.iter().all(|node| !node.focused));
     let focused = |nodes: &[loom_runtime::access::AccessNode]| {
         nodes.iter().enumerate().filter(|(_, node)| node.focused).map(|(at, _)| at).collect::<Vec<_>>()
@@ -107,18 +107,20 @@ fn a_text_label_follows_the_current_words_and_the_current_host() {
     for (title, expected) in [("  First ›\u{200b}", "First ›"), ("\t第二行\n", "第二行")] {
         session.step(&[Event::Set(SlotId(1), Input::Text(title))]).unwrap();
         page.show(&mut session, &mut Lines, Size { width: 400., height: 700. }).unwrap();
-        let plain = page.access(&session, &Unattended).unwrap();
-        let menu = page.access(&session, &Menus).unwrap();
+        let plain = page.access(&session, &Unattended, None).unwrap();
+        let menu = page.access(&session, &Menus, None).unwrap();
         let at = plain.iter().position(|node| node.label == expected).unwrap();
         assert_eq!(plain[at].role, Role::StaticText);
         assert_eq!(menu[at].role, Role::Group);
         assert_eq!(menu[at].label, expected);
-        assert_eq!(plain, page.access(&session, &Unattended).unwrap());
+        assert_eq!(plain, page.access(&session, &Unattended, None).unwrap());
     }
 }
 
-fn row_with_controls() -> Vec<u8> {
-    let hex = "4c4f4f4d04001200026f6e06616363657074076465636c696e6504686f6c6403726f7704416e6e6106416363657074066d656469756d0a616363656e745465787406616363656e740c706f696e74696e6748616e64074465636c696e65044e6f746504486f6c640648696464656e046e6f6e65044c6173740001010200000501040200010403000104040000010405000c0300010000050600030002000005071b0003020007000a2303001900031a1a00050812000509040003180500030c1100050a130003105100040ad7a3703d0aef3fb500050b01010300020000050c23030100080001250200000900012100050d000300020000050e750302000300030000050f4500051023030300010002010003002303040700020304050607030002000005111b0003020007000a2303031900031a1a00050812000509040003180500030c1100050a130003105100040ad7a3703d0aef3fb500050b01090000010100030002080a0b00000700";
+const ROW_WITH_CONTROLS: &str = "4c4f4f4d04001200026f6e06616363657074076465636c696e6504686f6c6403726f7704416e6e6106416363657074066d656469756d0a616363656e745465787406616363656e740c706f696e74696e6748616e64074465636c696e65044e6f746504486f6c640648696464656e046e6f6e65044c6173740001010200000501040200010403000104040000010405000c0300010000050600030002000005071b0003020007000a2303001900031a1a00050812000509040003180500030c1100050a130003105100040ad7a3703d0aef3fb500050b01010300020000050c23030100080001250200000900012100050d000300020000050e750302000300030000050f4500051023030300010002010003002303040700020304050607030002000005111b0003020007000a2303031900031a1a00050812000509040003180500030c1100050a130003105100040ad7a3703d0aef3fb500050b01090000010100030002080a0b00000700";
+const ROW_WITH_A_SILENT_FIELD: &str = "4c4f4f4d0400050003726f7704416e6e6106536561726368046e6f6e65000000000101040100040300010000050200090001210005030001000201000300450005040101010002010003002303000200020300000700";
+
+fn compiled(hex: &str) -> Vec<u8> {
     (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect()
 }
 
@@ -149,7 +151,7 @@ fn pressed(page: &mut Page<'_>, row: u32) -> Vec<String> {
 
 #[test]
 fn a_row_with_controls_is_one_button_while_nothing_inside_it_has_the_focus() {
-    let data = row_with_controls();
+    let data = compiled(ROW_WITH_CONTROLS);
     let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut Lines).unwrap();
     let labels = ["Anna", "Last"].map(String::from).to_vec();
     assert_eq!(heard(&page), (labels.clone(), vec![]));
@@ -164,7 +166,7 @@ fn a_row_with_controls_is_one_button_while_nothing_inside_it_has_the_focus() {
 
 #[test]
 fn a_focused_control_inside_a_tappable_row_is_heard_and_pressed() {
-    let data = row_with_controls();
+    let data = compiled(ROW_WITH_CONTROLS);
     let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut Lines).unwrap();
     tab(&mut page);
     let controls: [(&str, Role, Option<&[&str]>); 5] = [
@@ -184,4 +186,14 @@ fn a_focused_control_inside_a_tappable_row_is_heard_and_pressed() {
         }
     }
     assert_eq!(page.snapshot().unwrap().session.state()[0], Value::Bool(false));
+}
+
+#[test]
+fn a_focused_field_that_is_silent_for_a_screen_reader_stays_unnamed_inside_its_row() {
+    let data = compiled(ROW_WITH_A_SILENT_FIELD);
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut Lines).unwrap();
+    for _ in 0..2 {
+        tab(&mut page);
+        assert_eq!(heard(&page), (vec!["Anna".to_owned()], vec![0]));
+    }
 }
