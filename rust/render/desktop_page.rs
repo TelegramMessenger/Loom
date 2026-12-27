@@ -39,6 +39,7 @@ pub struct NativePage {
     reported: std::collections::HashSet<String>,
     paragraphs: resources::Paragraphs,
     empty_secret_host: bool,
+    guarded: bool,
     public: Option<loom_render::runtime::Display>,
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
@@ -320,8 +321,10 @@ impl NativePage {
         }
         self.pictures.proof_appearance = strict.then_some(snapshot.layout.theme.dark);
         if self.resources.text.revision() != Some(snapshot.into()) {
-            self.public = protection::filtered(snapshot, self.empty_secret_host)
+            let protection = protection::inspect(snapshot, self.empty_secret_host)
                 .map_err(|e| ("capture protection".into(), e))?;
+            self.public = protection.public;
+            self.guarded = protection.guarded;
             if self.public.is_some() {
                 if strict {
                     return Err(("protected capture".into(), Error::Resource));
@@ -697,6 +700,15 @@ impl DesktopPage {
             stage.frame.page_text.push(self.presenter.blocks.clone());
             Ok(())
         })
+    }
+
+    pub(crate) fn is_guarded(&self) -> bool {
+        self.root.guarded
+            || self
+                .children
+                .iter()
+                .enumerate()
+                .any(|(i, (_, _, page))| self.active_children & (1 << i) != 0 && page.guarded)
     }
 
     pub(crate) fn take(&mut self) -> Option<Scene> {
