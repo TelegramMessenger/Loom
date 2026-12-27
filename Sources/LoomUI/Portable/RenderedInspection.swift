@@ -3,7 +3,10 @@ import LoomCore
 
 public extension LoomView {
     func element(id: String) -> Element? {
-        element(id: id, within: runtime.root)
+        #if os(macOS)
+        wakeSwiftLayout()
+        #endif
+        return element(id: id, within: runtime.root)
     }
 
     func element(id: String, within root: Element) -> Element? {
@@ -11,11 +14,17 @@ public extension LoomView {
     }
 
     func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
-        RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
+        #if os(macOS)
+        wakeSwiftLayout()
+        #endif
+        return RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
     }
 
     func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
+        #if os(macOS)
+        wakeSwiftLayout()
+        #endif
+        return RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
     }
 }
 

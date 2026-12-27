@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from statistics import median
 import subprocess
+import tempfile
 import threading
 
 from corpus import OUT, ROOT
@@ -116,10 +117,15 @@ def main():
 
     if args.rust:
         bundle = folder / "list"
-        hosts = bundle / "hosts"
-        hosts.write_bytes(b"")
-        with (bundle / "projection").open("wb") as out:
-            subprocess.run([args.recorder, "project", bundle, hosts], stdout=out, check=True)
+        with tempfile.TemporaryDirectory(dir=bundle) as temporary:
+            staged = Path(temporary)
+            hosts = staged / "hosts"
+            hosts.write_bytes(b"")
+            projection = staged / "projection"
+            with projection.open("wb") as out:
+                subprocess.run([args.recorder, "project", bundle, hosts], stdout=out, check=True)
+            hosts.replace(bundle / "hosts")
+            projection.replace(bundle / "projection")
         env = host_environment(args.recorder, bundle, bundle)
 
     samples = {}

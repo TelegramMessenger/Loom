@@ -1,24 +1,25 @@
-use super::{Presenter, Sink, Tree, find, is_root, send};
-use loom_runtime::page::Snapshot;
-use std::{collections::HashMap, sync::Mutex};
+use super::{Presenter, Sink, Style, Tree, find, is_root, send, send_style};
+use loom_runtime::{hashing::Map, page::Snapshot};
+use std::{collections::HashSet, sync::Mutex};
 
 const FIXED: usize = 24;
 
 pub(super) struct Plan {
     scroll: u32,
     parent: u64,
-    fixed: Vec<u64>,
+    parent_at: usize,
+    fixed: Vec<(u64, usize)>,
     range: [f64; 2],
     is_used: bool,
 }
 
 impl Plan {
     pub(super) fn moved(&self, id: u64) -> bool {
-        self.is_used && (self.parent == id || self.fixed.contains(&id))
+        self.is_used && (self.parent == id || self.fixed.iter().any(|&(fixed, _)| fixed == id))
     }
 }
 
-fn plan(tree: &Tree, s: &Snapshot<'_, '_>, scroll: u32, inside: &mut HashMap<u64, bool>) -> Option<Plan> {
+fn plan(tree: &Tree, s: &Snapshot<'_, '_>, scroll: u32, inside: &mut Map<u64, bool>) -> Option<Plan> {
     let element = s.layout.element(scroll as usize)?;
     let (pinned, range) = s.layout.slides_freely(s.session, element, s.display.surface()?.0)?;
     inside.extend(tree
@@ -33,16 +34,28 @@ fn plan(tree: &Tree, s: &Snapshot<'_, '_>, scroll: u32, inside: &mut HashMap<u64
     let mut holders = tree
         .nodes
         .iter()
-        .filter(|(id, node)| !inside[id] && node.children.iter().any(|child| inside.get(child) == Some(&true)));
-    let (parent, node) = holders.next()?;
+        .enumerate()
+        .filter(|(_, (id, node))| !inside[id] && node.children.iter().any(|child| inside.get(child) == Some(&true)));
+    let (parent_at, (parent, node)) = holders.next()?;
     if holders.next().is_some() || !node.style.slides_inside() {
         return None;
     }
-    let fixed: Vec<u64> = node.children.iter().copied().filter(|child| inside.get(child) != Some(&true)).collect();
-    if fixed.len() > FIXED || tree.nodes.iter().any(|(id, node)| fixed.contains(id) && matches!(node.style.kind, 24 | 25)) {
+    let fixed_ids: Vec<u64> = node.children.iter().copied().filter(|child| inside.get(child) != Some(&true)).collect();
+    if fixed_ids.len() > FIXED {
         return None;
     }
-    Some(Plan { scroll, parent: *parent, fixed, range, is_used: false })
+    let mut fixed = Vec::with_capacity(fixed_ids.len());
+    if !fixed_ids.is_empty() {
+        for (at, (id, node)) in tree.nodes.iter().enumerate() {
+            if fixed_ids.contains(id) {
+                if matches!(node.style.kind, 24 | 25) {
+                    return None;
+                }
+                fixed.push((*id, at));
+            }
+        }
+    }
+    Some(Plan { scroll, parent: *parent, parent_at, fixed, range, is_used: false })
 }
 
 pub(crate) fn slide(handle: u64, page: u64, scroll: u32, distance: f64, scale: f64, ctx: usize, sink: Sink) -> Option<bool> {
@@ -68,22 +81,73 @@ pub(crate) fn slide(handle: u64, page: u64, scroll: u32, distance: f64, scale: f
         return Some(false);
     }
     plan.is_used = true;
-    let empty = super::Node::default();
-    send(sink, ctx, 1, 0, &empty);
-    let mut inner = [0.; 2];
-    for (id, node) in &state.previous.nodes {
-        if *id == plan.parent {
-            let mut moved = super::Node { style: node.style.clone(), ..super::Node::default() };
-            moved.style.inner[1] += distance;
-            inner = moved.style.inner;
-            send(sink, ctx, if is_root(*id) { 9 } else { 8 }, *id, &moved);
+    let empty = Style::default();
+    send_style(sink, ctx, 1, 0, &empty);
+    let inner = if let Some((id, node)) = state.previous.nodes.get_mut(plan.parent_at) {
+        let old = node.style.inner;
+        node.style.inner[1] += distance;
+        let inner = node.style.inner;
+        send_style(sink, ctx, if is_root(*id) { 9 } else { 8 }, *id, &node.style);
+        node.style.inner = old;
+        inner
+    } else {
+        [0.; 2]
+    };
+    for &(_, at) in &plan.fixed {
+        if let Some((id, node)) = state.previous.nodes.get_mut(at) {
+            let old = node.style.shift;
+            node.style.shift = inner;
+            send_style(sink, ctx, 8, *id, &node.style);
+            node.style.shift = old;
         }
     }
-    for (id, node) in state.previous.nodes.iter().filter(|(id, _)| plan.fixed.contains(id)) {
-        let mut moved = super::Node { style: node.style.clone(), ..super::Node::default() };
-        moved.style.shift = inner;
-        send(sink, ctx, 8, *id, &moved);
-    }
-    send(sink, ctx, 5, 0, &empty);
+    send_style(sink, ctx, 5, 0, &empty);
     Some(true)
+}
+
+pub(crate) fn inside(handle: u64, page: u64, node: u32, ordinal: u32, ctx: usize, sink: Sink) -> Option<()> {
+    let state = find::<Mutex<Presenter>>(handle)?;
+    let state = state.try_lock().ok()?;
+    let stamp = state.stamp?;
+    let top = crate::with_page_snapshot(page, |s| {
+        if (s.session_id, s.revision) != (stamp.0, stamp.1) {
+            return None;
+        }
+        let list = s.session.instances();
+        let is_scroll = node == u32::MAX;
+        let at = if is_scroll {
+            ordinal as usize
+        } else {
+            (0..list.len()).filter(|&at| list[at].node.0 == node).find(|&at| super::name(list, at) == ordinal)?
+        };
+        let element = s.layout.element(at)?;
+        let pinned = s.display.surface().and_then(|surface| s.layout.slides_freely(s.session, element, surface.0));
+        let pinned = pinned.map(|(views, _)| views).filter(|_| is_scroll).unwrap_or_default();
+        Some(state.previous.topmost(|id, instance| {
+            !is_root(id)
+                && s.layout.element(instance as usize).is_some_and(|e| {
+                    (!is_scroll && e == element || s.layout.is_inside(e, element))
+                        && !pinned.iter().any(|&view| e == view || s.layout.is_inside(e, view))
+                })
+        }))
+    })??;
+    send(sink, ctx, 10, 0, &super::Node { children: top, ..super::Node::default() });
+    Some(())
+}
+
+impl Tree {
+    fn topmost(&self, is_inside: impl Fn(u64, u32) -> bool) -> Vec<u64> {
+        let inside: HashSet<u64> = self.nodes.iter().filter(|(id, node)| is_inside(*id, node.instance)).map(|(id, _)| *id).collect();
+        let holders = self.nodes.iter().filter(|(id, _)| !inside.contains(id));
+        holders.flat_map(|(_, node)| &node.children).copied().filter(|child| inside.contains(child)).collect()
+    }
+}
+
+#[test]
+fn only_the_outermost_layers_of_a_row_are_named() {
+    let node = |instance, children: &[u64]| super::Node { instance, children: children.to_vec(), ..super::Node::default() };
+    let mut tree = Tree::default();
+    tree.nodes = vec![(0, node(0, &[1, 4])), (1, node(1, &[2, 5])), (2, node(2, &[3])), (3, node(2, &[])), (4, node(2, &[])), (5, node(3, &[]))];
+    assert_eq!(tree.topmost(|_, instance| instance == 2), [4, 2]);
+    assert!(tree.topmost(|_, instance| instance == 9).is_empty());
 }

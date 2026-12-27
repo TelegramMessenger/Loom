@@ -25,6 +25,14 @@ impl Settled {
 
 impl FrameState {
     fn sweep(&mut self, mark: ArenaMark) {
+        self.sweep_with(mark, false);
+    }
+
+    fn compact(&mut self, reserve: ArenaMark) {
+        self.sweep_with(reserve, true);
+    }
+
+    fn sweep_with(&mut self, mark: ArenaMark, full: bool) {
         let Self {
             views,
             local_plan,
@@ -42,11 +50,18 @@ impl FrameState {
             ..
         } = self;
         *local_plan = None;
-        let mut sweep: Sweep<'_> = arena.sweep(mark);
+        let mut sweep: Sweep<'_> = if full {
+            arena.compact(mark)
+        } else {
+            arena.sweep(mark)
+        };
         sweep.values(slots);
         for list in lists.values_mut() {
             list.items = sweep.value(list.items);
             for value in list.seen.iter_mut().map(|seen| &mut seen.0) {
+                *value = sweep.value(*value);
+            }
+            for value in list.patched.iter_mut().map(|patched| &mut patched.0) {
                 *value = sweep.value(*value);
             }
             for value in list.window.before.iter_mut().map(|before| &mut before.1) {
@@ -91,15 +106,17 @@ impl Session<'_> {
         }
         self.frame.sweep(self.settled.mark);
         self.calls.clear();
-        self.frame.changed = None;
-        self.frame.altered = None;
-        self.frame.rearranged = None;
-        self.frame.reused.clear();
         let settled = &mut self.settled;
         settled.swept += used.saturating_sub(self.frame.arena.used_bytes());
-        settled.sweep_at = self.frame.arena.sweep_threshold();
         if settled.swept >= settled.bytes.max(crate::values::STATE_BYTES / 4) {
-            self.compact_at = 0;
+            let reserve = settled.mark;
+            self.frame.compact(reserve);
+            let mark = self.frame.arena.mark();
+            let bytes = self.frame.arena.used_bytes();
+            self.compact_at = self.frame.arena.compaction_threshold();
+            self.settled = settle::Settled::new(&self.frame.arena, mark, bytes);
+        } else {
+            settled.sweep_at = self.frame.arena.sweep_threshold();
         }
     }
 }
@@ -191,5 +208,91 @@ mod tests {
         }
         assert!(reclaimed > 200, "{reclaimed}");
         assert!(swept.frame.arena.used_bytes() < plain.frame.arena.used_bytes());
+    }
+
+    #[test]
+    fn sweeping_preserves_incremental_dirty_tracking_and_patched_list_edits() {
+        let hex = include_str!("../../tests/fixtures/kept-rows.txt").trim();
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let open = || Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut swept, mut plain) = (open(), open());
+        let list_id = *plain.frame.lists.keys().next().unwrap();
+        let list_slot = SlotId(
+            plain
+                .frame
+                .slots
+                .iter()
+                .position(|v| matches!(v, Value::List(_)))
+                .unwrap() as u32,
+        );
+
+        for session in [&mut swept, &mut plain] {
+            session.step(&[Event::Rows(list_id, 0..6)]).unwrap();
+            session.row_edits(list_id).unwrap();
+        }
+
+        swept.settled.sweep_at = 0;
+        for session in [&mut swept, &mut plain] {
+            session.step(&[Event::Rows(list_id, 1..7)]).unwrap();
+        }
+        assert!(swept.rearranged().is_some());
+        assert_eq!(swept.reused_instances(), plain.reused_instances());
+
+        let Value::List(range) = plain.frame.slots[list_slot.0 as usize] else { panic!() };
+        let item = plain.values().list(range).unwrap()[2];
+        let row_key = match item {
+            Value::Record(id) => {
+                let (keys, items) = plain.values().record(id).unwrap();
+                let pos = keys
+                    .iter()
+                    .position(|&k| plain.values().string(k).unwrap() == "id")
+                    .unwrap();
+                match items[pos] {
+                    Value::Int(n) => Input::Int(n),
+                    _ => panic!(),
+                }
+            }
+            _ => panic!(),
+        };
+
+        swept.settled.sweep_at = 0;
+        let patch = [ListOp::Patch {
+            key: row_key,
+            at: Some(2),
+            fields: &[("tag", Input::Int(999))],
+        }];
+        for session in [&mut swept, &mut plain] {
+            session
+                .step(&[Event::ListOps {
+                    slot: list_slot,
+                    field: None,
+                    generation: None,
+                    ops: &patch,
+                }])
+                .unwrap();
+        }
+        assert!(swept.changed().is_some() || swept.altered().is_some());
+        assert_eq!(swept.changed(), plain.changed());
+        assert_eq!(swept.altered(), plain.altered());
+        assert_eq!(swept.row_edits(list_id).unwrap(), plain.row_edits(list_id).unwrap());
+        assert!(swept.compact_at > 0);
+        assert_eq!(all(&swept), all(&plain));
+
+        swept.settled.sweep_at = 0;
+        swept.settled.swept = crate::values::STATE_BYTES;
+        for session in [&mut swept, &mut plain] {
+            session
+                .step(&[Event::Handler("tone", &[Input::Int(7)])])
+                .unwrap();
+        }
+        assert!(swept.changed().is_some() || swept.altered().is_some());
+        assert_eq!(swept.changed(), plain.changed());
+        assert_eq!(swept.altered(), plain.altered());
+        assert_eq!(swept.settled.swept, 0);
+        assert!(swept.compact_at > 0);
+        assert_eq!(all(&swept), all(&plain));
     }
 }

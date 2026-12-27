@@ -8,6 +8,7 @@ pub(crate) use kept_rows::Kept;
 mod list_ops;
 mod locals;
 mod moved_rows;
+mod patch_rows;
 mod row_edit;
 pub use list_ops::ListOp;
 mod row_facts;
@@ -473,6 +474,20 @@ impl Turn<'_, '_> {
                 .ok_or(Error::InvalidReference)?,
             None => locals,
         };
+        if let Some(plan) = self.doc.program.expr_plan(expr)
+            && let Some(value) = crate::vm::try_eval::<false>(
+                self.doc,
+                &mut self.state.arena,
+                self.hosts,
+                &self.state.slots,
+                locals,
+                &mut self.budget,
+                &mut self.state.reads,
+                plan,
+            )?
+        {
+            return Ok(value);
+        }
         let mark = self.state.arena.mark();
         let value = Machine {
             hosts: self.hosts,
@@ -484,7 +499,7 @@ impl Turn<'_, '_> {
             reads: &mut self.state.reads,
             stack: &mut self.state.stack,
         }
-        .eval(expr, locals)?;
+        .eval_slow(expr, locals)?;
         self.state
             .arena
             .reclaim_since(&self.doc.constants, mark, value)
@@ -1653,6 +1668,16 @@ impl<'a> Session<'a> {
                 Err(Error::Limit("value arena")) => (),
                 result => return result,
             }
+        }
+        if leaving.is_empty()
+            && self.trust == Trust::App
+            && self.frame.arena.used_bytes() < self.compact_at
+            && match self.patch_lazy_list(events) {
+                Err(Error::Limit("value arena")) => false,
+                result => result?,
+            }
+        {
+            return Ok(());
         }
         let revision = self
             .revision

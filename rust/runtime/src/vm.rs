@@ -15,6 +15,8 @@ mod calls;
 pub(crate) use calls::Calls;
 #[cfg(test)]
 mod calls_tests;
+mod fast;
+pub(crate) use fast::{ExprPlan, try_eval};
 
 pub(crate) struct Budget {
     calls: calls::Calls,
@@ -54,6 +56,10 @@ impl Budget {
 
     pub(crate) fn left(&self) -> usize {
         self.work
+    }
+
+    pub(crate) fn is_enforced(&self) -> bool {
+        self.enforced
     }
 
     pub(crate) fn in_action(&self) -> bool {
@@ -102,7 +108,19 @@ impl Budget {
         Ok(())
     }
 
-    fn instruction(&mut self, n: usize) -> Result<()> {
+    #[inline(always)]
+    pub(crate) fn charge_fast(&mut self, n: usize) -> Result<()> {
+        if !self.enforced {
+            self.work = self.work.saturating_sub(n);
+            return Ok(());
+        }
+        if n > 100_000 {
+            return Err(Error::Limit("instruction limit"));
+        }
+        self.charge(n)
+    }
+
+    pub(crate) fn instruction(&mut self, n: usize) -> Result<()> {
         self.expression = self
             .expression
             .checked_sub(n)
@@ -165,6 +183,24 @@ impl Machine<'_, '_> {
     }
 
     pub(crate) fn eval(&mut self, expr: ExprId, locals: &[Value]) -> Result<Value> {
+        if let Some(plan) = self.document.program.expr_plan(expr)
+            && let Some(value) = fast::try_eval::<false>(
+                self.document,
+                self.arena,
+                self.hosts,
+                self.slots,
+                locals,
+                self.budget,
+                self.reads,
+                plan,
+            )?
+        {
+            return Ok(value);
+        }
+        self.eval_slow(expr, locals)
+    }
+
+    pub(crate) fn eval_slow(&mut self, expr: ExprId, locals: &[Value]) -> Result<Value> {
         self.budget.expression = if self.trust == Trust::App {
             4_000_000
         } else {
@@ -189,6 +225,7 @@ impl Machine<'_, '_> {
         code: &[Instruction],
         pc: &mut usize,
         locals: std::ops::Range<usize>,
+        outer: &[Value],
         op: u8,
         start: usize,
     ) -> Result<()> {
@@ -227,7 +264,13 @@ impl Machine<'_, '_> {
                             .get(slot.0 as usize)
                             .ok_or(Error::InvalidReference)?
                     }
-                    Local(i) => self.local(&locals, i),
+                    Local(i) => {
+                        if !outer.is_empty() {
+                            outer.get(i as usize).copied().unwrap_or(Value::Null)
+                        } else {
+                            self.local(&locals, i)
+                        }
+                    }
                     _ => return Err(Error::InvalidReference),
                 });
             }
@@ -345,8 +388,7 @@ impl Machine<'_, '_> {
 
     fn run(&mut self, expr: ExprId, outer: &[Value], depth: usize) -> Result<Value> {
         let first = self.stack.len();
-        self.stack.extend_from_slice(outer);
-        self.run_from(expr, first, depth, 0, usize::MAX, 0)
+        self.run_from(expr, first, outer, depth, 0, usize::MAX, 0, false)
     }
 
     pub(crate) fn eval_prefix(
@@ -362,7 +404,7 @@ impl Machine<'_, '_> {
         };
         self.stack.clear();
         self.stack.extend_from_slice(locals);
-        self.run_from(expr, 0, 0, 0, stop, 0).map(|_| ())
+        self.run_from(expr, 0, &[], 0, 0, stop, 0, false).map(|_| ())
     }
 
     pub(crate) fn eval_resume(
@@ -380,7 +422,7 @@ impl Machine<'_, '_> {
         self.stack.clear();
         self.stack.extend_from_slice(locals);
         self.stack.extend_from_slice(held);
-        let result = self.run_from(expr, 0, 0, start, usize::MAX, held.len());
+        let result = self.run_from(expr, 0, &[], 0, start, usize::MAX, held.len(), false);
         self.stack.clear();
         result
     }
@@ -389,10 +431,12 @@ impl Machine<'_, '_> {
         &mut self,
         expr: ExprId,
         first: usize,
+        mut outer: &[Value],
         mut depth: usize,
         start: usize,
         stop: usize,
         held: usize,
+        keep_locals: bool,
     ) -> Result<Value> {
         use Instruction::*;
         let doc = self.document;
@@ -434,7 +478,13 @@ impl Machine<'_, '_> {
                         .get(id.0 as usize)
                         .ok_or(Error::InvalidReference)?
                 }
-                Local(id) => self.local(&(first..base), id),
+                Local(id) => {
+                    if !outer.is_empty() {
+                        outer.get(id as usize).copied().unwrap_or(Value::Null)
+                    } else {
+                        self.local(&(first..base), id)
+                    }
+                }
                 Field(id) => {
                     let v = self.pop(base);
                     match v {
@@ -577,7 +627,7 @@ impl Machine<'_, '_> {
                         .is_some_and(|env| env.handles(op))
                     {
                         self.budget.consume(slice - left);
-                        self.environment_calls(code, &mut pc, first..base, op, start)?;
+                        self.environment_calls(code, &mut pc, first..base, outer, op, start)?;
                         slice = self.budget.slice();
                         left = slice;
                         continue;
@@ -684,6 +734,7 @@ impl Machine<'_, '_> {
                         self.stack.copy_within(start.., first);
                         base = first + count;
                         self.stack.truncate(base);
+                        outer = &[];
                         frame = true;
                         pc = 0;
                         if let Some(Frame(size)) = code.first() {
@@ -719,21 +770,46 @@ impl Machine<'_, '_> {
                         continue;
                     }
                     self.budget.consume(slice - left);
-                    let value =
-                        self.each(op, f, source, initial, first..base, offset as usize, depth + 1)?;
+                    let value = self.each(
+                        op,
+                        f,
+                        source,
+                        initial,
+                        first..base,
+                        outer,
+                        offset as usize,
+                        depth + 1,
+                    )?;
                     slice = self.budget.slice();
                     left = slice;
                     value
                 }
                 Frame(size) => {
                     frame = true;
-                    let more = (first + size as usize).saturating_sub(base);
-                    if self.stack.len() == base {
-                        self.stack.resize(base + more, Value::Null);
+                    if !outer.is_empty() {
+                        let need = outer.len().max(size as usize);
+                        if self.stack.len() == base {
+                            self.stack.extend_from_slice(outer);
+                            self.stack.resize(base + need, Value::Null);
+                        } else {
+                            let tail = self.stack.len();
+                            self.stack.resize(tail + need, Value::Null);
+                            self.stack.copy_within(base..tail, base + need);
+                            self.stack[base..base + outer.len()].copy_from_slice(outer);
+                            self.stack[base + outer.len()..base + need].fill(Value::Null);
+                        }
+                        base += need;
+                        outer = &[];
                     } else {
-                        self.stack.splice(base..base, std::iter::repeat_n(Value::Null, more));
+                        let more = (first + size as usize).saturating_sub(base);
+                        if self.stack.len() == base {
+                            self.stack.resize(base + more, Value::Null);
+                        } else {
+                            self.stack
+                                .splice(base..base, std::iter::repeat_n(Value::Null, more));
+                        }
+                        base += more;
                     }
-                    base += more;
                     stack_limit = base + 256;
                     continue;
                 }
@@ -754,7 +830,7 @@ impl Machine<'_, '_> {
             return Ok(Value::Null);
         }
         let v = self.pop(base);
-        self.stack.truncate(first);
+        self.stack.truncate(if keep_locals { base } else { first });
         if returns > 0 {
             self.budget
                 .instruction(returns * (1 + self.value_cost(v, true)?))?;
@@ -769,6 +845,7 @@ impl Machine<'_, '_> {
         source: Value,
         initial: Value,
         locals: std::ops::Range<usize>,
+        outer: &[Value],
         offset: usize,
         depth: usize,
     ) -> Result<Value> {
@@ -784,73 +861,211 @@ impl Machine<'_, '_> {
         };
         let mut acc = if op == 2 { Int(0) } else { initial };
         let mut hits = 0;
-        let mut out = Vec::new();
+        let mut out = if matches!(op, 0 | 3 | 12) {
+            Vec::with_capacity(count)
+        } else {
+            Vec::new()
+        };
         let mut best = None;
-        let start = self.stack.len();
-        let shown = locals.start..locals.end.min(locals.start + offset);
-        for i in 0..count {
-            self.budget.instruction(1)?;
+        if count > 0 {
             let List(range) = source else {
                 return Err(Error::InvalidReference);
             };
-            let item = self.values().list(range)?[i];
-            self.stack.extend_from_within(shown.clone());
-            self.stack.resize(start + offset, Null);
-            if op == 11 {
-                self.stack.push(acc);
-            }
-            self.stack.push(item);
-            self.stack.push(Int(i as i64));
-            let result = self.run_from(f, start, depth, 0, usize::MAX, 0)?;
-            let v = self.values();
-            match op {
-                0 | 3 => out.push(result),
-                12 => {
-                    if matches!(result, Null | List(_) | Record(_)) {
-                        return Ok(Null);
-                    }
-                    out.push(result);
+            let body_code = self
+                .document
+                .program
+                .expressions
+                .get(f.0 as usize)
+                .and_then(|r| r.slice(&self.document.program.instructions))
+                .ok_or(Error::InvalidReference)?;
+            let body_plan = self
+                .document
+                .program
+                .expr_plan(f)
+                .unwrap_or(ExprPlan::General);
+            let in_place = !body_code.iter().any(|instr| {
+                matches!(
+                    instr,
+                    Instruction::Frame(_) | Instruction::Store(_) | Instruction::Apply(..)
+                )
+            });
+            let start = self.stack.len();
+            if in_place {
+                if !outer.is_empty() {
+                    let take = outer.len().min(offset);
+                    self.stack.extend_from_slice(&outer[..take]);
+                } else {
+                    let shown = locals.start..locals.end.min(locals.start + offset);
+                    self.stack.extend_from_within(shown);
                 }
-                1 => {
-                    if v.truth(result)? {
-                        out.push(item);
+                self.stack.resize(start + offset, Null);
+                let acc_slot = if op == 11 {
+                    let at = self.stack.len();
+                    self.stack.push(acc);
+                    Some(at)
+                } else {
+                    None
+                };
+                let item_slot = self.stack.len();
+                self.stack.push(Null);
+                let idx_slot = self.stack.len();
+                self.stack.push(Null);
+                let body_base = self.stack.len();
+                for i in 0..count {
+                    self.budget.instruction(1)?;
+                    let item = self.values().list(range)?[i];
+                    if let Some(at) = acc_slot {
+                        self.stack[at] = acc;
                     }
-                }
-                2 => acc = binary(&self.document.constants, self.arena, 0, acc, result)?,
-                4 => {
-                    if v.truth(result)? {
-                        return Ok(Bool(true));
-                    }
-                }
-                5 => {
-                    if !v.truth(result)? {
-                        return Ok(Bool(false));
-                    }
-                }
-                6 => hits += i64::from(v.truth(result)?),
-                7 => {
-                    if v.truth(result)? {
-                        return Ok(item);
-                    }
-                }
-                8 => {
-                    if v.truth(result)? {
-                        return Ok(Int(i as i64));
-                    }
-                }
-                9 | 10 => {
-                    let order = if op == 9 {
-                        std::cmp::Ordering::Less
+                    self.stack[item_slot] = item;
+                    self.stack[idx_slot] = Int(i as i64);
+                    let result = if let Some(value) = fast::try_eval::<true>(
+                        self.document,
+                        self.arena,
+                        self.hosts,
+                        self.slots,
+                        &self.stack[start..body_base],
+                        self.budget,
+                        self.reads,
+                        body_plan,
+                    )? {
+                        value
                     } else {
-                        std::cmp::Ordering::Greater
+                        self.run_from(f, start, &[], depth, 0, usize::MAX, 0, true)?
                     };
-                    if best.is_none() || v.compare(result, best.unwrap_or(Null))? == Some(order) {
-                        best = Some(result);
-                        acc = item;
+                    let v = self.values();
+                    match op {
+                        0 | 3 => out.push(result),
+                        12 => {
+                            if matches!(result, Null | List(_) | Record(_)) {
+                                self.stack.truncate(start);
+                                return Ok(Null);
+                            }
+                            out.push(result);
+                        }
+                        1 => {
+                            if v.truth(result)? {
+                                out.push(item);
+                            }
+                        }
+                        2 => acc = binary(&self.document.constants, self.arena, 0, acc, result)?,
+                        4 => {
+                            if v.truth(result)? {
+                                self.stack.truncate(start);
+                                return Ok(Bool(true));
+                            }
+                        }
+                        5 => {
+                            if !v.truth(result)? {
+                                self.stack.truncate(start);
+                                return Ok(Bool(false));
+                            }
+                        }
+                        6 => hits += i64::from(v.truth(result)?),
+                        7 => {
+                            if v.truth(result)? {
+                                self.stack.truncate(start);
+                                return Ok(item);
+                            }
+                        }
+                        8 => {
+                            if v.truth(result)? {
+                                self.stack.truncate(start);
+                                return Ok(Int(i as i64));
+                            }
+                        }
+                        9 | 10 => {
+                            let order = if op == 9 {
+                                std::cmp::Ordering::Less
+                            } else {
+                                std::cmp::Ordering::Greater
+                            };
+                            if best.is_none()
+                                || v.compare(result, best.unwrap_or(Null))? == Some(order)
+                            {
+                                best = Some(result);
+                                acc = item;
+                            }
+                        }
+                        11 => acc = result,
+                        _ => {
+                            self.stack.truncate(start);
+                            return Err(Error::Unsupported("collection operation"));
+                        }
                     }
                 }
-                11 => acc = result,
-                _ => return Err(Error::Unsupported("collection operation")),
+                self.stack.truncate(start);
+            } else {
+                let shown = locals.start..locals.end.min(locals.start + offset);
+                for i in 0..count {
+                    self.budget.instruction(1)?;
+                    let item = self.values().list(range)?[i];
+                    if !outer.is_empty() {
+                        let take = outer.len().min(offset);
+                        self.stack.extend_from_slice(&outer[..take]);
+                    } else {
+                        self.stack.extend_from_within(shown.clone());
+                    }
+                    self.stack.resize(start + offset, Null);
+                    if op == 11 {
+                        self.stack.push(acc);
+                    }
+                    self.stack.push(item);
+                    self.stack.push(Int(i as i64));
+                    let result = self.run_from(f, start, &[], depth, 0, usize::MAX, 0, false)?;
+                    let v = self.values();
+                    match op {
+                        0 | 3 => out.push(result),
+                        12 => {
+                            if matches!(result, Null | List(_) | Record(_)) {
+                                return Ok(Null);
+                            }
+                            out.push(result);
+                        }
+                        1 => {
+                            if v.truth(result)? {
+                                out.push(item);
+                            }
+                        }
+                        2 => acc = binary(&self.document.constants, self.arena, 0, acc, result)?,
+                        4 => {
+                            if v.truth(result)? {
+                                return Ok(Bool(true));
+                            }
+                        }
+                        5 => {
+                            if !v.truth(result)? {
+                                return Ok(Bool(false));
+                            }
+                        }
+                        6 => hits += i64::from(v.truth(result)?),
+                        7 => {
+                            if v.truth(result)? {
+                                return Ok(item);
+                            }
+                        }
+                        8 => {
+                            if v.truth(result)? {
+                                return Ok(Int(i as i64));
+                            }
+                        }
+                        9 | 10 => {
+                            let order = if op == 9 {
+                                std::cmp::Ordering::Less
+                            } else {
+                                std::cmp::Ordering::Greater
+                            };
+                            if best.is_none()
+                                || v.compare(result, best.unwrap_or(Null))? == Some(order)
+                            {
+                                best = Some(result);
+                                acc = item;
+                            }
+                        }
+                        11 => acc = result,
+                        _ => return Err(Error::Unsupported("collection operation")),
+                    }
+                }
             }
         }
         Ok(match op {

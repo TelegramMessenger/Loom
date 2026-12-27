@@ -34,9 +34,17 @@ pub struct PieLabels<'a> {
     pub tint: Rgba,
 }
 
+pub(super) fn inks(paint: &Paint, theme: &Theme) -> [Rgba; 3] {
+    [
+        theme.color(paint.border_ink, "background"),
+        theme.color(paint.foreground, "text"),
+        theme.color(paint.tint, "white"),
+    ]
+}
+
 #[derive(Default)]
 pub(super) struct Motion {
-    previous: Option<Arc<Pie>>,
+    previous: Option<(Arc<Pie>, [Rgba; 3])>,
     count: CountUp,
     pub drawn: bool,
 }
@@ -45,22 +53,27 @@ impl Motion {
     pub(super) fn sample(
         &mut self,
         pie: &Arc<Pie>,
+        inks: [Rgba; 3],
         frame: Frame,
         now: Option<f64>,
     ) -> (Vec<Sector>, bool) {
         self.drawn = true;
+        let changed = self
+            .previous
+            .as_ref()
+            .is_none_or(|(old, was)| *was != inks || (!Arc::ptr_eq(old, pie) && old != pie));
         let previous = self
             .previous
             .as_ref()
-            .map_or(&[][..], |old| old.items.as_slice());
+            .map_or(&[][..], |(old, _)| old.items.as_slice());
         let time = now.unwrap_or_default();
         if now.is_none()
-            || (previous != pie.items && self.count.begin(&pie.items, previous, time).is_err())
+            || (changed && self.count.begin(&pie.items, previous, time).is_err())
             || self.count.advance(&pie.items, time).is_err()
         {
             self.count.cancel();
         }
-        self.previous = Some(Arc::clone(pie));
+        self.previous = Some((Arc::clone(pie), inks));
         let sectors = pie
             .layout(frame)
             .sectors(&pie.items, self.count.counts(), |_| 0.)
@@ -342,15 +355,53 @@ fn animated_pie_begins_at_the_mean_and_settles_at_the_live_counts() {
         height: 200.,
     };
     let mut motion = Motion::default();
-    let (sectors, running) = motion.sample(&pie, frame, Some(1.));
+    let (sectors, running) = motion.sample(&pie, INKS, frame, Some(1.));
     assert!(running);
     let counts = |v: &[Sector]| v.iter().map(|s| s.count).collect::<Vec<_>>();
     assert_eq!(counts(&sectors), [501, 499]);
-    assert_eq!(motion.sample(&pie, frame, Some(1.)).0, sectors);
-    let (latest, running) = motion.sample(&pie, frame, Some(120.));
+    assert_eq!(motion.sample(&pie, INKS, frame, Some(1.)).0, sectors);
+    let (latest, running) = motion.sample(&pie, INKS, frame, Some(120.));
     assert!(!running);
     assert_eq!(counts(&latest), [900, 100]);
-    assert_eq!(Motion::default().sample(&pie, frame, None).0, latest);
+    assert_eq!(Motion::default().sample(&pie, INKS, frame, None).0, latest);
+}
+
+#[cfg(test)]
+const INKS: [Rgba; 3] = [[0.; 4]; 3];
+
+#[test]
+fn a_new_total_or_colour_steps_a_running_count_once_more() {
+    let pie = |text: &str| {
+        Arc::new(Pie {
+            items: [900, 100]
+                .into_iter()
+                .enumerate()
+                .map(|(index, count)| PieItem {
+                    id: index.to_string(),
+                    count,
+                    look: Look {
+                        ink: Ink::NONE,
+                        marks: Vec::new(),
+                    },
+                })
+                .collect(),
+            width: 1.,
+            text: text.into(),
+        })
+    };
+    let frame = Frame {
+        x: 0.,
+        y: 0.,
+        width: 300.,
+        height: 200.,
+    };
+    let mut motion = Motion::default();
+    let mut first = |text, inks| motion.sample(&pie(text), inks, frame, Some(1.)).0[0].count;
+    let started = first("1 GB", INKS);
+    assert_eq!(first("1 GB", INKS), started);
+    let retitled = first("2 GB", INKS);
+    assert!(retitled > started);
+    assert!(first("2 GB", [[1.; 4]; 3]) > retitled);
 }
 
 #[test]
@@ -381,8 +432,8 @@ fn a_new_badge_restarts_the_count_of_its_sector() {
     };
     let later = |mark| {
         let mut motion = Motion::default();
-        motion.sample(&pie(0), frame, Some(1.));
-        motion.sample(&pie(mark), frame, Some(1.5)).0[0].count
+        motion.sample(&pie(0), INKS, frame, Some(1.));
+        motion.sample(&pie(mark), INKS, frame, Some(1.5)).0[0].count
     };
     assert!(later(1) < later(0));
 }

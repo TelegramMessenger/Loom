@@ -1837,6 +1837,11 @@ extern "C" fn loom_ca_slide(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ca_inside(handle: u64, page: u64, node: u32, ordinal: u32, context: usize, sink: Option<crate::mac_display::Sink>) -> bool {
+    guard(false, || sink.and_then(|sink| crate::mac_display::inside(handle, page, node, ordinal, context, sink)).is_some())
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_requirements(
     document: *const u8,
     length: usize,

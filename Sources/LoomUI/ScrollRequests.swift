@@ -21,8 +21,10 @@ extension LoomView {
         let requests = scrollRequests
         scrollRequests.removeAll()
         guard !requests.isEmpty else { return }
-        updateNow()
-        for request in requests { performScroll(request) }
+        withSwiftScrollSync {
+            updateNow()
+            for request in requests { performScroll(request) }
+        }
     }
 
     private func performScroll(_ request: LoomScrollRequest) {

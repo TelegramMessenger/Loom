@@ -1501,3 +1501,34 @@ fn fading_in_advances_scene_panels_when_the_update_lends_motion() {
         assert_eq!(page.movers.shown(mesh).is_some(), lending, "nested={nested}");
     }
 }
+
+#[test]
+fn a_loop_outside_the_window_is_drawn_but_requests_no_frames_until_it_comes_into_view() {
+    let bytes = bytes(include_str!("../../tests/fixtures/drawn-outlines.txt"));
+    let draw = |heights: &[f64], y: f64, time: f64| {
+        let mut shown = Shown::open(&bytes, true);
+        shown.size.height = 10000.;
+        shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+        let count = shown.session.instances().len();
+        let ring = (0..count).filter_map(|i| shown.page.element(i))
+            .find(|&e| shown.page.layout.n(e).kind == Kind::InfiniteProgress).unwrap();
+        let mut page = shown.page;
+        page.layout.tree.set_children(page.root(), &[ring]);
+        page.layout.tree.put(ring, Frame { x: 10., y, width: 30., height: 30. });
+        let mut scene = Scene::default();
+        for (at, &height) in heights.iter().enumerate() {
+            let now = time * (at + 1) as f64 / heights.len() as f64;
+            page.scene_at(Stage::at(now), Size { width: 420., height }, Grid::default(), &mut scene);
+        }
+        (scene.commands.len(), scene.wake, format!("{:?}", scene.commands))
+    };
+    for below in [405., 455.] {
+        let (commands, wake, _) = draw(&[400.], below, 0.);
+        assert!(commands > 0);
+        assert_eq!(wake, None, "at {below}");
+    }
+    assert_eq!(draw(&[400.], 385., 0.).1, Some(FRAME));
+    let back = draw(&[400., 600.], 455., 7.3);
+    assert_eq!(back.1, Some(FRAME));
+    assert_eq!(back.2, draw(&[600., 600.], 455., 7.3).2);
+}

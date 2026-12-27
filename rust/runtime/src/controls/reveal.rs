@@ -208,7 +208,7 @@ pub struct Snapshot<'a> {
 
 impl<'a> Snapshot<'a> {
     pub fn pills(&self) -> bool { self.offer.pills }
-    fn at(
+    pub(crate) fn at(
         session: &'a crate::session::Session<'_>,
         instance: u32,
         rtl: bool,
@@ -234,6 +234,13 @@ impl<'a> Snapshot<'a> {
 
     pub fn options(&self, direction: f64, out: &mut Vec<Item>) -> Result<()> {
         self.offer.options(self.values, direction, self.rtl, out)
+    }
+
+    pub(crate) fn sides(&self) -> Result<[Vec<Item>; 2]> {
+        let mut sides = [Vec::new(), Vec::new()];
+        self.options(1., &mut sides[0])?;
+        self.options(-1., &mut sides[1])?;
+        Ok(sides)
     }
 
     pub fn row(
@@ -576,12 +583,6 @@ impl<M: Motion> Row<M> {
 
     pub(crate) fn moving(&self) -> bool {
         self.close_deadline.is_some() || !self.run.motion.at_rest()
-    }
-
-    pub(crate) fn updated(&mut self) {
-        if self.close_after_update(true) {
-            self.close(self.run.time, self.animated_close);
-        }
     }
 
     pub fn finish_delivery(&mut self) {

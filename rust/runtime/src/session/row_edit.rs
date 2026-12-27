@@ -202,15 +202,83 @@ impl Session<'_> {
 
     pub(crate) fn row_edits(&mut self, id: InstanceId) -> Result<Option<(Edit, Edit)>> {
         let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
-        let (seen, now, count) = (list.seen, list.items, list.count);
+        let (seen, patched, now, count) = (list.seen, list.patched.clone(), list.items, list.count);
         let values = self.values();
         let edits = seen.map(|(seen, before)| {
             let same = equal_rows(values, seen, values, now);
-            let edit = Edit::find(before as usize, count as usize, &same);
-            (edit, edit.covering(before as usize, same))
+            let m = before as usize;
+            let n = count as usize;
+            let fast = patched
+                .filter(|(base, range)| *base == seen && m == n && range.start < range.end && range.end <= m)
+                .map(|(_, mut range)| {
+                    while range.start < range.end && same(range.start, range.start) {
+                        range.start += 1;
+                    }
+                    while range.start < range.end && same(range.end - 1, range.end - 1) {
+                        range.end -= 1;
+                    }
+                    if range.start == range.end {
+                        let mid = m.div_ceil(2);
+                        let empty = Edit { start: mid, old_end: mid, new_end: mid };
+                        return (empty, empty);
+                    }
+                    let covering = Edit {
+                        start: range.start,
+                        old_end: range.end,
+                        new_end: range.end,
+                    };
+                    let edit = if range.end - range.start == 1 {
+                        covering
+                    } else {
+                        let back = m - range.end;
+                        if range.start <= back {
+                            let front = range.start;
+                            let mut skipped = 0;
+                            let mut budget = REALIGN_BUDGET;
+                            let mut found = None;
+                            while front + skipped < range.end && budget > 0 {
+                                let old = front + skipped;
+                                if same(old, old) {
+                                    found = Some(Edit {
+                                        start: front,
+                                        old_end: old,
+                                        new_end: old,
+                                    });
+                                    break;
+                                }
+                                skipped += 1;
+                                budget -= 1;
+                            }
+                            found.unwrap_or(covering)
+                        } else {
+                            let mut start = range.end;
+                            while start > range.start && !same(start - 1, start - 1) {
+                                start -= 1;
+                            }
+                            Edit {
+                                start,
+                                old_end: range.end,
+                                new_end: range.end,
+                            }
+                        }
+                    };
+                    debug_assert_eq!(
+                        (edit, covering),
+                        {
+                            let expected = Edit::find(m, n, &same);
+                            (expected, expected.covering(m, &same))
+                        }
+                    );
+                    (edit, covering)
+                });
+            fast.unwrap_or_else(|| {
+                let edit = Edit::find(m, n, &same);
+                (edit, edit.covering(m, same))
+            })
         });
         if let Some(list) = self.frame.lists.get_mut(&id) {
             list.seen = Some((now, count));
+            list.patched = None;
         }
         Ok(edits)
     }

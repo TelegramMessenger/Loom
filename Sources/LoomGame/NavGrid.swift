@@ -185,6 +185,8 @@ public final class LoomNavGrid {
     public func path(from: SIMD2<Float>, to: SIMD2<Float>, radius: Float, maxExpanded: Int = 20_000, smoothingWork: Int = 50_000) -> LoomNavPath? {
         let answer = ask { loom_nav_grid_path($0, Self.segment(from, to, radius), Int64(maxExpanded), Int64(smoothingWork)) }
         guard answer.state == LOOM_BRIDGE_DONE else { return nil }
+        let start = SIMD2(answer.x, answer.z), end = SIMD2(answer.to_x, answer.to_z)
+        guard answer.count > 2 else { return LoomNavPath(points: answer.count == 1 ? [start] : [start, end], reached: answer.is_true) }
         var numbers = [Float](repeating: 0, count: answer.count * 2)
         guard object.use({ loom_nav_grid_points($0, &numbers, numbers.count) }) == LOOM_BRIDGE_DONE else { return nil }
         let points = stride(from: 0, to: numbers.count, by: 2).map { SIMD2(numbers[$0], numbers[$0 + 1]) }

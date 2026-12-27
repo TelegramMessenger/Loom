@@ -1779,6 +1779,7 @@ public final class LoomRuntime {
     }
 
     private var changedSlots = SlotSet()
+    private var deferredRustSlots = SlotSet()
     private var activeSlotChanges = SlotSet()
     private var slotNodes: [Int: Int] = [:]
 
@@ -5119,6 +5120,36 @@ public final class LoomRuntime {
     }
 
     public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty }
+    package var hasPendingTreeChanges: Bool { pending.needsLayout || !pending.changed.isEmpty || !valueChanges.isEmpty || !retiringLazyRows.isEmpty }
+
+    package func deferFlushForRust() {
+        if sourcesStarted && !changedSlots.isEmpty && sourceDeps.intersects(changedSlots) {
+            var pass = 0
+            while pass < 8 && refreshSources(changedSlots) { pass += 1 }
+        }
+        guard !changedSlots.isEmpty else { return }
+        deferredRustSlots.formUnion(changedSlots)
+        changedSlots = SlotSet()
+        changedFields.removeAll(keepingCapacity: true)
+        pendingListOps.removeAll(keepingCapacity: true)
+        pendingAnimation = 0
+        pendingAnimationCurve = nil
+    }
+
+    package func restoreDeferredFlush() {
+        guard !deferredRustSlots.isEmpty else { return }
+        for target in boundLists.keys where deferredRustSlots.contains(target.slot) {
+            setBoundListValues(for: target, to: .null)
+            keyIndices.removeValue(forKey: target)
+        }
+        for slot in deferredRustSlots.slots {
+            slotNodes[slot] = nil
+            changedFields[slot] = nil
+        }
+        changedSlots.formUnion(deferredRustSlots)
+        deferredRustSlots = SlotSet()
+        pendingListOps.removeAll(keepingCapacity: true)
+    }
 
     private func applyChangedSlots() {
         if sourcesStarted && !changedSlots.isEmpty && sourceDeps.intersects(changedSlots) {

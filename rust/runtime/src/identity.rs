@@ -210,6 +210,39 @@ impl Identities {
         Ok(ids)
     }
 
+    pub(crate) fn resume_ranges(
+        next: u64,
+        prior: &[Instance],
+        ranges: &[std::ops::Range<u32>],
+        values: Values<'_>,
+        spare: Option<Self>,
+    ) -> Result<Self> {
+        let mut ids = spare.unwrap_or_else(|| Self::new(next));
+        ids.next = next;
+        let total: usize = ranges.iter().map(|r| (r.end - r.start) as usize).sum();
+        ids.known.reserve(total);
+        let mut left = STATE_BYTES;
+        for range in ranges {
+            for i in &prior[range.start as usize..range.end as usize] {
+                let row = match i.row_key {
+                    Some(key) => {
+                        let start = ids.keys.len() as u32;
+                        encode(values, key, &mut ids.keys, &mut left, 0)?;
+                        Some((start, ids.keys.len() as u32))
+                    }
+                    None => None,
+                };
+                ids.known.push(Known {
+                    parent: i.parent.map(|p| (p, prior[p as usize].identity)),
+                    node: i.node,
+                    row,
+                    identity: i.identity,
+                });
+            }
+        }
+        Ok(ids)
+    }
+
     pub(crate) fn next(&self) -> u64 {
         self.next
     }

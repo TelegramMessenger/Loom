@@ -11,6 +11,7 @@ use input::{integer, list, number, packet, text};
 use loom_runtime::{
     access::AccessHost,
     display::Grid,
+    hashing::Map,
     host::{Kind, NamedBinding},
     layout::{
         box_model::Size,
@@ -117,9 +118,10 @@ struct Hosted {
     asker: host::Asker,
     resources: u64,
     bytes: usize,
-    texts: HashMap<Vec<u8>, TextAnswer>,
-    pictures: HashMap<Vec<u8>, Size>,
-    controls: HashMap<Vec<u8>, Option<Size>>,
+    texts: Map<Box<[u8]>, TextAnswer>,
+    pictures: Map<Box<[u8]>, Size>,
+    controls: Map<Box<[u8]>, Option<Size>>,
+    scratch: Vec<u8>,
 }
 
 impl Hosted {
@@ -143,57 +145,73 @@ impl Hosted {
         }
     }
 
-    fn text(&mut self, item: &TextItem<'_>, width: f64, session: &Session<'_>) -> Option<TextAnswer> {
-        let mut request = host::element(session, item.instance)?;
-        request.splice(..0, width.to_le_bytes().into_iter().chain(item.line_limit.to_le_bytes()));
-        if let Some(known) = self.texts.get(&request) {
-            return Some(*known);
+    fn reset_scratch(&mut self) {
+        if self.scratch.capacity() > 4096 {
+            self.scratch = Vec::with_capacity(512);
+        } else {
+            self.scratch.clear();
         }
-        let key = request.clone();
-        let [width, height] = self.sizes(host::TEXT, request)?;
+    }
+
+    fn text(&mut self, item: &TextItem<'_>, width: f64, session: &Session<'_>) -> Option<TextAnswer> {
+        self.reset_scratch();
+        self.scratch.extend_from_slice(&width.to_le_bytes());
+        self.scratch.extend_from_slice(&item.line_limit.to_le_bytes());
+        host::append_element(session, item.instance, &mut self.scratch)?;
+        if let Some(&known) = self.texts.get(self.scratch.as_slice()) {
+            return Some(known);
+        }
+        let [width, height] = self.sizes(host::TEXT, self.scratch.clone())?;
         let answer = TextAnswer {
             size: Size { width, height },
             reusable: true,
         };
+        let key: Box<[u8]> = self.scratch.as_slice().into();
         self.charge(key.len());
         self.texts.insert(key, answer);
         Some(answer)
     }
 
     fn title(&mut self, title: &str, size: f32, weight: Option<&str>) -> Option<f64> {
-        let mut request = f64::INFINITY.to_le_bytes().to_vec();
-        request.extend(1i64.to_le_bytes());
-        request.extend(host::title(title, size, weight)?);
-        if let Some(known) = self.texts.get(&request) {
+        self.reset_scratch();
+        self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
+        self.scratch.extend_from_slice(&1i64.to_le_bytes());
+        host::append_title(title, size, weight, &mut self.scratch)?;
+        if let Some(&known) = self.texts.get(self.scratch.as_slice()) {
             return Some(known.size.width);
         }
-        let [width, height] = self.sizes(host::TEXT, request.clone())?;
-        self.charge(request.len());
-        self.texts.insert(request, TextAnswer { size: Size { width, height }, reusable: true });
+        let [width, height] = self.sizes(host::TEXT, self.scratch.clone())?;
+        let key: Box<[u8]> = self.scratch.as_slice().into();
+        self.charge(key.len());
+        self.texts.insert(key, TextAnswer { size: Size { width, height }, reusable: true });
         Some(width)
     }
 
     fn picture(&mut self, instance: u32, session: &Session<'_>) -> Option<Size> {
-        let request = host::element(session, instance)?;
-        if let Some(known) = self.pictures.get(&request) {
-            return Some(*known);
+        self.reset_scratch();
+        host::append_element(session, instance, &mut self.scratch)?;
+        if let Some(&known) = self.pictures.get(self.scratch.as_slice()) {
+            return Some(known);
         }
-        let [width, height] = self.sizes(host::PICTURE, request.clone())?;
+        let [width, height] = self.sizes(host::PICTURE, self.scratch.clone())?;
         let size = Size { width, height };
-        self.charge(request.len());
-        self.pictures.insert(request, size);
+        let key: Box<[u8]> = self.scratch.as_slice().into();
+        self.charge(key.len());
+        self.pictures.insert(key, size);
         Some(size)
     }
 
     fn control(&mut self, instance: u32, width: f64, session: &Session<'_>) -> Option<Size> {
-        let mut request = width.to_le_bytes().to_vec();
-        request.extend(host::element(session, instance)?);
-        if let Some(known) = self.controls.get(&request) {
-            return *known;
+        self.reset_scratch();
+        self.scratch.extend_from_slice(&width.to_le_bytes());
+        host::append_element(session, instance, &mut self.scratch)?;
+        if let Some(&known) = self.controls.get(self.scratch.as_slice()) {
+            return known;
         }
-        let size = self.sizes(host::CONTROL, request.clone()).map(|[width, height]| Size { width, height });
-        self.charge(request.len());
-        self.controls.insert(request, size);
+        let size = self.sizes(host::CONTROL, self.scratch.clone()).map(|[width, height]| Size { width, height });
+        let key: Box<[u8]> = self.scratch.as_slice().into();
+        self.charge(key.len());
+        self.controls.insert(key, size);
         size
     }
 
@@ -201,11 +219,12 @@ impl Hosted {
         let instances = session.instances();
         let node = instances.get(instance as usize)?.node;
         let before = instances[..instance as usize].iter().filter(|other| other.node == node).count();
-        let mut request = offered.width.to_le_bytes().to_vec();
-        request.extend(offered.height.to_le_bytes());
-        request.extend(node.0.to_le_bytes());
-        request.extend(u32::try_from(before).ok()?.to_le_bytes());
-        request.extend(host::element(session, instance)?);
+        let mut request = Vec::with_capacity(256);
+        request.extend_from_slice(&offered.width.to_le_bytes());
+        request.extend_from_slice(&offered.height.to_le_bytes());
+        request.extend_from_slice(&node.0.to_le_bytes());
+        request.extend_from_slice(&u32::try_from(before).ok()?.to_le_bytes());
+        host::append_element(session, instance, &mut request)?;
         let [width, height] = self.sizes(host::MEDIA, request)?;
         Some(Size { width, height })
     }
@@ -630,9 +649,10 @@ pub(crate) fn open_hosted(
                         asker,
                         resources: surface.resources,
                         bytes: 0,
-                        texts: HashMap::new(),
-                        pictures: HashMap::new(),
-                        controls: HashMap::new(),
+                        texts: Map::default(),
+                        pictures: Map::default(),
+                        controls: Map::default(),
+                        scratch: Vec::with_capacity(512),
                     }),
                     ..Default::default()
                 };
@@ -712,10 +732,12 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
                 continue;
             };
             let offset = snapshot.layout.layout.tree.offset(e);
+            let content = snapshot.layout.layout.tree.content(e);
+            let frame = snapshot.layout.layout.tree.n(e).frame;
             w.u32(at)?;
             w.u32(instance.node.0)?;
             let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
-            w.floats(&[x, offset.y])?;
+            w.floats(&[x, offset.y, content.width, content.height, frame.width, frame.height])?;
             if let Some((node, row, place)) = snapshot.layout.first_whole_row(e) {
                 w.u32(u32::MAX)?;
                 w.u32(node)?;
@@ -1175,15 +1197,21 @@ pub(crate) mod motion_tests {
                 if instance.kind == Kind::Scroll as u8 || instance.kind == Kind::HScroll as u8 {
                     let e = s.layout.element(at).unwrap();
                     let offset = s.layout.layout.offset(e);
+                    let content = s.layout.layout.tree.content(e);
+                    let frame = s.layout.layout.tree.n(e).frame;
                     bytes.extend((at as u32).to_le_bytes());
                     bytes.extend(instance.node.0.to_le_bytes());
                     bytes.extend(offset.x.to_le_bytes());
                     bytes.extend(offset.y.to_le_bytes());
+                    bytes.extend(content.width.to_le_bytes());
+                    bytes.extend(content.height.to_le_bytes());
+                    bytes.extend(frame.width.to_le_bytes());
+                    bytes.extend(frame.height.to_le_bytes());
                 }
             }
             bytes
         }).unwrap();
-        assert_eq!(expected.len(), 9 + 24 * count);
+        assert_eq!(expected.len(), 9 + 56 * count);
         for _ in 0..2 {
             let answer = motion(id);
             let bytes = crate::find::<Vec<u8>>(answer.id).unwrap();

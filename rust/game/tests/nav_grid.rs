@@ -741,3 +741,29 @@ fn cached_regions_end_with_an_update() {
     assert!(!grid.reachable(from, to, 0.25));
     assert!(!find(&mut grid, from, to, 0.25).unwrap().reached);
 }
+
+#[test]
+fn a_path_replaces_the_points_of_the_last_one() {
+    let mut grid = square(16.0, &[NavShape::rectangle(0.0, 2.0, 1.0, 12.0, 0.0).unwrap()], &[]);
+    let mut points = Vec::new();
+    let far = [[-6.0, 6.0], [6.0, 6.0]];
+    let pairs = [
+        far,
+        [[-6.0, 6.0], [-5.0, 6.0]],
+        far,
+        [[-6.0, 6.0]; 2],
+        [[-6.0, 6.0], [40.0, 6.0]],
+        [[-6.0, -7.0], [6.0, -7.0]],
+    ];
+    let mut counts = Vec::new();
+    for [from, to] in pairs {
+        let reached = grid.path_into(from, to, 0.3, 20_000, 50_000, &mut points).unwrap();
+        let path = grid.path(from, to, 0.3, 20_000, 50_000).unwrap();
+        assert_eq!((&points, reached), (&path.points, path.reached));
+        counts.push(points.len());
+    }
+    assert!(counts[0] > 2 && counts[4] > 2, "{counts:?}");
+    assert_eq!([counts[1], counts[2], counts[3], counts[5]], [2, counts[0], 1, 2]);
+    assert_eq!(grid.path_into([f32::NAN; 2], [0.0; 2], 0.3, 20_000, 50_000, &mut points), None);
+    assert!(points.is_empty());
+}

@@ -5,15 +5,7 @@ import class LoomCoreAnimationCA.LoomRowMotion
 import LoomNavigation
 
 public struct LoomRenderCounters: Equatable {
-    public var walked = 0
-    public var painted = 0
-    public var motionPainted = 0
-    public var moved = 0
-    public var flatPlanned = 0
-    public var flatPainted = 0
-    public var textRasterized = 0
-    public var liveTextDrawn = 0
-    public var skippedRevisits = 0
+    public var walked = 0, painted = 0, motionPainted = 0, moved = 0, flatPlanned = 0, flatPainted = 0, textRasterized = 0, liveTextDrawn = 0, skippedRevisits = 0
 }
 
 extension LoomView: LoomHitWalkHost {}
@@ -57,109 +49,49 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public let textSystem: TextSystem
     private let startsWithColdTextCache: Bool
     public let layoutEngine: LayoutEngine
-    let pipeline: LoomPipeline
-    let renderer: Renderer
-    let content = CALayer()
+    let pipeline: LoomPipeline, renderer: Renderer, content = CALayer()
     private(set) var rustPage: LoomRustPage?
+    var rustDeferredLayout = false
+    private var wakingSwiftLayout = false, rustSyncsByRow = false, rustDocumentNeedsSwift = false
+    private weak var rustLayoutChecked: LoomRuntime?
     weak var renderLayerHost: CALayer?
-    var interactionProxies: [String: LoomInteractionView] = [:]
-    var interactionHidden: Set<String> = []
-    var raisedView: LoomRaisedView?
-    var belowView: LoomRaisedView?
-    var scrollRaisedViews: [ObjectIdentifier: LoomRaisedView] = [:]
+    var interactionProxies: [String: LoomInteractionView] = [:], interactionHidden: Set<String> = []
+    var raisedView: LoomRaisedView?, belowView: LoomRaisedView?, scrollRaisedViews: [ObjectIdentifier: LoomRaisedView] = [:]
     @_spi(LoomTools) public var traceFrame: ((LoomView) -> Void)? {
-        didSet {
-            (runtime.environment as? ContextEnvironment)?.onSeed = traceFrame == nil ? nil : { [weak self] seed in
-                self?.runtime.traceInput?("seed", "random", [.int(seed)])
-            }
-        }
+        didSet { (runtime.environment as? ContextEnvironment)?.onSeed = traceFrame == nil ? nil : { [weak self] in self?.runtime.traceInput?("seed", "random", [.int($0)]) } }
     }
     var plugins: [LoomViewPlugin] = []
     weak var rowPinSource: LoomView?
-    var rowPinObserver: Int?
-    var rowPinFollowers: [LoomRowPinFollower] = []
-    var composer: LoomTransformComposer?
-    var hitTransforms = false
+    var rowPinObserver: Int?, rowPinFollowers: [LoomRowPinFollower] = [], composer: LoomTransformComposer?, hitTransforms = false
     weak var hoveredChart: Element?
     public var onEmit: ((String, [Value]) -> Void)?
-    public var suspendsPointerTransforms = false {
-        didSet {
-            guard suspendsPointerTransforms != oldValue else { return }
-            renderer.pointerTransforms?.setSuspended(suspendsPointerTransforms)
-        }
-    }
-    public var freezesPointerTransforms = false {
-        didSet {
-            guard freezesPointerTransforms != oldValue else { return }
-            renderer.pointerTransforms?.setFrozen(freezesPointerTransforms)
-        }
-    }
+    public var suspendsPointerTransforms = false { didSet { if suspendsPointerTransforms != oldValue { renderer.pointerTransforms?.setSuspended(suspendsPointerTransforms) } } }
+    public var freezesPointerTransforms = false { didSet { if freezesPointerTransforms != oldValue { renderer.pointerTransforms?.setFrozen(freezesPointerTransforms) } } }
     var storedMetrics = LoomMetrics()
-    public private(set) var metrics: LoomMetrics {
-        get { storedMetrics }
-        set { storedMetrics = newValue }
-    }
-    @_spi(LoomTools) public static var skipsUnchangedRevisits: Bool {
-        get { Renderer.skipsUnchangedRevisits }
-        set { Renderer.skipsUnchangedRevisits = newValue }
-    }
-
-    public var renderCounters: LoomRenderCounters {
-        var counters = renderer.counters
-        counters.textRasterized = TextRasterizer.shared.rendered
-        return counters
-    }
+    public private(set) var metrics: LoomMetrics { get { storedMetrics } set { storedMetrics = newValue } }
+    @_spi(LoomTools) public static var skipsUnchangedRevisits: Bool { get { Renderer.skipsUnchangedRevisits } set { Renderer.skipsUnchangedRevisits = newValue } }
+    public var renderCounters: LoomRenderCounters { var c = renderer.counters; c.textRasterized = TextRasterizer.shared.rendered; return c }
     var storedOnUpdate: ((LoomMetrics) -> Void)?
-    public var onUpdate: ((LoomMetrics) -> Void)? {
-        get { storedOnUpdate }
-        set {
-            var value = newValue
-            swap(&value, &storedOnUpdate)
-        }
-    }
+    public var onUpdate: ((LoomMetrics) -> Void)? { get { storedOnUpdate } set { var v = newValue; swap(&v, &storedOnUpdate) } }
     public var onSegmentPick: ((Element, Int) -> Void)?
     @_spi(LoomTools) public var onFieldSubmit: ((Element) -> Void)?
     public weak var segmentAccessibilityParent: NSView?
     public var hostedAccessibilityList: LoomHostedAccessibilityList?
-    public var structuralAnimation: Double = 0
-    public var suppressesRowMotion = false
-    public var keepsLayoutOnResize = false
-    public var nativesFollowPaintOrder = false
-    public var nativeMovesFollowCurve = false
+    public var structuralAnimation: Double = 0, suppressesRowMotion = false, keepsLayoutOnResize = false
+    public var nativesFollowPaintOrder = false, nativeMovesFollowCurve = false
     public var nativeAppearanceSpringPivot: ((Element, NSView) -> CGPoint?)?
     public var dragThreshold: CGFloat = LoomPressTravel.dragThreshold
-    public var imageReleaseDelay: TimeInterval? = LoomView.defaultImageReleaseDelay {
-        didSet { noteImageVisibility() }
-    }
-    var imageReleaseTimer: Timer?
-    var imageRelease = LoomImageReleaseCycle<(layer: ImageLayer, image: CGImage)>()
-    public var passesThroughUnpainted = false
-    public var hitTestRegions: [CGRect]?
-    public var allowsHitTest: ((CGPoint) -> Bool)?
-    public var hostHitTest: ((CGPoint, () -> NSView?) -> NSView?)?
-    public var onHostPrimaryPointer: ((NSEvent, CGPoint) -> Bool)?
-    public var onHostSecondaryPointer: ((NSEvent, CGPoint) -> Bool)?
-    public var claimsUnhandledHit: ((CGPoint) -> Bool)?
-    public var claimsHitBeforeSubviews: ((CGPoint) -> Bool)?
-    public var passesThroughNonInteractive = false
-    public var bypassesLoomParentResponder = false
+    public var imageReleaseDelay: TimeInterval? = LoomView.defaultImageReleaseDelay { didSet { noteImageVisibility() } }
+    var imageReleaseTimer: Timer?, imageRelease = LoomImageReleaseCycle<(layer: ImageLayer, image: CGImage)>()
+    public var passesThroughUnpainted = false, passesThroughNonInteractive = false, bypassesLoomParentResponder = false
+    public var hitTestRegions: [CGRect]?, allowsHitTest: ((CGPoint) -> Bool)?, hostHitTest: ((CGPoint, () -> NSView?) -> NSView?)?
+    public var onHostPrimaryPointer: ((NSEvent, CGPoint) -> Bool)?, onHostSecondaryPointer: ((NSEvent, CGPoint) -> Bool)?
+    public var claimsUnhandledHit: ((CGPoint) -> Bool)?, claimsHitBeforeSubviews: ((CGPoint) -> Bool)?
     public var hostedSubviewPressRegions: [LoomHostedSubviewPressRegion] = []
     private var hostedSubviewPress: LoomHostedSubviewPress?
-    public var tracksPointerInActiveApp = false {
-        didSet {
-            if tracksPointerInActiveApp != oldValue { installPointerTrackingAreas() }
-        }
-    }
-    public var pointerTrackingRects: [CGRect]? {
-        didSet {
-            if pointerTrackingRects != oldValue { installPointerTrackingAreas() }
-        }
-    }
-    public var tracksPointerDuringDrag = false {
-        didSet {
-            if tracksPointerDuringDrag != oldValue { installPointerTrackingAreas() }
-        }
-    }
+    public var tracksPointerInActiveApp = false { didSet { if tracksPointerInActiveApp != oldValue { installPointerTrackingAreas() } } }
+    public var pointerTrackingRects: [CGRect]? { didSet { if pointerTrackingRects != oldValue { installPointerTrackingAreas() } } }
+    public var tracksPointerDuringDrag = false { didSet { if tracksPointerDuringDrag != oldValue { installPointerTrackingAreas() } } }
 
     public override var nextResponder: NSResponder? {
         get {
@@ -217,20 +149,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
     var storedOnScroll: ((Element) -> Void)?
-    public var onScroll: ((Element) -> Void)? {
-        get { storedOnScroll }
-        set {
-            var value = newValue
-            swap(&value, &storedOnScroll)
-        }
-    }
+    public var onScroll: ((Element) -> Void)? { get { storedOnScroll } set { var v = newValue; swap(&v, &storedOnScroll) } }
     var storedUpdatesNativeContentOnScroll: Bool = true
-    public var updatesNativeContentOnScroll: Bool {
-        get { storedUpdatesNativeContentOnScroll }
-        set { storedUpdatesNativeContentOnScroll = newValue }
-    }
-    var scrollObservers = LoomScrollObserverRegistry()
-    var scrollIndex = LoomScrollIndex()
+    public var updatesNativeContentOnScroll: Bool { get { storedUpdatesNativeContentOnScroll } set { storedUpdatesNativeContentOnScroll = newValue } }
+    var scrollObservers = LoomScrollObserverRegistry(), scrollIndex = LoomScrollIndex()
     private var rowMotion: Double?
 
     private func captureRowMotion(duration: Double) -> [LoomRowMotionSnapshot] {
@@ -256,10 +178,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return blocks
     }
 
-    var heldRows = LoomHeldRows()
-    var loadMore = LoomLoadMoreTracker()
-    var geometryTargets: [LoomGeometryTarget] = []
-    var scrollRequests: [LoomScrollRequest] = []
+    var heldRows = LoomHeldRows(), loadMore = LoomLoadMoreTracker(), geometryTargets: [LoomGeometryTarget] = [], scrollRequests: [LoomScrollRequest] = []
     var hapticState: LoomHapticState?
     var storedHapticBudget: LoomHapticBudget?
     public var routesKeys = false
@@ -374,33 +293,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         return layer.convert(convert(point, from: nil), from: content)
     }
-    private var knobGrab: CGPoint?
-    private var sliderPending: (id: ObjectIdentifier, fraction: Double)?
-    private var segmentsTracking: Element?
-    private var colorPickerTracking: Element?
+    private var knobGrab: CGPoint?, sliderPending: (id: ObjectIdentifier, fraction: Double)?, segmentsTracking: Element?, colorPickerTracking: Element?
     var editedKeyFields: [LoomLayer] = []
-    weak var keyEntryTracking: KeyEntryLayer?
-    weak var tokenFieldTracking: LoomTokenizedView?
-    var tokenFieldControls = 0
-    weak var searchFieldTracking: LoomSearchField?
-    var searchFieldControls = 0
-    private var stepSliderTracking: Element?
-    private var chartPreviewTracking: Element?
-    private var chartScrubTracking: (element: Element, travel: LoomPressTravel)?
-    private var chartLegendPressed: ChartLegendPress?
-    private weak var hoveredNativeChart: Element?
+    weak var keyEntryTracking: KeyEntryLayer?, tokenFieldTracking: LoomTokenizedView?, searchFieldTracking: LoomSearchField?
+    var tokenFieldControls = 0, searchFieldControls = 0
+    private var stepSliderTracking: Element?, chartPreviewTracking: Element?, chartScrubTracking: (element: Element, travel: LoomPressTravel)?, chartLegendPressed: ChartLegendPress?
+    private weak var hoveredNativeChart: Element?, hoveredSegments: SegmentsLayer?
     private(set) weak var hovered: Element?
-    private weak var hoveredSegments: SegmentsLayer?
     private let hoverHandler = LoomHoverHandler()
-    var dropSession: LoomDropSession?
-    var dropRegistered = false
-    public weak var hostDrop: LoomHostDropTarget? {
-        didSet { if let types = hostDrop?.dropTypes, !types.isEmpty { registerForDraggedTypes(types) } }
-    }
+    var dropSession: LoomDropSession?, dropRegistered = false
+    public weak var hostDrop: LoomHostDropTarget? { didSet { if let types = hostDrop?.dropTypes, !types.isEmpty { registerForDraggedTypes(types) } } }
     var dropShield: LoomDropShieldView?
-    var scheduleScrollCompletion: (Double, @escaping () -> Void) -> Void = { duration, work in
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
-    }
+    var scheduleScrollCompletion: (Double, @escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
 
     private func chartLegend(of e: Element, at windowPoint: CGPoint) -> ChartLegendPress.Place? {
         guard let layer = e.renderObject as? ChartLegendLayer, layer.owner === e else { return nil }
@@ -514,15 +418,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public struct ThemeStats {
-        public var switches = 0
-        public var skipped = 0
-        public var recolored = 0
-        public var full = 0
-        public var boundLayers = 0
-        public var boundProperties = 0
-        public var reshaped = 0
-        public var natives = 0
-        public var contextRefreshes = 0
+        public var switches = 0, skipped = 0, recolored = 0, full = 0, boundLayers = 0, boundProperties = 0, reshaped = 0, natives = 0, contextRefreshes = 0
     }
 
     public private(set) var themeStats = ThemeStats()
@@ -582,18 +478,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var caretObserver: NSObjectProtocol?
     private(set) var joinedWindow = false
 
-    public func replaceTheme(_ next: LoomTheme) {
-        setTheme(next, force: true)
-    }
-
-    public func update(theme context: LoomUIContext) {
-        previewNative = makeNative != nil ? context.previewNativeControl : nil
-        theme = context.theme
-    }
-
-    private func applyPendingTheme() {
-        if let request = themeSchedule.take() { applyTheme(request) }
-    }
+    public func replaceTheme(_ next: LoomTheme) { setTheme(next, force: true) }
+    public func update(theme context: LoomUIContext) { previewNative = makeNative != nil ? context.previewNativeControl : nil; theme = context.theme }
+    private func applyPendingTheme() { if let request = themeSchedule.take() { applyTheme(request) } }
 
     private func refreshAfterReveal(_ refresh: () -> Void) {
         guard themeSchedule.waiting != nil, !isHiddenOrHasHiddenAncestor else {
@@ -719,9 +606,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public let models: LoomModelAssetSource?
     public var sounds: LoomAudioAssetSource?
 
-    public var spatialAudioSources: [LoomSpatialAudioSource] {
-        plugins.compactMap { $0 as? LoomSpatialAudioSource }
-    }
+    public var spatialAudioSources: [LoomSpatialAudioSource] { plugins.compactMap { $0 as? LoomSpatialAudioSource } }
 
     public var images: LoomImageSource? {
         didSet {
@@ -737,46 +622,28 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private var makeNative: LoomNativeControlFactory?
-    var focusedFieldObservation: NSKeyValueObservation?
-    var publishedFocusedField = ""
+    var focusedFieldObservation: NSKeyValueObservation?, publishedFocusedField = ""
     private var previewNative: LoomNativeControlPreview?
     private(set) var natives: [ObjectIdentifier: LoomNativeControl] = [:]
-    var sceneProjections: [ObjectIdentifier: CALayer] = [:]
-    var pointerObservers: [Int: () -> Void] = [:]
-    var nextPointerObserver = 0
+    var sceneProjections: [ObjectIdentifier: CALayer] = [:], pointerObservers: [Int: () -> Void] = [:], nextPointerObserver = 0
     private var retiredControls: [AnyObject] = []
-    var clipOwners: [ObjectIdentifier: [ObjectIdentifier]] = [:]
-    var secretFields: [String: LoomSecretField] = [:]
-    var fallbackSecrets: [ObjectIdentifier: LoomFieldSecretInput] = [:]
-    let followedOpacity = LoomFollowedOpacity()
-    let followedTargets = LoomFollowTargets()
-    let viewportFollowers = NSHashTable<AnyObject>.weakObjects()
-    var followSuppressed: [ObjectIdentifier: CFTimeInterval] = [:]
-    var cubeFollowers = Set<ObjectIdentifier>()
+    var clipOwners: [ObjectIdentifier: [ObjectIdentifier]] = [:], secretFields: [String: LoomSecretField] = [:], fallbackSecrets: [ObjectIdentifier: LoomFieldSecretInput] = [:]
+    let followedOpacity = LoomFollowedOpacity(), followedTargets = LoomFollowTargets(), viewportFollowers = NSHashTable<AnyObject>.weakObjects()
+    var followSuppressed: [ObjectIdentifier: CFTimeInterval] = [:], cubeFollowers = Set<ObjectIdentifier>()
     private(set) var nativeStamps: [ObjectIdentifier: LoomHostedStamp] = [:]
-    var nativeSnapshots: [ObjectIdentifier: LoomNativeSnapshotState] = [:]
-    var overlayState: LoomOverlayEffects?
+    var nativeSnapshots: [ObjectIdentifier: LoomNativeSnapshotState] = [:], overlayState: LoomOverlayEffects?
     public var overlayEffects: LoomOverlayEffectFactory?
     private var mediaRects: [ObjectIdentifier: CGRect] = [:]
     private(set) var followFast: [ObjectIdentifier: ObjectIdentifier] = [:]
-    private var spareWalkedControls = Set<ObjectIdentifier>()
-    private var nativeExits: [ObjectIdentifier: LoomNativeMotion] = [:]
-    private var hostSlots: [ObjectIdentifier: CGRect] = [:]
+    private var spareWalkedControls = Set<ObjectIdentifier>(), nativeExits: [ObjectIdentifier: LoomNativeMotion] = [:], hostSlots: [ObjectIdentifier: CGRect] = [:]
     let releasedNatives = NSHashTable<Element>.weakObjects()
-    var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:]
-    var adoptedNatives: [String: LoomNativeControl] = [:]
-    var adoptedNativeIds = Set<ObjectIdentifier>()
+    var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:], adoptedNatives: [String: LoomNativeControl] = [:], adoptedNativeIds = Set<ObjectIdentifier>()
     var controlTimelineStop: (() -> Void)?
-    private var lastLiveNatives = Set<ObjectIdentifier>()
-    private var nativeAppearSuppressed = false
+    private var lastLiveNatives = Set<ObjectIdentifier>(), nativeAppearSuppressed = false
     var eventPassed = false
-    private var reusableMedia: [String: [LoomNativeControl]] = [:]
-    private var nativeOrder: [ObjectIdentifier: Int]?
+    private var reusableMedia: [String: [LoomNativeControl]] = [:], nativeOrder: [ObjectIdentifier: Int]?
     var spriteViews: [ObjectIdentifier: LoomSpriteView] = [:]
-
-    public var childDocuments: [String: LoomChildDocument] = [:] {
-        didSet { childDocumentsChanged(from: oldValue) }
-    }
+    public var childDocuments: [String: LoomChildDocument] = [:] { didSet { childDocumentsChanged(from: oldValue) } }
 
     private var showsMedia: Bool {
         var found = runtime.root.kind == .media
@@ -796,30 +663,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    public var hostedLayers: LoomHostedLayerFactory? {
-        get { renderer.hostedLayers }
-        set {
-            renderer.hostedLayers = newValue
-            if showsMedia { redrawAll() }
-        }
-    }
-
-    public var hostedLayerFilter: LoomHostedLayerFilter? {
-        get { renderer.hostedLayerFilter }
-        set {
-            renderer.hostedLayerFilter = newValue
-            guard renderer.hostedLayers != nil else { return }
-            if showsMedia { redrawAll() }
-        }
-    }
-
-    public var mediaMeasure: LoomNativeControlMeasure? {
-        get { textSystem.measureMedia }
-        set {
-            textSystem.measureMedia = newValue
-            invalidateMedia { _ in true }
-        }
-    }
+    public var hostedLayers: LoomHostedLayerFactory? { get { renderer.hostedLayers } set { renderer.hostedLayers = newValue; if showsMedia { redrawAll() } } }
+    public var hostedLayerFilter: LoomHostedLayerFilter? { get { renderer.hostedLayerFilter } set { renderer.hostedLayerFilter = newValue; if renderer.hostedLayers != nil, showsMedia { redrawAll() } } }
+    public var mediaMeasure: LoomNativeControlMeasure? { get { textSystem.measureMedia } set { textSystem.measureMedia = newValue; invalidateMedia { _ in true } } }
 
     @objc private func mediaDataChanged(_ notification: Notification) {
         guard let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
@@ -867,23 +713,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var storedAccessibilityRowProxyPolicy: (() -> (id: String, includes: Bool, model: AnyObject?))?
     public var accessibilityRowProxyPolicy: (() -> (id: String, includes: Bool, model: AnyObject?))? {
         get { storedAccessibilityRowProxyPolicy }
-        set {
-            var value = newValue
-            swap(&value, &storedAccessibilityRowProxyPolicy)
-            accessibilityGroupContext = nil
-        }
+        set { var value = newValue; swap(&value, &storedAccessibilityRowProxyPolicy); accessibilityGroupContext = nil }
     }
-    weak var heldVirtualAccessibilityRowProxy: LoomAccessibilityElement?
-    weak var heldVisibleAccessibilityRowProxy: LoomAccessibilityElement?
-    var accessibilityElements: [ObjectIdentifier: LoomAccessibilityElement] = [:]
-    var accessibilityGroupContext: LoomAccessibilityGroupContext?
-    var reorder: LoomReorder?
-    var revealSession: LoomSwipeSession? {
-        didSet { noteRevealChange() }
-    }
-    var closingReveals: [LoomSwipeSession] = [] {
-        didSet { noteRevealChange() }
-    }
+    weak var heldVirtualAccessibilityRowProxy: LoomAccessibilityElement?, heldVisibleAccessibilityRowProxy: LoomAccessibilityElement?
+    var accessibilityElements: [ObjectIdentifier: LoomAccessibilityElement] = [:], accessibilityGroupContext: LoomAccessibilityGroupContext?, reorder: LoomReorder?
+    var revealSession: LoomSwipeSession? { didSet { noteRevealChange() } }
+    var closingReveals: [LoomSwipeSession] = [] { didSet { noteRevealChange() } }
     public var onRevealChange: ((String?) -> Void)?
     private var revealedId: String?
 
@@ -894,13 +729,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         revealedId = id
         onRevealChange(id)
     }
-    var revealWheel = LoomSwipeWheel<LoomSwipeHeldEvent>()
-    var swipeDrag: LoomSwipeDragSession?
+    var revealWheel = LoomSwipeWheel<LoomSwipeHeldEvent>(), swipeDrag: LoomSwipeDragSession?
     weak var revealWheelCandidate: Element?
-    public var allowsRevealDirection: ((CGFloat) -> Bool)?
-    public var requiresHorizontalRevealStart = false
-    public var onClaimedRevealScroll: ((NSEvent) -> Void)?
-    public var revealScrollInverted: (() -> Bool)?
+    public var allowsRevealDirection: ((CGFloat) -> Bool)?, requiresHorizontalRevealStart = false
+    public var onClaimedRevealScroll: ((NSEvent) -> Void)?, revealScrollInverted: (() -> Bool)?
     var revealSampleClock: () -> CFTimeInterval = { CACurrentMediaTime() }
     public var makeRevealIcon: LoomRevealIconFactory?
 
@@ -1015,6 +847,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         layoutEngine.fractionalFrames = runtime.document.usesFractionalFrames
         renderer.fractionalFrames = layoutEngine.fractionalFrames
         retired.replacement = runtime
+        rustDeferredLayout = false
+        rustLayoutChecked = nil
         forgetWarmRanges()
         runtime.delegate = self
         performPresentationUpdate {
@@ -1045,6 +879,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func syncFollowTracking() {
+        rustLayoutChecked = nil
         let kinds = renderer.nativeKinds
         renderer.followHub.tracksStamps = !natives.isEmpty || !fields.isEmpty || !mediaContainers.isEmpty || !reusableMedia.isEmpty || !lastLiveNatives.isEmpty
             || !childDocuments.isEmpty
@@ -1271,20 +1106,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         contextualPaint?.draw(in: context, dirtyRect: dirtyRect)
     }
 
-    public var onWindowWillChange: ((NSWindow?) -> Void)?
-    public var onWindowChange: ((LoomWindowChange) -> Void)?
+    public var onWindowWillChange: ((NSWindow?) -> Void)?, onWindowChange: ((LoomWindowChange) -> Void)?
     weak var anchoredPopover: LoomModalView?
-    public var onHostLayout: (() -> Void)?
-    public var onHostHide: (() -> Void)?
-    public var onHostAppearanceChange: (() -> Void)?
-    public var onHostUnhide: (() -> Void)?
-    public var onHostScrollWheel: ((NSEvent) -> Bool)?
-    public var onUnconsumedScrollWheel: ((NSEvent) -> Bool)?
-    public var onHostMagnify: ((NSEvent) -> Bool)?
-    public var onHostPointerMove: ((CGPoint?) -> Void)?
-    public var onVisibleRectChange: ((CGRect) -> Void)? {
-        didSet { observeVisibleRect() }
-    }
+    public var onHostLayout: (() -> Void)?, onHostHide: (() -> Void)?, onHostAppearanceChange: (() -> Void)?, onHostUnhide: (() -> Void)?
+    public var onHostScrollWheel: ((NSEvent) -> Bool)?, onUnconsumedScrollWheel: ((NSEvent) -> Bool)?, onHostMagnify: ((NSEvent) -> Bool)?, onHostPointerMove: ((CGPoint?) -> Void)?
+    public var onVisibleRectChange: ((CGRect) -> Void)? { didSet { observeVisibleRect() } }
     var visibleRects = LoomVisibleRectObservation()
 
     var observesVisibleRect: Bool { onVisibleRectChange != nil }
@@ -1311,30 +1137,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         reportVisibleRect()
     }
 
-    public var usesAppKitAccessibility = false
-    public var companions: [ObjectIdentifier: AnyObject] = [:]
-    public var hostAccessibilityChildren: ((() -> [Any]?) -> [Any]?)?
-    public var hostAccessibilityParent: ((() -> Any?) -> Any?)?
-    public var hostAccessibilityIsElement: (() -> Bool)?
-    public var hostAccessibilityActions: [Selector: () -> Bool] = [:]
-    public var hostAccessibilityHitTest: ((NSPoint, () -> Any?) -> Any?)?
-    public var accessibilityHitFallback: ((NSPoint) -> Any?)?
+    public var usesAppKitAccessibility = false, companions: [ObjectIdentifier: AnyObject] = [:]
+    public var hostAccessibilityChildren: ((() -> [Any]?) -> [Any]?)?, hostAccessibilityParent: ((() -> Any?) -> Any?)?, hostAccessibilityIsElement: (() -> Bool)?
+    public var hostAccessibilityActions: [Selector: () -> Bool] = [:], hostAccessibilityHitTest: ((NSPoint, () -> Any?) -> Any?)?, accessibilityHitFallback: ((NSPoint) -> Any?)?
 
-    public override func layout() {
-        super.layout()
-        onHostLayout?()
-    }
-
-    public override func hitTest(_ point: NSPoint) -> NSView? {
-        let route = { self.routedHit(point) { super.hitTest(point) }?.appKitView }
-        return hostHitTest.map { $0(point, route) } ?? route()
-    }
-
+    public override func layout() { super.layout(); onHostLayout?() }
+    public override func hitTest(_ point: NSPoint) -> NSView? { let route = { self.routedHit(point) { super.hitTest(point) }?.appKitView }; return hostHitTest.map { $0(point, route) } ?? route() }
     package weak var scaleController: LoomWindowScale?
-    public package(set) var isRescaling: Bool {
-        get { renderer.rescaling }
-        set { renderer.rescaling = newValue }
-    }
+    public package(set) var isRescaling: Bool { get { renderer.rescaling } set { renderer.rescaling = newValue } }
     package var isCommitted: Bool { committed }
     package func renderAtNewScale() { update(force: true) }
 
@@ -1370,9 +1180,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         notifyThemeListeners()
     }
 
-    @_spi(LoomTools) public func renderDeveloperFrame() {
-        update(force: true)
-    }
+    @_spi(LoomTools) public func renderDeveloperFrame() { update(force: true) }
 
     public func adoptBacking(of window: NSWindow?) {
         guard !committed, let window = window ?? NSApp?.keyWindow ?? NSApp?.mainWindow else { return }
@@ -1380,10 +1188,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.space = LoomRasterSpace.of(window)
     }
 
-    private var liveResize = LoomLiveResize()
-    private var frameSizeUpdateRequiresForce = false
-    public var onFrameSizeChange: ((_ previous: NSSize, _ current: NSSize) -> Void)?
-    public var onLiveResize: ((LoomLiveResizeEvent) -> Void)?
+    private var liveResize = LoomLiveResize(), frameSizeUpdateRequiresForce = false
+    public var onFrameSizeChange: ((_ previous: NSSize, _ current: NSSize) -> Void)?, onLiveResize: ((LoomLiveResizeEvent) -> Void)?
     public var isLiveResizing: Bool { liveResize.isRunning || inLiveResize || window?.inLiveResize == true }
 
     public override func viewWillStartLiveResize() {
@@ -1396,22 +1202,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         notifyLiveResize(true)
     }
 
-    public override func viewDidEndLiveResize() {
-        super.viewDidEndLiveResize()
-        endLiveResizeState(relayout: true)
-        notifyLiveResize(false)
-    }
+    public override func viewDidEndLiveResize() { super.viewDidEndLiveResize(); endLiveResizeState(relayout: true); notifyLiveResize(false) }
 
     package func deferOffscreenRows() {
         let rowsMayWait = LoomLiveResize.rowsMayWait(in: runtime.lazyForEaches) { scroll in
-            guard let layer = scroll.renderObject as? ScrollLayer else { return false }
-            return layer.glideTrack != nil || layer.revealFrom != nil || layer.activeTrail != nil || layer.hasResiduals
+            (scroll.renderObject as? ScrollLayer).map { $0.glideTrack != nil || $0.revealFrom != nil || $0.activeTrail != nil || $0.hasResiduals } == true
         }
-        if rowsMayWait {
-            layoutEngine.visibleReflowOnly = true
-        } else {
-            settleOffscreenRows()
-        }
+        if rowsMayWait { layoutEngine.visibleReflowOnly = true } else { settleOffscreenRows() }
     }
 
     func settleOffscreenRows() {
@@ -1421,31 +1218,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func endLiveResizeState(relayout: Bool) {
-        layoutEngine.visibleReflowOnly = false
-        renderer.liveResizing = false
-        layoutEngine.visibleResizeOnly = false
-        textSystem.setLiveResizing(false)
+        layoutEngine.visibleReflowOnly = false; renderer.liveResizing = false; layoutEngine.visibleResizeOnly = false; textSystem.setLiveResizing(false)
         let end = liveResize.end(relayout: relayout, rowsWaited: layoutEngine.takeDeferredResize(), committed: committed)
         if end.forgetsWidths { forgetTextWidths() }
         switch end.followUp {
         case .none: break
         case .update: update(force: true)
-        case .refresh:
-            if hasTooltips { syncTooltips() }
-            schedulePrefetch()
+        case .refresh: if hasTooltips { syncTooltips() }; schedulePrefetch()
         }
     }
 
-    private func forgetTextWidths() {
-        textSystem.forgetWidths()
-        textSystem.dropSizedBoxes()
-        forgetWarmRanges()
-    }
+    private func forgetTextWidths() { textSystem.forgetWidths(); textSystem.dropSizedBoxes(); forgetWarmRanges() }
 
-    public override func setFrameOrigin(_ newOrigin: NSPoint) {
-        super.setFrameOrigin(newOrigin)
-        anchoredPopover?.refreshAnchor(settled: false)
-    }
+    public override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); anchoredPopover?.refreshAnchor(settled: false) }
 
     public override func setFrameSize(_ newSize: NSSize) {
         let previous = frame.size
@@ -1491,9 +1276,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    private func invalidateLayout(_ e: Element) {
-        LoomPipeline.touchSubtree(e)
-    }
+    private func invalidateLayout(_ e: Element) { LoomPipeline.touchSubtree(e) }
 
     private func invalidateTrustDependentText() -> Bool {
         var changed = false
@@ -1537,44 +1320,22 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {
         guard !scheduled else { return }
         scheduled = true
-        guard committed else { return }
-        guard handling == 0 else { return }
-        scheduleFlush()
+        if committed, handling == 0 { scheduleFlush() }
     }
 
     private func scheduleFlush() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.scheduled else { return }
-            self.update(force: false, offMainShaping: self.shapesOffMain)
-        }
+        DispatchQueue.main.async { [weak self] in if let self, self.scheduled { self.update(force: false, offMainShaping: self.shapesOffMain) } }
     }
 
     public var shapesOffMain = true
-    private var shapingInFlight = false
-    private var heldUpdate: UpdateResult?
-    private var heldPins: [LoomScrollPin]?
+    private var shapingInFlight = false, heldUpdate: UpdateResult?, heldPins: [LoomScrollPin]?
     private(set) var committed = false
     private static var shapingQueue: DispatchQueue { LoomPipeline.shapingQueue }
-
-    public var hasPendingUpdate: Bool {
-        scheduled || shapingInFlight || heldUpdate != nil || runtime.hasPendingChanges || runtime.hasPendingLazyRowRemovals
-    }
-
-    private func completeHeldUpdate() {
-        if heldUpdate != nil || (committed && runtime.hasPendingChanges) { update(force: false) }
-    }
+    public var hasPendingUpdate: Bool { scheduled || shapingInFlight || heldUpdate != nil || runtime.hasPendingChanges || runtime.hasPendingLazyRowRemovals }
+    private func completeHeldUpdate() { if heldUpdate != nil || (committed && runtime.hasPendingChanges) { update(force: false) } }
 
     private struct RasterGuess {
-        let key: TextKey
-        let width: CGFloat
-        let color: CGColor
-        let size: CGSize
-        let padW: CGFloat?
-        let padH: CGFloat?
-        let scale: CGFloat
-        let inset: Insets
-        let align: Align
-        let space: CGColorSpace
+        let key: TextKey, width: CGFloat, color: CGColor, size: CGSize, padW: CGFloat?, padH: CGFloat?, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace
     }
 
     private func shapeOffMain(_ result: UpdateResult) -> Bool {
@@ -1631,13 +1392,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func updateNow() { update(force: !committed) }
-
     func forceUpdate() { update(force: true) }
-
-    package func updateIfPending() {
-        guard runtime.hasPendingChanges || heldUpdate != nil || !committed else { return }
-        updateNow()
-    }
+    package func updateIfPending() { if runtime.hasPendingChanges || heldUpdate != nil || !committed { updateNow() } }
 
     public func releaseRowPins(duration: Double = 0, timing: CAMediaTimingFunction = CAMediaTimingFunction(name: .easeOut)) {
         guard let pins = plugin(LoomRowPins.self) else { return }
@@ -1680,13 +1436,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.quietAppears = wasQuiet
     }
 
-    func preparePreservedScrollOffset(_ scroll: Element) {
-        scrollOffsetsToPreserve.insert(ObjectIdentifier(scroll))
-    }
-
-    func updateForMinimalReveal() {
-        if !committed || hasPendingUpdate { updateNow() }
-    }
+    func preparePreservedScrollOffset(_ scroll: Element) { scrollOffsetsToPreserve.insert(ObjectIdentifier(scroll)) }
+    func updateForMinimalReveal() { if !committed || hasPendingUpdate { updateNow() } }
 
     func updateForReorder(animation: Double, curve: LoomCurve?) { update(force: false, animation: animation, curve: curve) }
 
@@ -1713,6 +1464,25 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if !updating, tokens.isStale(in: runtime) {
             applyTheme(LoomThemeRequest(tokenBase ?? appliedTheme))
+        }
+        let rustOwns = rustOwnsLayout
+        if rustOwns, rustPage?.isLive == true, !force, committed, !updating,
+           reorderAnimation == nil, curve == nil, rowMotion == nil,
+           content.frame.size == bounds.size,
+           !runtime.hasPendingTreeChanges, pendingHostTextLayout.isEmpty, heldUpdate == nil, !revealsHeldLayouts,
+           scrollRequests.isEmpty, scrollOffsetsToPreserve.isEmpty,
+           !applyScrollInsets() {
+            runtime.deferFlushForRust()
+            rustDeferredLayout = true
+            syncRustPage(.update, swift: 0)
+            return
+        }
+        if rustOwns {
+            if rustDeferredLayout { runtime.deferFlushForRust() }
+            rustDeferredLayout = true
+        } else if rustDeferredLayout {
+            runtime.restoreDeferredFlush()
+            rustDeferredLayout = false
         }
         if LoomRustPage.isOn, rustPage?.hasFailed != true { renderer.restRows(true, in: runtime.root) }
         let first = !committed
@@ -1798,7 +1568,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             applyPins(pins, keep: true, excluding: movedRows)
             applyHeldPosition()
             if !motion.isEmpty { renderer.rowMotionOrigins = rowMotionBlocks(motion) }
-            removed += settleLazyRows(excludingAnchors: preservedOffsets)
+            if !rustOwns { removed += settleLazyRows(excludingAnchors: preservedOffsets) }
             settleAnchors.removeAll()
             runtime.endInsertions()
             rebaseHeldRows()
@@ -1906,7 +1676,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if groupsControls { LoomLayerTransaction.commit() }
         if reorder != nil { syncReorder() }
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
-        schedulePrefetch()
+        if !rustOwns { schedulePrefetch() }
         if structural && !accessibilityElements.isEmpty { NSAccessibility.post(element: self, notification: .layoutChanged) }
         if runtime.hasBusy, structural || runtime.busyGeneration != busyAnnouncement.seenGeneration { syncBusyAnnouncement() }
         let t3 = CACurrentMediaTime()
@@ -1930,7 +1700,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if first, scheduled { scheduleFlush() }
         guard finishLazyRowRemovals(removed) else { return }
         anchoredPopover?.refreshAnchor(settled: !contentResized)
-        syncRustPage(.update, swift: (t3 - t0) * 1000)
+        if !wakingSwiftLayout {
+            updating = wasUpdating
+            syncRustPage(.update, swift: (t3 - t0) * 1000)
+        }
         onUpdate?(metrics)
         checkLoadMore()
     }
@@ -1942,11 +1715,65 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         page.sync(reason, swift: swift)
     }
 
+    private func documentNeedsSwiftLayout() -> Bool {
+        if rustLayoutChecked === runtime { return rustDocumentNeedsSwift }
+        rustLayoutChecked = runtime
+        let kinds = renderer.nativeKinds
+        rustDocumentNeedsSwift = runtime.hasHandler("loadMore") || runtime.document.nodes.contains { node in
+            switch node.kind {
+            case .textField, .searchField, .tokenField, .timePicker, .codeField, .keyEntry, .particles: return true
+            default: return kinds.contains(node.kind) || node.props.contains { $0.key == .onChangeOf || $0.key == .onAppear || $0.key == .onDisappear || $0.key == .particles }
+            }
+        }
+        return rustDocumentNeedsSwift
+    }
+
+    var rustOwnsLayout: Bool {
+        LoomRustPage.isOn && rustPage?.hasFailed != true && !wakingSwiftLayout && !rustSyncsByRow && !documentNeedsSwiftLayout()
+            && natives.isEmpty && fields.isEmpty && mediaContainers.isEmpty && spriteViews.isEmpty && renderer.sprites.isEmpty
+            && renderer.presentations.isEmpty && presentationRoutes.isEmpty && reorder == nil && revealSession == nil && closingReveals.isEmpty
+            && pendingReveal == nil && minimalRevealAlignment == nil && plugins.isEmpty && interactionProxies.isEmpty
+            && LoomFlights.pending.isEmpty && LoomFlights.landings.isEmpty && !runtime.hasGeometryBindings
+            && scrollObservers.entries.isEmpty && onScroll == nil && !handlesLiveScroll
+            && raisedView == nil && belowView == nil && renderer.raised.isEmpty && renderer.lowered.isEmpty && scrollRaisedViews.isEmpty
+            && textSelection.element == nil && activeTextSearches == 0 && accessibilityElements.isEmpty && !hasTooltips && anchoredPopover == nil
+            && !animatesEnteringListMoves && !tracksListMoveRows && !runtime.hasBusy && !runtime.dropTargets
+            && keyframeMirrors.isEmpty && rowPinFollowers.isEmpty && heldRows.isEmpty
+    }
+
+    func settleLazyRowsForRustWake() {
+        let removed = settleLazyRows()
+        if !removed.isEmpty { runtime.parkDetachedLazyRows(removed) }
+    }
+
+    func withSwiftScrollSync<R>(_ body: () -> R) -> R {
+        wakeSwiftLayout()
+        let was = rustSyncsByRow
+        rustSyncsByRow = true
+        defer { rustSyncsByRow = was; rustPage?.flushPendingSync() }
+        return body()
+    }
+
+    func wakeSwiftLayout() {
+        guard rustDeferredLayout, !wakingSwiftLayout, !updating, !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
+        wakingSwiftLayout = true
+        defer { wakingSwiftLayout = false }
+        runtime.restoreDeferredFlush()
+        rustDeferredLayout = false
+        update(force: true)
+        if rustPage?.alignSwiftScrolls() == true {
+            settleLazyRowsForRustWake()
+            renderer.render(runtime.root, removed: [], animation: 0)
+        }
+    }
+
     func drawForItself(_ element: Element) {
+        wakeSwiftLayout()
         if renderer.wake(element) { renderer.render(runtime.root, removed: [], animation: 0) }
     }
 
     func restRows(_ on: Bool) {
+        if !on { wakeSwiftLayout() }
         guard renderer.restingRows.isOn != on else { return }
         renderer.restRows(on, in: runtime.root)
         if !on { renderer.render(runtime.root, removed: [], animation: 0) }
@@ -3394,6 +3221,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func rightMouseDown(with event: NSEvent) {
+        wakeSwiftLayout()
         if !takesSecondaryPress(event) { super.rightMouseDown(with: event) }
     }
 
@@ -3414,6 +3242,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func textLink(at point: CGPoint) -> (element: Element, target: String, frame: CGRect)? {
+        wakeSwiftLayout()
         guard usesNativeParagraphTextInteraction || pointerCensus.contains(.markupText),
               let (element, _) = hitTextInteraction(at: point, matching: { $0.kind == .text && !$0.style.disabled && TextSystem.hasMarkup($0) }),
               let box = textBox(element), !box.links.isEmpty || !box.quotes.isEmpty else { return nil }
@@ -3437,6 +3266,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     func elementCursor(at p: CGPoint) -> NSCursor? { elementCursorName(at: p).flatMap(LoomHostCursor.named) }
 
     public func textAction(at point: CGPoint) -> (id: String, payload: Value, frame: CGRect, cursor: NSCursor)? {
+        wakeSwiftLayout()
         guard let hit = textActionHit(at: point), let e = hit.element else { return nil }
         let origin = rect(of: e).origin
         return (hit.id, hit.payload, hit.frame.offsetBy(dx: origin.x, dy: origin.y), LoomHostCursor.named(hit.cursor) ?? .pointingHand)
@@ -3463,6 +3293,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func mouseDown(with event: NSEvent) {
+        wakeSwiftLayout()
         if let r = reorder, r.landing {
             landReorder(r, emit: true)
             updateNow()
@@ -3653,6 +3484,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func mouseDragged(with event: NSEvent) {
+        wakeSwiftLayout()
         if keyEntryMouseDragged(event) { return }
         if let e = colorPickerTracking {
             if let l = e.renderObject as? ColorPickerLayer, let hex = l.drag(to: l.convert(convert(event.locationInWindow, from: nil), from: content)) { nativeChanged(e, .string(hex)) }
@@ -3732,6 +3564,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func mouseUp(with event: NSEvent) {
+        wakeSwiftLayout()
         if keyEntryMouseUp() { return }
         if tokenFieldMouseUp(convert(event.locationInWindow, from: nil)) || searchFieldMouseUp(convert(event.locationInWindow, from: nil)) { return }
         if let e = colorPickerTracking {
@@ -4054,6 +3887,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func keyDown(with event: NSEvent) {
+        wakeSwiftLayout()
         if let documentTextInput {
             if !hasMarkedText(), documentTextInput.handleKey(event) { return }
             if inputContext?.handleEvent(event) != true { super.keyDown(with: event) }
@@ -5178,6 +5012,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public private(set) var scrollAppliedWithinListWindow = false
 
     func applyScroll(_ e: Element) {
+        if rustPage?.isLive == true, rustOwnsLayout, !isLiveResizing, !runtime.isPreparingLazyRowResource, !retiringLazyRuntime {
+            rustDeferredLayout = true
+            invalidateRenderedText()
+            if let layer = e.renderObject as? ScrollLayer {
+                LoomLayerTransaction.begin(animated: false)
+                layer.apply(offset: e.scrollOffset, contentSize: e.contentSize)
+                LoomLayerTransaction.commit()
+            }
+            rustPage?.sync(.scroll, swift: 0)
+            return
+        }
         let hostsViews = !natives.isEmpty
         LoomFrameCommit.frame(bracket: hostsViews, drains: !updating) {
             let start = CACurrentMediaTime(), spent = LoomRustTimes.spent
@@ -5478,6 +5323,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func hasControl(at point: CGPoint) -> Bool {
         guard !isHidden, bounds.contains(point) else { return false }
+        wakeSwiftLayout()
         if hit(runtime.root, point, isInteractive) != nil { return true }
         var native = hitTest(superview.map { convert(point, to: $0) } ?? point)
         while let view = native, view !== self {
@@ -5489,18 +5335,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public override var mouseDownCanMoveWindow: Bool {
         guard let window else { return super.mouseDownCanMoveWindow }
+        wakeSwiftLayout()
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return hit(runtime.root, point, isInteractive) == nil && super.mouseDownCanMoveWindow
     }
 
     public var horizontalScrollClaim: ((NSPoint) -> Bool)?
-
-    public func consumesHorizontalScroll(atWindowPoint windowPoint: NSPoint) -> Bool {
-        horizontalScrollClaim?(windowPoint) == true
-    }
-
-    public var onKeyboardFocus: ((Bool) -> Void)?
-    public var hostedTextSelection: LoomHostedTextSelection?
+    public func consumesHorizontalScroll(atWindowPoint windowPoint: NSPoint) -> Bool { horizontalScrollClaim?(windowPoint) == true }
+    public var onKeyboardFocus: ((Bool) -> Void)?, hostedTextSelection: LoomHostedTextSelection?
 
     public override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -5550,47 +5392,33 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if window == nil {
             endActionsOutsideAWindow()
             endLiveResizeState(relayout: false)
+            cancelReorder(revert: true); endGlassPress(animated: false); pressEnd(at: nil); cancelScrollGestures(); layerScroll?.touchedScroll = nil
+            finishAllReveals(); endPaging(); cancelToggleDrag(); removeToggleEscape()
+            plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false)
+            clearTextSelection(); updateLinkCursor(nil); updateTextActionHover(nil)
+            anchoredPopover?.close(.noneDelayed(0))
+            DispatchQueue.main.async { [weak self] in if let self, window == nil { renderer.finishRetirements() } }
         } else if liveResize.isLeftOver(inLiveResize: inLiveResize, visibleResizeOnly: layoutEngine.visibleResizeOnly) {
             endLiveResizeState(relayout: true)
         }
         for plugin in plugins { plugin.windowChanged(self) }
-        if window == nil { cancelReorder(revert: true); endGlassPress(animated: false); pressEnd(at: nil); cancelScrollGestures(); layerScroll?.touchedScroll = nil }
-        if window == nil { finishAllReveals() }
-        if window == nil { DispatchQueue.main.async { [weak self] in if let self, window == nil { renderer.finishRetirements() } } }
-        if window == nil { endPaging() }
-        if window == nil { cancelToggleDrag(); removeToggleEscape() }
-        if window == nil { plugin(LoomTabGroupPlugin.self)?.cancelSelection(animated: false) }
         observeKeyWindow(window)
         observeFocusedField(window)
-        if window == nil { clearTextSelection(); updateLinkCursor(nil); updateTextActionHover(nil) }
         if window != nil {
             joinedWindow = true
             LoomShaderTicker.shared.wake()
-            refreshAfterReveal {
-                renderer.reviveAnimations()
-                frameClock?.reattach()
-                refreshFireTimers()
-            }
+            refreshAfterReveal { renderer.reviveAnimations(); frameClock?.reattach(); refreshFireTimers() }
         } else {
-            frameClock?.reattach()
-            refreshInlinePlayback()
-            refreshFireTimers()
+            frameClock?.reattach(); refreshInlinePlayback(); refreshFireTimers()
         }
-        if window == nil { anchoredPopover?.close(.noneDelayed(0)) }
         notifyWindowAttachment()
         observeVisibleRect()
     }
 
-    public override func viewDidMoveToSuperview() {
-        super.viewDidMoveToSuperview()
-        if window != nil { observeVisibleRect() }
-    }
+    public override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if window != nil { observeVisibleRect() } }
 
     @available(macOS 10.14, *)
-    public override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        onHostAppearanceChange?()
-    }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); onHostAppearanceChange?() }
 
     public override func viewDidHide() {
         super.viewDidHide()
@@ -5617,30 +5445,20 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    func refreshFireTimers() {
-        renderer.fireTimersVisible = window != nil && !isHiddenOrHasHiddenAncestor
-    }
+    func refreshFireTimers() { renderer.fireTimersVisible = window != nil && !isHiddenOrHasHiddenAncestor }
 
     public override func responds(to aSelector: Selector!) -> Bool {
-        if let aSelector, LoomView.documentTextInputActions.contains(aSelector) {
-            return documentTextInput != nil
-        }
-        if let aSelector, LoomView.documentTextInputOptionalActions.contains(aSelector) {
-            return documentTextInput?.allowsCommand(aSelector) != nil
-        }
-        if aSelector == #selector(copy(_:)), documentTextInput != nil { return true }
-        if aSelector == #selector(copy(_:)) { return textSelectionPermitted && (hostedTextSelection != nil || selectedText != nil) }
+        if let aSelector, LoomView.documentTextInputActions.contains(aSelector) { return documentTextInput != nil }
+        if let aSelector, LoomView.documentTextInputOptionalActions.contains(aSelector) { return documentTextInput?.allowsCommand(aSelector) != nil }
+        if aSelector == #selector(copy(_:)) { return documentTextInput != nil || (textSelectionPermitted && (hostedTextSelection != nil || selectedText != nil)) }
         return super.responds(to: aSelector)
     }
 
-    private var pointerTrackingAreas: [NSTrackingArea] = []
-    private var hoverWindowPoint: CGPoint?
+    private var pointerTrackingAreas: [NSTrackingArea] = [], hoverWindowPoint: CGPoint?
 
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if pointerTrackingRects != nil || pointerTrackingAreas.isEmpty {
-            installPointerTrackingAreas()
-        }
+        if pointerTrackingRects != nil || pointerTrackingAreas.isEmpty { installPointerTrackingAreas() }
     }
 
     private func installPointerTrackingAreas() {
@@ -5692,6 +5510,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func mouseMoved(with event: NSEvent) {
+        wakeSwiftLayout()
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if let stale = pressed, !LoomView.primaryButtonDown() {
             pressed = nil
@@ -5713,6 +5532,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public override func mouseEntered(with event: NSEvent) {
+        wakeSwiftLayout()
         let windowPoint = event.locationInWindow
         guard trackPointerHover(at: windowPoint) else { return }
         let p = convert(windowPoint, from: nil)
@@ -5723,9 +5543,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         onHostPointerMove?(p)
     }
 
-    public override func mouseExited(with event: NSEvent) {
-        clearPointerHover()
-    }
+    public override func mouseExited(with event: NSEvent) { clearPointerHover() }
 
     private func clearPointerHover() {
         hoverWindowPoint = nil

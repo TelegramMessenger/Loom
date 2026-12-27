@@ -84,6 +84,7 @@ pub(super) struct List {
     pub(super) window: Window,
     pub(super) instance: u32,
     pub(super) seen: Option<(Value, u32)>,
+    pub(super) patched: Option<(Value, Range<usize>)>,
     pub(super) items: Value,
     pub(super) is_edited_in_place: bool,
 }
@@ -286,6 +287,7 @@ impl Turn<'_, '_> {
                     instance: id,
                     items,
                     seen: None,
+                    patched: None,
                     is_edited_in_place,
                 },
             );

@@ -29,6 +29,23 @@ ZStack {
     }.frame(width: 90, height: 40).contentTransition(direction).clip()
 }.frame(width: 160, height: 80)
 ''')
+    replay_exit(swift, native, "clipped gradient swap", '''state visible = true
+on hide() { visible = false }
+
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        if visible {
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#ffffff").frame(width: 160, height: 80)
+                Rect().frame(width: 160, height: 24).gradient(colors: ["#ffffff00", "#ffffffff"], angle: 90).offset(y: 56)
+            }.frame(width: 160, height: 80)
+        } else {
+            Rect().fill("#0000ff").frame(width: 160, height: 80)
+        }
+    }.frame(width: 160, height: 80).contentTransition("fade").clip()
+    Rect().fill("#111111").frame(width: 8, height: 8)
+}.frame(width: 160, height: 80)
+''')
 
 
 def group(header, transition):

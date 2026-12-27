@@ -284,6 +284,7 @@ mod tests {
             height: 1.,
         };
         let mut pen = Pen {
+            unseen: false,
             element: 0,
             instance: 1,
             into: scene,
