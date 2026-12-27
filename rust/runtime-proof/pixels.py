@@ -18,7 +18,7 @@ from pathlib import Path
 from corpus import uses_telegram
 from first_causes import first_cause, page_name, projection_directory, visible
 from picture_catalog import catalog_for
-from swift_frames import cache_path, default_store, populate
+from swift_frames import cache_path, default_store, linked_libraries, populate
 
 
 @contextmanager
@@ -198,7 +198,7 @@ def projected_ink(source):
     return False
 
 
-def page(row, swift, rust, timeout, corpus, store=None):
+def page(row, swift, rust, timeout, corpus, store=None, libraries=None):
     bundle = Path(row["bundle"])
     result = dict(page=row["page"], bundle=str(bundle), status="unavailable")
     if not row["recorded"]:
@@ -257,7 +257,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
                     shutil.copyfileobj(source, output)
 
         if store:
-            key = cache_path(store, [swift, "pixels", bundle, str(scale)], environment)
+            key = cache_path(store, [swift, "pixels", bundle, str(scale)], environment, libraries)
             cached = key.with_suffix(f".{mode}.gz")
             populate(cached, record)
             if not hosts.exists():
@@ -328,7 +328,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
                     save_frames(stream, output, steps, scale, signature)
 
             if store:
-                cached = cache_path(store, command, environment)
+                cached = cache_path(store, command, environment, libraries)
                 populate(cached, record)
             with ExitStack() as stack:
                 right = stack.enter_context(capture([rust, bundle, hosts, str(scale)], timeout, dict(environment, LOOM_PROOF_DRAWING_HOSTS="1") if drawn else environment, events))
@@ -419,8 +419,12 @@ def main():
     swift, rust = args.swift.resolve(), args.rust.resolve()
     corpus = args.manifest.resolve().parent
 
+    @functools.cache
+    def libraries():
+        return linked_libraries(swift, os.environ)
+
     def run(row):
-        result = page(row, swift, rust, args.timeout, corpus, args.swift_frames)
+        result = page(row, swift, rust, args.timeout, corpus, args.swift_frames, libraries)
         if row["recorded"] and (label := first_cause(result, Path(row["bundle"]))):
             result["firstCause"] = label
         return result
