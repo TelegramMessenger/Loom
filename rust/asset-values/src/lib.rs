@@ -2,11 +2,13 @@
 
 mod json;
 mod record;
+mod save;
 mod store;
 mod values;
 mod writer;
 
 pub use json::json;
+pub use save::{Refusal, save, save_blob};
 pub use store::store;
 pub use values::{Items, Value, Values, decode};
 
