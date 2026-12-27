@@ -64,32 +64,18 @@ extension LoomEditorView {
                 self?.setDemoLocale($0)
             }
             pane.addButton("RTL", checked: rtl) { [weak self] in self?.toggleDemoDirection() }
-            pane.addButton("Keys", checked: localizationOverlay) { [weak self] in
-                guard let self else { return }
-                self.localizationOverlay.toggle()
-                self.updatePresentation()
-            }
-            pane.addButton("Bounds", checked: boundsOverlay) { [weak self] in
-                guard let self else { return }
-                self.setDemoBoundsOverlay(!self.boundsOverlay)
-            }
-            pane.addButton("Perf", checked: performanceOverlay) { [weak self] in
-                guard let self else { return }
-                self.setDemoPerformanceOverlay(!self.performanceOverlay)
-            }
+            pane.addButton("Keys", checked: localizationOverlay) { [weak self] in self?.localizationOverlay.toggle(); self?.updatePresentation() }
+            pane.addButton("Bounds", checked: boundsOverlay) { [weak self] in self?.setDemoBoundsOverlay(self?.boundsOverlay != true) }
+            pane.addButton("Perf", checked: performanceOverlay) { [weak self] in self?.setDemoPerformanceOverlay(self?.performanceOverlay != true) }
         case .store:
             let key = pane.addField("Key")
             let value = pane.addField("JSON value")
-            pane.addButton("Set") { [weak self, weak key, weak value] in
-                guard let self, let key = key?.stringValue, let value = value?.stringValue else { return }
-                do { try self.writeDemoStore(key, json: value) }
-                catch { self.toolPane.text = String(describing: error) }
-            }
-            pane.addButton("Delete") { [weak self, weak key] in
+            let write = { [weak self, weak key] (json: String?) in
                 guard let self, let key = key?.stringValue else { return }
-                do { try self.writeDemoStore(key, json: nil) }
-                catch { self.toolPane.text = String(describing: error) }
+                do { try self.writeDemoStore(key, json: json) } catch { self.toolPane.text = String(describing: error) }
             }
+            pane.addButton("Set") { [weak value] in write(value?.stringValue ?? "") }
+            pane.addButton("Delete") { write(nil) }
         case .tasks:
             pane.addButton("Cancel timers") { [weak self] in self?.preview?.runtime.cancelScheduledActions(); self?.refreshDemoTool() }
             pane.addButton("Cancel awaits") { [weak self] in self?.preview?.cancelPendingAwaits(); self?.refreshDemoTool() }
