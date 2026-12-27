@@ -1,6 +1,6 @@
 use super::*;
-use crate::desktop::{media, panes::loom_host_open_window, place};
-use gpui::{AnyWindowHandle, AppContext, QuitMode, TestAppContext, TestBackgroundExecutorExt as _, VisualTestContext, px, size};
+use crate::desktop::{drops, media, panes::loom_host_open_window, place};
+use gpui::{AnyWindowHandle, AppContext, ExternalPaths, FileDropEvent, PlatformInput, QuitMode, TestAppContext, TestBackgroundExecutorExt as _, VisualTestContext, WindowVisibility, point, px, size};
 
 struct Kept;
 
@@ -187,6 +187,65 @@ fn activating_the_program_brings_the_window_back() {
             assert!(cx.update_window(main, |_, window, _| window.is_window_active()).unwrap());
         });
     }
+}
+
+#[test]
+fn activating_the_program_shows_a_minimized_main_window_unless_another_window_is_activated_after_it() {
+    for (minimized, other_after, comes) in [(false, false, false), (true, false, true), (true, true, false)] {
+        open(|cx, main| {
+            loom_host_open_window(1, c"Other".into(), 200., 100.);
+            cx.update(window::open_asked);
+            cx.run_until_parked();
+            let other = panes::handle(1).unwrap();
+            if minimized {
+                VisualTestContext::from_window(main, cx).simulate_visibility_change(WindowVisibility::Hidden);
+            }
+            cx.update_window(other, |_, window, _| {
+                window.activate_window();
+                panes::enter(window);
+            })
+            .unwrap();
+            window::loom_host_activate_main();
+            if other_after {
+                window::loom_host_activate();
+            }
+            ask(cx, other);
+            for (window, active) in [(main, comes), (other, !comes)] {
+                assert_eq!(cx.update_window(window, |_, window, _| window.is_window_active()).unwrap(), active, "{minimized} {other_after}");
+            }
+        });
+    }
+}
+
+#[test]
+fn a_file_dropped_on_another_window_leaves_the_main_one_minimized() {
+    extern "C" fn path(_: char_p::Raw) {}
+    extern "C" fn change(kind: u32, _: f32, _: f32) {
+        if kind == 1 {
+            window::loom_host_activate_main();
+        }
+    }
+    drops::loom_host_on_drop(path, change);
+    open(|cx, main| {
+        loom_host_open_window(1, c"Other".into(), 200., 100.);
+        cx.update(window::open_asked);
+        cx.run_until_parked();
+        let other = panes::handle(1).unwrap();
+        VisualTestContext::from_window(main, cx).simulate_visibility_change(WindowVisibility::Hidden);
+        cx.update_window(other, |_, window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+            let (position, paths) = (point(px(30.), px(40.)), ExternalPaths(vec!["/tmp/a.png".into()].into()));
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }), cx);
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
+        })
+        .unwrap();
+        ask(cx, other);
+        assert!(!cx.update_window(main, |_, window, _| window.is_window_active()).unwrap());
+        window::loom_host_activate_main();
+        ask(cx, other);
+        assert!(cx.update_window(main, |_, window, _| window.is_window_active()).unwrap());
+    });
 }
 
 #[test]

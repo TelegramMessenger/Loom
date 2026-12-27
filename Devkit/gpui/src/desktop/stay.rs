@@ -199,7 +199,7 @@ fn hide(window: &Window) -> Option<Way> {
 fn show(window: &Window, cx: &App, asked: bool) {
     #[cfg(not(target_os = "linux"))]
     let _ = cx;
-    let Some(way) = HIDDEN.take() else { return };
+    let Some(way) = HIDDEN.take() else { return if asked { activate(window) } };
     let comes = match &way {
         #[cfg(target_os = "linux")]
         Way::X11(withdrawn) => withdrawn.map(place::on_screen(withdrawn.frame, cx).to_device_pixels(window.scale_factor())),
@@ -251,7 +251,7 @@ pub fn closed(pane: u32) {
 }
 
 pub fn comes_back(of_main: bool) -> bool {
-    ASKED.set(of_main && is_hidden());
+    ASKED.set(of_main && (is_hidden() || panes::current() != MAIN && panes::loom_window_hidden(MAIN)));
     ASKED.get()
 }
 
@@ -262,7 +262,7 @@ pub fn settle(cx: &mut App) {
         let _ = main.update(cx, |_, window, _| takes_close(MAIN, window));
     }
     let asked = ASKED.take();
-    if !is_hidden() || QUITS.get() || !asked && stays() {
+    if QUITS.get() || !asked && (!is_hidden() || stays()) {
         return WAITS.set(None);
     }
     if asked || !WANTED.get() {

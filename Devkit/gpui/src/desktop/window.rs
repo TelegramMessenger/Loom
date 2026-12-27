@@ -1751,7 +1751,7 @@ pub fn loom_host_activate() {
 
 #[ffi_export]
 pub fn loom_host_activate_main() {
-    activate(stay::comes_back(true));
+    activate(stay::comes_back(!drops::lands()));
 }
 
 fn activate(comes_back: bool) {
