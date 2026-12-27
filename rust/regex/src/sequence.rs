@@ -277,3 +277,19 @@ impl Atom {
         (end, count, count)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_and_open_runs_use_ten_steps_of_the_work() {
+        let (text, pattern) = ("AЖα:Жb!", Pattern::parse(r"^(\p{L}{2,3}):(\p{L}+)!$").unwrap());
+        for (group, part) in [text, "AЖα", "Жb"].into_iter().enumerate() {
+            let mut budget = 11;
+            let found = Sequence::new(&pattern, Some(group)).unwrap().find(text.as_bytes(), 0, &mut budget);
+            assert_eq!(found.ok().flatten().and_then(|found| found.part(text)), Some(part));
+            assert_eq!(budget, 1);
+        }
+    }
+}

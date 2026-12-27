@@ -3151,6 +3151,7 @@ version = "0.1.0"
 dependencies = [
  "loom-motion",
  "loom-physics-ffi",
+ "loom-regex",
  "loom-render",
  "loom-runtime",
  "loom-spelling",

@@ -2,7 +2,7 @@
 
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, find, free, radial,
-    read, spelling,
+    read, regex, spelling,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -233,6 +233,68 @@ extern "C" fn loom_bridge_free(id: u64) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_words(text: *const u16, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(text, length, spelling::words))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_program(
+    pattern: *const u8,
+    length: usize,
+    group: i64,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(pattern, length, |pattern| regex::program(pattern, group))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_matches(program: u64, text: *const u8, length: usize) -> i32 {
+    guard(-1, || {
+        lend(text, length, |text| regex::matches(program, text)).map_or(-1, i32::from)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_extract(program: u64, text: *const u8, length: usize) -> u32 {
+    guard(0, || {
+        lend(text, length, |text| regex::extract(program, text)).unwrap_or(0)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_find_all(
+    program: u64,
+    text: *const u8,
+    length: usize,
+    places: *mut u32,
+    count: usize,
+) -> u32 {
+    fill(text, length, places, count, |text, places| {
+        regex::find_all(program, text, places).is_some()
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_filter(pattern: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(pattern, length, regex::filter))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_allows(filter: u64, text: *const u8, length: usize) -> i32 {
+    guard(-1, || {
+        lend(text, length, |text| regex::allows(filter, text)).map_or(-1, i32::from)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_cost(input: usize, pattern: *const u8, length: usize) -> usize {
+    guard(0, || {
+        lend(pattern, length, |pattern| regex::cost(input, pattern))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_regex_problem(pattern: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(pattern, length, regex::problem))
 }
 
 #[unsafe(no_mangle)]

@@ -1,4 +1,4 @@
-use loom_regex::{Cache, Filter, INPUT_LIMIT, evaluation_cost, extract, find_all, matches, problem};
+use loom_regex::{Cache, Filter, INPUT_LIMIT, Program, evaluation_cost, extract, find_all, matches, problem};
 
 const TRIM: &str = r"[\p{L}\p{M}\p{N}]((.|\n|\r)*[\p{L}\p{M}\p{N}])?";
 
@@ -173,6 +173,25 @@ fn a_cache_changes_no_result() {
             assert_eq!(cache.find_all(&text, &pattern, 9, 1), Some(vec!["y"]));
             assert_eq!(cache.matches(&text, "("), None);
         }
+    }
+}
+
+#[test]
+fn a_program_gives_the_same_results_as_its_pattern() {
+    for pattern in ["(a|b*)*c", "([0-9]+)-x", "a(b)?|c", "a{100}"] {
+        for text in ["", "abac", "12-x 3-x", "ca", &"ab".repeat(400), &"a".repeat(INPUT_LIMIT + 1)] {
+            for group in [None, Some(0), Some(1), Some(2)] {
+                let program = Program::new(pattern, group).unwrap();
+                assert_eq!(program.matches(text), matches(text, pattern), "{pattern} {group:?}");
+                assert_eq!(program.extract(text), extract(text, pattern, group.unwrap_or(9)), "{pattern} {group:?}");
+                if let Some(group) = group {
+                    assert_eq!(program.find_all(text, 64), find_all(text, pattern, 64, group), "{pattern} {group}");
+                }
+            }
+        }
+    }
+    for (pattern, group) in [("(", None), ("a", Some(9)), ("a", Some(-1)), (&"a".repeat(129), None)] {
+        assert!(Program::new(pattern, group).is_none(), "{pattern} {group:?}");
     }
 }
 
