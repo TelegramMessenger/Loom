@@ -8,10 +8,16 @@ import XCTest
 @testable import LoomTools
 
 extension UserPreludeTests {
-    func skin(inset: Int, file: String) -> LoomScreenResolver.Skin {
-        LoomScreenResolver.Skin(prelude: prelude.replacingOccurrences(of: "pageInset = 20", with: "pageInset = \(inset)"),
-                                source: directory.appendingPathComponent("Skins/\(file).tgskin"),
-                                isLocked: { _ in false }, replacement: { _ in nil }, failed: { _ in false })
+    func skin(_ text: String? = nil, protected: String? = nil, inset: Int = 20, file: String = "test", isLocked: @escaping (String) -> Bool = { _ in false },
+              isProtected: @escaping (String) -> Bool = { _ in false }, official: Bool = false) -> LoomScreenResolver.Skin {
+        LoomScreenResolver.Skin(prelude: (text ?? prelude).replacingOccurrences(of: "pageInset = 20", with: "pageInset = \(inset)"), protectedPrelude: protected,
+                                source: directory.appendingPathComponent("Skins/\(file).tgskin"), isLocked: isLocked, isProtected: isProtected,
+                                replacement: { _ in nil }, failed: { _ in false }, official: official)
+    }
+
+    func activateSkin(_ text: String? = nil, inset: Int = 20, isLocked: @escaping (String) -> Bool = { _ in false }, isProtected: @escaping (String) -> Bool = { _ in false }) {
+        let skin = skin(text, inset: inset, isLocked: isLocked, isProtected: isProtected)
+        LoomScreenResolver.activeSkin = { skin }
     }
 
     func testSwitchRetriesOnlyTransientCompilerFailures() {
@@ -42,7 +48,6 @@ extension UserPreludeTests {
     func testSwitchStagesLateSubscribersBeyondTheRetentionBudget() throws {
         var active: LoomScreenResolver.Skin?
         LoomScreenResolver.activeSkin = { active }
-        defer { LoomScreenResolver.activeSkin = nil }
         let store = LoomUserPrelude()
         store.retainedCount = 0
         var open: Set<String> = ["settings.main"]
@@ -84,7 +89,6 @@ extension UserPreludeTests {
         var active: LoomScreenResolver.Skin? = skin(inset: 23, file: "first")
         let first = active
         LoomScreenResolver.activeSkin = { active }
-        defer { LoomScreenResolver.activeSkin = nil }
         let (store, resolver) = try installed(components: nil)
         let main = try bundled("settings.main")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: main).0), "23")
@@ -108,7 +112,6 @@ extension UserPreludeTests {
         let next = skin(inset: 31, file: "second")
         var active: LoomScreenResolver.Skin? = current
         LoomScreenResolver.activeSkin = { active }
-        defer { LoomScreenResolver.activeSkin = nil }
         let store = LoomUserPrelude()
         store.subscribedIDs = { ["settings.main"] }
         let resolver = install(store)
@@ -142,7 +145,6 @@ extension UserPreludeTests {
     func testStashedSkinsAreBounded() throws {
         var active: LoomScreenResolver.Skin?
         LoomScreenResolver.activeSkin = { active }
-        defer { LoomScreenResolver.activeSkin = nil }
         let store = LoomUserPrelude()
         store.stashedCount = 2
         _ = install(store)
@@ -155,16 +157,12 @@ extension UserPreludeTests {
 
     func testADebugRelaunchAfterARebuildShowsTheLastCopiesUntilTheWarmUpReplacesThem() throws {
         activateSkin(inset: 23)
-        defer { LoomScreenResolver.activeSkin = nil }
         _ = install(LoomUserPrelude())
         let main = try bundled("settings.main")
 
         let store = LoomUserPrelude()
         store.restoresStaleLaunchIndex = true
-        let resolver = self.resolver(store)
-        let folder: URL? = cacheDirectory
-        store.install(resolver: resolver, abi: "abi-2", cacheDirectory: folder, servedKey: { [weak self] in self?.served[$0] ?? "" },
-                      screens: { [weak self] completion in completion(self?.screens()) }, warm: false)
+        let resolver = install(store, abi: "abi-2", warm: false)
         XCTAssertTrue(store.isPrimed)
         XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: main).1, .userPrelude(skinFile), "the first frame takes the last build's copy")
         settle(store) { $0.refresh() }
@@ -177,14 +175,8 @@ extension UserPreludeTests {
 
     func testOnlyOfficialSkinsKeepBundledSensitiveActionsOnProtectedAndLockedScreens() throws {
         let styled = prelude.replacingOccurrences(of: "pageInset = 20", with: "pageInset = 27")
-        func skin(_ file: String, official: Bool) -> LoomScreenResolver.Skin {
-            LoomScreenResolver.Skin(prelude: styled, protectedPrelude: styled, source: directory.appendingPathComponent(file),
-                                    isLocked: { _ in false }, isProtected: { $0 == "player" },
-                                    replacement: { _ in nil }, failed: { _ in false }, official: official)
-        }
-        let active = skin("Skins/desk.tgskin", official: true)
+        let active = skin(styled, protected: styled, file: "desk", isProtected: { $0 == "player" }, official: true)
         LoomScreenResolver.activeSkin = { active }
-        defer { LoomScreenResolver.activeSkin = nil }
         for id in ["settings.locked", "settings.main"] { sources[id] = sources["player"] }
         servedSources = sources
         let (store, resolver) = try installed(components: nil)
@@ -212,7 +204,7 @@ extension UserPreludeTests {
         XCTAssertEqual(resolver.skinStatus(id: "player", document: plain, origin: rejected)["status"], "fallback")
         #endif
 
-        let imported = skin("Skins/mine.tgskin", official: false)
+        let imported = skin(styled, protected: styled, file: "mine", isProtected: { $0 == "player" })
         LoomScreenResolver.activeSkin = { imported }
         settle(store) { $0.componentsChanged() }
         let failure = resolver.resolve(id: "player", bundled: player).1
