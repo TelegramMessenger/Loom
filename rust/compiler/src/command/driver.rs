@@ -4,7 +4,7 @@ use crate::{
 };
 use std::{collections::HashMap, fs, io, path::Path};
 
-pub(super) fn open(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::File::options();
     options.read(true);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -19,24 +19,32 @@ pub(super) fn open(path: &Path) -> io::Result<fs::File> {
     options.open(path)
 }
 
-pub(super) fn read(path: &Path, limit: u64) -> Result<String, String> {
-    use std::io::Read;
-    let mut text = String::new();
-    open(path)
-        .and_then(|file| {
-            if !file.metadata()?.is_file() {
-                return Err(io::Error::other("expected a regular file"));
-            }
-            file.take(limit + 1).read_to_string(&mut text)
-        })
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    if text.len() as u64 > limit {
-        return Err(format!("{}: input too large", path.display()));
+pub(super) fn decoded_text(mut text: String) -> String {
+    if text.starts_with('\u{feff}') {
+        text.drain(..3);
     }
-    Ok(text)
+    text
 }
 
-fn source_identifier(path: &Path) -> std::borrow::Cow<'_, str> {
+pub(super) fn read_text(path: &Path, limit: u64) -> io::Result<String> {
+    use std::io::Read;
+    let file = open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::IsADirectory, "expected a regular file"));
+    }
+    let mut text = String::new();
+    file.take(limit.saturating_add(1)).read_to_string(&mut text)?;
+    if text.len() as u64 > limit {
+        return Err(io::Error::new(io::ErrorKind::FileTooLarge, "input too large"));
+    }
+    Ok(decoded_text(text))
+}
+
+pub(super) fn read(path: &Path, limit: u64) -> Result<String, String> {
+    read_text(path, limit).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub(crate) fn source_identifier(path: &Path) -> std::borrow::Cow<'_, str> {
     let id = path.to_string_lossy();
     if !cfg!(windows) {
         return id;
@@ -89,7 +97,30 @@ fn resolve_file(root: &Path, name: &str, importer: Option<&str>) -> Result<Modul
         .ok()
         .filter(|text| text.len() as u64 <= SIZE)
         .ok_or("module must be UTF-8 and at most 1 MiB")?;
-    Ok(ModuleSource { id: source_identifier(&file).into_owned(), text })
+    Ok(ModuleSource { id: source_identifier(&file).into_owned(), text: decoded_text(text) })
+}
+
+pub(super) fn module_root(root: &Path) -> &Path {
+    root.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "Loom")).unwrap_or(root)
+}
+
+pub(super) fn resolve_import(module_root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
+    let asset = Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "tmj" | "json" | "ase" | "aseprite"));
+    if !(asset || name.starts_with("./") || name.starts_with("../")) {
+        return Err("expected a relative .loom module path or a built-in loom: module".into());
+    }
+    resolve_file(module_root, name, importer)
+}
+
+pub(super) fn resource(root: &Path, name: &str) -> Option<String> {
+    let file = root.join(name).canonicalize().ok()?;
+    if !file.starts_with(root) || !file.is_file() {
+        return None;
+    }
+    read(&file, (8 << 20) + 1).ok()
 }
 
 fn files(dir: &Path, extension: &str) -> io::Result<Vec<std::path::PathBuf>> {
@@ -109,8 +140,8 @@ type ResultOf<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub struct Profile {
     pub performance_checks: bool,
     pub(super) libraries: Libraries,
-    pub(super) prelude: Option<Prelude>,
-    host: HashMap<String, ModuleSource>,
+    pub(crate) prelude: Option<Prelude>,
+    pub(super) host: HashMap<String, ModuleSource>,
 }
 
 #[derive(Default)]
@@ -188,21 +219,14 @@ impl Profile {
         let unreadable = || format!("{input}: cannot read the source");
         let path = Path::new(input).canonicalize().map_err(|_| unreadable())?;
         let root = path.parent().ok_or_else(unreadable)?;
-        let source = read(&path, 16 << 20).map_err(|_| unreadable())?;
-        let module_root =
-            root.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "Loom")).unwrap_or(root);
-        let resolve = |name: &str, importer: Option<&str>| -> Result<ModuleSource, String> {
+        let source_limit = if trust == crate::Trust::App { u64::MAX } else { 16 << 20 };
+        let source = read(&path, source_limit).map_err(|_| unreadable())?;
+        let module_root = module_root(root);
+        let resolve = |name: &str, importer: Option<&str>| {
             if let Some(module) = self.host.get(name) {
                 return Ok(module.clone());
             }
-            let asset = Path::new(name)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "tmj" | "json" | "ase" | "aseprite"));
-            if !(asset || name.starts_with("./") || name.starts_with("../")) {
-                return Err("expected a relative .loom module path or a built-in loom: module".into());
-            }
-            resolve_file(module_root, name, importer)
+            resolve_import(module_root, name, importer)
         };
         let source_id = source_identifier(&path);
         let options = Options {
@@ -216,14 +240,9 @@ impl Profile {
         };
 
         let mut out = Output::default();
-        let resources = |name: &str| {
-            let file = root.join(name).canonicalize().ok()?;
-            if !file.starts_with(root) || !file.is_file() {
-                return None;
-            }
-            read(&file, (8 << 20) + 1).ok()
-        };
-        match crate::codegen::compile(&source, &options, self.performance_checks, None, Some(&resources), None, source_map) {
+        let resources = |name: &str| resource(root, name);
+        let capture = source_map.map_or(crate::codegen::Capture::Document, crate::codegen::Capture::SourceMap);
+        match crate::codegen::compile(&source, &options, self.performance_checks, None, Some(&resources), None, capture) {
             Ok(mut result) => {
                 for warning in &result.warnings {
                     out.stderr += &format!("{}:{warning} (warning)\n", warning.file.as_deref().unwrap_or(input));

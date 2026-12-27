@@ -54,13 +54,16 @@ impl Capture {
         let presenter = self.presenter.clone();
         let surface = self.surface;
         let mut result = Ok(());
+        let mut effects = false;
         let handle = self
             .context
             .open_headless_window(
                 size(px(surface.width), px(surface.height)),
                 |window, app| {
                     text::install(window.text_system().clone());
+                    effects = window.supports_backdrop_effects() && super::glass::is_allowed();
                     let initial = Surface {
+                        effects,
                         scale: window.scale_factor(),
                         ..surface
                     };
@@ -73,6 +76,7 @@ impl Capture {
             )
             .map_err(|_| Error::Surface)?
             .into();
+        self.surface.effects = effects;
         self.handle = Some(handle);
         self.context
             .platform()

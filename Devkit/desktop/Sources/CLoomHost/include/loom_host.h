@@ -475,7 +475,15 @@ void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint3
 void loom_host_redraw(void);
 void loom_host_drawing(void);
 void loom_host_page_fallback(const char *_Nonnull page, const char *_Nonnull reason);
-typedef struct { uint32_t id; double width, height; uint64_t ticket; bool is_template; } LoomPageImage;
+typedef struct LoomImageSamples LoomImageSamples;
+LoomImageSamples *_Nullable loom_samples_open(void);
+void loom_samples_close(LoomImageSamples *_Nonnull cache);
+void loom_samples_begin(LoomImageSamples *_Nonnull cache);
+void loom_samples_discard(LoomImageSamples *_Nonnull cache, uint32_t id);
+size_t loom_samples_nearest_count(const LoomImageSamples *_Nonnull cache, uint32_t id);
+uint32_t loom_samples_get(LoomImageSamples *_Nonnull cache, uint32_t id, bool nearest, double width, double height, uint64_t ticket);
+typedef struct { uint32_t id; double width, height; uint64_t ticket; bool is_template; bool has_tint; uint32_t fallback_tint; } LoomPageImage;
+LoomPageImage loom_proof_catalog_picture(const char *_Nonnull name, bool dark);
 typedef LoomPageImage (*LoomPageImageSource)(const char *_Nonnull name, const char *_Nonnull mode, double width, double height, double scale, uint32_t current);
 void loom_host_page_image_source(LoomPageImageSource _Nullable source);
 void loom_host_page_begin(void);

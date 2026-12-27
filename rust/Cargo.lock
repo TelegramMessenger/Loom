@@ -66,6 +66,7 @@ dependencies = [
  "loom-game",
  "loom-regex",
  "loom-shader-program",
+ "loom-strings",
  "loom-svg",
  "loom-tiled-import",
  "loom-vectors",
@@ -138,10 +139,12 @@ version = "0.1.0"
 name = "loom-render"
 version = "0.1.0"
 dependencies = [
+ "loom-glass",
  "loom-pixels",
  "loom-raster-3d",
  "loom-runtime",
  "loom-scene-3d",
+ "loom-vectors",
 ]
 
 [[package]]
@@ -150,6 +153,7 @@ version = "0.1.0"
 dependencies = [
  "loom-animation-clock",
  "loom-charts",
+ "loom-glass",
  "loom-motion",
  "loom-regex",
  "loom-strings",

@@ -125,6 +125,22 @@ private struct Palette: FlatTheme {
     static func prepared(_ vector: LoomVector) -> CGSize { vector.size }
 }
 
+private func fieldSurface(_ e: Element, in bounds: CGRect, theme: LoomTheme) -> (color: LoomColor, radius: CGFloat)? {
+    let token: String
+    let radius: CGFloat
+    switch e.kind {
+    case .textField:
+        token = "surface"
+        radius = min(6, min(bounds.width, bounds.height) / 2)
+    case .searchField:
+        token = theme.colors["searchField"] == nil ? "surface" : "searchField"
+        radius = bounds.height / 2
+    default:
+        return nil
+    }
+    return (theme.color(e.style.background, default: token), e.style.cornerRadius == 0 && e.style.corners.isNull ? radius : e.style.cornerRadius)
+}
+
 private func color(_ c: LoomColor) -> String { list((LoomTheme.srgbComponents(c) ?? []).map(bits)) }
 private func op(_ command: FlatOp<Palette>) -> String {
     switch command {
@@ -197,7 +213,7 @@ struct Snapshot {
                 ordinal += 1
                 if let pixels = scenePixels(e) { row(path, "paint.scenePixels", "b" + Data(pixels).base64EncodedString()) }
                 var drawing = FlatDrawing<Palette>()
-                drawing.paint(e, e.style, in: r, alpha: 1, roundsImage: true, theme: palette, grid: grid, shaper: measure, skipBackground: false)
+                drawing.paint(e, e.style, in: r, alpha: 1, roundsImage: true, theme: palette, grid: grid, shaper: measure, surface: fieldSurface(e, in: r, theme: palette.theme))
                 for item in drawing.ops {
                     row(path,"display.\(ordinal)",op(item))
                     ordinal += 1

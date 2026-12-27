@@ -231,3 +231,29 @@ fn row_wheel_moves_the_live_surface_and_draws_its_reveal_strip() {
     let mut mac=Scene::default();assert!(shot.layout.display_scene(shot.display,&mut mac));
     assert!(mac.commands.iter().any(|c|matches!(c.step,Step::Fill{color,..} if green(color))));
 }
+
+#[test]
+fn bound_slider_draws_track_fill_shadow_and_knob() {
+    let bytes = include_bytes!("../../../Tests/Fixtures/format/format.v8.loomb");
+    let mut session = Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let viewport = Size { width: 400., height: 700. };
+    page.show(&mut session, &mut Host, viewport).unwrap();
+    for backing in [1., 2.] {
+        let mut display = Display::default();
+        page.display_at(Stage::at(0.), viewport, Grid { backing, factor: 1. }, &mut display);
+        let commands = &display.drawing().unwrap().commands;
+        let group = commands.windows(4).find(|c| matches!(c[2].step, Step::Shadow { .. })).unwrap();
+        let Step::Fill { shell: track, .. } = group[0].step else { panic!() };
+        let Step::Fill { shell: filled, .. } = group[1].step else { panic!() };
+        let Step::Shadow { shell: shadow, offset, radius, color } = group[2].step else { panic!() };
+        let Step::Fill { shell: knob, color: disc } = group[3].step else { panic!() };
+        assert_eq!(track.frame.height, 4.);
+        assert_eq!(filled.frame.width, track.frame.width * 0.3);
+        assert_eq!(filled.frame.x, track.frame.x);
+        assert_eq!(knob.frame.x + knob.frame.width / 2., filled.frame.x + filled.frame.width);
+        assert_eq!(shadow, knob);
+        assert_eq!((offset, radius, color), ([0., 1.], 2., [0., 0., 0., 0.25]));
+        assert_eq!(disc, [1.; 4]);
+    }
+}

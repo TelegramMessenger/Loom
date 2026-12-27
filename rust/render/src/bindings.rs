@@ -31,6 +31,7 @@ pub struct Prepared<'a> {
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
+    pub hosted_pictures: &'a [(u32, Picture)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
     pub layout: Option<&'a PageLayout>,
     pub page: Option<crate::page_paint::PagePaint<'a>>,
@@ -54,6 +55,11 @@ impl Bindings for Prepared<'_> {
     fn scene_picture(&self, instance: u32) -> Option<u32> {
         self.scene_pictures.iter().find(|p|p.0 == instance).map(|p|p.1)
     }
+
+    fn hosted_pictures(&self) -> &[(u32, Picture)] {
+        self.hosted_pictures
+    }
+
     fn hosted_pages(&self) -> &[crate::runtime::HostedPage<'_>] {
         self.hosted
     }
@@ -111,6 +117,16 @@ impl Bindings for Prepared<'_> {
         range.slice(self.lines).ok_or(Error::Index)
     }
 
+    fn text_backgrounds(&self, layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.backgrounds(layer)
+    }
+    fn text_spoilers(&self, layer: &DisplayLayer) -> Result<&[crate::Frame], Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.spoilers(layer)
+    }
     fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         if let Some((rows, expected)) = self.text_rows {
             if rows.revision() != Some(expected) {

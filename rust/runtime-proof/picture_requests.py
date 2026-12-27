@@ -1,0 +1,75 @@
+"""Collect named image requests for a page's host from the recorded Swift projection."""
+
+import argparse
+import base64
+import gzip
+import json
+import math
+from pathlib import Path
+import re
+import struct
+
+
+MAX_PACKET = 64 << 20
+IMAGE = re.compile(rb"^\d+\t([^\t]+)\tdisplay\.\d+\t\[(?:saW1hZ2U=|image),\[((?:d[0-9a-f]{16},){3}d[0-9a-f]{16})\]", re.M)
+NAME = re.compile(rb"^\d+\t([^\t]+)\tpaint\.image\ts([A-Za-z0-9+/=]+)$", re.M)
+
+
+def packet(stream):
+    header = stream.read(4)
+    if len(header) != 4:
+        raise ValueError("incomplete projection length")
+    length, = struct.unpack("<I", header)
+    if length > MAX_PACKET:
+        raise ValueError("oversized projection packet")
+    data = stream.read(length)
+    if len(data) != length:
+        raise ValueError("incomplete projection packet")
+    return data
+
+
+def frame_requests(frame):
+    names = {match[1]: match[2] for match in NAME.finditer(frame)}
+    for match in IMAGE.finditer(frame):
+        encoded = names.get(match[1])
+        if not encoded:
+            continue
+        name = base64.b64decode(encoded, validate=True).decode()
+        dimensions = match[2].split(b",")[2:]
+        width, height = (struct.unpack(">d", bytes.fromhex(value[1:].decode()))[0] for value in dimensions)
+        if not math.isfinite(width) or not math.isfinite(height):
+            raise ValueError("invalid image dimensions")
+        if width > 0 and height > 0:
+            yield name, width, height
+
+
+def requests(projection, steps):
+    entries = set()
+    with gzip.open(projection, "rb") as stream:
+        for _ in range(steps):
+            packet(stream)
+            entries.update(frame_requests(packet(stream)))
+        if stream.read(1):
+            raise ValueError("unexpected extra projection steps")
+    for name, width, height in sorted(entries):
+        for scale in (1, 2):
+            yield dict(name=name, width=width, height=height, scale=scale)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    args = parser.parse_args()
+    corpus = args.manifest.resolve().parent
+    with args.manifest.open() as rows:
+        for row in map(json.loads, rows):
+            if not row["recorded"]:
+                continue
+            bundle = Path(row["bundle"])
+            projection = corpus / "projection" / bundle.name / "steps.gz"
+            images = list(requests(projection, int((bundle / "steps").read_text())))
+            print(json.dumps(dict(page=row["page"], bundle=str(bundle), requests=images)))
+
+
+if __name__ == "__main__":
+    main()

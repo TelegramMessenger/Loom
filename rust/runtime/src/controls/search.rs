@@ -274,6 +274,32 @@ impl Layout {
             )
         }
     }
+    pub fn label_area(self, hint: bool, rtl: bool) -> (Frame, crate::layout::style::Align) {
+        use crate::layout::style::Align;
+        let (mut area, align) = if hint {
+            let inset = self.inset();
+            (
+                frame(
+                    inset + 2.,
+                    0.,
+                    (self.size.x - inset - 4.).max(0.),
+                    self.size.y,
+                ),
+                Align::Center,
+            )
+        } else {
+            let input = self.input();
+            (
+                frame(input.x + 5., 0., (input.width - 10.).max(0.), self.size.y),
+                Align::Start,
+            )
+        };
+        if rtl {
+            area.x = self.size.x - area.x - area.width;
+        }
+        (area, align)
+    }
+
     pub fn spinner(self) -> Frame {
         frame(
             self.size.x - 10. - 18. + 2.,

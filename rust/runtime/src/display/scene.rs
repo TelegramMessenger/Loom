@@ -104,6 +104,8 @@ pub struct Scene {
     pub patterns: Vec<Pattern>,
     pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
+    rings: Map<InstanceId, super::infinite::Motion>,
+    toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
@@ -137,6 +139,14 @@ impl Scene {
             }
         }
         &self.mask_bands
+    }
+
+    pub fn glass_tint(&self, style: super::GlassStyle) -> Option<Rgba> {
+        style.shown_tint(self.glass_tints)
+    }
+
+    pub fn allows_lenses(&self) -> bool {
+        !self.reduced_transparency
     }
 
     pub fn set_glass_tints(&mut self, tints: super::GlassTints) {
@@ -228,6 +238,23 @@ impl Pen<'_> {
         let clock = self.into.clocks.entry(id).or_default();
         clock.drawn = true;
         clock
+    }
+
+    pub(super) fn ring(&mut self, id: InstanceId) -> &mut super::infinite::Motion {
+        self.into.rings.entry(id).or_default()
+    }
+
+    pub(super) fn store_path(&mut self, path: String) -> u32 {
+        let index = self.into.paths.len() as u32;
+        self.into.paths.push(path.into());
+        index
+    }
+
+    pub(super) fn toggle_position(&mut self, id: InstanceId, on: bool, now: Option<f64>) -> f64 {
+        let position = self.into.toggle_positions.entry(id).or_insert_with(|| super::toggle::Position::new(on));
+        let (place, moving) = position.update(on, now);
+        if moving { self.again(FRAME); }
+        place
     }
 
     pub(super) fn screen(&self) -> [f64; 2] {
@@ -417,6 +444,8 @@ impl PageLayout {
         }
         into.shown = shown;
         into.begin_wallpapers();
+        into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
+        into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
@@ -560,6 +589,10 @@ impl PageLayout {
         Some((self.effects.get(&element)?.gradient.as_ref()?, &self.theme))
     }
 
+    pub fn moves(&self, element: u32) -> bool {
+        self.movers.shown(element).is_some()
+    }
+
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();
@@ -610,15 +643,16 @@ impl Traversal<'_> {
     }
 
     fn reaches_into(&mut self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
-        match self {
+        let is_near = match self {
             Self::Layout(page) => page.reaches_into(e, clip, origin),
             Self::Displayed(page) => {
-                if !page.layout.tree.n(e).has(crate::layout::tree::bit::REACHED) { return true }
+                if !page.layout.tree.n(e).has(bit::REACHED) { return true }
                 let [left, top, right, bottom] = page.reaches[e as usize].map(f64::from);
                 let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
                 !(right < x || bottom < y || left > x + clip.width || top > y + clip.height)
             }
-        }
+        };
+        is_near || self.layout.tree.n(e).has(bit::ROAMS)
     }
 
     fn moved(&mut self, e: u32, kind: Kind, own: Frame, stage: Option<Stage>, wake: &mut Option<f64>) -> Option<Shown> {
@@ -740,8 +774,11 @@ impl Traversal<'_> {
             height: frame.height + 2.0 * spread,
         };
         let seen = !transparent && !empty(wide) && !empty(crossing(wide, clip));
+        let bare = kind == Kind::SearchField && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
-            self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
+            if !bare {
+                self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
+            }
             if let Some(effects) = effects {
                 pen.into.guarded |= effects.guarded;
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
@@ -795,7 +832,7 @@ impl Traversal<'_> {
             mask_scope = Scope {clip, ..inner};
         }
         pen.close(body);
-        if seen {
+        if seen && !bare {
             self.edge(e, kind, &paint, effects, shell, shown.map(|shown| shown.edge.color), &mut pen);
         }
         if let Some((group, MaskKind::Content)) = stencil {
@@ -1106,6 +1143,17 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if let Some(ring) = self.effects.get(&e).and_then(|fx| fx.ring) {
+            let color = self.theme.color(paint.foreground.or(paint.tint), "accent");
+            return ring.draw(self.identity(e), frame, color, self.movers.loops(), pen);
+        }
+        if let Some(toggle) = self.effects.get(&e).and_then(|fx| fx.toggle) {
+            let place = pen.toggle_position(self.identity(e), toggle.on, self.movers.loops());
+            return toggle.draw(super::list::inset(frame, self.insets(e)), place, paint, &self.theme, pen);
+        }
+        if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider) {
+            return slider.draw(super::list::inset(frame, self.insets(e)), grid, paint, &self.theme, pen);
+        }
         match self.content_op(e, kind, paint, frame, ink, grid) {
             Some(op) => pen.put(Step::Content(op)),
             None => pen.put(Step::Control { kind, frame }),

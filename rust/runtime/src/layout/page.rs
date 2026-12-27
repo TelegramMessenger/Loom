@@ -280,7 +280,7 @@ fn describe(
     let mut legend = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
-    let mut has_effects = false;
+    let mut has_effects = matches!(kind, Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress);
     let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
@@ -294,6 +294,7 @@ fn describe(
             paint.apply(theme, prop.key, v);
         }
         match prop.key {
+            227 if kind == Kind::SearchField => style.set_flag(flag::BARE_SEARCH, v.truthy()),
             51 => transition = if let Value::String(id) = prop.value { Some(id) } else { None },
             VALUE => value = v.double().unwrap_or(0.0),
             BINDING => {

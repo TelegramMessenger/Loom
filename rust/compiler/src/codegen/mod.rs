@@ -597,6 +597,12 @@ pub use prelude::Prelude;
 
 pub type Resolver<'r> = &'r dyn Fn(&str, Option<&str>) -> std::result::Result<ModuleSource, String>;
 
+pub(crate) enum Capture<'a> {
+    Document,
+    SourceMap(&'a mut crate::SourceMap),
+    Families(&'a mut Vec<String>),
+}
+
 pub(crate) fn compile<'a>(
     source: &str,
     options: &crate::Options<'a>,
@@ -604,10 +610,15 @@ pub(crate) fn compile<'a>(
     theme: Option<&'a crate::ThemeVocabulary>,
     resources: Option<crate::Resources<'a>>,
     binary_assets: Option<crate::BinaryAssets<'a>>,
-    source_map: Option<&mut crate::SourceMap>,
+    capture: Capture<'_>,
 ) -> Result<Compiled> {
+    let (source_map, families) = match capture {
+        Capture::Document => (None, None),
+        Capture::SourceMap(map) => (Some(map), None),
+        Capture::Families(families) => (None, Some(families)),
+    };
     let scans = performance_checks && options.lints && !source.as_bytes().contains(&1);
-    let (mut codegen, original) = codegen(source, options, options.lints, scans, source_map.is_some())?;
+    let (mut codegen, original) = codegen(source, options, options.lints, scans, source_map.is_some(), families)?;
     codegen.retain_expressions = source_map.is_some();
     if codegen.retain_expressions || (options.lints && (performance_checks || source.contains("for") || codegen.modules.is_some())) {
         codegen.view_sites = Some(ViewSites::new(options, codegen.modules.as_deref()));
@@ -652,7 +663,7 @@ pub(crate) fn contract<'a>(
     resources: Option<crate::Resources<'a>>,
 ) -> Result<Contract> {
     let libraries = options.libraries;
-    let (mut codegen, _) = codegen(source, options, false, false, false)?;
+    let (mut codegen, _) = codegen(source, options, false, false, false, None)?;
     codegen.resources = resources;
     codegen.notes = Some(Notes::default());
     let result = codegen.run(source);
@@ -678,6 +689,7 @@ fn codegen<'a>(
     lints: bool,
     scans: bool,
     record_spans: bool,
+    families: Option<&mut Vec<String>>,
 ) -> Result<(Codegen<'a>, Option<FileAst>)> {
     let crate::Options { trust, prelude, libraries, resolver, source_id, pixels, .. } = *options;
     if trust != crate::Trust::App && source.len() > 1 << 20 {
@@ -722,7 +734,7 @@ fn codegen<'a>(
     let mut prelude_components = BTreeMap::new();
     if let Some(prelude) = prelude {
         let texts = graph.as_mut().map(|g| std::mem::take(&mut g.texts)).unwrap_or_default();
-        let prelude = prelude.resolve(source, &texts)?;
+        let prelude = prelude.resolve(source, &texts, families)?;
         for shader in prelude.shaders {
             if !file.shaders.iter().any(|other| other.name == shader.name) {
                 file.shaders.push(shader);

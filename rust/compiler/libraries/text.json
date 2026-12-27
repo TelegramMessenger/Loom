@@ -2,12 +2,14 @@
   "name": "text",
   "functions": [
     {
+      "returnType": "string?",
       "name": "text.trimCharacters",
       "parameters": [
         "text"
       ]
     },
     {
+      "returnType": "int?",
       "name": "text.find",
       "parameters": [
         "text",
@@ -15,6 +17,7 @@
       ]
     },
     {
+      "returnType": "string?",
       "name": "text.replacing",
       "parameters": [
         "text",
@@ -23,42 +26,49 @@
       ]
     },
     {
+      "returnType": "double?",
       "name": "text.double",
       "parameters": [
         "text"
       ]
     },
     {
+      "returnType": "string",
       "name": "text.digits",
       "parameters": [
         "text"
       ]
     },
     {
+      "returnType": "int?",
       "name": "text.number",
       "parameters": [
         "text"
       ]
     },
     {
+      "returnType": "string",
       "name": "text.withoutEmoji",
       "parameters": [
         "text"
       ]
     },
     {
+      "returnType": "int?",
       "name": "text.glyphCount",
       "parameters": [
         "text"
       ]
     },
     {
+      "returnType": "bool",
       "name": "text.rightToLeft",
       "parameters": [
         "text"
       ]
     },
     {
+      "returnType": "[number]",
       "name": "text.drawingSize",
       "parameters": [
         "text",
@@ -67,6 +77,7 @@
       "optional": 1
     },
     {
+      "returnType": "[number]",
       "name": "text.measure",
       "parameters": [
         "text",
@@ -77,6 +88,7 @@
       "optional": 3
     },
     {
+      "returnType": "[number]",
       "name": "text.size",
       "parameters": [
         "text",
@@ -87,6 +99,7 @@
       "optional": 3
     },
     {
+      "returnType": "[record]",
       "name": "text.clusters",
       "parameters": [
         "text",
@@ -97,6 +110,7 @@
       "optional": 3
     },
     {
+      "returnType": "[record]?",
       "name": "text.frames",
       "parameters": [
         "text",
@@ -107,6 +121,7 @@
       "optional": 3
     },
     {
+      "returnType": "[number]?",
       "name": "text.containerSize",
       "parameters": [
         "text",
@@ -116,6 +131,7 @@
       "optional": 2
     },
     {
+      "returnType": "[record]?",
       "name": "text.lines",
       "parameters": [
         "text",
@@ -125,6 +141,7 @@
       "optional": 2
     },
     {
+      "returnType": "record",
       "name": "text.font",
       "parameters": [
         "font"
@@ -132,6 +149,7 @@
       "optional": 1
     },
     {
+      "returnType": "[number]?",
       "name": "text.ink",
       "parameters": [
         "text",

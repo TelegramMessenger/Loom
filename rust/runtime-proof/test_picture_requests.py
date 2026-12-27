@@ -1,0 +1,35 @@
+import base64
+import gzip
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+from picture_requests import requests
+
+
+class PictureRequestsTests(unittest.TestCase):
+    def image(self, path, name, width, height):
+        rect = b",".join(b"d" + struct.pack(">d", n).hex().encode() for n in (0, 0, width, height))
+        return (b"0\t" + path + b"\tdisplay.2\t[saW1hZ2U=,[" + rect + b"],n]\n" +
+                b"0\t" + path + b"\tpaint.image\ts" + base64.b64encode(name.encode()) + b"\n")
+
+    def test_preserves_sizes_and_scales_by_instance_across_steps(self):
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "steps.gz"
+            frame = self.image(b"@1", "agentAvatar:🧪", 20, 18.5) + self.image(b"@2", "hidden", 0, 1)
+            with gzip.open(file, "wb") as stream:
+                for data in (frame, frame + self.image(b"@3", "agentAvatar:🧪", 40, 40)):
+                    stream.write(struct.pack("<II", 0, len(data)) + data)
+            self.assertEqual(list(requests(file, 2)), [
+                dict(name="agentAvatar:🧪", width=w, height=h, scale=s)
+                for w, h in ((20, 18.5), (40, 40)) for s in (1, 2)
+            ])
+            with self.assertRaises(ValueError):
+                list(requests(file, 1))
+            with self.assertRaises(ValueError):
+                list(requests(file, 3))
+
+
+if __name__ == "__main__":
+    unittest.main()

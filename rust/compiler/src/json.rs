@@ -445,7 +445,7 @@ fn key_order(a: &str, b: &str) -> std::cmp::Ordering {
         .then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
 }
 
-fn write_value(value: &Value, out: &mut String) {
+pub(crate) fn write_value(value: &Value, out: &mut String) {
     match value {
         Value::Null | Value::LongList(_) => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),

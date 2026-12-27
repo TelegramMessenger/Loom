@@ -5,6 +5,8 @@ mod stage;
 mod text;
 mod touch;
 
+extern crate loom_bridge as _;
+
 use fling::FlingState;
 use touch::{TouchAction, TouchOutcome, TouchSample, TouchTracker};
 

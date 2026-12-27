@@ -286,6 +286,10 @@ impl Theme {
         ink
     }
 
+    pub fn resolve_color(&self, name: &str) -> Option<Rgba> {
+        self.resolved(&Color::parse(name)?, 0)
+    }
+
     fn named(&self, token: &str) -> Option<Rgba> {
         if let Some(&color) = self.tokens.get(token) {
             return Some(color);

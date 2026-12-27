@@ -38,6 +38,7 @@ struct Node {
     children: Vec<u64>,
     rgba: Option<std::sync::Arc<[u8]>>,
     stops: Vec<[f64; 5]>,
+    operands: Vec<f64>,
     path: Vec<[f64; 7]>,
     pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
 }
@@ -70,6 +71,8 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
         (rgb.as_ptr(), rgb.len())
     } else if let Some(image) = node.pixels.as_ref().filter(|_| event == 2) {
         (image.bgra.as_ptr(), image.bgra.len())
+    } else if event == 2 && !node.operands.is_empty() {
+        (node.operands.as_ptr().cast(), node.operands.len() * size_of::<f64>())
     } else if event == 2 && !node.stops.is_empty() {
         (node.stops.as_ptr().cast(), node.stops.len() * size_of::<[f64; 5]>())
     } else if event == 2 && matches!(node.style.kind, 20 | 21) {
@@ -92,6 +95,55 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
         node.children.as_ptr(),
         node.children.len(),
     )
+}
+
+fn font_weight(name: &str, fallback: f64) -> f64 {
+    match name {
+        "regular" => 0.,
+        "medium" => 0.23,
+        "semibold" => 0.3,
+        "bold" => 0.4,
+        "heavy" => 0.56,
+        "light" => -0.4,
+        _ => fallback,
+    }
+}
+
+fn apply_uniform_span(
+    style: &mut Style,
+    spans: Value,
+    values: loom_runtime::values::Values<'_>,
+    theme: &loom_runtime::display::Theme,
+) {
+    let Value::List(range) = spans else { return };
+    let Ok([Value::Record(record)]) = values.list(range) else {
+        return;
+    };
+    let Ok((keys, fields)) = values.record(*record) else {
+        return;
+    };
+    for (&key, &field) in keys.iter().zip(fields) {
+        match (values.string(key), field) {
+            (Ok("color"), Value::String(id)) => {
+                if let Some(color) = values
+                    .string(id)
+                    .ok()
+                    .and_then(|name| theme.resolve_color(name))
+                {
+                    style.color = color;
+                }
+            }
+            (Ok("size"), value) => {
+                if let Some(size) = values.double(value).filter(|n| n.is_finite()) {
+                    style.args[0] = size.clamp(1., 200.);
+                }
+            }
+            (Ok("weight"), Value::String(id)) => {
+                style.args[1] = font_weight(values.string(id).unwrap_or(""), style.args[1]);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
@@ -122,7 +174,12 @@ fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
 }
 
 impl Presenter {
-    fn collect(&mut self, s: Snapshot<'_, '_>, scale: f64) -> Option<Tree> {
+    fn collect(
+        &mut self,
+        s: Snapshot<'_, '_>,
+        scale: f64,
+        command: &mut Option<(usize, u32, u32)>,
+    ) -> Option<Tree> {
         let scene = if let Some(scene) = s.display.drawing() {
             scene
         } else if s.layout.display_scene(s.display, &mut self.scene) {
@@ -161,6 +218,7 @@ impl Presenter {
         let mut stencil_starts = HashMap::new();
         let page = PagePaint::new(s.session);
         for (i, cmd) in scene.commands.iter().enumerate() {
+            *command = Some((i, cmd.element, cmd.instance));
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
@@ -175,6 +233,24 @@ impl Presenter {
             style.rect(canvas);
             let mut end = None;
             match cmd.step {
+                Step::Backdrop { shell, filter } => {
+                    style.kind = 23;
+                    style.shell(shell);
+                    style.args[..3].copy_from_slice(&[
+                        filter.blur,
+                        filter.saturation,
+                        filter.brightness,
+                    ]);
+                    if let Some(fade) = filter.fade {
+                        let edge = fade.edge.min(shell.frame.height).max(0.);
+                        style.args[3] = if fade.rises { -edge } else { edge };
+                    }
+                    if filter.plate.is_some() {
+                        node.operands.extend(filter.tone);
+                        node.operands.extend(filter.darken);
+                        node.operands.extend(filter.tint);
+                    }
+                }
                 Step::Shade { shell, gradient } => {
                     use loom_runtime::display::{GradientShape, Shape};
                     let source = scene.gradients.get(gradient as usize)?;
@@ -372,14 +448,23 @@ impl Presenter {
                                 return None;
                             }
                         }
-                        Effect::Project { .. } | Effect::Replicate { .. } => {
-                            let kind = if matches!(effect, Effect::Project { .. }) {
-                                "projective transform"
-                            } else {
-                                "replica group"
-                            };
-                            self.reason = format!("Unsupported {kind} at element {}", cmd.element);
-                            return None;
+                        Effect::Project { matrix, anchor } => {
+                            style.kind = 24;
+                            style.args[..2].copy_from_slice(&anchor);
+                            node.operands.extend(scene.matrices.get(matrix as usize)?.0);
+                        }
+                        Effect::Replicate { copies, frame } => {
+                            style.kind = 25;
+                            style.rect(frame);
+                            style.flags = u32::from(copies.count);
+                            style.args = [
+                                copies.offset[0],
+                                copies.offset[1],
+                                copies.rotation,
+                                copies.scale,
+                                copies.delay,
+                                copies.opacity_step,
+                            ];
                         }
                         Effect::AlphaFilter(_) => {
                             self.reason =
@@ -423,7 +508,8 @@ impl Presenter {
                                 (frame.width - pad.horizontal()).max(0.),
                                 (frame.height - pad.vertical()).max(0.),
                             ];
-                            node.name = s.layout.content(s.session, cmd.instance).ok()?.0;
+                            let (label, spans) = s.layout.content(s.session, cmd.instance).ok()?;
+                            node.name = label;
                             let props = item.properties.slice(s.session.properties())?;
                             let values = s.session.values();
                             let last = |key| {
@@ -463,15 +549,8 @@ impl Presenter {
                                 .filter(|v| v.is_finite())
                                 .unwrap_or(base)
                                 .clamp(1., 200.);
-                            style.args[1] = match text(26) {
-                                "regular" => 0.,
-                                "medium" => 0.23,
-                                "semibold" => 0.3,
-                                "bold" => 0.4,
-                                "heavy" => 0.56,
-                                "light" => -0.4,
-                                _ => weight,
-                            };
+                            style.args[1] = font_weight(text(26), weight);
+                            apply_uniform_span(style, spans, values, &s.layout.theme);
                         }
                         Op::Fill {
                             frame,
@@ -572,7 +651,6 @@ impl Presenter {
                 }
                 step => {
                     let kind = match step {
-                        Step::Backdrop { .. } => "backdrop",
                         Step::Pattern { .. } => "wallpaper pattern",
                         Step::Shader { .. } => "shader",
                         _ => "drawing command",
@@ -587,6 +665,7 @@ impl Presenter {
                 .chain(&style.args)
                 .chain(&style.radii)
                 .chain(&style.color)
+                .chain(&node.operands)
                 .all(|v| v.is_finite())
             {
                 return None;
@@ -625,21 +704,25 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
     let state = find::<Mutex<Presenter>>(handle)?;
     let mut state = state.try_lock().ok()?;
     state.reason.clear();
+    let mut command = None;
     let snapshot = with_page_snapshot(page, |s| {
         let stamp = (s.session_id, s.revision, s.resources, scale.to_bits());
         if Some(stamp) == state.stamp {
             return Some((stamp, None));
         }
-        Some((stamp, Some(state.collect(s, scale)?)))
-    })?;
-    let Some((stamp, next)) = snapshot else {
-        if !state.reason.is_empty() {
-            let failure = Node {
-                name: std::mem::take(&mut state.reason),
-                ..Node::default()
-            };
-            send(sink, ctx, 7, 0, &failure);
-        }
+        Some((stamp, Some(state.collect(s, scale, &mut command)?)))
+    });
+    let Some(Some((stamp, next))) = snapshot else {
+        let name = if !state.reason.is_empty() {
+            std::mem::take(&mut state.reason)
+        } else if let Some((index, element, instance)) = command {
+            format!("Invalid display operands in command {index} at element {element}, instance {instance}")
+        } else if snapshot.is_none() {
+            "Rust page snapshot unavailable".into()
+        } else {
+            "Display surface unavailable".into()
+        };
+        send(sink, ctx, 7, 0, &Node { name, ..Node::default() });
         return None;
     };
     let Some(next) = next else { return Some(0) };
@@ -660,6 +743,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     || o.path != n.path
                     || o.rgba != n.rgba
                     || o.stops != n.stops
+                    || o.operands != n.operands
                     || o.name != n.name
                     || o.resource != n.resource
                     || o.instance != n.instance

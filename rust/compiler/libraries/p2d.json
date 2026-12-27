@@ -166,6 +166,7 @@
     {
       "access" : "public",
       "kind" : "source",
+      "returnType" : "[number]",
       "name" : "p2d.position",
       "optional" : 1,
       "parameters" : [
@@ -177,6 +178,7 @@
     {
       "access" : "public",
       "kind" : "source",
+      "returnType" : "number",
       "name" : "p2d.angle",
       "optional" : 1,
       "parameters" : [
@@ -188,6 +190,7 @@
     {
       "access" : "public",
       "kind" : "source",
+      "returnType" : "[string: [number]]",
       "name" : "p2d.positions",
       "optional" : 1,
       "parameters" : [
@@ -198,6 +201,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[string]",
       "name" : "p2d.regionQuery",
       "optional" : 0,
       "parameters" : [
@@ -211,6 +215,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "string?",
       "name" : "p2d.pointQuery",
       "optional" : 0,
       "parameters" : [
@@ -222,6 +227,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "p2d.raycast",
       "optional" : 1,
       "parameters" : [
@@ -236,6 +242,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "p2d.shapeCast",
       "optional" : 1,
       "parameters" : [
@@ -276,6 +283,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "p2d.boxCast",
       "optional" : 3,
       "parameters" : [
@@ -294,6 +302,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[string]",
       "name" : "p2d.keys",
       "optional" : 0,
       "parameters" : [
@@ -304,6 +313,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "p2d.body",
       "optional" : 0,
       "parameters" : [
@@ -327,6 +337,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "p2d.controller",
       "optional" : 0,
       "parameters" : [
@@ -359,6 +370,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "p2d.camera",
       "optional" : 0,
       "parameters" : [
@@ -369,6 +381,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "double",
       "name" : "p2d.time",
       "optional" : 0,
       "parameters" : [
@@ -379,6 +392,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[[number]]?",
       "name" : "p2d.path",
       "optional" : 1,
       "parameters" : [
@@ -393,6 +407,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "int",
       "name" : "p2d.tile",
       "optional" : 1,
       "parameters" : [
@@ -418,6 +433,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[record]",
       "name" : "p2d.objects",
       "optional" : 1,
       "parameters" : [

@@ -39,6 +39,7 @@ pub mod formatter;
 mod lexer;
 pub mod libraries;
 mod parser;
+pub mod screen_build;
 pub mod shader;
 pub mod syntax;
 mod text;
@@ -81,7 +82,7 @@ pub fn contract(source: &str, options: &Options) -> Result<contract::Contract, C
 }
 
 pub fn compile(source: &str, options: &Options) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, false, None, None, None, None)
+    codegen::compile(source, options, false, None, None, None, codegen::Capture::Document)
 }
 
 pub type SourceMap = std::collections::BTreeMap<i32, std::ops::Range<u64>>;
@@ -93,12 +94,12 @@ pub fn compile_with_source_map(
     performance_checks: bool,
 ) -> Result<(Compiled, SourceMap), CompileError> {
     let mut map = SourceMap::new();
-    let compiled = codegen::compile(source, options, performance_checks, None, resources, None, Some(&mut map))?;
+    let compiled = codegen::compile(source, options, performance_checks, None, resources, None, codegen::Capture::SourceMap(&mut map))?;
     Ok((compiled, map))
 }
 
 pub fn compile_with_performance_checks(source: &str, options: &Options) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, true, None, None, None, None)
+    codegen::compile(source, options, true, None, None, None, codegen::Capture::Document)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -113,7 +114,7 @@ pub fn compile_with_theme(
     theme: &ThemeVocabulary,
     performance_checks: bool,
 ) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, performance_checks, Some(theme), None, None, None)
+    codegen::compile(source, options, performance_checks, Some(theme), None, None, codegen::Capture::Document)
 }
 
 pub type Resources<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -128,7 +129,7 @@ pub fn compile_with_assets(
     theme: Option<&ThemeVocabulary>,
     performance_checks: bool,
 ) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, performance_checks, theme, Some(resources), Some(binary_assets), None)
+    codegen::compile(source, options, performance_checks, theme, Some(resources), Some(binary_assets), codegen::Capture::Document)
 }
 
 pub fn compile_with_resources(
@@ -138,7 +139,7 @@ pub fn compile_with_resources(
     theme: Option<&ThemeVocabulary>,
     performance_checks: bool,
 ) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, performance_checks, theme, Some(resources), None, None)
+    codegen::compile(source, options, performance_checks, theme, Some(resources), None, codegen::Capture::Document)
 }
 
 pub fn contract_with_resources(

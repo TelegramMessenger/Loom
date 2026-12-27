@@ -153,6 +153,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "double?",
       "name" : "audio.duration",
       "optional" : 0,
       "parameters" : [
@@ -163,6 +164,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "bool",
       "name" : "audio.playing",
       "optional" : 0,
       "parameters" : [
@@ -173,6 +175,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "int",
       "name" : "audio.voices",
       "optional" : 0,
       "parameters" : [

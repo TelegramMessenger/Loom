@@ -1,0 +1,189 @@
+use super::motion::FRAME;
+use super::scene::Pen;
+use super::{Cap, Join, Rgba, Step, Stroke};
+use crate::identity::InstanceId;
+use crate::layout::style::Input;
+use crate::model::Frame;
+use std::f64::consts::PI;
+use std::fmt::Write;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Ring {
+    progress: Option<f64>,
+    width: Option<f64>,
+    inset: f64,
+}
+
+impl Ring {
+    pub(super) fn apply(&mut self, key: u16, value: Input<'_>) {
+        let number = value.double().filter(|v| v.is_finite());
+        match key {
+            118 => self.progress = number.map(|v| v.clamp(0., 1.)),
+            119 => self.width = number,
+            124 => self.inset = number.unwrap_or(0.),
+            _ => {}
+        }
+    }
+
+    pub(super) fn draw(
+        self,
+        id: InstanceId,
+        bounds: Frame,
+        color: Rgba,
+        time: Option<f64>,
+        pen: &mut Pen<'_>,
+    ) {
+        let width = self
+            .width
+            .unwrap_or_else(|| 1.6_f64.max(2.25 * (bounds.width / 50.)));
+        let margin = if self.width.is_none() { 5. } else { 0. };
+        let radius = (bounds.width - width - margin - self.inset) / 2.;
+        if !(radius > 0. && width > 0. && color[3] > 0.) {
+            return;
+        }
+        let (start, end, wake) = pen.ring(id).arc(self, time);
+        if let Some(seconds) = wake {
+            pen.again(seconds);
+        }
+        if (end - start).abs() <= 0.001 {
+            return;
+        }
+        let data = arc_path(bounds, radius, start, end);
+        let path = pen.store_path(data);
+        pen.put(Step::Path {
+            path,
+            frame: bounds,
+            fits: false,
+            fill: None,
+            even_odd: false,
+            stroke: Some(Stroke {
+                width,
+                color,
+                dash: Default::default(),
+                phase: 0.,
+                trim: None,
+                cap: Cap::Round,
+                join: Join::Round,
+            }),
+        });
+    }
+}
+
+fn arc_path(bounds: Frame, radius: f64, from: f64, to: f64) -> String {
+    let count = (((to - from).abs() / (PI / 4.)).ceil() as usize).clamp(1, 9);
+    let step = (to - from) / count as f64;
+    let k = 4. / 3. * (step / 4.).tan() * radius;
+    let (cx, cy) = (bounds.width / 2., bounds.height / 2.);
+    let mut data = format!("M{} {}", cx + from.cos() * radius, cy + from.sin() * radius);
+    for i in 0..count {
+        let a = from + i as f64 * step;
+        let b = a + step;
+        let x = cx + b.cos() * radius;
+        let y = cy + b.sin() * radius;
+        let _ = write!(
+            data,
+            "C{} {} {} {} {x} {y}",
+            cx + a.cos() * radius - a.sin() * k,
+            cy + a.sin() * radius + a.cos() * k,
+            x + b.sin() * k,
+            y - b.cos() * k
+        );
+    }
+    data
+}
+
+fn ease(t: f64) -> f64 {
+    loom_animation_clock::bezier(0.42, 0., 0.58, 1., t.clamp(0., 1.))
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Sweep {
+    from: f64,
+    to: f64,
+    begin: f64,
+    duration: f64,
+}
+
+impl Sweep {
+    fn value(self, time: f64) -> f64 {
+        self.from + (self.to - self.from) * ease((time - self.begin) / self.duration)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Motion {
+    pub drawn: bool,
+    style: Option<Ring>,
+    last: Option<f64>,
+    elapsed: f64,
+    cycle: f64,
+    sweep: Option<Sweep>,
+}
+
+impl Motion {
+    fn arc(&mut self, style: Ring, now: Option<f64>) -> (f64, f64, Option<f64>) {
+        self.drawn = true;
+        let now = now.filter(|v| v.is_finite());
+        if let (Some(last), Some(time)) = (self.last, now) {
+            self.elapsed += (time - last).max(0.);
+        }
+        self.last = now;
+        let time = self.elapsed;
+        if self.style != Some(style) {
+            let from = self.sweep.map_or(0., |s| s.value(time));
+            if self.sweep.is_some() && style.progress.is_none() {
+                self.cycle = time;
+            }
+            self.sweep = style.progress.map(|to| Sweep {
+                from,
+                to,
+                begin: time,
+                duration: 0.2 + (0.45 * ((to - from - 0.25) * 5.)).clamp(0., 0.45),
+            });
+            self.style = Some(style);
+        }
+        let turn = PI + 0.58;
+        let top = turn + (3. * PI + 0.58 - turn) * ((time % 1.5) / 1.5) - PI / 2.;
+        let mut wake = now.map(|_| FRAME);
+        let (start, end) = if let Some(sweep) = &mut self.sweep {
+            if now.is_none() {
+                sweep.from = sweep.to;
+            }
+            if sweep.from != sweep.to && time < sweep.begin + sweep.duration {
+                wake = Some(0.);
+            } else if sweep.to == 0. || sweep.to == 1. {
+                wake = None;
+            }
+            (0., sweep.value(time))
+        } else {
+            let phase = ease(((time - self.cycle) % 2.5) / 2.5) * 2.5;
+            (((phase - 1.25) / 1.25).max(0.), (phase / 1.25).min(1.))
+        };
+        (top + start * 2. * PI, top + end * 2. * PI, wake)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cycle_grows_and_shrinks_and_restarts_on_return_from_progress() {
+        let mut motion = Motion::default();
+        let ring = Ring::default();
+        let (a, b, wake) = motion.arc(ring, Some(5.));
+        assert_eq!((a, wake), (b, Some(FRAME)));
+        let (a, b, _) = motion.arc(ring, Some(6.25));
+        assert!((b - a - 2. * PI).abs() < 1e-10);
+        let (a, b, _) = motion.arc(ring, Some(7.5));
+        assert_eq!(a, b);
+        let full = Ring {
+            progress: Some(1.),
+            ..ring
+        };
+        assert_eq!(motion.arc(full, Some(8.)).2, Some(0.));
+        assert_eq!(motion.arc(full, Some(9.)).2, None);
+        let (a, b, _) = motion.arc(ring, Some(9.1));
+        assert_eq!(a, b);
+    }
+}

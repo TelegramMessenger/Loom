@@ -121,6 +121,17 @@ final class FlatPlanTests: XCTestCase {
         try check(#"HStack { }.frame(width: 20, height: 10).cornerRadius(4)"#, [])
     }
 
+    func testFieldSurfaceUsesTheSameRadiusForFillAndBorder() throws {
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("state name = \"\"\n" + #"TextField("Name", text: $name).border(.red, 1)"#), trust: .app)
+        _ = runtime.flush()
+        let field = try XCTUnwrap(runtime.root)
+        var drawing = FlatDrawing<Palette>()
+        drawing.paint(field, field.style, in: CGRect(x: 0, y: 0, width: 40, height: 16), alpha: 1,
+                      roundsImage: true, theme: Palette(), grid: LoomInterfaceScale(factor: 1, density: 1),
+                      shaper: nil, surface: (Palette.shade("surface"), 6))
+        XCTAssertEqual(drawing.ops.map(describe), ["fill 0 0 40 16 surface r6", "stroke 0 0 40 16 red w1 r6"])
+    }
+
     func testHairlinesAreOnePixelThick() throws {
         let source = "VStack(spacing: 0) { Divider().padding(leading: 10); HStack(spacing: 0) { Divider().color(.red).frame(height: 8) }; Rect().fill(.red).frame(width: 6, height: 6).border(.accent, 0.5) }.frame(width: 60)"
         func inks(_ scale: CGFloat, _ factor: CGFloat = 1) throws -> [String] {

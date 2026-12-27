@@ -285,6 +285,7 @@ pub mod flag {
     pub const FLEX_H: u32 = 1 << 28;
     pub const LIMIT_W: u32 = 1 << 29;
     pub const LIMIT_H: u32 = 1 << 30;
+    pub const BARE_SEARCH: u32 = 1 << 31;
     pub const DERIVED: u32 =
         BASELINE | MARGIN | BOX | SHARE_W | SHARE_H | FLEX_W | FLEX_H | LIMIT_W | LIMIT_H;
 }

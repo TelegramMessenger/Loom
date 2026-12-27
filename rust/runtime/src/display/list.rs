@@ -82,6 +82,19 @@ pub enum Op {
     },
 }
 
+impl Op {
+    pub fn frame(&self) -> Frame {
+        match *self {
+            Self::Fill { frame, .. }
+            | Self::Corners { frame, .. }
+            | Self::Stroke { frame, .. }
+            | Self::Text { frame, .. }
+            | Self::Picture { frame, .. }
+            | Self::Vector { frame, .. } => frame,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DisplayLayer {
     pub element: u32,
@@ -233,7 +246,16 @@ impl PageLayout {
         }
         let flat = self.display(viewport, grid, into);
         self.matching.end();
-        if self.effects.is_empty() && !into.layers.iter().any(|layer| matches!(self.layout.tree.n(layer.element).kind, Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)) {
+        let transformed_container = self.poses.keys().any(|&e| {
+            let node = self.layout.tree.n(e);
+            node.kids.count != 0 && self.posed(e, node.frame).is_some()
+        });
+        if self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
+            let node = self.layout.tree.n(layer.element);
+            let paint = &self.paints[layer.element as usize];
+            matches!(node.kind, Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
+                || (node.kids.count != 0 && paint.radius > 0. && self.clips_children(layer.element, node.kind))
+        }) {
             return flat || drawing.is_some();
         }
         let scene = drawing.get_or_insert_with(Default::default);
@@ -337,7 +359,12 @@ impl PageLayout {
             into.overflow = true;
             return;
         }
-        if !leaf && scope.skips && !self.entrances.affects_reach(e) && !self.reaches_into(e, scope.clip, scope.origin) {
+        if !leaf
+            && scope.skips
+            && !self.entrances.affects_reach(e)
+            && !self.reaches_into(e, scope.clip, scope.origin)
+            && !(self.matching.watches() && self.layout.tree.n(e).has(bit::ROAMS))
+        {
             return;
         }
         let mut frame = own;
@@ -351,7 +378,7 @@ impl PageLayout {
             }
         }
         let clip = scope.clip;
-        let paint = self.paints[e as usize];
+        let paint = &self.paints[e as usize];
         let foreground = paint.foreground.or(scope.ink);
         let transparent = kind.transparent();
         if !transparent && !empty(frame) && !empty(crossing(frame, clip)) {
@@ -363,7 +390,7 @@ impl PageLayout {
                 opacity: paint.opacity,
                 ops: into.ops.len() as u32,
             });
-            self.draw(e, kind, &paint, frame, foreground, grid, &mut into.ops);
+            self.draw(e, kind, paint, frame, foreground, grid, &mut into.ops);
         }
         if leaf {
             return;
@@ -424,7 +451,9 @@ impl PageLayout {
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let transparent = kind.transparent();
         let mut reach = if transparent || empty(frame) { NOWHERE } else { around(frame) };
-        if self.layout.tree.style(e).has(flag::HIDDEN) {
+        let mut roams = false;
+        let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
+        if hidden {
             reach = NOWHERE;
         } else if depth >= MAX_DEPTH {
             return EVERYWHERE;
@@ -434,9 +463,11 @@ impl PageLayout {
                 let child = self.layout.tree.children(e)[at];
                 let inner = self.reach(child, depth + 1);
                 reach = joined(reach, moved(inner, by));
+                roams |= self.layout.tree.n(child).has(bit::ROAMS);
             }
         }
-        if !transparent && reach != NOWHERE {
+        roams |= !hidden && (self.movers.covers(e) || self.effects.get(&e).is_some_and(|effects| effects.roams()));
+        if !roams && !transparent && reach != NOWHERE {
             if let Some(effects) = self.effects.get(&e) {
                 reach = widened(reach, effects.spread());
             }
@@ -444,17 +475,8 @@ impl PageLayout {
                 reach = joined(reach, around(pose.bounds(framed(reach))));
             }
         }
-        let drawn_apart = |effects: &std::sync::Arc<super::effects::Effects>| {
-            effects.motions.is_some()
-                || effects.matrix.is_some()
-                || effects.replicas.is_some_and(|r| r.count > 1)
-        };
-        if (self.movers.covers(e) || self.effects.get(&e).is_some_and(drawn_apart))
-            && !self.layout.tree.style(e).has(flag::HIDDEN)
-        {
-            reach = EVERYWHERE;
-        }
-        self.layout.tree.m(e).bits |= bit::REACHED;
+        let node = self.layout.tree.m(e);
+        node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
         self.reaches[e as usize] = reach;
         reach
     }
@@ -478,6 +500,9 @@ impl PageLayout {
         grid: Grid,
         ops: &mut Vec<Op>,
     ) {
+        if kind == Kind::SearchField && self.layout.tree.style(e).has(flag::BARE_SEARCH) {
+            return;
+        }
         let theme = &self.theme;
         let r = frame;
         let half = r.width.min(r.height) / 2.0;
@@ -530,6 +555,7 @@ impl PageLayout {
         }
     }
 
+    #[inline(always)]
     pub(super) fn content_op(
         &self,
         e: u32,

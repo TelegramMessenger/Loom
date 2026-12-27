@@ -2,6 +2,7 @@
   "name": "motion",
   "functions": [
     {
+      "returnType": "double",
       "name": "motion.springRemaining",
       "parameters": [
         "t",
@@ -10,6 +11,7 @@
       ]
     },
     {
+      "returnType": "double",
       "name": "motion.springImpulse",
       "parameters": [
         "t",
@@ -18,6 +20,7 @@
       ]
     },
     {
+      "returnType": "double",
       "name": "motion.springSettle",
       "parameters": [
         "distance",
@@ -30,6 +33,7 @@
       "optional": 2
     },
     {
+      "returnType": "[double]",
       "name": "motion.springSamples",
       "parameters": [
         "from",
@@ -41,6 +45,7 @@
       ]
     },
     {
+      "returnType": "double",
       "name": "motion.ease",
       "parameters": [
         "t",
@@ -48,6 +53,7 @@
       ]
     },
     {
+      "returnType": "bool",
       "name": "motion.reduced",
       "parameters": [],
       "kind": "source"

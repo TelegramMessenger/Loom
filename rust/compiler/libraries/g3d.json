@@ -3,6 +3,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "number?",
       "name" : "g3d.height",
       "optional" : 1,
       "parameters" : [
@@ -15,6 +16,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[number]?",
       "name" : "g3d.normal",
       "optional" : 1,
       "parameters" : [
@@ -41,6 +43,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[number]?",
       "name" : "g3d.position",
       "optional" : 0,
       "parameters" : [
@@ -51,6 +54,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "string?",
       "name" : "g3d.hit",
       "optional" : 1,
       "parameters" : [
@@ -63,6 +67,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "any",
       "name" : "g3d.pick",
       "optional" : 1,
       "parameters" : [
@@ -75,6 +80,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[number]?",
       "name" : "g3d.velocity",
       "optional" : 0,
       "parameters" : [
@@ -85,6 +91,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "string?",
       "name" : "g3d.pointQuery",
       "optional" : 0,
       "parameters" : [
@@ -97,6 +104,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[string]",
       "name" : "g3d.regionQuery",
       "optional" : 0,
       "parameters" : [
@@ -112,6 +120,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "g3d.raycast",
       "optional" : 1,
       "parameters" : [
@@ -128,6 +137,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "g3d.shapeCast",
       "optional" : 1,
       "parameters" : [
@@ -235,6 +245,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "g3d.vehicle",
       "optional" : 0,
       "parameters" : [
@@ -268,6 +279,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "bool?",
       "name" : "g3d.grounded",
       "optional" : 0,
       "parameters" : [
@@ -278,6 +290,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[string]",
       "name" : "g3d.keys",
       "optional" : 0,
       "parameters" : [
@@ -288,6 +301,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record?",
       "name" : "g3d.body",
       "optional" : 0,
       "parameters" : [
@@ -298,6 +312,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "list",
       "name" : "g3d.contacts",
       "optional" : 0,
       "parameters" : [
@@ -308,6 +323,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "list",
       "name" : "g3d.overlap",
       "optional" : 1,
       "parameters" : [
@@ -320,6 +336,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "record",
       "name" : "g3d.tickBudget",
       "optional" : 0,
       "parameters" : [
@@ -452,6 +469,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[[number]]?",
       "name" : "g3d.navPath",
       "optional" : 0,
       "parameters" : [
@@ -467,6 +485,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[number]?",
       "name" : "g3d.navNearest",
       "optional" : 0,
       "parameters" : [
@@ -493,6 +512,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[[number]]?",
       "name" : "g3d.path",
       "optional" : 1,
       "parameters" : [
@@ -506,6 +526,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "bool?",
       "name" : "g3d.reachable",
       "optional" : 1,
       "parameters" : [
@@ -519,6 +540,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[number]?",
       "name" : "g3d.nearestFree",
       "optional" : 1,
       "parameters" : [
@@ -531,6 +553,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "double",
       "name" : "g3d.time",
       "optional" : 0,
       "parameters" : [
@@ -541,6 +564,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "double",
       "name" : "g3d.fixedTime",
       "optional" : 0,
       "parameters" : [
@@ -597,6 +621,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[number]?",
       "name" : "g3d.jointPosition",
       "optional" : 0,
       "parameters" : [
@@ -608,6 +633,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[string]",
       "name" : "g3d.clips",
       "optional" : 0,
       "parameters" : [
@@ -618,6 +644,7 @@
     {
       "access" : "public",
       "kind" : "pure",
+      "returnType" : "[string]",
       "name" : "g3d.joints",
       "optional" : 0,
       "parameters" : [

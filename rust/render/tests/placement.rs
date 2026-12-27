@@ -260,6 +260,31 @@ fn a_session_image_resolves_content_mode_sampling_and_clipped_corners() {
                 .map(|op| (l, *op))
         })
         .unwrap();
+    let mut empty = loom_render::runtime::Display::default();
+    empty.layers.extend_from_slice(&display.layers);
+    empty.ops.extend_from_slice(&display.ops);
+    for op in &mut empty.ops {
+        if let Op::Picture { frame, .. } = op {
+            frame.width = 0.;
+        }
+    }
+    let empty_snapshot = loom_runtime::page::Snapshot {
+        display: &empty,
+        ..snapshot
+    };
+    let mut empty_images = PageImages::default();
+    empty_images
+        .prepare(&empty_snapshot, Affine::IDENTITY, |_| {
+            panic!("requested empty image")
+        })
+        .unwrap();
+    assert!(
+        empty_images
+            .drawing(layer, Revision::from(&empty_snapshot))
+            .unwrap()
+            .commands
+            .is_empty()
+    );
     let image = inputs.image(layout, layer, op).unwrap();
     assert_eq!(image.name, "avatar:42");
     assert_eq!(image.shape.radii, [20.; 4]);

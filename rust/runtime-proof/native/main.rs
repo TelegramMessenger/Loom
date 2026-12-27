@@ -41,7 +41,19 @@ fn main() -> Result<(), String> {
             let scene = page.proof_scene(snapshot).map_err(|cause| format!("frame {step}: {cause}"))?;
             let picture = match capture
                 .render(scene.revision(), scene.frame())
-                .map_err(|e| format!("frame {step}: gpui display presentation: {e:?}"))?
+                .map_err(|e| {
+                    if e == loom_render::list::Error::Effect
+                        && let Some(drawing) = snapshot.display.drawing()
+                    {
+                        if drawing.guarded {
+                            return format!("frame {step}: guarded display");
+                        }
+                        if let Some(&(element, property)) = drawing.missing.first() {
+                            return format!("frame {step}: missing display property {property} on element {element}");
+                        }
+                    }
+                    format!("frame {step}: gpui display presentation: {e:?}")
+                })?
             {
                 Some(image) => image,
                 None => capture.expose().map_err(|e| format!("expose: {e:?}"))?,

@@ -3,7 +3,7 @@ import CLoomHost
 import Foundation
 import ImageIO
 import LoomCore
-import LoomRenderer
+@_spi(PixelProof) import LoomRenderer
 import LoomTools
 import LoomUI
 
@@ -21,7 +21,10 @@ enum PixelCapture {
         let make = LoomView.makeSurface
         LoomView.makeSurface = { request in
             let surface = make?(request)
-            if let screen = surface as? Screen { surfaces.setObject(screen, forKey: screen.runtime) }
+            if let screen = surface as? Screen {
+                screen.images.proofCatalogDark = screen.painter.palette.isDark
+                surfaces.setObject(screen, forKey: screen.runtime)
+            }
             return surface
         }
     }

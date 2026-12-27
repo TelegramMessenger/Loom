@@ -1,0 +1,74 @@
+use super::{Batch, Canvas, Frame, GlassStyle, Painter, Step, stage};
+use crate::desktop::{glass, window};
+
+impl Painter<'_> {
+    pub(super) fn lens(
+        &self,
+        batch: &Batch<'_>,
+        canvas: Canvas,
+        range: std::ops::Range<usize>,
+        style: GlassStyle,
+    ) -> bool {
+        if !style.lens
+            || !batch.effects
+            || !self.scene.allows_lenses()
+            || canvas.flat
+            || !canvas.t.straight()
+            || canvas.t.a != canvas.t.d
+            || !glass::loom_glass_supported()
+            || std::env::var_os("LOOM_GLASS").is_some_and(|value| value == "flat")
+        {
+            return false;
+        }
+        let Some((size, _)) = self.frame.display.surface() else {
+            return false;
+        };
+        let Some(shell) =
+            self.scene.commands[range]
+                .iter()
+                .find_map(|command| match command.step {
+                    Step::Fill { shell, .. } => Some(shell),
+                    _ => None,
+                })
+        else {
+            return false;
+        };
+        let frame = canvas.t.bounds(shell.frame);
+        let viewport = Frame {
+            width: size.width,
+            height: size.height,
+            ..Default::default()
+        };
+        let scale = stage(|s| f64::from(s.scale));
+        let tint = if style.clear {
+            style.tint
+        } else {
+            self.scene.glass_tint(style)
+        };
+        let Some(bytes) = loom_render::scene_lens::program(
+            style,
+            tint,
+            frame,
+            shell.radii[0] * canvas.t.magnitude(),
+            viewport,
+            scale,
+            window::loom_host_active(),
+            canvas.alpha,
+        ) else {
+            return false;
+        };
+        if style.clip {
+            super::host::loom_clip_push(
+                frame.x as f32,
+                frame.y as f32,
+                frame.width as f32,
+                frame.height as f32,
+            );
+        }
+        let drawn = glass::loom_glass(bytes.as_slice().into());
+        if style.clip {
+            super::host::loom_clip_pop();
+        }
+        drawn
+    }
+}

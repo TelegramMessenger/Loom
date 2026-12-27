@@ -1,0 +1,171 @@
+use crate::{
+    Frame,
+    list::{BoxShape, Error, Picture},
+    page_images::ImageAsset,
+    page_paint::ImageRequest,
+    page_text::TextRequest,
+    runtime::{Align, DisplayLayer, Snapshot, packed},
+};
+use loom_runtime::{
+    controls::{Point, search::Layout},
+    layout::{
+        style::flag,
+        tree::{Kind, bit},
+    },
+    model::Value,
+};
+
+pub struct SearchField {
+    frame: Frame,
+    rtl: bool,
+    hint: bool,
+    tint: Option<u32>,
+    gray: u32,
+}
+
+impl SearchField {
+    pub fn read(
+        s: &Snapshot<'_, '_>,
+        layer: &DisplayLayer,
+        request: &TextRequest<'_>,
+    ) -> Result<Option<Self>, Error> {
+        let node = s.layout.layout.tree.n(layer.element);
+        if node.kind != Kind::SearchField
+            || s.layout
+                .layout
+                .tree
+                .style(layer.element)
+                .has(flag::BARE_SEARCH)
+        {
+            return Ok(None);
+        }
+        let tint = s
+            .layout
+            .paint(layer.element)
+            .tint
+            .shown()
+            .map(|ink| packed(s.layout.theme.rgba(ink), 1.));
+        let gray = packed(
+            s.layout
+                .theme
+                .color_or(loom_runtime::display::Ink::NONE, "grayIcon", "secondary"),
+            1.,
+        );
+        Ok(Some(Self {
+            frame: layer.frame,
+            rtl: node.has(bit::RTL),
+            hint: request.alignment == Align::Center,
+            tint,
+            gray,
+        }))
+    }
+
+    pub fn requests(&self, request: &TextRequest<'_>) -> Vec<ImageRequest<'static>> {
+        let make = |name: &'static str, side, tint| ImageRequest {
+            identity: request.identity,
+            name: name.into(),
+            shape: BoxShape {
+                frame: Frame {
+                    width: side,
+                    height: side,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            placement: Default::default(),
+            sampling: Default::default(),
+            mode: "fit".into(),
+            tint_rgba: tint,
+            accent_rgba: self.gray,
+            current_rgba: self.gray,
+            tint: Value::Null,
+            symbol: Value::Null,
+            grayscale: false,
+            original_colors: true,
+        };
+        let mut requests = vec![make("icon.searchField", 20., self.tint)];
+        if !self.hint {
+            requests.push(make("icon.searchClear", 16., None));
+        }
+        requests
+    }
+
+    pub fn paint(
+        &self,
+        size: [f64; 2],
+        scale: f64,
+        assets: &[Option<ImageAsset>],
+        output: &mut crate::page_text::TextOutput<'_>,
+    ) -> Result<[f64; 2], Error> {
+        let Some(search) = assets.first().and_then(Option::as_ref) else {
+            return Err(Error::Resource);
+        };
+        let clear = assets.get(1).and_then(Option::as_ref);
+        let layout = Layout {
+            size: Point {
+                x: self.frame.width,
+                y: self.frame.height,
+            },
+            placeholder_size: Point {
+                x: size[0].ceil() + 4.,
+                y: size[1].ceil(),
+            },
+            image_size: Point {
+                x: search.size.width,
+                y: search.size.height,
+            },
+            clear_size: clear.map_or_else(Point::default, |c| Point {
+                x: c.size.width,
+                y: c.size.height,
+            }),
+            left: !self.hint,
+            ..Default::default()
+        };
+        let mut draw = |asset: &ImageAsset, mut frame: Frame| {
+            if self.rtl {
+                frame.x = self.frame.width - frame.x - frame.width;
+            }
+            frame.x += self.frame.x;
+            frame.y += self.frame.y;
+            output.attachment(Picture {
+                handle: asset.handle,
+                time: asset.time,
+                shape: BoxShape {
+                    frame,
+                    ..Default::default()
+                },
+                image: frame,
+                tint: asset.tint,
+                opacity: 1.,
+                grows: asset.grows,
+            })
+        };
+        if !self.hint {
+            draw(clear.ok_or(Error::Resource)?, layout.clear(scale))?;
+        }
+        let holder = layout.holder();
+        let icon = layout.icon();
+        draw(
+            search,
+            Frame {
+                x: holder.x + icon.x,
+                y: holder.y + icon.y,
+                ..icon
+            },
+        )?;
+        let x = if self.hint {
+            let left = holder.x + layout.placeholder().x + 2.;
+            if self.rtl {
+                self.frame.width - left - size[0].ceil()
+            } else {
+                left
+            }
+        } else {
+            layout.label_area(false, self.rtl).0.x
+        };
+        Ok([
+            self.frame.x + x,
+            self.frame.y + (self.frame.height - size[1]) / 2.,
+        ])
+    }
+}

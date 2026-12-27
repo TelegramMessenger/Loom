@@ -93,11 +93,22 @@ impl Measured<'_> {
         request: &loom_render::page_text::TextRequest<'_>,
         output: &mut loom_render::page_text::TextOutput<'_>,
     ) -> Result<(), Error> {
-        let origin = self.origin(request);
-        for line in self
-            .flow
-            .place(alignment(request.alignment), request.natural)
-        {
+        self.paint_at(
+            self.origin(request),
+            request.alignment,
+            request.natural,
+            output,
+        )
+    }
+
+    pub fn paint_at(
+        &self,
+        origin: [f64; 2],
+        align: Align,
+        natural: bool,
+        output: &mut loom_render::page_text::TextOutput<'_>,
+    ) -> Result<(), Error> {
+        for line in self.flow.place(alignment(align), natural) {
             output.line(TextLine::placed(self.block.handle(), line, origin)?)?;
         }
         Ok(())

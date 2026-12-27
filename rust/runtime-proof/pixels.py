@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from first_causes import first_cause, page_name
+
 
 @contextmanager
 def capture(command, timeout, env, source=None):
@@ -161,13 +163,44 @@ class Difference(Exception):
     pass
 
 
+def select_pages(rows, previous, causes):
+    with previous.open() as source:
+        prior = {page_name(row["page"]): row for row in map(json.loads, source)
+                 if row.get("recorded") is not False}
+    selected = []
+    missing = set(causes)
+    for row in rows:
+        if not row["recorded"]:
+            continue
+        old = prior.get(page_name(row["page"]))
+        if old is None:
+            raise ValueError(f"no prior result for {row['page']}")
+        label = first_cause(old, Path(row["bundle"]))
+        if label in causes:
+            selected.append(row)
+            missing.discard(label)
+    if missing:
+        raise ValueError(f"no pages for {', '.join(sorted(missing))}")
+    return selected
+
+
 def main():
     parser = argparse.ArgumentParser()
     for name in ("manifest", "swift", "rust", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--picture-catalog", type=Path, default=os.environ.get("LOOM_PROOF_PICTURE_CATALOG"))
+    parser.add_argument("--cause", action="append", help="exact first-causes.tsv label, repeat for multiple groups")
+    parser.add_argument("--previous", type=Path, help="prior full pixel results JSONL for --cause")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=240)
     args = parser.parse_args()
+    if bool(args.cause) != bool(args.previous):
+        parser.error("use --cause with --previous RESULTS.jsonl")
+    if args.picture_catalog is not None:
+        catalog = args.picture_catalog.resolve()
+        if not all((catalog / variant).is_dir() for variant in ("day", "night")):
+            parser.error("picture catalog must contain day and night directories")
+        os.environ["LOOM_PROOF_PICTURE_CATALOG"] = str(catalog)
     if args.swift.samefile(args.rust):
         parser.error("the pixel proof requires independent Swift and Rust executables")
     if args.timeout < 1:
@@ -182,19 +215,26 @@ def main():
     def run(row):
         return page(row, swift, rust, args.timeout, corpus)
 
-    with args.manifest.open() as rows, args.output.open("x", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:
-        for result in workers.map(run, map(json.loads, rows)):
+    with args.manifest.open() as source:
+        rows = list(map(json.loads, source))
+    if args.cause:
+        try:
+            rows = select_pages(rows, args.previous, args.cause)
+        except ValueError as error:
+            parser.error(str(error))
+    with args.output.open("x", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:
+        for result in workers.map(run, rows):
             print(json.dumps(result, ensure_ascii=False), file=output)
             counts[result["status"]] += 1
             if result.get("recorded") is False:
                 unrecorded += 1
-            elif result["status"] == "equal" and any(result[s]["nonuniformFrames"] for s in ("1", "2")):
+            elif result["status"] == "equal" and all(result[s]["nonuniformFrames"] for s in ("1", "2")):
                 nonuniform += 1
     total = sum(counts.values()) - unrecorded
     print(f'{nonuniform}/{total} recorded pages equal at both scales with nonuniform drawing, '
-          f'{counts["equal"] - nonuniform} equal with only uniform frames, {counts["different"]} different, '
+          f'{counts["equal"] - nonuniform} equal without visible drawing at both scales, {counts["different"]} different, '
           f'{counts["unavailable"] - unrecorded} unavailable, {unrecorded} inputs not recorded')
-    return 0 if counts["equal"] and not (counts["different"] or counts["unavailable"]) else 1
+    return 0 if nonuniform and nonuniform == len(rows) else 1
 
 
 if __name__ == "__main__":

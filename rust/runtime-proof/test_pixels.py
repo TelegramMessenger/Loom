@@ -1,5 +1,6 @@
 import gzip
 import io
+import json
 import os
 import struct
 import sys
@@ -7,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from first_causes import write_causes
-from pixels import capture, compare
+from first_causes import cause, write_causes
+from pixels import capture, compare, select_pages
 
 
 def frame(step, scale, width, height, pixels):
@@ -56,6 +57,26 @@ class PixelComparison(unittest.TestCase):
             self.assertEqual(output.read_text().splitlines(), [
                 "cause\tpages\texamples", "named picture (peer:)\t2\tlist | pane",
             ])
+
+    def test_cause_replay_uses_current_bundles_and_requires_both_scales(self):
+        rows = [dict(page=f"/new/generated/{name}.loom", bundle=f"/new/bundles/{i}", recorded=True)
+                for i, name in enumerate(["visible", "uniform", "hosted"])]
+        visible = dict(status="equal", nonuniformFrames=1)
+        prior = [dict(row, page=row["page"].replace("/new/", "/old/"), status="equal",
+                      **{"1": visible, "2": visible}) for row in rows]
+        prior[1]["2"] = dict(status="equal", nonuniformFrames=0)
+        prior[2]["status"] = "unavailable"
+        prior[2]["1"] = dict(status="unavailable", error="frame 1: hosted slot rows")
+        with tempfile.TemporaryDirectory() as folder:
+            previous = Path(folder) / "results.jsonl"
+            previous.write_text("".join(json.dumps(row) + "\n" for row in prior))
+            self.assertEqual(select_pages(rows, previous, ["uniform frames", "hosted slot"]), rows[1:])
+            with self.assertRaisesRegex(ValueError, "no pages"):
+                select_pages(rows, previous, ["unknown"])
+
+    def test_missing_property_uses_its_resource_name(self):
+        outcome = dict(status="unavailable", error='Error: "frame 3: missing display property 164 on element 8"')
+        self.assertEqual(cause(outcome, Path("."), 2), (3, "missing display property preventsCapture"))
 
     def test_incomplete_and_mislabeled_captures(self):
         shot = frame(0, 1, 2, 1, bytes(8))

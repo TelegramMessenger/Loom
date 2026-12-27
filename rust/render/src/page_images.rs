@@ -71,6 +71,11 @@ impl PageImages {
                 return Ok(());
             }
             let request = page.image(snapshot.layout, layer, op)?;
+            let frame = request.shape.frame;
+            if frame.width <= 0. || frame.height <= 0. {
+                self.instances.push((layer.instance, None));
+                return Ok(());
+            }
             if let Some(asset) = resolve(&request)? {
                 let slot = used;
                 used += 1;

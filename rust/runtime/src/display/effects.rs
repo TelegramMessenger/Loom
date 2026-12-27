@@ -167,6 +167,9 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(super) ring: Option<super::infinite::Ring>,
+    pub(super) toggle: Option<super::toggle::Toggle>,
+    pub(super) slider: Option<super::slider::Slider>,
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
     pub wallpaper: Option<Wallpaper>,
@@ -518,6 +521,7 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
         color[3] = alpha;
     }
     Ok(super::GlassStyle {
+        lens: fields.input("material")?.text() == Some("glass") && fields.input("look")?.text() != Some("baked") && !flag("forceBlur", false)?,
         dark,
         follows_system: !matches!(appearance.text(), Some("dark" | "light" | "chrome")),
         radius: number("radius")?.or(number("cornerRadius")?),
@@ -708,6 +712,11 @@ impl Effects {
         limits: &MotionLimits,
     ) -> Result<Option<Self>> {
         let mut found = Self::default();
+        if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
+        if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
+        if matches!(kind, Kind::Slider | Kind::Progress) {
+            found.slider = super::slider::Slider::read(values, props, kind)?;
+        }
         let (mut plain, mut radius) = (0.0, 0.0);
         let mut matrix = None;
         let mut spin = None;
@@ -715,6 +724,8 @@ impl Effects {
         let mut scrub = None;
         for prop in props.iter().filter(|p| p.action.is_none()) {
             let value = input(values, prop.value)?;
+            if let Some(ring) = &mut found.ring { ring.apply(prop.key, value); }
+            if let Some(toggle) = &mut found.toggle { toggle.apply(theme, prop.key, value); }
             if prop.key == key::CORNER_RADIUS {
                 radius = or(value.finite(), 0.0);
             }
@@ -898,5 +909,9 @@ impl Effects {
 
     pub(crate) fn spread(&self) -> f64 {
         60.0 + 3.0 * self.blur + self.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
+    }
+
+    pub(crate) fn roams(&self) -> bool {
+        self.motions.is_some() || self.matrix.is_some() || self.replicas.is_some_and(|r| r.count > 1)
     }
 }

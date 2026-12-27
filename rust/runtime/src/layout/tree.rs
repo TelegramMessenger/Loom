@@ -79,6 +79,7 @@ pub mod bit {
     pub const TEXT_STALE: u16 = 1 << 12;
     pub const PAINT: u16 = 1 << 13;
     pub const REACHED: u16 = 1 << 14;
+    pub const ROAMS: u16 = 1 << 15;
     pub const PENDING: u16 = NEEDS | BELOW;
 }
 

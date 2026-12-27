@@ -119,10 +119,20 @@ impl Input<'_> {
                 {
                     return arena.import_items(Some(shape), fields.len(), field);
                 }
-                let mut values = Vec::with_capacity(fields.len());
+                let from = arena.pending.len();
                 for i in 0..fields.len() {
-                    values.push(field(arena, i)?);
+                    match field(arena, i) {
+                        Ok(value) => arena.pending.push(value),
+                        Err(error) => {
+                            arena.pending.truncate(from);
+                            return Err(error);
+                        }
+                    }
                 }
+                if let Some(made) = arena.record_kept(fields.iter().map(|&(name, _)| name), from)? {
+                    return Ok(made);
+                }
+                let values = arena.pending.split_off(from);
                 let mut keys = Vec::with_capacity(fields.len());
                 for &(name, _) in fields {
                     let Value::String(key) = arena.push_text(name)? else {

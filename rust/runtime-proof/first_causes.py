@@ -1,10 +1,18 @@
 import argparse
 from collections import defaultdict
+from functools import cache
 import gzip
 import json
 from pathlib import Path
 import re
 import struct
+
+
+@cache
+def property_names():
+    source = Path(__file__).resolve().parents[1] / "compiler/src/document.rs"
+    table = source.read_text().split("prop_keys! {", 1)[1].split("}", 1)[0]
+    return {int(key): name for name, key in re.findall(r'= "([^"]+)" => (\d+)', table)}
 
 
 def projected_op(bundle, outcome, scale):
@@ -46,6 +54,10 @@ def cause(outcome, bundle, scale):
     match = re.search(r"frame (\d+): ([^\n]+)", message)
     if match:
         kind = match[2].rstrip('"')
+        prop = re.fullmatch(r"missing display property (\d+) on element \d+", kind)
+        if prop:
+            key = int(prop[1])
+            kind = f"missing display property {property_names().get(key, key)}"
         if kind.startswith("picture "):
             name = kind.removeprefix("picture ").removesuffix(": Resource")
             prefix, separator, _ = name.partition(":")
@@ -67,15 +79,32 @@ def cause(outcome, bundle, scale):
     return int(checkpoint[1]) if checkpoint else 0, diagnostic
 
 
+def first_cause(row, bundle):
+    if row["status"] == "equal":
+        if all(row.get(s, {}).get("nonuniformFrames", 1) > 0 for s in ("1", "2")):
+            return None
+        return "uniform frames"
+    issues = [cause(row[s], bundle, int(s)) for s in ("1", "2")
+              if s in row and row[s]["status"] != "equal"]
+    label = min(issues, key=lambda issue: issue[0])[1] if issues else row["error"]
+    return " ".join(label.split())
+
+
+def page_name(path):
+    for marker in ("/telegram/packages/", "/generated/", "/Devkit/", "/rust/compiler/", "/Sources/", "/Tests/", "/Benchmarks/", "/widget/", "/finder/"):
+        if marker in path:
+            return marker[1:] + path.split(marker, 1)[1]
+    return path
+
+
 def write_causes(rows, output):
     groups = defaultdict(list)
     for row in rows:
-        if row.get("recorded") is False or row["status"] == "equal":
+        if row.get("recorded") is False:
             continue
-        issues = [cause(row[s], Path(row["bundle"]), int(s)) for s in ("1", "2") if s in row and row[s]["status"] != "equal"]
-        label = min(issues, key=lambda issue: issue[0])[1] if issues else row["error"]
-        page = row["page"].split("/out/corpus/")[-1].split("/tree/packages/Loom/")[-1]
-        groups[" ".join(label.split())].append(page)
+        label = first_cause(row, Path(row.get("bundle", ".")))
+        if label:
+            groups[label].append(page_name(row["page"]))
     with output.open("w") as file:
         print("cause\tpages\texamples", file=file)
         for label, pages in sorted(groups.items(), key=lambda item: (-len(item[1]), item[0])):

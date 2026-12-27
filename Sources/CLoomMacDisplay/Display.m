@@ -56,6 +56,22 @@ static CGPathRef shape(CGRect box, const double corners[4], CGFloat inset) {
     return path;
 }
 
+static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
+    if (s->radii[0] == s->radii[1] && s->radii[0] == s->radii[2] && s->radii[0] == s->radii[3]) {
+        layer.mask = nil;
+        layer.cornerRadius = s->radii[0];
+        layer.masksToBounds = s->radii[0] > 0;
+    } else {
+        CAShapeLayer *mask = CAShapeLayer.layer;
+        CGPathRef path = shape(bounds,s->radii,0);
+        mask.frame = bounds;
+        mask.path = path;
+        CGPathRelease(path);
+        layer.cornerRadius = 0;
+        layer.mask = mask;
+    }
+}
+
 static NSUInteger frameDepth;
 static BOOL beganFrame;
 
@@ -176,10 +192,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     if (!layer) {
         layer = (s->kind == 1 || s->kind == 2 || s->kind == 20) ? CAShapeLayer.layer : CALayer.layer;
         if (s->kind >= 15 && s->kind <= 17) layer = CAGradientLayer.layer;
+        if (s->kind == 25) layer = CAReplicatorLayer.layer;
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21;
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 25;
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
@@ -258,19 +275,72 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (s->kind == 17) {
                 if (@available(macOS 10.14, *)) gradient.type = kCAGradientLayerConic;
             }
-            if (s->radii[0] == s->radii[1] && s->radii[0] == s->radii[2] && s->radii[0] == s->radii[3]) {
-                gradient.mask = nil;
-                gradient.cornerRadius = s->radii[0];
-                gradient.masksToBounds = s->radii[0] > 0;
-            } else {
-                CAShapeLayer *mask = CAShapeLayer.layer;
-                CGPathRef path = shape(bounds,s->radii,0);
-                mask.frame = bounds;
-                mask.path = path;
-                CGPathRelease(path);
-                gradient.cornerRadius = 0;
-                gradient.mask = mask;
+            clipSurface(layer,bounds,s);
+            break;
+        }
+        case 24: {
+            if (length != 16 * sizeof(double)) return false;
+            const double *m = (const double *)bytes;
+            CGPoint pivot = CGPointMake(s->args[0],s->args[1]);
+            layer.bounds = (CGRect){pivot,bounds.size};
+            layer.position = pivot;
+            layer.transform = (CATransform3D){
+                m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7],
+                m[8],m[9],m[10],m[11], m[12],m[13],m[14],m[15]
+            };
+            break;
+        }
+        case 25: {
+            CAReplicatorLayer *copies = (CAReplicatorLayer *)layer;
+            copies.anchorPoint = CGPointMake(0.5,0.5);
+            copies.position = CGPointMake(CGRectGetMidX(frame),CGRectGetMidY(frame));
+            copies.instanceCount = s->flags;
+            CATransform3D transform = CATransform3DMakeTranslation(s->args[0],s->args[1],0);
+            transform = CATransform3DRotate(transform,s->args[2],0,0,1);
+            copies.instanceTransform = CATransform3DScale(transform,s->args[3],s->args[3],1);
+            copies.instanceDelay = s->args[4];
+            copies.instanceAlphaOffset = s->args[5];
+            break;
+        }
+        case 23: {
+            clipSurface(layer,bounds,s);
+            layer.masksToBounds = YES;
+            NSMutableArray *filters = [NSMutableArray array];
+            if (s->args[0] > 0) {
+                CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
+                [blur setValue:@(s->args[0]) forKey:kCIInputRadiusKey];
+                [filters addObject:blur];
             }
+            if (s->args[1] != 1 || s->args[2] != 0) {
+                CIFilter *color = [CIFilter filterWithName:@"CIColorControls"];
+                [color setValue:@(s->args[1]) forKey:kCIInputSaturationKey];
+                [color setValue:@(s->args[2]) forKey:kCIInputBrightnessKey];
+                [filters addObject:color];
+            }
+            CALayer *backdrop = CALayer.layer;
+            backdrop.frame = bounds;
+            backdrop.backgroundFilters = filters;
+            if (s->args[3] != 0 && bounds.size.height > 0) {
+                CAGradientLayer *fade = CAGradientLayer.layer;
+                fade.frame = bounds;
+                CGFloat edge = fabs(s->args[3]) / bounds.size.height;
+                fade.startPoint = CGPointMake(0.5,s->args[3] < 0 ? 1 : 0);
+                fade.endPoint = CGPointMake(0.5,s->args[3] < 0 ? 1-edge : edge);
+                fade.colors = @[(__bridge id)NSColor.blackColor.CGColor,(__bridge id)NSColor.clearColor.CGColor];
+                backdrop.mask = fade;
+            }
+            NSMutableArray *surfaces = [NSMutableArray arrayWithObject:backdrop];
+            const double (*overlays)[4] = (const double (*)[4])bytes;
+            for (size_t i = 0; i < length / sizeof(*overlays); ++i) {
+                const double *v = overlays[i];
+                if (v[3] <= 0) continue;
+                CALayer *surface = CALayer.layer;
+                surface.frame = bounds;
+                surface.backgroundColor = [NSColor colorWithSRGBRed:v[0] green:v[1] blue:v[2] alpha:v[3]].CGColor;
+                if (i == 1) surface.compositingFilter = @"darkenBlendMode";
+                [surfaces addObject:surface];
+            }
+            layer.sublayers = surfaces;
             break;
         }
         case 22: {

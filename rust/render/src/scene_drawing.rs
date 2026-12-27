@@ -8,6 +8,7 @@ use loom_runtime::layout::tree::Kind;
 pub struct SceneDrawing {
     pub content: Display,
     commands: Vec<Command>,
+    paths: super::scene_masks::ScenePaths,
     quads: Vec<Quad>,
     layers: Vec<Layer>,
     pictures: Vec<Picture>,
@@ -76,6 +77,7 @@ fn group(effect: Effect, start: usize, viewport: Frame) -> Result<Layer, Error> 
             bounds,
             content: stencil.checked_sub(start as u32 + 1).ok_or(Error::Group)?,
         },
+        Effect::Mask { kind: MaskKind::Path, bounds, .. } => Layer::Mask { bounds, content: 0 },
         Effect::Mask { kind, bounds, .. } => clip(kind.shell(bounds).ok_or(Error::Effect)?),
         _ => return Err(Error::Effect),
     })
@@ -86,6 +88,7 @@ impl SceneDrawing {
         scene: &Scene,
         viewport: Frame,
         resources: &dyn crate::runtime::Bindings,
+        display: &Display,
     ) -> Result<Self, Error> {
         if !scene.is_complete() || scene.commands.len() > MAX_COMMANDS {
             return Err(Error::Limit);
@@ -93,9 +96,12 @@ impl SceneDrawing {
         if scene.guarded || !scene.missing.is_empty() {
             return Err(Error::Effect);
         }
+        let fields = super::scene_content::FieldLabels::read(scene, display)?;
         let mut drawing = Self::default();
+        let mut following = Vec::new();
+        let mut anchors = super::scene_strokes::PathAnchors::default();
         for (at, item) in scene.commands.iter().enumerate() {
-            let cmd = match item.step {
+            let cmd = match anchors.place(at, item, resources.layout(), display) {
                 Step::Group { effect, end } => {
                     let layer = group(effect, at, viewport)?;
                     let index = drawing.layers.len() as u32;
@@ -211,6 +217,22 @@ impl SceneDrawing {
                     });
                     Command::Picture(index)
                 }
+                Step::Path { path, frame, fits, fill, even_odd, stroke: Some(stroke) } => {
+                    let data = scene.paths.get(path as usize).ok_or(Error::Index)?;
+                    let (command, edge) = drawing.paths.stroked(data, frame, fits, fill, even_odd, stroke)?;
+                    if let Some(edge) = edge { following.push((at, edge)); }
+                    command
+                }
+                Step::Path { path, frame, fits, fill, even_odd, stroke: None } => {
+                    match fill {
+                        Some(color) => drawing.paths.path(scene.paths.get(path as usize).ok_or(Error::Index)?, frame, fits, PathStyle::Fill { even_odd }, packed(color, 1.))?,
+                        None => drawing.quad(Quad::default()),
+                    }
+                }
+                Step::Control { kind: Kind::TextField | Kind::SearchField, frame } => {
+                    let label = fields.get(item.instance).ok_or(Error::Resource)?;
+                    drawing.content(item.instance, item.element, frame, viewport, Some(label))
+                }
                 Step::Content(op) => {
                     let frame = match op {
                         Op::Fill { frame, .. }
@@ -229,6 +251,9 @@ impl SceneDrawing {
                 _ => return Err(Error::Effect),
             };
             drawing.commands.push(cmd);
+        }
+        if !following.is_empty() || scene.masks.iter().any(|mask| matches!(mask, loom_runtime::display::MaskOperand::Path { .. })) {
+            drawing.paths.apply(scene, &mut drawing.commands, &mut drawing.layers, &following)?;
         }
         drawing
             .list()
@@ -266,6 +291,9 @@ impl SceneDrawing {
     pub fn list(&self) -> DisplayList<'_> {
         DisplayList {
             commands: &self.commands,
+            paths: &self.paths.paths,
+            verbs: &self.paths.verbs,
+            coordinates: &self.paths.coordinates,
             layers: &self.layers,
             quads: &self.quads,
             shadows: &self.shadows,

@@ -26,7 +26,10 @@ fn inherit(flags: &mut [u8], parent: impl Fn(usize) -> Option<u32>) -> Result<()
     Ok(())
 }
 
-pub(super) fn filtered(s: &Snapshot<'_, '_>) -> Result<Option<Display>, Error> {
+pub(super) fn filtered(
+    s: &Snapshot<'_, '_>,
+    empty_secret_host: bool,
+) -> Result<Option<Display>, Error> {
     if !s.display.is_complete() {
         return Err(Error::Limit);
     }
@@ -49,7 +52,8 @@ pub(super) fn filtered(s: &Snapshot<'_, '_>) -> Result<Option<Display>, Error> {
                 (241 | 244, _) => true,
                 _ => false,
             };
-            if active {
+            if active && !(empty_secret_host && loom_render::runtime::empty_host_slot(item.kind, p))
+            {
                 protected = true;
                 break;
             }

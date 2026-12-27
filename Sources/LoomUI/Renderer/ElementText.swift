@@ -16,7 +16,7 @@ public final class ElementText {
         self.content = content
         key = Typesetter.Key(e.style, content)
         measured = Self.measured(e)
-        if let known = e.textLayout as? ElementText, known.key == key { blocks = known.blocks }
+        if let known = e.textLayout as? ElementText, known.generation == generation, known.key == key { blocks = known.blocks }
     }
 
     static func measured(_ e: Element) -> TextBlock? { (e.textLayout as? ElementText)?.measured ?? e.textLayout as? TextBlock }

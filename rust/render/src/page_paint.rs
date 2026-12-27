@@ -302,6 +302,23 @@ pub(crate) fn visible_ops(
     {
         return Err(Error::Index);
     }
+    if let Some(scene) = display.drawing() {
+        for command in &scene.commands {
+            if let loom_runtime::display::Step::Content(op) = command.step {
+                let frame = op.frame();
+                let layer = DisplayLayer {
+                    element: command.element,
+                    instance: command.instance,
+                    frame,
+                    clip: frame,
+                    opacity: 1.,
+                    ops: 0,
+                };
+                visit(&layer, op)?;
+            }
+        }
+        return Ok(());
+    }
     for (i, layer) in display.layers.iter().enumerate() {
         let end = display
             .layers

@@ -13,6 +13,7 @@ pub struct TextRequest<'a> {
     pub text: String,
     pub spans: Value,
     pub properties: &'a [EvaluatedProperty],
+    pub font: crate::page_font::PageFont<'a>,
     pub span_values: Values<'a>,
     pub values: Values<'a>,
     pub inner: Frame,
@@ -30,12 +31,45 @@ impl TextRequest<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct TextBackground {
+    pub frame: Frame,
+    pub radius: f32,
+    pub color: u32,
+}
+
+impl TextBackground {
+    pub fn valid(self) -> bool {
+        crate::list::frame_ok(self.frame) && self.radius.is_finite() && self.radius >= 0.
+    }
+}
+
 pub struct TextOutput<'a> {
+    backgrounds: &'a mut Vec<TextBackground>,
+    spoilers: &'a mut Vec<Frame>,
     lines: &'a mut Vec<TextLine>,
     pictures: &'a mut Vec<Picture>,
 }
 
 impl TextOutput<'_> {
+    pub fn spoiler(&mut self, frame: Frame) -> Result<(), Error> {
+        if !crate::list::frame_ok(frame) {
+            return Err(Error::Geometry);
+        }
+        if self.spoilers.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        self.spoilers.push(frame);
+        Ok(())
+    }
+
+    pub fn background(&mut self, background: TextBackground) -> Result<(), Error> {
+        if !background.valid() { return Err(Error::Geometry); }
+        if self.backgrounds.len() >= MAX_COMMANDS { return Err(Error::Limit); }
+        self.backgrounds.push(background);
+        Ok(())
+    }
+
     pub fn line(&mut self, line: TextLine) -> Result<(), Error> {
         if !line.valid() {
             return Err(Error::Geometry);
@@ -58,10 +92,21 @@ impl TextOutput<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Entry {
+    instance: u32,
+    lines: TableRange,
+    pictures: TableRange,
+    backgrounds: TableRange,
+    spoilers: TableRange,
+}
+
 #[derive(Default)]
 pub struct PageText {
     revision: Option<Revision>,
-    entries: Vec<(u32, TableRange, TableRange)>,
+    backgrounds: Vec<TextBackground>,
+    spoilers: Vec<Frame>,
+    entries: Vec<Entry>,
     lines: Vec<TextLine>,
     pictures: Vec<Picture>,
 }
@@ -82,15 +127,25 @@ impl PageText {
         s: &Snapshot<'_, '_>,
         mut shape: impl FnMut(TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
     ) -> Result<bool, Error> {
+        self.prepare_layers(s, |_, request, output| shape(request, output))
+    }
+
+    pub fn prepare_layers(
+        &mut self,
+        s: &Snapshot<'_, '_>,
+        mut shape: impl FnMut(&DisplayLayer, TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         let stamp = Revision::from(s);
         if self.revision == Some(stamp) {
             return Ok(false);
         }
         self.revision = None;
         self.entries.clear();
+        self.backgrounds.clear();
+        self.spoilers.clear();
         self.lines.clear();
         self.pictures.clear();
-        crate::page_paint::visible_ops(s.display, |layer, op| {
+        crate::scene_content::visit_text(s.display, |layer, op| {
             let Op::Text {
                 frame,
                 color,
@@ -106,6 +161,21 @@ impl PageText {
                 .ok_or(Error::Index)?;
             if s.layout.element(layer.instance as usize) != Some(layer.element) {
                 return Err(Error::Index);
+            }
+            let props = item
+                .properties
+                .slice(s.session.properties())
+                .ok_or(Error::Index)?;
+            if loom_runtime::controls::field_capture::uses_host_text(
+                item.kind,
+                props,
+                s.session.values(),
+            )
+            .map_err(|_| Error::Resource)?
+            {
+                let empty = TableRange { start: 0, count: 0 };
+                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty, spoilers: empty });
+                return Ok(());
             }
             let field =
                 loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
@@ -133,18 +203,21 @@ impl PageText {
                     },
                 )
             };
-            let properties = item.properties.slice(s.session.properties()).ok_or(Error::Index)?;
-            let style = properties.iter().rev().find(|p| p.key == 67 && p.action.is_none())
+            let style = props.iter().rev().find(|p| p.key == 67 && p.action.is_none())
                 .map_or(Value::Null, |p| p.value);
             let lines = self.lines.len();
             let pictures = self.pictures.len();
+            let backgrounds = self.backgrounds.len();
+            let spoilers = self.spoilers.len();
+            let font = crate::page_font::PageFont::read(s.session, layer.instance)?;
             s.session.values().with_markdown_runs(style, text, spans, |text, spans, span_values| {
                 let request = TextRequest {
                     identity: item.identity,
                     instance: layer.instance,
                     text,
                     spans,
-                    properties,
+                    properties: props,
+                    font,
                     span_values,
                     values: s.session.values(),
                     inner,
@@ -153,22 +226,26 @@ impl PageText {
                     natural: s.layout.paint(layer.element).natural,
                 };
                 shape(
-                    request,
+                    layer, request,
                     &mut TextOutput {
+                        backgrounds: &mut self.backgrounds,
+                        spoilers: &mut self.spoilers,
                         lines: &mut self.lines,
                         pictures: &mut self.pictures,
                     },
                 )
             }).map_err(|_| Error::Resource)??;
-            self.entries.push((
-                layer.instance,
-                appended(lines, self.lines.len())?,
-                appended(pictures, self.pictures.len())?,
-            ));
+            self.entries.push(Entry {
+                instance: layer.instance,
+                lines: appended(lines, self.lines.len())?,
+                pictures: appended(pictures, self.pictures.len())?,
+                backgrounds: appended(backgrounds, self.backgrounds.len())?,
+                spoilers: appended(spoilers, self.spoilers.len())?,
+            });
             Ok(())
         })?;
-        self.entries.sort_unstable_by_key(|item| item.0);
-        if self.entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        self.entries.sort_unstable_by_key(|item| item.instance);
+        if self.entries.windows(2).any(|pair| pair[0].instance == pair[1].instance) {
             return Err(Error::Index);
         }
         self.revision = Some(stamp);
@@ -177,19 +254,25 @@ impl PageText {
     pub fn revision(&self) -> Option<Revision> {
         self.revision
     }
-    fn entry(&self, layer: &DisplayLayer) -> Result<(u32, TableRange, TableRange), Error> {
+    fn entry(&self, layer: &DisplayLayer) -> Result<Entry, Error> {
         self.revision.ok_or(Error::Resource)?;
         self.entries
-            .binary_search_by_key(&layer.instance, |item| item.0)
+            .binary_search_by_key(&layer.instance, |item| item.instance)
             .map(|n| self.entries[n])
             .map_err(|_| Error::Resource)
     }
     pub fn lines(&self, layer: &DisplayLayer) -> Result<&[TextLine], Error> {
-        self.entry(layer)?.1.slice(&self.lines).ok_or(Error::Index)
+        self.entry(layer)?.lines.slice(&self.lines).ok_or(Error::Index)
+    }
+    pub fn backgrounds(&self, layer: &DisplayLayer) -> Result<&[TextBackground], Error> {
+        self.entry(layer)?.backgrounds.slice(&self.backgrounds).ok_or(Error::Index)
+    }
+    pub fn spoilers(&self, layer: &DisplayLayer) -> Result<&[Frame], Error> {
+        self.entry(layer)?.spoilers.slice(&self.spoilers).ok_or(Error::Index)
     }
     pub fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         self.entry(layer)?
-            .2
+            .pictures
             .slice(&self.pictures)
             .ok_or(Error::Index)
     }
