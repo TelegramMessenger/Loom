@@ -251,11 +251,12 @@ fn hold_unseen(
     let marks = || stage(|s| (s.frame.items.len(), s.frame.stops.len()));
     let ((start, stops), held) = (marks(), batch.sources.len());
     let (lenses, joined, skips) = (batch.lenses.len(), batch.joined.len(), batch.exit_skips.len());
-    let (waves, whole) = (batch.waves.len(), source.start..source.end);
+    let (waves, arrivals, whole) = (batch.waves.len(), batch.arrivals.len(), source.start..source.end);
     draw(batch, source.start + 1..source.end)?;
     let items = start..marks().0;
     batch.sources.push(Source {
         waves: batch.waves.split_off(waves),
+        arrivals: batch.arrivals.split_off(arrivals).into_iter().map(|(_, at, child)| (at - start, child)).collect(),
         scroll_snap: batch.scroll_snap,
         shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
         lenses: batch.lenses.split_off(lenses),
