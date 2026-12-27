@@ -33,6 +33,7 @@ use crate::model::{Frame, TableRange};
 use std::sync::Arc;
 
 const UNSEEN: f64 = 0.001;
+const EARLY: f64 = 0.004;
 const CULL_MARGIN: f64 = 60.0;
 
 fn widened_clip(frame: Frame, margin: f64) -> Frame {
@@ -234,6 +235,10 @@ pub struct Scene {
 }
 
 impl Scene {
+    pub(crate) fn next(&self, shown_at: f64) -> Option<f64> {
+        self.wake.map(|wake| shown_at + if wake > FRAME { wake } else { wake.min(FRAME - EARLY) })
+    }
+
     pub fn wave(&self, instance: u32) -> Option<&super::glass_wave::Sample> {
         self.waves.values().find(|wave| wave.drawn && wave.instance == instance).map(|wave| &wave.sample)
     }
@@ -927,6 +932,10 @@ impl PageLayout {
     fn swaps_sides(&self, e: u32) -> bool {
         self.layout.tree.n(e).has(bit::RTL)
             && (self.poses.is_empty() || !self.poses.get(&e).is_some_and(|pose| pose.flips))
+    }
+
+    pub(super) fn placed_sides(&self, e: u32, [top, trailing, bottom, leading]: [f64; 4]) -> [f64; 4] {
+        if self.swaps_sides(e) { [top, leading, bottom, trailing] } else { [top, trailing, bottom, leading] }
     }
 
     fn corners(&self, e: u32, effects: &Effects) -> Option<Corners> {
@@ -1872,7 +1881,7 @@ impl Traversal<'_> {
         if returns {
             paint.opacity = entrance.map_or(1., |p| p.opacity);
         }
-        let held = !unseen && entrance.is_some() && paint.opacity == 0. && self.nested_entrance(e).is_some();
+        let held = !unseen && entrance.is_some() && paint.opacity == 0. && self.nested_entrance(e).is_some() && self.holds_shapes(e, 0);
         if !transparent && (paint.opacity <= UNSEEN && !held || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
             let enters = !unseen && entrance.is_some();
             let is_awaited = kind != Kind::Scene3D && self.matching.matches_views && !effects.is_some_and(|fx| self.shows_back(e, fx));
@@ -2583,6 +2592,12 @@ impl Traversal<'_> {
             found = self.anchor(child, name, at).or(found);
         }
         found
+    }
+
+    fn holds_shapes(&self, e: u32, depth: usize) -> bool {
+        let kind = self.layout.tree.n(e).kind;
+        depth < MAX_DEPTH && (is_plain(kind) || matches!(kind, Kind::Svg | Kind::Divider))
+            && self.layout.tree.children(e).iter().all(|&child| self.holds_shapes(child, depth + 1))
     }
 
     fn holds_cut(&self, e: u32, depth: usize) -> bool {
@@ -3311,9 +3326,9 @@ impl PageLayout {
     }
 
     fn edge(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, shell: Shell, moved: Option<Option<Rgba>>, pen: &mut Pen<'_>) {
-        if let Some([top, trailing, bottom, leading]) = effects.and_then(|effects| effects.sides()) {
+        if let Some(sides) = effects.and_then(Effects::sides) {
+            let [top, trailing, bottom, leading] = self.placed_sides(e, sides);
             let color = moved.flatten().unwrap_or_else(|| self.color(paint.border_ink, Named::Separator));
-            let (trailing, leading) = if self.swaps_sides(e) { (leading, trailing) } else { (trailing, leading) };
             let Frame { x, y, width, height } = shell.frame;
             let (top, leading) = (top.min(height), leading.min(width));
             let (bottom, trailing) = (bottom.min(height - top), trailing.min(width - leading));
@@ -3321,6 +3336,20 @@ impl PageLayout {
             let above = pen.into.open.len();
             if paint.clips && shell.radii != [0.0; 4] {
                 pen.open(Effect::Clip(shell));
+            }
+            if let Some(moving) = self.movers.moving_sides(e) {
+                let is_clipped = pen.into.open.iter().any(|&at| {
+                    matches!(pen.into.commands[at as usize].step, Step::Group { effect: Effect::Clip(_), .. })
+                });
+                if is_clipped || moving.inside(shell.frame).nth(1).is_none() {
+                    for frame in moving.inside(shell.frame) {
+                        pen.put(Step::Fill { shell: Shell { frame, radii: [0.0; 4], smooth: false }, color });
+                    }
+                } else {
+                    let path = pen.trace(|tracer| moving.inside(Frame { x: 0., y: 0., width, height }).for_each(|side| tracer.rect(side)));
+                    pen.put(Step::Path { path, frame: shell.frame, fits: false, fill: Some(color), even_odd: false, stroke: None });
+                }
+                return pen.close(above);
             }
             for (size, frame) in [
                 (top, Frame { x, y, width, height: top }),

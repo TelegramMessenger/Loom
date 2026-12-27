@@ -18,9 +18,7 @@ extension FindEntry {
 }
 
 struct FindRegistry<Entry: FindEntry> {
-    private(set) var generation = UUID()
-    private(set) var entries: [Entry] = []
-    private(set) var isNotifying = false
+    private(set) var generation = UUID(), entries: [Entry] = [], isNotifying = false
 
     func entry(for match: LoomRenderedTextMatch) -> Entry? {
         let id = match.segmentID, range = match.range
@@ -54,7 +52,7 @@ struct FindRegistry<Entry: FindEntry> {
     }
 
     mutating func startNotifying(_ isObserved: Bool) -> Bool {
-        guard isObserved, !isNotifying else { return false }
+        guard loomRustControls ? loom_find_notify(isObserved, isNotifying) : (isObserved && !isNotifying) else { return false }
         isNotifying = true
         return true
     }
