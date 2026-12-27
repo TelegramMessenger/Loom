@@ -1,14 +1,10 @@
+@testable import Loom3D
 import Foundation
 import LoomSIMD
 
 extension SceneLight3D {
     private static let codes = 16_384
     private static let encoded: [UInt8] = (0...codes).map { UInt8((SceneSprite3D.encoded(pow(Float($0) / Float(codes), 2)) * 255).rounded()) }
-
-    static func color(_ bytes: SIMD4<UInt8>) -> F4 {
-        let decoded = RasterSpriteBrush3D.decoded
-        return F4(decoded[Int(bytes.x)], decoded[Int(bytes.y)], decoded[Int(bytes.z)], Float(bytes.w) / 255)
-    }
 
     static func bytes(_ color: F4) -> SIMD4<UInt8> {
         var shown = F4.zero.replacing(with: color, where: color .> 0)

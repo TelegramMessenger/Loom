@@ -13,7 +13,6 @@ DOMAINS = ("smoke", "terrain", "primitives", "particles", "rules", "rig")
 SWIFT_MODULES = (
     "Loom3D",
     "Loom3DPhysics",
-    "LoomBridge",
     "LoomCore",
     "LoomCoreAnimation",
     "LoomDeformables",
@@ -35,12 +34,9 @@ EXECUTABLE_SUFFIX = ".exe" if os.name == "nt" else ""
 OBJECT_SUFFIXES = (".obj", ".o") if os.name == "nt" else (".o", ".obj")
 
 
-def cargo_target(build: Path) -> Path:
-    return Path(os.environ.get("CARGO_TARGET_DIR") or build / "target").resolve()
-
-
 def build_rust(build: Path) -> Path:
-    target = cargo_target(build)
+    configured_target = os.environ.get("CARGO_TARGET_DIR")
+    target = Path(configured_target).resolve() if configured_target else build / "target"
     subprocess.run(
         [
             "cargo",
@@ -68,8 +64,9 @@ def swift_objects(products: Path, module: str) -> list[Path]:
         if combined.is_file():
             return [combined]
     objlib = sorted(
-        (path for path in (products / f"{module}.objlib").glob("*.o") if path.is_file()),
-        key=lambda path: path.name,
+        path
+        for path in (products / f"{module}.objlib").glob("*")
+        if path.suffix in OBJECT_SUFFIXES and path.is_file()
     )
     if objlib:
         return objlib
@@ -80,57 +77,148 @@ def swift_objects(products: Path, module: str) -> list[Path]:
     )
 
 
-def build_swift(tree: Path, products: Path, build: Path) -> Path:
+def swift_module_map(products: Path) -> Path:
+    swiftpm = products / "Loom2DAtomics.build" / "module.modulemap"
+    if swiftpm.is_file():
+        return swiftpm
+    intermediates = products.parent.parent / "Intermediates.noindex"
+    platform = products.name.partition("-")[2] or "macosx"
+    candidate = intermediates / f"GeneratedModuleMaps-{platform}" / "Loom2DAtomics.modulemap"
+    if candidate.is_file():
+        return candidate
+    maps = sorted(intermediates.glob("GeneratedModuleMaps*/Loom2DAtomics.modulemap"))
+    if len(maps) == 1:
+        return maps[0]
+    raise ValueError("Specify the path to Loom2DAtomics.modulemap with --swift-module-map")
+
+
+def swift_library(tree: Path, variable: str, name: str) -> list[str | Path]:
+    configured = os.environ.get(variable)
+    directory = Path(configured).resolve() if configured else tree / "rust" / "target" / "release"
+    return ["-L", directory, f"-l{name}"]
+
+
+def build_swift(
+    tree: Path, products: Path, module_map: Path | None, build: Path, build_bench: bool
+) -> Path:
     if not (tree / "Package.swift").is_file():
         raise ValueError(f"{tree} does not contain Loom's Package.swift")
-    sys.path.insert(0, str(tree / "rust/bridge"))
-    import swift_bridge
-
-    objects = []
-    for module in SWIFT_MODULES:
+    physics_include = tree / "rust" / "physics-ffi" / "c" / "include"
+    bridge_include = tree / "rust" / "bridge" / "include"
+    terrain_bridge = (bridge_include / "loom_terrain_particles.h").is_file()
+    shared_physics = (bridge_include / "loom_physics.h").is_file()
+    separate_physics = (physics_include / "module.modulemap").is_file()
+    legacy = not shared_physics and not separate_physics
+    targets = SWIFT_MODULES
+    if legacy:
+        targets += ("LoomWorkers", "Loom2DAtomics")
+        module_map = module_map or swift_module_map(products)
+    if terrain_bridge or shared_physics:
+        targets += ("LoomBridge",)
+    objects: list[Path] = []
+    for module in targets:
         module_objects = swift_objects(products, module)
         if not module_objects:
             raise ValueError(f"No Swift objects for {module} in {products}")
         objects.extend(module_objects)
+    if separate_physics:
+        objects.extend(swift_objects(products, "CLoomPhysics"))
     if sys.platform == "darwin":
         for module in ("LoomAtomic", "LoomCoreAnimationCA", "LoomGlassHosting"):
             objects.extend(swift_objects(products, module))
     modules_dir = products / "Modules"
-    modules = ["-I", modules_dir] if modules_dir.is_dir() else []
-    target = cargo_target(build)
-    cache = build / "modules"
-    output = build / f"swift-compare{EXECUTABLE_SUFFIX}"
-    sources = ["main", "Terrain", "Primitives", "Particles", "Rules", "Rig"]
-    arguments = [
+    compiler_args: list[str | Path] = [
         "-O",
         "-whole-module-optimization",
         "-I",
         products,
-        *modules,
-        *swift_bridge.include(target),
         "-package-name",
-        "Loom",
+        "loom" if sys.platform == "linux" or modules_dir.is_dir() else "Loom",
         "-module-cache-path",
-        cache,
-        *(HERE / "reference" / f"{name}.swift" for name in sources),
-        *objects,
-        *swift_bridge.library(target),
-        "-o",
-        output,
+        build / "modules",
     ]
+    if modules_dir.is_dir():
+        compiler_args.extend(["-I", modules_dir])
+    if module_map is not None:
+        if not module_map.is_file():
+            raise ValueError(f"Swift module map not found: {module_map}")
+        compiler_args.extend(["-Xcc", f"-fmodule-map-file={module_map}"])
+    if separate_physics:
+        compiler_args.extend(["-I", physics_include])
+    if terrain_bridge or shared_physics:
+        compiler_args.extend(["-I", bridge_include])
+    if terrain_bridge:
+        compiler_args.append("-DLOOM_TERRAIN_BRIDGE")
+    link_args: list[str | Path] = [*objects]
+    if separate_physics:
+        link_args.extend(swift_library(tree, "LOOM_PHYSICS_LIBRARY", "loom_physics_ffi"))
+    if shared_physics:
+        if sys.platform == "linux" and os.environ.get("LOOM_HOST_LIBRARY"):
+            link_args.extend(swift_library(tree, "LOOM_HOST_LIBRARY", "loom_gpui"))
+        else:
+            link_args.extend(swift_library(tree, "LOOM_RUST_LIBRARY", "loom_bridge"))
+    elif terrain_bridge:
+        link_args.extend(swift_library(tree, "LOOM_BRIDGE_LIBRARY", "loom_bridge"))
+    if not legacy and sys.platform == "win32":
+        link_args.extend(["-lws2_32", "-luserenv", "-lntdll", "-lbcrypt"])
+        if terrain_bridge or shared_physics:
+            link_args.append("-ldbghelp")
+    output = build / f"swift-compare{EXECUTABLE_SUFFIX}"
+    sources = ("main", "Terrain", "Primitives", "Particles", "Rules", "Rig")
+    probes = (
+        [tree / "Tests" / "Loom3DPortableTests" / "ParticleFlightProbe.swift"]
+        if terrain_bridge
+        else []
+    )
+    run_swiftc(
+        tree,
+        build,
+        [
+            *compiler_args,
+            *(HERE / "reference" / f"{name}.swift" for name in sources),
+            *probes,
+            *link_args,
+            "-o",
+            output,
+        ],
+    )
+    if build_bench:
+        benchmark_crate = tree / "rust" / "terrain-particles" if terrain_bridge else HERE
+        run_swiftc(
+            tree,
+            build,
+            [
+                *compiler_args,
+                "-parse-as-library",
+                benchmark_crate / "reference" / "Bench.swift",
+                *link_args,
+                "-o",
+                build / f"swift-bench{EXECUTABLE_SUFFIX}",
+            ],
+        )
+    return output
+
+
+def run_swiftc(tree: Path, build: Path, arguments: list[str | Path]) -> None:
     compiler = os.environ.get("SWIFTC", "swiftc")
-    if sys.platform == "win32":
+    if sys.platform in {"win32", "darwin"}:
+
+        def quote(argument: str | Path) -> str:
+            if sys.platform == "win32":
+                return subprocess.list2cmdline([str(argument)])
+            escaped = str(argument).replace("\\", "\\\\").replace('"', '\\"')
+            return f'"{escaped}"'
+
         with tempfile.TemporaryDirectory(dir=build, prefix="swiftc-") as directory:
             response = Path(directory) / "args.rsp"
             response.write_text(
-                "".join(subprocess.list2cmdline([str(argument)]) + "\n" for argument in arguments),
+                "".join(quote(argument) + "\n" for argument in arguments),
                 encoding="utf-8",
                 newline="\n",
             )
             subprocess.run([compiler, f"@{response}"], cwd=tree, check=True)
     else:
         subprocess.run([compiler, *arguments], cwd=tree, check=True)
-    return output
 
 
 def capture(binary: Path, args: list[str], output: BinaryIO, label: str) -> None:
@@ -223,8 +311,7 @@ def main() -> int:
     reference.add_argument(
         "--swift-products",
         type=Path,
-        help="directory with release objects from the same Loom checkout, built with @testable support "
-        "(for example, swift test -c release)",
+        help="products directory from swift test -c release in the selected Loom checkout",
     )
     reference.add_argument(
         "--replay",
@@ -237,14 +324,20 @@ def main() -> int:
         "--save", type=Path, metavar="PATH", help="save a verified Swift stream to a new file"
     )
     parser.add_argument(
-        "--swift-tree", type=Path, help="Loom checkout for building the Swift driver"
+        "--swift-tree", type=Path, help="Loom checkout used to build --swift-products"
     )
+    parser.add_argument("--swift-module-map", type=Path, help="path to Loom2DAtomics.modulemap")
     parser.add_argument("--rust", type=Path, help="path to a prebuilt Rust driver")
     parser.add_argument("--build-dir", type=Path, help="reusable build directory")
+    parser.add_argument(
+        "--build-bench", action="store_true", help="also build swift-bench in --build-dir"
+    )
     parser.add_argument("--domain", choices=DOMAINS, help="compare a single domain")
     args = parser.parse_args()
     if args.replay and args.save:
         parser.error("--save cannot be combined with --replay")
+    if args.build_bench and (args.swift_products is None or args.build_dir is None):
+        parser.error("--build-bench requires --swift-products and --build-dir")
     domains = (args.domain,) if args.domain else DOMAINS
     selection = ["--domain", args.domain] if args.domain else []
     try:
@@ -261,7 +354,9 @@ def main() -> int:
                     else build_swift(
                         (args.swift_tree or HERE.parents[1]).resolve(),
                         args.swift_products.resolve(),
+                        args.swift_module_map.resolve() if args.swift_module_map else None,
                         build,
+                        args.build_bench,
                     )
                 )
             rust = args.rust.resolve() if args.rust else build_rust(build)

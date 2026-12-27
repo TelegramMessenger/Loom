@@ -1,4 +1,6 @@
+import CLoomBridge
 import Foundation
+import LoomBridge
 import LoomSIMD
 import LoomCore
 
@@ -161,62 +163,56 @@ extension F3 {
     func clamped(lowerBound: F3, upperBound: F3) -> F3 { simd_min(simd_max(self, lowerBound), upperBound) }
 }
 
+private extension LoomRigVector {
+    init(_ vector: F3) { self.init(x: vector.x, y: vector.y, z: vector.z) }
+    var vector: F3 { F3(x, y, z) }
+}
+
+private extension LoomRigQuaternion {
+    init(_ vector: F4) { self.init(x: vector.x, y: vector.y, z: vector.z, w: vector.w) }
+    var vector: F4 { F4(x, y, z, w) }
+}
+
+private extension LoomRigMatrix {
+    init(_ matrix: M4) {
+        self.init(columns: (.init(matrix[0]), .init(matrix[1]), .init(matrix[2]), .init(matrix[3])))
+    }
+}
+
+private extension LoomRigSpring {
+    init(_ spring: RigSpring) {
+        self.init(stiffness: spring.stiffness, damping: spring.damping, gravity: .init(spring.gravity),
+                  wind: .init(spring.wind), scene_wind: spring.sceneWind ? 1 : 0)
+    }
+}
+
+private extension LoomRigOptionalFloat {
+    init(_ value: Float?) { self.init(value: value ?? 0, present: value == nil ? 0 : 1) }
+}
+
 enum RigMath {
     static let identity = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
 
-    static func translation(_ m: M4) -> F3 { F3(m.columns.3.x, m.columns.3.y, m.columns.3.z) }
+    static func translation(_ matrix: M4) -> F3 { F3(matrix.columns.3.x, matrix.columns.3.y, matrix.columns.3.z) }
 
-    static func rotation(_ m: M4) -> simd_quatf {
-        let x = F3(m.columns.0.x, m.columns.0.y, m.columns.0.z)
-        let y = F3(m.columns.1.x, m.columns.1.y, m.columns.1.z)
-        let z = F3(m.columns.2.x, m.columns.2.y, m.columns.2.z)
-        let lx = simd_length(x), ly = simd_length(y), lz = simd_length(z)
-        guard lx > 1e-8, ly > 1e-8, lz > 1e-8 else { return identity }
-        return simd_normalize(simd_quatf(simd_float3x3(x / lx, y / ly, z / lz)))
+    static func point(_ matrix: M4, _ point: F3) -> F3 {
+        let transformed = matrix * F4(point, 1)
+        return F3(transformed.x, transformed.y, transformed.z)
     }
 
-    static func point(_ m: M4, _ p: F3) -> F3 {
-        let v = m * F4(p, 1)
-        return F3(v.x, v.y, v.z)
+    static func normalized(_ value: F3, _ fallback: F3) -> F3 {
+        let length = simd_length(value)
+        return length > 1e-8 && length.isFinite ? value / length : fallback
     }
 
-    static func direction(_ m: M4, _ d: F3) -> F3 {
-        let v = m * F4(d, 0)
-        return F3(v.x, v.y, v.z)
+    static func fromTo(_ from: F3, _ to: F3) -> simd_quatf {
+        simd_quatf(vector: loom_rig_from_to(.init(from), .init(to)).vector)
     }
 
-    static func normalized(_ v: F3, _ fallback: F3) -> F3 {
-        let l = simd_length(v)
-        return l > 1e-8 && l.isFinite ? v / l : fallback
-    }
-
-    static func fromTo(_ a: F3, _ b: F3) -> simd_quatf {
-        let u = normalized(a, F3(0, 0, 1)), v = normalized(b, F3(0, 0, 1))
-        let d = simd_dot(u, v)
-        if d > 0.999999 { return identity }
-        if d < -0.999999 {
-            var axis = simd_cross(F3(1, 0, 0), u)
-            if simd_length(axis) < 1e-4 { axis = simd_cross(F3(0, 1, 0), u) }
-            return simd_quatf(angle: .pi, axis: simd_normalize(axis))
-        }
-        return simd_quatf(from: u, to: v)
-    }
-
-    static func limited(_ q: simd_quatf, maxAngle: Float) -> simd_quatf {
-        let angle = q.angle
-        guard angle > maxAngle, angle > 1e-6 else { return q }
-        return simd_slerp(identity, q, maxAngle / angle)
-    }
-
-    static func wrap(_ a: Float) -> Float {
-        var x = a.truncatingRemainder(dividingBy: 2 * .pi)
-        if x > .pi { x -= 2 * .pi }
-        if x < -.pi { x += 2 * .pi }
-        return x
-    }
-
-    static func approach(_ dt: Float, rate: Float) -> Float {
-        dt > 0 ? 1 - exp(-dt * rate) : 0
+    static func limited(_ value: simd_quatf, maxAngle: Float) -> simd_quatf {
+        let angle = value.angle
+        guard angle > maxAngle, angle > 1e-6 else { return value }
+        return simd_slerp(identity, value, maxAngle / angle)
     }
 }
 
@@ -257,39 +253,23 @@ final class CharacterRig3D {
 
     private(set) var spec: RigSpec
     private var boundAsset: ObjectIdentifier?
+    private weak var playbackPlayer: AnimationPlayer3D?
+    private var object: LoomBridgeObject?
+    private var springSources: [Int] = []
     private(set) var legs: [Leg] = []
-    private var pelvis = -1
-    private var root = -1
-    private var leanJoint = -1
+    private(set) var chains: [Chain] = []
     private var pelvisOffset: Float = 0
-    private var feetReady = false
-    private var lookJoints: [Int] = []
-    private var lookForward: [F3] = []
-    private var eyeJoints: [Int] = []
-    private var eyeForward: [F3] = []
     private var lookYaw: Float = 0
     private var lookPitch: Float = 0
     private var lookWeight: Float = 0
-    private var lookSettled = false
-    private(set) var chains: [Chain] = []
     private var springClock: Float = 0
     static let springStep: Float = 1 / 120
     static let maxSpringSteps = 8
 
     private(set) var velocity = F3.zero
-    private var framePosition: F3?
-    private var previousFramePosition: F3?
-    private var previousFrameDt: Float = 0
     private(set) var speed: Float = 0
-    private var lastSpeed: Float = 0
-    private var acceleration: Float = 0
     private(set) var moving = false
-    private var managing = false
     private(set) var heading: Float = 0
-    private var headingVelocity: Float = 0
-    private var headingReady = false
-    private var lastNodeYaw: Float = 0
-    private var turnRate: Float = 0
     private(set) var yawOffset: Float = 0
     private var leanRoll: Float = 0
     private var leanPitch: Float = 0
@@ -297,8 +277,12 @@ final class CharacterRig3D {
     private var runClip = -1
     private var idleClip = -1
 
+    private var poseInput: [LoomRigPose] = []
+    private var poseOutput: [LoomRigPose] = []
+    private var hitInput: [LoomRigHit] = []
+
     var instance = M4(diagonal: F4(1, 1, 1, 1))
-    var inverse = M4(diagonal: F4(1, 1, 1, 1))
+    var inverse: M4 { instance.inverse }
     var pendingDt: Float = 0
     var time: Float = 0
     var sceneWind = F3.zero
@@ -311,498 +295,250 @@ final class CharacterRig3D {
 
     func update(spec next: RigSpec) {
         guard next != spec else { return }
+        let springsChanged = next.springs != spec.springs
         let rebind = next.footIK?.feet != spec.footIK?.feet || next.lookAt?.joints != spec.lookAt?.joints || next.lookAt?.eyes != spec.lookAt?.eyes
             || next.springs.map(\.joints) != spec.springs.map(\.joints) || next.locomotion?.walk != spec.locomotion?.walk
             || next.locomotion?.run != spec.locomotion?.run || next.locomotion?.idle != spec.locomotion?.idle || next.locomotion?.leanJoint != spec.locomotion?.leanJoint
         spec = next
-        if rebind { boundAsset = nil }
-        for i in chains.indices where chains[i].source < spec.springs.count { chains[i].spec = spec.springs[chains[i].source] }
+        if rebind {
+            boundAsset = nil
+        } else if springsChanged, boundAsset != nil, let object {
+            let springs = springSources.map { LoomRigSpring(next.springs[$0]) }
+            if withExtendedLifetime(object, { loom_rig_update_springs(object.id, springs, springs.count) == LOOM_BRIDGE_DONE }) {
+                for i in chains.indices { chains[i].spec = next.springs[chains[i].source] }
+            }
+        }
     }
 
     func bind(_ asset: Model3DAsset) {
         let id = ObjectIdentifier(asset)
         guard boundAsset != id else { return }
-        boundAsset = id
+        boundAsset = nil
         legs = []
         chains = []
-        lookJoints = []
-        lookForward = []
-        eyeJoints = []
-        eyeForward = []
-        pelvis = -1
-        root = -1
-        leanJoint = -1
+        springSources = []
         walkClip = -1
         runClip = -1
         idleClip = -1
-        guard let skel = asset.skeleton else { return }
-        let joints = skel.joints
-        func parent(_ j: Int) -> Int { j >= 0 && j < joints.count ? joints[j].parentIndex : -1 }
-        func named(_ name: String) -> Int? { skel.jointIndex(named: name) }
-        func bindRotation(_ j: Int) -> simd_quatf { RigMath.rotation(skel.bindGlobal[j]) }
+
+        let skeleton = asset.skeleton
+        let joints = skeleton?.joints ?? []
+        func named(_ name: String) -> Int? { skeleton?.jointIndex(named: name) }
+        func parent(_ j: Int) -> Int { joints.indices.contains(j) ? joints[j].parentIndex : -1 }
         if let ik = spec.footIK {
-            for name in ik.feet {
+            for name in ik.feet.prefix(RigSpec.maxFeet) {
                 guard let foot = named(name) else { continue }
                 let knee = parent(foot), hip = parent(knee)
                 guard knee >= 0, hip >= 0 else { continue }
-                let ankle = RigMath.translation(skel.bindGlobal[foot]).y
-                legs.append(Leg(foot: foot, knee: knee, hip: hip, name: joints[foot].name, ankle: ankle))
-            }
-            if let first = legs.first { pelvis = parent(first.hip) }
-        }
-        if pelvis < 0 {
-            for name in ["hips", "pelvis", "Hips", "Pelvis", "mixamorig:Hips"] {
-                if let j = named(name) { pelvis = j; break }
+                legs.append(Leg(foot: foot, knee: knee, hip: hip, name: joints[foot].name))
             }
         }
-        if pelvis < 0, let first = skel.order.first { pelvis = first }
-        root = pelvis
-        while root >= 0, parent(root) >= 0 { root = parent(root) }
-        if let loco = spec.locomotion {
+        let pelvisFromLeg = legs.first.map { parent($0.hip) } ?? -1
+        let pelvis = pelvisFromLeg >= 0 ? pelvisFromLeg :
+            (["hips", "pelvis", "Hips", "Pelvis", "mixamorig:Hips"].lazy.compactMap(named).first ?? skeleton?.order.first ?? -1)
+        var root = pelvis
+        while parent(root) >= 0 { root = parent(root) }
+        var lean = -1
+        if let loco = spec.locomotion, skeleton != nil {
             walkClip = asset.clipIndexByName[loco.walk] ?? -1
             runClip = loco.run.flatMap { asset.clipIndexByName[$0] } ?? -1
             idleClip = loco.idle.flatMap { asset.clipIndexByName[$0] } ?? -1
-            if let name = loco.leanJoint, let j = named(name) {
-                leanJoint = j
-            } else {
-                for name in ["spine_1", "spine", "spine1", "Spine", "chest", "torso", "mixamorig:Spine"] {
-                    if let j = named(name) { leanJoint = j; break }
-                }
-                if leanJoint < 0 { leanJoint = pelvis }
-            }
+            let spine = ["spine_1", "spine", "spine1", "Spine", "chest", "torso", "mixamorig:Spine"]
+            lean = loco.leanJoint.flatMap(named) ?? spine.lazy.compactMap(named).first ?? pelvis
         }
-        if let look = spec.lookAt {
-            for name in look.joints.reversed() {
-                guard let j = named(name) else { continue }
-                lookJoints.append(j)
-                lookForward.append(bindRotation(j).inverse.act(F3(0, 0, 1)))
-            }
-            for name in look.eyes {
-                guard let j = named(name) else { continue }
-                eyeJoints.append(j)
-                eyeForward.append(bindRotation(j).inverse.act(F3(0, 0, 1)))
-            }
-        }
-        for (source, s) in spec.springs.enumerated() {
-            var list: [Int] = []
-            for name in s.joints {
+        let look = spec.lookAt?.joints.prefix(RigSpec.maxLookJoints).reversed().compactMap(named) ?? []
+        let eyes = spec.lookAt?.eyes.prefix(2).compactMap(named) ?? []
+        var paths: [[Int]] = []
+        for (source, spring) in spec.springs.prefix(RigSpec.maxChains).enumerated() {
+            var path: [Int] = []
+            for name in spring.joints.prefix(RigSpec.maxChainJoints) {
                 guard let j = named(name) else { break }
-                if let last = list.last, parent(j) != last { break }
-                list.append(j)
+                if let last = path.last, parent(j) != last { break }
+                path.append(j)
             }
-            guard list.count >= 2 else { continue }
-            var axes: [F3] = []
-            var lengths: [Float] = []
-            for k in 0 ..< list.count - 1 {
-                let offset = joints[list[k + 1]].bindTranslation
-                let length = simd_length(offset)
-                guard length > 1e-5 else { break }
-                axes.append(offset / length)
-                lengths.append(length)
+            if path.count >= 2 {
+                paths.append(path)
+                springSources.append(source)
             }
-            guard !axes.isEmpty else { continue }
-            chains.append(Chain(joints: Array(list.prefix(axes.count + 1)), axes: axes, lengths: lengths, spec: s, source: source))
+        }
+        let binding = LoomRigBinding(pelvis: Int32(pelvis), root: Int32(root), lean_joint: Int32(lean),
+                                     foot_count: UInt32(legs.count), look_count: UInt32(look.count), eye_count: UInt32(eyes.count))
+        let encodedJoints = joints.map { joint in
+            LoomRigJoint(parent: Int32(joint.parentIndex),
+                         pose: .init(translation: .init(joint.bindTranslation), rotation: .init(joint.bindRotation), scale: .init(joint.bindScale)))
+        }
+        let indices = legs.map { UInt32($0.foot) } + look.map(UInt32.init) + eyes.map(UInt32.init) + paths.flatMap { $0.map(UInt32.init) }
+        let springs = zip(paths, springSources).map { path, source in
+            LoomRigSpringInput(joint_count: UInt32(path.count), spring: .init(spec.springs[source]))
+        }
+        let didBind: Bool
+        if let object {
+            didBind = withExtendedLifetime(object) {
+                loom_rig_rebind(object.id, binding, encodedJoints, encodedJoints.count, indices, indices.count, springs, springs.count)
+            } == LOOM_BRIDGE_DONE
+        } else {
+            let answer = loom_rig_make(binding, encodedJoints, encodedJoints.count, indices, indices.count, springs, springs.count)
+            object = try? LoomBridgeObject(answer)
+            didBind = object != nil
+        }
+        guard didBind, let object, readBindings(object) else {
+            legs = []
+            pendingDt = 0
+            active = false
+            return
         }
         pelvisOffset = 0
-        feetReady = false
-        lookSettled = false
         springClock = 0
+        poseOutput = [LoomRigPose](repeating: .init(), count: joints.count)
+        poseInput.reserveCapacity(joints.count)
+        boundAsset = id
+    }
+
+    private func readBindings(_ object: LoomBridgeObject) -> Bool {
+        var bindings = [LoomRigSpringBinding](repeating: .init(), count: RigSpec.maxChains)
+        let state = withExtendedLifetime(object) { loom_rig_spring_bindings(object.id, &bindings, bindings.count) }
+        guard state == LOOM_BRIDGE_DONE else { return false }
+        for binding in bindings where binding.link_count > 0 {
+            let source = springSources[Int(binding.source)]
+            let l = binding.links
+            let links = Array([l.0, l.1, l.2, l.3, l.4, l.5, l.6, l.7, l.8, l.9, l.10].prefix(Int(binding.link_count)))
+            chains.append(Chain(joints: links.map { Int($0.joint) } + [Int(binding.end)], axes: links.map { $0.axis.vector },
+                                lengths: links.map(\.length), spec: spec.springs[source], source: source))
+        }
+        return true
     }
 
     func step(node: RigNode3D, player: AnimationPlayer3D, dt: Float, docClip: String?) {
         bind(player.asset)
         instance = node.instance
-        inverse = node.instance.inverse
-        pendingDt += dt
-        if let loco = spec.locomotion {
-            stepLocomotion(loco, node: node, player: player, dt: dt, docClip: docClip)
-        } else {
-            releaseLocomotion(speed: node.speed, player: player)
+        if let object, boundAsset == ObjectIdentifier(player.asset) {
+            pendingDt += dt
+            stepLocomotion(object, node: node, player: player, dt: dt, docClip: docClip)
         }
         player.markPoseDirty()
         player.evaluatePose()
     }
 
     func releaseLocomotion(speed: Float?, player: AnimationPlayer3D) {
-        guard managing else { return }
-        managing = false
-        player.setLocomotionBlend(clip: -1, weight: 0)
-        player.setSpeed(speed ?? 1)
+        guard let object, playbackPlayer === player else { return }
+        let playback = withExtendedLifetime(object) { loom_rig_release_locomotion(object.id, .init(speed)) }
+        updatePlayback(playback, player: player)
     }
 
-    private func nodeYaw() -> Float {
-        let f = RigMath.direction(instance, F3(0, 0, 1))
-        return atan2(f.x, f.z)
+    private func stepLocomotion(_ object: LoomBridgeObject, node: RigNode3D, player: AnimationPlayer3D, dt: Float, docClip: String?) {
+        let loco = spec.locomotion
+        let managed = docClip == nil || docClip == loco?.walk || docClip == loco?.run || docClip == loco?.idle
+        let input = LoomRigLocomotion(position: .init(node.position), instance: .init(instance), dt: dt,
+                                      walk_speed: loco?.speeds.x ?? 0, run_speed: loco?.speeds.y ?? 0,
+                                      lean: loco?.lean ?? 0, turn: loco?.turn ?? 0, playback_speed: .init(node.speed),
+                                      walk_duration: .init(walkClip >= 0 ? player.asset.clips[walkClip].duration : nil),
+                                      run_duration: .init(runClip >= 0 ? player.asset.clips[runClip].duration : nil),
+                                      enabled: loco == nil ? 0 : 1, face: loco?.face == true ? 1 : 0,
+                                      managed: managed ? 1 : 0, idle_available: idleClip >= 0 ? 1 : 0)
+        let output = withExtendedLifetime(object) { loom_rig_step_locomotion(object.id, input) }
+        guard output.state == LOOM_BRIDGE_DONE else { return }
+        velocity = output.velocity.vector
+        speed = output.speed
+        moving = output.moving != 0
+        heading = output.heading
+        yawOffset = output.yaw_offset
+        leanRoll = output.lean_roll
+        leanPitch = output.lean_pitch
+        if output.playback.changed != 0 { playbackPlayer = player }
+        updatePlayback(output.playback, player: player)
     }
 
-    private func stepLocomotion(_ loco: RigLocomotion, node: RigNode3D, player: AnimationPlayer3D, dt: Float, docClip: String?) {
-        let position = node.position
-        let yaw = nodeYaw()
-        if dt > 0 {
-            var measured = F3.zero
-            if let a = previousFramePosition, let b = framePosition, previousFrameDt > 0,
-               simd_length(b - a) < max(5, loco.speeds.y * previousFrameDt * 4) {
-                measured = (b - a) / previousFrameDt
+    private func updatePlayback(_ playback: LoomRigPlayback, player: AnimationPlayer3D) {
+        guard playback.changed != 0 else { return }
+        if playback.walk != 0 {
+            if player.clipIndex != walkClip || !player.playing, let loco = spec.locomotion {
+                player.play(clip: loco.walk, loop: true, blend: loco.blend)
             }
-            previousFramePosition = framePosition
-            previousFrameDt = dt
-            framePosition = position
-            measured.y = 0
-            velocity += (measured - velocity) * RigMath.approach(dt, rate: 10)
-            let newSpeed = simd_length(SIMD2<Float>(velocity.x, velocity.z))
-            acceleration += ((newSpeed - lastSpeed) / dt - acceleration) * RigMath.approach(dt, rate: 6)
-            lastSpeed = newSpeed
-            speed = newSpeed
-            if headingReady {
-                let rate = RigMath.wrap(yaw - lastNodeYaw) / dt
-                turnRate += (max(-20, min(20, rate)) - turnRate) * RigMath.approach(dt, rate: 8)
-            }
+            player.setLocomotionBlend(clip: runClip, weight: playback.run_weight)
         } else {
-            framePosition = position
-        }
-        lastNodeYaw = yaw
-        let walkSpeed = loco.speeds.x, runSpeed = loco.speeds.y
-        let start = max(0.08, walkSpeed * 0.2), stop = start * 0.5
-        moving = moving ? speed > stop : speed > start
-        let managed = docClip == nil || docClip == loco.walk || docClip == loco.run || docClip == loco.idle
-        if managed && walkClip >= 0 {
-            managing = true
-            if moving {
-                if player.clipIndex != walkClip || !player.playing {
-                    player.play(clip: loco.walk, loop: true, blend: loco.blend)
-                }
-                let w = runClip >= 0 ? smoothstep(walkSpeed, runSpeed, speed) : 0
-                player.setLocomotionBlend(clip: runClip, weight: w)
-                let walkDuration = player.asset.clips[walkClip].duration
-                let runDuration = runClip >= 0 ? player.asset.clips[runClip].duration : walkDuration
-                let cycle = walkSpeed * walkDuration * (1 - w) + runSpeed * runDuration * w
-                let rate = cycle > 1e-4 ? walkDuration * speed / cycle : 1
-                player.setSpeed(max(0.2, min(4, rate)))
-            } else {
-                player.setLocomotionBlend(clip: -1, weight: 0)
-                if idleClip >= 0 {
-                    if player.clipIndex != idleClip { player.play(clip: loco.idle ?? "", loop: true, blend: loco.blend) }
-                    player.setSpeed(1)
-                } else {
-                    player.setSpeed(0)
-                }
-            }
-        } else {
-            releaseLocomotion(speed: node.speed, player: player)
-        }
-        if !headingReady {
-            heading = yaw
-            headingVelocity = 0
-            headingReady = true
-        }
-        let target = loco.face && moving && speed > start ? atan2(velocity.x, velocity.z) : (loco.face ? heading : yaw)
-        if dt > 0 {
-            let omega = loco.turn
-            var remaining = dt
-            while remaining > 1e-6 {
-                let h = min(remaining, 1 / 120)
-                let diff = RigMath.wrap(target - heading)
-                headingVelocity += (omega * omega * diff - 2 * omega * headingVelocity) * h
-                heading = RigMath.wrap(heading + headingVelocity * h)
-                remaining -= h
+            player.setLocomotionBlend(clip: -1, weight: 0)
+            if playback.idle != 0, player.clipIndex != idleClip, let idle = spec.locomotion?.idle {
+                player.play(clip: idle, loop: true, blend: spec.locomotion?.blend ?? 0)
             }
         }
-        yawOffset = loco.face ? RigMath.wrap(heading - yaw) : 0
-        let turning = loco.face ? headingVelocity : turnRate
-        let roll = max(-0.26, min(0.26, -turning * speed * 0.07 * loco.lean))
-        let pitch = max(-0.2, min(0.2, (acceleration * 0.045 + speed * 0.025) * loco.lean))
-        let k = dt > 0 ? RigMath.approach(dt, rate: 7) : 0
-        leanRoll += (roll - leanRoll) * k
-        leanPitch += (pitch - leanPitch) * k
-    }
-
-    private func smoothstep(_ a: Float, _ b: Float, _ x: Float) -> Float {
-        let t = max(0, min(1, (x - a) / max(b - a, 1e-4)))
-        return t * t * (3 - 2 * t)
-    }
-
-    private func parentRotation(_ player: AnimationPlayer3D, _ j: Int) -> simd_quatf {
-        guard let skel = player.asset.skeleton else { return RigMath.identity }
-        let p = skel.joints[j].parentIndex
-        return p >= 0 ? RigMath.rotation(player.globalPose[p]) : RigMath.identity
-    }
-
-    private func setGlobalRotation(_ player: AnimationPlayer3D, _ j: Int, _ q: simd_quatf, parent: simd_quatf? = nil) {
-        let local = simd_normalize((parent ?? parentRotation(player, j)).inverse * q)
-        player.localR[j] = local.vector
-    }
-
-    private func rotateGlobal(_ player: AnimationPlayer3D, _ j: Int, by dq: simd_quatf) {
-        let current = RigMath.rotation(player.globalPose[j])
-        setGlobalRotation(player, j, simd_normalize(dq * current))
-    }
-
-    private func translateGlobal(_ player: AnimationPlayer3D, _ j: Int, by delta: F3) {
-        guard let skel = player.asset.skeleton else { return }
-        let p = skel.joints[j].parentIndex
-        let local = p >= 0 ? RigMath.direction(player.globalPose[p].inverse, delta) : delta
-        player.localT[j] += local
+        player.setSpeed(playback.speed)
     }
 
     func apply(to player: AnimationPlayer3D) {
-        guard let skel = player.asset.skeleton, boundAsset == ObjectIdentifier(player.asset) else { return }
+        guard player.asset.skeleton != nil, boundAsset == ObjectIdentifier(player.asset) else { return }
         let dt = pendingDt
         pendingDt = 0
-        var settled = true
-        if spec.locomotion != nil {
-            if root >= 0, abs(yawOffset) > 1e-5 {
-                rotateGlobal(player, root, by: simd_quatf(angle: yawOffset, axis: F3(0, 1, 0)))
-                player.composeGlobals(from: root)
+        guard let object else { return }
+        let frame = preparePose(player, dt: dt)
+        let result: LoomRigResult
+        if let probe, !legs.isEmpty, (spec.footIK?.weight ?? 0) > 0 {
+            let output = withExtendedLifetime(object) { loom_rig_prepare(object.id, frame, poseInput, poseInput.count) }
+            guard output.state == LOOM_BRIDGE_DONE else { return }
+            let q = output.queries
+            hitInput.removeAll(keepingCapacity: true)
+            for query in [q.0, q.1, q.2, q.3].prefix(Int(output.count)) {
+                let hit = probe(query.x, query.z, query.top, query.bottom)
+                hitInput.append(LoomRigHit(height: hit?.height ?? 0, normal: .init(hit?.normal ?? .zero), present: hit == nil ? 0 : 1))
             }
-            if leanJoint >= 0, abs(leanRoll) > 1e-5 || abs(leanPitch) > 1e-5 {
-                let facing = simd_quatf(angle: yawOffset, axis: F3(0, 1, 0))
-                let forward = facing.act(F3(0, 0, 1)), side = facing.act(F3(1, 0, 0))
-                rotateGlobal(player, leanJoint, by: simd_quatf(angle: leanRoll, axis: forward) * simd_quatf(angle: leanPitch, axis: side))
-                player.composeGlobals(from: leanJoint)
-            }
-            if moving || abs(headingVelocity) > 0.01 || abs(leanRoll) > 0.002 || abs(leanPitch) > 0.002 { settled = false }
+            result = withExtendedLifetime(object) { loom_rig_finish(object.id, hitInput, hitInput.count, &poseOutput, poseOutput.count) }
+        } else {
+            result = withExtendedLifetime(object) { loom_rig_apply(object.id, frame, poseInput, poseInput.count, &poseOutput, poseOutput.count) }
         }
-        if let ik = spec.footIK, !legs.isEmpty, ik.weight > 0 {
-            if !solveFeet(ik, player: player, skel: skel, dt: dt) { settled = false }
-        }
-        if let look = spec.lookAt, !lookJoints.isEmpty {
-            if !solveLook(look, player: player, dt: dt) { settled = false }
-        }
-        if !chains.isEmpty {
-            if !solveSprings(player: player, dt: dt) { settled = false }
-        }
-        active = !settled
+        if result.state == LOOM_BRIDGE_DONE { readPose(result, player, dt: dt) }
     }
 
-    private func solveFeet(_ ik: RigFootIK, player: AnimationPlayer3D, skel: Skeleton3D, dt: Float) -> Bool {
-        let k = dt > 0 ? RigMath.approach(dt, rate: 16) : 0
-        var animated: [F3] = []
-        var footRotations: [simd_quatf] = []
-        var lowest: Float = .greatestFiniteMagnitude
-        var settled = true
-        for i in legs.indices {
-            let foot = RigMath.translation(player.globalPose[legs[i].foot])
-            animated.append(foot)
-            footRotations.append(RigMath.rotation(player.globalPose[legs[i].foot]))
-            let footWorld = RigMath.point(instance, foot)
-            let flat = RigMath.point(instance, F3(foot.x, 0, foot.z)).y
-            let hipWorld = RigMath.point(instance, RigMath.translation(player.globalPose[legs[i].hip]))
-            var offset: Float = legs[i].offset
-            var normal = legs[i].normal
-            if let probe {
-                offset = 0
-                normal = F3(0, 1, 0)
-                if let hit = probe(footWorld.x, footWorld.z, max(hipWorld.y, flat + ik.maxStep) + 0.05, flat - ik.maxStep * 2 - 0.05) {
-                    offset = max(-ik.maxStep, min(ik.maxStep, hit.height - flat)) * ik.weight
-                    normal = RigMath.normalized(RigMath.direction(inverse, hit.normal), F3(0, 1, 0))
-                    if normal.y < 0 { normal = -normal }
-                }
-            }
-            if !legs[i].settled {
-                legs[i].offset = offset
-                legs[i].normal = normal
-                legs[i].settled = true
-            } else if dt > 0 {
-                legs[i].offset += (offset - legs[i].offset) * k
-                legs[i].normal = RigMath.normalized(legs[i].normal + (normal - legs[i].normal) * k, F3(0, 1, 0))
-            }
-            if abs(offset - legs[i].offset) > 0.002 { settled = false }
-            lowest = min(lowest, legs[i].offset)
+    private func preparePose(_ player: AnimationPlayer3D, dt: Float) -> LoomRigFrame {
+        let ik = spec.footIK
+        let look = spec.lookAt
+        poseInput.removeAll(keepingCapacity: true)
+        for joint in player.localT.indices {
+            poseInput.append(LoomRigPose(translation: .init(player.localT[joint]), rotation: .init(player.localR[joint]),
+                                         scale: .init(player.localS[joint])))
         }
-        let pelvisTarget = lowest.isFinite ? lowest : 0
-        if !feetReady {
-            pelvisOffset = pelvisTarget
-            feetReady = true
-        } else if dt > 0 {
-            pelvisOffset += (pelvisTarget - pelvisOffset) * k
-        }
-        if abs(pelvisTarget - pelvisOffset) > 0.002 { settled = false }
-        if pelvis >= 0, abs(pelvisOffset) > 1e-6 {
-            translateGlobal(player, pelvis, by: RigMath.direction(inverse, F3(0, pelvisOffset, 0)))
-            player.composeGlobals(from: pelvis)
-        }
-        let facing = simd_quatf(angle: yawOffset, axis: F3(0, 1, 0))
-        let kneeHint = facing.act(F3(0, 0, 1))
-        let maxTilt = ik.tilt * .pi / 180
-        for i in legs.indices {
-            let leg = legs[i]
-            let targetWorld = RigMath.point(instance, animated[i]) + F3(0, leg.offset, 0)
-            let target = RigMath.point(inverse, targetWorld)
-            solveTwoBone(player, hip: leg.hip, knee: leg.knee, foot: leg.foot, target: target, hint: kneeHint)
-            player.composeGlobals(from: leg.hip)
-            if ik.align {
-                let up = F3(0, 1, 0)
-                let tilt = RigMath.limited(RigMath.fromTo(up, leg.normal), maxAngle: maxTilt * ik.weight)
-                setGlobalRotation(player, leg.foot, simd_normalize(tilt * footRotations[i]))
-                player.composeGlobals(from: leg.foot)
-            }
-            if ik.events || ik.dust != nil {
-                let footWorld = RigMath.point(instance, RigMath.translation(player.globalPose[leg.foot]))
-                let height = footWorld.y
-                let ground = RigMath.point(instance, F3(animated[i].x, 0, animated[i].z)).y + leg.offset
-                let rest = abs(RigMath.direction(instance, F3(0, leg.ankle, 0)).y)
-                let lift = height - ground - rest
-                let threshold = max(0.015, rest * 0.25)
-                if legs[i].contact {
-                    if lift > threshold * 2 { legs[i].contact = false }
-                } else if lift < threshold {
-                    legs[i].contact = true
-                    if moving && dt > 0 && ik.events && player.pendingEvents.count < 16 {
-                        player.pendingEvents.append(("footstep", leg.name))
-                    }
-                    if moving && dt > 0 && ik.dust != nil && footsteps.count < 8 {
-                        footsteps.append(F3(footWorld.x, ground, footWorld.z))
-                    }
-                }
-            }
-        }
-        return settled
+        return LoomRigFrame(instance: .init(instance), dt: dt, time: time, scene_wind: .init(sceneWind),
+                            look_target: .init(lookTarget ?? .zero),
+                            foot_ik: .init(weight: ik?.weight ?? 0, max_step: ik?.maxStep ?? 0, tilt: ik?.tilt ?? 0,
+                                           enabled: ik == nil ? 0 : 1, align: ik?.align == true ? 1 : 0,
+                                           track_contact: ik?.events == true || ik?.dust != nil ? 1 : 0),
+                            look: .init(weight: look?.weight ?? 0, smoothing: look?.smoothing ?? 0,
+                                        yaw_limit: look?.limits.x ?? 0, pitch_limit: look?.limits.y ?? 0, enabled: look == nil ? 0 : 1),
+                            has_look_target: lookTarget == nil ? 0 : 1)
     }
 
-    private func solveTwoBone(_ player: AnimationPlayer3D, hip: Int, knee: Int, foot: Int, target: F3, hint: F3) {
-        let a = RigMath.translation(player.globalPose[hip])
-        let b = RigMath.translation(player.globalPose[knee])
-        let c = RigMath.translation(player.globalPose[foot])
-        let lab = simd_length(b - a), lcb = simd_length(c - b)
-        guard lab > 1e-5, lcb > 1e-5 else { return }
-        let eps: Float = 1e-3
-        let lat = max(eps, min(simd_length(target - a), lab + lcb - eps))
-        let ac = RigMath.normalized(c - a, F3(0, -1, 0))
-        let ab = RigMath.normalized(b - a, F3(0, -1, 0))
-        let ba = RigMath.normalized(a - b, F3(0, 1, 0))
-        let bc = RigMath.normalized(c - b, F3(0, -1, 0))
-        let at = RigMath.normalized(target - a, ac)
-        let acAb0 = acos(max(-1, min(1, simd_dot(ac, ab))))
-        let baBc0 = acos(max(-1, min(1, simd_dot(ba, bc))))
-        let acAt0 = acos(max(-1, min(1, simd_dot(ac, at))))
-        let acAb1 = acos(max(-1, min(1, (lcb * lcb - lab * lab - lat * lat) / (-2 * lab * lat))))
-        let baBc1 = acos(max(-1, min(1, (lat * lat - lab * lab - lcb * lcb) / (-2 * lab * lcb))))
-        var bend = simd_cross(ac, ab)
-        if simd_length(bend) < 0.05 { bend = simd_cross(ac, hint) }
-        let axis0 = RigMath.normalized(bend, F3(1, 0, 0))
-        let axis1 = RigMath.normalized(simd_cross(ac, at), axis0)
-        let aInverse = RigMath.rotation(player.globalPose[hip]).inverse
-        let bInverse = RigMath.rotation(player.globalPose[knee]).inverse
-        let r0 = simd_quatf(angle: acAb1 - acAb0, axis: aInverse.act(axis0))
-        let r1 = simd_quatf(angle: baBc1 - baBc0, axis: bInverse.act(axis0))
-        let r2 = acAt0 > 1e-6 ? simd_quatf(angle: acAt0, axis: aInverse.act(axis1)) : RigMath.identity
-        player.localR[hip] = simd_normalize(simd_quatf(vector: player.localR[hip]) * r0 * r2).vector
-        player.localR[knee] = simd_normalize(simd_quatf(vector: player.localR[knee]) * r1).vector
-    }
-
-    private func solveLook(_ look: RigLookAt, player: AnimationPlayer3D, dt: Float) -> Bool {
-        guard let head = lookJoints.last else { return true }
-        let facing = simd_quatf(angle: yawOffset, axis: F3(0, 1, 0))
-        var yaw: Float = 0, pitch: Float = 0, want: Float = 0
-        if let targetWorld = lookTarget {
-            let headPosition = RigMath.translation(player.globalPose[head])
-            let local = facing.inverse.act(RigMath.normalized(RigMath.point(inverse, targetWorld) - headPosition, F3(0, 0, 1)))
-            let rawYaw = atan2(local.x, local.z)
-            let rawPitch = asin(max(-1, min(1, local.y)))
-            let yawLimit = look.limits.x * .pi / 180, pitchLimit = look.limits.y * .pi / 180
-            yaw = max(-yawLimit, min(yawLimit, rawYaw))
-            pitch = max(-pitchLimit, min(pitchLimit, rawPitch))
-            let beyond = max(0, abs(rawYaw) - yawLimit - 0.5)
-            want = look.weight * max(0, 1 - beyond / 0.6)
-        }
-        if !lookSettled || look.smoothing <= 0 {
-            lookYaw = yaw
-            lookPitch = pitch
-            lookWeight = want
-            lookSettled = true
-        } else if dt > 0 {
-            let k = RigMath.approach(dt, rate: 1 / max(look.smoothing, 0.01))
-            lookYaw += (yaw - lookYaw) * k
-            lookPitch += (pitch - lookPitch) * k
-            lookWeight += (want - lookWeight) * k
-        }
-        let settled = abs(yaw - lookYaw) < 0.002 && abs(pitch - lookPitch) < 0.002 && abs(want - lookWeight) < 0.002
-        guard lookWeight > 1e-4 else { return settled }
-        let direction = facing.act(F3(sin(lookYaw) * cos(lookPitch), sin(lookPitch), cos(lookYaw) * cos(lookPitch)))
-        let count = lookJoints.count
-        for (k, j) in lookJoints.enumerated() {
-            let share = lookWeight / Float(count - k)
-            let current = RigMath.rotation(player.globalPose[j]).act(lookForward[k])
-            let q = RigMath.fromTo(current, direction)
-            rotateGlobal(player, j, by: simd_slerp(RigMath.identity, q, share))
-            player.composeGlobals(from: j)
-        }
-        let yawLimit = look.limits.x * .pi / 180
-        for (k, j) in eyeJoints.enumerated() {
-            let current = RigMath.rotation(player.globalPose[j]).act(eyeForward[k])
-            let q = RigMath.limited(RigMath.fromTo(current, direction), maxAngle: min(yawLimit, 0.6))
-            rotateGlobal(player, j, by: simd_slerp(RigMath.identity, q, lookWeight))
-        }
-        for j in eyeJoints { player.composeGlobals(from: j) }
-        return settled
-    }
-
-    private func solveSprings(player: AnimationPlayer3D, dt: Float) -> Bool {
-        var settled = true
-        let animatedLocal = player.localR
-        var steps = 0
-        if dt > 0.5 {
-            for i in chains.indices { chains[i].tails = [] }
-        } else if dt > 0 {
-            springClock += dt
-            steps = min(Self.maxSpringSteps, Int(springClock / Self.springStep))
-            springClock -= Float(steps) * Self.springStep
-            if springClock > Self.springStep { springClock = 0 }
-        }
-        for c in chains.indices {
-            var chain = chains[c]
-            let rootNow = RigMath.point(instance, RigMath.translation(player.globalPose[chain.joints[0]]))
-            if chain.tails.count != chain.axes.count {
-                chain.tails = []
-                for k in 0 ..< chain.axes.count {
-                    chain.tails.append(RigMath.point(instance, RigMath.translation(player.globalPose[chain.joints[k + 1]])))
-                }
-                chain.previous = chain.tails
-                chain.rootWorld = rootNow
+    private func readPose(_ result: LoomRigResult, _ player: AnimationPlayer3D, dt: Float) {
+        active = result.active != 0
+        pelvisOffset = result.pelvis_offset
+        lookYaw = result.look_yaw
+        lookPitch = result.look_pitch
+        lookWeight = result.look_weight
+        springClock = result.spring_clock
+        let l = result.legs
+        for (i, leg) in zip(legs.indices, [l.0, l.1, l.2, l.3]) {
+            legs[i].offset = leg.offset
+            legs[i].normal = leg.normal.vector
+            legs[i].ankle = leg.ankle
+            legs[i].contact = leg.contact != 0
+            legs[i].settled = leg.settled != 0
+            if moving, dt > 0, leg.has_landed != 0, let ik = spec.footIK {
+                if ik.events, player.pendingEvents.count < 16 { player.pendingEvents.append(("footstep", legs[i].name)) }
+                if ik.dust != nil, footsteps.count < 8 { footsteps.append(leg.landed.vector) }
             }
-            let rootThen = chain.rootWorld
-            let spec = chain.spec
-            let wind = spec.sceneWind ? sceneWind : spec.wind
-            for s in 0 ..< steps {
-                let lag = (rootThen - rootNow) * (1 - Float(s + 1) / Float(steps))
-                let t = time - Float(steps - s - 1) * Self.springStep
-                let gust: Float = 0.7 + 0.3 * sin(t * 1.7 + Float(c) * 1.3) * sin(t * 0.63 + 0.4)
-                let h = Self.springStep
-                for k in 0 ..< chain.axes.count {
-                    let j = chain.joints[k]
-                    let head = RigMath.point(instance, RigMath.translation(player.globalPose[j])) + lag
-                    let parent = parentRotation(player, j), animatedGlobal = parent * simd_quatf(vector: animatedLocal[j])
-                    let restModel = animatedGlobal.act(chain.axes[k])
-                    let rest = RigMath.normalized(RigMath.direction(instance, restModel), F3(0, -1, 0))
-                    let length = simd_length(RigMath.direction(instance, restModel * chain.lengths[k]))
-                    let tail = chain.tails[k]
-                    var next = tail + (tail - chain.previous[k]) * (1 - spec.damping)
-                    next += rest * spec.stiffness * h + (spec.gravity + wind * gust) * h
-                    next = head + RigMath.normalized(next - head, rest) * length
-                    chain.previous[k] = tail
-                    chain.tails[k] = next
-                    let wanted = RigMath.normalized(RigMath.direction(inverse, next - head), restModel)
-                    setGlobalRotation(player, j, simd_normalize(RigMath.fromTo(restModel, wanted) * animatedGlobal), parent: parent)
-                    if k + 1 < chain.axes.count { player.composeGlobals(chain.joints[k ... k + 1]) }
-                }
-            }
-            if steps == 0 {
-                for k in 0 ..< chain.axes.count {
-                    let j = chain.joints[k]
-                    let head = RigMath.point(instance, RigMath.translation(player.globalPose[j]))
-                    let parent = parentRotation(player, j), animatedGlobal = parent * simd_quatf(vector: animatedLocal[j])
-                    let restModel = animatedGlobal.act(chain.axes[k])
-                    let wanted = RigMath.normalized(RigMath.direction(inverse, chain.tails[k] - head), restModel)
-                    setGlobalRotation(player, j, simd_normalize(RigMath.fromTo(restModel, wanted) * animatedGlobal), parent: parent)
-                    if k + 1 < chain.axes.count { player.composeGlobals(chain.joints[k ... k + 1]) }
-                }
-            }
-            player.composeGlobals(from: chain.joints[0])
-            chain.rootWorld = rootNow
-            for k in chain.tails.indices where simd_length(chain.tails[k] - chain.previous[k]) > 0.0005 { settled = false }
-            if simd_length(wind) > 1e-4 { settled = false }
-            chains[c] = chain
         }
-        return settled
+        for (i, pose) in poseOutput.enumerated() {
+            player.localT[i] = pose.translation.vector
+            player.localR[i] = pose.rotation.vector
+        }
+        player.composeGlobals()
+        let c = result.chains
+        for (i, chain) in zip(chains.indices, [c.0, c.1, c.2, c.3, c.4, c.5, c.6, c.7]) {
+            chains[i].rootWorld = chain.root.vector
+            chains[i].tails.removeAll(keepingCapacity: true)
+            chains[i].previous.removeAll(keepingCapacity: true)
+            let l = chain.links
+            for link in [l.0, l.1, l.2, l.3, l.4, l.5, l.6, l.7, l.8, l.9, l.10].prefix(Int(chain.link_count)) {
+                chains[i].tails.append(link.tail.vector)
+                chains[i].previous.append(link.previous.vector)
+            }
+        }
     }
 }

@@ -1,68 +1,8 @@
+@testable import Loom3D
 import Foundation
 import LoomSIMD
 
-extension EmitterInstance3D {
-    func corners(in view: SceneView3D, facing: F3?) -> (F3, F3, F3, F3) {
-        let center = F3(place.x, place.y, place.z)
-        let trail = F3(motion.x, motion.y, motion.z)
-        var across = view.right, along = view.up, tail = F3.zero
-        if simd_dot(trail, trail) > 1e-12 {
-            let back = simd_cross(across, along)
-            let axis = facing ?? trail, side = simd_cross(back, axis)
-            across = simd_dot(side, side) > 1e-6 * simd_dot(axis, axis) ? simd_normalize(side) : -view.right
-            along = simd_cross(across, back)
-            tail = facing.map { $0 * simd_length(trail) } ?? trail
-        } else {
-            if let n = facing {
-                let reference = abs(n.z) < 0.999 ? F3(0, 0, -1) : F3(-1, 0, 0)
-                along = simd_normalize(reference - n * simd_dot(reference, n))
-                across = simd_cross(along, n)
-            }
-            let c = cos(motion.w), s = sin(motion.w)
-            (across, along) = (across * c + along * s, along * c - across * s)
-        }
-        let dx = across * place.w, dy = along * place.w
-        let lower = center - dy, upper = center + dy + tail
-        return (lower - dx, lower + dx, upper - dx, upper + dx)
-    }
-}
-
-struct RasterEmission3D {
-    let sprite: SceneSprite3D
-    let extra: F4
-    let color: F4
-    let additive: Bool
-    let linear: Bool
-}
-
-struct RasterSpriteBrush3D {
-    private let paint: SpritePaint3D?
-    private let blending: SpriteBlend3D
-    private let u: F3
-    private let v: F3
-
-    init(_ frame: RasterFrame3D, _ t: RasterTriangle3D) {
-        let emission = frame.emissions[Int(t.surface)]
-        let a = frame.vertices[Int(t.a)], b = frame.vertices[Int(t.b)], c = frame.vertices[Int(t.c)]
-        u = F3(a.uv.x, b.uv.x, c.uv.x)
-        v = F3(a.uv.y, b.uv.y, c.uv.y)
-        let center = (a.uv + b.uv + c.uv) / 3
-        let inverse = (1 / a.screen.w + 1 / b.screen.w + 1 / c.screen.w) / 3
-        let du = u - center.x, dv = v - center.y
-        func slope(_ delta: F3) -> SIMD2<Float> {
-            SIMD2(simd_dot(delta, du), simd_dot(delta, dv)) * inverse
-        }
-        let level = emission.sprite.level(dx: slope(t.weightX), dy: slope(t.weightY), extra: emission.extra)
-        paint = SpritePaint3D(emission.sprite, extra: emission.extra, color: emission.color, level: level, linear: emission.linear)
-        blending = SpriteBlend3D(additive: emission.additive, linear: emission.linear)
-    }
-
-    func color(_ weight: F3) -> F4 {
-        let sum = weight.sum()
-        guard sum > 0, let paint else { return .zero }
-        return paint.color(SIMD2(simd_dot(weight, u), simd_dot(weight, v)) / sum)
-    }
-
+enum RasterSpriteBrush3D {
     static let decoded: [Float] = (0...255).map { SceneLight3D.linear(Float($0) / 255) }
 
     static func resolveLinear(_ a: SIMD4<UInt8>, _ b: SIMD4<UInt8>, _ c: SIMD4<UInt8>, _ d: SIMD4<UInt8>) -> SIMD4<UInt8> {
@@ -73,8 +13,6 @@ struct RasterSpriteBrush3D {
         return light.encoded(sum * 0.25, alpha: UInt8(alpha))
     }
 
-    @inline(__always)
-    func blend(_ source: F4, over target: SIMD4<UInt8>) -> SIMD4<UInt8> { blending.blend(source, over: target) }
 }
 
 struct SpriteBlend3D {

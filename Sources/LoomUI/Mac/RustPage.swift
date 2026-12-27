@@ -25,7 +25,9 @@ struct LoomRustPacket {
 
     init(magic: Bool = true) { bytes = magic ? Array("LPI1".utf8) : [] }
 
-    mutating func number<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) } }
+    mutating func number<T: FixedWidthInteger>(_ value: T) {
+        for shift in stride(from: 0, to: T.bitWidth, by: 8) { bytes.append(UInt8(truncatingIfNeeded: value >> shift)) }
+    }
 
     mutating func text(_ value: String) {
         number(UInt32(value.utf8.count))

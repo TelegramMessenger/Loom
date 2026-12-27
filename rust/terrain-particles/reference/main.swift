@@ -3,7 +3,7 @@ import Foundation
 
 private let domains = ["smoke", "terrain", "primitives", "particles", "rules", "rig"]
 
-private struct CompareError: Error, CustomStringConvertible {
+struct CompareError: Error, CustomStringConvertible {
     let description: String
 
     init(_ description: String) {

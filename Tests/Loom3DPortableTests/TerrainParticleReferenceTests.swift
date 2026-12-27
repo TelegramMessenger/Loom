@@ -70,7 +70,7 @@ final class TerrainParticleReferenceTests: XCTestCase {
         let heights = ParticleHeights3D()
         heights.rebuild(scene: Scene3DModel(), center: .zero, cell: 0.5)
         let system = ParticlesGPU(spec, count: spec.count, centre: F3(0, 1, 0), windVelocity: .zero, heights: heights)
-        let flight = ParticleFlight3D(system, heights: heights, time: 4096.25, eye: F3(0, 0, 3), right: F3(1, 0, 0), up: F3(0, 1, 0))
+        let flight = ParticleFlightProbe(system, heights: heights, time: 4096.25, eye: F3(0, 0, 3), right: F3(1, 0, 0), up: F3(0, 1, 0))
 
         let sample = flight.particle(3)
         let glyphs = (0..<flight.count).map { index in

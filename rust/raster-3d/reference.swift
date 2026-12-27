@@ -71,6 +71,7 @@ protocol Buffers {
 
 extension SceneRaster3D: Buffers {}
 
+#if !DRIVER
 final class Prepared: Buffers {
     var frame = RasterFrame3D()
     var pixels: [UInt8] = []
@@ -102,7 +103,7 @@ final class Prepared: Buffers {
         }
     }
 }
-
+#endif
 extension Data {
     mutating func lights(_ view: SceneView3D) {
         let l = view.lighting
@@ -193,16 +194,18 @@ struct Picture {
     var height: Int
     var view: SceneView3D
     var draws: [Draw] = []
+#if !DRIVER
     var maps: LinearMaps?
     var model: ModelMaps?
     var detail: DetailCase?
-
+#endif
     func paint(_ raster: SceneRaster3D) {
         precondition(raster.begin(view, width: width, height: height))
         for draw in draws { draw.add(to: raster, view) }
         raster.finish()
     }
 
+#if !DRIVER
     func write(to data: inout Data) {
         data.count(width)
         data.count(height)
@@ -247,6 +250,8 @@ struct Picture {
         FileHandle.standardOutput.write(size)
         FileHandle.standardOutput.write(data)
     }
+#endif
+
 }
 
 struct Random {
@@ -422,6 +427,9 @@ func workload(width: Int, height: Int, heavy: Bool) -> Picture {
     return scene
 }
 
+#if DRIVER
+try runDriver()
+#else
 struct LinearMaps {
     struct Image {
         var sprite: SceneSprite3D
@@ -688,6 +696,28 @@ func models(_ random: inout Random) -> [Picture] {
         }
     }
     return result
+}
+
+func unlitModels() -> [Picture] {
+    typealias Payload = ModelPreviewPayload
+    let picture = Payload.Texture(width: 1, height: 1, pixels: Data([255, 255, 255, 255]))
+    var random = Random(state: 0x3a21_90ff)
+    return (0..<96).map { index in
+        let i = index % 4
+        let wrap = i == 1 ? Payload.Wrap(u: .clamp, v: .repeat) : .init()
+        let emission = Payload.Emission(color: .zero, texture: i == 2 ? 0 : -1, wrap: i == 3 ? Payload.Wrap(u: .mirror, v: .clamp) : .init())
+        let material = Payload.Material(color: F4(random.next(), random.next(), random.next(), 1), metalness: 0, roughness: 1, texture: -1, lighting: .constant,
+                                        isDoubleSided: true, wrap: wrap, emission: emission)
+        let mesh = Payload.Mesh(positions: [-3, -2, 2, 3, -3, 1, 2, 3, -4, -3, 2, -2], normals: Array(repeating: [0, 0, 1], count: 4).flatMap { $0 },
+                                texcoords: [], indices: [0, 1, 2, 0, 2, 3], material: 0)
+        let asset = try! Model3DAsset(id: "unlit", payload: Payload(meshes: [mesh], materials: [material], textures: [picture]))
+        var view = camera(F3(-1.8, -1.6, 5), size: 6)
+        view.fog = (3.4, 6.9)
+        view.fogColor = F3(0.2, 0.14, 0.53)
+        var result = Picture(width: 160, height: 160, view: view)
+        result.model = ModelMaps(asset: asset, textures: [picture])
+        return result
+    }
 }
 
 func rigged(_ send: (Picture) -> Void) {
@@ -1067,6 +1097,7 @@ if args.first == "compare" {
     denseGeometry { $0.send(raster) }
     lighting { $0.send(raster) }
     for picture in mapped() { picture.send(raster) }
+    for picture in unlitModels() { picture.send(raster) }
     for picture in details() { picture.send(raster) }
     if args.contains("--padded-terrain") {
         for picture in details() {
@@ -1108,3 +1139,4 @@ if args.first == "compare" {
         print(times.sorted()[runs / 2], raster.bytes)
     }
 }
+#endif

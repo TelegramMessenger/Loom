@@ -11,12 +11,13 @@ mod lane;
 mod layers;
 mod lighting;
 mod material;
+mod materials;
 pub mod math;
 mod model;
 mod panel;
 mod pool;
-mod shadow;
 mod shader;
+mod shadow;
 pub use shader::{MaterialPoint, MaterialShader};
 mod terrain;
 mod texture;
@@ -33,6 +34,7 @@ pub use gloss::{Gloss, GlossMap};
 pub use glyph::{Glyph, GlyphMaterial, LiveGlyphs};
 pub use grass::{GrassBlade, GrassField, Phases};
 pub use lighting::{Clouds, Contact, Light, PointLight, Relief};
+pub use materials::MaterialFrame;
 pub use math::{IDENTITY, Matrix};
 pub use model::Binding;
 pub use panel::Panel;
@@ -141,6 +143,7 @@ pub struct Surface {
     pub linear: Option<Gloss>,
     pub glyph: Option<usize>,
     pub motion: f32,
+    pub shader_range: Option<std::ops::Range<u32>>,
 }
 
 impl Surface {
@@ -172,6 +175,7 @@ impl Surface {
             linear: None,
             glyph: None,
             motion: 0.,
+            shader_range: None,
         }
     }
 }
@@ -274,6 +278,15 @@ pub struct Image<'a> {
     pub tints: &'a [[f32; 4]],
 }
 
+pub struct Target<'a> {
+    pub bands: Option<std::ops::Range<usize>>,
+    pub width: usize,
+    pub height: usize,
+    pub pixels: &'a mut [u8],
+    pub depth: &'a mut [f32],
+    pub info: &'a mut [[u8; 4]],
+}
+
 struct Pass<'a> {
     frame: &'a Frame,
     scene: &'a Scene,
@@ -356,7 +369,8 @@ impl Renderer {
 
     pub fn refine_with_sprites(&mut self, scene: &Scene) -> Result<Image<'_>, Error> {
         if let Some(rest) = self.refinement.as_mut() {
-            if rest.raw.is_empty() && (scene.detail.sprites_behind.is_some() || scene.detail.sprites_in_front.is_some()) {
+            if rest.raw.is_empty() && (scene.detail.sprites_behind.is_some() || scene.detail.sprites_in_front.is_some())
+            {
                 rest.raw = self.pixels.clone();
                 self.unfiltered = None;
             }
@@ -381,7 +395,7 @@ impl Renderer {
         if !rest.raw.is_empty() {
             rest.raw[rows.clone()].copy_from_slice(&self.pixels[rows]);
         }
-        self.finish(&rest.scene)?;
+        Self::finish(&mut self.vignette, &rest.scene, frame.width, frame.height, &mut self.pixels)?;
         rest.bands.start = next;
         self.refinement = (!rest.bands.is_empty()).then_some(rest);
         Ok(self.image())
@@ -396,27 +410,8 @@ impl Renderer {
         progressive: bool,
     ) -> Result<Image<'_>, Error> {
         self.refinement = None;
-        if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
-            return Err(Error::InvalidSize);
-        }
-        let area = width * height;
+        let area = Self::area(scene, width, height)?;
         let ascii = scene.view.ascii;
-        if area > (256 << 20) / if ascii { 12 } else { 4 } {
-            return Err(Error::Limit);
-        }
-        let frame = Arc::get_mut(&mut self.frame).ok_or(Error::Worker)?;
-        let previous = self.unfiltered.take();
-        let unchanged = frame.prepare(scene, width, height)?;
-        frame.animates_clouds = scene.view.clouds_moving && frame.light.clouds.is_some() && frame.receives_sun(scene);
-        let mode = (self.requested, shared.is_some());
-        let unfiltered = !ascii
-            && scene.detail.sprites_in_front.is_none()
-            && scene.detail.sprites_behind.is_none()
-            && scene.view.vignette <= 0.;
-        if unchanged && unfiltered && previous == Some(mode) {
-            self.unfiltered = previous;
-            return Ok(self.image());
-        }
         resize(&mut self.pixels, area * 4, 0)?;
         if ascii {
             resize(&mut self.depth, area, 1.)?;
@@ -426,17 +421,99 @@ impl Renderer {
             self.depth = Vec::new();
             self.info = Vec::new();
         }
+        let mut pixels = std::mem::take(&mut self.pixels);
+        let mut depth = std::mem::take(&mut self.depth);
+        let mut info = std::mem::take(&mut self.info);
+        let output = Target { width, height, bands: None, pixels: &mut pixels, depth: &mut depth, info: &mut info };
+        let result = self.render(scene, shared, output, true, progressive);
+        (self.pixels, self.depth, self.info) = (pixels, depth, info);
+        result?;
+        Ok(self.image())
+    }
+
+    fn area(scene: &Scene, width: usize, height: usize) -> Result<usize, Error> {
+        if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
+            return Err(Error::InvalidSize);
+        }
+        let area = width * height;
+        let ascii = scene.view.ascii;
+        if area > (256 << 20) / if ascii { 12 } else { 4 } {
+            return Err(Error::Limit);
+        }
+        Ok(area)
+    }
+
+    pub fn draw_into(&mut self, scene: &Arc<Scene>, output: Target<'_>) -> Result<(), Error> {
+        self.refinement = None;
+        let mut area = Self::area(scene, output.width, output.height)?;
+        if let Some(bands) = &output.bands {
+            if bands.is_empty()
+                || bands.end > output.height.div_ceil(BAND)
+                || scene.view.vignette > 0.
+                || scene.detail.sprites_in_front.is_some()
+                || scene.detail.sprites_behind.is_some()
+            {
+                return Err(Error::InvalidSize);
+            }
+            area = ((bands.end * BAND).min(output.height) - bands.start * BAND) * output.width;
+        }
+        if self.frame.linear != scene.view.linear || self.frame.ascii != scene.view.ascii {
+            self.release();
+        }
+        let samples = if scene.view.ascii { area } else { 0 };
+        if output.pixels.len() != area * 4 || output.depth.len() != samples || output.info.len() != samples {
+            return Err(Error::InvalidSize);
+        }
+        let result = self.render(scene, Some(scene), output, false, false);
+        self.drop_sources();
+        result
+    }
+
+    pub fn drop_sources(&mut self) {
+        if let Some(frame) = Arc::get_mut(&mut self.frame) {
+            frame.drop_sources();
+        }
+    }
+
+    fn render(
+        &mut self,
+        scene: &Scene,
+        shared: Option<&Arc<Scene>>,
+        output: Target<'_>,
+        owned: bool,
+        progressive: bool,
+    ) -> Result<(), Error> {
+        let Target { width, height, bands, pixels, depth, info } = output;
+        let area = pixels.len() / 4;
+        let ascii = scene.view.ascii;
+        let frame = Arc::get_mut(&mut self.frame).ok_or(Error::Worker)?;
+        let previous = self.unfiltered.take();
+        let unchanged = frame.prepare(scene, width, height)?;
+        frame.animates_clouds = scene.view.clouds_moving && frame.light.clouds.is_some() && frame.receives_sun(scene);
+        let mode = (self.requested, shared.is_some());
+        let unfiltered = owned
+            && !ascii
+            && scene.detail.sprites_in_front.is_none()
+            && scene.detail.sprites_behind.is_none()
+            && scene.view.vignette <= 0.;
+        if unchanged && unfiltered && previous == Some(mode) {
+            self.unfiltered = previous;
+            return Ok(());
+        }
+        let pooled = bands.is_none() && (owned || !ascii);
+        let bands = bands.unwrap_or(0..frame.bands.len());
         let count = if self.requested != 0 {
             self.requested
         } else {
             let cores = *self.cores.get_or_insert_with(|| thread::available_parallelism().map_or(1, usize::from));
             (area / 32768).clamp(1, MAX_LANES).min(cores)
         }
-        .min(frame.bands.len());
+        .min(bands.len());
         if let Some(shared) = shared
+            && pooled
             && count > 1
         {
-            if let Err(error) = self.parallel(shared, count) {
+            if let Err(error) = self.parallel(shared, count, pixels, depth, info) {
                 self.pool = pool::Pool::default();
                 return Err(error);
             }
@@ -445,17 +522,17 @@ impl Renderer {
             self.lanes.resize_with(count, Lane::default);
             let pass = Pass { frame, scene };
             let frame = &pass;
-            let mut pixels = &mut self.pixels[..];
-            let mut depth = &mut self.depth[..];
-            let mut info = &mut self.info[..];
+            let mut pixels = &mut pixels[..];
+            let mut depth = &mut depth[..];
+            let mut info = &mut info[..];
             if count == 1 {
-                self.lanes[0].draw(frame, 0, pixels, depth, info);
+                self.lanes[0].draw(frame, bands.start * BAND, pixels, depth, info);
             } else {
                 thread::scope(|scope| -> Result<(), Error> {
-                    let last = (0..frame.bands.len()).rfind(|&band| frame.active(band));
-                    let mut top = 0;
+                    let last = bands.clone().rfind(|&band| frame.active(band));
+                    let mut top = bands.start * BAND;
                     for (i, lane) in self.lanes.iter_mut().enumerate() {
-                        let bottom = ((i + 1) * frame.bands.len() / count * BAND).min(height);
+                        let bottom = ((bands.start + (i + 1) * bands.len() / count) * BAND).min(height);
                         let length = (bottom - top) * width;
                         let (rgba, rest) = pixels.split_at_mut(length * 4);
                         pixels = rest;
@@ -486,31 +563,37 @@ impl Renderer {
                     scene: Scene { view: scene.view.clone(), detail: scene.detail.clone(), ..Scene::default() },
                     bands,
                     per_draw,
-                    raw: if unfiltered { Vec::new() } else { self.pixels.clone() },
+                    raw: if unfiltered { Vec::new() } else { pixels.to_vec() },
                 });
             }
         }
-        self.finish(scene)?;
+        Self::finish(&mut self.vignette, scene, width, height, pixels)?;
         self.unfiltered = unfiltered.then_some(mode);
-        Ok(self.image())
+        Ok(())
     }
 
-    fn finish(&mut self, scene: &Scene) -> Result<(), Error> {
-        let (width, height, ascii) = (self.frame.width, self.frame.height, self.frame.ascii);
+    fn finish(
+        vignette: &mut vignette::Vignette,
+        scene: &Scene,
+        width: usize,
+        height: usize,
+        pixels: &mut [u8],
+    ) -> Result<(), Error> {
+        let ascii = scene.view.ascii;
         if !ascii {
             if let Some(layer) = &scene.detail.sprites_behind {
-                layer.composite(&mut self.pixels, false)?;
+                layer.composite(pixels, false)?;
             }
             if let Some(layer) = &scene.detail.sprites_in_front {
-                layer.composite(&mut self.pixels, true)?;
+                layer.composite(pixels, true)?;
             }
         }
         if !ascii && scene.view.vignette.is_finite() && scene.view.vignette > 0. {
-            if !self.vignette.apply(scene.view.vignette, width, height, &mut self.pixels) {
+            if !vignette.apply(scene.view.vignette, width, height, pixels) {
                 return Err(Error::Limit);
             }
         } else {
-            self.vignette = Default::default();
+            *vignette = Default::default();
         }
         Ok(())
     }

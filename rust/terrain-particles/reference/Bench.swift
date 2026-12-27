@@ -113,6 +113,10 @@ private func terrainGrid(size: Int) -> TerrainGrid {
 }
 
 private func buildTerrainPage(_ grid: TerrainGrid, _ indices: Range<Int>) -> TerrainPage {
+    #if LOOM_TERRAIN_BRIDGE
+    let rows = TerrainTile.smoothPage(grid, Array(indices), heights: grid.samples!.heights)
+    return TerrainPage(words: rows.first?.entry.terrainPage?.terrainWords ?? [], tiles: rows.map(\.entry))
+    #else
     var words: [UInt32] = [], tiles: [MeshEntry] = []
     words.reserveCapacity(indices.count * TerrainTile.smoothWordCount)
     tiles.reserveCapacity(indices.count)
@@ -123,6 +127,7 @@ private func buildTerrainPage(_ grid: TerrainGrid, _ indices: Range<Int>) -> Ter
         tiles.append(tile)
     }
     return TerrainPage(words: words, tiles: tiles)
+    #endif
 }
 
 private func terrainPageCount(_ chunks: Int) -> Int {
@@ -210,12 +215,24 @@ private func prepareParticles(collide: Bool, obstacles: Bool, count: Int) -> (Pa
     return (system, heights, capacity)
 }
 
-@inline(never)
-private func stepParticles(_ system: ParticlesGPU, heights: ParticleHeights3D?, into cards: inout [ParticleCard3D]) {
-    let flight = ParticleFlight3D(system, heights: heights, time: 4096 + 37.25, eye: F3(0, 9, 18),
-                                  right: F3(1, 0, 0), up: F3(0, 1, 0))
-    for index in 0..<flight.count {
-        flight.forEachCard(index) { cards.append($0) }
+private final class ParticleWork {
+    #if LOOM_TERRAIN_BRIDGE
+    private let step = ParticleFlight3D()
+    #endif
+
+    @inline(never)
+    func run(_ system: ParticlesGPU, heights: ParticleHeights3D?, into cards: inout [ParticleCard3D]) {
+        let time = 4096 + 37.25, eye = F3(0, 9, 18), right = F3(1, 0, 0), up = F3(0, 1, 0)
+        #if LOOM_TERRAIN_BRIDGE
+        step.begin(time: time, eye: eye, right: right, up: up)
+        step.append(system)
+        step.forEachCard(heights: heights) { card, _ in cards.append(card) }
+        #else
+        let flight = ParticleFlight3D(system, heights: heights, time: time, eye: eye, right: right, up: up)
+        for index in 0..<flight.count {
+            flight.forEachCard(index) { cards.append($0) }
+        }
+        #endif
     }
 }
 
@@ -278,7 +295,12 @@ private enum Bench {
             let size = small ? 32 : 512
             let grid = terrainGrid(size: size)
             let parallel = workload == .terrainParallel
-            let threads = parallel ? min(terrainParallelBuilders, terrainPageCount(grid.chunksX * grid.chunksZ)) : 1
+            let builders = parallel ? min(terrainParallelBuilders, terrainPageCount(grid.chunksX * grid.chunksZ)) : 1
+            #if LOOM_TERRAIN_BRIDGE
+            let threads = max(builders, small ? 1 : 2)
+            #else
+            let threads = builders
+            #endif
             measurement = measure(warmup, count, threads: threads, run: { buildTerrain(grid, parallel: parallel) },
                                   summarize: { $0.summarize(size: size) })
         case .collision, .control, .obstacles:
@@ -287,8 +309,14 @@ private enum Bench {
                                                                count: small ? 128 : 20_000)
             var cards: [ParticleCard3D] = []
             cards.reserveCapacity(capacity)
-            measurement = measure(warmup, count, prepare: { cards.removeAll(keepingCapacity: true) }, run: {
-                stepParticles(system, heights: heights, into: &cards)
+            let work = ParticleWork()
+            #if LOOM_TERRAIN_BRIDGE
+            let threads = !small && collide ? 2 : 1
+            #else
+            let threads = 1
+            #endif
+            measurement = measure(warmup, count, threads: threads, prepare: { cards.removeAll(keepingCapacity: true) }, run: {
+                work.run(system, heights: heights, into: &cards)
                 return cards
             }, summarize: { summarizeParticles($0, collide: collide) })
         }

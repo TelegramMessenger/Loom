@@ -1,4 +1,6 @@
+import CLoomBridge
 import Foundation
+import LoomBridge
 
 public enum LoomParticles {
     public static let mostKeyframes = 64
@@ -34,14 +36,21 @@ public enum LoomParticles {
 
     public static func isAdditive(_ value: Value) -> Bool { field(value, "renderMode")?.text == "additive" }
 
-    public static func duration(_ value: Value) -> Double? { field(value, "duration")?.asFiniteDouble.flatMap { $0 > 0 ? $0 : nil } }
+    public static func duration(_ value: Value) -> Double? {
+        guard let asked = field(value, "duration")?.asDouble else { return nil }
+        let result = loom_particle_duration(asked)
+        return result > 0 ? result : nil
+    }
 
     public static func burstDuration(_ value: Value, maxDuration: Double) -> Double? {
-        duration(value).map { max(minimumBurstDuration, min($0, maxDuration)) }
+        guard let asked = field(value, "duration")?.asDouble else { return nil }
+        let result = loom_particle_burst_duration(asked, maxDuration)
+        return result > 0 ? result : nil
     }
 
     public static func seed(of id: String) -> UInt64 {
-        id.utf8.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x0000_0100_0000_01b3 }
+        let bytes = Array(id.utf8)
+        return loom_particle_seed(bytes, bytes.count)
     }
 
     public struct Area: Equatable {
@@ -54,15 +63,15 @@ public enum LoomParticles {
         }
 
         public func circle(angle: CGFloat, fraction: CGFloat) -> CGPoint {
-            let radius = size.width / 2 * fraction
-            return CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+            let point = loom_particle_circle(Double(center.x), Double(center.y), Double(size.width), Double(angle), Double(fraction))
+            return CGPoint(x: point.x, y: point.y)
         }
     }
 
     public static func area(_ value: Value, in size: CGSize) -> Area {
-        func part(_ name: String, _ fallback: Double) -> CGFloat { CGFloat(number(value, name) ?? fallback) }
-        return Area(center: CGPoint(x: size.width * part("x", 0.5), y: size.height * part("y", 0.5)),
-                    size: CGSize(width: size.width * part("width", 1), height: size.height * part("height", 1)))
+        func part(_ name: String) -> Double { number(value, name) ?? .nan }
+        let area = loom_particle_area(Double(size.width), Double(size.height), part("x"), part("y"), part("width"), part("height"))
+        return Area(center: CGPoint(x: area.x, y: area.y), size: CGSize(width: area.width, height: area.height))
     }
 
     public static func unplaced(_ value: Value) -> Value {
@@ -76,35 +85,50 @@ public enum LoomParticles {
         return cells
     }
 
+    private static func singlePrecision<T: BinaryFloatingPoint>(_ type: T.Type) -> Bool? {
+        if type == Double.self { return false }
+        if type == Float.self { return true }
+        if type == CGFloat.self { return CGFloat.significandBitCount == Float.significandBitCount }
+        return nil
+    }
+
     public static func rateScale<T: BinaryFloatingPoint>(live: T, limit: T) -> T { live > limit ? limit / live : 1 }
 
     public static func rateScale<T: BinaryFloatingPoint>(_ cells: [LoomParticleCell], limit: T, span: (LoomParticleCell) -> Double) -> T {
-        rateScale(live: cells.reduce(T.zero) { $0 + T($1.birthRate) * max(T(span($1)), T(shortestLife)) }, limit: limit)
+        guard let float = singlePrecision(T.self) else {
+            return rateScale(live: cells.reduce(T.zero) { $0 + T($1.birthRate) * max(T(span($1)), T(shortestLife)) }, limit: limit)
+        }
+        if float {
+            let rates = cells.map { LoomParticleRateF32(birth_rate: Float($0.birthRate), span: Float(span($0))) }
+            return T(loom_particle_cell_rate_scale_f32(rates, rates.count, Float(limit)))
+        }
+        let rates = cells.map { LoomParticleRate(birth_rate: $0.birthRate, span: span($0)) }
+        return T(loom_particle_cell_rate_scale(rates, rates.count, Double(limit)))
     }
 
     public static func configuredCells(_ value: Value, image: String, maxDuration: Double, maxParticles: Double, cellLimit: Int? = nil, maxLife: Double? = nil, burst: Double?, span: (LoomParticleCell) -> Double) -> [LoomParticleCell] {
-        let raw = cells(value), items = cellLimit.map { Array(raw.prefix($0)) } ?? raw
-        var list = items.map { item -> LoomParticleCell in
-            var spec = LoomParticleCell(item, defaults: value, image: image)
-            spec.birthRate = max(0, spec.birthRate)
-            spec.lifetime = min(max(0, spec.lifetime), maxDuration)
-            spec.lifetimeRange = min(max(0, spec.lifetimeRange), maxDuration)
-            if let maxLife { spec.boundLife(to: maxLife) }
-            return spec
-        }
+        let raw = cells(value), items = raw.prefix(cellLimit ?? raw.count)
+        guard !items.isEmpty else { return [] }
+        var list = items.map { LoomParticleCell($0, defaults: value, image: image) }
+        let input = list.map(\.rates)
+        var clamped = [LoomParticleCellRates](repeating: LoomParticleCellRates(), count: input.count)
+        guard loom_particle_clamp_cells(input, input.count, maxDuration, maxLife != nil, maxLife ?? 0, &clamped) == LOOM_BRIDGE_DONE else { return [] }
+        for i in list.indices { list[i].rates = clamped[i] }
         let rate = rateScale(list, limit: maxParticles) { burst ?? span($0) }
         if rate < 1 { for i in list.indices { list[i].birthRate *= rate } }
         return list
     }
 
-    public static func evenTimes(count: Int) -> [Double] { (0 ..< count).map { count == 1 ? 0 : Double($0) / Double(count - 1) } }
+    public static func evenTimes(count: Int) -> [Double] {
+        guard count > 0 else { return [] }
+        var output = [Double](repeating: 0, count: count)
+        return loom_particle_even_times(&output, count) == LOOM_BRIDGE_DONE ? output : []
+    }
 
     public static func normalizedTimes(_ given: [Double]) -> [Double] {
-        var latest = 0.0
-        return given.map { value in
-            if value.isFinite { latest = max(latest, min(value, 1)) }
-            return latest
-        }
+        guard !given.isEmpty else { return [] }
+        var output = [Double](repeating: 0, count: given.count)
+        return loom_particle_normalized_times(given, given.count, &output) == LOOM_BRIDGE_DONE ? output : []
     }
 
     public static func sampleSegment<T: BinaryFloatingPoint>(count: Int, at progress: T, time: (Int) -> T) -> (from: Int, to: Int, fraction: T)? {
@@ -122,33 +146,23 @@ public enum LoomParticles {
 
     public static func keyframes(_ value: Value, color: (ColorRef?) -> (red: Double, green: Double, blue: Double, alpha: Double)) -> [LoomParticleColorKeyframe] {
         guard case let .list(items)? = field(value, "colors"), !items.isEmpty, items.count <= mostKeyframes else { return [] }
-        var frames = zip(items, times(value, count: items.count)).map { item, time in
+        let times: [Value]?
+        if case let .list(given)? = field(value, "times"), given.count == items.count { times = given } else { times = nil }
+        let input = items.enumerated().map { i, item in
             let c = color(ColorRef(item))
-            return LoomParticleColorKeyframe(time: time, red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+            return LoomParticleKeyframe(time: Double(times?[i].asCoordinate ?? 0), red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
         }
-        let shown = frames.indices.filter { frames[$0].alpha > 0 }
-        for i in frames.indices where frames[i].alpha == 0 {
-            guard let near = shown.min(by: { abs($0 - i) < abs($1 - i) }) else { break }
-            frames[i].red = frames[near].red
-            frames[i].green = frames[near].green
-            frames[i].blue = frames[near].blue
-        }
-        return frames
-    }
-
-    private static func times(_ value: Value, count: Int) -> [Double] {
-        guard case let .list(given)? = field(value, "times"), given.count == count else { return evenTimes(count: count) }
-        return normalizedTimes(given.map { Double($0.asCoordinate ?? 0) })
+        var output = [LoomParticleKeyframe](repeating: LoomParticleKeyframe(), count: input.count)
+        guard loom_particle_keyframes(input, input.count, times != nil, &output) == LOOM_BRIDGE_DONE else { return [] }
+        return output.map(LoomParticleColorKeyframe.init)
     }
 
     package static func fade(_ frames: [LoomParticleColorKeyframe], lifetime: Double) -> (start: LoomParticleColorKeyframe, speed: LoomParticleColorKeyframe?)? {
-        guard let last = frames.last, let peak = frames.indices.max(by: { frames[$0].alpha < frames[$1].alpha }) else { return nil }
-        let start = peak < frames.count - 1 ? frames[peak] : frames[0]
-        let span = Float(max(last.time - start.time, 0)) * max(Float(lifetime), Float(shortestLife))
-        guard span > 0 else { return (start, nil) }
-        func speed(_ delta: Double) -> Double { Double(Float(delta) / span) }
-        return (start, LoomParticleColorKeyframe(time: Double(span), red: speed(last.red - start.red), green: speed(last.green - start.green),
-                                                 blue: speed(last.blue - start.blue), alpha: speed(last.alpha - start.alpha)))
+        guard !frames.isEmpty else { return nil }
+        let input = frames.map(\.native)
+        let result = loom_particle_fade(input, input.count, lifetime)
+        guard result.found else { return nil }
+        return (LoomParticleColorKeyframe(result.start), result.has_speed ? LoomParticleColorKeyframe(result.speed) : nil)
     }
 }
 
@@ -158,6 +172,16 @@ public struct LoomParticleColorKeyframe: Equatable {
     public var green: Double
     public var blue: Double
     public var alpha: Double
+}
+
+extension LoomParticleColorKeyframe {
+    fileprivate init(_ frame: LoomParticleKeyframe) {
+        self.init(time: frame.time, red: frame.red, green: frame.green, blue: frame.blue, alpha: frame.alpha)
+    }
+
+    fileprivate var native: LoomParticleKeyframe {
+        LoomParticleKeyframe(time: time, red: red, green: green, blue: blue, alpha: alpha)
+    }
 }
 
 public struct LoomParticleCell: Equatable {
@@ -183,7 +207,7 @@ public struct LoomParticleCell: Equatable {
 
     public init(_ value: Value, defaults: Value = .null, image: String) {
         func number(_ name: String, _ fallback: Double) -> Double { LoomParticles.number(value, name) ?? LoomParticles.number(defaults, name) ?? fallback }
-        func radians(_ name: String, _ fallback: Double) -> Double { number(name, fallback) * .pi / 180 }
+        func radians(_ name: String, _ fallback: Double) -> Double { loom_particle_radians(number(name, fallback)) }
         birthRate = number("birthRate", 10)
         lifetime = number("lifetime", 2)
         lifetimeRange = number("lifetimeRange", 0)
@@ -207,6 +231,15 @@ public struct LoomParticleCell: Equatable {
 
     public static func color(_ value: Value, defaults: Value = .null) -> ColorRef? {
         (LoomParticles.field(value, "color") ?? LoomParticles.field(defaults, "color")).flatMap { ColorRef($0) }
+    }
+
+    fileprivate var rates: LoomParticleCellRates {
+        get { LoomParticleCellRates(birth_rate: birthRate, lifetime: lifetime, lifetime_range: lifetimeRange) }
+        set {
+            birthRate = newValue.birth_rate
+            lifetime = newValue.lifetime
+            lifetimeRange = newValue.lifetime_range
+        }
     }
 
     package mutating func boundLife(to longest: Double) {

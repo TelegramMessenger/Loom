@@ -10,11 +10,11 @@ final class ParticleFlight3DTests: XCTestCase {
 
     private func list(_ values: Double...) -> Value { .list(values.map(Value.double)) }
 
-    private func flight(_ spec: ParticlesSpec3D, at time: Double, centre: F3 = .zero, wind: F3 = .zero, heights: ParticleHeights3D? = nil) -> ParticleFlight3D {
-        ParticleFlight3D(ParticlesGPU(spec, count: spec.count, centre: centre, windVelocity: wind, heights: heights), heights: heights, time: time, eye: eye, right: right, up: up)
+    private func flight(_ spec: ParticlesSpec3D, at time: Double, centre: F3 = .zero, wind: F3 = .zero, heights: ParticleHeights3D? = nil) -> ParticleFlightProbe {
+        ParticleFlightProbe(ParticlesGPU(spec, count: spec.count, centre: centre, windVelocity: wind, heights: heights), heights: heights, time: time, eye: eye, right: right, up: up)
     }
 
-    private func cards(_ flight: ParticleFlight3D, _ index: Int) -> [ParticleCard3D] {
+    private func cards(_ flight: ParticleFlightProbe, _ index: Int) -> [ParticleCard3D] {
         var found: [ParticleCard3D] = []
         flight.forEachCard(index) { found.append($0) }
         return found

@@ -3,6 +3,7 @@ import LoomCore
 import LoomSIMD
 
 struct RasterSampler3D {
+    static let decoded: [Float] = (0...255).map { SceneLight3D.linear(Float($0) / 255) }
     typealias Quad = (color: RasterQuad3D, alpha: F4)
 
     private final class Page {
@@ -29,11 +30,6 @@ struct RasterSampler3D {
     init(_ sprite: SceneSprite3D, _ spec: LoomShaderTextureSpec, decodes: Bool) {
         levels = sprite.levels.prefix(spec.mipmapped ? sprite.levels.count : 1).map { Page($0.width, $0.height, $0.texels) }
         (wrap, isSharp, self.decodes) = (spec.wrap, spec.filter == .nearest, decodes)
-    }
-
-    init(_ texture: RasterTexture3D) {
-        levels = [Page(texture.width, texture.height, texture.texels)]
-        (wrap, isSharp, decodes) = (.repeat, false, true)
     }
 
     func sample(_ uv: SIMD2<Float>, across: SIMD2<Float> = .zero, down: SIMD2<Float> = .zero) -> F4 {
@@ -97,7 +93,7 @@ struct RasterSampler3D {
         let x = place(at.x, page.width), y = place(at.y, page.height), width = Int32(page.width)
         let top = y.first &* width, bottom = y.second &* width
         let first = top &+ x.first, second = top &+ x.second, third = bottom &+ x.first, fourth = bottom &+ x.second
-        let decoded = RasterSpriteBrush3D.decoded
+        let decoded = Self.decoded
         @inline(__always)
         func color(_ texel: SIMD4<UInt8>) -> F4 {
             guard decodes else { return F4(Float(texel.x), Float(texel.y), Float(texel.z), Float(texel.w)) / 255 }
@@ -156,5 +152,12 @@ struct RasterSampler3D {
         case .repeat: return (first < 0 ? size - 1 : first, second < size ? second : 0, at - left)
         case .zero: return (first < size ? first : -1, second < size ? second : -1, at - left)
         }
+    }
+}
+
+extension SceneLight3D {
+    static func color(_ bytes: SIMD4<UInt8>) -> F4 {
+        let decoded = RasterSampler3D.decoded
+        return F4(decoded[Int(bytes.x)], decoded[Int(bytes.y)], decoded[Int(bytes.z)], Float(bytes.w) / 255)
     }
 }

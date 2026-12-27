@@ -26,9 +26,12 @@ final class TerrainAsset {
                 Self.queue.async { [weak self] in
                     guard let self else { return }
                     let result = self.grid.makeHeights()
-                    var grid = self.grid
-                    grid.useHeights(result)
-                    let ranges = forPhysics ? grid.samples?.patchHeightRanges() : nil
+                    var ranges: [SIMD2<Float>]? = nil
+                    if forPhysics {
+                        var grid = self.grid
+                        grid.useHeights(result)
+                        ranges = grid.samples?.patchHeightRanges()
+                    }
                     self.lock.withLock {
                         self.ranges = ranges
                         self.heights = result
@@ -67,19 +70,18 @@ private final class TerrainMeshBatch {
         let bases = bases.filter { _, base in
             Int(base.offset) <= base.upload.vertexBytes / MemoryLayout<UInt32>.stride - TerrainTile.smoothWordCount
         }
-        var snapshot = grid
-        snapshot.useHeights(samples.heights)
-        let immutable = snapshot
+        let heights = samples.heights
         queue.async {
             func build(_ lane: Int) {
                 let start = lane * pageSize
-                let tiles = makePage(immutable, indices[start..<min(start + pageSize, indices.count)], bases: bases, original: original)
+                let tiles = makePage(grid, indices[start..<min(start + pageSize, indices.count)], heights: heights,
+                                     bases: bases, original: original)
                 batch.lock.withLock {
                     batch.pages[lane] = tiles
                     batch.remaining -= 1
                 }
             }
-            if immutable.width * immutable.depth <= 256 * 256 {
+            if grid.width * grid.depth <= 256 * 256 {
                 for lane in 0..<lanes { build(lane) }
             } else {
                 DispatchQueue.concurrentPerform(iterations: lanes, execute: build)
@@ -89,7 +91,8 @@ private final class TerrainMeshBatch {
         return batch
     }
 
-    private static func makePage(_ grid: TerrainGrid, _ indices: ArraySlice<Int>, bases: [Int: TerrainBaseVertices], original: [Float]?) -> [Tile] {
+    private static func makePage(_ grid: TerrainGrid, _ indices: ArraySlice<Int>, heights: [Float],
+                                 bases: [Int: TerrainBaseVertices], original: [Float]?) -> [Tile] {
         if let original, indices.contains(where: { bases[$0] != nil }) {
             var remaining = Array(indices)
             var result: [Tile] = []
@@ -97,54 +100,23 @@ private final class TerrainMeshBatch {
                 let base = bases[first]
                 let group = remaining.filter { bases[$0]?.upload === base?.upload }
                 remaining.removeAll { bases[$0]?.upload === base?.upload }
-                result += buildPage(grid, group[...], base: base, bases: bases, original: original)
+                result += buildPage(grid, group[...], heights: heights, base: base, bases: bases, original: original)
             }
             return result
         }
-        return buildPage(grid, indices, base: nil, bases: [:], original: nil)
+        return buildPage(grid, indices, heights: heights, base: nil, bases: [:], original: nil)
     }
 
-    private static func buildPage(_ grid: TerrainGrid, _ indices: ArraySlice<Int>, base: TerrainBaseVertices?,
-                                  bases: [Int: TerrainBaseVertices], original: [Float]?) -> [Tile] {
-        var tiles: [Tile] = []
-        var words: [UInt32] = []
-        if !grid.blocks {
-            words.reserveCapacity(indices.count * TerrainTile.smoothWordCount)
-        }
-        var slices: [MeshEntry] = []
-        var edits: [UInt32] = [], editOffsets: [UInt32] = []
+    private static func buildPage(_ grid: TerrainGrid, _ indices: ArraySlice<Int>, heights: [Float],
+                                  base: TerrainBaseVertices?, bases: [Int: TerrainBaseVertices], original: [Float]?) -> [Tile] {
+        var smooth: [Int] = [], ordinary: [Int] = []
         for index in indices {
-            let tile = TerrainTile(grid, chunk: index)
-            let entry: MeshEntry
-            if tile.fullSmooth {
-                let offset = UInt32(words.count)
-                entry = tile.appendSmooth(to: &words)
-                entry.vertexOffset = offset
-                if let original, let source = bases[index] {
-                    editOffsets.append(UInt32(edits.count))
-                    tile.appendEdit(original: original, source: source.offset, packed: words, offset: Int(offset), to: &edits)
-                }
-                slices.append(entry)
-            } else if grid.blocks {
-                entry = tile.blockEntry()
-            } else {
-                entry = MeshEntry(tile.mesh())
-                entry.geometry = .terrain
-            }
-            tiles.append((index, entry))
+            if TerrainTile(grid, chunk: index).fullSmooth { smooth.append(index) }
+            else { ordinary.append(index) }
         }
-        if !slices.isEmpty {
-            let page = MeshEntry(lo: .zero, hi: .zero, triangles: TerrainGrid.chunkSide * TerrainGrid.chunkSide * 2)
-            page.terrainWords = words
-            page.geometry = .smoothPage
-            if let base, editOffsets.count == slices.count && edits.count < words.count * 3 / 4 {
-                page.terrainBase = base
-                page.terrainWords = edits
-                for (slice, offset) in zip(slices, editOffsets) { slice.vertexOffset = offset }
-            }
-            for slice in slices { slice.terrainPage = page }
-        }
-        return tiles
+        let offsets = base.map { _ in smooth.map { bases[$0]?.offset ?? .max } } ?? []
+        return TerrainTile.smoothPage(grid, smooth, heights: heights, base: base, offsets: offsets, original: original ?? [])
+            + TerrainTile.entries(grid, ordinary, heights: heights)
     }
 
     var completed: [[Tile]]? { lock.withLock { remaining == 0 ? pages : nil } }

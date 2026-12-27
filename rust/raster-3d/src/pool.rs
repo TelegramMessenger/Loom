@@ -127,7 +127,14 @@ impl Pool {
 }
 
 impl crate::Renderer {
-    pub(crate) fn parallel(&mut self, scene: &Arc<Scene>, count: usize) -> Result<(), Error> {
+    pub(crate) fn parallel(
+        &mut self,
+        scene: &Arc<Scene>,
+        count: usize,
+        pixels: &mut [u8],
+        depth: &mut [f32],
+        info: &mut [[u8; 4]],
+    ) -> Result<(), Error> {
         self.pool.resize(count - 1)?;
         self.lanes.resize_with(1, Lane::default);
         let frame = &self.frame;
@@ -154,9 +161,9 @@ impl crate::Renderer {
                 self.lanes[0].draw(
                     &pass,
                     band * BAND,
-                    &mut self.pixels[start * 4..end * 4],
-                    &mut self.depth[range.clone()],
-                    &mut self.info[range],
+                    &mut pixels[start * 4..end * 4],
+                    &mut depth[range.clone()],
+                    &mut info[range],
                 );
             }
         };
@@ -181,13 +188,13 @@ impl crate::Renderer {
                 let to = band * block;
                 let n = block.min(size - to);
                 if !frame.active(band) {
-                    self.pixels[to * 4..(to + n) * 4].as_chunks_mut::<4>().0.fill(frame.clear.to_le_bytes());
+                    pixels[to * 4..(to + n) * 4].as_chunks_mut::<4>().0.fill(frame.clear.to_le_bytes());
                     continue;
                 }
-                self.pixels[to * 4..(to + n) * 4].copy_from_slice(&out.pixels[from * 4..(from + n) * 4]);
+                pixels[to * 4..(to + n) * 4].copy_from_slice(&out.pixels[from * 4..(from + n) * 4]);
                 if frame.ascii {
-                    self.depth[to..to + n].copy_from_slice(&out.depth[from..from + n]);
-                    self.info[to..to + n].copy_from_slice(&out.info[from..from + n]);
+                    depth[to..to + n].copy_from_slice(&out.depth[from..from + n]);
+                    info[to..to + n].copy_from_slice(&out.info[from..from + n]);
                 }
                 from += block;
             }

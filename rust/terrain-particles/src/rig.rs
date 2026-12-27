@@ -236,6 +236,15 @@ impl LocomotionState {
         config: Option<Locomotion>,
         frame: LocomotionFrame,
     ) -> Result<Playback, Error> {
+        self.step_with_sample_interval(config, frame, frame.dt.min(MAX_LOCOMOTION_DT))
+    }
+
+    fn step_with_sample_interval(
+        &mut self,
+        config: Option<Locomotion>,
+        frame: LocomotionFrame,
+        sample_interval: f32,
+    ) -> Result<Playback, Error> {
         if !frame.playback_speed.is_none_or(f32::is_finite) {
             return Err(Error::InvalidData);
         }
@@ -274,7 +283,7 @@ impl LocomotionState {
                 }
             }
             self.previous_frame_position = self.frame_position;
-            self.previous_frame_dt = dt;
+            self.previous_frame_dt = sample_interval;
             measured[1] = 0.0;
             let gain = approach(dt, 10.0);
             let smooth = |measured| add(self.velocity, scale(sub(measured, self.velocity), gain));
@@ -515,6 +524,11 @@ pub struct LegState {
     pub landed: Option<Vec3>,
 }
 
+pub struct LegDetails {
+    pub ankle: f32,
+    pub settled: bool,
+}
+
 #[derive(Clone, Copy)]
 struct Leg {
     foot: usize,
@@ -561,6 +575,29 @@ struct Chain {
     state: Vec<LinkState>,
 }
 
+pub struct SpringBinding<'a> {
+    pub source: usize,
+    pub end: usize,
+    links: &'a [Link],
+}
+
+impl SpringBinding<'_> {
+    pub fn links(&self) -> impl ExactSizeIterator<Item = (usize, Vec3, f32)> + '_ {
+        self.links
+            .iter()
+            .map(|link| (link.joint, link.axis, link.length))
+    }
+}
+
+struct PreparedFrame {
+    frame: PoseFrame,
+    foot_ik: Option<FootIk>,
+    look: Option<LookAt>,
+    inv: Option<Mat4>,
+    settled: bool,
+    previous_local: Option<Vec<LocalPose>>,
+}
+
 pub struct Rig {
     pose: Pose,
     pelvis: Option<usize>,
@@ -580,6 +617,7 @@ pub struct Rig {
     spring_clock: f32,
     animated_rotation: Vec<Quat>,
     active: bool,
+    prepared: Option<PreparedFrame>,
 }
 
 impl Rig {
@@ -704,6 +742,7 @@ impl Rig {
             spring_clock: 0.0,
             animated_rotation: Vec::new(),
             active: false,
+            prepared: None,
         })
     }
 
@@ -742,8 +781,26 @@ impl Rig {
         Ok(playback)
     }
 
+    pub fn step_locomotion_with_frame_interval(
+        &mut self,
+        config: Option<Locomotion>,
+        frame: LocomotionFrame,
+    ) -> Result<Playback, Error> {
+        let playback = self
+            .locomotion
+            .step_with_sample_interval(config, frame, frame.dt)?;
+        self.locomotion_enabled = config.is_some();
+        Ok(playback)
+    }
+
     pub fn locomotion(&self) -> &LocomotionState {
         &self.locomotion
+    }
+    pub fn release_locomotion(&mut self, speed: Option<f32>) -> Result<Playback, Error> {
+        if !speed.is_none_or(f32::is_finite) {
+            return Err(Error::InvalidData);
+        }
+        Ok(self.locomotion.release(speed))
     }
     pub fn local_pose(&self) -> &[LocalPose] {
         &self.pose.local
@@ -759,6 +816,19 @@ impl Rig {
     }
     pub fn legs(&self) -> impl ExactSizeIterator<Item = &LegState> {
         self.legs.iter().map(|leg| &leg.state)
+    }
+    pub fn leg_details(&self) -> impl ExactSizeIterator<Item = LegDetails> + '_ {
+        self.legs.iter().map(|leg| LegDetails {
+            ankle: leg.ankle,
+            settled: leg.settled,
+        })
+    }
+    pub fn spring_bindings(&self) -> impl ExactSizeIterator<Item = SpringBinding<'_>> {
+        self.chains.iter().map(|chain| SpringBinding {
+            source: chain.source,
+            end: chain.end,
+            links: &chain.links,
+        })
     }
     pub fn look(&self) -> LookState {
         self.look
@@ -778,6 +848,11 @@ impl Rig {
         frame: PoseFrame,
         probe: Option<&mut dyn FnMut(GroundQuery) -> Option<GroundHit>>,
     ) -> Result<(), Error> {
+        self.prepare(animated, frame)?;
+        self.finish(probe)
+    }
+
+    pub fn prepare(&mut self, animated: &[LocalPose], frame: PoseFrame) -> Result<(), Error> {
         if animated.len() != self.pose.local.len()
             || !animated.iter().all(|x| x.valid())
             || !frame.valid()
@@ -795,20 +870,63 @@ impl Rig {
         } else {
             None
         };
-        let previous = (inv.is_none() && foot_ik.is_some() && self.pelvis.is_some()).then(|| {
-            (
-                self.pose.local.clone(),
-                self.legs.clone(),
-                self.pelvis_offset,
-                self.feet_ready,
-            )
-        });
+        let previous_local = (inv.is_none() && foot_ik.is_some() && self.pelvis.is_some())
+            .then(|| self.pose.local.clone());
         self.pose.local.copy_from_slice(animated);
         self.pose.compose(0..animated.len());
-        let mut settled = true;
-        if self.locomotion_enabled {
-            settled &= self.apply_locomotion();
-        }
+        let settled = !self.locomotion_enabled || self.apply_locomotion();
+        self.prepared = Some(PreparedFrame {
+            frame,
+            foot_ik,
+            look,
+            inv,
+            settled,
+            previous_local,
+        });
+        Ok(())
+    }
+
+    pub fn ground_queries(&self) -> impl Iterator<Item = GroundQuery> + '_ {
+        self.prepared
+            .iter()
+            .filter_map(|prepared| Some((prepared.frame.instance, prepared.foot_ik?.max_step)))
+            .flat_map(move |(instance, max_step)| {
+                self.legs
+                    .iter()
+                    .map(move |leg| leg.ground_query(&self.pose.global, instance, max_step).0)
+            })
+    }
+
+    pub fn finish(
+        &mut self,
+        probe: Option<&mut dyn FnMut(GroundQuery) -> Option<GroundHit>>,
+    ) -> Result<(), Error> {
+        self.finish_frame(probe, false)
+    }
+
+    pub fn finish_allowing_skipped_foot_ik(
+        &mut self,
+        probe: Option<&mut dyn FnMut(GroundQuery) -> Option<GroundHit>>,
+    ) -> Result<(), Error> {
+        self.finish_frame(probe, true)
+    }
+
+    fn finish_frame(
+        &mut self,
+        probe: Option<&mut dyn FnMut(GroundQuery) -> Option<GroundHit>>,
+        allow_skipping_foot_ik: bool,
+    ) -> Result<(), Error> {
+        let PreparedFrame {
+            frame,
+            foot_ik,
+            look,
+            inv,
+            mut settled,
+            previous_local,
+        } = self.prepared.take().ok_or(Error::InvalidData)?;
+        let previous_feet = previous_local
+            .as_ref()
+            .map(|_| (self.legs.clone(), self.pelvis_offset, self.feet_ready));
         for leg in &mut self.legs {
             leg.state.landed = None;
         }
@@ -816,21 +934,29 @@ impl Rig {
             match self.solve_feet(ik, frame, inv, probe) {
                 Ok(feet_settled) => settled &= feet_settled,
                 Err(error) => {
-                    if let Some((local, legs, pelvis_offset, feet_ready)) = previous {
-                        self.pose.local = local;
-                        self.pose.compose(0..animated.len());
-                        self.legs = legs;
-                        self.pelvis_offset = pelvis_offset;
-                        self.feet_ready = feet_ready;
+                    let Some((legs, pelvis_offset, feet_ready)) = previous_feet else {
+                        return Err(error);
+                    };
+                    self.legs = legs;
+                    self.pelvis_offset = pelvis_offset;
+                    self.feet_ready = feet_ready;
+                    if !allow_skipping_foot_ik {
+                        if let Some(local) = previous_local {
+                            self.pose.local = local;
+                            self.pose.compose(0..self.pose.local.len());
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
+                    for leg in &mut self.legs {
+                        leg.state.landed = None;
+                    }
                 }
             }
         }
         if let Some(look) = look {
-            settled &= self.solve_look(look, frame.dt, look_target, inv);
+            settled &= self.solve_look(look, frame.dt, frame.look_target, inv);
         }
-        if springs {
+        if !self.chains.is_empty() {
             settled &= self.solve_springs(frame, inv);
         }
         self.active = !settled;
@@ -883,16 +1009,9 @@ impl Rig {
             let mut offset = leg.state.offset;
             let mut normal = leg.state.normal;
             if let Some(probe) = probe.as_deref_mut() {
-                let foot_world = point(frame.instance, leg.animated);
-                let [x, _, z] = leg.animated;
-                let flat = point(frame.instance, [x, 0.0, z])[1];
-                let hip = point(frame.instance, translation(self.pose.global[leg.hip]));
-                let hit = probe(GroundQuery {
-                    x: foot_world[0],
-                    z: foot_world[2],
-                    top: hip[1].max(flat + ik.max_step) + 0.05,
-                    bottom: flat - ik.max_step * 2.0 - 0.05,
-                });
+                let (query, flat) =
+                    leg.ground_query(&self.pose.global, frame.instance, ik.max_step);
+                let hit = probe(query);
                 (offset, normal) = (0.0, UP);
                 if let Some(hit) = hit.filter(|hit| hit.height.is_finite()) {
                     offset = (hit.height - flat).clamp(-ik.max_step, ik.max_step) * ik.weight;
@@ -1164,6 +1283,23 @@ impl Chain {
 }
 
 impl Leg {
+    fn ground_query(&self, global: &[Mat4], instance: Mat4, max_step: f32) -> (GroundQuery, f32) {
+        let foot = translation(global[self.foot]);
+        let foot_world = point(instance, foot);
+        let [x, _, z] = foot;
+        let flat = point(instance, [x, 0.0, z])[1];
+        let hip = point(instance, translation(global[self.hip]));
+        (
+            GroundQuery {
+                x: foot_world[0],
+                z: foot_world[2],
+                top: hip[1].max(flat + max_step) + 0.05,
+                bottom: flat - max_step * 2.0 - 0.05,
+            },
+            flat,
+        )
+    }
+
     fn update_contact(&mut self, instance: Mat4, foot: Vec3) {
         let [x, height, z] = point(instance, foot);
         let ground =

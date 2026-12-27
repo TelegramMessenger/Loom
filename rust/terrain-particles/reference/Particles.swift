@@ -1,6 +1,10 @@
 @testable import Loom3D
 @testable import LoomCore
 
+#if !LOOM_TERRAIN_BRIDGE
+private typealias ParticleFlightProbe = ParticleFlight3D
+#endif
+
 private let particleCentre = F3(0, 7, 0)
 private let particleWind = F3(1.25, 0, -0.5)
 private let particleGridCenter = SIMD2<Float>(0.375, -0.625)
@@ -82,7 +86,7 @@ private func particleAgeEdges(_ writer: inout CompareWriter, _ flat: ParticleHei
     spec.area = F3(repeating: 0.1)
     spec.life = SIMD2(repeating: life)
     spec.cycle = SIMD2(repeating: 2)
-    let phaseOffset = 2 * Double(ParticleFlight3D.random(ParticleFlight3D.hash(0, spec.seed), 3))
+    let phaseOffset = 2 * Double(ParticleFlightProbe.random(ParticleFlightProbe.hash(0, spec.seed), 3))
     for (name, age) in [
         ("age-before-life-end", life.nextDown),
         ("age-at-life-end", life),
@@ -159,7 +163,7 @@ private func particleHeights(_ writer: inout CompareWriter, relief: Bool) throws
 }
 
 private struct ParticleProbe {
-    let particle: ParticleFlight3D.Particle
+    let particle: ParticleFlightProbe.Particle
     let positionAtAge: F3
     let velocityAtAge: F3
 }
@@ -170,22 +174,37 @@ private func particleCase(_ writer: inout CompareWriter, _ name: String, _ specs
     var cards: [ParticleCard3D] = []
     var lit: [UInt32] = []
     var remaining = budget
+    #if LOOM_TERRAIN_BRIDGE
+    let step = ParticleFlight3D()
+    step.begin(time: time, eye: F3(0, 9, 18), right: F3(1, 0, 0), up: F3(0, 1, 0))
+    #endif
     for spec in specs {
         let count = min(spec.count, remaining)
         remaining -= count
         let system = ParticlesGPU(spec, count: count, centre: particleCentre, windVelocity: particleWind, heights: spec.collide ? heights : nil)
-        let flight = ParticleFlight3D(system, heights: heights, time: time, eye: F3(0, 9, 18), right: F3(1, 0, 0), up: F3(0, 1, 0))
+        #if LOOM_TERRAIN_BRIDGE
+        step.append(system)
+        #endif
+        let flight = ParticleFlightProbe(system, heights: heights, time: time, eye: F3(0, 9, 18), right: F3(1, 0, 0), up: F3(0, 1, 0))
         for index in 0..<flight.count {
             var particle = flight.particle(index)
             particle.landing = flight.landing(particle)
             states.append(ParticleProbe(particle: particle, positionAtAge: flight.position(particle, at: particle.age),
                                         velocityAtAge: flight.velocity(particle, at: particle.age)))
+            #if !LOOM_TERRAIN_BRIDGE
             flight.forEachCard(index) { card in
                 cards.append(card)
                 lit.append(spec.lit ? 1 : 0)
             }
+            #endif
         }
     }
+    #if LOOM_TERRAIN_BRIDGE
+    step.forEachCard(heights: heights) { card, isLit in
+        cards.append(card)
+        lit.append(isLit ? 1 : 0)
+    }
+    #endif
     try writer.word("\(name).count", UInt32(states.count))
     try writer.words("\(name).hash", states.lazy.map(\.particle.hash))
     try writer.floats("\(name).life", states.lazy.map(\.particle.life))

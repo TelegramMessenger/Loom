@@ -1,6 +1,7 @@
 import Foundation
 
 public final class SceneSprite3D {
+    let rasterAsset = RasterAsset3D()
     struct Level {
         let width, height: Int
         let texels: [SIMD4<UInt8>]

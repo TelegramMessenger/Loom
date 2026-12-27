@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomCore
 import LoomSIMD
 
@@ -170,45 +171,57 @@ struct ParticlesGPU {
 
 final class ParticleHeights3D {
     static let side = 48
-    private(set) var origin = SIMD2<Float>(0, 0)
+    private static let coordinateLimit: Float = 1e15
+    private(set) var origin = SIMD2<Float>.zero
     private(set) var cell: Float = 1
-    private var builtAt: Double = -10
-    private var builtCenter = SIMD2<Float>(.infinity, .infinity)
+    private var lastUpdate: (center: SIMD2<Float>, time: Double)?
     private(set) var heights = [Float](repeating: 0, count: side * side)
 
     func update(scene: Scene3DModel, center: SIMD2<Float>, extent: Float) -> Bool {
+        guard abs(center.x) <= Self.coordinateLimit, abs(center.y) <= Self.coordinateLimit,
+              (0...Self.coordinateLimit).contains(extent), scene.time.isFinite else { return false }
         let size = max(0.05, extent * 2 / Float(Self.side))
-        guard simd_length(center - builtCenter) > size * 2 || abs(size - cell) > 1e-4 || scene.time - builtAt > 0.25 || scene.time < builtAt else { return false }
-        rebuild(scene: scene, center: center, cell: size)
-        builtAt = scene.time
-        builtCenter = center
+        if let lastUpdate, simd_length(center - lastUpdate.center) <= size * 2, abs(size - cell) <= 1e-4,
+           scene.time - lastUpdate.time <= 0.25, scene.time >= lastUpdate.time { return false }
+        guard rebuild(scene: scene, center: center, cell: size) else { return false }
+        lastUpdate = (center, scene.time)
         return true
     }
 
-    func rebuild(scene: Scene3DModel, center: SIMD2<Float>, cell: Float) {
-        self.cell = cell
-        let span = cell * Float(Self.side)
-        origin = ((center - span / 2) / cell).rounded(.down) * cell
-        let terrain = scene.terrainNode(nil)
-        for j in 0..<Self.side {
-            for i in 0..<Self.side {
-                let x = origin.x + (Float(i) + 0.5) * cell, z = origin.y + (Float(j) + 0.5) * cell
-                heights[j * Self.side + i] = terrain.flatMap { scene.terrainSurface($0, x: x, z: z)?.point.y } ?? 0
+    @discardableResult
+    func rebuild(scene: Scene3DModel, center: SIMD2<Float>, cell: Float) -> Bool {
+        let side = Self.side
+        guard abs(center.x) <= Self.coordinateLimit, abs(center.y) <= Self.coordinateLimit,
+              cell > 0, cell <= Self.coordinateLimit else { return false }
+        let origin = ((center - cell * Float(side) / 2) / cell).rounded(.down) * cell
+        guard abs(origin.x) <= Self.coordinateLimit, abs(origin.y) <= Self.coordinateLimit else { return false }
+        var samples = [Float](repeating: 0, count: side * side)
+        if let terrain = scene.terrainNode(nil) {
+            for row in 0..<side {
+                let z = origin.y + (Float(row) + 0.5) * cell
+                for column in 0..<side {
+                    let x = origin.x + (Float(column) + 0.5) * cell
+                    samples[row * side + column] = scene.terrainSurface(terrain, x: x, z: z)?.point.y ?? 0
+                }
             }
         }
+        var obstacles: [Float] = []
         for n in scene.nodes where n.hasBounds && n.shown && n.castShadow && (n.kind == .mesh || n.kind == .model || n.kind == .voxels) {
             if n.parent >= 0, scene.nodes[n.parent].kind == .terrain { continue }
-            guard n.hi.y - n.lo.y < 30, n.lo.y < 6, n.hi.x > origin.x, n.hi.z > origin.y, n.lo.x < origin.x + span, n.lo.z < origin.y + span else { continue }
-            let i0 = Int(max(0, ((n.lo.x - origin.x) / cell).rounded(.down))), i1 = Int(min(Float(Self.side - 1), ((n.hi.x - origin.x) / cell).rounded(.down)))
-            let j0 = Int(max(0, ((n.lo.z - origin.y) / cell).rounded(.down))), j1 = Int(min(Float(Self.side - 1), ((n.hi.z - origin.y) / cell).rounded(.down)))
-            guard i0 <= i1, j0 <= j1 else { continue }
-            for j in j0...j1 {
-                for i in i0...i1 where heights[j * Self.side + i] < n.hi.y { heights[j * Self.side + i] = n.hi.y }
-            }
+            obstacles.append(contentsOf: [n.lo.x, n.lo.y, n.lo.z, n.hi.x, n.hi.y, n.hi.z])
         }
+        let length = samples.count
+        var output = [Float](repeating: 0, count: length)
+        guard loom_particle_rebuild_grid(origin.x, origin.y, cell, obstacles, obstacles.count, samples, length, &output, length) == LOOM_BRIDGE_DONE else { return false }
+        self.origin = origin
+        self.cell = cell
+        lastUpdate = nil
+        heights = output
+        return true
     }
 
     func height(_ x: Float, _ z: Float) -> Float {
+        guard abs(x) <= Self.coordinateLimit, abs(z) <= Self.coordinateLimit else { return 0 }
         func index(_ offset: Float) -> Int { Int(min(Float(Self.side - 1), max(0, (offset / cell).rounded(.down)))) }
         return heights[index(z - origin.y) * Self.side + index(x - origin.x)]
     }

@@ -281,10 +281,168 @@ fn repeated_flat_draws_invalidate_on_filters_errors_and_changes() {
     }
 }
 
+#[test]
+fn material_colors_follow_coverage_and_can_only_resolve_the_requested_band() {
+    let mut renderer = Renderer::default();
+    let mut near = square(0.25, 0xff00_ff00);
+    near.surface.shader_range = Some(7..9);
+    let far = square(0.75, 0xff00_00ff);
+    let mut scene = Scene { instances: vec![far, near], ..Default::default() };
+    let prepared = renderer.materials(scene.clone(), 17, 19).unwrap();
+    let mut owners = vec![0; 17 * 3 * 4];
+    let mut pixels = vec![0; owners.len()];
+    let colors = vec![0xffaa_bbcc; owners.len()];
+    assert!(prepared.owners(6, 1, &mut owners).is_err());
+    assert!(prepared.owners(0, 2, &mut owners).is_err());
+    assert!(prepared.owners(0, 1, &mut owners[..12]).is_err());
+    assert!(prepared.resolve(0, 1, &colors, &mut pixels).is_err());
+    prepared.owners(0, 1, &mut owners).unwrap();
+    assert!(owners.iter().all(|&id| id == 8 || id == 9));
+    assert!(prepared.resolve(1, 1, &colors, &mut pixels).is_err());
+    prepared.resolve(0, 1, &colors, &mut pixels).unwrap();
+    assert!(pixels.as_chunks::<4>().0.iter().all(|&c| c == [0xcc, 0xbb, 0xaa, 0xff]));
+    assert!(prepared.resolve(0, 1, &colors, &mut pixels).is_err());
+    drop(prepared);
+    scene.instances[1].surface.shader_range = Some(7..8);
+    assert!(renderer.materials(scene, 17, 19).is_err());
+}
+
+#[test]
+fn material_owners_match_source_ids_when_a_neighbour_is_not_projected_on_both_sides() {
+    let mut renderer = Renderer::default();
+    let mut mesh = square(0.25, 0xff00_ff00);
+    mesh.surface.shader_range = Some(7..9);
+    let scene = Scene { instances: vec![mesh], ..Default::default() };
+    let render = |renderer: &mut Renderer, ids: &[u32]| {
+        let prepared = renderer.materials_with_ids(scene.clone(), 17, 19, Some(ids)).unwrap();
+        let mut owners = vec![0; 17 * 16 * 4];
+        let mut pixels = vec![0; owners.len()];
+        prepared.owners(0, 0, &mut owners).unwrap();
+        prepared.resolve(0, 0, &vec![0xffaa_bbcc; owners.len()], &mut pixels).unwrap();
+        (owners, pixels)
+    };
+    let (both, colored) = render(&mut renderer, &[57, 65]);
+    assert!(both.contains(&1) && both.contains(&2));
+    let (extra, same) = render(&mut renderer, &[1, 57, 58, 65]);
+    assert_eq!(same, colored);
+    let (second, mixed) = render(&mut renderer, &[65]);
+    assert_ne!(mixed, colored);
+    for i in 0..both.len() {
+        assert_eq!(extra[i], if both[i] == 1 { 2 } else { 4 });
+        assert_eq!(second[i], u32::from(both[i] == 2));
+    }
+    assert!(render(&mut renderer, &[]).0.iter().all(|&id| id == 0));
+}
+
+#[test]
+fn clipped_material_pieces_keep_their_number_within_the_source_triangle() {
+    let mut mesh = square(0.25, 0xff00_ff00);
+    let mut vertices = mesh.mesh.vertices().to_vec();
+    vertices[1].position[2] = -0.25;
+    mesh.mesh = Mesh::new(vertices, mesh.mesh.indices().to_vec()).unwrap();
+    mesh.surface.shader_range = Some(0..2);
+    let scene = Scene { instances: vec![mesh], ..Default::default() };
+    let mut renderer = Renderer::default();
+    let mut owners = |ids: &[u32]| {
+        let prepared = renderer.materials_with_ids(scene.clone(), 32, 16, Some(ids)).unwrap();
+        let mut out = vec![0; 32 * 16 * 4];
+        prepared.owners(0, 0, &mut out).unwrap();
+        out
+    };
+    let all = owners(&[1, 2, 9]);
+    assert!((0..=3).all(|id| all.contains(&id)));
+    let remaining = owners(&[2, 9]);
+    assert!(all.iter().zip(remaining).all(|(id, kept)| kept == id.saturating_sub(1)));
+}
+
+#[test]
+fn constant_materials_match_the_sample_path_across_empty_and_partial_bands() {
+    let mut mesh = square(0.25, 0xff00_ff00);
+    mesh.transform[0][0] = 0.6;
+    mesh.transform[1][1] = 0.4;
+    mesh.surface.shader_range = Some(0..2);
+    let scene = Scene { instances: vec![mesh], ..Default::default() };
+    let mut renderer = Renderer::default();
+    let palette = [0xff00_00bb, 0xffcc_ee00];
+    let mut render = |painted: bool| {
+        let flat = if painted { &palette[..] } else { &[] };
+        let frame = renderer.painted_materials(scene.clone(), 35, 65, Some(&[1, 9]), flat).unwrap();
+        let mut picture = vec![0; 35 * 65 * 4];
+        for (band, pixels) in picture.chunks_mut(35 * 16 * 4).enumerate() {
+            let mut colors = Vec::new();
+            if !painted {
+                colors.resize(pixels.len(), 0);
+                frame.owners(0, band, &mut colors).unwrap();
+                for id in colors.iter_mut().filter(|id| **id != 0) {
+                    *id = palette[*id as usize - 1];
+                }
+            }
+            frame.resolve(0, band, &colors, pixels).unwrap();
+        }
+        picture
+    };
+    let samples = render(false);
+    assert!(palette.iter().all(|c| samples.chunks_exact(4).any(|px| px == c.to_le_bytes())));
+    assert_eq!(render(true), samples);
+    assert_eq!(render(false), samples);
+}
+
+#[test]
+fn diffuse_quads_and_the_general_shader_give_the_same_color_at_every_edge() {
+    let mut renderer = Renderer::default();
+    let mut scene = Scene::default();
+    let mut mesh = square(0.5, 0xff89_7305);
+    let mut vertices = mesh.mesh.vertices().to_vec();
+    for (i, v) in vertices.iter_mut().enumerate() {
+        v.normal = [i as f32 - 1., 0.25, 0.8];
+        v.color = [0xff00_11ff, 0xffff_ffff, 0x00ff_00ff, 0x3f12_19ff][i];
+    }
+    mesh.mesh = Mesh::new(vertices, mesh.mesh.indices().to_vec()).unwrap();
+    mesh.surface.kind = 1;
+    scene.instances.push(mesh);
+    for width in 1..34 {
+        scene.view.light.fog = None;
+        let image = renderer.draw(&scene, width, 35).unwrap().pixels.to_vec();
+        scene.view.light.fog = Some([100., 200.]);
+        assert_eq!(image, renderer.draw(&scene, width, 35).unwrap().pixels);
+    }
+}
+
+#[test]
+fn diffuse_models_keep_their_own_colors_after_clipping_and_mode_changes() {
+    let mut renderer = Renderer::default();
+    let mut scene = Scene::default();
+    for (index, color) in [0xff68_5432, 0xff56_cc40, 0xffca_0423].into_iter().enumerate() {
+        let mut part = square(0.8 - index as f32 * 0.2, color);
+        let mut vertices = part.mesh.vertices().to_vec();
+        vertices[0].position[2] = -0.1;
+        vertices[1].normal = [0., 1., 0.];
+        vertices[2].color = 0xffaa_88cc;
+        part.mesh = Mesh::model(vertices, part.mesh.indices().to_vec(), vec![Default::default(); 4]).unwrap();
+        part.surface.kind = 1;
+        part.transform[0][0] = 0.4;
+        part.transform[3][0] = index as f32 * 0.6 - 0.6;
+        scene.instances.push(part);
+    }
+    scene.view.light.ambient = [0.8, 0.7, 0.9];
+    for lanes in [1, 6] {
+        renderer.set_lanes(lanes);
+        scene.view.light.fog = None;
+        let pixels = renderer.draw(&scene, 79, 49).unwrap().pixels.to_vec();
+        assert!(pixels.as_chunks::<4>().0.windows(2).any(|p| p[0] != p[1]));
+        assert!(renderer.materials(scene.clone(), 79, 49).is_err());
+        scene.view.light.fog = Some([100., 200.]);
+        assert_eq!(pixels, renderer.draw(&scene, 79, 49).unwrap().pixels);
+        scene.instances.reverse();
+    }
+}
+
 #[derive(Debug)]
 struct ScreenCoordinates;
 impl loom_raster_3d::MaterialShader for ScreenCoordinates {
-    fn cost(&self) -> f64 { 100_000. }
+    fn cost(&self) -> f64 {
+        100_000.
+    }
     fn shade(&self, p: loom_raster_3d::MaterialPoint) -> [f32; 4] {
         [p.screen[0], p.screen[1], p.local[0] * 0.5 + 0.5, 1.]
     }
@@ -362,9 +520,8 @@ fn advancing_sprites_keeps_the_material_refinement_in_progress() {
     let mut count = 0;
     while renderer.refining() {
         let index = count % 2;
-        scene.detail.sprites_in_front = Some(loom_raster_3d::SpriteLayer::Sparse(
-            [(index as u32, [1., 0., 0., 1.])].into(),
-        ));
+        scene.detail.sprites_in_front =
+            Some(loom_raster_3d::SpriteLayer::Sparse([(index as u32, [1., 0., 0., 1.])].into()));
         let pixels = renderer.refine_with_sprites(&scene).unwrap().pixels;
         assert_eq!(&pixels[index * 4..index * 4 + 4], &[255, 0, 0, 255]);
         assert_ne!(&pixels[(1 - index) * 4..(1 - index) * 4 + 4], &[255, 0, 0, 255]);
@@ -373,4 +530,39 @@ fn advancing_sprites_keeps_the_material_refinement_in_progress() {
         assert!(count <= 64);
     }
     assert!(count > 1);
+}
+
+#[test]
+fn only_a_model_material_without_wrapping_or_glow_texture_keeps_one_color_under_fog() {
+    use loom_raster_3d::{Texture, Wrap, WrapMode};
+    let mut object = square(0.5, 0xff98_c475);
+    let corners = [[-0.9, -0.6, 0.2], [0.9, -0.9, 0.4], [0.6, 0.9, 0.7], [-0.9, 0.6, 0.6]];
+    let mut vertices = object.mesh.vertices().to_vec();
+    for (v, at) in vertices.iter_mut().zip(corners) {
+        v.position = at;
+    }
+    object.mesh = Mesh::model(vertices, object.mesh.indices().to_vec(), vec![Default::default(); 4]).unwrap();
+    object.surface.culls = false;
+    let mut scene = Scene { instances: vec![object], ..Scene::default() };
+    scene.view.eye = [-0.4, -0.3, 1.5];
+    scene.view.light.fog = Some([0.5, 3.1]);
+    scene.view.light.fog_color = [0.2, 0.14, 0.53];
+    let clamped = Wrap { u: WrapMode::Clamp, v: WrapMode::Repeat };
+    let plain = scene.instances[0].surface.clone();
+    let glow = Texture::new(1, 1, vec![255; 4]).unwrap();
+    let mut renderer = Renderer::default();
+    let mut differs = false;
+    for tint in (0..400u32).map(|i| 0xff00_0000 | i.wrapping_mul(0x9e37_79b1) >> 8) {
+        scene.instances[0].color = tint;
+        let mut draw = |surface: Surface| {
+            scene.instances[0].surface = surface;
+            renderer.draw(&scene, 64, 64).unwrap().pixels.to_vec()
+        };
+        let constant = draw(plain.clone());
+        let wrapped = draw(Surface { wrap: clamped, ..plain.clone() });
+        assert_eq!(wrapped, draw(Surface { emission_wrap: clamped, ..plain.clone() }));
+        assert_eq!(wrapped, draw(Surface { emission_texture: Some(glow.clone()), ..plain.clone() }));
+        differs |= wrapped != constant;
+    }
+    assert!(differs);
 }

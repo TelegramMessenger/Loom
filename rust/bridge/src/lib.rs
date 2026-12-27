@@ -14,6 +14,7 @@ pub use page::with_page_snapshot;
 mod physics_2d;
 mod pixels;
 mod radial;
+mod raster;
 mod regex;
 mod shader;
 mod signatures;
@@ -23,6 +24,7 @@ mod wire_bytes;
 mod svg;
 mod vectors;
 mod tile_gids;
+mod terrain_particles;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into, physics_2d_kernels};

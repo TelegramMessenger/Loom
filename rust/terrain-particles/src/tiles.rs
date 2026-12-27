@@ -1,4 +1,4 @@
-use crate::terrain::{CHUNK_SIDE, ColorBand, Grid, normalize};
+use crate::terrain::{CHUNK_SIDE, ColorBand, Grid, heights_valid, normalize};
 use crate::{Error, Mesh, Vertex};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -129,7 +129,11 @@ impl<'a> Tile<'a> {
         if chunk >= grid.chunk_count() {
             return Err(Error::InvalidDimensions);
         }
-        Ok(Self::at(grid, chunk))
+        let tile = Self::at(grid, chunk);
+        if !grid.heights_validated && !tile.valid_halo() {
+            return Err(Error::InvalidData);
+        }
+        Ok(tile)
     }
 
     fn at(grid: &'a Grid<'a>, chunk: usize) -> Self {
@@ -164,6 +168,16 @@ impl<'a> Tile<'a> {
         let x = x.clamp(0, self.grid.width as i32) as usize;
         let z = z.clamp(0, self.grid.depth as i32) as usize;
         self.grid.sample(x, z)
+    }
+
+    fn valid_halo(&self) -> bool {
+        let grid = self.grid;
+        let first = self.x.start.saturating_sub(1);
+        let last = (self.x.end + 1).min(grid.width);
+        (self.z.start.saturating_sub(1)..=(self.z.end + 1).min(grid.depth)).all(|z| {
+            let row = z * (grid.width + 1);
+            heights_valid(&grid.heights[row + first..=row + last])
+        })
     }
 
     fn load_halo(&self, out: &mut [f32; HALO_SIDE * HALO_SIDE]) {
@@ -272,7 +286,7 @@ impl<'a> Tile<'a> {
         Ok(self.append_smooth_at(scratch, words, offset))
     }
 
-    fn smooth_word_count(&self) -> usize {
+    pub fn smooth_word_count(&self) -> usize {
         let (width, depth) = (self.x.len() + 1, self.z.len() + 1);
         width + depth + 5 * (width * depth).div_ceil(2)
     }
@@ -283,12 +297,40 @@ impl<'a> Tile<'a> {
         words: &mut Vec<u32>,
         offset: u32,
     ) -> TileEntry {
+        let start = words.len();
+        words.resize(start + self.smooth_word_count(), 0);
+        self.write_smooth_at(scratch, &mut words[start..], offset)
+    }
+
+    pub fn write_smooth(
+        &self,
+        scratch: &mut TileScratch,
+        words: &mut [u32],
+    ) -> Result<TileEntry, Error> {
+        if self.grid.blocks || words.len() != self.smooth_word_count() {
+            return Err(Error::InvalidData);
+        }
+        Ok(self.write_smooth_at(scratch, words, 0))
+    }
+
+    fn write_smooth_at(
+        &self,
+        scratch: &mut TileScratch,
+        words: &mut [u32],
+        offset: u32,
+    ) -> TileEntry {
         self.load_halo(&mut scratch.halo);
-        words.reserve(self.smooth_word_count());
         let grid = self.grid;
-        words.extend((self.x.start..=self.x.end).map(|i| grid.point(i, 0.0, 0)[0].to_bits()));
-        words.extend((self.z.start..=self.z.end).map(|j| grid.point(0, 0.0, j)[2].to_bits()));
         let width = self.x.len() + 1;
+        let (xs, words) = words.split_at_mut(width);
+        let (zs, words) = words.split_at_mut(self.z.len() + 1);
+        for (out, i) in xs.iter_mut().zip(self.x.start..=self.x.end) {
+            *out = grid.point(i, 0.0, 0)[0].to_bits();
+        }
+        for (out, j) in zs.iter_mut().zip(self.z.start..=self.z.end) {
+            *out = grid.point(0, 0.0, j)[2].to_bits();
+        }
+        let mut pairs = words.as_chunks_mut::<5>().0.iter_mut();
         let stride = width + 2;
         let cell = grid.cell;
         let dx = self.horizontal_spacing();
@@ -323,14 +365,16 @@ impl<'a> Tile<'a> {
                 (low, high) = terrain_range(low, high, height);
                 let vertex = [height.to_bits(), normal, color];
                 if let Some(first) = first.take() {
-                    append_pair(words, first, vertex);
+                    if let Some(out) = pairs.next() {
+                        *out = pack_pair(first, vertex);
+                    }
                 } else {
                     first = Some(vertex);
                 }
             }
         }
-        if let Some(last) = first {
-            append_pair(words, last, last);
+        if let (Some(last), Some(out)) = (first, pairs.next()) {
+            *out = pack_pair(last, last);
         }
         self.entry(low, high, self.x.len() * self.z.len() * 2, offset)
     }
@@ -635,6 +679,13 @@ pub fn append_smooth_page(
     if chunks.start > chunks.end || chunks.end > grid.chunk_count() {
         return Err(Error::InvalidDimensions);
     }
+    if !grid.heights_validated
+        && !chunks
+            .clone()
+            .all(|chunk| Tile::at(grid, chunk).valid_halo())
+    {
+        return Err(Error::InvalidData);
+    }
     let mut offset = check_word_range(words.len(), chunks.len() * SMOOTH_WORD_COUNT)?;
     words.reserve(chunks.len() * SMOOTH_WORD_COUNT);
     entries.reserve(chunks.len());
@@ -673,14 +724,14 @@ fn normal_byte(side: f32) -> u32 {
     (rounded ^ sign).wrapping_sub(sign) & 255
 }
 
-fn append_pair(words: &mut Vec<u32>, [ay, an, ac]: [u32; 3], [by, bn, bc]: [u32; 3]) {
-    words.extend([
+fn pack_pair([ay, an, ac]: [u32; 3], [by, bn, bc]: [u32; 3]) -> [u32; 5] {
+    [
         ay,
         an | ac << 24,
         (ac >> 8 & 0xffff) | by << 16,
         by >> 16 | bn << 16,
         bn >> 16 | bc << 8,
-    ]);
+    ]
 }
 
 #[derive(Clone, Copy, PartialEq)]

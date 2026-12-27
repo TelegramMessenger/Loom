@@ -59,6 +59,99 @@ impl Grid {
     fn height(self, samples: &[f32; HEIGHT_COUNT], x: f32, z: f32) -> f32 {
         samples[self.index(z, 1) * HEIGHT_SIDE + self.index(x, 0)]
     }
+
+    pub fn height_at(self, samples: &[f32; HEIGHT_COUNT], x: f32, z: f32) -> Result<f32, Error> {
+        self.validate()?;
+        if !valid_coordinates([x, z]) {
+            return Err(Error::InvalidData);
+        }
+        Ok(self.height(samples, x, z))
+    }
+
+    pub fn sample_axes(self) -> [[f32; HEIGHT_SIDE]; 2] {
+        self.origin
+            .map(|origin| std::array::from_fn(|index| origin + (index as f32 + 0.5) * self.cell))
+    }
+
+    pub fn update_cell(
+        self,
+        center: [f32; 2],
+        extent: f32,
+        time: f64,
+        previous: Option<([f32; 2], f64)>,
+    ) -> Result<Option<f32>, Error> {
+        if !valid_coordinates(center)
+            || !(0.0..=MAX_COORDINATE).contains(&extent)
+            || !time.is_finite()
+        {
+            return Err(Error::InvalidData);
+        }
+        let cell = (extent * 2.0 / HEIGHT_SIDE as f32).max(0.05);
+        if previous.is_some_and(|(previous_center, previous_time)| {
+            let [dx, dz] = std::array::from_fn(|axis| center[axis] - previous_center[axis]);
+            (dx * dx + dz * dz).sqrt() <= cell * 2.0
+                && (cell - self.cell).abs() <= 1e-4
+                && time - previous_time <= 0.25
+                && time >= previous_time
+        }) {
+            return Ok(None);
+        }
+        Ok(Some(cell))
+    }
+
+    pub fn rebuild_samples(
+        self,
+        samples: &[f32],
+        obstacles: impl IntoIterator<Item = Bounds>,
+    ) -> Result<[f32; HEIGHT_COUNT], Error> {
+        self.validate()?;
+        let mut samples: [f32; HEIGHT_COUNT] =
+            samples.try_into().map_err(|_| Error::InvalidDimensions)?;
+        for height in &mut samples {
+            if !valid_height(*height) {
+                *height = 0.0;
+            }
+        }
+        self.apply_obstacles(&mut samples, obstacles);
+        Ok(samples)
+    }
+
+    fn apply_obstacles(
+        self,
+        samples: &mut [f32; HEIGHT_COUNT],
+        obstacles: impl IntoIterator<Item = Bounds>,
+    ) {
+        let [x0, z0] = self.origin;
+        let span = self.cell * HEIGHT_SIDE as f32;
+        let (rows, _) = samples.as_chunks_mut::<HEIGHT_SIDE>();
+        for Bounds { lo, hi } in obstacles {
+            if !valid_coordinates(lo) || !valid_coordinates(hi) || lo[1] > hi[1] {
+                continue;
+            }
+            if hi[1] - lo[1] >= 30.0
+                || lo[1] >= 6.0
+                || hi[0] <= x0
+                || hi[2] <= z0
+                || lo[0] >= x0 + span
+                || lo[2] >= z0 + span
+            {
+                continue;
+            }
+            let (Some(x), Some(z)) = (
+                self.obstacle_range(lo[0], hi[0], 0),
+                self.obstacle_range(lo[2], hi[2], 1),
+            ) else {
+                continue;
+            };
+            for row in &mut rows[z] {
+                for height in &mut row[x.clone()] {
+                    if *height < hi[1] {
+                        *height = hi[1];
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,10 +194,7 @@ impl Heights {
     }
 
     pub fn height(&self, x: f32, z: f32) -> Result<f32, Error> {
-        if !valid_coordinates([x, z]) {
-            return Err(Error::InvalidData);
-        }
-        Ok(self.grid.height(&self.samples, x, z))
+        self.grid.height_at(&self.samples, x, z)
     }
 
     pub fn update(
@@ -115,22 +205,13 @@ impl Heights {
         terrain: impl FnMut(f32, f32) -> Option<f32>,
         obstacles: &[Bounds],
     ) -> Result<bool, Error> {
-        if !valid_coordinates(center)
-            || !(0.0..=MAX_COORDINATE).contains(&extent)
-            || !time.is_finite()
-        {
-            return Err(Error::InvalidData);
-        }
-        let cell = (extent * 2.0 / HEIGHT_SIDE as f32).max(0.05);
-        if self.last_update.as_ref().is_some_and(|last| {
-            let [dx, dz] = std::array::from_fn(|axis| center[axis] - last.center[axis]);
-            (dx * dx + dz * dz).sqrt() <= cell * 2.0
-                && (cell - self.grid.cell).abs() <= 1e-4
-                && time - last.time <= 0.25
-                && time >= last.time
-        }) {
+        let previous = self
+            .last_update
+            .as_ref()
+            .map(|last| (last.center, last.time));
+        let Some(cell) = self.grid.update_cell(center, extent, time, previous)? else {
             return Ok(false);
-        }
+        };
         self.rebuild(center, cell, terrain, obstacles)?;
         self.last_update = Some(HeightUpdate { time, center });
         Ok(true)
@@ -144,47 +225,18 @@ impl Heights {
         obstacles: &[Bounds],
     ) -> Result<(), Error> {
         let grid = Grid::centered(center, cell)?;
-        let [x0, z0] = grid.origin;
-        let span = cell * HEIGHT_SIDE as f32;
+        let [xs, zs] = grid.sample_axes();
         let mut samples = [0.0; HEIGHT_COUNT];
         let (rows, _) = samples.as_chunks_mut::<HEIGHT_SIDE>();
-        for (row, values) in rows.iter_mut().enumerate() {
-            let z = z0 + (row as f32 + 0.5) * cell;
-            for (column, height) in values.iter_mut().enumerate() {
-                let x = x0 + (column as f32 + 0.5) * cell;
+        for (z, values) in zs.into_iter().zip(rows) {
+            for (x, height) in xs.into_iter().zip(values) {
                 *height = terrain(x, z).unwrap_or(0.0);
-                if height.abs() > MAX_COORDINATE || !height.is_finite() {
+                if !valid_height(*height) {
                     return Err(Error::InvalidData);
                 }
             }
         }
-        for &Bounds { lo, hi } in obstacles {
-            if !valid_coordinates(lo) || !valid_coordinates(hi) || lo[1] > hi[1] {
-                continue;
-            }
-            if hi[1] - lo[1] >= 30.0
-                || lo[1] >= 6.0
-                || hi[0] <= x0
-                || hi[2] <= z0
-                || lo[0] >= x0 + span
-                || lo[2] >= z0 + span
-            {
-                continue;
-            }
-            let (Some(x), Some(z)) = (
-                grid.obstacle_range(lo[0], hi[0], 0),
-                grid.obstacle_range(lo[2], hi[2], 1),
-            ) else {
-                continue;
-            };
-            for row in &mut rows[z] {
-                for height in &mut row[x.clone()] {
-                    if *height < hi[1] {
-                        *height = hi[1];
-                    }
-                }
-            }
-        }
+        grid.apply_obstacles(&mut samples, obstacles.iter().copied());
         self.grid = grid;
         self.samples = samples;
         self.last_update = None;
@@ -413,6 +465,105 @@ impl System {
             seed: spec.seed,
         })
     }
+
+    pub fn from_gpu(
+        values: [[f32; 4]; 12],
+        codes: [u32; 4],
+        splash_codes: [u32; 4],
+        counts: [u32; 4],
+    ) -> Result<Self, Error> {
+        let [
+            centre,
+            area,
+            low,
+            high,
+            accel,
+            life,
+            size,
+            start,
+            end,
+            spin,
+            grid,
+            wind,
+        ] = values;
+        let [glyph_count, count, splashes, seed] = counts;
+        if count as usize > MAX_PARTICLES
+            || glyph_count > 16
+            || splashes >> 8 > 16
+            || (splashes & 255) as usize > MAX_SPLASHES
+        {
+            return Err(Error::InvalidDimensions);
+        }
+        let within = |values: &[f32], range: RangeInclusive<f32>| {
+            values.iter().all(|value| range.contains(value))
+        };
+        if !values.into_iter().all(valid_coordinates)
+            || xyz(area)
+                .into_iter()
+                .any(|axis| axis != 0.0 && !(0.1..=200.0).contains(&axis))
+            || !within(&life[..2], 0.02..=60.0)
+            || !within(&life[2..], 0.0..=120.0)
+            || !within(&size[..1], 0.005..=5.0)
+            || !within(&size[1..2], 0.0..=5.0)
+            || !within(&size[2..], 0.0..=1.0)
+            || !within(&[end[3]], 0.0..=1.0)
+            || !within(&spin[2..3], 0.01..=2.0)
+            || !within(&spin[3..], 0.02..=2.0)
+            || !within(&[low[3]], 0.0..=20.0)
+            || !within(&[accel[3]], 0.0..=10.0)
+        {
+            return Err(Error::InvalidData);
+        }
+        let grid = if grid[3] > 0.5 {
+            let grid = Grid {
+                origin: [grid[0], grid[1]],
+                cell: grid[2],
+            };
+            grid.validate()?;
+            Some(grid)
+        } else {
+            None
+        };
+        Ok(Self {
+            count: count as usize,
+            centre: xyz(centre),
+            area: xyz(area),
+            span: area[3],
+            velocity_low: xyz(low),
+            velocity_range: sub(xyz(high), xyz(low)),
+            gravity: xyz(accel),
+            wind: xyz(wind),
+            drag: low[3],
+            wander: accel[3],
+            life: [life[0], life[1]],
+            cycle: [life[2], life[3]],
+            size: [size[0], size[1]],
+            stretch: size[2],
+            color_start: xyz(start),
+            color_end: xyz(end),
+            glyphs: Glyphs {
+                words: codes,
+                count: glyph_count,
+            },
+            spin: [spin[0], spin[1]],
+            grid,
+            bounce: end[3],
+            splash_glyphs: Glyphs {
+                words: splash_codes,
+                count: splashes >> 8,
+            },
+            splash_count: (splashes & 255) as usize,
+            splash_size: spin[2],
+            splash_life: spin[3],
+            far_fade: size[3],
+            lit: start[3] > 0.5,
+            seed,
+        })
+    }
+}
+
+fn xyz([x, y, z, _]: [f32; 4]) -> Vec3 {
+    [x, y, z]
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -473,7 +624,7 @@ impl<'a> HeightSamples<'a> {
             samples.try_into().map_err(|_| Error::InvalidDimensions)?;
         let (mut min, mut max) = (MAX_COORDINATE, -MAX_COORDINATE);
         for &height in samples {
-            if !(-MAX_COORDINATE..=MAX_COORDINATE).contains(&height) {
+            if !valid_height(height) {
                 return Err(Error::InvalidData);
             }
             min = min.min(height);
@@ -551,12 +702,17 @@ impl<'a> Batch<'a> {
             .filter(|(_, indices)| !indices.is_empty())
     }
 
-    pub fn step_range(&self, range: Range<usize>, cards: &mut Vec<Card>) -> Result<(), Error> {
+    fn validate_range(&self, range: &Range<usize>) -> Result<(), Error> {
         if range.start > range.end || range.end > self.count {
             return Err(Error::InvalidDimensions);
         }
-        let capacity = self
-            .jobs(range.clone())
+        Ok(())
+    }
+
+    pub fn card_capacity(&self, range: Range<usize>) -> Result<usize, Error> {
+        self.validate_range(&range)?;
+        Ok(self
+            .jobs(range)
             .map(|(system, indices)| {
                 let splashes = if system.grid.is_some() && self.heights.is_some() {
                     system.splash_count
@@ -565,21 +721,34 @@ impl<'a> Batch<'a> {
                 };
                 indices.len() * (1 + splashes)
             })
-            .sum::<usize>();
+            .sum())
+    }
+
+    pub fn step_range(&self, range: Range<usize>, cards: &mut Vec<Card>) -> Result<(), Error> {
+        let capacity = self.card_capacity(range.clone())?;
         cards
             .try_reserve(capacity.saturating_sub(cards.len()))
             .map_err(|_| Error::InvalidDimensions)?;
         cards.clear();
+        self.for_each_card(range, |card| cards.push(card))
+    }
+
+    pub fn for_each_card(
+        &self,
+        range: Range<usize>,
+        mut emit: impl FnMut(Card),
+    ) -> Result<(), Error> {
+        self.validate_range(&range)?;
         for (system, indices) in self.jobs(range) {
             let flight = Flight::new(self, system);
             for index in indices {
-                flight.push_cards(index, cards);
+                flight.for_each_card(index, &mut emit);
             }
         }
         Ok(())
     }
 
-    pub fn state(&self, index: usize) -> Result<ParticleState, Error> {
+    fn flight(&self, index: usize) -> Result<(Flight<'_>, usize), Error> {
         if index >= self.count {
             return Err(Error::InvalidDimensions);
         }
@@ -587,9 +756,15 @@ impl<'a> Batch<'a> {
             .jobs(index..index + 1)
             .next()
             .ok_or(Error::InvalidDimensions)?;
-        let flight = Flight::new(self, system);
-        let (hash, life, age) = flight.timing(indices.start);
-        let particle = flight.spawn(hash, life, age);
+        Ok((Flight::new(self, system), indices.start))
+    }
+
+    pub fn state(&self, index: usize) -> Result<ParticleState, Error> {
+        let (flight, index) = self.flight(index)?;
+        let particle = flight.particle(index);
+        let Particle {
+            hash, life, age, ..
+        } = particle;
         Ok(ParticleState {
             hash,
             life,
@@ -601,6 +776,32 @@ impl<'a> Batch<'a> {
             position_at_age: flight.position(&particle, age),
             velocity_at_age: flight.velocity(&particle, age),
         })
+    }
+
+    pub fn particle(&self, index: usize) -> Result<Particle, Error> {
+        let (flight, index) = self.flight(index)?;
+        Ok(flight.particle(index))
+    }
+
+    pub fn probe(
+        &self,
+        index: usize,
+        particle: &Particle,
+        age: f32,
+    ) -> Result<(Option<f32>, Vec3, Vec3), Error> {
+        let (flight, _) = self.flight(index)?;
+        if !valid_coordinates(particle.start)
+            || !valid_coordinates(particle.velocity)
+            || !valid_coordinates([particle.phase, age])
+            || !(0.02..=60.0).contains(&particle.life)
+        {
+            return Err(Error::InvalidData);
+        }
+        Ok((
+            flight.landing(particle),
+            flight.position(particle, age),
+            flight.velocity(particle, age),
+        ))
     }
 }
 
@@ -614,13 +815,13 @@ pub fn step(
     batch.step_range(0..batch.len(), cards)
 }
 
-struct Particle {
-    hash: u32,
-    life: f32,
-    age: f32,
-    start: Vec3,
-    velocity: Vec3,
-    phase: f32,
+pub struct Particle {
+    pub hash: u32,
+    pub life: f32,
+    pub age: f32,
+    pub start: Vec3,
+    pub velocity: Vec3,
+    pub phase: f32,
 }
 
 struct Flight<'a> {
@@ -664,6 +865,11 @@ impl<'a> Flight<'a> {
         let turns =
             self.wraps * fract(CLOCK_WRAP as f32 / cycle) + self.clock / cycle + random(hash, 3);
         (hash, life, fract(turns) * cycle)
+    }
+
+    fn particle(&self, index: usize) -> Particle {
+        let (hash, life, age) = self.timing(index);
+        self.spawn(hash, life, age)
     }
 
     fn spawn(&self, hash: u32, life: f32, age: f32) -> Particle {
@@ -784,7 +990,7 @@ impl<'a> Flight<'a> {
         Some(high)
     }
 
-    fn push_cards(&self, index: usize, cards: &mut Vec<Card>) {
+    fn for_each_card(&self, index: usize, emit: &mut impl FnMut(Card)) {
         let (hash, life, age) = self.timing(index);
         let s = self.system;
         if age > life && (s.splash_count == 0 || self.heights.is_none()) {
@@ -793,12 +999,12 @@ impl<'a> Flight<'a> {
         let particle = self.spawn(hash, life, age);
         let landing = self.landing(&particle);
         if let Some(card) = self.flying(&particle, landing) {
-            cards.push(card);
+            emit(card);
         }
         if let Some(landing) = landing {
             let since = age - landing;
             if s.splash_count > 0 && (0.0..=s.splash_life).contains(&since) {
-                self.push_splashes(&particle, landing, since, cards);
+                self.for_each_splash(&particle, landing, since, emit);
             }
         }
     }
@@ -838,7 +1044,13 @@ impl<'a> Flight<'a> {
         ))
     }
 
-    fn push_splashes(&self, particle: &Particle, landing: f32, since: f32, cards: &mut Vec<Card>) {
+    fn for_each_splash(
+        &self,
+        particle: &Particle,
+        landing: f32,
+        since: f32,
+        emit: &mut impl FnMut(Card),
+    ) {
         let Some((grid, heights)) = self.heights else {
             return;
         };
@@ -856,7 +1068,7 @@ impl<'a> Flight<'a> {
         for piece in 0..s.splash_count {
             let angle = (piece as f32 + random(particle.hash, 5)) * 2.094;
             let place = [x + angle.cos() * reach, height, z + angle.sin() * reach];
-            cards.push(
+            emit(
                 self.card(
                     place,
                     size,
@@ -912,7 +1124,7 @@ impl<'a> Flight<'a> {
     }
 }
 
-fn hash(index: usize, seed: u32) -> u32 {
+pub fn hash(index: usize, seed: u32) -> u32 {
     let mut hash = (index as u32)
         .wrapping_mul(0x8da6_b343)
         .wrapping_add(seed.wrapping_mul(0xd816_3841));
@@ -923,7 +1135,7 @@ fn hash(index: usize, seed: u32) -> u32 {
     hash ^ (hash >> 15)
 }
 
-fn random(hash: u32, salt: u32) -> f32 {
+pub fn random(hash: u32, salt: u32) -> f32 {
     let mut word = hash ^ salt.wrapping_mul(0x9e37_79b9);
     word ^= word >> 16;
     word = word.wrapping_mul(0x7feb_352d);
@@ -950,9 +1162,11 @@ fn rgb(color: u32) -> Vec3 {
 }
 
 fn valid_coordinates<const N: usize>(values: [f32; N]) -> bool {
-    values
-        .into_iter()
-        .all(|value| value.abs() <= MAX_COORDINATE)
+    values.into_iter().all(valid_height)
+}
+
+fn valid_height(value: f32) -> bool {
+    value.abs() <= MAX_COORDINATE
 }
 
 fn multiply(a: Vec3, b: Vec3) -> Vec3 {
@@ -1052,6 +1266,82 @@ mod tests {
         step(&systems, &frame, None, &mut cards)?;
         assert_eq!(cards.len(), 1);
         assert!(cards[0].centre[1] < 1.0 && cards[0].is_narrow);
+        Ok(())
+    }
+
+    #[test]
+    fn a_flat_gpu_emitter_preserves_seeded_bounce_and_splash_order() -> Result<(), Error> {
+        let mut values = [
+            [0.0, 1.0, 0.0, 0.0],
+            [2.0, 0.0, 2.0, 0.0],
+            [0.0, -2.0, 0.0, 0.0],
+            [0.0, -2.0, 0.0, 0.0],
+            [0.0; 4],
+            [2.0; 4],
+            [0.12, 0.12, 0.0, 0.0],
+            [1.0; 4],
+            [1.0, 1.0, 1.0, 0.5],
+            [0.0, 0.0, 0.12, 1.0],
+            [-12.0, -12.0, 0.5, 1.0],
+            [0.0; 4],
+        ];
+        let glyphs = pack_glyphs(b"abcdefghijklmnop");
+        let splashes = pack_glyphs(b"RSTUVWXYZ");
+        let counts = [16, 8, 3 | (9 << 8), 7];
+        let system = System::from_gpu(values, glyphs, splashes, counts)?;
+        for axis in [-0.1, 0.05, 200.01, f32::NAN, f32::INFINITY] {
+            values[1][1] = axis;
+            assert!(matches!(
+                System::from_gpu(values, glyphs, splashes, counts),
+                Err(Error::InvalidData)
+            ));
+        }
+        for axis in [0.1, 200.0] {
+            values[1][1] = axis;
+            assert!(System::from_gpu(values, glyphs, splashes, counts).is_ok());
+        }
+        let systems = [system];
+        let heights = [0.0; HEIGHT_COUNT];
+        let frame = Frame {
+            time: 4096.25,
+            eye: [0.0, 0.0, 3.0],
+            ..Frame::default()
+        };
+        let batch = Batch::new(&systems, &frame, Some(&heights))?;
+        let sample = batch.state(3)?;
+        assert_eq!(sample.hash, 0xca5c_ec65);
+        assert_eq!(
+            [
+                sample.age,
+                sample.start[0],
+                sample.start[1],
+                sample.start[2]
+            ]
+            .map(f32::to_bits),
+            [0x3f19_5d42, 0xbf04_c0da, 0x3f80_0000, 0xbea1_b1a8]
+        );
+        let mut cards = Vec::new();
+        for (index, expected) in [
+            b"".as_slice(),
+            b"e",
+            b"",
+            b"oWZV",
+            b"YUX",
+            b"j",
+            b"TTT",
+            b"c",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            batch.step_range(index..index + 1, &mut cards)?;
+            assert!(
+                cards
+                    .iter()
+                    .map(|card| card.code)
+                    .eq(expected.iter().copied())
+            );
+        }
         Ok(())
     }
 
@@ -1204,6 +1494,41 @@ mod tests {
         assert!(!heights.update([0.0; 2], 24.0, 1.1, |_, _| Some(2.0), &[])?);
         assert_eq!(heights.grid().origin, [-24.0; 2]);
         assert_eq!(heights.height(0.0, 0.0)?, 1.0);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_samples_keeps_an_unrelated_bad_cell_from_erasing_collisions() -> Result<(), Error> {
+        let grid = Grid::centered([0.0; 2], 1.0)?;
+        let mut samples = [1.5; HEIGHT_COUNT];
+        samples[0] = 1e16;
+        let heights = grid.rebuild_samples(&samples, [])?;
+        samples[0] = 0.0;
+        assert_eq!(heights, samples);
+        let spec = Spec {
+            count: 1,
+            area: [0.1; 3],
+            velocity_low: [0.0, -2.0, 0.0],
+            velocity_high: [0.0, -2.0, 0.0],
+            collide: true,
+            ..Spec::default()
+        };
+        let systems = [System::prepare(
+            &spec,
+            [0.0, 2.0, 0.0],
+            [0.0; 3],
+            Some(grid),
+        )?];
+        let frame = Frame {
+            time: 0.75,
+            ..Frame::default()
+        };
+        let batch = Batch::new(&systems, &frame, Some(&heights))?;
+        let state = batch.state(0)?;
+        assert!(state.landing.is_some_and(|age| age < state.age));
+        let mut cards = Vec::new();
+        batch.step_range(0..1, &mut cards)?;
+        assert!(cards.is_empty());
         Ok(())
     }
 

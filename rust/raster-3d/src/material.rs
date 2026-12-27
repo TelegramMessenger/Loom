@@ -1,5 +1,5 @@
 use crate::{
-    Coverage, Frame, Projected, Relief, ShadowMap, Surface, Triangle, ascii_info,
+    Coverage, Frame, Projected, Relief, ShadowMap, Surface, Triangle, Wrap, ascii_info,
     gloss::{self, GlossInput},
     math::*,
 };
@@ -42,6 +42,12 @@ impl Frame {
                 .map_or(surface.kind == 0, |g| !g.lit && g.texture.is_none() && g.glow.is_none());
             return plain.then_some(base);
         }
+        if surface.wrap != Wrap::default()
+            || surface.emission_wrap != Wrap::default()
+            || surface.emission_texture.is_some()
+        {
+            return None;
+        }
         if surface.kind == 0 {
             return Some(base);
         }
@@ -53,6 +59,56 @@ impl Frame {
     }
 }
 impl crate::Pass<'_> {
+    #[inline]
+    pub fn diffuse_quad(&self, t: &Triangle, first: usize, y: usize) -> [u32; 4] {
+        let corners = if self.diffuse.is_empty() {
+            t.corners(self).map(crate::geometry::DiffuseVertex::from)
+        } else {
+            t.vertices.map(|i| self.diffuse[i as usize])
+        };
+        let lit = self.surfaces[t.surface as usize].kind != 0;
+        let dy = (y - t.min_y) as f32;
+        let light = &self.light;
+        let x = (first - t.min_x) as f32;
+        let weight = |k: usize| {
+            let offset = [x, x + 1., x + 2., x + 3.];
+            add(add([t.weight[k]; 4], scale(offset, t.weight_x[k])), [t.weight_y[k] * dy; 4])
+        };
+        let (a, b, c) = (weight(0), weight(1), weight(2));
+        let sum = add(add(a, b), c);
+        let share =
+            |v: [f32; 4]| -> [f32; 4] { std::array::from_fn(|j| if sum[j] > 0. { v[j] / sum[j] } else { 1. / 3. }) };
+        let (a, b, c) = (share(a), share(b), share(c));
+        let mix = |[x, y, z]: [f32; 3]| add(add(scale(a, x), scale(b, y)), scale(c, z));
+        let base = |k: usize| mix([corners[0].color[k], corners[1].color[k], corners[2].color[k]]);
+        let mut sky = [1.; 4];
+        let mut sun = [0.; 4];
+        if lit {
+            let normal = |k: usize| {
+                let n = mix([corners[0].normal[k], corners[1].normal[k], corners[2].normal[k]]);
+                if t.turned { scale(n, -1.) } else { n }
+            };
+            let (nx, ny, nz) = (normal(0), normal(1), normal(2));
+            let len = add(add(mul(nx, nx), mul(ny, ny)), mul(nz, nz)).map(|l| if l > 0. { l.sqrt() } else { 1. });
+            let unit = |v: [f32; 4]| -> [f32; 4] { std::array::from_fn(|j| v[j] / len[j]) };
+            let [x, y, z] = light.towards_sun;
+            let up = unit(ny);
+            let facing = add(add(scale(unit(nx), x), scale(up, y)), scale(unit(nz), z)).map(|v| v.max(0.));
+            let ao = base(3);
+            sky = mul(add([0.8; 4], scale(up, 0.2)), ao);
+            sun = mul(facing, add([0.75; 4], scale(ao, 0.25)));
+        }
+        let channel = |k: usize| {
+            let mut v = base(k);
+            if lit {
+                v = mul(v, add(scale(sky, light.ambient[k]), scale(sun, light.sun[k])));
+            }
+            v.map(|v| (v.clamp(0., 1.) * 255. + 0.5) as i32 as u32)
+        };
+        let (r, g, b) = (channel(0), channel(1), channel(2));
+        std::array::from_fn(|j| r[j] | g[j] << 8 | b[j] << 16 | 0xff00_0000)
+    }
+
     pub fn shade(&self, index: usize, t: &Triangle, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
         if let Some(color) = self.shader_color(index, t, x, y) {
             return color;

@@ -1,5 +1,5 @@
 use crate::Error;
-use std::ops::{Div, Sub};
+use std::ops::{Add, Div, Mul, Sub};
 
 pub const MOST_KEYFRAMES: usize = 64;
 pub const MINIMUM_BURST_DURATION: f64 = 0.02;
@@ -71,6 +71,15 @@ pub struct CellRates {
 }
 
 impl CellRates {
+    pub fn clamp(&mut self, max_duration: f64, max_life: Option<f64>) {
+        self.birth_rate = max(0.0, self.birth_rate);
+        self.lifetime = min(max(0.0, self.lifetime), max_duration);
+        self.lifetime_range = min(max(0.0, self.lifetime_range), max_duration);
+        if let Some(longest) = max_life {
+            self.bound_life(longest);
+        }
+    }
+
     pub fn bound_life(&mut self, longest: f64) {
         let longest = longest as f32;
         let life = min(max(self.lifetime as f32, 0.0), longest);
@@ -98,15 +107,33 @@ pub fn rate_scale_f32(live: f32, limit: f32) -> f32 {
     rate_scale_for(live, limit)
 }
 
+fn rate_scale_from_spans<T>(cells: impl Iterator<Item = (T, T)>, limit: T, shortest_life: T) -> T
+where
+    T: Copy + PartialOrd + Add<Output = T> + Mul<Output = T> + Div<Output = T> + From<u8>,
+{
+    let live = cells.fold(T::from(0), |live, (rate, span)| {
+        live + rate * max(span, shortest_life)
+    });
+    rate_scale_for(live, limit)
+}
+
+pub fn cell_rate_scale_from_spans(cells: impl Iterator<Item = (f64, f64)>, limit: f64) -> f64 {
+    rate_scale_from_spans(cells, limit, SHORTEST_LIFE)
+}
+
+pub fn cell_rate_scale_from_spans_f32(cells: impl Iterator<Item = (f32, f32)>, limit: f32) -> f32 {
+    rate_scale_from_spans(cells, limit, SHORTEST_LIFE as f32)
+}
+
 pub fn cell_rate_scale(
     cells: &[CellRates],
     limit: f64,
     mut span: impl FnMut(&CellRates) -> f64,
 ) -> f64 {
-    let live = cells.iter().fold(0.0, |live, cell| {
-        live + cell.birth_rate * max(span(cell), SHORTEST_LIFE)
-    });
-    rate_scale(live, limit)
+    cell_rate_scale_from_spans(
+        cells.iter().map(|cell| (cell.birth_rate, span(cell))),
+        limit,
+    )
 }
 
 pub fn cell_rate_scale_f32(
@@ -114,10 +141,12 @@ pub fn cell_rate_scale_f32(
     limit: f32,
     mut span: impl FnMut(&CellRates) -> f64,
 ) -> f32 {
-    let live = cells.iter().fold(0.0, |live, cell| {
-        live + cell.birth_rate as f32 * max(span(cell) as f32, SHORTEST_LIFE as f32)
-    });
-    rate_scale_f32(live, limit)
+    cell_rate_scale_from_spans_f32(
+        cells
+            .iter()
+            .map(|cell| (cell.birth_rate as f32, span(cell) as f32)),
+        limit,
+    )
 }
 
 pub fn configure_cells(
@@ -132,12 +161,7 @@ pub fn configure_cells(
     let count = cell_limit.unwrap_or(cells.len()).min(cells.len());
     let (cells, _) = cells.split_at_mut(count);
     for cell in &mut *cells {
-        cell.birth_rate = max(0.0, cell.birth_rate);
-        cell.lifetime = min(max(0.0, cell.lifetime), max_duration);
-        cell.lifetime_range = min(max(0.0, cell.lifetime_range), max_duration);
-        if let Some(longest) = max_life {
-            cell.bound_life(longest);
-        }
+        cell.clamp(max_duration, max_life);
     }
     let scale = cell_rate_scale(cells, max_particles, |cell| {
         burst.unwrap_or_else(|| span(cell))
@@ -173,12 +197,43 @@ fn normalize_time(latest: f64, value: f64) -> f64 {
     }
 }
 
-pub fn normalized_times(times: &mut [f64]) {
+fn normalizer() -> impl FnMut(f64) -> f64 {
     let mut latest = 0.0;
-    for time in times {
-        latest = normalize_time(latest, *time);
-        *time = latest;
+    move |time| {
+        latest = normalize_time(latest, time);
+        latest
     }
+}
+
+pub fn normalize_times(times: impl Iterator<Item = f64>) -> impl Iterator<Item = f64> {
+    times.map(normalizer())
+}
+
+pub fn normalized_times(times: &mut [f64]) {
+    let mut normalize = normalizer();
+    for time in times {
+        *time = normalize(*time);
+    }
+}
+
+fn sample_fraction_for<T>(start: T, end: T, progress: T) -> T
+where
+    T: Copy + PartialOrd + Sub<Output = T> + Div<Output = T> + From<u8>,
+{
+    let span = end - start;
+    if span > T::from(0) {
+        (progress - start) / span
+    } else {
+        T::from(1)
+    }
+}
+
+pub fn sample_fraction(start: f64, end: f64, progress: f64) -> f64 {
+    sample_fraction_for(start, end, progress)
+}
+
+pub fn sample_fraction_f32(start: f32, end: f32, progress: f32) -> f32 {
+    sample_fraction_for(start, end, progress)
 }
 
 fn sample_segment_for<T>(
@@ -197,13 +252,7 @@ where
     for index in 1..count {
         let end = time(index);
         if progress <= end {
-            let start = time(index - 1);
-            let span = end - start;
-            let fraction = if span > zero {
-                (progress - start) / span
-            } else {
-                T::from(1)
-            };
+            let fraction = sample_fraction_for(time(index - 1), end, progress);
             return Some((index - 1, index, fraction));
         }
     }
@@ -295,19 +344,25 @@ pub fn fade(
     frames: &[ColorKeyframe],
     lifetime: f64,
 ) -> Option<(ColorKeyframe, Option<ColorKeyframe>)> {
-    let (first, rest) = frames.split_first()?;
-    let last = rest.last().unwrap_or(first);
+    fade_frames(frames.iter().copied(), lifetime)
+}
+
+pub fn fade_frames(
+    mut frames: impl Iterator<Item = ColorKeyframe>,
+    lifetime: f64,
+) -> Option<(ColorKeyframe, Option<ColorKeyframe>)> {
+    let first = frames.next()?;
+    let mut last = first;
     let mut peak = first;
-    for frame in rest {
-        if peak.rgba[3] < frame.rgba[3] {
+    let mut peak_is_last = true;
+    for frame in frames {
+        peak_is_last = peak.rgba[3] < frame.rgba[3];
+        if peak_is_last {
             peak = frame;
         }
+        last = frame;
     }
-    let start = if std::ptr::eq(peak, last) {
-        first
-    } else {
-        peak
-    };
+    let start = if peak_is_last { first } else { peak };
     let span = max(last.time - start.time, 0.0) as f32 * max(lifetime as f32, SHORTEST_LIFE as f32);
     let speed = (span > 0.0).then(|| ColorKeyframe {
         time: f64::from(span),
@@ -315,7 +370,7 @@ pub fn fade(
             f64::from((last.rgba[index] - start.rgba[index]) as f32 / span)
         }),
     });
-    Some((*start, speed))
+    Some((start, speed))
 }
 
 #[cfg(test)]

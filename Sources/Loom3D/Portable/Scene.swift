@@ -4,17 +4,18 @@ import LoomCore
 import Loom3DPhysics
 
 public final class MeshEntry {
+    let rasterAsset = RasterAsset3D()
     private var bounds: (lo: F3, hi: F3)
     public private(set) var lo: F3 { get { bounds.lo } set { bounds.lo = newValue } }
     public private(set) var hi: F3 { get { bounds.hi } set { bounds.hi = newValue } }
     public private(set) var triangles: Int
     fileprivate var boundsRevision: UInt64 = 0
-    var data: MeshData?
+    var data: MeshData? { didSet { rasterAsset.clear() } }
     var upload: ModelUpload3D?
 
-    var terrainPage: MeshEntry?
-    var vertexOffset: UInt32 = 0
-    var terrainWords: [UInt32]?
+    var terrainPage: MeshEntry? { didSet { rasterAsset.clear() } }
+    var vertexOffset: UInt32 = 0 { didSet { rasterAsset.clear() } }
+    var terrainWords: [UInt32]? { didSet { rasterAsset.clear() } }
     var terrainBase: TerrainBaseVertices?
     enum Geometry { case ordinary, terrain, smoothPage, blockQuads }
     var geometry: Geometry = .ordinary

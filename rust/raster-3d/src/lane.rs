@@ -8,9 +8,9 @@ const Y: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
 #[derive(Default)]
 pub(crate) struct Lane {
     depth: Vec<[f32; 4]>,
-    owner: Vec<[u32; 4]>,
+    pub(crate) owner: Vec<[u32; 4]>,
     centers: Vec<u32>,
-    samples: Vec<[u32; 4]>,
+    pub(crate) samples: Vec<[u32; 4]>,
     events: crate::layers::Events,
 }
 
@@ -92,7 +92,7 @@ impl Pass<'_> {
     }
 
     #[inline]
-    fn pixel(&self, id: u32, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
+    pub(crate) fn pixel(&self, id: u32, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
         if id == 0 {
             return self.clear;
         }
@@ -308,32 +308,19 @@ impl Lane {
             }
             return;
         }
-        let area = width * BAND;
-        self.depth.resize(area, [1.; 4]);
-        self.owner.resize(area, [0; 4]);
-        self.depth[..rows.len()].fill([1.; 4]);
-        self.owner[..rows.len()].fill([0; 4]);
-        let mut left = width;
-        let mut end = 0;
-        let (solid, overlays) =
-            ids.split_at(ids.partition_point(|&id| (id as usize) < frame.first_blend.min(frame.first_panel)));
-        for &id in solid {
-            let t = &frame.triangles[id as usize];
-            left = left.min(t.min_x);
-            end = end.max(t.max_x + 1);
-            let surface = &frame.surfaces[t.surface as usize];
-            if matches!(surface.coverage, Coverage::Mask(_)) || surface.glyph.is_some() {
-                self.cutout(frame, t, id + 1, top, bottom);
-            } else {
-                self.cover(t, id + 1, width, top, bottom);
-            }
-        }
-        frame.prime_shaders(&self.owner[..rows.len()], top);
+        let (left, end, first) = self.cover_band(frame, top, bottom);
+        let overlays = &ids[first..];
         if !overlays.is_empty() || cards {
             self.blend(frame, top, bottom, overlays, rows);
             return;
         }
         rows.fill(frame.clear.to_le_bytes());
+        if frame.diffuse_only {
+            for (i, (line, owners)) in rows.chunks_exact_mut(width).zip(self.owner.chunks_exact(width)).enumerate() {
+                diffuse_line(frame, top + i, left, end, line, owners);
+            }
+            return;
+        }
         for (i, (line, owners)) in rows.chunks_exact_mut(width).zip(self.owner.chunks_exact(width)).enumerate() {
             let y = top + i;
             let mut x = left;
@@ -349,7 +336,8 @@ impl Lane {
                     if id == 0 {
                         continue;
                     }
-                    if let Some(c) = frame.triangles[id as usize - 1].even {
+                    let triangle = &frame.triangles[id as usize - 1];
+                    if let Some(c) = triangle.even {
                         line[first..x].fill(c.to_le_bytes());
                     } else {
                         for (dx, pixel) in line[first..x].iter_mut().enumerate() {
@@ -365,12 +353,44 @@ impl Lane {
         }
     }
 
+    pub(crate) fn cover_band(&mut self, frame: &Pass<'_>, top: usize, bottom: usize) -> (usize, usize, usize) {
+        let width = frame.width;
+        let ids = &frame.bands[top / BAND];
+        let area = width * BAND;
+        self.depth.resize(area, [1.; 4]);
+        self.owner.resize(area, [0; 4]);
+        self.depth[..(bottom - top) * width].fill([1.; 4]);
+        self.owner[..(bottom - top) * width].fill([0; 4]);
+        let mut left = width;
+        let mut end = 0;
+        let (solid, _) =
+            ids.split_at(ids.partition_point(|&id| (id as usize) < frame.first_blend.min(frame.first_panel)));
+        for &id in solid {
+            let t = &frame.triangles[id as usize];
+            left = left.min(t.min_x);
+            end = end.max(t.max_x + 1);
+            let surface = &frame.surfaces[t.surface as usize];
+            if matches!(surface.coverage, Coverage::Mask(_)) || surface.glyph.is_some() {
+                self.cutout(frame, t, id + 1, top, bottom);
+            } else {
+                self.cover(t, id + 1, width, top, bottom);
+            }
+        }
+        frame.prime_shaders(&self.owner[..(bottom - top) * width], top);
+        (left, end, solid.len())
+    }
+
     fn blend(&mut self, frame: &Pass<'_>, top: usize, bottom: usize, ids: &[u32], rows: &mut [[u8; 4]]) {
         let width = frame.width;
         self.samples.resize(rows.len(), [0; 4]);
         for (i, samples) in self.samples.iter_mut().enumerate() {
             *samples = frame.colors(self.owner[i], i % width, top + i / width);
         }
+        self.overlays(frame, top, bottom, ids, rows)
+    }
+
+    pub(crate) fn overlays(&mut self, frame: &Pass<'_>, top: usize, bottom: usize, ids: &[u32], rows: &mut [[u8; 4]]) {
+        let width = frame.width;
         frame.cards.draw(frame.scene, frame, top, &mut self.depth[..rows.len()], &mut self.samples);
         for &id in ids {
             let t = &frame.triangles[id as usize];
@@ -553,5 +573,48 @@ fn resolve_runs(runs: &[&Run], clear: u32, first: usize, line: &mut [[u8; 4]]) {
             }
         }
         *pixel = average(colors).to_le_bytes();
+    }
+}
+
+fn diffuse_line(frame: &Pass<'_>, y: usize, left: usize, end: usize, line: &mut [[u8; 4]], owners: &[[u32; 4]]) {
+    let mut brushes = [(0_u32, 0_usize, [0_u32; 4]); 8];
+    let mut x = left;
+    while x < end {
+        let ids = owners[x];
+        let id = ids[0];
+        let mut sample = |id: u32| {
+            if id == 0 {
+                return frame.clear;
+            }
+            let (old, first, pixels) = &mut brushes[id as usize & 7];
+            if id != *old || x >= *first + 4 {
+                let t = &frame.triangles[id as usize - 1];
+                *pixels = if let Some(color) = t.even { [color; 4] } else { frame.diffuse_quad(t, x, y) };
+                (*old, *first) = (id, x);
+            }
+            pixels[x - *first]
+        };
+        if ids == [id; 4] {
+            if id != 0 {
+                let color = sample(id);
+                line[x] = color.to_le_bytes();
+                let (_, first, colors) = brushes[id as usize & 7];
+                let last = (first + 4).min(end);
+                x += 1;
+                while x < last && owners[x] == ids {
+                    line[x] = colors[x - first].to_le_bytes();
+                    x += 1;
+                }
+            } else {
+                x += 1;
+            }
+        } else {
+            let mut colors = [0; 4];
+            for i in 0..4 {
+                colors[i] = if i > 0 && ids[i] == ids[i - 1] { colors[i - 1] } else { sample(ids[i]) };
+            }
+            line[x] = average(colors).to_le_bytes();
+            x += 1;
+        }
     }
 }

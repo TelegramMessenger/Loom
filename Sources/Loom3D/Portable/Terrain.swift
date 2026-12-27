@@ -1,3 +1,4 @@
+import CLoomBridge
 import Loom3DPhysics
 import LoomCore
 import LoomSIMD
@@ -20,6 +21,10 @@ struct TerrainNoise {
 
     func height(_ x: Float, _ z: Float) -> Float {
         var u = x / scale, v = z / scale
+        guard LoomTerrainLimits.octaves.contains(octaves), LoomTerrainLimits.amplitude.contains(Double(amplitude)),
+              scale >= Float(LoomTerrainLimits.wavelength.lowerBound), scale <= Float(LoomTerrainLimits.wavelength.upperBound) else { return 0 }
+        let limit = Float(Int.max) / Float(1 << (octaves - 1))
+        guard abs(u) < limit, abs(v) < limit else { return 0 }
         var sum: Float = 0, total: Float = 0, weight: Float = 1
         for _ in 0..<octaves {
             let i = Int(u.rounded(.down)), j = Int(v.rounded(.down))
@@ -37,50 +42,14 @@ struct TerrainNoise {
     }
 
     func heights(width: Int, depth: Int, cell: Float) -> [Float] {
-        let columns = width + 1
-        let coordinates = (0...width).map { Float($0) * cell / scale }
-        var heights = Array(repeating: Float(0), count: columns * (depth + 1))
-        var near = Array(repeating: Float(0), count: columns), far = near
-        var cells = Array(repeating: 0, count: columns)
-        var fractions = Array(repeating: Float(0), count: columns)
-        var total: Float = 0, weight: Float = 1, frequency: Float = 1
-        for _ in 0..<octaves {
-            for x in 0...width {
-                let u = coordinates[x] * frequency, i = Int(u.rounded(.down))
-                cells[x] = i
-                fractions[x] = TerrainGrid.ease(u - Float(i))
-            }
-            func interpolate(_ j: Int, into row: inout [Float]) {
-                var last = -1, p: Float = 0, delta: Float = 0
-                for x in 0...width {
-                    let i = cells[x]
-                    if i != last {
-                        p = lattice(i, j)
-                        delta = lattice(i + 1, j) - p
-                        last = i
-                    }
-                    row[x] = p + delta * fractions[x]
-                }
-            }
-            var previous = -2
-            for z in 0...depth {
-                let v = (Float(z) * cell / scale) * frequency, j = Int(v.rounded(.down))
-                if j != previous {
-                    if j == previous + 1 { swap(&near, &far) }
-                    else { interpolate(j, into: &near) }
-                    interpolate(j + 1, into: &far)
-                    previous = j
-                }
-                let b = TerrainGrid.ease(v - Float(j)), start = z * columns
-                for x in 0...width {
-                    heights[start + x] += (near[x] + (far[x] - near[x]) * b) * weight
-                }
-            }
-            total += weight
-            weight *= 0.5
-            frequency *= 2
+        let dimensions = 0...LoomTerrainLimits.cells(.app)
+        guard dimensions.contains(width), dimensions.contains(depth) else { return [] }
+        let noise = LoomTerrainNoise(seed: seed, amplitude: amplitude, scale: scale, octaves: UInt32(clamping: octaves))
+        let count = (width + 1) * (depth + 1)
+        var heights = [Float](repeating: 0, count: count)
+        guard loom_terrain_make_heights(noise, UInt32(width), UInt32(depth), cell, &heights, count) == LOOM_BRIDGE_DONE else {
+            return [Float](repeating: 0, count: count)
         }
-        for i in heights.indices { heights[i] = (heights[i] / total) * amplitude }
         return heights
     }
 }
@@ -101,6 +70,8 @@ struct TerrainGrid {
     let source: Source
     let stops: [(height: Float, rgb: F3)]
     let steep: F3?
+    let bridgeGrid: LoomTerrainGrid
+    let bridgeStops: [LoomTerrainStop]
     var samples: P3HeightSamples?
 
     static func bounded(_ value: Value?, _ fallback: Double, _ range: ClosedRange<Double>) -> Double {
@@ -132,13 +103,18 @@ struct TerrainGrid {
                 octaves: Int(Self.bounded(height?["octaves"], 4, 1...8))))
         default: source = .flat(Float(Self.bounded(height?["_0"], 0, LoomTerrainLimits.elevation)))
         }
-        var colors: [Float: F3] = [:]
+        var colors: [Float: UInt32] = [:]
         for stop in (record["colors"]?.asList ?? []).prefix(LoomTerrainLimits.stops) {
             guard let pair = stop.asList, pair.count == 2, let h = pair[0].asDouble, h.isFinite else { continue }
-            colors[Float(Self.bounded(pair[0], 0, LoomTerrainLimits.elevation))] = Scene3DModel.rgb(Scene3DModel.color(pair[1], 0xFFFF_FFFF))
+            colors[Float(Self.bounded(pair[0], 0, LoomTerrainLimits.elevation))] = Scene3DModel.color(pair[1], 0xFFFF_FFFF)
         }
-        stops = colors.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
-        steep = record["steep"].map { Scene3DModel.rgb(Scene3DModel.color($0, 0xFFFF_FFFF)) }
+        let sorted = colors.sorted { $0.key < $1.key }
+        let steepColor = record["steep"].map { Scene3DModel.color($0, 0xFFFF_FFFF) }
+        stops = sorted.map { ($0.key, Scene3DModel.rgb($0.value)) }
+        steep = steepColor.map(Scene3DModel.rgb)
+        bridgeGrid = LoomTerrainGrid(width: UInt32(width), depth: UInt32(depth), cell: cell, step: step,
+                                     blocks: blocks ? 1 : 0, has_steep: steepColor == nil ? 0 : 1, steep: steepColor ?? 0)
+        bridgeStops = sorted.map { LoomTerrainStop(height: $0.key, color: $0.value) }
         if prepare { useHeights(makeHeights()) }
     }
 
@@ -212,14 +188,18 @@ struct TerrainGrid {
     }
 
     func surface(_ x: Float, _ z: Float) -> (height: Float, normal: F3)? {
-        guard let (i, j, u, v) = coordinates(x, z) else { return nil }
-        let a = sample(i, j)
-        if blocks { return (a, F3(0, 1, 0)) }
-        let b = sample(i + 1, j), c = sample(i, j + 1)
+        guard samples != nil, let (i, j, u, v) = coordinates(x, z) else { return nil }
+        let limit = Float(LoomTerrainLimits.elevation.upperBound)
+        let a = raw(i, j)
+        guard abs(a) <= limit else { return nil }
+        if blocks { return (elevation(a), F3(0, 1, 0)) }
+        let b = raw(i + 1, j), c = raw(i, j + 1)
+        guard abs(b) <= limit, abs(c) <= limit else { return nil }
         if u + v <= 1 {
             return (a + (b - a) * u + (c - a) * v, simd_normalize(F3(a - b, cell, a - c)))
         }
-        let d = sample(i + 1, j + 1)
+        let d = raw(i + 1, j + 1)
+        guard abs(d) <= limit else { return nil }
         return (d + (c - d) * (1 - u) + (b - d) * (1 - v), simd_normalize(F3(c - d, cell, b - d)))
     }
 
@@ -230,56 +210,29 @@ struct TerrainGrid {
         guard scaleY.isFinite, scaleY > 0 else { return [] }
         let bounds = M3D.transformBounds(transform, F3(originX, -1100, originZ), F3(-originX, 1100, -originZ))
         let local = M3D.transformBounds(transform.inverse, F3(x - radius, bounds.0.y, z - radius), F3(x + radius, bounds.1.y, z + radius))
-        func range(_ low: Float, _ high: Float, origin: Float, limit: Int) -> ClosedRange<Int>? {
-            guard low.isFinite, high.isFinite else { return nil }
-            let a = max(0, ((low - origin) / cell).rounded(.up))
-            let b = min(Float(limit), ((high - origin) / cell).rounded(.down))
-            return a <= b ? Int(a)...Int(b) : nil
-        }
-        guard let xs = range(local.0.x, local.1.x, origin: originX, limit: width),
-              let zs = range(local.0.z, local.1.z, origin: originZ, limit: depth) else { return [] }
-        var dirty = Set<Int>()
-        let side = Self.chunkSide
-        let chunkColumns = chunksX
-        func mark(_ x0: Int, _ x1: Int, _ z0: Int, _ z1: Int) {
-            for cz in max(0, z0) / side...min(depth - 1, z1) / side {
-                for cx in max(0, x0) / side...min(width - 1, x1) / side {
-                    dirty.insert(cz * chunkColumns + cx)
-                }
-            }
-        }
-        func markRun(_ start: Int, _ end: Int, _ j: Int) {
-            if blocks {
-                mark(start - 1, end + 1, j - 1, j + 1)
-            } else {
-                mark(start - 2, end + 1, j - 1, j)
-                mark(start - 1, end, j - 2, j + 1)
-            }
-        }
         guard let samples else { return [] }
-        func apply() {
-            for j in zs {
-                var first = 0, last = -2
-                for i in xs {
-                    let index = j * (width + 1) + i
-                    let old = samples.heights[index]
-                    let world = transform * F4(point(i, elevation(old), j), 1)
-                    let distance = simd_length(SIMD2(world.x - x, world.z - z)) / radius
-                    guard distance < 1 else { continue }
-                    let h = max(-1024, min(1024, old + (amount / scaleY) * Self.ease(1 - distance)))
-                    guard old != h else { continue }
-                    samples.setHeight(h, at: index)
-                    if blocks && (old / step).rounded() == (h / step).rounded() { continue }
-                    if i != last + 1 {
-                        if last >= 0 { markRun(first, last, j) }
-                        first = i
-                    }
-                    last = i
-                }
-                if last >= 0 { markRun(first, last, j) }
-            }
+        func sampleCount(_ low: Float, _ high: Float, origin: Float, limit: Int) -> Int {
+            guard low.isFinite, high.isFinite else { return 0 }
+            let first = max(0, ((low - origin) / cell).rounded(.up))
+            let last = min(Float(limit), ((high - origin) / cell).rounded(.down))
+            return first <= last ? Int(last - first) + 1 : 0
         }
-        apply()
-        return dirty
+        let columns = sampleCount(local.0.x, local.1.x, origin: originX, limit: width)
+        let rows = sampleCount(local.0.z, local.1.z, origin: originZ, limit: depth)
+        guard columns > 0, rows > 0 else { return [] }
+        let (a, b, c, d) = transform.columns
+        let brush = LoomTerrainBrush(center: (x, z), radius: radius, amount: amount, scale_y: scaleY,
+            local_min: (local.0.x, local.0.z), local_max: (local.1.x, local.1.z),
+            world_x: (a.x, b.x, c.x, d.x), world_z: (a.z, b.z, c.z, d.z))
+        var edits = [LoomTerrainHeightEdit](repeating: .init(), count: columns * rows)
+        var dirty = [UInt32](repeating: 0, count: chunksX * chunksZ)
+        let result = loom_terrain_sculpt(bridgeGrid, brush, samples.heights, samples.heights.count,
+                                        &edits, edits.count, &dirty, dirty.count)
+        guard result.status == LOOM_BRIDGE_DONE, result.edits >= 0, result.edits <= edits.count,
+              result.dirty >= 0, result.dirty <= dirty.count else { return [] }
+        for edit in edits.prefix(result.edits) {
+            samples.setHeight(edit.height, at: Int(edit.index))
+        }
+        return Set(dirty.prefix(result.dirty).map(Int.init))
     }
 }

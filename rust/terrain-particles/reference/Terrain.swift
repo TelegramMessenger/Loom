@@ -91,9 +91,19 @@ private func terrainCase(_ writer: inout CompareWriter, _ name: String, _ input:
         for chunk in dirty {
             let tile = TerrainTile(grid, chunk: chunk)
             if tile.fullSmooth {
+                #if LOOM_TERRAIN_BRIDGE
+                final class Upload: TerrainUpload3D { let vertexBytes = 0 }
+                let base = TerrainBaseVertices(upload: Upload(), offset: 0x4455)
+                let edited = TerrainTile.smoothPage(grid, [chunk], heights: grid.samples!.heights,
+                                                    base: base, offsets: [base.offset], original: original)
+                guard let page = edited.first?.entry.terrainPage, page.terrainBase != nil,
+                      let patch = page.terrainWords else { throw CompareError("Missing terrain patch for tile \(chunk)") }
+                let edits: [UInt32] = [301] + patch
+                #else
                 var words: [UInt32] = [101, 201], edits: [UInt32] = [301]
                 _ = tile.appendSmooth(to: &words)
                 tile.appendEdit(original: original, source: 0x4455, packed: words, offset: 2, to: &edits)
+                #endif
                 try writer.words("\(label).tile-\(chunk).edits", edits)
             }
         }

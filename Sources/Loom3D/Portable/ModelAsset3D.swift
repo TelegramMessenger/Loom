@@ -55,6 +55,7 @@ public struct ModelVertex3D {
 protocol ModelUpload3D: AnyObject {}
 
 public final class ModelTexture3D {
+    let rasterAsset = RasterAsset3D()
     public let width: Int
     public let height: Int
     public private(set) var pixels: Data
@@ -156,6 +157,7 @@ public final class Model3DPart {
 }
 
 public final class ModelSubmesh3D {
+    let rasterAsset = RasterAsset3D()
     public let name: String
     public let hasCards: Bool
     public private(set) var vertices: [ModelVertex3D]

@@ -81,13 +81,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Summarize release benchmark measurements from separate processes.",
         epilog=(
-            "LOOM_BENCH_THREADS (1, 2, or 4) sets the Rust thread limit only. "
-            "Swift uses a limit of 4 for terrain-parallel and 1 for other workloads. "
-            "Rust uses the same defaults. The threads field reports the concurrency limit, "
-            "capped by the number of pages for terrain workloads. "
-            "Different threads values indicate different levels of parallelism. "
-            "For a single-threaded comparison, select terrain or a particle workload "
-            "and set LOOM_BENCH_THREADS=1."
+            "LOOM_BENCH_THREADS (1, 2, or 4) sets the standalone Rust driver's limit. "
+            "The original Swift and standalone Rust drivers default to four workers for "
+            "terrain-parallel and one otherwise. Page builders are capped by the page count. "
+            "The bridge also uses up to two workers to generate large height maps or step "
+            "large particle batches with collisions. The threads field reports the maximum "
+            "concurrency across stages."
         ),
     )
     parser.add_argument("binary", type=Path, help="benchmark executable")

@@ -1,3 +1,4 @@
+@testable import Loom3D
 import Foundation
 import LoomSIMD
 
@@ -33,13 +34,7 @@ final class RasterShadow3D {
         x * point.x + y * point.y + z * point.z + origin
     }
 
-    static func cardAxes(_ direction: F3) -> (right: F3, up: F3) {
-        let across = simd_cross(F3(0, 1, 0), direction)
-        let right = simd_length(across) > 1e-3 ? simd_normalize(across) : F3(1, 0, 0)
-        return (right, simd_cross(direction, right))
-    }
-
-    func cast(_ a: F3, _ b: F3, _ c: F3, culls: Bool, cutout: RasterGlyphTriangle3D? = nil, opacity: RasterOpacity3D? = nil) {
+    func cast(_ a: F3, _ b: F3, _ c: F3, culls: Bool) {
         guard remaining >= 0 else { return }
         let first = project(a), second = project(b), third = project(c)
         let p = SIMD2(Double(first.x), Double(first.y))
@@ -60,12 +55,6 @@ final class RasterShadow3D {
         let down = (dz2 * (q.x - p.x) - dz1 * (r.x - p.x)) / area
         let slopeBias = min(0.02, 2.5 * max(abs(across), abs(down)) + Double(Float.ulpOfOne) * 2)
         let edges = (RasterEdge3D(p, q), RasterEdge3D(q, r), RasterEdge3D(r, p))
-        var dx = F3.zero, dy = F3.zero
-        if cutout != nil || opacity != nil {
-            dx = F3(SIMD3(q.y - r.y, r.y - p.y, p.y - q.y) / area)
-            dy = F3(SIMD3(r.x - q.x, p.x - r.x, q.x - p.x) / area)
-            if flipped { dx = F3(dx.x, dx.z, dx.y); dy = F3(dy.x, dy.z, dy.y) }
-        }
         remaining -= Int(bottom - top) + 1
         for row in Int(top)...Int(bottom) {
             let line = Double(row) + 0.5
@@ -78,23 +67,7 @@ final class RasterShadow3D {
             remaining -= end - start
             guard remaining >= 0 else { return }
             let initial = Double(first.z) + down * (line - p.y) + across * (Double(start) + 0.5 - p.x)
-            if cutout != nil || opacity != nil {
-                let origin = F3(1, 0, 0) + dy * Float(line - p.y)
-                for first in stride(from: start, to: end, by: 4) {
-                    var values = F4.zero, steps = F4.zero, open = SIMDMask<SIMD4<Int32>>(repeating: false)
-                    for x in first..<min(first + 4, end) {
-                        let z = initial + Double(x - start) * across, value = Float(z + slopeBias)
-                        guard z >= 0, value < depth[row * Self.side + x] else { continue }
-                        (values[x - first], steps[x - first], open[x - first]) = (value, Float(Double(x) + 0.5 - p.x), true)
-                    }
-                    guard any(open) else { continue }
-                    if let cutout { open = cutout.covers(origin, dx, dy, steps: steps, seen: open) }
-                    if let opacity { for i in 0..<4 where open[i] { open[i] = opacity.covers(origin + dx * steps[i]) } }
-                    for i in 0..<4 where open[i] { depth[row * Self.side + first + i] = values[i] }
-                }
-            } else {
-                Self.write(&depth, row * Self.side + start, end - start, initial, across, slopeBias)
-            }
+            Self.write(&depth, row * Self.side + start, end - start, initial, across, slopeBias)
         }
     }
 

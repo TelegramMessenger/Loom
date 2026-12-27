@@ -23,7 +23,9 @@ loom-signatures = { path = "../signatures" }
 loom-spelling = { path = "../spelling" }
 loom-runtime = { path = "../runtime" }
 loom-render = { path = "../render" }
+loom-terrain-particles = { path = "../terrain-particles" }
 loom-vectors = { path = "../vectors" }
+loom-raster-3d = { path = "../raster-3d" }
 loom-text-tools = { path = "../text-tools" }
 loom-shader-program = { path = "../shader-program" }
 loom-wire-bytes = { path = "../wire-bytes" }

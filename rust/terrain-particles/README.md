@@ -4,7 +4,29 @@ This crate builds terrain and primitive meshes, simulates particles and updates 
 
 ## Comparing with Swift
 
-Run `cargo test --manifest-path rust/Cargo.toml --locked -p loom-terrain-particles --all-targets` from the Loom root. For a full comparison, build the Swift tests in Release and run `python3 rust/terrain-particles/compare.py --swift-products <products> --save <new-file>`. Use the directory containing the built modules and object files. The script can also use an existing Swift driver via `--swift`. Saving a verified reference requires a local file system that supports hard links. Cargo needs the workspace dependencies cached for offline builds.
+From the Loom root, build the [shared bridge](../bridge/README.md) before running SwiftPM. The layout plans tool also uses LoomCore.
+
+```sh
+cargo build --manifest-path rust/Cargo.toml --release --locked -p loom-bridge
+cargo test --manifest-path rust/Cargo.toml --locked -p loom-terrain-particles -p loom-bridge --all-targets
+swift test -c release
+```
+
+For a full comparison, pass the directory containing the built modules and object files as `--swift-products`. Set `LOOM_RUST_LIBRARY` if the bridge is outside `rust/target/release`. On Linux, set both `LOOM_HOST_LIBRARY` and `LD_LIBRARY_PATH` to the directory containing the desktop build of `libloom_gpui.so` to measure the bridge inside the app library. External tools that use LoomCore without GPUI must link `loom_bridge` themselves. For older checkouts, `LOOM_PHYSICS_LIBRARY` selects the separate physics library and `--swift-module-map` overrides the discovered `Loom2DAtomics.modulemap`. Use `--swift` to run a prebuilt driver.
+
+To save a baseline from a separate Swift tree at `bf7dd02`, run from the current Loom root with `baseline` and `products` pointing to the old tree and its release products, and `output` pointing to an existing scratch directory outside the repository.
+
+```sh
+python3 rust/terrain-particles/compare.py --swift-tree "$baseline" --swift-products "$products" \
+  --build-dir "$output/before" --build-bench --save "$output/before.ltp1"
+python3 rust/terrain-particles/compare.py --swift-products "$(swift build -c release --show-bin-path)" \
+  --build-dir "$output/after" --build-bench --save "$output/after.ltp1"
+cmp "$output/before.ltp1" "$output/after.ltp1"
+python3 rust/terrain-particles/bench.py "$output/after/swift-bench" --against "$output/before/swift-bench" \
+  --warmup 10 --samples 101
+```
+
+For a tree with the terrain bridge, the benchmark driver comes from that tree so its thread limits match the linked implementation. For a pre-switch Swift tree, the current driver uses the original Swift calls. The comparison driver always comes from the current tree. Saving a verified reference requires a file system that supports hard links. Cargo needs the workspace dependencies cached for offline builds.
 
 Run `python3 rust/terrain-particles/compare.py --replay <file>` to repeat the comparison without compiling Swift. Regenerate the reference when the Swift code, test cases, platform or math library changes. Both drivers must use the same domain selection. The comparison checks the order, lengths and bits of the fields. It has no floating-point tolerance.
 
@@ -20,4 +42,6 @@ Run `python3 rust/terrain-particles/compare.py --replay <file>` to repeat the co
 
 ## Measuring the kernels
 
-Build the Release examples for this package and compile `reference/Bench.swift` against the same Swift products. Run `python3 rust/terrain-particles/bench.py <rust-bench> --against <swift-bench> --warmup 10 --samples 101`. Use `LOOM_BENCH_THREADS` to compare 1, 2 and 4 Rust workers, and `LOOM_BENCH_SMALL=1` for the smaller scenes. The drivers compare output sizes and checksums outside the timed interval. Peak RSS is available on Linux. These measurements exclude the language boundary and the renderer.
+The bridge divides a height map above 65,536 samples or a batch of at least 8,192 particles with a collision grid between the caller and one scoped worker. Page building starts after height generation and keeps the existing Swift limit of four builders. Each particle range writes the cards it emits. The bridge joins both ranges in system order, and Swift reads and frees the answer before visiting the cards. Each card occupies 50 bytes, including twelve little-endian floats, the glyph and the flags for its width and lighting. Small scenes and particle batches without a collision grid stay on the calling thread.
+
+Build the Release examples for this package and add `--build-bench --build-dir <dir>` to the comparison command to create `<dir>/swift-bench`. Use separate build directories for the baseline and current tree. Run `python3 rust/terrain-particles/bench.py <rust-bench> --against <swift-bench> --warmup 10 --samples 101`. Use `LOOM_BENCH_THREADS` to compare 1, 2 and 4 Rust workers, and `LOOM_BENCH_SMALL=1` for the smaller scenes. The drivers compare output sizes and checksums outside the timed interval. Peak RSS is available on Linux. The current Swift benchmark includes calls across the Rust bridge in the timed interval. The benchmarks exclude rendering.
