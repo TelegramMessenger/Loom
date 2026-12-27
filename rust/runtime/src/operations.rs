@@ -72,13 +72,21 @@ impl Values<'_> {
         *left -= 1;
         let (xs, ys) = match (a, b) {
             (String(x), String(y)) => {
-                return Ok(x == y
-                    || self.string(x)? == self.string(y)?
-                    || if self.arena.forms.is_none() {
-                        loom_strings::equal(self.string(x)?, self.string(y)?)
-                    } else {
-                        self.key(x)? == self.key(y)?
-                    });
+                if x == y {
+                    return Ok(true);
+                }
+                let (xs, ys) = (self.string(x)?, self.string(y)?);
+                if xs == ys {
+                    return Ok(true);
+                }
+                if xs.is_ascii() && ys.is_ascii() {
+                    return Ok(false);
+                }
+                return Ok(if self.arena.forms.is_none() {
+                    loom_strings::equal(xs, ys)
+                } else {
+                    self.key(x)? == self.key(y)?
+                });
             }
             (Int(i), Double(d)) | (Double(d), Int(i)) if numeric => {
                 return Ok(d.is_finite() && mixed_order(i, d) == Equal);
