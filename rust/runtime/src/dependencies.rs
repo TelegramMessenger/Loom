@@ -89,6 +89,26 @@ impl Dependencies {
         self.insert(instance, property, consumer.source, consumer.reads.clone());
     }
 
+    pub(crate) fn copy_within(
+        &mut self,
+        properties: std::ops::Range<usize>,
+        instance_shift: i64,
+        property_shift: i64,
+    ) {
+        if properties.is_empty() || self.consumers.is_empty() {
+            return;
+        }
+        let start = self.consumers.partition_point(|c| c.property < properties.start);
+        let count = self.consumers[start..].partition_point(|c| c.property < properties.end);
+        for index in start..start + count {
+            let instance = (i64::from(self.consumers[index].instance) + instance_shift) as u32;
+            let property = (self.consumers[index].property as i64 + property_shift) as usize;
+            let source = self.consumers[index].source;
+            let reads = self.consumers[index].reads.clone();
+            self.insert(instance, property, source, reads);
+        }
+    }
+
     pub(crate) fn truncate(&mut self, count: usize) {
         self.consumers.truncate(count);
         for consumers in &mut self.by_slot {

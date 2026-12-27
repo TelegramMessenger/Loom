@@ -1125,6 +1125,31 @@ Scene3D(shadows: false) {
 }
 
 #[test]
+fn a_spinner_and_a_ring_turn_under_reduced_motion() {
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let source = r##"
+state n = 0
+HStack { Spinner().frame(width: 32, height: 32) InfiniteProgress().frame(width: 32, height: 32) Text(str(n)) }
+"##;
+    let bytes = compiled(source);
+    let shown = |reduces_motion| {
+        let mut surface = Surface { viewport: Size { width: 200., height: 40. }, reduces_motion, now: 1.01, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        [1.05, 1.3, 1.7].map(|now| {
+            surface.now = now;
+            let view = page.step(&[Event::Set(SlotId(0), Input::Int((now * 100.) as i64))], &[], surface, &mut Room).unwrap();
+            let scene = view.display.drawing().unwrap();
+            let paths = (0..scene.paths.len()).filter_map(|path| scene.outline(path as u32)?.with_prefix(|_, points, _| format!("{points:?}")));
+            (format!("{:?} {:?}", scene.commands, paths.collect::<Vec<_>>()), scene.wake)
+        })
+    };
+    let still = shown(true);
+    assert_eq!(still, shown(false));
+    assert!(still[0].0 != still[1].0 && still[1].0 != still[2].0);
+    assert!(still.iter().all(|(_, wake)| wake.is_some()));
+}
+
+#[test]
 fn textured_panel_uses_its_own_bounds_and_draws_into_the_world() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_render::scene_pictures::{PanelTexture, ScenePictures};
@@ -3609,6 +3634,95 @@ VStack(spacing: 10) {
 }
 
 #[test]
+fn an_open_search_field_that_loads_turns_a_spinner_in_place_of_the_cross() {
+    use loom_render::{drawing::Step, page_text::{PageText, field_clip}, search_field::SearchField};
+    use loom_runtime::{
+        controls::batch::{Input as Press, TimedInput},
+        model::SlotId,
+        page::{Page, Snapshot, Surface},
+        session::{Event, Input},
+    };
+    fn fins(view: &Snapshot<'_, '_>) -> Vec<(f64, f64)> {
+        let commands = view.display.drawing().into_iter().flat_map(|scene| &scene.commands);
+        commands
+            .filter_map(|c| match c.step {
+                Step::Path { frame, stroke: Some(stroke), .. } => Some((frame.x, stroke.color[3])),
+                _ => None,
+            })
+            .collect()
+    }
+    fn clip(view: &Snapshot<'_, '_>) -> loom_runtime::model::Frame {
+        let layer = &view.display.layers[0];
+        let frame = loom_runtime::model::Frame { width: 20., height: 20., ..Default::default() };
+        let mark = loom_render::search_icon::IconMark { icon: loom_render::search_icon::SearchIcon::Magnifier, frame, color: 0 };
+        field_clip(view.layout, layer, layer.frame, &[], &[mark]).unwrap()
+    }
+    fn icons(view: &Snapshot<'_, '_>) -> Vec<String> {
+        let mut names = Vec::new();
+        PageText::default()
+            .prepare_layers(view, |layer, _, request, _| {
+                let search = SearchField::read(view, layer, &request)?.unwrap();
+                names.extend(search.requests(&request).into_iter().map(|image| image.name.to_string()));
+                Ok(())
+            })
+            .unwrap();
+        names
+    }
+    let source = r##"
+state query = "abc"
+state busy = true
+SearchField(text: $query, placeholder: "Search").loading(busy).frame(width: 200, height: 30)
+"##;
+    let bytes = compiled(source);
+    for right_to_left in [false, true] {
+        let mut surface = Surface {
+            viewport: Size { width: 200., height: 30. },
+            right_to_left,
+            reduces_motion: right_to_left,
+            now: 1.01,
+            ..Surface::default()
+        };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let view = page.snapshot().unwrap();
+        assert!(fins(&view).is_empty());
+        assert_eq!(icons(&view), ["icon.searchField", "icon.searchClear"]);
+        let field = view.session.instances().iter().position(|i| i.kind == loom_render::Kind::SearchField as u8);
+        surface.now = 1.05;
+        let focus = |page: &mut Page<'_>, now, to| {
+            let surface = Surface { now, ..surface };
+            let press = [TimedInput { time: now, event: Press::Focus(to) }];
+            let (view, _) = page.step_inputs(&[], &press, surface, &mut Room, |_, _, _| unreachable!()).unwrap();
+            let query = clip(&view);
+            assert_eq!((query.x, query.width), (if right_to_left { 39. } else { 38. }, 123.));
+            (fins(&view), icons(&view), view.display.drawing().and_then(|scene| scene.wake))
+        };
+        let (first, names, wake) = focus(&mut page, 1.01, field.map(|at| at as u32));
+        assert_eq!(first.len(), 12);
+        assert!(first.iter().all(|&(x, _)| x == if right_to_left { 8. } else { 174. }));
+        assert_eq!(names, ["icon.searchField"]);
+        assert!((wake.unwrap() - (1.04 - 1.01)).abs() < 1e-9, "{wake:?}");
+        let (next, ..) = focus(&mut page, 1.05, field.map(|at| at as u32));
+        let turned: Vec<_> = next.iter().cycle().skip(1).take(12).map(|fin| fin.1).collect();
+        assert_eq!(first.iter().map(|fin| fin.1).collect::<Vec<_>>(), turned);
+        let (left, names, _) = focus(&mut page, 1.05, None);
+        assert_eq!((left, names.len()), (next, 1));
+        let set = |page: &mut Page<'_>, slot, value| {
+            let view = page.step(&[Event::Set(SlotId(slot), value)], &[], surface, &mut Room).unwrap();
+            (fins(&view).len(), icons(&view).len())
+        };
+        assert_eq!(set(&mut page, 1, Input::Bool(false)), (0, 2));
+        assert_eq!(set(&mut page, 1, Input::Bool(true)), (12, 1));
+        assert_eq!(set(&mut page, 0, Input::Text("")), (0, 1));
+        assert_eq!(set(&mut page, 0, Input::Text("new")), (0, 2));
+        assert_eq!(focus(&mut page, 1.2, field.map(|at| at as u32)).0.len(), 12);
+        page.set_native_loops();
+        assert!(focus(&mut page, 1.3, field.map(|at| at as u32)).0.is_empty());
+        let view = page.step(&[Event::Set(SlotId(0), Input::Text(""))], &[], surface, &mut Room).unwrap();
+        assert_eq!((clip(&view).x, clip(&view).width), (0., 200.));
+    }
+}
+
+#[test]
 fn exiting_child_inside_rounded_clip_stays_hosted_by_that_clip() {
     use loom_runtime::{
         model::SlotId,
@@ -4172,4 +4286,216 @@ VStack(alignment: .leading, spacing: 0) {
     set_bool(&mut page, 4, false);
     set_bool(&mut page, 2, true);
     assert_eq!(page.cursor_at(on_field, false).unwrap(), None);
+}
+
+#[test]
+fn tooltip_property_help_alias_busy_and_state_machine() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            tooltip::{ShownTooltip, TooltipState},
+        },
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state down = 0
+state wait = false
+state gone = false
+VStack(alignment: .leading, spacing: 0) {
+    Rect().frame(width: 200, height: down)
+    Rect().fill("#111111").frame(width: 200, height: 50).tooltip("First").busy(wait)
+    Rect().fill("#222222").frame(width: 200, height: 50).help("Second")
+    Rect().fill("#333333").frame(width: 200, height: 100)
+}.frame(width: 200, height: 200).hidden(gone)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size { width: 200., height: 200. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+
+    let p_first = Point { x: 20., y: 20. };
+    let p_second = Point { x: 20., y: 70. };
+    let p_empty = Point { x: 20., y: 150. };
+
+    assert_eq!(page.tooltip_at(p_first).unwrap(), Some("First"));
+    assert_eq!(page.tooltip_at(p_second).unwrap(), Some("Second"));
+    assert_eq!(page.tooltip_at(p_empty).unwrap(), None);
+
+    let mut tips = TooltipState::default();
+    let t1 = page.tooltip_target_at(p_first).unwrap();
+    tips.aim(t1, Some(p_first), 0.);
+    tips.advance(0.8, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert!(!tips.is_shown());
+
+    tips.advance(1.1, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert_eq!(
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        Some(ShownTooltip { text: "First", at: p_first })
+    );
+
+    tips.aim(t1, Some(Point { x: 150., y: 40. }), 1.2);
+    assert_eq!(
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        Some(ShownTooltip { text: "First", at: p_first })
+    );
+
+    let t2 = page.tooltip_target_at(p_second).unwrap();
+    tips.aim(t2, Some(p_second), 1.3);
+    assert_eq!(
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        Some(ShownTooltip { text: "Second", at: p_second })
+    );
+
+    tips.dismiss();
+    tips.aim(t2, Some(Point { x: 25., y: 70. }), 2.0);
+    tips.advance(4.0, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert!(!tips.is_shown());
+
+    tips.exit();
+    let t1_again = page.tooltip_target_at(p_first).unwrap();
+    tips.aim(t1_again, Some(p_first), 4.0);
+    tips.advance(5.1, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert!(tips.is_shown());
+
+    page.step(&[Event::Set(SlotId(1), Input::Bool(true))], &[], surface, &mut Room)
+        .unwrap();
+    assert_eq!(page.tooltip_at(p_first).unwrap(), None);
+    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten()), None);
+
+    page.step(&[Event::Set(SlotId(1), Input::Bool(false))], &[], surface, &mut Room)
+        .unwrap();
+    assert_eq!(
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        Some(ShownTooltip { text: "First", at: p_first })
+    );
+
+    page.step(&[Event::Set(SlotId(0), Input::Double(100.))], &[], surface, &mut Room)
+        .unwrap();
+    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten()), None);
+
+    tips.exit();
+    let moved_p = Point { x: 20., y: 120. };
+    let t_moved = page.tooltip_target_at(moved_p).unwrap();
+    tips.aim(t_moved, Some(moved_p), 6.0);
+    tips.advance(7.1, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    assert!(tips.is_shown());
+
+    page.step(&[Event::Set(SlotId(2), Input::Bool(true))], &[], surface, &mut Room)
+        .unwrap();
+    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten()), None);
+}
+
+#[test]
+fn tooltip_regions_hidden_opacity_scroll_and_clip() {
+    use loom_runtime::{
+        controls::{
+            Point,
+            batch::{Input, TimedInput},
+        },
+        model::Frame,
+        page::{Page, Surface},
+    };
+    let clip = Frame { x: 0., y: 0., width: 200., height: 200. };
+    let surface = Surface {
+        viewport: Size { width: 200., height: 200. },
+        now: 0.,
+        ..Surface::default()
+    };
+
+    let vis_source = r##"
+VStack(alignment: .leading, spacing: 0) {
+    Rect().frame(width: 40, height: 30).tooltip("shown")
+    Rect().frame(width: 40, height: 30).tooltip("hidden").hidden(true)
+    Rect().frame(width: 40, height: 30).tooltip("clear").opacity(0)
+    VStack { Rect().frame(width: 40, height: 30).tooltip("inside") }.opacity(0)
+}.frame(width: 200, height: 200)
+"##;
+    let vis_bytes = compiled(vis_source);
+    let mut vis_page = Page::open_bytes(&vis_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = vis_page.snapshot().unwrap();
+    let regions = vis_page.tooltip_regions(clip).unwrap();
+    assert_eq!(regions.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), vec!["shown"]);
+    assert_eq!(regions[0].rect.width, 40.);
+    assert_eq!(regions[0].rect.height, 30.);
+
+    let scroll_source = r##"
+VStack(alignment: .leading, spacing: 0) {
+    ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+            Rect().frame(width: 40, height: 30).tooltip("first")
+            Rect().frame(width: 40, height: 30).tooltip("second")
+            Rect().frame(width: 40, height: 30).tooltip("third")
+            Rect().frame(width: 40, height: 30).tooltip("fourth")
+        }
+    }.frame(width: 200, height: 60)
+}.frame(width: 200, height: 200)
+"##;
+    let scroll_bytes = compiled(scroll_source);
+    let mut scroll_page =
+        Page::open_bytes(&scroll_bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = scroll_page.snapshot().unwrap();
+    let before = scroll_page.tooltip_regions(clip).unwrap();
+    assert_eq!(
+        before.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        vec!["first", "second"]
+    );
+    let scroll_instance = scroll_page
+        .snapshot()
+        .unwrap()
+        .session
+        .instances()
+        .iter()
+        .position(|item| item.kind == loom_runtime::layout::tree::Kind::Scroll as u8)
+        .unwrap() as u32;
+    scroll_page
+        .step_inputs(
+            &[],
+            &[TimedInput {
+                time: 0.01,
+                event: Input::ScrollBy {
+                    instance: scroll_instance,
+                    distance: 40.,
+                },
+            }],
+            surface,
+            &mut Room,
+            |_, local, _| loom_runtime::controls::actions::Tap {
+                local: local.unwrap_or_default(),
+                window: Point::default(),
+                modifiers: 0,
+            },
+        )
+        .unwrap();
+    let after = scroll_page.tooltip_regions(clip).unwrap();
+    assert_eq!(
+        after.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        vec!["second", "third", "fourth"]
+    );
+    assert_eq!(
+        after.iter().map(|r| r.rect.height).collect::<Vec<_>>(),
+        vec![20., 30., 10.]
+    );
+
+    let clip_check = |clipped: bool| {
+        let mod_str = if clipped { ".clip()" } else { "" };
+        let src = format!(
+            "ZStack(alignment: .topLeading) {{ ZStack(alignment: .topLeading) {{ Rect().frame(width: 40, height: 30).offset(x: 100, y: 0).tooltip(\"moved\") }}.frame(width: 50, height: 50){mod_str} }}.frame(width: 200, height: 200)"
+        );
+        let b = compiled(&src);
+        let mut p = Page::open_bytes(&b, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let _ = p.snapshot().unwrap();
+        p.tooltip_regions(clip)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.text)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(clip_check(false), vec!["moved"]);
+    assert!(clip_check(true).is_empty());
 }

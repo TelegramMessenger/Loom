@@ -118,6 +118,7 @@ pub struct Program {
     pub branches: Vec<HostCall>,
     pub(crate) expr_plans: std::sync::OnceLock<Vec<crate::vm::ExprPlan>>,
     pub(crate) facts: std::sync::OnceLock<DocumentFacts>,
+    pub(crate) row_reads: std::sync::OnceLock<crate::session::patched_reads::RowFieldReads>,
 }
 
 impl Program {
@@ -152,6 +153,12 @@ pub struct Document<'a> {
 }
 
 impl Document<'_> {
+    pub(crate) fn row_reads(&self) -> &crate::session::patched_reads::RowFieldReads {
+        self.program
+            .row_reads
+            .get_or_init(|| crate::session::patched_reads::RowFieldReads::build(self))
+    }
+
     pub(crate) fn facts(&self) -> &DocumentFacts {
         self.program.facts.get_or_init(|| {
             use crate::layout::tree::Kind;
