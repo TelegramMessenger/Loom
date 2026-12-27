@@ -6,6 +6,7 @@ mod page;
 pub use page::with_page_snapshot;
 mod radial;
 mod spelling;
+mod text_tools;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};

@@ -1826,6 +1826,7 @@ dependencies = [
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-text-tools",
  "loom-vectors",
 ]
 
@@ -1842,15 +1843,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-glass"
+version = "0.1.0"
+
+[[package]]
 name = "loom-model-payload"
 version = "0.1.0"
 dependencies = [
  "loom-strings",
 ]
-
-[[package]]
-name = "loom-glass"
-version = "0.1.0"
 
 [[package]]
 name = "loom-motion"
