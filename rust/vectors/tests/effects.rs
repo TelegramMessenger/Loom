@@ -72,8 +72,8 @@ fn pixels_stay_exactly_as_the_first_version_drew_them() {
     ];
     for (name, effect, digests) in cases {
         for (scale, expected) in [1.0, 2.5].into_iter().zip(digests) {
-            let mut pixels = image();
-            assert!(apply(&mut pixels, WIDTH, HEIGHT, &effect, &scaled(scale)));
+            let mut pixels = vec![7; WIDTH * HEIGHT * 4];
+            assert!(apply(&image(), &mut pixels, [WIDTH, HEIGHT], &effect, &scaled(scale)));
             assert_eq!(digest(&pixels), expected, "{name} {scale}");
         }
     }
@@ -89,11 +89,17 @@ fn extreme_values_and_wrong_sizes_stay_inside() {
     };
     for (width, height) in [(1, 1), (1, 9), (17, 1), (3, 2)] {
         for scale in [0.0, 1e-30, 1.0, 1e30, f64::NAN] {
-            let mut pixels = vec![200; width * height * 4];
-            assert!(apply(&mut pixels, width, height, &effect, &scaled(scale)), "{width} {height} {scale}");
+            let source = vec![200; width * height * 4];
+            let mut pixels = source.clone();
+            assert!(apply(&source, &mut pixels, [width, height], &effect, &scaled(scale)), "{width} {height} {scale}");
+            assert!(scale.sqrt() > 0.0 || pixels == source, "{scale}");
         }
     }
     for (width, height, count) in [(0, 1, 0), (1, 0, 0), (2, 2, 15), (2, 2, 17), (16_385, 1, 65_540)] {
-        assert!(!apply(&mut vec![0; count], width, height, &effect, &Transform::IDENTITY), "{width} {height} {count}");
+        let (source, mut pixels) = (vec![0; count], vec![0; count]);
+        assert!(
+            !apply(&source, &mut pixels, [width, height], &effect, &Transform::IDENTITY),
+            "{width} {height} {count}"
+        );
     }
 }
