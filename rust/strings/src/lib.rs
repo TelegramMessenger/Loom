@@ -42,9 +42,13 @@ pub fn equal(a: &str, b: &str) -> bool {
     if a.as_ptr() == b.as_ptr() {
         return a.len() == b.len();
     }
+    equal_contents(a, b)
+}
+
+fn equal_contents(a: &str, b: &str) -> bool {
     match difference(a, b) {
         None => a.len() == b.len(),
-        Some(place) => plain_order(a, b, place).is_none() && composed_order(a, b, place).0.is_eq(),
+        Some(place) => !(a.as_bytes()[place] | b.as_bytes()[place]).is_ascii() && composed_order(a, b, place).0.is_eq(),
     }
 }
 
@@ -69,11 +73,21 @@ pub fn order(a: &str, b: &str) -> Ordering {
     }
 }
 
+#[inline]
 fn difference(a: &str, b: &str) -> Option<usize> {
     let length = a.len().min(b.len());
     let (a, b) = (&a.as_bytes()[..length], &b.as_bytes()[..length]);
     if length < 8 {
-        return a.iter().zip(b).position(|(a, b)| a != b);
+        if length < 4 {
+            return a.iter().zip(b).position(|(a, b)| a != b);
+        }
+        let word = |text: &[u8; 4]| u32::from_le_bytes(*text);
+        let diff = word(a.first_chunk()?) ^ word(b.first_chunk()?);
+        if diff != 0 {
+            return Some(diff.trailing_zeros() as usize / 8);
+        }
+        let diff = word(a.last_chunk()?) ^ word(b.last_chunk()?);
+        return (diff != 0).then(|| length - 4 + diff.trailing_zeros() as usize / 8);
     }
     let differs = |(a, b): (&[u8; 64], &[u8; 64])| a.iter().zip(b).fold(0, |bits, (a, b)| bits | (a ^ b)) != 0;
     let blocks = a.as_chunks().0.iter().zip(b.as_chunks().0);
