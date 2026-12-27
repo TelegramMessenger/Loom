@@ -61,17 +61,18 @@ fn kept_series(id: u64) -> Option<Series> {
 }
 
 pub(crate) fn data(x: Option<&[f64]>, series: Option<&[u64]>) -> LoomBridgeAnswer {
-    let kept = |&id: &u64| match id {
-        0 => Some(Series::new("", Vec::new())),
-        id => kept_series(id),
-    };
     keep(
         |_| 0,
         || {
-            Some(ChartData::new(
-                x?.to_vec(),
-                series?.iter().map(kept).collect::<Option<_>>()?,
-            ))
+            let (x, ids) = (x?.to_vec(), series?);
+            let mut kept = Vec::with_capacity(ids.len());
+            for &id in ids {
+                kept.push(match id {
+                    0 => Series::new("", Vec::new()),
+                    id => kept_series(id)?,
+                });
+            }
+            Some(ChartData::new(x, kept))
         },
     )
 }
