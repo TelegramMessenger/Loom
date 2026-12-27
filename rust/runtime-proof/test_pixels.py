@@ -351,6 +351,70 @@ class PixelComparison(unittest.TestCase):
                 with capture(command, 5, os.environ, source) as output:
                     self.assertEqual(output.read(), b"")
 
+    def test_pixel_diagnosis_uses_selected_projection(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from first_causes import first_cause
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bundle = root / "bundles" / "9"
+            bundle.mkdir(parents=True)
+            (bundle / "steps").write_text("1")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[]}]}')
+            default = root / "projection" / "9"
+            other = root / "other" / "projection" / "9"
+            explicit = root / "selected"
+            manifest_root = root / "manifest"
+            relocated = manifest_root / "projection" / "9"
+            rect = b",".join(b"d" + struct.pack(">d", n).hex().encode() for n in (0, 0, 2, 1))
+            for directory, kind in ((default, b"fill"), (other, b"stroke"), (explicit, b"text"), (relocated, b"ellipse")):
+                directory.mkdir(parents=True)
+                transcript = b"0\t@0\tdisplay.0\t[" + kind + b",[" + rect + b"],[]]\n"
+                (directory / "steps.gz").write_bytes(gzip.compress(
+                    struct.pack("<II", 0, len(transcript)) + transcript))
+                (directory / "hosts").write_bytes(b"")
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                scale = int(command[-1])
+                is_rust = command[0] == "rust"
+                if is_rust:
+                    self.assertEqual(source, selected / "steps.gz")
+                pixels = bytes([int(is_rust), 2, 3, 4, 5, 6, 7, 8]) * scale ** 2
+                yield io.BufferedReader(io.BytesIO(frame(0, scale, 2 * scale, scale, pixels)))
+
+            rows = []
+            for fields, selected, kind, corpus in (
+                    ({}, default, "fill", root),
+                    ({"corpus": str(root / "other")}, other, "stroke", root),
+                    ({"corpus": str(root / "other"), "projection": str(explicit)}, explicit, "text", root),
+                    ({}, relocated, "ellipse", manifest_root)):
+                with self.subTest(kind=kind):
+                    row = dict(recorded=True, page=kind + ".loom", bundle=str(bundle), **fields)
+                    with patch("pixels.capture", replay):
+                        result = page(row, "swift", "rust", 5, corpus)
+                    self.assertEqual(result["status"], "different")
+                    self.assertEqual((result["1"]["x"], result["1"]["y"]), (0, 0))
+                    label = "RGBA pixel difference within Swift projected " + kind + " bounds"
+                    self.assertEqual(first_cause(result, bundle), label)
+                    rows.append(result)
+                    previous = root / "legacy.jsonl"
+                    old = {key: value for key, value in result.items() if key != "projection"}
+                    previous.write_text(json.dumps(old))
+                    self.assertEqual(select_pages([row], previous, [label], corpus), [row])
+
+            output = root / "causes.tsv"
+            write_causes(rows, output)
+            self.assertEqual(output.read_text().splitlines(), [
+                "cause\tpages\texamples",
+                "RGBA pixel difference within Swift projected ellipse bounds\t1\tellipse.loom",
+                "RGBA pixel difference within Swift projected fill bounds\t1\tfill.loom",
+                "RGBA pixel difference within Swift projected stroke bounds\t1\tstroke.loom",
+                "RGBA pixel difference within Swift projected text bounds\t1\ttext.loom",
+            ])
+
     def test_first_cause_counts_a_recorded_page_once(self):
         missing = dict(status="unavailable", error='Error: "frame 2: picture peer:1: Resource"')
         difference = dict(status="different", step=4, x=1, y=0)

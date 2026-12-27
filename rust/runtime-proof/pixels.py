@@ -16,7 +16,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from corpus import uses_telegram
-from first_causes import first_cause, page_name, visible
+from first_causes import first_cause, page_name, projection_directory, visible
 from picture_catalog import catalog_for
 from swift_frames import cache_path, default_store, populate
 
@@ -211,7 +211,8 @@ def page(row, swift, rust, timeout, corpus, store=None):
     except (OSError, ValueError, KeyError) as exc:
         return dict(result, error=str(exc))
     corpus = Path(row.get("corpus", corpus))
-    directory = Path(row.get("projection", corpus / "projection" / bundle.name))
+    directory = projection_directory(row, corpus)
+    result["projection"] = str(directory.absolute())
     profile = corpus / "telegram/profile"
     env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1")
     env["LOOM_PROOF_SLOT_AUDIT"] = "1"
@@ -364,7 +365,7 @@ class Difference(Exception):
     pass
 
 
-def select_pages(rows, previous, causes):
+def select_pages(rows, previous, causes, corpus=None):
     with previous.open() as source:
         prior = {page_name(row["page"]): row for row in map(json.loads, source)
                  if row.get("recorded") is not False}
@@ -376,7 +377,7 @@ def select_pages(rows, previous, causes):
         old = prior.get(page_name(row["page"]))
         if old is None:
             raise ValueError(f"no prior result for {row['page']}")
-        label = first_cause(old, Path(row["bundle"]))
+        label = first_cause(old, Path(row["bundle"]), projection_directory(row, corpus))
         if label in causes:
             selected.append(row)
             missing.discard(label)
@@ -426,7 +427,7 @@ def main():
         rows = list(map(json.loads, source))
     if args.cause:
         try:
-            rows = select_pages(rows, args.previous, args.cause)
+            rows = select_pages(rows, args.previous, args.cause, corpus)
         except ValueError as error:
             parser.error(str(error))
     with args.output.open("x", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:

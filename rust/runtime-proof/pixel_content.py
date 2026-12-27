@@ -93,7 +93,7 @@ def main():
     corpus = args.manifest.resolve().parent
     with args.manifest.open() as source:
         manifest = list(map(json.loads, source))
-    rows = select_pages(manifest, args.previous, ["uniform frames"])
+    rows = select_pages(manifest, args.previous, ["uniform frames"], corpus)
     args.output.mkdir()
     added = {}
     for row in rows:

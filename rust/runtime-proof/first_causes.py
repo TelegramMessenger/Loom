@@ -15,8 +15,15 @@ def property_names():
     return {int(key): name for name, key in re.findall(r'= "([^"]+)" => (\d+)', table)}
 
 
-def projected_op(bundle, outcome, scale):
-    source = bundle.parent.parent / "projection" / bundle.name / "steps.gz"
+def projection_directory(row, corpus=None):
+    bundle = Path(row["bundle"])
+    root = Path(row.get("corpus", corpus if corpus is not None else bundle.parent.parent))
+    return Path(row.get("projection", root / "projection" / bundle.name))
+
+
+def projected_op(bundle, outcome, scale, projection=None):
+    directory = Path(projection) if projection is not None else bundle.parent.parent / "projection" / bundle.name
+    source = directory / "steps.gz"
     if not source.is_file():
         return None
     x = (outcome["x"] + 0.5) / scale
@@ -59,11 +66,11 @@ def picture_kind(name):
     return "named picture"
 
 
-def cause(outcome, bundle, scale):
+def cause(outcome, bundle, scale, projection=None):
     if outcome["status"] == "different":
         kind = "viewport dimensions" if "swiftSize" in outcome else "RGBA pixel difference"
         if "x" in outcome:
-            op = projected_op(bundle, outcome, scale)
+            op = projected_op(bundle, outcome, scale, projection)
             if op:
                 kind += f" within Swift projected {op} bounds"
         return outcome["step"], kind
@@ -96,14 +103,16 @@ def visible(row):
                for s in ("1", "2"))
 
 
-def first_cause(row, bundle):
+def first_cause(row, bundle, projection=None):
     if row["status"] == "equal":
         if "1" not in row or visible(row):
             return None
         return "uniform frames"
     if row.get("firstCause"):
         return row["firstCause"]
-    issues = [cause(row[s], bundle, int(s)) for s in ("1", "2")
+    if projection is None:
+        projection = row.get("projection")
+    issues = [cause(row[s], bundle, int(s), projection) for s in ("1", "2")
               if s in row and row[s]["status"] != "equal"]
     label = min(issues, key=lambda issue: issue[0])[1] if issues else row["error"]
     return " ".join(label.split())
