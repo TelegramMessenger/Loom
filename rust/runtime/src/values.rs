@@ -307,14 +307,52 @@ impl Arena {
         if keys.len() != values.len() || keys.len() > COLLECTION_LIMIT {
             return Err(Error::InvalidReference);
         }
+        const SMALL: usize = 16;
+        let view = Values {
+            constants,
+            arena: self,
+        };
+        if keys.len() <= SMALL {
+            let mut fields = [("", 0); SMALL];
+            let fields = &mut fields[..keys.len()];
+            for (i, &key) in keys.iter().enumerate() {
+                let name = view.string(key)?;
+                if !name.is_ascii() {
+                    return self.record_by_name(constants, keys, values);
+                }
+                fields[i] = (name, i);
+            }
+            fields.sort_unstable_by_key(|&(name, _)| name);
+            if fields.windows(2).all(|pair| pair[0].0 != pair[1].0) {
+                let mut ordered = [StringId(0); SMALL];
+                let mut items = [Value::Null; SMALL];
+                for (to, &(_, from)) in fields.iter().enumerate() {
+                    ordered[to] = keys[from];
+                    items[to] = values[from];
+                }
+                return self.record_ordered(
+                    constants,
+                    &ordered[..keys.len()],
+                    &items[..keys.len()],
+                );
+            }
+        }
+        self.record_by_name(constants, keys, values)
+    }
+
+    fn record_by_name(
+        &mut self,
+        constants: &Constants<'_>,
+        keys: &[StringId],
+        values: &[Value],
+    ) -> Result<Value> {
+        let view = Values {
+            constants,
+            arena: self,
+        };
         let mut fields = std::collections::BTreeMap::new();
         for (&key, &value) in keys.iter().zip(values) {
-            let view = Values {
-                constants,
-                arena: self,
-            };
-            let name = view.string(key)?;
-            let name = view.canonical(name)?;
+            let name = view.key(key)?;
             fields
                 .entry(name)
                 .and_modify(|pair: &mut (StringId, Value)| pair.1 = value)
@@ -1120,6 +1158,29 @@ mod tests {
             assert!(Input::Record(one).value(&c, &mut arena).is_err());
         }
         assert!(arena.pending.is_empty());
+    }
+
+    #[test]
+    fn record_fields_keep_their_values_across_the_small_record_limit() {
+        for count in [0, 1, 15, 16, 17] {
+            let mut arena = Arena::default();
+            let names: Vec<_> = (0..count).rev().map(|i| format!("k{i:02}")).collect();
+            let fields: Vec<_> = names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| (name.as_str(), Input::Int(i as i64)))
+                .collect();
+            Input::Record(&fields)
+                .value(&Constants::default(), &mut arena)
+                .unwrap();
+            let expected: Vec<_> = names
+                .into_iter()
+                .enumerate()
+                .rev()
+                .map(|(i, name)| (name, Value::Int(i as i64)))
+                .collect();
+            assert_eq!(contents(&arena), [expected]);
+        }
     }
 
     #[test]
