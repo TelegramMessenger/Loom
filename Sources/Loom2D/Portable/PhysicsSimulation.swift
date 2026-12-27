@@ -10,57 +10,40 @@ public struct LoomBodyPose: Equatable {
 }
 
 public struct LoomChainLine {
-    public let points: [CGPoint]
-    public let width: CGFloat
-    public let color: Value?
+    public let points: [CGPoint], width: CGFloat, color: Value?
 }
 
 public class LoomPhysicsSimulation {
     typealias Config = P2Configuration
 
     struct Steering {
-        var target: V2
-        var speed: Float, acceleration: Float
+        var target: V2, speed: Float, acceleration: Float
     }
 
     struct Body {
         var id: Int32
         let element: Element
-        var spec: Value
-        var size: CGSize
-        var layoutCenter: CGPoint
-        var layoutStart = CGPoint.zero
+        var spec: Value, size: CGSize, layoutCenter: CGPoint, layoutStart = CGPoint.zero
         var dynamic: Bool, drag: Bool, shown: Bool
-        var joint: Value = .null
-        var jointsBuilt = true, plain = true
+        var joint: Value = .null, jointsBuilt = true, plain = true
         var drive: Drive?
         var category: UInt32 = 1, mask: UInt32 = .max
         var gravityScale: Float = 1, breakImpulse: Float = 0
         var awakeLast = true
         var brokenJoints: Set<Int> = []
-        var steering: Steering?
-        var facing: Float = 1
-        var walking = false
-        var stamp: UInt32 = 0
-        var isMirrored = false
-        var syncedAt = 0
+        var steering: Steering?, facing: Float = 1, walking = false
+        var stamp: UInt32 = 0, isMirrored = false, syncedAt = 0
     }
 
     struct Drive {
-        var destination: V2
-        var steps: Int
+        var destination: V2, steps: Int
     }
 
     struct JointRecord {
         var owner: Int32, target: Int32
-        var anchorId: String
-        var follows: Bool
-        var origin: V2
-        var joints: [Int32]
-        var links: [Int32] = []
-        var linkHalf: Float = 0, linkWidth: Float = 0
-        var color: Value?
-        var drawing: P2RopeDrawing?
+        var anchorId: String, follows: Bool, origin: V2
+        var joints: [Int32], links: [Int32] = [], linkHalf: Float = 0, linkWidth: Float = 0
+        var color: Value?, drawing: P2RopeDrawing?
         var localA: V2 = .zero, base: V2 = .zero
         var breakImpulse: Float = 0
         var coupling: P2Coupling?
@@ -85,26 +68,26 @@ public class LoomPhysicsSimulation {
 
     var pageCall: ((String, [Value], Bool) -> Value?)?
     weak var host: LoomPhysicsHost?
-    public private(set) var world = P2World()
+    public private(set) lazy var world: P2World = {
+        let world = P2World()
+        world.def.enableSleep = true
+        return world
+    }()
     private let rules: LoomGameRules2D
     var game: LoomGameRules2D { rules }
-    var config = Config()
-    var configValue: Value = .null
+    var config = Config(), configValue: Value = .null
     public internal(set) weak var container: Element?
-    var containerSize = CGSize.zero
-    var boundsBody: Int32 = -1
+    var containerSize = CGSize.zero, boundsBody: Int32 = -1
     var bodies: [Body] = []
     private var syncs = 0
-    var index: [ObjectIdentifier: Int] = [:]
-    var byBody: [Int32: Int] = [:]
+    var index: [ObjectIdentifier: Int] = [:], byBody: [Int32: Int] = [:]
     var fields: [LoomPhysicsField] = []
     var eventPairs: [(UInt32, UInt32)] = []
     var brokenBodies: [ObjectIdentifier: Value] = [:]
     var pendingPhysicsNotes: [(String, [Value])] = []
     var stopFrames: (() -> Void)?
     var mouseJoint: Int32 = -1
-    var pressed: (element: Element, start: CGPoint, moved: Bool)?
-    var dragSamples: (CGPoint, Double, CGPoint, Double)?
+    var pressed: (element: Element, start: CGPoint, moved: Bool)?, dragSamples: (CGPoint, Double, CGPoint, Double)?
     var pointerActions: UInt64 = 0
     weak var pressedWorld: LoomPhysicsSimulation?
     var rng: UInt64 = 1
@@ -115,17 +98,13 @@ public class LoomPhysicsSimulation {
     var records: [JointRecord] = []
     var pendingJoints = false, hasBreakableJoints = false, hasBreakableBodies = false, hasCouplings = false
     var anchors: [String: CGPoint] = [:]
-    var watchers: [Int: Watcher] = [:]
-    var watcherOrder: [Int] = []
-    var nextWatcher = 0
+    var watchers: [Int: Watcher] = [:], watcherOrder: [Int] = [], nextWatcher = 0
     var clock: Double = 0, lastTick: Double = 0
     var driveCount = 0, steerCount = 0, movingCount = 0
     var arrivals: [String] = []
     var scrollOffsets: [ObjectIdentifier: CGPoint] = [:]
     public let gameKeys: LoomGameKeys
-    var deformables: [P2Deformable] = []
-    var deformableTime = 0.0
-    var deformableAlpha: Float = 1
+    var deformables: [P2Deformable] = [], deformableTime = 0.0, deformableAlpha: Float = 1
     var grabbedDeformable: (model: P2Deformable, offset: SIMD3<Float>)?
     var deformableSeen = Set<ObjectIdentifier>()
     enum ContinuousPause: String {
@@ -133,20 +112,13 @@ public class LoomPhysicsSimulation {
     }
 
     struct ContinuousRun {
-        var active = false
-        var seenActions: UInt64 = 0
-        var idleSeconds: Double = 0, windowSeconds: Double = 0, windowMilliseconds: Double = 0
-        var overSeconds = 0
-        var paused: ContinuousPause?
-        var pausedActions: UInt64 = 0
+        var active = false, seenActions: UInt64 = 0
+        var idleSeconds: Double = 0, windowSeconds: Double = 0, windowMilliseconds: Double = 0, overSeconds = 0
+        var paused: ContinuousPause?, pausedActions: UInt64 = 0
     }
 
     struct BoundedRun {
-        var active = false
-        var seconds: Double = 0
-        var frames = 0, steps = 0
-        var milliseconds: Double = 0
-        var slowFrames = 0
+        var active = false, seconds: Double = 0, frames = 0, steps = 0, milliseconds: Double = 0, slowFrames = 0
     }
 
     #if DEBUG
@@ -193,7 +165,6 @@ public class LoomPhysicsSimulation {
         usesJoints = document.uses(.joint)
         usesBodies = document.uses(.body)
         usesGame = document.uses(.game)
-        world.def.enableSleep = true
     }
 
     deinit {

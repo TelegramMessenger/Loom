@@ -134,6 +134,56 @@ fn measured_page_text_reaches_the_window_and_its_retained_scene() {
 }
 
 #[test]
+fn what_moves_inside_a_leaving_row_keeps_moving() {
+    assert_eq!(leaving(0, false), [[[20, 0, 30, 10], [0, 30, 40, 50]], [[40, 0, 50, 10], [0, 30, 60, 50]]]);
+}
+
+#[test]
+fn a_leaving_row_that_moves_itself_is_moved_once() {
+    assert_eq!(leaving(10, false), [[[20, 0, 30, 10], [0, 30, 40, 50]], [[45, 0, 55, 10], [5, 30, 65, 50]]]);
+}
+
+#[test]
+fn a_leaving_shape_that_moves_and_grows_is_moved_once() {
+    let none = [100, 60, 0, 0];
+    assert_eq!(leaving(20, true), [[none, [0, 0, 20, 20]], [none, [10, 0, 50, 20]]]);
+}
+
+fn leaving(shift: i64, alone: bool) -> [[[usize; 4]; 2]; 2] {
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(100., 60., 1.).unwrap();
+    let mut resources = PageResources::default();
+    let mut boxes = Vec::new();
+    leaving_row(shift, alone, |snapshot| {
+        resources.text.prepare(snapshot, |_, _| Ok(())).unwrap();
+        let scene = resources.scene(snapshot, Prepared::default());
+        let Some(shot) = capture.render(scene.revision(), scene.frame()).unwrap() else { return };
+        let pixels: Vec<_> = shot.pixels().map(|p| [p[0], p[1], p[2]].map(i32::from)).collect();
+        let area = |ink: usize| {
+            let found = pixels.iter().enumerate().filter(|(_, p)| p[ink] > p[2 - ink] + 50).map(|(at, _)| [at % 100, at / 100]);
+            found.fold([100, 60, 0, 0], |[x, y, r, b], [px, py]| [x.min(px), y.min(py), r.max(px + 1), b.max(py + 1)])
+        };
+        boxes.push([area(2), area(0)]);
+    });
+    [boxes[0], boxes[boxes.len() - 1]]
+}
+
+pub(in super::super) fn leaving_row(shift: i64, alone: bool, mut show: impl FnMut(&loom_render::runtime::Snapshot<'_, '_>)) {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+    let hex = include_str!("tests/fixtures/leaving-row.txt").trim_end();
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect();
+    let mut host = NativeHost::default();
+    let mut surface = PageSurface { viewport: Size { width: 100., height: 60. }, ..Default::default() };
+    let state = [(SlotId(2), StateInput::Int(shift)), (SlotId(3), StateInput::Bool(alone))];
+    let mut page = Page::open_bytes(&bytes, Trust::App, &state, &[], surface, &mut host).unwrap();
+    for (now, event) in [(0., None), (1., Some((0, true))), (1., Some((1, false))), (1.5, None)] {
+        surface.now = now;
+        let events: Vec<_> = event.map(|(slot, value)| PageEvent::Set(SlotId(slot), StateInput::Bool(value))).into_iter().collect();
+        show(&page.step(&events, &[], surface, &mut host).unwrap());
+    }
+}
+
+#[test]
 #[ignore = "reads the chatlist.pane binary from the shared runtime proof"]
 fn recorded_chatlist_pane_positions_and_clips_the_hosted_rows() {
     use loom_render::{
@@ -470,6 +520,59 @@ fn a_child_keeps_scaling_as_its_parent_leaves() {
 }
 
 #[test]
+fn a_glass_that_clips_itself_is_not_merged_with_its_group() {
+    use loom_render::runtime::PageEvent;
+
+    let hex = concat!(
+        "4c4f4f4d0600070005617061727405676c617373086d6174657269616c0672616469757304636c697003637574010203",
+        "040001010100020400050200031401000c030304050100020101000001031100030a00033c0b00033c57010000110003",
+        "0a00033c0b00033c5700080005020314000100020100030cc7000318020001020106000000070000",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut host = NativeHost::default();
+    let surface = PageSurface { viewport: Size { width: 96., height: 96. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let screen = Surface { width: 96., height: 96., scale: 1., effects: true };
+    let resources = PageResources::default();
+    let mut presenter = Presenter::default();
+    let mut lenses = |snapshot: loom_render::runtime::Snapshot<'_, '_>| {
+        let scene = resources.scene(&snapshot, Prepared::default());
+        presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+        let items = presenter.scene.as_ref().unwrap().items();
+        items.iter().filter(|item| matches!(item.shape, Shape::Glass(_))).count()
+    };
+    assert_eq!(lenses(page.snapshot().unwrap()), 1);
+    let cut = PageEvent::Handler("cut", &[]);
+    assert_eq!(lenses(page.step(&[cut], &[], surface, &mut host).unwrap()), 2);
+}
+
+#[test]
+fn a_picture_plays_from_its_first_look_and_rests_after_its_last_frame() {
+    use crate::desktop::media::{loom_image_duration, loom_image_open, loom_image_state, tests::fixture};
+
+    let _guard = media::tests::exclusive();
+    let path = safer_ffi::char_p::new(fixture("sample.gif"));
+    let image = loom_image_open(path.as_ref());
+    media::tests::wait_until(|| loom_image_state(image) == 1);
+    let length = loom_image_duration(image);
+    let mut players = resources::MediaPlayers::default();
+    let mut look = |name: &str, now: f64, active: bool| {
+        players.begin(now, active, [7].into_iter());
+        let time = players.time(7, name, image);
+        (time, players.moves(), players.waits(active))
+    };
+    let (first, moves, waits) = look("gif:a:once", 40., true);
+    assert!(first < length / 2. && moves && !waits);
+    let (last, moves, waits) = look("gif:a:once", 40. + 2. * length, true);
+    assert!(last > first && last < length && !moves && waits);
+    assert_eq!(look("gif:b", 90., true).0, first);
+    assert!(!look("gif:b", 99., false).1);
+    assert_eq!(look("gif:a:last", 99., true), (last, false, true));
+    assert!(!players.waits(false));
+}
+
+#[test]
 fn exiting_shadow_fades_before_alpha_is_packed() {
     use loom_render::runtime::PageEvent;
 
@@ -534,6 +637,28 @@ fn exiting_shadow_fades_before_alpha_is_packed() {
 }
 
 #[test]
+fn a_mask_larger_than_its_group_shows_nothing_beyond_the_group() {
+    let hex = concat!(
+        "4c4f4f4d040004000723666630303030072330303030303007636f6e74656e74000000000006110004110005010a0003",
+        "280b0003282c000318000200000100110003110005020a0003780b0003780002000161000201020200014f0005030201",
+        "030200020a0003c0010b0003c00101040500000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut host = NativeHost::default();
+    let surface = PageSurface { viewport: Size { width: 96., height: 96. }, ..Default::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let resources = PageResources::default();
+    let snapshot = page.snapshot().unwrap();
+    let scene = resources.scene(&snapshot, Prepared::default());
+    let mut capture = Capture::open(96., 96., 1.).unwrap();
+    let shot = capture.render(scene.revision(), scene.frame()).unwrap().unwrap();
+    let red: Vec<_> = shot.enumerate_pixels().filter(|(.., pixel)| pixel[0] > 0).map(|(x, y, _)| (x, y)).collect();
+    let expected: Vec<_> = (38..58).flat_map(|y| (50..59).map(move |x| (x, y))).collect();
+    assert_eq!(red, expected);
+}
+
+#[test]
 fn symbols_keep_their_picture_while_a_page_scrolls() {
     let _guard = media::tests::exclusive();
     let hex = include_str!("../runtime/tests/fixtures/kept-symbols.txt").trim();
@@ -573,6 +698,133 @@ fn symbols_keep_their_picture_while_a_page_scrolls() {
     assert!(away.len() == 1 && away.is_subset(&sharp));
     let back = show(surface, -200.);
     assert_eq!((back.len(), back.intersection(&sharp).count()), (2, 1));
+}
+
+const HALVES: [[u8; 4]; 2] = [[255; 4], [0, 0, 0, 255]];
+
+fn host_pictures<T>(
+    hex: &str,
+    picture: [f64; 2],
+    width: f64,
+    look: impl Fn(&media::Draw) -> T,
+) -> [Vec<T>; 2] {
+    use media::named_pictures::{HostPicture, loom_host_page_image_source};
+    use safer_ffi::prelude::char_p;
+    use std::cell::Cell;
+
+    thread_local! { static PICTURE: Cell<(u32, [f64; 2])> = const { Cell::new((0, [0.; 2])) }; }
+    extern "C" fn supply(
+        _: char_p::Raw,
+        _: char_p::Raw,
+        _: f64,
+        _: f64,
+        _: f64,
+        _: u32,
+    ) -> HostPicture {
+        let (id, [width, height]) = PICTURE.get();
+        HostPicture {
+            id,
+            width,
+            height,
+            ..Default::default()
+        }
+    }
+
+    let bytes: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let _guard = media::tests::exclusive();
+    let decoded = resources::DecodedPicture::rgba(2, 1, HALVES.as_flattened()).unwrap();
+    PICTURE.set((decoded.handle().unwrap(), picture));
+    loom_host_page_image_source(Some(supply));
+    let pictures = [1., 2.].map(|scale| {
+        let mut measure = DesktopMeasurer::new(scale);
+        let viewport = Size { width, height: 24. };
+        let mut surface = PageSurface {
+            viewport,
+            ..Default::default()
+        };
+        surface.grid.backing = scale;
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let mut native = NativePage::default();
+        let scene = native.proof_scene(&page.snapshot().unwrap()).unwrap();
+        let screen = Surface {
+            width: viewport.width as f32,
+            height: viewport.height as f32,
+            scale: scale as f32,
+            effects: false,
+        };
+        let mut presenter = Presenter::default();
+        presenter
+            .update(screen, scene.revision(), scene.frame())
+            .unwrap();
+        let items = presenter.scene.as_ref().unwrap().items();
+        items
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Image(draw) => Some(look(draw)),
+                _ => None,
+            })
+            .collect()
+    });
+    loom_host_page_image_source(None);
+    pictures
+}
+
+fn picture_place(draw: &media::Draw) -> [f32; 4] {
+    let (origin, size) = (draw.image.origin, draw.image.size);
+    [origin.x, origin.y, size.width, size.height].map(f32::from)
+}
+
+#[test]
+fn a_symbol_size_places_the_picture_a_host_supplies() {
+    let hex = concat!(
+        "4c4f4f4d0900070009686f73742e69636f6e0473697a650663656e7465720466696c6c09486f7374",
+        "5f49636f6e03746f700101020000000000070400041d0005010e04080003240a0003300b00033000",
+        "0400041d0005010e04080003500a0003300b000330000400051d0005010e040800049a9999999999",
+        "2e407e0005030a0003300b000330000400051d0005010e04080003247e0005040a0003300b000330",
+        "000400041d0005050e04080003240a0003300b000330000400031d0005010a0003300b0003300001",
+        "0002010003000200050606000102030405060000070000",
+    );
+    let [once, twice] = host_pictures(hex, [24., 12.], 144., picture_place);
+    let row = |centered: [f32; 4]| {
+        [
+            [3., 7.5, 18., 9.],
+            [24., 6., 24., 12.],
+            centered,
+            [60., 0., 48., 24.],
+            [96., 6., 24., 12.],
+            [120., 6., 24., 12.],
+        ]
+    };
+    assert_eq!(once, row([52., 8., 16., 8.]));
+    assert_eq!(twice, row([52.25, 8.125, 15.5, 7.75]));
+}
+
+#[test]
+fn a_blurred_symbol_softens_its_own_picture_at_its_own_place() {
+    use crate::desktop::blur;
+
+    let hex = concat!(
+        "4c4f4f4d0900040009686f73742e69636f6e0473697a6503746f700101020000000000030400051d",
+        "0005010e040800032c0a00031e0b00031e4d0004666666666666e63f000400051d0005010e040800",
+        "03240a0003300b0003304d0004666666666666e63f00010002010003000200050302000102000007",
+        "0000",
+    );
+    let soft = |[x, y, side]: [f32; 3]| {
+        let reach = blur::REACH * 0.7;
+        let whole = side + 2. * reach;
+        let shape = blur::Shape::new([side; 2], [0., 0., side, side], 0.7).unwrap();
+        let own = blur::blur(&HALVES, (2, 1), true, shape).unwrap();
+        ([x - reach, y - reach, whole, whole], own.pixels)
+    };
+    let expected = [[0., 0., 15.], [18., 3., 18.]].map(soft);
+    for pictures in host_pictures(hex, [24., 24.], 39., |draw| {
+        (picture_place(draw), draw.data.as_bytes(0).unwrap().to_vec())
+    }) {
+        assert!(pictures == expected);
+    }
 }
 
 #[test]
@@ -668,6 +920,54 @@ fn a_glyph_range_draws_only_its_part_of_the_text() {
     }
 }
 
+#[test]
+fn a_view_leaves_inside_a_see_through_or_blurred_container() {
+    use loom_render::runtime::{PageEvent, SlotId, StateInput};
+
+    let hex = concat!(
+        "4c4f4f4d040008000573686f776e08737472656e67746804736f6674072330306666303007236666303030300e7c666164652f31",
+        "2f6c696e6561720a746f704c656164696e67000301020204000000000000e03f0303000003010100010101010102000611000311",
+        "0005040a0003500b00035000110004110005050a0003280b000328330005060013000001010f0001260100010202000302000507",
+        "1601014d01020200030200010200050701040500000700",
+    );
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let leave = |before: [f64; 2], last: [f64; 2], after: [f64; 2]| {
+        let mut capture = Capture::open(40., 40., 1.).unwrap();
+        let mut surface = PageSurface { viewport: Size { width: 40., height: 40. }, ..Default::default() };
+        let mut host = NativeHost::default();
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let mut native = NativePage::default();
+        let mut shown = |is_shown, [strength, soft]: [f64; 2], now| {
+            surface.now = now;
+            let state = [StateInput::Bool(is_shown), StateInput::Double(strength), StateInput::Double(soft)];
+            let events: Vec<_> = state.into_iter().enumerate().map(|(slot, value)| PageEvent::Set(SlotId(slot as u32), value)).collect();
+            let snapshot = page.step(&events, &[], surface, &mut host).unwrap();
+            let scene = native.proof_scene(&snapshot).unwrap();
+            capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+            let picture = capture.expose().unwrap();
+            [picture.get_pixel(8, 8).0, picture.get_pixel(32, 32).0].map(|[r, g, b, _]| [r, g, b])
+        };
+        shown(true, before, 1.);
+        shown(true, last, 2.);
+        shown(false, after, 3.);
+        [shown(false, after, 3.5), shown(false, after, 4.5)]
+    };
+    let near = |shown: [[[u8; 3]; 2]; 2], expected: [[[u8; 3]; 2]; 2]| {
+        let colors = shown.as_flattened().as_flattened().iter().zip(expected.as_flattened().as_flattened());
+        assert!(colors.into_iter().all(|(a, b)| a.abs_diff(*b) <= 1), "{shown:?} {expected:?}");
+    };
+    let (half, whole) = ([0, 128, 0], [0, 255, 0]);
+    near(leave([0.5, 0.], [0.5, 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
+    near(leave([0.5, 0.], [0.5, 0.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    near(leave([1., 0.], [1., 0.], [0.5, 0.]), [[[64, 64, 0], half], [half, half]]);
+    near(leave([1., 1.], [1., 1.], [1., 1.]), [[[128, 128, 0], whole], [whole, whole]]);
+    near(leave([1., 1.], [1., 1.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    for before in [[0.5, 0.], [1., 1.]] {
+        near(leave(before, [1., 0.], [1., 0.]), [[[128, 128, 0], whole], [whole, whole]]);
+    }
+}
+
 fn clicked_link(page: &mut Page<'_>, surface: PageSurface, measure: &mut DesktopMeasurer, x: f64, y: f64) -> Option<String> {
     use loom_render::runtime::{PageInput, Point, Tap, TimedInput};
     let point = Point { x, y };
@@ -717,4 +1017,73 @@ fn links_are_where_swift_finds_them() {
         }
     }
     assert!(answers > 1000, "{answers}");
+}
+
+#[test]
+fn a_text_longer_than_its_field_moves_with_its_caret_and_marks() {
+    use loom_render::{
+        page_text::{field::TextEdit, field_display::FieldUpdate},
+        runtime::{PageInput, TimedInput},
+    };
+    let hex = "4c4f4f4d0900070001711c612074657874206c6f6e676572207468616e20697473206669656c64044e616d6507236666303030300723303030303030072366666666666600000101050200000001090007210005032502001d04050412000505110005060a0003c8010b00034000000000070000";
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(100., 32., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 100., height: 32. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let identity = page.snapshot().unwrap().session.instances()[0].identity;
+    let mut native = NativePage::default();
+    let mut shown = |edit: Option<&TextEdit>| {
+        surface.now += 1.;
+        let time = surface.now;
+        let focus = TimedInput { time, event: PageInput::Focus(edit.map(|_| 0)) };
+        let update = edit.map(|edit| TimedInput { time, event: PageInput::Field(FieldUpdate { identity, edit, key_window: true }) });
+        let inputs: Vec<_> = [focus].into_iter().chain(update).collect();
+        let (snapshot, _) = page.step_inputs(&[], &inputs, surface, &mut measure, |_, _, _| unreachable!()).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        capture.expose().unwrap()
+    };
+    let columns = |image: &image::RgbaImage, rows: std::ops::Range<u32>, found: fn([u8; 4]) -> bool| -> Vec<u32> {
+        (0..100).filter(|&x| rows.clone().any(|y| found(image[(x, y)].0))).collect()
+    };
+    let caret = |image: &image::RgbaImage| columns(image, 0..32, |[r, g, b, _]| r > 200 && g < 120 && b < 120);
+    let ink = |image: &image::RgbaImage| columns(image, 8..24, |[r, g, b, _]| r < 100 && g < 100 && b < 100);
+    let mut edit = TextEdit::new("a text longer than its field", 0, false);
+    let mut at = |anchor, to| {
+        edit.select(anchor, to);
+        shown(Some(&edit))
+    };
+
+    let end = at(28, 28);
+    let [right, ..] = caret(&end)[..] else { panic!("no caret at the end") };
+    assert!((86..90).contains(&right), "{right}");
+    assert!(*ink(&end).iter().rfind(|x| **x < right).unwrap() > right - 4);
+
+    let before = at(27, 27);
+    let step = right - caret(&before)[0];
+    assert!((1..12).contains(&step), "{step}");
+    let kept = |image: &image::RgbaImage| ink(image).into_iter().filter(|x| *x < right - 14).collect::<Vec<_>>();
+    assert_eq!(kept(&before), kept(&end));
+
+    let start = at(0, 0);
+    assert_eq!(caret(&start)[0], 10);
+
+    let all = at(0, 28);
+    let chosen = columns(&all, 8..24, |[r, _, b, _]| b > 200 && r < 230);
+    assert_eq!((chosen[0], *chosen.last().unwrap()), (10, right - 1));
+    assert!(caret(&all).is_empty());
+
+    edit.select(28, 28);
+    edit.mark("WW", None);
+    let marked = shown(Some(&edit));
+    let line = (0..32).find_map(|y| {
+        let dark = columns(&marked, y..y + 1, |[r, g, b, _]| r < 100 && g < 100 && b < 100);
+        (dark.len() > 20 && dark.windows(2).all(|pair| pair[1] == pair[0] + 1)).then_some(dark)
+    });
+    let line = line.expect("no line under the marked text");
+    assert!((right - 1..=right).contains(line.last().unwrap()), "{line:?} {right}");
+
+    assert_eq!(ink(&shown(None))[..3], ink(&start)[..].iter().copied().filter(|x| *x > 10).take(3).collect::<Vec<_>>()[..]);
 }

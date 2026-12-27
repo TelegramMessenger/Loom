@@ -1,18 +1,12 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
 public struct LoomTextFindLocation: Hashable {
-    fileprivate let list: ObjectIdentifier
-    fileprivate let key: Value
-    fileprivate let path: [Int]
-    fileprivate let range: NSRange
-    fileprivate let text: String
+    fileprivate let list: ObjectIdentifier, key: Value, path: [Int], range: NSRange, text: String
 }
 
-public struct LoomLazyTextMatch: Hashable {
-    fileprivate let search: UUID
-    fileprivate let index: Int
-}
+public struct LoomLazyTextMatch: Hashable { fileprivate let search: UUID, index: Int }
 
 public final class LoomLazyTextSearch {
     public typealias Status = LoomLazyTextFindStatus
@@ -27,28 +21,16 @@ public final class LoomLazyTextSearch {
     public var totalRows: Int { buffer.totalRows }
 
     private let id = UUID()
-    private weak var view: LoomView?
-    private weak var list: Element?
-    private weak var runtime: LoomRuntime?
-    private let scope: LoomTextFindScope
-    private let themeIdentity: Int
-    private let visibilityGeneration: UInt64
-    private let viewSize: CGSize
-    private let query: String
-    private let projection: LoomTextFindProjection
-    private var buffer: LoomLazyTextFindBuffer
-    private var retainsSelection = true
+    private weak var view: LoomView?, list: Element?, runtime: LoomRuntime?
+    private let scope: LoomTextFindScope, themeIdentity: Int, visibilityGeneration: UInt64
+    private let viewSize: CGSize, query: String, projection: LoomTextFindProjection
+    private var buffer: LoomLazyTextFindBuffer, retainsSelection = true
 
     fileprivate init(view: LoomView, list: Element, query: String, projection: LoomTextFindProjection) {
-        self.view = view
-        self.list = list
-        self.runtime = view.runtime
-        self.scope = LoomTextFindScope(of: list, in: view.runtime)
-        self.themeIdentity = view.theme.identity
-        self.visibilityGeneration = view.textVisibilityGeneration
-        self.viewSize = view.bounds.size
-        self.query = query
-        self.projection = projection
+        (self.view, self.list, runtime) = (view, list, view.runtime)
+        scope = LoomTextFindScope(of: list, in: view.runtime)
+        (themeIdentity, visibilityGeneration) = (view.theme.identity, view.textVisibilityGeneration)
+        (viewSize, self.query, self.projection) = (view.bounds.size, query, projection)
         self.buffer = LoomLazyTextFindBuffer(totalRows: list.rowCount, emptyQuery: query.isEmpty)
         view.activeTextSearches += 1
     }
@@ -165,10 +147,9 @@ public final class LoomLazyTextSearch {
 
     private func validate() -> Bool {
         guard status != .cancelled, status != .invalidated else { return false }
-        guard let view, let list, let runtime, view.runtime === runtime, !view.hasPendingUpdate,
-              !view.isHiddenOrHasHiddenAncestor, view.interactionHidden.isEmpty,
-              view.theme.identity == themeIdentity,
-              view.textVisibilityGeneration == visibilityGeneration, view.bounds.size == viewSize,
+        guard let view, let list, let runtime, view.permitsTextSearch(true),
+              loomRustControls ? loom_find_valid(view.runtime === runtime, view.theme.identity, themeIdentity, view.textVisibilityGeneration, visibilityGeneration, view.bounds.width, view.bounds.height, viewSize.width, viewSize.height)
+                : (view.runtime === runtime && view.theme.identity == themeIdentity && view.textVisibilityGeneration == visibilityGeneration && view.bounds.size == viewSize),
               scope.holds(for: list, in: runtime) else {
             buffer.invalidate()
             releaseSelection()
@@ -180,9 +161,13 @@ public final class LoomLazyTextSearch {
 }
 
 extension LoomView {
+    fileprivate func permitsTextSearch(_ trusted: Bool) -> Bool {
+        loomRustControls ? loom_find_access(trusted, hasPendingUpdate, isHiddenOrHasHiddenAncestor, !interactionHidden.isEmpty)
+            : trusted && !hasPendingUpdate && !isHiddenOrHasHiddenAncestor && interactionHidden.isEmpty
+    }
     public func makeTextSearch(in list: Element, query: String, projection: LoomTextFindProjection = LoomTextFindProjection()) -> LoomLazyTextSearch? {
         precondition(Thread.isMainThread)
-        guard trust == .app, !hasPendingUpdate, !isHiddenOrHasHiddenAncestor, interactionHidden.isEmpty,
+        guard permitsTextSearch(trust == .app),
               LoomTextFindScope.canSearch(list, in: runtime) else { return nil }
         return LoomLazyTextSearch(view: self, list: list, query: query, projection: projection)
     }

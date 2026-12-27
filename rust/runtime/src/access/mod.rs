@@ -5,7 +5,7 @@ mod role;
 
 pub(crate) use actions::perform;
 pub use actions::{OfferedAction, offered_actions};
-pub use role::Role;
+pub use role::{Reading, Role};
 
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
@@ -120,6 +120,20 @@ struct Reader<'a, 'd, H> {
     around_focus: Vec<u32>,
     nodes: Vec<AccessNode>,
 }
+
+pub fn trim_text(raw: String) -> String {
+    let solid = |c: char| matches!(c, '!'..='~') || c.is_alphabetic();
+    let whole = raw.chars().next().is_none_or(solid) && raw.chars().next_back().is_none_or(solid);
+    if whole { raw } else { trim(&raw).to_owned() }
+}
+
+pub fn is_single_link(text: &str, range: std::ops::Range<usize>) -> bool {
+    let Some(part) = crate::controls::shown_text::copy(text,range,true) else {return false;};
+    let whole=trim(text);
+    !whole.is_empty() && trim(part)==whole
+}
+
+pub use content::{is_chevron, trimmed};
 
 fn trim(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || c == '\u{200b}')
@@ -297,22 +311,20 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         if self.acts(e, key::ON_TAP)? {
             return Ok(false);
         }
-        let units: Vec<u16> = text.encode_utf16().collect();
-        let Some(part) = units.get(link.range.clone()) else { return Ok(false) };
-        let part = String::from_utf16_lossy(part);
-        let whole = trim(text);
-        Ok(!whole.is_empty() && trim(&part) == whole)
+        Ok(is_single_link(text, link.range.clone()))
     }
 
     fn role(&mut self, e: u32, traits: &mut Traits) -> Result<Option<Role>> {
         if let Some(role) = Role::named(&traits.role) {
             return Ok(Some(role));
         }
-        if traits.adjust && !traits.tap && !traits.press {
-            return Ok(Some(Role::Slider));
-        }
-        Ok(match self.kind(e) {
-            Kind::Text => {
+        let kind = self.kind(e);
+        let labelled = if kind == Kind::Image { !self.string(e, key::LABEL)?.is_empty() } else { traits.has_label };
+        let checkmark = kind == Kind::Image && self.checks(e)?;
+        Ok(match Role::infer(kind, traits.adjust, traits.tap, traits.press, labelled, checkmark) {
+            Reading::Role(role) => Some(role),
+            Reading::Silent => None,
+            Reading::Text => {
                 if self.host.offers_text_actions(self.page.instance_of(e)) {
                     return Ok(Some(Role::Group));
                 }
@@ -350,26 +362,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 }
                 role
             }
-            Kind::Button => Some(Role::Button),
-            Kind::Toggle => Some(Role::CheckBox),
-            Kind::Slider | Kind::StepSlider | Kind::ChartPreview => Some(Role::Slider),
-            Kind::Progress => Some(Role::ProgressIndicator),
-            Kind::Image => {
-                if self.checks(e)? {
-                    Some(Role::CheckBox)
-                } else if self.string(e, key::LABEL)?.is_empty() {
-                    None
-                } else {
-                    Some(Role::Image)
-                }
-            }
-            Kind::TextField | Kind::SearchField | Kind::TokenField => Some(Role::TextField),
-            Kind::Segments => Some(Role::RadioGroup),
-            Kind::Chart => Some(Role::Image),
-            Kind::ChartLegend => Some(Role::Group),
-            _ if traits.tap || traits.press => Some(Role::Button),
-            _ if !traits.has_label => None,
-            _ => {
+            Reading::Label => {
                 let label = self.string(e, key::LABEL)?;
                 let silent = label.is_empty() || self.holds_readable(e)?;
                 (!silent).then_some(Role::Group)
@@ -426,13 +419,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 spans => self.span_text(e, text, spans)?,
             }
         };
-        Ok(Self::trim_text(raw))
-    }
-
-    fn trim_text(raw: String) -> String {
-        let solid = |c: char| matches!(c, '!'..='~') || c.is_alphabetic();
-        let whole = raw.chars().next().is_none_or(solid) && raw.chars().next_back().is_none_or(solid);
-        if whole { raw } else { trim(&raw).to_owned() }
+        Ok(trim_text(raw))
     }
 
     fn given(&self, e: u32) -> Result<Value> {
@@ -691,7 +678,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 return Err(Error::Limit("access nodes"));
             }
             let spoken = match traits.plain {
-                Some(text) => Spoken { label: Self::trim_text(text), ..Spoken::default() },
+                Some(text) => Spoken { label: trim_text(text), ..Spoken::default() },
                 None => self.spoken(e, role, &traits.role)?,
             };
             self.nodes.push(AccessNode {

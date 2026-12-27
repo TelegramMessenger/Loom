@@ -9,7 +9,7 @@ mod known_part;
 mod picture_size;
 mod idle;
 mod inspection;
-pub use inspection::{ComponentCall, DebugSymbols, SourceSite};
+pub use inspection::{ComponentCall, DebugSymbols, ExpressionSymbol, SourceSite};
 use inspection::ViewSites;
 mod lint;
 mod modifiers;
@@ -142,10 +142,12 @@ impl Scope {
     }
 
     pub(crate) fn set_local(&self, name: &str, index: i32) {
+        let name = &*loom_strings::canonical(name);
         self.0.locals.borrow_mut().insert(name.to_owned(), index);
     }
 
     pub(crate) fn set_param(&self, name: &str, value: Ast, scope: Scope) {
+        let name = &*loom_strings::canonical(name);
         self.0.params.borrow_mut().insert(name.to_owned(), (Rc::new(value), scope));
     }
 
@@ -158,6 +160,7 @@ impl Scope {
     }
 
     pub(crate) fn set_type(&self, name: &str, ty: Option<LoomType>) {
+        let name = &*loom_strings::canonical(name);
         let mut types = self.0.local_types.borrow_mut();
         match ty {
             Some(ty) => types.insert(name.to_owned(), ty),
@@ -182,6 +185,7 @@ impl Scope {
     }
 
     pub(crate) fn lookup_type(&self, name: &str) -> Option<LoomType> {
+        let name = &*loom_strings::canonical(name);
         if let Some(ty) = self.0.local_types.borrow().get(name) {
             return Some(ty.clone());
         }
@@ -212,6 +216,7 @@ impl Scope {
     }
 
     pub(crate) fn lookup_local(&self, name: &str) -> Option<i32> {
+        let name = &*loom_strings::canonical(name);
         if let Some(&l) = self.0.locals.borrow().get(name) {
             return Some(l);
         }
@@ -231,6 +236,7 @@ impl Scope {
     }
 
     pub(crate) fn declares_own(&self, name: &str) -> bool {
+        let name = &*loom_strings::canonical(name);
         if self.0.locals.borrow().contains_key(name) || self.0.params.borrow().contains_key(name) {
             return true;
         }
@@ -238,6 +244,7 @@ impl Scope {
     }
 
     pub(crate) fn lookup_param(&self, name: &str) -> Option<(Rc<Ast>, Scope)> {
+        let name = &*loom_strings::canonical(name);
         if self.0.locals.borrow().contains_key(name) {
             return None;
         }
@@ -261,16 +268,19 @@ impl Scope {
     }
 
     fn mark_let(&self, name: &str) {
+        let name = &*loom_strings::canonical(name);
         self.0.local_bindings.borrow_mut().insert(name.to_owned(), LocalBinding::Let);
     }
 
     fn declares_let(&self, name: &str) -> bool {
+        let name = &*loom_strings::canonical(name);
         if let Some(kind) = self.0.local_bindings.borrow().get(name) { return *kind == LocalBinding::Let; }
         if self.0.locals.borrow().contains_key(name) || self.0.params.borrow().contains_key(name) { return false; }
         self.0.parent.as_ref().is_some_and(|parent| parent.declares_let(name))
     }
 
     pub(crate) fn lookup_mutable(&self, name: &str) -> Option<i32> {
+        let name = &*loom_strings::canonical(name);
         if let Some(&l) = self.0.locals.borrow().get(name) {
             return (self.0.local_bindings.borrow().get(name) == Some(&LocalBinding::Var)).then_some(l);
         }
@@ -281,6 +291,7 @@ impl Scope {
     }
 
     pub(crate) fn bind_local(&self, name: &str, mutable: bool) {
+        let name = &*loom_strings::canonical(name);
         self.0.params.borrow_mut().remove(name);
         let index = self.local_count();
         self.0.locals.borrow_mut().insert(name.to_owned(), index);
@@ -293,6 +304,7 @@ impl Scope {
     }
 
     pub(crate) fn bind_constant(&self, name: &str, value: Value, constants: &Scope) {
+        let name = &*loom_strings::canonical(name);
         self.0.locals.borrow_mut().remove(name);
         self.0.local_bindings.borrow_mut().remove(name);
         self.set_param(name, Ast::Literal(value), constants.clone());
@@ -329,6 +341,7 @@ pub(crate) struct CpsContext {
     return_local: i32,
     helper_depth: usize,
     in_timer: bool,
+    mutation_checked: bool,
 }
 
 impl CpsContext {
@@ -342,6 +355,7 @@ impl CpsContext {
             return_local: -1,
             helper_depth: 0,
             in_timer: false,
+            mutation_checked: false,
         }
     }
 }
@@ -418,12 +432,13 @@ pub(crate) struct Codegen<'a> {
     unscrolled_lists: HashMap<i32, CompileError>,
     dynamic_repeat_warnings: HashMap<i32, CompileError>,
     constant_repeat_slots: HashMap<i32, i32>,
-    linted_padding: HashSet<u64>,
+    linted_padding: HashSet<(i32, u64)>,
     linted_transparent: HashSet<String>,
     theme: Option<&'a crate::ThemeVocabulary>,
     binary_assets: Option<crate::BinaryAssets<'a>>,
     module_resolver: Option<Resolver<'a>>,
     source_id: Option<&'a str>,
+    prelude_source: Option<&'a Prelude>,
     game_assets: HashMap<String, Value>,
     resources: Option<crate::Resources<'a>>,
     vectors: Vec<Rc<[u8]>>,
@@ -797,6 +812,7 @@ fn codegen<'a>(
     let mut codegen = Codegen::new(file, libraries, graph, lints, trust);
     codegen.module_resolver = resolver;
     codegen.source_id = source_id;
+    codegen.prelude_source = prelude;
     codegen.warnings = warnings;
     codegen.source_is_module = source_is_module;
     codegen.prelude = selection;
@@ -878,6 +894,7 @@ impl<'a> Codegen<'a> {
             binary_assets: None,
             module_resolver: None,
             source_id: None,
+            prelude_source: None,
             game_assets: HashMap::new(),
             resources: None,
             vectors: Vec::new(),
@@ -1079,7 +1096,16 @@ impl<'a> Codegen<'a> {
                 if self.pixels && pixels::mentions_pixels(expression) {
                     continue;
                 }
-                let value = self.module_constant(name, expression, *loc, modules.origin(name))?;
+                let module = modules.origin(name);
+                if let Some(ty) = modules.constant_types.get(name) {
+                    self.validate_type(ty, Some(*loc), &Default::default())
+                        .and_then(|_| self.require_type(expression, ty, &Scope::root(module), Some(*loc), 0))
+                        .map_err(|mut e| {
+                            e.file = modules.sources.get(&module).cloned();
+                            e
+                        })?;
+                }
+                let value = self.module_constant(name, expression, *loc, module)?;
                 self.module_values.insert(name.clone(), value);
             }
             if !self.module_values.is_empty() || self.prelude_values.iter().any(Option::is_some) {
@@ -1311,9 +1337,9 @@ impl<'a> Codegen<'a> {
                 Some(
                     Stmt::Emit(..) | Stmt::Append(..) | Stmt::Remove(..) | Stmt::Toggle(..) | Stmt::CancelTimer(..),
                 ) => {
-                    if let Some(Ast::Call(callee, _, _)) = self.pure_declaration(name).map(|f| &*f.body) {
+                    if let Some(Ast::Call(callee, args, _)) = self.pure_declaration(name).map(|f| &*f.body) {
                         break self.pure_declaration(&self.symbol(callee, 0)).is_none()
-                            && self.enum_constructor(callee, &Scope::root(0)).is_none();
+                            && self.enum_constructor(callee, args, &Scope::root(0)).is_none();
                     }
                     break true;
                 }
@@ -1356,13 +1382,14 @@ impl<'a> Codegen<'a> {
                         }
                     }
                     crate::syntax::Stmt::CallAction { name: callee, .. } => {
+                        let linked = self.symbol(callee, self.origin(name));
                         if Builtin::named(callee).is_some()
                             || EachOp::named(callee).is_some()
-                            || known_pure.contains(self.symbol(callee, self.origin(name)).as_str())
+                            || known_pure.contains(linked.as_str())
                         {
                             ready.push(name.clone());
-                        } else if file.action_functions.contains_key(callee) {
-                            waiting.entry(callee.clone()).or_default().push(name.clone());
+                        } else if file.action_functions.contains_key(&linked) {
+                            waiting.entry(linked).or_default().push(name.clone());
                         }
                     }
                     _ => {}
@@ -1423,6 +1450,12 @@ impl<'a> Codegen<'a> {
         }
         for f in pure_functions.iter().filter(|f| !higher_order(&f.name)) {
             let Some(&(index, _)) = self.user_functions.get(&f.name) else { continue };
+            let module = self.origin(&f.name);
+            if self.retain_expressions
+                && let Some(sites) = &mut self.view_sites
+            {
+                sites.note_function(index, &f.name, f.loc, module);
+            }
             let index = index as usize;
             if let Some(notes) = &mut self.notes {
                 notes.within = Some(f.name.clone());
@@ -1439,7 +1472,18 @@ impl<'a> Codegen<'a> {
         if let Some(notes) = &mut self.notes {
             notes.within = None;
         }
+        if let Some(sites) = &mut self.view_sites {
+            sites.function = None;
+        }
         Ok(())
+    }
+
+    fn note_lambda(&mut self, index: i32, what: std::fmt::Arguments<'_>, loc: Location, module: i32) {
+        if self.retain_expressions
+            && let Some(sites) = &mut self.view_sites
+        {
+            sites.note_lambda(index, what, loc, module);
+        }
     }
 
     fn function_code(&mut self, f: &PureFunction) -> Result<Vec<Instr>> {
