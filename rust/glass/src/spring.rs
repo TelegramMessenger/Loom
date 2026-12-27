@@ -92,6 +92,7 @@ impl Spring {
         ((d0 - c2).abs() + c2.abs(), -r1)
     }
 
+    #[inline]
     pub fn evaluate(&self, d0: f64, v0: f64, tau: f64) -> (f64, f64) {
         let t = swift_max(0.0, tau);
         let w0 = self.omega0();
