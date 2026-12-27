@@ -102,6 +102,7 @@ impl Node {
 #[derive(Default)]
 struct Presenter {
     stamp: Option<(u64, u64, u64, u64)>,
+    keys: LayerKeys,
     next: u64,
     previous: Tree,
     slide: Option<slide::Plan>,
@@ -338,6 +339,18 @@ const UPPER_ROOT: u64 = u64::MAX - 1;
 const ROOTS: [u64; 3] = [0, LOWER_ROOT, UPPER_ROOT];
 const MOST_ROUTES: usize = 64;
 const PINNED: u32 = 43;
+const BELOW_NATIVES: u16 = 237;
+const ABOVE_NATIVES: u16 = 201;
+const ROW_PIN: u16 = 292;
+const BORDER_SIDES: u16 = 110;
+
+#[derive(Default)]
+struct LayerKeys {
+    session: Option<u64>,
+    planes: bool,
+    pins: bool,
+    sides: bool,
+}
 
 fn is_root(id: u64) -> bool {
     id == 0 || id > UPPER_ROOT - 2 * MOST_ROUTES as u64 - 1
@@ -355,10 +368,7 @@ struct Planes {
 }
 
 impl Planes {
-    fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32) -> usize {
-        const BELOW_NATIVES: u16 = 237;
-        const ABOVE_NATIVES: u16 = 201;
-        let mut path = Vec::new();
+    fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32, path: &mut Vec<u32>) -> usize {
         let mut next = Some(instance);
         let mut plane = 0;
         while let Some(index) = next.filter(|_| path.len() <= session.instances().len()) {
@@ -367,10 +377,11 @@ impl Planes {
                 break;
             }
             let Some(item) = session.instances().get(index as usize) else { break };
-            path.push((index, item));
+            path.push(index);
             next = item.parent;
         }
-        while let Some((index, item)) = path.pop() {
+        while let Some(index) = path.pop() {
+            let item = &session.instances()[index as usize];
             let route = self.routes.iter().position(|&identity| identity == item.identity.0);
             if plane < ROOTS.len()
                 && let Some(route) = route
@@ -422,9 +433,7 @@ struct Pins {
 }
 
 impl Pins {
-    fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32) -> Option<u32> {
-        const ROW_PIN: u16 = 292;
-        let mut path = Vec::new();
+    fn of(&mut self, session: &loom_runtime::session::Session<'_>, instance: u32, path: &mut Vec<u32>) -> Option<u32> {
         let mut next = Some(instance);
         let mut pin = None;
         while let Some(index) = next.filter(|_| path.len() <= session.instances().len()) {
@@ -442,7 +451,7 @@ impl Pins {
             }
             next = item.parent;
         }
-        self.known.extend(path.into_iter().map(|index| (index, pin)));
+        self.known.extend(path.drain(..).map(|index| (index, pin)));
         pin
     }
 }
@@ -583,6 +592,22 @@ impl Presenter {
         for (index, id) in roots(self.routes.len()).enumerate() {
             tree.add(id, Node::default(), self.previous.root(index));
         }
+        if self.keys.session != Some(s.session_id) {
+            self.keys = LayerKeys { session: Some(s.session_id), ..LayerKeys::default() };
+            for property in &s.session.document().tree.properties {
+                match property.key {
+                    ABOVE_NATIVES | BELOW_NATIVES => self.keys.planes = true,
+                    ROW_PIN => self.keys.pins = true,
+                    BORDER_SIDES => self.keys.sides = true,
+                    _ => {}
+                }
+            }
+        }
+        let mut path = if self.keys.planes || self.keys.pins || !self.routes.is_empty() {
+            Vec::with_capacity(s.session.instances().len() + 1)
+        } else {
+            Vec::new()
+        };
         let mut planes = Planes { routes: self.routes.clone(), ..Planes::default() };
         let mut pins = Pins::default();
         let mut groups = vec![(scene.commands.len(), 0usize, 0usize)];
@@ -604,6 +629,7 @@ impl Presenter {
         };
         let mut stencil_starts = HashMap::new();
         let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
+        let track_underlays = if initial { self.keys.sides } else { !self.previous.underlays.is_empty() };
         let mut first_child = Map::default();
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
@@ -644,8 +670,8 @@ impl Presenter {
                 });
             }
             let &(_, mut parent, mut plane) = groups.last()?;
-            if plane == 0 || !self.routes.is_empty() {
-                let inside = std::mem::replace(&mut plane, planes.of(s.session, cmd.instance));
+            if !self.routes.is_empty() || (plane == 0 && self.keys.planes) {
+                let inside = std::mem::replace(&mut plane, planes.of(s.session, cmd.instance, &mut path));
                 if plane >= ROOTS.len() && plane != inside {
                     parent = plane;
                 } else if plane != 0 && inside == 0 {
@@ -683,9 +709,9 @@ impl Presenter {
                 }
             }
             pins.open = pins.open.filter(|open| i < open.1);
-            if let Some(pin) = pins.of(s.session, cmd.instance).filter(|_| pins.open.is_none()) {
+            if self.keys.pins && pins.open.is_none() && let Some(pin) = pins.of(s.session, cmd.instance, &mut path) {
                 let mut end = i + 1;
-                while scene.commands.get(end).is_some_and(|next| pins.of(s.session, next.instance) == Some(pin)) {
+                while scene.commands.get(end).is_some_and(|next| pins.of(s.session, next.instance, &mut path) == Some(pin)) {
                     end += 1;
                 }
                 pins.open = Some((pin, end));
@@ -2026,7 +2052,7 @@ impl Presenter {
             if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
                 owner.style.args[0] += 1.;
             }
-            let mut ancestor = item.parent;
+            let mut ancestor = if track_underlays { item.parent } else { None };
             while let Some(container) = ancestor {
                 let std::collections::hash_map::Entry::Vacant(start) = first_child.entry((parent, container)) else {
                     break;
@@ -2034,8 +2060,7 @@ impl Presenter {
                 start.insert((owner.children.len(), node.identity));
                 ancestor = s.session.instances().get(container as usize)?.parent;
             }
-            const BORDER_SIDES: u16 = 110;
-            if matches!(cmd.step, Step::Fill { .. })
+            if track_underlays && matches!(cmd.step, Step::Fill { .. })
                 && let Some((index, child)) = first_child.get_mut(&(parent, cmd.instance))
                 && (initial || self.previous.underlays.contains(&(node.identity, *child)))
                 && item.properties.slice(s.session.properties())?.iter().any(|p| {
@@ -2410,6 +2435,9 @@ fn an_element_level_with_a_row_has_a_layer_the_app_can_move() {
     let hex = "4c4f4f4d09000c00016e06626f74746f6d0269640466726f6d02746f046c696e6504656467650723313132323333072366663030303007233030666630300a746f704c656164696e670000010103000002010201060200020002000003000005020c0503040506070006020003110005080a000390030b0003c80100020003110005090a0003280b000328000200031100050a0a0003140b000314000200040200050b0a0003c8010b00033c240501020102100002270006020302030428010001030200030200050b0a000390030b0003c801020004050000070000";
     let page = crate::page::motion_tests::page(hex);
     let id = open();
+    let plain = crate::page::motion_tests::page("4c4f4f4d040002000573686f776e00010101000101010000051100020a0003500b0003904e000c00010b0003e802010013000001010f0001260100010200000001030400000700");
+    assert!(present(id.id, plain, 2., 0, accept).is_some());
+    assert!(crate::free(plain));
     assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
     let state = find::<Mutex<Presenter>>(id.id).unwrap();
     let state = state.lock().unwrap();
@@ -2421,6 +2449,14 @@ fn an_element_level_with_a_row_has_a_layer_the_app_can_move() {
     let page_children = &nodes.iter().find(|(id, _)| *id == 0).unwrap().1.children;
     assert_eq!(page_children.len(), 3);
     assert!(pinned.iter().all(|(id, _)| page_children.contains(id)));
+    drop(state);
+    let root = with_page_snapshot(page, |s| s.session.instances()[0].node.0).unwrap();
+    assert_eq!(route(id.id, page, 0, Some((root, 0))), Some(()));
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let hosted = state.previous.nodes.iter().find(|(id, _)| *id == UPPER_ROOT - 1).unwrap();
+    assert_eq!(hosted.1.children.len(), 3);
     drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }
