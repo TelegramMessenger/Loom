@@ -6,14 +6,19 @@ mod glass_tests;
 #[cfg(test)]
 mod copy_tests;
 #[cfg(test)]
+mod leaving_tests;
+#[cfg(test)]
 mod loop_tests;
 #[cfg(test)]
 mod shader_tests;
+#[cfg(test)]
+mod grid_tests;
 #[cfg(test)]
 mod slide_tests;
 mod particles;
 pub(crate) mod panels;
 pub(crate) mod files;
+mod leaving;
 mod places;
 mod slide;
 mod tree;
@@ -22,7 +27,7 @@ use places::Change;
 use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{Affine, AlphaFilter, Effect, Loop, LoopPart, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
+use loom_runtime::display::{Affine, AlphaFilter, Effect, Grid, Loop, LoopPart, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
 use loom_runtime::hashing::Map;
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
@@ -162,6 +167,7 @@ struct Node {
     path: PathRows,
     looped: Option<Box<(Loop, LoopPart)>>,
     pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
+    is_leaving: bool,
 }
 
 impl Node {
@@ -202,6 +208,7 @@ struct Presenter {
     moves: Vec<usize>,
     orders: Vec<usize>,
     slides: Vec<usize>,
+    marks: Vec<u32>,
 }
 
 fn recycle_vec<T>(vec: &mut Vec<T>, limit: usize) {
@@ -300,14 +307,7 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
 }
 
 fn snapped(frame: Frame, scale: f64) -> Frame {
-    let edge = |v: f64| (v * scale).round() / scale;
-    let (x, y) = (edge(frame.x), edge(frame.y));
-    Frame {
-        x,
-        y,
-        width: (edge(frame.x + frame.width) - x).max(0.),
-        height: (edge(frame.y + frame.height) - y).max(0.),
-    }
+    Grid { backing: scale, factor: 1. }.snapped(frame)
 }
 
 fn wallpaper_axis(
@@ -646,6 +646,43 @@ impl Planes {
         plane
     }
 
+    fn under(
+        &mut self,
+        tree: &mut Tree,
+        groups: &[(usize, usize, usize)],
+        plane: usize,
+        reserve: &mut impl FnMut(u64, u32) -> Option<(Place, u64)>,
+    ) -> Option<Option<usize>> {
+        let mut place = Some(plane);
+        for &(_, group, _) in &groups[1..] {
+            let Some(under) = place else { break };
+            place = if let Some(&known) = self.copies.get(&(group, plane)) {
+                known
+            } else {
+                let source = &tree.nodes.get(group)?.1;
+                let copy = Self::copy(&source.style).map(|style| Node {
+                    identity: source.identity,
+                    instance: source.instance,
+                    operands: source.operands.clone(),
+                    looped: source.looped.clone(),
+                    style,
+                    ..Node::default()
+                });
+                let made = if let Some(copy) = copy {
+                    let (found, id) = reserve(copy.identity, copy.style.kind + 1000 * plane as u32)?;
+                    tree.add(id, copy, found);
+                    tree.push_child(under, id)?;
+                    Some(tree.nodes.len() - 1)
+                } else {
+                    None
+                };
+                self.copies.insert((group, plane), made);
+                made
+            };
+        }
+        Some(place)
+    }
+
     fn copy(style: &Style) -> Option<Style> {
         let mut style = style.clone();
         match style.kind {
@@ -971,8 +1008,19 @@ impl Presenter {
                 around = s.session.instances().get(instance as usize)?.parent;
             }
         }
+        let mut marks = std::mem::take(&mut self.marks);
+        let marked = if scene.exits.sources.is_empty() { 0 } else { scene.body() };
+        let blank = Tree::default();
+        let known = if initial { &blank } else { &self.previous };
+        let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
+            if marked > 0 && i <= marked {
+                marks.push(tree.nodes.len() as u32);
+            }
+            if leaving.waits(i) {
+                leaving.open(i, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
+            }
             let letters;
             let (cmd, shown_letters) = if let Step::Letters { text, copy, frame, color, align } = cmd.step {
                 letters = loom_runtime::display::Command { step: Step::Content(Op::Text { frame, color, align }), ..*cmd };
@@ -982,6 +1030,9 @@ impl Presenter {
             };
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
+            }
+            if leaving.waits(i) {
+                leaving.open(i, true, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
             }
             let copy = u64::from(copies.at(i)) << COPY_SHIFT;
             if i < painted || absorbed.remove(&i) {
@@ -1015,34 +1066,7 @@ impl Presenter {
                 if plane >= ROOTS.len() && plane != inside {
                     parent = plane;
                 } else if plane != 0 && inside == 0 {
-                    let mut place = Some(plane);
-                    for &(_, group, _) in &groups[1..] {
-                        let Some(under) = place else { break };
-                        place = if let Some(&known) = planes.copies.get(&(group, plane)) {
-                            known
-                        } else {
-                            let source = &tree.nodes.get(group)?.1;
-                            let copy = Planes::copy(&source.style).map(|style| Node {
-                                identity: source.identity,
-                                instance: source.instance,
-                                operands: source.operands.clone(),
-                                looped: source.looped.clone(),
-                                style,
-                                ..Node::default()
-                            });
-                            let made = if let Some(copy) = copy {
-                                let (found, id) = reserve(copy.identity, copy.style.kind + 1000 * plane as u32)?;
-                                tree.add(id, copy, found);
-                                tree.push_child(under, id)?;
-                                Some(tree.nodes.len() - 1)
-                            } else {
-                                None
-                            };
-                            planes.copies.insert((group, plane), made);
-                            made
-                        };
-                    }
-                    if let Some(place) = place {
+                    if let Some(place) = planes.under(&mut tree, &groups, plane, &mut reserve)? {
                         parent = place;
                     } else {
                         plane = 0;
@@ -1126,6 +1150,14 @@ impl Presenter {
                 } else {
                     frame
                 }
+            };
+            let pivot_shift = |command: usize| {
+                let (Some([x, y]), Some(((width, height), _))) = (scene.known_turn_origin(command), own_sizes) else {
+                    return [0.; 2];
+                };
+                let frame = Frame { x, y, width, height };
+                let [from, to] = [frame, snap_frame(frame)].map(|frame| s.layout.pivot(cmd.element, frame));
+                [to[0] - from[0], to[1] - from[1]]
             };
             let props = item.properties.slice(s.session.properties())?;
             let prop_value = |key: u16| {
@@ -2058,8 +2090,11 @@ impl Presenter {
                         }
                         Effect::Transform(t) => {
                             style.kind = 6;
+                            let [dx, dy] = pivot_shift(i);
+                            let t = Affine::moved(-dx, -dy).then(t).then(Affine::moved(dx, dy));
                             style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
                             if let Some((turns, [x, y])) = scene.loop_at(i) {
+                                let (x, y) = (x + dx, y + dy);
                                 (style.frame[0], style.frame[1]) = (x, y);
                                 style.args[4] += x * t.a + y * t.c - x;
                                 style.args[5] += x * t.b + y * t.d - y;
@@ -2147,7 +2182,8 @@ impl Presenter {
                         }
                         Effect::Project { matrix, anchor } => {
                             style.kind = 24;
-                            style.args[..2].copy_from_slice(&anchor);
+                            let [dx, dy] = pivot_shift(i);
+                            style.args[..2].copy_from_slice(&[anchor[0] + dx, anchor[1] + dy]);
                             if node.operands.capacity() == 0 {
                                 node.operands = tree.take_operands();
                             }
@@ -2586,6 +2622,16 @@ impl Presenter {
             }
             tree.add(id, node, place);
         }
+        let last = scene.commands.len();
+        if leaving.waits(last) {
+            leaving.open(last, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
+            leaving.open(last, true, &mut tree, &mut planes, &groups[..1], canvas, &mut reserve, &stencil_starts)?;
+        }
+        marks.resize(marked + 1, tree.nodes.len() as u32);
+        tree.remember(scene, &marks);
+        recycle_vec(&mut marks, 4096);
+        self.marks = marks;
+        leaving.fill(scene, known, &mut tree);
         recycle(&mut first_child);
         self.first_child = first_child;
         recycle(&mut all);
@@ -2702,7 +2748,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     && o.operands == n.operands
                     && o.name == n.name
                     && o.resource == n.resource
-                    && (o.instance == n.instance || n.keeps_its_look())
+                    && (o.instance == n.instance || n.is_leaving || n.keeps_its_look())
                     && o.look == n.look
                     && (!renewed || n.is_plain()) => match o.style.change(&n.style) {
                     Change::Same if slid(*id) => state.moves.push(idx),

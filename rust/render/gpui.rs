@@ -183,6 +183,7 @@ impl Presenter {
         super::expect_single_frame();
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
+        batch.vector_revision = Some((revision.session, revision.resources));
         batch.previous = Some(&self.exits);
         batch.former = Some(&self.swaps);
         AWAITS_PICTURE.set(false);
@@ -339,10 +340,11 @@ fn flush_specks(batch: &mut Vec<LoomSpeck>) {
 }
 
 struct Batch<'a> {
+    vector_revision: Option<(u64, u64)>,
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
     arrivals: Vec<(usize, usize, std::rc::Rc<exit_groups::Arrival>)>,
-    exit_media: std::collections::BTreeMap<usize, u64>,
+    exit_media: std::collections::BTreeMap<usize, exit_groups::Hosted>,
     exit_drops: std::collections::BTreeMap<usize, scene_batch::Frost>,
     exit_shadows: std::collections::BTreeMap<usize, f64>,
     lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
@@ -384,6 +386,7 @@ impl<'a> Batch<'a> {
         Self {
             #[cfg(feature = "capture")]
             retrying: false,
+            vector_revision: None,
             previous: None,
             sources: Vec::new(),
             arrivals: Vec::new(),

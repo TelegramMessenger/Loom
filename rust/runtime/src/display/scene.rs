@@ -437,8 +437,12 @@ impl Scene {
     }
 
     pub fn turn_origin(&self, command: usize) -> [f64; 2] {
-        self.turn_origins.binary_search_by_key(&command, |&(at, _)| at)
-            .map_or([0.; 2], |index| self.turn_origins[index].1)
+        self.known_turn_origin(command).unwrap_or_default()
+    }
+
+    pub fn known_turn_origin(&self, command: usize) -> Option<[f64; 2]> {
+        let index = self.turn_origins.binary_search_by_key(&command, |&(at, _)| at).ok()?;
+        Some(self.turn_origins[index].1)
     }
 
     pub fn set_timer_wall(&mut self, wall: Option<f64>) {
@@ -915,15 +919,15 @@ impl PageLayout {
     }
 
     pub fn scene(&mut self, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
-        self.stage_scene(None, viewport, grid, into, None, false, true)
+        self.stage_scene(None, viewport, grid, into, None, false, super::Exits::Drawn)
     }
 
     pub fn scene_at(&mut self, stage: Stage, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
-        self.stage_scene(Some(stage), viewport, grid, into, None, false, true)
+        self.stage_scene(Some(stage), viewport, grid, into, None, false, super::Exits::Drawn)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool, track_exits: bool) -> bool {
+    pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool, exits: super::Exits) -> bool {
         let stamp = self.stamp();
         let rules = stage.map(|stage| [stage.reduces_motion, stage.is_tracking, stage.active]);
         let shown = Some((stamp, viewport, grid, rules));
@@ -944,7 +948,7 @@ impl PageLayout {
             into.still_since = now;
         }
         self.movers.begins_loops = now - into.still_since >= STILL;
-        self.movers.shows_exits = track_exits && self.has_exit_styles();
+        self.movers.shows_exits = exits == super::Exits::Drawn && self.has_exit_styles();
         let was_overflow = into.overflow;
         #[cfg(test)]
         let allow_keep = !into.skip_keep;
@@ -1033,8 +1037,10 @@ impl PageLayout {
             target.clone_from(&into.game);
             target.attach_physics(&into.simulations);
         }
+        let track_exits = exits != super::Exits::Skipped;
         if track_exits {
             let body = into.body();
+            into.exits.is_hosted = exits == super::Exits::Hosted;
             into.exits.update(self, stage, viewport, grid, &into.commands[..body], &into.waves_shown, &into.turn_origins, &mut into.wake);
             into.follow_leaving_waves(now);
         } else if into.exits.holds_items() {
@@ -1083,7 +1089,7 @@ impl PageLayout {
         effects.one_sided && self.movers.matrix(e, Some(effects)).is_some_and(|matrix| matrix.faces_away())
     }
 
-    pub(super) fn pivot(&self, e: u32, frame: Frame) -> [f64; 2] {
+    pub fn pivot(&self, e: u32, frame: Frame) -> [f64; 2] {
         let is_mirrored = self.layout.tree.n(e).has(bit::RTL);
         let anchor = self.effects.get(&e).and_then(|effects| effects.anchor);
         let [x, y] = anchor.map_or([0.5; 2], |anchor| anchor.unit(is_mirrored));
@@ -3890,6 +3896,11 @@ impl PageLayout {
                 return toggle.draw(super::list::inset(frame, self.insets(e)), at, paint, &self.theme, pen);
             }
             if let Some(slider) = effects.slider().as_ref() {
+                let is_placed = self.native_loops
+                    && slider.is_linear()
+                    && !self.moves(e)
+                    && !self.layout.tree.style(e).has(flag::FRACTIONAL);
+                let frame = if is_placed { grid.snapped(frame) } else { frame };
                 let motion = self.movers.time.filter(|_| slider.is_linear()).map(|time| {
                     let curve = self.movers.loops().and_then(|_| {
                         effects.motions.as_ref().and_then(|m| m.moves())
@@ -3899,7 +3910,7 @@ impl PageLayout {
                         time,
                         media: time + self.movers.media_offset,
                         curve,
-                        target: self.layout.tree.n(e).frame,
+                        target: if is_placed { frame } else { self.layout.tree.n(e).frame },
                     }
                 });
                 return slider.draw(frame, self.insets(e), grid, paint, &self.theme, motion, pen);
