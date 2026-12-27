@@ -135,6 +135,8 @@ fn equal_zeros_and_nan_payloads() {
     let v = m.run(15);
     assert_eq!(v[0].map(f32::to_bits), [-0f32, 0., nan, 1.].map(f32::to_bits));
     assert_eq!(v[1].map(f32::to_bits), [0f32, -0., nan, 1.].map(f32::to_bits));
+    assert_eq!(v[2][2].to_bits(), nan.to_bits());
+    assert_eq!(v[3][2].to_bits(), nan.to_bits());
     assert_eq!(v[2][..2], [0., 0.]);
     assert_eq!(v[3][0].to_bits(), (-0f32).to_bits());
     assert_eq!(v[3][1].to_bits(), (-0f32).to_bits());

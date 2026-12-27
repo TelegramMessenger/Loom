@@ -37,6 +37,11 @@ fn bits(x: i32) -> f32 {
     f32::from_bits(x as u32)
 }
 
+#[inline]
+fn first_nan(x: f32, value: f32) -> f32 {
+    if x.is_nan() { f32::from_bits(x.to_bits() | 0x400000) } else { value }
+}
+
 impl Kernel {
     pub(super) fn active_only(self) -> bool {
         use I::*;
@@ -124,9 +129,9 @@ impl Kernel {
             Convert(S::Int, S::Float) => one!(|x| signed(x) as f32),
             Convert(S::Uint, S::Float) => one!(|x: f32| x.to_bits() as f32),
             Convert(_, _) => r[dst] = r[a],
-            Binary(B::Add, S::Float) => two!(|x, y| x + y),
+            Binary(B::Add, S::Float) => two!(|x, y| first_nan(x, x + y)),
             Binary(B::Subtract, S::Float) => two!(|x, y| x - y),
-            Binary(B::Multiply, S::Float) => two!(|x, y| x * y),
+            Binary(B::Multiply, S::Float) => two!(|x, y| first_nan(x, x * y)),
             Binary(B::Divide, S::Float) => two!(|x, y| x / y),
             Binary(B::Add, _) => int!(i32::wrapping_add),
             Binary(B::Subtract, _) => int!(i32::wrapping_sub),
