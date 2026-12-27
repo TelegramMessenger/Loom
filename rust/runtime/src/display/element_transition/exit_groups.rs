@@ -215,7 +215,14 @@ impl PageLayout {
         !self.entrances.styles.is_empty() || self.structural_animation > 0. || self.animates
     }
 
-    fn exit_scale(&self, command: &Command, before: &[Command], element: u32, time: f64, fill: Option<Frame>) -> Option<ExitScale> {
+    fn exit_scale(
+        &self,
+        command: &Command,
+        (before, turned): (&[Command], &[(u32, [f64; 2])]),
+        element: u32,
+        time: f64,
+        fill: Option<Frame>,
+    ) -> Option<ExitScale> {
         if self.movers.motions.is_empty() {
             return None;
         }
@@ -250,10 +257,18 @@ impl PageLayout {
             let (frame, [x, y]) = (node.frame, self.content_origin(node.parent, false));
             [x + frame.x + frame.width / 2., y + frame.y + frame.height / 2.]
         };
-        let center = before.iter().rev().fold(Affine::moved(x, y).then(t), |center, outer| match outer.step {
-            Step::Group { effect: Effect::Transform(t), end } if end as usize > before.len() => center.then(t),
-            _ => center,
-        });
+        let mut center = Affine::moved(x, y).then(t);
+        for outer in before.iter().rev() {
+            let Step::Group { effect: Effect::Transform(t), end } = outer.step else { continue };
+            if end as usize <= before.len() {
+                continue;
+            }
+            if let Some(&(_, [x, y])) = turned.iter().find(|(element, _)| *element == outer.element) {
+                center = center.then(Affine::moved(x, y));
+                break;
+            }
+            center = center.then(t);
+        }
         ExitScale::capture(track, time, [center.tx, center.ty])
     }
 
@@ -797,7 +812,7 @@ impl ExitGroups {
                 let scaling = commands.get(shown..at).and_then(|steps| {
                     let ([fill] | [_, fill]) = steps else { return None };
                     let Step::Fill { shell, .. } = fill.step else { return None };
-                    page.exit_scale(command, &commands[..start], fill.element, now, Some(shell.frame))
+                    page.exit_scale(command, (&commands[..start], &self.turned), fill.element, now, Some(shell.frame))
                 });
                 let color = commands.get(start..at).and_then(|steps| page.exit_color(steps, now)).map(|color| (start..at, color));
                 let kept = open.iter().zip(chain.iter().rev()).take_while(|((element, _), owner)| element == *owner).count();
@@ -938,8 +953,9 @@ impl ExitGroups {
         } else {
             None
         };
+        let scale = page.exit_scale(steps.first()?, (&commands[..range.start], &self.turned), element, now, None);
         self.sources.push(Source {
-            scale: page.exit_scale(steps.first()?, &commands[..range.start], element, now, None),
+            scale,
             motion,
             scope,
             is_unseen: false,

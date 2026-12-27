@@ -329,6 +329,7 @@ fn hold_unseen(
         shadow_alphas: batch.exit_shadows.split_off(&start).into_iter().map(|(at, alpha)| (at - start, alpha)).collect(),
         lenses: batch.lenses.split_off(lenses),
         joined: batch.joined.split_off(joined).into_iter().map(|(_, lens)| lens).collect(),
+        space: batch.exit_space,
         alpha,
         id: source.id,
         stops: batch.stops.split_off(stops).into_iter().map(|(_, area, reach)| (area, reach)).collect(),
