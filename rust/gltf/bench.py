@@ -13,6 +13,9 @@ import sys
 from array import array
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser(description="Make heavy glTF models with a program, read them with Swift and Rust in turns on one core, print the medians.")
 parser.add_argument("out", type=Path, help="directory for build products and the models")
 parser.add_argument("--runs", type=int, default=3, help="rounds of Swift and Rust in turns")
@@ -28,7 +31,8 @@ env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 swiftc = os.environ.get("SWIFTC", "swiftc")
 swift_program = out / "swift-bench"
 rust_program = out / "target" / "release" / "examples" / "gltf_bench"
-flags = ["-O", "-wmo", "-package-name", "Loom", "-I", out, "-module-cache-path", str(out / "modules")]
+flags = ["-O", "-wmo", "-package-name", "Loom", "-I", out, *swift_bridge.include(out / "target"), "-module-cache-path", str(out / "modules")]
+bridge = swift_bridge.build(out / "target", [swiftc, *flags])
 objects = []
 modules = ["LoomSIMD", "LoomWireBytes", "LoomModelPayload"]
 if sys.platform != "darwin":
@@ -40,13 +44,13 @@ for module in modules:
     objects.append(obj)
 (out / "main.swift").write_text((crate / "bench.swift").read_text())
 subprocess.run([swiftc, *flags, *sorted((sources / "LoomGLTF").glob("*.swift")), out / "main.swift", sources / "LoomUI" / "Portable" / "PortablePNG.swift",
-                *objects, "-o", swift_program], check=True, cwd=out)
+                *objects, *bridge, "-o", swift_program], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "gltf_bench"], env=env, check=True)
 models_swift = out / "swift-models-bench"
 models_rust = out / "target" / "release" / "examples" / "models_bench"
 (out / "models").mkdir(exist_ok=True)
 (out / "models" / "main.swift").write_text((crate.parent / "model-payload" / "bench.swift").read_text())
-subprocess.run([swiftc, *flags, *sorted((sources / "LoomModelPayload").glob("*.swift")), out / "models" / "main.swift", *[obj for obj in objects if obj.name != "LoomModelPayload.o"], "-o", models_swift], check=True, cwd=out)
+subprocess.run([swiftc, *flags, *sorted((sources / "LoomModelPayload").glob("*.swift")), out / "models" / "main.swift", *[obj for obj in objects if obj.name != "LoomModelPayload.o"], *bridge, "-o", models_swift], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate.parent / "model-payload" / "Cargo.toml", "--example", "models_bench"], env=env, check=True)
 
 

@@ -11,6 +11,7 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 loom-charts = { path = "../charts" }
 loom-motion = { path = "../motion" }
+loom-game = { path = "../game" }
 loom-physics-ffi = { path = "../physics-ffi" }
 loom-regex = { path = "../regex" }
 loom-pixels = { path = "../pixels" }
@@ -20,3 +21,4 @@ loom-render = { path = "../render" }
 loom-vectors = { path = "../vectors" }
 loom-text-tools = { path = "../text-tools" }
 loom-shader-program = { path = "../shader-program" }
+loom-wire-bytes = { path = "../wire-bytes" }

@@ -3,8 +3,10 @@ mod sequences;
 mod states;
 
 use crate::copy::OVERRUN;
+use crate::inflate::ROOM;
 use crate::xxhash64;
 use huffman::Huffman;
+use std::ops::DerefMut;
 
 const LARGEST_BLOCK: usize = 1 << 17;
 const SMALLEST_BLOCK: usize = 4;
@@ -16,10 +18,25 @@ struct Tables {
     sequences: sequences::Tables,
 }
 
-struct Decoder<'a> {
+trait Output: DerefMut<Target = [u8]> {
+    fn make_room(&mut self, _wanted: usize, _expected: usize) {}
+}
+
+impl Output for &mut [u8] {}
+
+impl Output for Vec<u8> {
+    fn make_room(&mut self, wanted: usize, expected: usize) {
+        if self.len() < wanted.min(expected) + OVERRUN {
+            let size = wanted.max(self.len() * 2).min(expected);
+            self.resize(size + OVERRUN, 0);
+        }
+    }
+}
+
+struct Decoder<'a, O> {
     input: &'a [u8],
     expected: usize,
-    output: Vec<u8>,
+    output: O,
     produced: usize,
     literals: Vec<u8>,
 }
@@ -68,32 +85,34 @@ pub fn frames(input: &[u8], expected: usize) -> Option<Vec<u8>> {
         return None;
     }
     let size = expected.min(input.len() * USUAL_RATIO + LARGEST_BLOCK);
+    let mut output = decode(input, expected, vec![0; size + OVERRUN])?;
+    output.truncate(expected);
+    Some(output)
+}
+
+pub fn frames_into(input: &[u8], output: &mut [u8]) -> Option<()> {
+    let expected = output.len().checked_sub(ROOM)?;
+    if input.is_empty() {
+        return None;
+    }
+    decode(input, expected, output).map(drop)
+}
+
+fn decode<O: Output>(input: &[u8], expected: usize, output: O) -> Option<O> {
     let mut decoder = Decoder {
         input,
         expected,
-        output: vec![0; size + OVERRUN],
+        output,
         produced: 0,
         literals: Vec::new(),
     };
     while !decoder.input.is_empty() {
         decoder.read_frame()?;
     }
-    if decoder.produced != expected {
-        return None;
-    }
-    decoder.output.truncate(expected);
-    Some(decoder.output)
+    (decoder.produced == expected).then_some(decoder.output)
 }
 
-impl Decoder<'_> {
-    fn make_room(&mut self, count: usize) {
-        let wanted = self.produced + count;
-        if self.output.len() < wanted.min(self.expected) + OVERRUN {
-            let size = wanted.max(self.output.len() * 2).min(self.expected);
-            self.output.resize(size + OVERRUN, 0);
-        }
-    }
-
+impl<O: Output> Decoder<'_, O> {
     fn number(&mut self, count: usize) -> Option<usize> {
         self.input.split_off(..count).map(number)
     }
@@ -156,7 +175,7 @@ impl Decoder<'_> {
             if size > limit {
                 return None;
             }
-            self.make_room(limit);
+            self.output.make_room(self.produced + limit, self.expected);
             let kind = header >> 1 & 3;
             if kind < 2 && size > self.expected - self.produced {
                 return None;

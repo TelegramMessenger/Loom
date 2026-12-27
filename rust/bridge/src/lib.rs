@@ -2,7 +2,9 @@
 
 mod border;
 mod charts;
+mod grid_path;
 mod mac_display;
+mod nav_grid;
 mod page;
 pub use page::with_page_snapshot;
 mod pixels;
@@ -12,6 +14,7 @@ mod shader;
 mod spelling;
 mod vectors;
 mod text_tools;
+mod wire_bytes;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};

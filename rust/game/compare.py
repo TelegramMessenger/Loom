@@ -15,14 +15,21 @@ parser.add_argument("--runs", type=int, default=3000, help="random runs of the c
 parser.add_argument("--seed", type=int, default=1, help="start of the random navigation grids, meshes, tile maps and runs")
 parser.add_argument("--limit", type=int, default=1800, help="seconds until a program that does not end is reported")
 arguments = parser.parse_args()
+SWITCHED = {"GridPath": "79d6e31c5", "NavGrid": "79d6e31c5"}
 crate = Path(__file__).resolve().parent
 arguments.out.mkdir(parents=True, exist_ok=True)
 
 
+def swift_source(name):
+    root, path = crate.parents[1], f"Sources/LoomGame/{name}.swift"
+    if name not in SWITCHED:
+        return (root / path).read_text(encoding="utf-8")
+    return subprocess.run(["git", "-C", root, "show", f"{SWITCHED[name]}:{path}"], stdout=subprocess.PIPE, check=True).stdout.decode()
+
+
 def copied(folder, source):
-    text = (crate.parents[1] / f"Sources/LoomGame/{source}.swift").read_text()
     copy = folder / f"{source}.swift"
-    copy.write_text(text.replace("import LoomSIMD\n", "import simd\n" if sys.platform == "darwin" else ""))
+    copy.write_text(swift_source(source).replace("import LoomSIMD\n", "import simd\n" if sys.platform == "darwin" else ""))
     return copy
 
 

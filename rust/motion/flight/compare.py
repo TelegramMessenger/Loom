@@ -11,6 +11,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bridge"))
+import swift_bridge
+
 here = Path(__file__).resolve().parent
 crate = here.parent
 loom = crate.parents[1]
@@ -36,7 +39,7 @@ def compile_swift():
     env = dict(os.environ, LOOM_PORTABLE="1")
     subprocess.run(["swift", "build", "-c", "release", "-j", "5", "--disable-sandbox",
                     "--scratch-path", scratch, "--target", "LoomNavigation"], cwd=loom, env=env, check=True)
-    modules = ["LoomGeometry", "LoomCoreAnimation", "LoomCore", "LoomWireBytes", "LoomLayoutPlans", "LoomSIMD", "LoomPortableSIMD", "LoomGame"]
+    modules = ["LoomGeometry", "LoomCoreAnimation", "LoomCore", "LoomWireBytes", "LoomLayoutPlans", "LoomSIMD", "LoomPortableSIMD", "LoomGame", "LoomBridge"]
     objects = [o for m in modules for o in sorted((build / (m + ".build")).glob("*.o"))]
     sources = sorted((loom / "Sources/LoomNavigation/Portable").glob("*.swift"))
     includes = build / "Modules"
@@ -48,7 +51,8 @@ def compile_swift():
         shutil.copytree(bundle, out / bundle.name, dirs_exist_ok=True)
     shutil.copyfile(here / "reference.swift.in", out / "main.swift")
     subprocess.run(["swiftc", "-O", "-whole-module-optimization", "-package-name", "loom", "-DLOOM_PORTABLE",
-                    "-I", includes, *sources, out / "main.swift", *objects, "-o", swift], cwd=out, check=True)
+                    "-I", includes, *swift_bridge.include(out / "target"), *sources, out / "main.swift", *objects,
+                    *swift_bridge.library(out / "target"), "-o", swift], cwd=out, check=True)
 
 if args.swift:
     compile_swift()

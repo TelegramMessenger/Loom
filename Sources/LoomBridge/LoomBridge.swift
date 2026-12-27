@@ -13,6 +13,10 @@ public final class LoomBridgeObject: Sendable {
     }
 
     deinit { _ = loom_bridge_free(id) }
+
+    public func use<R>(_ call: (UInt64) throws -> R) rethrows -> R {
+        try withExtendedLifetime(self) { try call(id) }
+    }
 }
 
 extension LoomBridgeAnswer {

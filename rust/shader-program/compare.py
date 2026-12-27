@@ -11,6 +11,9 @@ import subprocess
 import sys
 from corpus import documents, fixtures, root, sources, operations, sprite_programs
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 crate = Path(__file__).resolve().parent
 exe = ".exe" if os.name == "nt" else ""
 
@@ -32,14 +35,13 @@ def reference(out):
 
 def build(out, scratch, tools):
     linker = ["-use-ld=lld"] if sys.platform == "linux" else []
-    cargo = ["cargo", "build", "--release", "-j", "6", "--target-dir", out / "target"]
-    subprocess.run([*cargo, "-p", "loom-bridge"], cwd=crate, check=True)
-    library = out / "target/release"
+    target = out / "target"
+    archive = swift_bridge.library(target)
     if tools:
         products = tools.resolve()
         suffix = "-tool"
     else:
-        env = dict(os.environ, LOOM_PORTABLE="1", LOOM_RUST_LIBRARY=str(library))
+        env = dict(os.environ, LOOM_PORTABLE="1", LOOM_RUST_LIBRARY=str(target / "release"))
         cmd = ["swift", "build", "-c", "release", "--build-system", "native", "--disable-automatic-resolution",
                "-j", "6", "-Xswiftc", "-enable-testing", "--scratch-path", scratch, "--target", "LoomCompiler"]
         if linker:
@@ -60,13 +62,13 @@ def build(out, scratch, tools):
                        if (p := folder / Path(entry["object"]).name).is_file())
     response = out / "swift.rsp"
     response.write_text("".join(f'"{p.as_posix()}"\n' for p in objects), encoding="utf-8")
-    flags = ["-I", crate.parent / "bridge/include", "-L", library, "-lloom_bridge"]
     if os.name == "nt":
-        flags += ["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt", "-Xlinker", "/STACK:16777216"]
+        archive += ["-lbcrypt", "-Xlinker", "/STACK:16777216"]
     for name, extra in [("swift", [reference(out)]), ("switched", ["-D", "SWITCH"])]:
         subprocess.run(["swiftc", "-O", *linker, "-wmo", "-package-name", "loom", "-I", products / ("Modules" + suffix),
-                        *flags, out / "main.swift", *extra, "@" + str(response), "-o", out / (name + exe)], cwd=root, check=True)
-    subprocess.run([*cargo, "-p", "loom-shader-program", "--example", "compare"], cwd=crate, check=True)
+                        *swift_bridge.include(target), out / "main.swift", *extra, "@" + str(response),
+                        *archive, "-o", out / (name + exe)], cwd=root, check=True)
+    subprocess.run(["cargo", "build", "--release", "-j", "6", "--target-dir", target, "--example", "compare"], cwd=crate, check=True)
 
 
 def corpus(swift):
