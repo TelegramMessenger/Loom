@@ -9,7 +9,7 @@ pub use loom_runtime::document::{Picture as VectorPicture, VectorLimits, VectorP
 
 #[derive(Default)]
 pub struct VectorDrawing<'a> {
-    verbs: &'a [u8],
+    verbs: std::borrow::Cow<'a, [u8]>,
     coordinates: Vec<f32>,
     dashes: Vec<f32>,
     layers: Vec<crate::list::Layer>,
@@ -108,7 +108,7 @@ impl<'a> VectorDrawing<'a> {
             return Ok(Self::default());
         }
         let mut result = Self {
-            verbs: &source.verbs,
+            verbs: std::borrow::Cow::Borrowed(&source.verbs),
             coordinates: source.points.iter().collect(),
             paths: Vec::with_capacity(source.nodes.len()),
             commands: Vec::with_capacity(source.nodes.len()),
@@ -187,7 +187,7 @@ impl<'a> VectorDrawing<'a> {
                 start: node.verb_start as u32,
                 count: node.verb_count as u32,
             };
-            let count = coordinate_count(verbs.slice(result.verbs).ok_or(Error::Index)?)?;
+            let count = coordinate_count(verbs.slice(&result.verbs).ok_or(Error::Index)?)?;
             let coordinates = TableRange {
                 start: node.point_start as u32,
                 count: count as u32,
@@ -195,7 +195,7 @@ impl<'a> VectorDrawing<'a> {
             let mut brush = brush::Brush {
                 source,
                 transform,
-                verbs: verbs.slice(result.verbs).ok_or(Error::Index)?,
+                verbs: verbs.slice(&result.verbs).ok_or(Error::Index)?,
                 points: coordinates.slice(&result.coordinates).ok_or(Error::Index)?,
                 current,
                 tint,
@@ -255,6 +255,53 @@ impl<'a> VectorDrawing<'a> {
         Ok(result)
     }
 
+    pub fn trim_strokes(&mut self, [start, end]: [f64; 2]) -> Result<(), Error> {
+        use crate::stroke::{Stroke, StrokeOutlines, Trim};
+        if !start.is_finite() || !end.is_finite() {
+            return Err(Error::Geometry);
+        }
+        if start <= 0. && end >= 1. {
+            return Ok(());
+        }
+        let trim = Trim { start, end, ..Trim::default() };
+        let mut outlines = StrokeOutlines::default();
+        let mut traced = Stroke::default();
+        let mut work = 0usize;
+        for path in &mut self.paths {
+            if !matches!(path.style, PathStyle::Stroke { .. }) {
+                continue;
+            }
+            if start.clamp(0., 1.) >= end.clamp(0., 1.) {
+                path.verbs = TableRange::default();
+                path.coordinates = TableRange::default();
+                continue;
+            }
+            if !outlines.trace(
+                path.verbs.slice(&self.verbs).ok_or(Error::Index)?,
+                path.coordinates.slice(&self.coordinates).ok_or(Error::Index)?,
+                trim,
+                &mut traced,
+            )? {
+                return Err(Error::Limit);
+            }
+            work = work.checked_add(traced.verbs.len()).ok_or(Error::Limit)?;
+            if work > 1 << 20 {
+                return Err(Error::Limit);
+            }
+            path.verbs = TableRange {
+                start: self.verbs.len().try_into().map_err(|_| Error::Limit)?,
+                count: traced.verbs.len().try_into().map_err(|_| Error::Limit)?,
+            };
+            path.coordinates = TableRange {
+                start: self.coordinates.len().try_into().map_err(|_| Error::Limit)?,
+                count: traced.points.len().try_into().map_err(|_| Error::Limit)?,
+            };
+            self.verbs.to_mut().extend_from_slice(&traced.verbs);
+            self.coordinates.extend_from_slice(&traced.points);
+        }
+        self.list().validate()
+    }
+
     fn close_groups(commands: &mut [Command], groups: [Option<usize>; 2]) -> Result<(), Error> {
         for index in groups.into_iter().flatten() {
             let count = commands.len() - index - 1;
@@ -268,7 +315,7 @@ impl<'a> VectorDrawing<'a> {
 
     pub fn list(&self) -> DisplayList<'_> {
         DisplayList {
-            verbs: self.verbs,
+            verbs: &self.verbs,
             coordinates: &self.coordinates,
             dashes: &self.dashes,
             stops: &self.stops,

@@ -328,11 +328,6 @@ final class ShortCircuitTests: XCTestCase {
             ("value", .int(5)), ("fallback", .string("f")), ("value", .int(6)), ("gate", .bool(true)), ("fallback", .null),
             ("names", .list([.string("p")])), ("value", .int(1)), ("gate", .null), ("value", .int(0)), ("gate", .int(2)),
         ]
-        func texts(_ runtime: LoomRuntime) -> [String] {
-            var out: [String] = []
-            runtime.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }
-            return out
-        }
         for compiledTiers in [true, false] {
             let runtime = LoomRuntime(document: doc, trust: .app)
             runtime.compiledTiers = compiledTiers
@@ -386,11 +381,6 @@ final class ShortCircuitTests: XCTestCase {
         let source = try String(contentsOf: fixtures.appendingPathComponent("format.v9.loom"), encoding: .utf8)
         let new = try LoomCompiler.compile(source)
         XCTAssertGreaterThanOrEqual(new.exprs.map { ShortCircuitTests.shortCircuits($0.code) }.reduce(0, +), 3)
-        func texts(_ runtime: LoomRuntime) -> [String] {
-            var out: [String] = []
-            runtime.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }
-            return out
-        }
         let totals: [Value] = [.int(0), .int(1), .int(2), .int(3), .int(4), .double(2.5), .null, .string("x")]
         let titles: [Value] = [.null, .string(""), .string("T"), .bool(false)]
         let names: [Value] = [.list([]), .list([.string("a")]), .list([.string("b"), .string("a")])]

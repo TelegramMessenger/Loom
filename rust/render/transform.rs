@@ -135,7 +135,7 @@ impl Batch<'_> {
         opacity: f64,
     ) -> Result<(), Error> {
         let scale = transform.magnitude();
-        if transform.straight() {
+        if transform.straight() && !q.shape.needs_contour() {
             q.shape.frame = transform.bounds(q.shape.frame);
             q.shape.radii = q.shape.radii.map(|value| (f64::from(value) * scale) as f32);
             q.border = (f64::from(q.border) * scale) as f32;

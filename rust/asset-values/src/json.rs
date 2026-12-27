@@ -10,7 +10,7 @@ pub fn json(input: &[u8], limits: Limits, requires_record: bool, unique_keys: bo
     }
     let text = str::from_utf8(input).ok()?;
     let mut parser = Parser {
-        scanner: Scanner::new(input, true),
+        scanner: Scanner::from_text(text, true),
         remaining: limits.nodes,
         requires_record,
         unescaped: String::new(),

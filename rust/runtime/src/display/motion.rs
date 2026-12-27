@@ -247,9 +247,10 @@ impl MovingShadow {
 }
 
 #[path = "path_motion.rs"]
-mod path_motion;
+pub(super) mod path_motion;
 
 pub(crate) struct Motion {
+    keyed_path: Option<Arc<str>>,
     path: Option<Box<path_motion::Outline>>,
     paint: u32,
     pub lent: bool,
@@ -292,6 +293,7 @@ impl Motion {
     pub fn new(shown: &Shown, traits: &Traits) -> Self {
         let Frame { x, y, width, height } = shown.frame;
         Self {
+            keyed_path: None,
             path: traits.path.as_ref().map(path_motion::Outline::new),
             paint: 0,
             lent: false,
@@ -422,8 +424,18 @@ impl Movers {
         self.size = size;
     }
 
+    pub fn keyed_path(&self, e: u32) -> Option<&Arc<str>> {
+        self.motions.get(&e).filter(|m| m.paint == self.paint)?.keyed_path.as_ref()
+    }
+
     pub fn shown_path(&self, e: u32) -> Option<&Arc<str>> {
         self.motions.get(&e).filter(|m| m.paint == self.paint)?.path.as_ref()?.shown.as_ref()
+    }
+
+    pub(super) fn opacity_track(&self, e: u32) -> Option<Playing> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        let playing = motion.playing.as_ref()?;
+        playing.has(|c| c == Channel::Opacity).then(|| playing.clone())
     }
 
     pub fn shown(&self, e: u32) -> Option<Shown> {
@@ -447,7 +459,9 @@ impl Movers {
     }
 
     fn drop(&mut self, e: u32) {
-        if self.motions.remove(&e).is_some_and(|motion| motion.paint == self.paint) {
+        if !self.motions.is_empty()
+            && self.motions.remove(&e).is_some_and(|motion| motion.paint == self.paint)
+        {
             self.painted -= 1;
         }
     }
@@ -714,13 +728,17 @@ impl PageLayout {
             }
             motion.playing = next.map(|next| Playing::new(next, now, stage.media_offset));
         }
+        motion.keyed_path = None;
         let mut is_scrubbed = false;
         if let Some(playing) = &motion.playing {
             let progress = motions.scrub.or_else(|| playing.progress(now));
             shown.rect_mask = playing.rect_mask(progress);
+            if traits.is_path || matches!(effects.mask, Some(super::MaskOperand::Path { .. })) {
+                motion.keyed_path = progress.and_then(|u| playing.source.path.as_ref()?.sample(u));
+            }
             let has_shadow = shown.shadow.is_some();
             if let Some(progress) = progress
-                && play(playing, &traits, &mut shown, theme, blur_limit, progress)
+                && (play(playing, &traits, &mut shown, theme, blur_limit, progress) || motion.keyed_path.is_some())
             {
                 is_scrubbed = motions.scrub.is_some();
                 if !is_scrubbed && wake.is_none() {

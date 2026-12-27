@@ -75,7 +75,7 @@ impl Pen<'_> {
     }
 }
 
-fn arc_path(bounds: Frame, radius: f64, from: f64, to: f64) -> String {
+pub(super) fn arc_path(bounds: Frame, radius: f64, from: f64, to: f64) -> String {
     let count = (((to - from).abs() / (PI / 4.)).ceil() as usize).clamp(1, 9);
     let step = (to - from) / count as f64;
     let k = 4. / 3. * (step / 4.).tan() * radius;

@@ -165,11 +165,13 @@ enum LoomSwipeInput {
 func loomClassName(_ type: AnyClass) -> String { NSStringFromClass(type) }
 
 enum LoomHostCommit {
-    static func after(_ action: @escaping () -> Void) {
-        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue, false, 2000001) { _, _ in
+    @discardableResult
+    static func after(repeats: Bool = false, _ action: @escaping () -> Void) -> CFRunLoopObserver? {
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue, repeats, 2000001) { _, _ in
             autoreleasepool { action() }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        return observer
     }
 }
 

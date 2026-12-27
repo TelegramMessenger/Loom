@@ -537,3 +537,122 @@ fn a_layout_proposal_preserves_viewport_state_until_a_window_shows_it() {
     session.show(&mut layout, &mut host, proposal).unwrap();
     assert_eq!(session.state(), &[Value::Int(400), Value::Int(300)]);
 }
+
+#[test]
+fn focused_editor_draws_preedit_without_committing_and_restarts_the_clock() {
+    use loom_runtime::{
+        controls::{
+            batch::{Input, TimedInput},
+            field::TextEdit,
+            field_display::FieldUpdate,
+            field_label::FieldLabel,
+        },
+        layout::tree::Kind,
+    };
+    let hex = include_str!("fixtures/motion-parts.txt")
+        .split_whitespace()
+        .nth(1)
+        .unwrap();
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut surface = surface();
+    surface.viewport = Size {
+        width: 480.,
+        height: 850.,
+    };
+    surface.now = 1.;
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let before = page.snapshot().unwrap();
+    let instance = before
+        .session
+        .instances()
+        .iter()
+        .position(|i| Kind::from_code(i.kind) == Some(Kind::TextField))
+        .unwrap() as u32;
+    let identity = before.session.instances()[instance as usize].identity;
+    let mut edit = TextEdit::new("ab", 0, false);
+    edit.select(0, 2);
+    edit.mark("文字", Some(0..1));
+    let (view, _) = page
+        .step_inputs(
+            &[],
+            &[
+                TimedInput {
+                    time: 1.,
+                    event: Input::Focus(Some(instance)),
+                },
+                TimedInput {
+                    time: 1.,
+                    event: Input::Field(FieldUpdate {
+                        identity,
+                        edit: &edit,
+                        key_window: true,
+                    }),
+                },
+            ],
+            surface,
+            &mut host,
+            |_, _, _| unreachable!(),
+        )
+        .unwrap();
+    let active = view.layout.active_field(instance).unwrap();
+    assert_eq!(active.edit.marked(), Some(0..2));
+    assert_eq!(active.edit.selection(), 0..1);
+    let layer = view
+        .display
+        .layers
+        .iter()
+        .find(|l| l.instance == instance)
+        .unwrap();
+    let label = FieldLabel::read(view.layout, view.session, layer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(label.text, "文字");
+    assert_eq!(view.layout.content(view.session, instance).unwrap().0, "ab");
+    let edit = TextEdit::new("ab", 0, false);
+    surface.now = 1.1;
+    let (view, _) = page
+        .step_inputs(
+            &[],
+            &[TimedInput {
+                time: surface.now,
+                event: Input::Field(FieldUpdate {
+                    identity,
+                    edit: &edit,
+                    key_window: true,
+                }),
+            }],
+            surface,
+            &mut host,
+            |_, _, _| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(view.display.drawing().unwrap().wake, Some(0.51));
+    let revision = view.revision;
+    surface.now = 1.4;
+    assert_eq!(
+        page.step(&[], &[], surface, &mut host).unwrap().revision,
+        revision
+    );
+    surface.now = 1.62;
+    let next = page.step(&[], &[], surface, &mut host).unwrap();
+    assert!(next.revision > revision);
+    assert!((next.display.drawing().unwrap().wake.unwrap() - 0.49).abs() < 1e-10);
+    let (blur, _) = page
+        .step_inputs(
+            &[],
+            &[TimedInput {
+                time: surface.now,
+                event: Input::Focus(None),
+            }],
+            surface,
+            &mut host,
+            |_, _, _| unreachable!(),
+        )
+        .unwrap();
+    assert!(blur.layout.active_field(instance).is_none());
+    assert_eq!(blur.display.drawing().unwrap().wake, None);
+}

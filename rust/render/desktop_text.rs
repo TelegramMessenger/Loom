@@ -130,12 +130,18 @@ pub(super) fn spans<'a>(
             Value::Null | Value::String(_) => {}
             Value::Record(id) => {
                 let (keys, fields) = values.record(id).map_err(|_| Error::Index)?;
+                let host_fallback = matches!(request.spans, Value::List(range) if range.count == 1)
+                    && keys.iter().zip(fields).any(|(&key, &value)| {
+                        values.string(key).ok() == Some("host")
+                            && matches!(value, Value::String(id) if values.string(id).is_ok_and(|s| !s.is_empty()))
+                    });
                 for (&key, &value) in keys.iter().zip(fields) {
                     if value == Value::Null {
                         continue;
                     }
                     match values.string(key).map_err(|_| Error::Index)? {
                         "text" => {}
+                        "host" | "gen" if host_fallback => {}
                         "image" => image = named(value, values)?,
                         "emoji" => emoji = named(value, values)?,
                         "style" => role = style(named(value, values)?),
@@ -243,7 +249,8 @@ pub(super) fn spans<'a>(
         }
         let hidden = face.color & 255 == 0;
         if !ink.is_empty() || link {
-            if ink.is_empty() {
+            let own = !ink.is_empty();
+            if !own {
                 if let Value::Record(id) = prop(67) {
                     let values = request.values;
                     let (keys, fields) = values.record(id).map_err(|_| Error::Index)?;
@@ -259,7 +266,7 @@ pub(super) fn spans<'a>(
             }
             let color = theme.ink(ink, true);
             face.color = loom_render::runtime::packed(
-                theme.color(color, if link { "accent" } else { "text" }),
+                theme.color(color, if own { "text" } else { "accent" }),
                 1.,
             );
             if hidden {

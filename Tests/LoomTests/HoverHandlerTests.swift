@@ -26,11 +26,7 @@ final class HoverHandlerTests: XCTestCase {
             handler = LoomHoverHandler()
         }
 
-        func element(_ id: String) throws -> Element {
-            var found: Element?
-            runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-            return try XCTUnwrap(found)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(runtime.root.descendant(id: id)) }
 
         func update(_ id: String?, _ x: CGFloat = 0, _ y: CGFloat = 0, _ cause: LoomHoverHandler.Cause = .move) throws {
             handler.update(try id.map { (try element($0), CGPoint(x: x, y: y)) }, cause: cause, leavingAt: { _ in leave }, perform: { _, e, arguments in

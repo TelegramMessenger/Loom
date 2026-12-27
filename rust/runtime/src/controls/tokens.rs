@@ -419,12 +419,10 @@ mod tests;
 
 pub fn empty_input(width: f64, leading: f64, trailing: f64, top: f64, rtl: bool) -> Frame {
     let room = (width - leading - trailing).max(0.);
-    let input = (room - 15.).max(0.);
+    let area = input(Point { x: 5., y: 4. }, room, top, rtl);
     Frame {
-        x: leading + if rtl { room - 10. - input } else { 10. },
-        y: top + 4.,
-        width: input,
-        height: 22.,
+        x: leading + area.x,
+        ..area
     }
 }
 
@@ -441,4 +439,108 @@ fn input_reserves_the_extra_gap_after_the_last_token() {
         }
     );
     assert_eq!(empty_input(190., 3., 7., 2., true).x, 8.);
+}
+
+pub const CHROME: f64 = 34.;
+
+pub struct Flow {
+    pub origins: Vec<Point>,
+    pub end: Point,
+    pub height: f64,
+}
+
+pub fn flow(widths: &[f64], width: f64, measure: bool) -> Flow {
+    let mut origins = Vec::with_capacity(if measure { 0 } else { widths.len() });
+    let mut end = Point { x: 5., y: 4. };
+    for (i, &item) in widths.iter().enumerate() {
+        if !measure {
+            origins.push(end);
+        }
+        end.x += item + 5.;
+        let next = widths
+            .get(i + 1)
+            .copied()
+            .unwrap_or_else(|| 80f64.min(width / 3.));
+        if width - (end.x + next + 5.) < 5. {
+            end.x = 5.;
+            end.y += 26.;
+            if measure && end.y + 26. >= 108. {
+                break;
+            }
+        }
+    }
+    Flow {
+        origins,
+        end,
+        height: (end.y + 26.).max(30.),
+    }
+}
+
+pub fn title(raw: &str) -> String {
+    raw.split([
+        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ])
+    .filter(|row| !row.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+pub fn input(end: Point, width: f64, y: f64, rtl: bool) -> Frame {
+    let size = (width - end.x - 10.).max(0.);
+    Frame {
+        x: if rtl {
+            width - (end.x + 5. + size)
+        } else {
+            end.x + 5.
+        },
+        y: end.y + y,
+        width: size,
+        height: 22.,
+    }
+}
+
+pub(crate) fn measure(
+    session: &crate::session::Session<'_>,
+    instance: u32,
+    props: &[crate::session::EvaluatedProperty],
+    width: f64,
+    host: &mut impl crate::layout::page::TextHost,
+) -> Option<crate::layout::box_model::Size> {
+    use crate::layout::{box_model::Size, page::TextItem};
+    let steps = props
+        .iter()
+        .rev()
+        .find(|p| p.key == 65 && p.action.is_none())?
+        .value;
+    let values = session.values();
+    let tokens = read(values, steps).ok()?;
+    let mut widths = Vec::with_capacity(tokens.len());
+    for item in tokens {
+        let text = values.text(item.ok()?.title).ok()?;
+        let item = TextItem {
+            text: &text,
+            line_limit: 1,
+            instance,
+        };
+        let title = host.field_prompt(item, width, session, props)?.size.width;
+        widths.push(title.min(width - 40.) + CHROME);
+    }
+    Some(Size {
+        width,
+        height: flow(&widths, width, true).height.min(108.),
+    })
+}
+
+#[test]
+fn flow_reserves_an_editor_and_wraps_at_the_next_chip() {
+    let single = flow(&[50.], 150., false);
+    assert_eq!(single.origins, [Point { x: 5., y: 4. }]);
+    assert_eq!(single.height, 30.);
+    assert_eq!(input(single.end, 150., 0., false).x, 65.);
+    assert_eq!(input(single.end, 150., 0., true).x, 5.);
+    let split = flow(&[84., 76.], 150., false);
+    assert_eq!(split.origins[1], Point { x: 5., y: 30. });
+    assert_eq!(split.height, 56.);
+    assert_eq!(flow(&[100.; 10], 150., true).height, 108.);
+    assert_eq!(title("\nA\r\nB\u{2028}"), "A B");
 }

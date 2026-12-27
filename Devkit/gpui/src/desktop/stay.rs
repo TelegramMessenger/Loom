@@ -62,26 +62,58 @@ pub fn loom_host_start_hidden(wanted: bool) {
     STARTS_HIDDEN.set(wanted);
 }
 
-pub fn shows_main_at_start() -> bool {
-    !STARTS_HIDDEN.get()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    X11,
+    Wayland,
+    Windows,
+    Other,
 }
 
-pub fn began(window: &Window) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    Unshown,
+    Minimized,
+    Shown,
+}
+
+fn kind_of(compositor: &str) -> Kind {
+    match compositor {
+        _ if cfg!(target_os = "windows") => Kind::Windows,
+        "X11" => Kind::X11,
+        "Wayland" => Kind::Wayland,
+        _ => Kind::Other,
+    }
+}
+
+fn start(kind: Kind, minimize: bool) -> Start {
+    match kind {
+        Kind::X11 | Kind::Windows => Start::Unshown,
+        Kind::Wayland if minimize => Start::Minimized,
+        Kind::Wayland | Kind::Other => Start::Shown,
+    }
+}
+
+pub fn opens_main_unshown(compositor: &str) -> bool {
+    STARTS_HIDDEN.get() && start(kind_of(compositor), false) == Start::Unshown
+}
+
+pub fn began(window: &Window, cx: &App) {
+    begin(kind_of(cx.compositor_name()), window);
+}
+
+fn begin(kind: Kind, window: &Window) {
     if !STARTS_HIDDEN.take() {
         return;
     }
-    let way = match HasWindowHandle::window_handle(window).ok().map(|handle| handle.as_raw()) {
+    let way = match start(kind, window.window_controls().minimize) {
+        #[cfg(any(target_os = "linux", target_os = "windows", test))]
+        Start::Unshown => Some(Way::Unmapped),
         #[cfg(target_os = "linux")]
-        Some(RawWindowHandle::Xcb(_) | RawWindowHandle::Xlib(_)) => Some(Way::Unmapped),
-        #[cfg(target_os = "linux")]
-        Some(RawWindowHandle::Wayland(_)) if window.window_controls().minimize => {
+        Start::Minimized => {
             window.minimize_window();
             Some(Way::Minimized)
         }
-        #[cfg(target_os = "windows")]
-        Some(RawWindowHandle::Win32(_)) => Some(Way::Unmapped),
-        #[cfg(test)]
-        None => Some(Way::Unmapped),
         _ => None,
     };
     FRESH.set(way.is_some());
@@ -167,7 +199,7 @@ fn hide(window: &Window) -> Option<Way> {
 fn show(window: &Window, cx: &App, asked: bool) {
     #[cfg(not(target_os = "linux"))]
     let _ = cx;
-    let Some(way) = HIDDEN.take() else { return };
+    let Some(way) = HIDDEN.take() else { return if asked { activate(window) } };
     let comes = match &way {
         #[cfg(target_os = "linux")]
         Way::X11(withdrawn) => withdrawn.map(place::on_screen(withdrawn.frame, cx).to_device_pixels(window.scale_factor())),
@@ -219,7 +251,7 @@ pub fn closed(pane: u32) {
 }
 
 pub fn comes_back(of_main: bool) -> bool {
-    ASKED.set(of_main && is_hidden());
+    ASKED.set(of_main && (is_hidden() || panes::current() != MAIN && panes::loom_window_hidden(MAIN)));
     ASKED.get()
 }
 
@@ -230,7 +262,7 @@ pub fn settle(cx: &mut App) {
         let _ = main.update(cx, |_, window, _| takes_close(MAIN, window));
     }
     let asked = ASKED.take();
-    if !is_hidden() || QUITS.get() || !asked && stays() {
+    if QUITS.get() || !asked && (!is_hidden() || stays()) {
         return WAITS.set(None);
     }
     if asked || !WANTED.get() {

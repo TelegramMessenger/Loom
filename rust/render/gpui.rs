@@ -32,6 +32,8 @@ pub use desktop_page::{DesktopMeasurer, NativePage};
 
 #[path = "cut.rs"]
 mod cut;
+#[path = "exit_groups.rs"]
+mod exit_groups;
 
 #[path = "rings.rs"]
 mod rings;
@@ -69,6 +71,9 @@ pub fn with_page_scene<'a, T>(
 
 #[derive(Default)]
 pub struct Presenter {
+    exits: exit_groups::Groups,
+    #[cfg(feature = "capture")]
+    retried_media: Vec<loom_render::runtime::DisplayLayer>,
     stage: Stage,
     scene: Option<Scene>,
     blocks: std::rc::Rc<text::batch::Retained>,
@@ -132,6 +137,7 @@ impl Presenter {
         let effects = glass::loom_glass_supported();
         glass::set_window_effects(surface.effects);
         super::swap(&mut self.stage);
+        super::expect_single_frame();
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
         let compiled = match list {
@@ -142,8 +148,12 @@ impl Presenter {
                 }
                 batch.submit()
             }
-            Input::Runtime(frame) => runtime_batch::submit(frame, &mut batch, solid_clip),
+            Input::Runtime(frame) => self.exits.submit(frame, &mut batch, solid_clip),
         };
+        #[cfg(feature = "capture")]
+        {
+            self.retried_media = batch.retried_media;
+        }
         let committed = compiled.map(|()| {
             let next = super::end();
             let same_environment = self.last.is_some_and(|(previous, stamp)| {
@@ -164,6 +174,7 @@ impl Presenter {
                 Shape::Text(handle, ..) => Some(handle),
                 _ => None,
             }));
+            self.exits.commit(list, &next, batch.sources);
             self.scene = Some(next);
             self.last = Some((surface, revision));
             changed
@@ -239,6 +250,11 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 }
 
 struct Batch<'a> {
+    sources: Vec<exit_groups::Source>,
+    #[cfg(feature = "capture")]
+    retrying: bool,
+    #[cfg(feature = "capture")]
+    retried_media: Vec<loom_render::runtime::DisplayLayer>,
     runtime: Option<RuntimeFrame<'a>>,
     list: DisplayList<'a>,
     effects: bool,
@@ -252,6 +268,11 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn new(list: DisplayList<'a>, effects: bool) -> Self {
         Self {
+            #[cfg(feature = "capture")]
+            retrying: false,
+            sources: Vec::new(),
+            #[cfg(feature = "capture")]
+            retried_media: Vec::new(),
             runtime: None,
             list,
             effects,
@@ -433,8 +454,23 @@ impl<'a> Batch<'a> {
     }
 
     fn text(&self, t: TextLine, opacity: f64) -> Result<(), Error> {
-        if !text::batch::has_line(t.block, t.line) {
-            return Err(Error::Resource);
+        let clip = text::batch::line_clip(t.block, t.line)?;
+        if let Some(edges) = &clip {
+            let scale = f64::from(super::scale());
+            let pixel = |edge: f32| {
+                ((f64::from(t.x) + f64::from(edge) * f64::from(t.scale)) * scale).round()
+            };
+            let left = pixel(edges.start);
+            let right = pixel(edges.end);
+            if left >= right {
+                return Ok(());
+            }
+            super::loom_clip_push(
+                ((left + 0.25) / scale) as f32,
+                t.baseline - 100_000.,
+                ((right - left - 0.5) / scale) as f32,
+                200_000.,
+            );
         }
         super::loom_text_paint(
             t.block,
@@ -446,6 +482,9 @@ impl<'a> Batch<'a> {
             t.tint.is_some(),
             t.tint.unwrap_or(0),
         );
+        if clip.is_some() {
+            super::loom_clip_pop();
+        }
         Ok(())
     }
 

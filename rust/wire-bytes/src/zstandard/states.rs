@@ -3,11 +3,36 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy)]
-pub struct Step {
-    pub base: u32,
-    pub next: u16,
-    pub next_bits: u8,
-    pub extra_bits: u8,
+pub struct Step(u64);
+
+impl Step {
+    fn new(base: u32, extra_bits: u8) -> Self {
+        Self(u64::from(base) << 32 | u64::from(extra_bits))
+    }
+
+    fn leading_to(self, next: u16, next_bits: u8) -> Self {
+        Self(self.0 | u64::from(next) << 16 | u64::from(next_bits) << 8)
+    }
+
+    #[inline(always)]
+    pub fn base(self) -> usize {
+        (self.0 >> 32) as usize
+    }
+
+    #[inline(always)]
+    pub fn next(self) -> usize {
+        usize::from((self.0 >> 16) as u16)
+    }
+
+    #[inline(always)]
+    pub fn next_bits(self) -> u8 {
+        (self.0 >> 8) as u8
+    }
+
+    #[inline(always)]
+    pub fn extra_bits(self) -> u8 {
+        self.0 as u8
+    }
 }
 
 #[derive(Clone)]
@@ -80,12 +105,7 @@ impl Codes {
             .map(|extra_bits| {
                 let base = next;
                 next = next.wrapping_add(1 << extra_bits);
-                Step {
-                    base,
-                    next: 0,
-                    next_bits: 0,
-                    extra_bits: *extra_bits,
-                }
+                Step::new(base, *extra_bits)
             })
             .collect();
         Self {
@@ -124,11 +144,7 @@ impl Codes {
                 let visit = visits[symbol];
                 visits[symbol] += 1;
                 let next_bits = log - visit.ilog2() as u8;
-                Step {
-                    next: (visit << next_bits) - size as u16,
-                    next_bits,
-                    ..self.symbols[symbol]
-                }
+                self.symbols[symbol].leading_to((visit << next_bits) - size as u16, next_bits)
             })
             .collect();
         States { log, steps }

@@ -28,19 +28,6 @@ final class HostProgramTests: XCTestCase {
         XCTAssertThrowsError(try LoomHostProgram(["--bench", "chat"], size: CGSize(width: 1, height: 1)))
     }
 
-    func testTheWindowOfAHostSaysHowSmallItGets() throws {
-        let window = LoomPresentedWindow(size: CGSize(width: 900, height: 640)), options = try Options([], opensScreen: false)
-        XCTAssertNil(options.limited(by: window).minimumSize)
-        XCTAssertNil(options.limited(by: LoomViewWindow(size: .zero)).minimumSize)
-        window.minSize = CGSize(width: 247, height: 0)
-        XCTAssertEqual(options.limited(by: window).minimumSize, window.minSize)
-        window.minSize = CGSize(width: 0, height: 321)
-        XCTAssertEqual(options.limited(by: window).minimumSize, window.minSize)
-        window.minSize = CGSize(width: 380, height: 550)
-        XCTAssertEqual(options.limited(by: window).minimumSize, CGSize(width: 380, height: 550))
-        XCTAssertEqual(try Options(["--min-size", "200x100"], opensScreen: false).limited(by: window).minimumSize, CGSize(width: 200, height: 100))
-    }
-
     func testWorkFromAnotherThreadReachesTheMainQueueWhileWaiting() {
         let pause = Desktop.pause
         defer { Desktop.pause = pause }

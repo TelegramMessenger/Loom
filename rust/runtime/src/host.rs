@@ -30,6 +30,10 @@ pub struct NamedBinding<'name, 'a> {
 pub type Binding<'a> = NamedBinding<'a, 'a>;
 
 pub trait PureHost: Sync {
+    fn image_size(&self, _name: &str) -> Option<[f64; 2]> {
+        None
+    }
+
     fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
 }
 
@@ -43,7 +47,22 @@ pub struct LibraryCall<'a, 'doc> {
     answer: Option<Value>,
 }
 
-impl LibraryCall<'_, '_> {
+impl<'a, 'doc> LibraryCall<'a, 'doc> {
+    pub(crate) fn new(
+        constants: &'a crate::binary::Constants<'doc>,
+        arena: &'a mut Arena,
+    ) -> Self {
+        Self {
+            constants,
+            arena,
+            answer: None,
+        }
+    }
+
+    pub(crate) fn taken(self) -> Option<Value> {
+        self.answer
+    }
+
     pub fn values(&self) -> Values<'_> {
         Values {
             constants: self.constants,
@@ -76,8 +95,15 @@ pub(crate) fn library_answer(
     Ok(call.answer)
 }
 
+pub trait SceneHost: LibraryHost {
+    fn advance(&self, now: f64) -> Result<Option<f64>>;
+}
+
 pub trait LibraryHost: Send + Sync {
     fn resolve(&self, name: &str, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()>;
+    fn builtin(&self, _: u8, _: &[Value], _: &mut LibraryCall<'_, '_>) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -138,7 +164,10 @@ pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
     (binding.kind == Kind::Action).then_some((binding.min_arguments, binding.max_arguments))
 }
 
+type SceneLink = std::sync::Weak<dyn SceneHost>;
+
 pub(crate) struct Hosts<'a> {
+    scene: std::sync::OnceLock<std::sync::Mutex<SceneLink>>,
     functions: Vec<std::ops::Range<usize>>,
     overloads: Vec<Resolved<'a>>,
     pub(crate) environment: Option<Box<crate::environment::Environment<'a>>>,
@@ -193,6 +222,7 @@ impl<'a> Hosts<'a> {
         Ok(Self {
             functions,
             overloads,
+            scene: Default::default(),
             environment: None,
         })
     }
@@ -233,6 +263,17 @@ impl<'a> Hosts<'a> {
         self.resolve_call(function, kind, arity, trust)
     }
 
+    pub(crate) fn bind_scene(&self, scene: SceneLink) -> Result<()> {
+        let link = self.scene.get_or_init(|| std::sync::Mutex::new(scene.clone()));
+        *link.lock().map_err(|_| Error::PageFault)? = scene;
+        Ok(())
+    }
+
+    pub(crate) fn scene(&self) -> Result<Option<std::sync::Arc<dyn SceneHost>>> {
+        let Some(link) = self.scene.get() else { return Ok(None) };
+        Ok(link.lock().map_err(|_| Error::PageFault)?.upgrade())
+    }
+
     pub(crate) fn pure(
         &self,
         doc: &Document<'_>,
@@ -241,20 +282,24 @@ impl<'a> Hosts<'a> {
         args: &[Value],
         trust: Trust,
     ) -> Result<Value> {
-        if self
-            .functions
-            .get(function as usize)
-            .is_some_and(|entries| entries.is_empty())
-        {
-            return Ok(Value::Null);
-        }
-        let entry = self.resolve_call(function, Kind::Pure, args.len(), trust)?;
-        let b = entry;
+        let entries = self.functions.get(function as usize).ok_or(Error::UnboundFunction(function))?;
+        let entry = if entries.is_empty() {
+            None
+        } else {
+            Some(self.resolve_call(function, Kind::Pure, args.len(), trust)?)
+        };
         let name = doc
             .functions
             .get(function as usize)
             .and_then(|id| doc.constants.string(*id))
             .ok_or(Error::InvalidReference)?;
+        if name.starts_with("g3d.") && let Some(scene) = self.scene()?
+            && let Some(answer) = library_answer(scene.as_ref(), name, args, &doc.constants, arena)?
+        {
+            return Ok(answer);
+        }
+        let Some(entry) = entry else { return Ok(Value::Null) };
+        let b = entry;
         if entry.standard {
             let result = crate::builtins::standard::call(&doc.constants, arena, name, args);
             if matches!(result, Err(Error::Unsupported(_)))

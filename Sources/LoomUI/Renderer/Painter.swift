@@ -388,6 +388,7 @@ public final class Painter {
         if portableFills.finish(turn: oldest) { again(1.0 / 60) }
         if !holdsContent { paintFront(root, on: canvas) }
         awaitsRaised = !held.isEmpty || !presented.isEmpty
+        if !swaps.isEmpty { swaps.removeAll { $0.finished(in: root, at: time) } }
         glass.end(keepingLast: oldestTurn < turn)
         if flights == nil, !awaitsRaised, lifted.isEmpty { animations.end() }
         return wake
@@ -561,8 +562,12 @@ public final class Painter {
 
     public func look(_ e: Element) -> Look {
         let kept = e.renderObject, blurLimit = Double(limits.blur)
-        if let known = (kept as? Look), known.stamp == e.styleStamp, known.palette == type.generation, known.blurLimit == blurLimit { return known }
-        let made = Look(e, palette, type.generation, blurLimit: blurLimit)
+        if let known = (kept as? Look), known.stamp == e.styleStamp, known.palette == type.looks, known.blurLimit == blurLimit {
+            known.follow(session: type.surface)
+            return known
+        }
+        let made = Look(e, palette, type.looks, blurLimit: blurLimit)
+        made.follow(session: type.surface)
         if kept == nil || kept is Look { e.renderObject = made }
         made.checkmark = (kept as? Look)?.checkmark
         made.slide = (kept as? Look)?.slide
@@ -718,33 +723,66 @@ public final class Painter {
 
     private var goneForeground: ColorRef?
     private var drawsGone = false
+    private var swaps: [SwappedChildren] = []
     private var swapSide: (element: Element, old: Moving?)?
     private var isBetweenFrames = false
 
     private func foreground(_ e: Element) -> ColorRef? { e.effectiveForeground ?? goneForeground }
 
     private func drawChildren(_ e: Element, _ look: Look, _ canvas: Canvas, _ bounds: CGRect, _ radii: Radii, _ visible: Area) {
-        guard let children = look.children, let swap = children.swap else { return drawChildren(e, canvas, visible) }
+        guard let children = look.children else { return drawChildren(e, canvas, visible) }
+        guard let old = children.old else {
+            let start = !isBetweenFrames && canvas.t.isUniform && canvas.alpha == 1 ? loom_snapshot_mark() : 0
+            drawChildren(e, canvas, visible)
+            if start != 0, !showsGuarded { children.range = (start, loom_snapshot_mark(), canvas.t.area(bounds)) }
+            return
+        }
         let calm = (isCalm, replays)
         (isCalm, replays) = (false, false)
         defer { (isCalm, replays) = calm }
-        if let card = swap.card(at: time) {
+        func frozen(_ c: Canvas) {
+            let r = c.t.area(bounds)
+            loom_snapshot_paint(old.picture.id, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.alpha))
+        }
+        if let card = old.swap.card(at: time) {
             canvas.clipping(bounds, radii, mixes: usesBlend && blendPaths[Int(e.node)]) { face in
-                if card.showsOld { drawOld(children, of: e, face, visible) } else { drawChildren(e, face, visible) }
+                if card.showsOld { frozen(face) } else { drawChildren(e, face, visible) }
                 face.fill(bounds, radii, Ink(0, Double(0x3a) / 255, Double(0x80) / 255, card.shade))
             }
             return
         }
-        if oldSide(e) != nil { drawOld(children, of: e, canvas, visible) } else { drawChildren(e, canvas, visible) }
+        if oldSide(e) != nil { frozen(canvas) } else { drawChildren(e, canvas, visible) }
     }
 
     private func oldSide(_ e: Element) -> Moving? { swapSide?.element === e ? swapSide?.old : nil }
 
     private func swap(_ e: Element, _ look: Look) -> (move: LoomSwapMove, progress: Double, old: LaidLook)? {
         if let children = look.children {
-            children.follow(e, laid(e, children.shown?.look), turn: turn, at: time)
-            guard let swap = children.swap, !swap.flips, let old = children.look else { return nil }
-            return (swap.move, swap.progress(at: time), old)
+            if !isBetweenFrames {
+                children.follow(e, laid(e, children.shown), turn: turn, at: time, reduced: reducesMotion) { elements, canvas, visible in
+                    let outer = (isCalm, needsWindow, leavesOutProtected)
+                    var canvas = canvas
+                    (canvas.scale, canvas.frame, canvas.isFlat) = (scale, Affine(), true)
+                    (isCalm, leavesOutProtected) = (false, true)
+                    betweenFrames(embed: { _, element, canvas, rect, radii, _ in
+                        guard let frame = children.videos[ObjectIdentifier(element)] else { return false }
+                        return canvas.image(frame.id, rect, picture: rect, radii, time: 0, tint: nil)
+                    }) {
+                        _ = glass.capture {
+                            let inner = viewed(e, canvas)
+                            for (child, origin) in elements where !self.look(child).skipped {
+                                let now = animated(child)?.frame.origin ?? child.layerFrame.origin
+                                drawLeaving([child], of: e, inner.moved(Double(origin.x - now.x), Double(origin.y - now.y), opacity: 1), visible)
+                            }
+                        }
+                    }
+                    (isCalm, needsWindow, leavesOutProtected) = outer
+                }
+            }
+            guard let old = children.old else { return nil }
+            if !swaps.contains(where: { $0 === children }) { swaps.append(children) }
+            guard !old.swap.flips else { return nil }
+            return (old.swap.move, old.swap.progress(at: time), old.look)
         }
         guard e.kind == .text, e.style.counter.isEmpty, let shown = look.changes, look.path == nil, e.style.roll == .null else { return nil }
         let view = e.layerFrame.size, inner = Self.inner(CGRect(origin: .zero, size: view), look.padding)
@@ -811,19 +849,6 @@ public final class Painter {
             paint(old, poses.old)
             paint(new, poses.new)
         }
-    }
-
-    private func drawOld(_ children: SwappedChildren, of e: Element, _ canvas: Canvas, _ visible: Area) {
-        let outer = (goneForeground, drawsGone), scrolled = strips.count, canvas = viewed(e, canvas)
-        goneForeground = foreground(e)
-        for child in children.old {
-            let look = look(child.element), now = (child.isGone ? nil : animated(child.element)?.frame.origin) ?? child.element.layerFrame.origin
-            guard !look.skipped else { continue }
-            drawsGone = outer.1 || child.isGone
-            draw(child.element, look, canvas.moved(Double(child.origin.x - now.x), Double(child.origin.y - now.y), opacity: 1), visible)
-        }
-        (goneForeground, drawsGone) = outer
-        strips.removeSubrange(scrolled...)
     }
 
     private func drawChildren(_ e: Element, _ canvas: Canvas, _ visible: Area) {
@@ -999,7 +1024,7 @@ public final class Painter {
 
     public func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false, isLeaving: Bool = false) {
         if hidesDividers, e.kind == .divider { return }
-        if drawsGone, swapSide?.old == nil && animations.isTaken(e) || !isLeaving && transitions.lifts(e) { return }
+        if drawsGone, !isBetweenFrames && animations.isTaken(e) || !isLeaving && transitions.lifts(e) { return }
         if let raisedTabs, raisedTabs.holdsBack(e) { return }
         var canvas = canvas
         if canvas.isExact || !exactFrames.isEmpty { canvas.isExact = exactFrames.contains(e.style.id) }
@@ -1163,8 +1188,8 @@ public final class Painter {
         let wasGuarded = isGuarded
         isGuarded = wasGuarded || look.guarded
         defer { isGuarded = wasGuarded }
-        if swapSide?.element === e || look.children?.swap != nil { again(1.0 / 60) }
-        if let card = look.children?.swap?.card(at: time) {
+        if swapSide?.element === e || look.children?.old != nil { again(1.0 / 60) }
+        if let card = look.children?.old?.swap.card(at: time) {
             let turn = Turn(card), pose = turn.pose(bounds)
             bend = .bend(pose, turn.whole(bounds), before: c.t, bend)
             c.t = pose.then(c.t)

@@ -7,7 +7,7 @@ use std::{rc::Rc, sync::Arc};
 #[derive(Default)]
 pub(super) struct Replay {
     number: u32,
-    last: Option<Rc<Frame>>,
+    pub(super) last: Option<Rc<Frame>>,
     open: Option<Open>,
 }
 

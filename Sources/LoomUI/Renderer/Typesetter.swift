@@ -566,7 +566,8 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     }
 
     public var palette: Palette { didSet { generation += 1 } }
-    private(set) var generation = 0
+    private(set) var generation = 0, surface = 0
+    var looks: Int { generation - surface }
     let images: Images
     let shaper = HostTextShaper()
     var hostedText: ((Value) -> HostedText?)?
@@ -629,6 +630,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             blocks.removeAll()
             pieces.removeAll()
             generation += 1
+            surface += 1
         }
         for (key, entry) in pieces where entry.stamp + 2 < frame {
             loom_text_free(entry.piece.id)

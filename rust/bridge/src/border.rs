@@ -2,12 +2,14 @@
 
 use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
 use crate::{
-    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, charts, find,
-    free,
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d,
+    asset_values::{self, LoomAssetLimits},
+    charts, clock, find, free,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    pixels, radial, read, regex, shader, spelling, svg, text_tools, tile_gids, wire_bytes,
+    physics_2d, pixels, radial, read, regex, shader, spelling, svg, text_tools, tile_gids, wire_bytes,
 };
+use loom_physics_2d::Kernels;
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
     LOOM_PHYSICS_ERR_PANIC, LOOM_PHYSICS_OK, protocol,
@@ -384,6 +386,48 @@ extern "C" fn loom_wire_bytes_checksum(
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_words(text: *const u16, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(text, length, spelling::words))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_asset_values_json(
+    input: *const u8,
+    length: usize,
+    limits: LoomAssetLimits,
+    requires_record: bool,
+    unique_keys: bool,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(input, length, |input| {
+            asset_values::json(input, limits, requires_record, unique_keys)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_asset_values_store(
+    input: *const u8,
+    length: usize,
+    limits: LoomAssetLimits,
+    is_blob: bool,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(input, length, |input| {
+            asset_values::store(input, limits, is_blob)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_asset_values_check(
+    payload: *const u8,
+    length: usize,
+    limits: LoomAssetLimits,
+) -> bool {
+    guard(false, || {
+        lend(payload, length, |payload| {
+            asset_values::check(payload, limits)
+        })
+    })
 }
 
 fn state(done: Option<()>) -> u32 {
@@ -995,6 +1039,48 @@ extern "C" fn loom_page_open(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_open_hosted(
+    document: *const u8,
+    length: usize,
+    trust: u32,
+    config: *const u8,
+    config_length: usize,
+    host: u64,
+    call: Option<extern "C" fn(u64, u32, u64, usize)>,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        let Some(call) = call else {
+            return REFUSED_ANSWER;
+        };
+        let asker = crate::page::host::Asker::new(host, call);
+        lend(document, length, |doc| {
+            lend(config, config_length, |settings| {
+                crate::page::open_hosted(doc, trust, settings, asker)
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_answer(request: u64, answer: *const u8, length: usize) -> bool {
+    guard(false, || {
+        lend(answer, length, |bytes| {
+            crate::page::host::answer(request, bytes)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_element(id: u64, instance: u32) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::element(id, instance))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_motion(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::motion(id))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_requirements(
     document: *const u8,
     length: usize,
@@ -1099,6 +1185,43 @@ extern "C" fn loom_page_advance(id: u64, commands: *const u8, length: usize) -> 
             crate::page::step(id, data, crate::page::Output::Advance)
         })
     })
+}
+
+#[cfg(target_arch = "x86_64")]
+pub fn physics_2d_kernels() -> Kernels {
+    if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        unsafe { Kernels::fused() }
+    } else {
+        Kernels::default()
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub fn physics_2d_kernels() -> Kernels {
+    Kernels::default()
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_physics_2d_open() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || physics_2d::open(physics_2d_kernels()))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_physics_2d_run(
+    id: u64,
+    commands: *const u32,
+    count: usize,
+    answer: *mut u32,
+    length: usize,
+) -> u32 {
+    fill(commands, count, answer, length, |commands, answer| {
+        physics_2d::run(id, commands, answer)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_physics_2d_list(id: u64, what: u32) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || physics_2d::list(id, what))
 }
 
 #[unsafe(no_mangle)]
@@ -1843,6 +1966,44 @@ mod tests {
         let second = (start.wrapping_add(2).cast_const(), 2);
         assert_eq!(fill_from_two(free, second, (start, 2), add), DONE);
         assert_eq!(shared, [8, 0, 5, 6]);
+    }
+
+    #[test]
+    fn values_of_assets_need_a_whole_input_and_known_limits() {
+        let limits = |nodes| LoomAssetLimits {
+            input_bytes: 64 << 10,
+            nodes,
+            depth: 24,
+        };
+        let (text, stored) = (b"[", [6u8, 0]);
+        let states = |input, length, nodes| {
+            [
+                loom_asset_values_json(input, length, limits(nodes), false, false),
+                loom_asset_values_store(input, length, limits(nodes), false),
+            ]
+            .map(|answer| {
+                assert_eq!(loom_bridge_free(answer.id), answer.state == DONE);
+                answer.state
+            })
+        };
+        assert_eq!(states(stored.as_ptr(), 2, 8192), [REFUSED, DONE]);
+        assert_eq!(states(stored.as_ptr(), 2, 8191), [REFUSED; 2]);
+        assert_eq!(states(text.as_ptr(), 1, 8192), [REFUSED; 2]);
+        for (input, length) in [
+            (null(), 0),
+            (null(), 2),
+            (without_provenance(1), 0),
+            (stored.as_ptr(), usize::MAX),
+        ] {
+            assert_eq!(states(input, length, 8192), [REFUSED; 2]);
+            assert!(!loom_asset_values_check(input, length, limits(8192)));
+        }
+        let answer = loom_asset_values_json(b"[]".as_ptr(), 2, limits(8192), false, false);
+        let reply = find::<Vec<u8>>(answer.id).unwrap();
+        assert!(loom_bridge_free(answer.id));
+        let check = |nodes| loom_asset_values_check(reply.as_ptr(), reply.len(), limits(nodes));
+        assert!(check(8192));
+        assert!(!check(8193));
     }
 
     #[test]
@@ -3205,4 +3366,18 @@ extern "C" fn loom_picture_layer_group(id: u64, operation: u32, opacity: f32) ->
 #[unsafe(no_mangle)]
 extern "C" fn loom_picture_layer_bitmap(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::picture_layer::bitmap(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_clock_timeline_new() -> u64 {
+    guard(0, clock::create)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_clock_timeline_free(handle: u64) -> bool {
+    guard(false, || clock::destroy(handle))
+}
+
+border! {
+    fill loom_clock_timeline_step = clock::step;
 }

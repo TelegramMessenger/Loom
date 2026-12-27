@@ -37,6 +37,8 @@ impl Output<'_> {
 fn search(options: u64) -> MarkdownSearch {
     if options & 2 != 0 {
         MarkdownSearch::Unicode17
+    } else if options & 4 != 0 {
+        MarkdownSearch::Unicode15
     } else {
         MarkdownSearch::Unicode16
     }

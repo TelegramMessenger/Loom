@@ -307,7 +307,7 @@ fn release_pins(pins: &mut Vec<Pin>, pool: &mut Vec<Vec<PinnedRow>>) {
 }
 
 impl PageLayout {
-    fn window(&self, rows: u32, viewport: Size) -> Option<Window> {
+    pub(super) fn window(&self, rows: u32, viewport: Size) -> Option<Window> {
         let tree = &self.layout.tree;
         let list = tree.host(rows)?;
         let state = tree.rows(rows);

@@ -1,3 +1,5 @@
+#[path = "scrubber.rs"]
+mod scrubber;
 use crate::{
     geometry::Affine,
     list::{DisplayList, Error, MAX_COMMANDS, Picture, Revision},
@@ -23,6 +25,7 @@ pub struct PageImages {
     drawings: Vec<ImageDrawing>,
     inline: Option<Vec<ImageRequest<'static>>>,
     assets: Vec<Option<ImageAsset>>,
+    pub(crate) masks: std::collections::BTreeMap<u32, ImageAsset>,
     pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize, usize), ImageAsset>,
 }
 
@@ -87,8 +90,39 @@ impl PageImages {
         let mut total = 0;
         let mut used = 0;
         self.segment_icons.clear();
+        self.masks.clear();
         if let Some(scene) = snapshot.display.drawing() {
             for command in &scene.commands {
+                use loom_runtime::display::{Effect, MaskOperand, Step};
+                if let Step::Group { effect: Effect::Mask { bounds, operand, .. }, .. } = command.step
+                    && let MaskOperand::Image { name, slice, .. } = scene.masks.get(operand as usize).ok_or(Error::Index)?
+                    && !name.is_empty() && bounds.width > 0. && bounds.height > 0.
+                {
+                    total += 1;
+                    if total > MAX_COMMANDS {
+                        return Err(Error::Limit);
+                    }
+                    let mode = slice.as_deref().unwrap_or("fit");
+                    let mut request = ImageRequest {
+                        identity: Default::default(),
+                        name: name.as_ref().into(),
+                        shape: crate::list::BoxShape { frame: bounds, ..Default::default() },
+                        placement: crate::placement::Placement::parse(mode).unwrap_or_default(),
+                        sampling: Default::default(),
+                        mode: mode.into(),
+                        tint_rgba: Some(0xffffffff),
+                        current_rgba: 0xffffffff,
+                        accent_rgba: crate::runtime::packed(snapshot.layout.theme.token("accent"), 1.),
+                        tint: loom_runtime::model::Value::Null,
+                        symbol: loom_runtime::model::Value::Null,
+                        grayscale: false,
+                        original_colors: true,
+                    };
+                    if let Some(asset) = resolve(&mut request, None)? {
+                        self.masks.insert(operand, asset);
+                    }
+                    continue;
+                }
                 if !matches!(
                     command.step,
                     loom_runtime::display::Step::Control {
@@ -142,7 +176,7 @@ impl PageImages {
             if !matches!(op, Op::Picture { .. }) {
                 return Ok(());
             }
-            let mut request = page.image(snapshot.layout, layer, op)?;
+            let mut request = scrubber::request(snapshot, layer).map_or_else(|| page.image(snapshot.layout, layer, op), Ok)?;
             let frame = request.shape.frame;
             if frame.width <= 0. || frame.height <= 0. {
                 self.instances.push((layer.instance, None));
@@ -154,6 +188,7 @@ impl PageImages {
                 if slot == self.drawings.len() {
                     self.drawings.push(ImageDrawing::default());
                 }
+                if let Some(rect) = snapshot.display.drawing().and_then(|s| s.scrubber_frame(layer.element, asset.size)) { request.shape.frame = rect; }
                 let place =
                     transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 let drawing = &mut self.drawings[slot];

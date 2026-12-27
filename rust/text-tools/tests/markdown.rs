@@ -200,3 +200,21 @@ fn markers_follow_the_unicode_version_of_the_search() {
         assert_eq!(template.substituted(&source), if joins { &source } else { "a\u{1acf}" });
     }
 }
+
+#[test]
+fn closing_stars_before_a_kannada_vowel_follow_foundation() {
+    use loom_text_tools::{MarkdownSearch, parse_marked};
+    let text = "**a**\u{1171e}";
+    assert_eq!(parse_marked(text, true, MarkdownSearch::Unicode15).text, "a**\u{1171e}");
+    assert_eq!(parse_marked(text, true, MarkdownSearch::Unicode16).text, "a\u{1171e}");
+
+    let bold = parsed("**a**\u{cc7}");
+    let link = parsed("[**](w)\u{cc7}");
+    if cfg!(target_vendor = "apple") {
+        assert_eq!(bold, shown("a**\u{cc7}", &[], &[]));
+        assert_eq!(link, shown("**\u{cc7}", &[], &[(0..2, "w")]));
+    } else {
+        assert_eq!(bold, shown("a\u{cc7}", &[0..1], &[]));
+        assert_eq!(link, shown("\u{cc7}", &[], &[]));
+    }
+}

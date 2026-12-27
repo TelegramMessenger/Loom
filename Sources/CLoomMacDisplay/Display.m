@@ -14,7 +14,7 @@ typedef struct { double scale, x, y; } Placement;
 extern Placement loom_ca_path_fit(double,double,double,double,double,double) __attribute__((weak_import));
 
 typedef struct { size_t width, height; double center[4]; uint32_t sliced; } BitmapInfo;
-extern BitmapInfo loom_ca_bitmap_info(uint64_t,uint64_t,uint32_t) __attribute__((weak_import));
+extern BitmapInfo loom_ca_bitmap_info(uint64_t,uint64_t,uint32_t,size_t,size_t) __attribute__((weak_import));
 extern bool loom_picture_read(uint64_t,uint8_t *,size_t) __attribute__((weak_import));
 
 static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
@@ -26,19 +26,25 @@ static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
     return image;
 }
 
-static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element) {
+static CALayer *imageLayer(CGImageRef image, BitmapInfo b, CGFloat assetScale) {
+    CALayer *layer = CALayer.layer;
+    layer.contents = (__bridge id)image;
+    if (b.sliced) layer.contentsScale = assetScale;
+    layer.contentsGravity = b.sliced ? kCAGravityResize : kCAGravityResizeAspect;
+    layer.contentsCenter = CGRectMake(b.center[0],b.center[1],b.center[2],b.center[3]);
+    return layer;
+}
+
+static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element, CGFloat assetScale) {
     if (!handle || !loom_ca_bitmap_info || !loom_picture_read) return nil;
-    BitmapInfo b = loom_ca_bitmap_info(handle,page,element);
+    BitmapInfo b = loom_ca_bitmap_info(handle,page,element,0,0);
     if (!b.width || !b.height || b.width > SIZE_MAX / 4 / b.height) return nil;
     NSMutableData *data = [NSMutableData dataWithLength:b.width * b.height * 4];
     if (!loom_picture_read(handle,data.mutableBytes,data.length)) return nil;
     CGImageRef image = bgraImage(data,b.width,b.height);
     if (!image) return nil;
-    CALayer *layer = CALayer.layer;
-    layer.contents = (__bridge id)image;
+    CALayer *layer = imageLayer(image,b,assetScale);
     CGImageRelease(image);
-    layer.contentsGravity = b.sliced ? kCAGravityResize : kCAGravityResizeAspect;
-    layer.contentsCenter = CGRectMake(b.center[0],b.center[1],b.center[2],b.center[3]);
     return layer;
 }
 
@@ -72,6 +78,7 @@ static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
     }
 }
 
+static const uint32_t shaderGroup = 41;
 static NSUInteger frameDepth;
 static BOOL beganFrame;
 
@@ -81,6 +88,8 @@ static BOOL beganFrame;
     CALayer *_root;
     NSMutableDictionary<NSNumber *,CALayer *> *_layers;
     NSMutableDictionary<NSNumber *,CALayer *> *_prepared;
+    NSMutableDictionary<NSNumber *,CALayer *> *_preparedSources;
+    NSMutableDictionary<NSNumber *,CALayer *> *_inputs;
     NSString *_fallbackReason;
     NSMutableSet<NSString *> *_missingPictures;
 }
@@ -138,16 +147,36 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     switch (event) {
         case 0: {
             BOOL mask = s->kind == 18;
-            if (!mask && s->kind != LoomMacResourceShader && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
+            if (!mask && s->kind != shaderGroup && s->kind != LoomMacResourceShader && s->kind != LoomMacResourceGlass && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-            CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
+            CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind == shaderGroup ? LoomMacResourceShader : s->kind,identity,instance,name,frame) : nil;
             if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
-                content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0]);
+                content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
+            }
+            if (!content && mask && display.maskImage && loom_ca_bitmap_info) {
+                __block CALayer *prepared = nil;
+                uint64_t page = display->_presentingPage;
+                uint32_t element = (uint32_t)s->args[0];
+                CGFloat scale = s->args[1];
+                display.maskImage(name, ^(CGImageRef image) {
+                    BitmapInfo b = loom_ca_bitmap_info(0,page,element,CGImageGetWidth(image),CGImageGetHeight(image));
+                    if (b.width && b.height) prepared = imageLayer(image,b,scale);
+                });
+                content = prepared;
             }
             if (!content && mask) return missingPicture(display,key,name,YES);
             if (!content && s->kind == LoomMacResourcePicture) {
                 if (length) return missingPicture(display,key,name,NO);
                 content = CALayer.layer;
+            }
+            if (content && s->kind == shaderGroup) {
+                CALayer *source = display.shaderSource ? display.shaderSource(content) : nil;
+                if (!source || source == content) {
+                    display->_fallbackReason = [NSString stringWithFormat:@"Missing shader input for %@",name];
+                    return false;
+                }
+                if (!display->_preparedSources) display->_preparedSources = NSMutableDictionary.dictionary;
+                display->_preparedSources[key] = source;
             }
             if (content) display->_prepared[key] = content;
             if (!content && s->kind != LoomMacResourceText) {
@@ -167,6 +196,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             NSMutableArray *order = [NSMutableArray arrayWithCapacity:count];
             for (size_t i=0;i<count;i++) [order addObject:display->_layers[@(children[i])]];
             CALayer *parent = identifier ? display->_layers[key] : display->_root;
+            if (s->kind == shaderGroup) parent = display->_inputs[key];
             if (s->kind == 19) {
                 NSUInteger split = (NSUInteger)s->args[0];
                 parent.sublayers = [order subarrayWithRange:NSMakeRange(0,split)];
@@ -176,9 +206,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             return true;
         }
-        case 4: [display->_layers[key] removeFromSuperlayer]; [display->_layers removeObjectForKey:key]; return true;
-        case 5: if (!frameDepth) { [CATransaction commit]; beganFrame = NO; } [display->_prepared removeAllObjects]; return true;
-        case 6: [display->_prepared removeAllObjects]; return true;
+        case 4: [display->_inputs removeObjectForKey:key]; [display->_layers[key] removeFromSuperlayer]; [display->_layers removeObjectForKey:key]; return true;
+        case 5: if (!frameDepth) { [CATransaction commit]; beganFrame = NO; } [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
+        case 6: [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
         case 7:
             display->_fallbackReason = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             return true;
@@ -191,15 +221,20 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || (s->kind >= 25 && s->kind <= 27);
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 33 || (s->kind >= 25 && s->kind <= 27);
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
     CGColorRef color = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:s->color[3]].CGColor;
     switch (s->kind) {
-        case 28:
-            layer.edgeAntialiasingMask = 0;
-            layer.backgroundColor = color;
+        case 28: case 31:
+            layer.edgeAntialiasingMask = s->flags & 2 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
+            if (s->kind == 31) {
+                layer.borderColor = color;
+                layer.borderWidth = s->args[0];
+            } else {
+                layer.backgroundColor = color;
+            }
             layer.cornerRadius = s->radii[0];
             if (@available(macOS 10.15, *)) {
                 layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
@@ -415,6 +450,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 20: case 21: {
             const double (*rows)[7] = (const double (*)[7])bytes;
             CGMutablePathRef path = CGPathCreateMutable();
+            CGMutablePathRef outline = NULL;
             NSMutableArray *dash = nil;
             for (size_t i = 0; i < length / sizeof(*rows); ++i) {
                 const double *p = rows[i];
@@ -425,7 +461,20 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                     case 3: CGPathAddCurveToPoint(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6]); break;
                     case 4: CGPathCloseSubpath(path); break;
                     case 5: if (!dash) dash = [NSMutableArray new]; [dash addObject:@(p[1])]; break;
+                    case 6: {
+                        if (!outline) outline = CGPathCreateMutable();
+                        CGPathRef edge = CGPathCreateCopyByStrokingPath(path,NULL,p[1],(CGLineCap)((s->flags >> 4) & 3),(CGLineJoin)((s->flags >> 6) & 3),10);
+                        if (edge) {
+                            CGPathAddPath(outline,NULL,edge);
+                            CGPathRelease(edge);
+                        }
+                        break;
+                    }
                 }
+            }
+            if (outline) {
+                CGPathRelease(path);
+                path = outline;
             }
             CAShapeLayer *shape = (CAShapeLayer *)layer;
             if (s->kind == 21) {
@@ -452,6 +501,36 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             shape.lineDashPattern = dash;
             shape.lineCap = @[kCALineCapButt,kCALineCapRound,kCALineCapSquare][(s->flags >> 4) & 3];
             shape.lineJoin = @[kCALineJoinMiter,kCALineJoinRound,kCALineJoinBevel][(s->flags >> 6) & 3];
+            break;
+        }
+        case 33: {
+            CAGradientLayer *mask = (CAGradientLayer *)layer.mask ?: CAGradientLayer.layer;
+            mask.startPoint = CGPointMake(0, 0.5);
+            mask.endPoint = CGPointMake(1, 0.5);
+            mask.colors = @[(__bridge id)[NSColor colorWithWhite:0 alpha:s->color[0]].CGColor,
+                            (__bridge id)[NSColor colorWithWhite:0 alpha:s->color[1]].CGColor,
+                            (__bridge id)[NSColor colorWithWhite:0 alpha:s->color[2]].CGColor];
+            mask.locations = @[@(s->radii[0]), @(s->radii[1]), @(s->radii[2])];
+            CABasicAnimation *motion;
+            if (s->flags == 2) {
+                mask.frame = bounds;
+                motion = [CABasicAnimation animationWithKeyPath:@"locations"];
+                motion.fromValue = @[@(s->args[0]), @(s->args[1]), @(s->args[2])];
+                motion.toValue = @[@(s->args[3]), @(s->args[4]), @(s->args[5])];
+            } else {
+                mask.bounds = CGRectMake(0,0,s->args[2],s->args[3]);
+                mask.position = CGPointMake(s->args[0],s->args[1]);
+                motion = [CABasicAnimation animationWithKeyPath:@"position.x"];
+                motion.additive = YES;
+                motion.fromValue = @0;
+                motion.toValue = @(s->args[4]);
+            }
+            motion.duration = s->radii[3];
+            motion.timingFunction = [CAMediaTimingFunction functionWithName:s->flags ? kCAMediaTimingFunctionEaseInEaseOut : kCAMediaTimingFunctionEaseOut];
+            motion.repeatCount = INFINITY;
+            motion.removedOnCompletion = NO;
+            [mask addAnimation:motion forKey:@"sweep"];
+            layer.mask = mask;
             break;
         }
         case 19: {
@@ -499,6 +578,16 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 text.wrapped = !s->args[2];
                 if (s->args[2]) text.truncationMode = kCATruncationEnd;
                 content = text;
+            }
+            if (s->kind == shaderGroup) {
+                if (!display->_inputs) display->_inputs = NSMutableDictionary.dictionary;
+                CALayer *input = display->_inputs[key] ?: CALayer.layer;
+                input.anchorPoint = CGPointZero;
+                input.bounds = frame;
+                input.position = CGPointZero;
+                CALayer *source = display->_preparedSources[key];
+                if (input.superlayer != source) [source addSublayer:input];
+                display->_inputs[key] = input;
             }
             content.frame = bounds;
             layer.sublayers = @[content];

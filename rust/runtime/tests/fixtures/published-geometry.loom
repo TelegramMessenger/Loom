@@ -1,0 +1,13 @@
+state shown = false
+state offset = -1
+state free = null
+state bound = null
+state fromFree = null
+state fromBound = null
+state box = null
+state changes = 0
+VStack(alignment: .leading) {
+    ScrollView(.vertical) { Rect().frame(width: 100, height: 300) }.frame(width: 100, height: 100).geometry($free).onChange { fromFree = newValue }
+    ScrollView(offset: $offset) { Rect().frame(width: 100, height: 300) }.frame(width: 100, height: 100).geometry($bound).onChange { fromBound = newValue }
+    VStack { Rect().frame(width: 40, height: 20).geometry($box).onChange { changes += 1 } }.hidden(!shown)
+}

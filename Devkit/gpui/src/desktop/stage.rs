@@ -11,9 +11,9 @@ mod part;
 mod replay;
 pub(super) mod soft;
 
-pub use cycle::Steps;
+pub use {cycle::Steps, damage::SHOWS_DAMAGE};
 #[cfg(all(test, feature = "capture"))]
-pub use {cycle::loom_path_cycle, damage::SHOWS_DAMAGE, part::{loom_part_begin, loom_part_end}, layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end}, soft::{loom_blur_begin, loom_blur_end}};
+pub use {cycle::loom_path_cycle, part::{loom_part_begin, loom_part_end}, layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end}, soft::{loom_blur_begin, loom_blur_end}};
 
 use super::{
     backdrop::Backdrop,
@@ -252,6 +252,7 @@ struct Item {
 struct Frame {
     #[cfg(feature = "desktop")]
     page_text: Vec<Rc<text::batch::Retained>>,
+    snapshot: u32,
     viewport: Bounds<Pixels>,
     items: Vec<Item>,
     stops: Vec<Stop>,
@@ -265,6 +266,7 @@ impl Frame {
     fn clear(&mut self) {
         #[cfg(feature = "desktop")]
         self.page_text.clear();
+        self.snapshot = 0;
         self.items.clear();
         self.stops.clear();
         self.colors.clear();

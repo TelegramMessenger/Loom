@@ -10,7 +10,8 @@ use std::ops::DerefMut;
 
 const LARGEST_BLOCK: usize = 1 << 17;
 const SMALLEST_BLOCK: usize = 4;
-const USUAL_RATIO: usize = 16;
+const USUAL_RATIO: usize = 32;
+const GROWTH: usize = 8;
 
 #[derive(Default)]
 struct Tables {
@@ -27,8 +28,10 @@ impl Output for &mut [u8] {}
 impl Output for Vec<u8> {
     fn make_room(&mut self, wanted: usize, expected: usize) {
         if self.len() < wanted.min(expected) + OVERRUN {
-            let size = wanted.max(self.len() * 2).min(expected);
-            self.resize(size + OVERRUN, 0);
+            let size = wanted.max(self.len() * GROWTH).min(expected);
+            let mut output = vec![0; size + OVERRUN];
+            output[..self.len()].copy_from_slice(self);
+            *self = output;
         }
     }
 }
@@ -80,12 +83,16 @@ fn bits_before_marker(bytes: &[u8]) -> Option<usize> {
     Some(bytes.len() * 8 - 1 - last.leading_zeros() as usize)
 }
 
-pub fn frames(input: &[u8], expected: usize) -> Option<Vec<u8>> {
+fn usual_room(input: &[u8], expected: usize) -> Option<Vec<u8>> {
     if input.is_empty() || expected / (LARGEST_BLOCK / SMALLEST_BLOCK) > input.len() {
         return None;
     }
     let size = expected.min(input.len() * USUAL_RATIO + LARGEST_BLOCK);
-    let mut output = decode(input, expected, vec![0; size + OVERRUN])?;
+    Some(vec![0; size + OVERRUN])
+}
+
+pub fn frames(input: &[u8], expected: usize) -> Option<Vec<u8>> {
+    let mut output = decode(input, expected, usual_room(input, expected)?)?;
     output.truncate(expected);
     Some(output)
 }
@@ -255,5 +262,28 @@ impl<O: Output> Decoder<'_, O> {
             limit.min(self.expected - self.produced),
         )?;
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn room_follows_the_input_and_the_unpacked_bytes_and_not_the_stated_size() {
+        let input = [7; 1000];
+        let stated = input.len() * (LARGEST_BLOCK / SMALLEST_BLOCK);
+        assert!(usual_room(&input, stated + LARGEST_BLOCK).is_none());
+        let mut output = usual_room(&input, stated).unwrap();
+        let first = input.len() * USUAL_RATIO + LARGEST_BLOCK + OVERRUN;
+        assert_eq!(output.len(), first);
+        output.fill(7);
+        output.make_room(first - OVERRUN, stated);
+        assert_eq!(output.len(), first);
+        output.make_room(first, stated);
+        assert_eq!(output.capacity(), first * GROWTH + OVERRUN);
+        assert!(output[..first].iter().all(|byte| *byte == 7));
+        output.make_room(stated + 1, stated);
+        assert_eq!(output.capacity(), stated + OVERRUN);
     }
 }

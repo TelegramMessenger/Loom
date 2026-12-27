@@ -1,3 +1,4 @@
+use crate::blocks::LANES;
 use crate::number::{floor, least, most};
 use std::f64::consts::PI;
 
@@ -28,8 +29,15 @@ impl<'a> Image<'a> {
     }
 }
 
+const BLENDS: [f64; 9] = [0.0, 0.0625, 0.125, 0.25, 0.5, 0.75, 0.875, 0.9375, 1.0];
+
+const PART: f32 = 1.0 / 255.0;
+pub(crate) const COARSE: f32 = f32::from_bits(PART.to_bits() & !0xff);
+pub(crate) const FINE: f32 = (1.0 / 255.0 - COARSE as f64) as f32;
+
+#[inline(always)]
 pub(crate) fn color(level: Level) -> Color {
-    level.map(|value| f32::from(value) / 255.0)
+    level.map(|value| f32::from(value) * COARSE + f32::from(value) * FINE)
 }
 
 pub(crate) fn times(color: Color, part: f32) -> Color {
@@ -57,7 +65,7 @@ pub(crate) fn levels(color: Color) -> Level {
     })
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Spot {
     pub first: usize,
     pub second: usize,
@@ -79,6 +87,35 @@ impl Spot {
     }
 }
 
+pub(crate) struct Spots {
+    pub first: [i32; LANES],
+    pub second: [i32; LANES],
+    pub blend: [f32; LANES],
+}
+
+impl Spots {
+    pub fn new(places: &[f64; LANES], count: usize, is_nearest: bool) -> Self {
+        let last = count as i32 - 1;
+        let places = places.map(|place| if is_nearest { place } else { place - 0.5 });
+        let first = places.map(|place| {
+            let whole = place as i32;
+            whole - i32::from(f64::from(whole) > place)
+        });
+        let mut parts = [0.0; LANES];
+        if !is_nearest {
+            let steps: [i32; LANES] = std::array::from_fn(|index| {
+                let place = most(0.0, least(1.0, places[index] - f64::from(first[index]))) * 8.0;
+                let whole = place as i32;
+                whole + i32::from(place - f64::from(whole) >= 0.5)
+            });
+            parts = steps.map(|step| BLENDS[step as usize % BLENDS.len()] as f32);
+        }
+        let inside = |place: i32| place.min(last).max(0);
+        let second = std::array::from_fn(|index| inside(first[index] + i32::from(parts[index] != 0.0)));
+        Self { first: first.map(inside), second, blend: parts }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Quality {
     None,
@@ -87,7 +124,7 @@ pub(crate) enum Quality {
     High,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Taps {
     pub first: Vec<usize>,
     pub ends: Vec<usize>,
@@ -101,8 +138,7 @@ impl Taps {
         if step > 1.0001 && quality != Quality::Low {
             let reach = if quality == Quality::Medium { step / 2.0 } else { step * 2.0 };
             let (from, to) = (most(0.0, center - reach), least(limit, center + reach));
-            let start = (count - 1).min(from as usize);
-            let begin = self.weights.len();
+            let (start, begin) = ((count - 1).min(from as usize), self.weights.len());
             for pixel in start..(start + 1).max(to.ceil() as usize) {
                 let at = pixel as f64;
                 self.weights.push(if quality == Quality::Medium {
@@ -111,10 +147,15 @@ impl Taps {
                     lanczos((at + 0.5 - center) / step)
                 });
             }
+            let zeros = self.weights[begin..].iter().take_while(|&&weight| weight == 0.0).count();
+            self.weights.drain(begin..begin + zeros);
+            while self.weights.ends_with(&[0.0]) {
+                self.weights.pop();
+            }
             let shares = &mut self.weights[begin..];
             let total = shares.iter().fold(0.0, |total, share| total + share);
             shares.iter_mut().for_each(|share| *share /= total);
-            self.first.push(start);
+            self.first.push(start + zeros);
         } else {
             let left = (center - 0.5).floor();
             let (blend, low) = (blend(center - 0.5 - left), left as i64);
@@ -143,7 +184,6 @@ pub(crate) fn whole_pixel(position: f64) -> Option<i64> {
 }
 
 fn blend(part: f64) -> f64 {
-    const BLENDS: [f64; 9] = [0.0, 0.0625, 0.125, 0.25, 0.5, 0.75, 0.875, 0.9375, 1.0];
     let place = most(0.0, least(1.0, part)) * 8.0;
     let whole = place as usize;
     BLENDS[if place - (whole as f64) < 0.5 { whole } else { whole + 1 }]
@@ -162,7 +202,7 @@ fn lanczos(distance: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::levels;
+    use super::{color, levels};
 
     #[test]
     fn levels_round_like_the_standard_library() {
@@ -171,5 +211,12 @@ mod tests {
             assert_eq!(levels([near; 4]), [near.round().clamp(0.0, 255.0) as u8; 4]);
         }
         assert_eq!(levels([f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 1e9]), [255, 0, 255, 255]);
+    }
+
+    #[test]
+    fn a_color_is_the_exact_part_of_255() {
+        for value in 0..=255 {
+            assert_eq!(color([value; 4])[0].to_bits(), (f32::from(value) / 255.0).to_bits());
+        }
     }
 }

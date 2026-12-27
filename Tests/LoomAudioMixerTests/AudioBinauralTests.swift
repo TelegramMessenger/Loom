@@ -4,15 +4,6 @@ import LoomSIMD
 import LoomUI
 import XCTest
 
-private struct Seeded: RandomNumberGenerator {
-    var state: UInt64
-
-    mutating func next() -> UInt64 {
-        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-        return state ^ (state >> 32)
-    }
-}
-
 private func sides(_ angle: Float) -> SIMD2<Float> {
     #if canImport(Darwin)
     var sine: Float = 0, cosine: Float = 0

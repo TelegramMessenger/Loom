@@ -32,7 +32,8 @@ struct CodeEditorInk: Equatable {
 
     func badge(_ text: String, _ tint: EditorTint, _ style: EditorBadgeStyle = .solid) -> Value {
         ["text": .string(text), "color": .string(style.whiteText ? "#FFFFFF" : color(tint)),
-         "plate": .string(style.whitePlate ? Self.hex(0xFFFFFF, alpha: Double(style.plate)) : color(tint, alpha: Double(style.plate)))]
+         "plate": .string(style.whitePlate ? Self.hex(0xFFFFFF, alpha: Double(style.plate)) : color(tint, alpha: Double(style.plate))),
+         "edge": .string(style.border.map { color(tint, alpha: Double($0)) } ?? "#00000000")]
     }
 
     func spans(_ runs: [EditorTextRun], size: Double, isSelected: Bool = false) -> Value {

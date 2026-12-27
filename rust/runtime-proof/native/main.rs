@@ -35,6 +35,7 @@ fn main() -> Result<(), String> {
         Path::new(hosts),
         scale.into(),
         &mut measure,
+        Some(DesktopMeasurer::proof_image_size),
         Some(&mut |step, size, snapshot| {
             if viewport != Some(size) {
                 window = Some(
@@ -44,7 +45,7 @@ fn main() -> Result<(), String> {
                 viewport = Some(size);
             }
             let capture = window.as_mut().ok_or("no capture surface")?;
-            let scene = page.proof_scene_with_slots(snapshot, |name| {
+            let mut unbound = |name: &str| {
                 if !audit || name.starts_with("lottie:") || name.len() > 4096 {
                     return Err(format!("hosted slot {name}"));
                 }
@@ -52,7 +53,9 @@ fn main() -> Result<(), String> {
                     .and_then(|_| out.write_all(&(name.len() as u32).to_le_bytes()))
                     .and_then(|_| out.write_all(name.as_bytes()))
                     .map_err(|e| e.to_string())
-            }).map_err(|cause| format!("frame {step}: {cause}"))?;
+            };
+            let scene = page.proof_scene_with_slots(snapshot, &mut unbound)
+                .map_err(|cause| format!("frame {step}: {cause}"))?;
             let picture = match capture
                 .render(scene.revision(), scene.frame())
                 .map_err(|e| {
@@ -72,6 +75,13 @@ fn main() -> Result<(), String> {
                 Some(image) => image,
                 None => capture.expose().map_err(|e| format!("expose: {e:?}"))?,
             };
+            let paint = loom_render::page_paint::PagePaint::new(snapshot.session);
+            for layer in capture.retried_media() {
+                let slot = paint.media_slot(&layer).map_err(|e| format!("frame {step}: retried slot: {e:?}"))?;
+                if let Some(slot) = slot.filter(|slot| !slot.source.is_empty()) {
+                    unbound(&slot.source).map_err(|cause| format!("frame {step}: {cause}"))?;
+                }
+            }
             let dimensions = [(size.width, picture.width()), (size.height, picture.height())];
             for (points, pixels) in dimensions {
                 let extent = points * f64::from(scale);

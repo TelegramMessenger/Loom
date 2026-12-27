@@ -476,6 +476,12 @@ impl DocumentScene {
         r: Record<'_>,
         props: &[EvaluatedProperty],
     ) -> Result<AuthoredNode, DocumentError> {
+        use loom_runtime::display::MotionLimits;
+        let limits = if self.trust == Trust::Untrusted {
+            MotionLimits::UNTRUSTED
+        } else {
+            MotionLimits::TRUSTED
+        };
         let mut item = AuthoredNode {
             key: element.key,
             parent: element.parent,
@@ -490,6 +496,7 @@ impl DocumentScene {
                 shape: None,
             },
             motion: None,
+            animation: limits.scene_animation(r.values, props),
             surface: None,
             model: None,
             panel: None,
@@ -594,6 +601,8 @@ impl DocumentScene {
                 }
                 let has_record = matches!(r.get("material"), Some(Value::Record(_)));
                 item.surface = Some(Surface {
+                    casts: r.boolean("castShadow", true),
+                    receives: r.boolean("receiveShadow", true),
                     mesh,
                     material: Material::resolve(kind, "", false, self.trust),
                     shader: None,

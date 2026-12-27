@@ -1,3 +1,4 @@
+use super::defaults::{Defaults, Named};
 use super::paint::Paint;
 use super::theme::{Ink, Rgba};
 use crate::layout::box_model::{Insets, Size};
@@ -155,6 +156,7 @@ pub struct Display {
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
     drawing: Option<Box<super::Scene>>,
+    pub(super) presenting: bool,
     places: Vec<Place>,
     seen: Vec<Seen>,
     last: Written,
@@ -384,7 +386,8 @@ impl Reach {
 }
 
 #[derive(Clone, Copy)]
-struct Scope {
+struct Scope<'a> {
+    pinned: &'a [u32],
     clip: Frame,
     ink: Ink,
     chosen: Option<u32>,
@@ -401,7 +404,7 @@ struct Scope {
     keeps: bool,
 }
 
-impl Scope {
+impl Scope<'_> {
     fn look(&mut self) {
         let x = self.clip.x - (self.outer[0] + self.local[0]);
         let y = self.clip.y - (self.outer[1] + self.local[1]);
@@ -451,16 +454,16 @@ impl PageLayout {
         if flights {
             into.shown = None;
         }
-        let flat = self.display(viewport, grid, into);
+        let flat = self.write_display(viewport, grid, into, true) | self.text_morphs.tick(stage);
         self.matching.end();
         let transformed_container = self.poses.keys().any(|&e| {
             let node = self.layout.tree.n(e);
             node.kids.count != 0 && self.posed(e, node.frame).is_some()
         });
-        if self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
+        if self.outline.is_none() && !self.has_exit_styles() && !drawing.as_ref().is_some_and(|s| s.exits.holds_items()) && self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
             let node = self.layout.tree.n(layer.element);
             let paint = &self.paints[layer.element as usize];
-            matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
+            matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
                 || (node.kids.count != 0 && (paint.opacity != 1.
                     || (paint.radius > 0. && self.clips_children(layer.element, node.kind))))
         }) {
@@ -473,7 +476,15 @@ impl PageLayout {
     }
 
     pub fn display(&mut self, viewport: Size, grid: Grid, into: &mut Display) -> bool {
+        self.write_display(viewport, grid, into, false)
+    }
+
+    fn write_display(&mut self, viewport: Size, grid: Grid, into: &mut Display, presenting: bool) -> bool {
         into.drawing = None;
+        if into.presenting != presenting {
+            into.shown = None;
+            into.presenting = presenting;
+        }
         let stamp = self.stamp();
         let shown = Some((stamp, viewport, grid));
         if into.shown == shown {
@@ -493,6 +504,7 @@ impl PageLayout {
             into.discard_field_labels(|e| self.layout.tree.nodes.get(e as usize).map(|node| node.kind));
         }
         into.turn_over(keeps);
+        self.defaults = Defaults::of(&self.theme);
         into.renumbered = into.shown.is_none_or(|(old, ..)| old[1] != stamp[1]);
         into.shown = shown;
         into.flights.clear();
@@ -508,6 +520,7 @@ impl PageLayout {
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let mut scope = Scope {
+                pinned: &[],
                 clip,
                 ink: Ink::NONE,
                 chosen: None,
@@ -534,7 +547,7 @@ impl PageLayout {
     }
 
     fn shows_everything(&mut self, scope: Scope, grid: Grid, shown: &Display) -> bool {
-        let mut all = Display::default();
+        let mut all = Display { presenting: shown.presenting, ..Default::default() };
         self.show_element(self.root(), &Scope { skips: false, keeps: false, ..scope }, grid, &mut all);
         all.overflow || all.layers == shown.layers && all.ops == shown.ops
     }
@@ -722,7 +735,7 @@ impl PageLayout {
         let insets = self.insets(e);
         let divides = self.layout.tree.n(e).kind == Kind::Divider;
         for (at, op) in ops.iter_mut().enumerate() {
-            if divides && at == 0 || matches!(op, Op::Vector { .. }) {
+            if divides && at == 0 || matches!(op, Op::Picture { .. } | Op::Vector { .. }) {
                 op.put(x + insets.leading, y + insets.top);
             }
         }
@@ -744,7 +757,7 @@ impl PageLayout {
         let foreground = paint.foreground.or(scope.ink);
         let transparent = kind.transparent();
         if !transparent && !empty(frame)
-            && (!empty(crossing(frame, clip)) || self.layout.tree.near_pager_media(e, frame, clip)) {
+            && (!empty(crossing(frame, clip)) || into.presenting && self.layout.tree.media_in_range(e, frame, clip)) {
             into.layers.push(DisplayLayer {
                 element: e,
                 instance: self.instance_of(e),
@@ -758,7 +771,7 @@ impl PageLayout {
                 into.places.push(Place {
                     at: place,
                     clipper: scope.clipper,
-                    insets: matches!(kind, Kind::Divider | Kind::Svg),
+                    insets: matches!(kind, Kind::Divider | Kind::Image | Kind::Svg),
                 });
             }
         }
@@ -780,7 +793,17 @@ impl PageLayout {
         if empty(next) {
             return;
         }
+        let pin = if into.presenting && self.layout.tree.is_lazy(e) {
+            self.pinned_views(e)
+        } else {
+            None
+        };
         let mut inner = Scope {
+            pinned: match &pin {
+                Some((views, _)) => views,
+                None if transparent => scope.pinned,
+                None => &[],
+            },
             clip: next,
             ink: foreground,
             chosen: match kind {
@@ -822,7 +845,7 @@ impl PageLayout {
         } else {
             (self.is_layered(e), false)
         };
-        let pages = self.layout.tree.attached_slides(e);
+        let pages = if into.presenting { self.layout.tree.attached_slides(e) } else { None };
         let first = into.order.len();
         if let Some((ids, len)) = pages {
             into.order.extend_from_slice(&ids[..len]);
@@ -846,11 +869,25 @@ impl PageLayout {
             } else {
                 self.layout.tree.children(e)[at]
             };
-            if inner.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+            if !inner.pinned.contains(&child) && inner.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
                 self.show_element(child, &inner, grid, into);
             }
         }
         into.order.truncate(first);
+        if let Some((views, dy)) = &pin {
+            into.breaks += 1;
+            inner.pinned = &[];
+            inner.local[1] += dy;
+            inner.exact &= is_dyadic(*dy);
+            inner.chain[1] = linked(inner.chain[1], *dy);
+            inner.even[1] &= is_dyadic(*dy);
+            inner.look();
+            into.above.push([0.0, *dy]);
+            for &child in views {
+                self.show_element(child, &inner, grid, into);
+            }
+            into.above.pop();
+        }
         if !transparent {
             into.above.pop();
         }
@@ -919,7 +956,13 @@ impl PageLayout {
         let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let transparent = kind.transparent();
-        let mut sides = if hidden || transparent || empty(frame) { NOWHERE } else { around(frame) };
+        let mut sides = if hidden || transparent || empty(frame) {
+            NOWHERE
+        } else if kind == Kind::Media {
+            around(crate::layout::slides::media_bounds(frame))
+        } else {
+            around(frame)
+        };
         let (mut roams, mut ordered) = (false, false);
         let layered = count > MANY && self.is_layered(e);
         if !hidden && !scrolls && !(self.paints[e as usize].clips && self.clips_children(e, kind)) {
@@ -1011,7 +1054,7 @@ impl PageLayout {
         if paint.border > 0.0 {
             ops.push(Op::Stroke {
                 frame: r,
-                color: theme.color(paint.border_ink, "separator"),
+                color: self.color(paint.border_ink, Named::Separator),
                 width: grid.stroke(paint.border),
                 radius: if kind == Kind::Circle { half } else { radius },
             });
@@ -1040,14 +1083,14 @@ impl PageLayout {
                 );
                 Op::Fill {
                     frame: grid.divider(inset(frame, self.insets(e)), row),
-                    color: theme.color(paint.foreground.or(paint.background), "separator"),
+                    color: self.color(paint.foreground.or(paint.background), Named::Separator),
                     radius: 0.0,
                     ellipse: false,
                 }
             }
             Kind::Text => Op::Text {
                 frame,
-                color: theme.color(foreground, "text"),
+                color: self.color(foreground, Named::Text),
                 align: match paint.align {
                     align if paint.natural || !self.layout.tree.n(e).has(bit::RTL) => align,
                     Align::Start => Align::End,
@@ -1063,7 +1106,7 @@ impl PageLayout {
             Kind::Svg if (paint.vector as usize) < self.pictures => Op::Vector {
                 frame: inset(frame, self.insets(e)),
                 picture: paint.vector,
-                color: theme.color(foreground, "text"),
+                color: self.color(foreground, Named::Text),
                 tint: paint.tint.shown().map(|ink| theme.rgba(ink)),
             },
             _ => return None,

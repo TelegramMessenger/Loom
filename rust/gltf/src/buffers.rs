@@ -168,21 +168,18 @@ impl Accessor {
     pub fn has_data(&self) -> bool {
         self.view.is_some() || self.sparse.is_some()
     }
-    fn float(&self, bits: u32) -> f32 {
-        let (n, scale) = match self.component {
-            5120 => (bits as i8 as f32, 127.0),
-            5121 => (bits as f32, 255.0),
-            5122 => (bits as i16 as f32, 32767.0),
-            5123 => (bits as f32, 65535.0),
-            5125 => return bits as f32,
-            _ => return f32::from_bits(bits),
-        };
-        if self.normalized {
-            (n / scale).max(-1.0)
-        } else {
-            n
-        }
-    }
+}
+
+fn float_as<const COMPONENT: usize, const NORMALIZED: bool>(bits: u32) -> f32 {
+    let (n, scale) = match COMPONENT {
+        5120 => (bits as i8 as f32, 127.0),
+        5121 => (bits as f32, 255.0),
+        5122 => (bits as i16 as f32, 32767.0),
+        5123 => (bits as f32, 65535.0),
+        5125 => return bits as f32,
+        _ => return f32::from_bits(bits),
+    };
+    if NORMALIZED { (n / scale).max(-1.0) } else { n }
 }
 
 struct Decoded {
@@ -674,10 +671,17 @@ impl Store<'_> {
         let out = if let FloatCache::Packed(view) = self.cache[i] {
             self.packed(view, a, what)?
         } else {
-            if a.component == 5126 {
-                self.read(i, a, what, f32::from_bits)?
-            } else {
-                self.read(i, a, what, |n| a.float(n))?
+            match (a.component, a.normalized) {
+                (5120, true) => self.read(i, a, what, float_as::<5120, true>)?,
+                (5120, false) => self.read(i, a, what, float_as::<5120, false>)?,
+                (5121, true) => self.read(i, a, what, float_as::<5121, true>)?,
+                (5121, false) => self.read(i, a, what, float_as::<5121, false>)?,
+                (5122, true) => self.read(i, a, what, float_as::<5122, true>)?,
+                (5122, false) => self.read(i, a, what, float_as::<5122, false>)?,
+                (5123, true) => self.read(i, a, what, float_as::<5123, true>)?,
+                (5123, false) => self.read(i, a, what, float_as::<5123, false>)?,
+                (5125, _) => self.read(i, a, what, float_as::<5125, false>)?,
+                _ => self.read(i, a, what, float_as::<5126, false>)?,
             }
         };
         if out.iter().any(|v| !v.is_finite()) {
@@ -759,7 +763,24 @@ impl Store<'_> {
                 .and_then(|b| b.get(a.offset..))
                 .ok_or_else(too_large)?;
             if stride == width {
-                out.extend(data.chunks_exact(a.size).take(n).map(|b| convert(word(b))));
+                match a.size {
+                    1 => out.extend(data.iter().take(n).map(|&b| convert(u32::from(b)))),
+                    2 => out.extend(
+                        data.as_chunks::<2>()
+                            .0
+                            .iter()
+                            .take(n)
+                            .map(|&b| convert(u32::from(u16::from_le_bytes(b)))),
+                    ),
+                    4 => out.extend(
+                        data.as_chunks::<4>()
+                            .0
+                            .iter()
+                            .take(n)
+                            .map(|&b| convert(u32::from_le_bytes(b))),
+                    ),
+                    size => out.extend(data.chunks_exact(size).take(n).map(|b| convert(word(b)))),
+                }
             } else {
                 for row in data.chunks(stride).take(a.count) {
                     out.extend(

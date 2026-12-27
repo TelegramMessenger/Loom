@@ -34,11 +34,7 @@ final class LocalPatchMemoTests: XCTestCase {
                 let session = LoomLayoutSession(document: document, state: ["rows": .list([row("a", "Alpha", 0, false), row("b", "Beta", 0, false)])], measurer: FixedMeasurer(), trust: trust, visibleRowsOnly: true)
                 let runtime = session.runtime
                 func layout() { _ = session.layout(in: CGSize(width: 500, height: 1000)) }
-                func text(_ id: String) -> String? {
-                    var result: String?
-                    runtime.root.forEachDescendant { if $0.style.id == id { result = $0.style.text } }
-                    return result
-                }
+                func text(_ id: String) -> String? { runtime.root.descendant(id: id)?.style.text }
                 func check(_ id: String, _ title: String, _ progress: Int, _ playing: Bool, _ suffix: String = "!") {
                     XCTAssertEqual(text("title-" + id), title + suffix)
                     XCTAssertEqual(text("amount-" + id), String(progress * 2))

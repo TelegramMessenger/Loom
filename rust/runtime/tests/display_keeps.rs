@@ -296,3 +296,126 @@ fn nothing_is_kept_while_an_element_flies_and_scrolling_keeps_again_afterwards()
         "{entered} {matched} {held}"
     );
 }
+
+#[test]
+fn first_realization_does_not_animate_but_appending_to_visible_rows_does() {
+    use loom_runtime::model::SlotId;
+
+    let bytes = page(FLIGHTS);
+    let mut shown = Shown::open(&bytes);
+    shown.act(Act::Do("enter"));
+    let mut update = |rows: &[Input<'_>], time| {
+        shown
+            .session
+            .step(&[Event::Set(SlotId(0), Input::List(rows))])
+            .unwrap();
+        shown
+            .session
+            .show(&mut shown.page, &mut Lines, shown.viewport)
+            .unwrap();
+        shown.page.display_at(
+            Stage::at(time),
+            shown.viewport,
+            shown.grid,
+            &mut shown.display,
+        );
+        assert!(shown.display.is_complete());
+        shown.page.has_entrances()
+    };
+    assert!(!update(&[], 1.0));
+    assert!(!update(&[Input::Int(0)], 1.1));
+    assert!(update(&[Input::Int(0), Input::Int(1)], 1.2));
+}
+
+#[test]
+fn live_host_attachments_do_not_share_the_static_layer_cache() {
+    let bytes = page(PAGE);
+    let mut shown = Shown::open(&bytes);
+    let viewport = shown.viewport;
+    let grid = shown.grid;
+    let page = &mut shown.page;
+    let display = &mut shown.display;
+    assert!(!page.display(viewport, grid, display));
+    assert!(page.display_at(Stage::at(1.), viewport, grid, display));
+    assert!(page.display(viewport, grid, display));
+    assert!(!page.display(viewport, grid, display));
+}
+
+#[test]
+fn plain_text_metrics_do_not_imply_a_wrapping_field_editor() {
+    let bytes = page(PAGE);
+    let shown = Shown::open(&bytes);
+    let prompt = || TextItem {
+        text: "A long prompt on a narrow screen",
+        line_limit: 0,
+        instance: 0,
+    };
+    assert!(Lines.text(prompt(), 60.).size.width > 60.);
+    assert!(Lines.field_prompt(prompt(), 60., &shown.session, &[]).is_none());
+}
+
+#[test]
+fn plain_stacks_and_leaves_match_the_full_scene_during_scroll() {
+    use loom_runtime::display::Scene;
+
+    let bytes = page(PAGE);
+    let mut shown = Shown::open(&bytes);
+    let mut replay = Scene::default();
+    for backing in [1., 2.] {
+        shown.grid.backing = backing;
+        for action in [
+            Act::Wheel(0, 240.),
+            Act::Do("turn"),
+            Act::Do("lift"),
+            Act::Do("paint"),
+            Act::Grow(6),
+            Act::Wheel(0, -106.5),
+            Act::Do("drop"),
+            Act::Wear(true),
+        ] {
+            shown.act(action);
+            shown.show();
+            let mut scene = Scene::default();
+            shown.page.scene(shown.viewport, shown.grid, &mut scene);
+            assert!(scene.is_complete() && !scene.commands.is_empty());
+            assert!(shown.page.display_scene(&shown.display, &mut replay));
+            assert_eq!(scene.commands, replay.commands, "{action:?} at {backing}x");
+        }
+    }
+}
+
+#[test]
+fn changing_a_parent_font_remeasures_unchanged_child_text() {
+    use loom_runtime::model::SlotId;
+    struct Heading(f64);
+    impl TextHost for Heading {
+        fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+            let heading = item.text == "Heading";
+            let mut answer = Lines.text(item, width);
+            if heading {
+                answer.size.width = self.0;
+            }
+            answer
+        }
+
+        fn image(&mut self, name: &str) -> Size {
+            Lines.image(name)
+        }
+    }
+
+    let bytes = page(PAGE);
+    let mut document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let root = document.tree.nodes[document.root.0 as usize];
+    let range = root.properties;
+    let at = range.slice(&document.tree.properties).unwrap().iter().position(|p| p.key == 257).unwrap();
+    document.tree.properties[range.start as usize + at].key = 26;
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut layout = PageLayout::default();
+    let mut width = |weight, measured| {
+        session.step(&[Event::Set(SlotId(3), Input::Text(weight))]).unwrap();
+        layout.show(&mut session, &mut Heading(measured), TALL).unwrap();
+        let tree = &layout.layout.tree;
+        tree.n(tree.children(layout.root())[0]).frame.width
+    };
+    assert_eq!(width("semibold", 52.) - width("regular", 50.), 2.);
+}

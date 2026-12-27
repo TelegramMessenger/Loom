@@ -4,6 +4,19 @@ import PlatformLinux
 import PlatformServices
 import XCTest
 
+func runDriver(_ driver: String, _ step: String) throws -> String {
+    let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Data().write(to: output)
+    defer { try? FileManager.default.removeItem(at: output) }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: driver)
+    process.arguments = [step]
+    process.standardOutput = try FileHandle(forWritingTo: output)
+    try process.run()
+    process.waitUntilExit()
+    return try String(contentsOf: output, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 final class FprintSmokeTests: XCTestCase {
     func testFingerprintChecksOnASystemBus() throws {
         guard let driver = ProcessInfo.processInfo.environment["LOOM_FPRINT_SMOKE"] else { throw XCTSkip("LOOM_FPRINT_SMOKE is not set") }
@@ -12,18 +25,6 @@ final class FprintSmokeTests: XCTestCase {
         let verification = try XCTUnwrap(Platform.current.userVerification as? FprintUserVerification)
         var results: [String] = []
 
-        func drive(_ step: String) throws -> String {
-            let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try Data().write(to: output)
-            defer { try? FileManager.default.removeItem(at: output) }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: driver)
-            process.arguments = [step]
-            process.standardOutput = try FileHandle(forWritingTo: output)
-            try process.run()
-            process.waitUntilExit()
-            return try String(contentsOf: output, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
         func verify(_ name: String, finished: XCTestExpectation? = nil) -> PlatformObservation {
             verification.verify(.biometrics, reason: "unlock") { result in
                 switch result {
@@ -37,10 +38,10 @@ final class FprintSmokeTests: XCTestCase {
             results = []
             let finished = expectation(description: step)
             let request = verify(step, finished: finished)
-            for scan in scans { _ = try drive(scan) }
+            for scan in scans { _ = try runDriver(driver, scan) }
             wait(for: [finished], timeout: 40)
             request.cancel()
-            let left = try drive("reader")
+            let left = try runDriver(driver, "reader")
             print("fingerprint smoke: \(results.joined(separator: ", ")), reader \(left)")
             XCTAssertTrue(expected.contains { results == [step + " " + $0] }, "\(results)")
             XCTAssertEqual(left, reader, step)
@@ -62,16 +63,16 @@ final class FprintSmokeTests: XCTestCase {
         try check("match after the error", ["match"], "verified")
         try check("unplugged reader", ["unplug"], "failed", "unavailable", reader: "gone")
         waitForBiometry(.none)
-        _ = try drive("restart")
+        _ = try runDriver(driver, "restart")
         waitForBiometry(PlatformBiometry(kind: .fingerprint, isAvailable: true))
 
         results = []
         let finished = expectation(description: "two checks")
         finished.expectedFulfillmentCount = 2
         let two = [verify("first", finished: finished), verify("second", finished: finished)]
-        _ = try drive("match")
-        _ = try drive("wrong")
-        _ = try drive("match")
+        _ = try runDriver(driver, "match")
+        _ = try runDriver(driver, "wrong")
+        _ = try runDriver(driver, "match")
         wait(for: [finished], timeout: 40)
         XCTAssertEqual(results, ["first verified", "second verified"])
         two.forEach { $0.cancel() }
@@ -82,7 +83,7 @@ final class FprintSmokeTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(Double(milliseconds) / 1_000))
             request.cancel()
         }
-        XCTAssertEqual(try drive("reader"), "free")
+        XCTAssertEqual(try runDriver(driver, "reader"), "free")
         XCTAssertEqual(results, [])
         try check("match after 60 cancelled checks", ["match"], "verified")
     }

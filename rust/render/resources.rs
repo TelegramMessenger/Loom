@@ -45,6 +45,7 @@ mod blocks;
 pub use blocks::TextBlocks;
 
 pub struct ShapedText {
+    pub(super) truncated: bool,
     rows: usize,
     handle: u32,
     owner: PhantomData<Rc<()>>,
@@ -120,12 +121,64 @@ impl ShapedText {
         Ok(Self {
             handle,
             rows: rows.len(),
+            truncated: rows.iter().any(|row| row.cut.is_some()),
             owner: PhantomData,
         })
     }
 
     pub fn handle(&self) -> u32 {
         self.handle
+    }
+}
+
+pub struct TextPiece {
+    handle: u32,
+    passes: u32,
+    source: u32,
+    owner: PhantomData<Rc<()>>,
+}
+
+impl ShapedText {
+    pub fn piece(&self, bytes: TableRange, token: bool) -> Result<TextPiece, Error> {
+        let piece = text::loom_text_piece(self.handle, bytes.start, end(bytes)?, token);
+        Ok(TextPiece {
+            handle: piece.id,
+            passes: piece.count,
+            source: self.handle,
+            owner: PhantomData,
+        })
+    }
+}
+
+impl TextPiece {
+    pub(super) fn first_line(&self) -> Option<u32> {
+        (self.passes > 0).then(|| text::loom_text_pass(self.handle, 0).line)
+    }
+
+    pub fn lines(
+        &self,
+        source: &[super::TextLine],
+    ) -> impl Iterator<Item = Result<super::TextLine, Error>> {
+        (0..self.passes).map(move |index| {
+            let pass = text::loom_text_pass(self.handle, index);
+            let line = source.get(pass.line as usize).ok_or(Error::Index)?;
+            if line.block != self.source || line.line != pass.line {
+                return Err(Error::Resource);
+            }
+            Ok(super::TextLine {
+                block: self.handle,
+                line: index,
+                ..*line
+            })
+        })
+    }
+}
+
+impl Drop for TextPiece {
+    fn drop(&mut self) {
+        if self.handle != 0 {
+            text::batch::release(self.handle);
+        }
     }
 }
 

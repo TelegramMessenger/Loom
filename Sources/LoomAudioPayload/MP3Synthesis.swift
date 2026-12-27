@@ -50,15 +50,12 @@ struct MP3Synthesis {
         (0..<36).map { index in shapes[kind][index] * (index < 9 ? 1 : -1) }
     }
     private static let shortFoldsScalar = (0..<12).map { index in shapes[2][index] * (index < 3 ? 1 : -1) }
-    private static let folds = (0..<8).flatMap { kind in
-        (0..<36).flatMap { index in
-            (0..<2).map { half in
-                lines { line in
-                    let shape: Float = kind > 3 && half == 0 && line < 2 ? shapes[0][index] : kind == 6 ? 0 : shapes[kind % 4][index]
-                    return shape * (index < 9 ? 1 : -1)
-                }
-            }
-        }
+    private static let folds: [Lines] = (0..<8).flatMap { (kind: Int) -> [Lines] in
+        (0..<36).flatMap { (index: Int) -> [Lines] in (0..<2).map { half in lines { fold(kind, index, half, $0) } } }
+    }
+    private static func fold(_ kind: Int, _ index: Int, _ half: Int, _ line: Int) -> Float {
+        let shape: Float = kind > 3 && half == 0 && line < 2 ? shapes[0][index] : kind == 6 ? 0 : shapes[kind % 4][index]
+        return shape * (index < 9 ? 1 : -1)
     }
     private static let shortFolds = (0..<2).flatMap { mixed in
         (0..<12).flatMap { index in (0..<2).map { half in lines { line in mixed == 1 && half == 0 && line < 2 ? 0 : shapes[2][index] * (index < 3 ? 1 : -1) } } }

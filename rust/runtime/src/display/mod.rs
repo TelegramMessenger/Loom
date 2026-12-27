@@ -1,3 +1,10 @@
+mod text_morph;
+pub use text_morph::{TextMorph, GlyphPose};
+pub(crate) use text_morph::TextMorphs;
+mod fill_blur;
+pub use fill_blur::FillBlur;
+pub(crate) mod pointer_color;
+mod radial;
 mod checkmark;
 mod morphology;
 pub use morphology::{AlphaFilter, Morphology};
@@ -7,6 +14,7 @@ mod backdrop;
 pub use backdrop::{BackdropFilter, Fade};
 pub use effects::Replicas;
 mod chart;
+pub(crate) mod chart_loading;
 pub use loom_vectors::path::Path as PathData;
 pub use chart::{ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage};
 mod affine;
@@ -19,7 +27,8 @@ pub use flight::FlightGroup;
 mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
-pub use element_transition::Departure;
+pub use element_transition::{Departure, ExitGroups};
+pub use keyframes::ExitOpacity;
 mod keyframes;
 mod rect_mask;
 mod list;
@@ -30,16 +39,21 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+pub(crate) use scene::sprite::Note as SpriteNote;
+mod linear_bar;
 mod slider;
 mod segments;
 pub use segments::SegmentTitles;
 mod toggle;
 mod infinite;
 mod spinner;
+mod sparks;
 mod shader;
 mod shimmer;
 mod space;
 mod theme;
+mod defaults;
+pub(crate) use defaults::Defaults;
 mod timing;
 mod update;
 mod wallpaper;
@@ -62,3 +76,10 @@ pub(crate) use space::GradientSpaces;
 pub use theme::{Ink, Rgba, Theme};
 pub use timing::MotionLimits;
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
+
+impl crate::layout::page::PageLayout {
+    pub fn vector_trim(&self, element: u32) -> Option<[f64; 2]> {
+        self.movers.shown(element).and_then(|shown| shown.trim)
+            .or_else(|| self.effects.get(&element)?.line.trim)
+    }
+}

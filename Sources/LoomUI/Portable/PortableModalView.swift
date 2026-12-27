@@ -195,33 +195,29 @@ extension LoomModalView {
     }
 }
 
-final class ModalViewSurface: ModalSurface {
-    private final class FrameMotion: LoomHostMotionPlayer {
-        let target: CGRect
-        var movesIn: LoomHostWindow? { view?.window }
-        private weak var view: LoomHostView?
-        private let start: CGRect
-        private let begin = LoomHostMotion.now()
-        private let duration: Double
-        private let curve: LoomCurve
-        private let show: (CGRect, Bool) -> Void
+final class LoomFrameMotion: LoomHostMotionPlayer {
+    let target: CGRect
+    var movesIn: LoomHostWindow? { view?.window }
+    private weak var view: LoomHostView?
+    private let start: CGRect
+    private let begin = LoomHostMotion.now()
+    private let curve: LoomCurve
+    private let show: (CGRect, CGFloat, Bool) -> Void
 
-        init(_ view: LoomHostView, from start: CGRect, to target: CGRect, duration: Double, _ show: @escaping (CGRect, Bool) -> Void) {
-            (self.view, self.start, self.target, self.duration, self.show) = (view, start, target, duration, show)
-            curve = LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0)
-        }
+    init(_ view: LoomHostView, from start: CGRect, to target: CGRect, curve: LoomCurve, _ show: @escaping (CGRect, CGFloat, Bool) -> Void) { (self.view, self.start, self.target, self.curve, self.show) = (view, start, target, curve, show) }
 
-        func advance(to time: TimeInterval) -> Bool {
-            let part = min(1, max(0, (LoomHostMotion.now() - begin) / duration)), along = CGFloat(curve.progress(at: part * duration))
-            func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * along }
-            show(part < 1 ? CGRect(x: mix(start.minX, target.minX), y: mix(start.minY, target.minY), width: mix(start.width, target.width), height: mix(start.height, target.height)) : target, part >= 1)
-            return part < 1
-        }
+    func advance(to time: TimeInterval) -> Bool {
+        let part = min(1, max(0, (LoomHostMotion.now() - begin) / curve.duration)), along = CGFloat(curve.progress(at: part * curve.duration))
+        func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * along }
+        show(part < 1 ? CGRect(x: mix(start.minX, target.minX), y: mix(start.minY, target.minY), width: mix(start.width, target.width), height: mix(start.height, target.height)) : target, along, part >= 1)
+        return part < 1
     }
+}
 
+final class ModalViewSurface: ModalSurface {
     private(set) weak var view: LoomHostView?
     private var settlesAtOnce = false
-    private var motion: FrameMotion?
+    private var motion: LoomFrameMotion? { didSet { if let oldValue { LoomHostMotion.stop(oldValue); container?.isResizing = false } } }
     private var restingAlpha: CGFloat?
 
     private init(_ view: LoomHostView) { self.view = view }
@@ -248,7 +244,7 @@ final class ModalViewSurface: ModalSurface {
     var frame: CGRect {
         get { motion?.target ?? view?.frame ?? .zero }
         set {
-            stopMoving()
+            motion = nil
             view?.frame = newValue
         }
     }
@@ -262,7 +258,7 @@ final class ModalViewSurface: ModalSurface {
     func setFrameSize(_ size: CGSize) { frame = CGRect(origin: frame.origin, size: size) }
 
     func removeFromSuperview() {
-        stopMoving()
+        motion = nil
         view?.removeFromSuperview()
         guard let restingAlpha else { return }
         view?.alphaValue = restingAlpha
@@ -311,15 +307,12 @@ final class ModalViewSurface: ModalSurface {
             settle(at: frame, duration: duration)
             return
         }
-        let start = view.frame
-        stopMoving()
-        let motion = FrameMotion(view, from: start, to: frame, duration: duration) { [weak self] shown, ended in
+        motion = LoomFrameMotion(view, from: view.frame, to: frame, curve: LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0)) { [weak self] shown, _, ended in
             self?.view?.frame = shown
-            if ended { self?.stopMoving() }
+            if ended { self?.motion = nil }
         }
-        self.motion = motion
         container?.isResizing = true
-        LoomHostMotion.play(motion)
+        motion.map(LoomHostMotion.play)
         LoomHostMotion.requestFrame()
     }
 
@@ -329,13 +322,6 @@ final class ModalViewSurface: ModalSurface {
         self.frame = frame
         guard let duration, duration > 0, start != frame.origin else { return view.stopSliding() }
         view.slide(from: CGPoint(x: start.x - frame.minX, y: start.y - frame.minY), LoomAnimationTiming(kind: .timing("easeOut"), duration: duration, delay: 0), completion: nil)
-    }
-
-    private func stopMoving() {
-        guard let motion else { return }
-        LoomHostMotion.stop(motion)
-        self.motion = nil
-        container?.isResizing = false
     }
 
     private var container: LoomModalView.Container? { view as? LoomModalView.Container }

@@ -5,16 +5,11 @@ import XCTest
 @testable import LoomTools
 
 extension UserPreludeTests {
-    func cacheFile(of id: String) throws -> URL? {
-        for name in try FileManager.default.contentsOfDirectory(atPath: cacheDirectory.path) where name.hasSuffix(".loomc") {
-            let url = cacheDirectory.appendingPathComponent(name)
-            let data = try Data(contentsOf: url)
-            let bytes = Array(data.prefix(4))
-            let length = Int(bytes[0]) << 24 | Int(bytes[1]) << 16 | Int(bytes[2]) << 8 | Int(bytes[3])
-            let header = try JSONSerialization.jsonObject(with: data.subdata(in: 4..<(4 + length))) as? [String: Any]
-            if header?["id"] as? String == id { return url }
+    func cacheFile(of id: String, signer: LoomOverrideSigner? = nil) throws -> URL? {
+        let signer = signer ?? LoomOverrideSigner { [key] in key }
+        return try FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil).first {
+            $0.pathExtension == "loomc" && LoomUserPrelude.readHeader($0, signer: signer)?["id"] as? String == id
         }
-        return nil
     }
 
     func testACachedWarmReadsOnlyHeadersAndTheFirstOpenVerifiesTheBody() throws {
@@ -40,15 +35,11 @@ extension UserPreludeTests {
         try writeComponents("let pageInset = 40")
         _ = install(LoomUserPrelude())
         guard let url = try cacheFile(of: "settings.main") else { return XCTFail("no cached copy") }
-        var data = try Data(contentsOf: url)
-        let bytes = Array(data.prefix(4))
-        let length = Int(bytes[0]) << 24 | Int(bytes[1]) << 16 | Int(bytes[2]) << 8 | Int(bytes[3])
-        var header = try XCTUnwrap(JSONSerialization.jsonObject(with: data.subdata(in: 4..<(4 + length))) as? [String: Any])
+        var (header, body) = try XCTUnwrap(LoomUserPrelude.readCache(url, signer: LoomOverrideSigner { [key] in key }))
         header["failure"] = "forged"
         header["modules"] = ["/dev/zero": "0"]
         let json = try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
-        data = LoomUserPrelude.lengthPrefix(json.count) + json + data.subdata(in: (4 + length)..<data.count)
-        try data.write(to: url)
+        try (LoomUserPrelude.lengthPrefix(json.count) + json + body).write(to: url)
         let compiles = counter.counts.background
         let (store, resolver) = try installed(components: nil)
         XCTAssertEqual(store.status(id: "settings.main"), .applied)
@@ -72,13 +63,11 @@ extension UserPreludeTests {
                 return seen.count
             }
         }
-        let folder = cacheDirectory
         func warm() -> Int {
             let threads = Threads()
             let store = LoomUserPrelude()
             store.maxConcurrent = 4
-            let plain = resolver(store)
-            store.install(resolver: plain, abi: "abi-1", cacheDirectory: folder, servedKey: { _ in "" }, screens: { [weak self] completion in
+            _ = install(store, screens: { [weak self] completion in
                 completion(self?.screens()?.map { screen in
                     LoomUserPrelude.Screen(id: screen.id, servedKey: screen.servedKey) {
                         threads.note()
@@ -86,7 +75,6 @@ extension UserPreludeTests {
                     }
                 })
             })
-            XCTAssertTrue(store.waitUntilIdle())
             return threads.count
         }
         _ = warm()
@@ -200,24 +188,16 @@ extension UserPreludeTests {
         XCTAssertTrue(store.waitUntilIdle())
         XCTAssertEqual(text(resolver.resolve(id: "settings.rows", bundled: rows).0), "6")
         try FileManager.default.removeItem(at: componentsFile)
-        let source = directory.appendingPathComponent("test.tgskin")
-        defer { LoomScreenResolver.activeSkin = nil }
-        let skinned = prelude.replacingOccurrences(of: "rowInset = 14", with: "rowInset = 2")
-        LoomScreenResolver.activeSkin = {
-            LoomScreenResolver.Skin(prelude: skinned, source: source, isLocked: { _ in false }, replacement: { _ in nil }, failed: { _ in false })
-        }
+        activateSkin(prelude.replacingOccurrences(of: "rowInset = 14", with: "rowInset = 2"))
         settle(store) { $0.componentsChanged() }
         prewarm()
         XCTAssertEqual(text(resolver.resolve(id: "settings.rows", bundled: rows).0), "3", "a skin switch drops every prewarmed copy")
     }
 
     func testAScreenTheSkinCompilesUnchangedKeepsTheBundledDocument() throws {
-        let source = directory.appendingPathComponent("test.tgskin")
         let skinned = prelude.replacingOccurrences(of: "component Inset() { VStack", with: "component Inset() {  VStack")
         XCTAssertNotEqual(skinned, prelude)
-        let skin = LoomScreenResolver.Skin(prelude: skinned, source: source, isLocked: { _ in false }, replacement: { _ in nil }, failed: { _ in false })
-        LoomScreenResolver.activeSkin = { skin }
-        defer { LoomScreenResolver.activeSkin = nil }
+        activateSkin(skinned)
         let before = counter.counts.background
         let (store, resolver) = try installed(components: nil)
         XCTAssertGreaterThan(counter.counts.background, before, "the screen that names the changed component compiles once")
@@ -266,13 +246,9 @@ extension UserPreludeTests {
 
     func testASkinWarmUpPacksItsPreludes() throws {
         let store = LoomUserPrelude()
-        let source = directory.appendingPathComponent("test.tgskin")
         let filler = (0..<400).map { "let filler\($0) = \($0)" }.joined(separator: "\n")
-        let skin = LoomScreenResolver.Skin(prelude: prelude.replacingOccurrences(of: "pageInset = 20", with: "pageInset = 31") + "\n" + filler,
-                                           protectedPrelude: prelude + "\n" + filler, source: source, isLocked: { _ in false }, isProtected: { $0 == "settings.rows" },
-                                           replacement: { _ in nil }, failed: { _ in false })
+        let skin = skin(prelude + "\n" + filler, protected: prelude + "\n" + filler, inset: 31, isProtected: { $0 == "settings.rows" })
         LoomScreenResolver.activeSkin = { skin }
-        defer { LoomScreenResolver.activeSkin = nil }
         let resolver = install(store)
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: try bundled("settings.main")).0), "31")
         #if canImport(Darwin)

@@ -9,12 +9,7 @@ import XCTest
 final class DeveloperToolsPortableTests: XCTestCase {
     private var folder: URL!
 
-    override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-screen-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
-
-    override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
+    override func setUpWithError() throws { folder = try temporaryFolder() }
 
     private func run(_ screen: String, _ fixture: String, mock: String? = nil, invoke: (name: String, arguments: [Value])? = nil, filter: String? = nil) throws -> [String: String] {
         let file = folder.appendingPathComponent("screen.test.loom")

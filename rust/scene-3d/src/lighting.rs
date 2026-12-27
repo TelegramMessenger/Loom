@@ -202,6 +202,8 @@ pub fn illuminate(light: &mut Light, lamps: impl Iterator<Item = (Lamp, V)>, lin
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Surface {
+    pub casts: bool,
+    pub receives: bool,
     pub mesh: u32,
     pub material: Material,
     pub shader: Option<u32>,

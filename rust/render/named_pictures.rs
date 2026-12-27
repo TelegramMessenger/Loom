@@ -45,7 +45,7 @@ pub fn loom_host_page_media_source(source: Option<Resolve>) {
     MEDIA.set(source);
 }
 
-pub fn slot_picture(
+fn slot_picture(
     name: &str,
     mode: &str,
     width: f64,
@@ -98,13 +98,27 @@ impl NamedPictures {
         }
     }
 
-    pub fn retain_host_image(&mut self, image: HostPicture) {
+    pub fn slot(
+        &mut self,
+        name: &str,
+        mode: &str,
+        width: f64,
+        height: f64,
+        scale: f64,
+        seconds: f64,
+        current: u32,
+    ) -> HostPicture {
+        let image = slot_picture(name, mode, width, height, scale, seconds, current);
+        if image.id == 0 && let Some(dark) = self.proof_appearance {
+            return self.proof_sized(name, dark, width, height);
+        }
         if image.ticket != 0 {
             self.slot_images.push(still::DerivedImage {
                 id: image.id,
                 ticket: image.ticket,
             });
         }
+        image
     }
 
     fn release(&mut self) {
@@ -204,7 +218,7 @@ impl NamedPictures {
                 });
             }
         }
-        if image.id == 0 && let Some(dark) = self.proof_appearance {
+        if image.id == 0 && !name.starts_with('\x1f') && let Some(dark) = self.proof_appearance {
             image = self.proof(name, dark);
         }
         (image.id != 0).then_some(Size {
@@ -221,6 +235,24 @@ impl NamedPictures {
             }
             picture
         })
+    }
+
+    fn proof_sized(&mut self, name: &str, dark: bool, width: f64, height: f64) -> HostPicture {
+        if name.is_empty() || name.starts_with('\x1f') || name.len() > 120
+            || !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0.
+        {
+            return HostPicture::default();
+        }
+        let (w, h) = (width.to_bits(), height.to_bits());
+        self.proof(&format!("\x1f{w:x}x{h:x}\x1f{name}"), dark)
+    }
+
+    fn proof_frame(&mut self, name: &str, dark: bool, width: f64, height: f64) -> HostPicture {
+        let sized = self.proof_sized(name, dark, width, height);
+        if sized.id != 0 || name.is_empty() || name.starts_with('\x1f') || name.len() > 120 {
+            return sized;
+        }
+        self.proof(name, dark)
     }
 
     fn resolve(
@@ -266,7 +298,7 @@ impl NamedPictures {
                 );
             }
             if image.id == 0 {
-                image = self.proof(request.name.as_ref(), dark);
+                image = self.proof_frame(request.name.as_ref(), dark, frame.width, frame.height);
             }
         }
         if image.id == 0
@@ -319,6 +351,42 @@ impl Drop for NamedPictures {
 mod tests {
     use super::*;
     use loom_render::{Frame, list::BoxShape, text::Value};
+
+    #[test]
+    fn hosted_slots_only_take_matching_sized_variants_and_borrow_the_catalog_ticket() {
+        let mut pictures = NamedPictures::default();
+        let key = "\x1f4069000000000000x4046800000000000\x1fpreview";
+        for (dark, name, id) in [(false, "preview", 1), (false, key, 2), (true, key, 3)] {
+            pictures.catalog.insert((dark, name.into()), HostPicture { id, ticket: 4, ..Default::default() });
+        }
+        assert_eq!(pictures.slot("preview", "fill", 200., 45., 1., 0., 0).id, 0);
+        pictures.proof_appearance = Some(false);
+        assert_eq!(pictures.slot("preview", "fill", 200., 45., 1., 0., 0).id, 2);
+        assert_eq!(pictures.slot("preview", "fill", 200., 60., 1., 0., 0).id, 0);
+        assert_eq!(pictures.slot(key, "fill", 200., 45., 1., 0., 0).id, 0);
+        pictures.proof_appearance = Some(true);
+        assert_eq!(pictures.slot("preview", "fill", 200., 45., 2., 0., 0).id, 3);
+        assert!(pictures.slot_images.is_empty());
+    }
+
+    #[test]
+    fn requested_point_size_selects_a_recorded_host_variant() {
+        let mut pictures = NamedPictures::default();
+        for (key, id) in [
+            ("preview", 1),
+            ("\x1f4069000000000000x4046800000000000\x1fpreview", 2),
+            ("\x1f4069000000000000x404e000000000000\x1fpreview", 3),
+            ("\x1f4036400000000000x4036400000000000\x1fpreview", 4),
+        ] {
+            pictures.catalog.insert((false, key.into()), HostPicture { id, ..Default::default() });
+        }
+        assert_eq!(pictures.proof_frame("preview", false, 200., 45.).id, 2);
+        assert_eq!(pictures.proof_frame("preview", false, 200., 60.).id, 3);
+        assert_eq!(pictures.proof_frame("preview", false, 22.25, 22.25).id, 4);
+        assert_eq!(pictures.proof_frame("preview", false, 200.5, 45.).id, 1);
+        assert_eq!(pictures.proof_frame("preview", false, f64::NAN, 45.).id, 1);
+        assert_eq!(pictures.proof_frame("\x1f4069000000000000x4046800000000000\x1fpreview", false, 1., 1.).id, 0);
+    }
 
     #[test]
     fn appearance_changes_do_not_reuse_another_catalog_entry() {

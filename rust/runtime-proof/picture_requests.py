@@ -74,6 +74,15 @@ def requests(projection, steps, inline=None):
             yield dict(name=name, width=width, height=height, scale=scale)
 
 
+def page_requests(row, corpus):
+    bundle = Path(row["bundle"])
+    root = Path(row.get("corpus", corpus))
+    directory = Path(row.get("projection", root / "projection" / bundle.name))
+    inline = set()
+    images = list(requests(directory / "steps.gz", int((bundle / "steps").read_text()), inline))
+    return dict(page=row["page"], bundle=str(bundle), requests=images, inline=sorted(inline))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
@@ -83,11 +92,7 @@ def main():
         for row in map(json.loads, rows):
             if not row["recorded"]:
                 continue
-            bundle = Path(row["bundle"])
-            projection = corpus / "projection" / bundle.name / "steps.gz"
-            inline = set()
-            images = list(requests(projection, int((bundle / "steps").read_text()), inline))
-            print(json.dumps(dict(page=row["page"], bundle=str(bundle), requests=images, inline=sorted(inline))))
+            print(json.dumps(page_requests(row, corpus)))
 
 
 if __name__ == "__main__":

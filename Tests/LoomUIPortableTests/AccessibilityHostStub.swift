@@ -27,11 +27,7 @@ final class AccessibilityHostStub: LoomAccessibilityHost {
         _ = session.layout(in: CGSize(width: 400, height: 400))
     }
 
-    func element(_ id: String = "view", file: StaticString = #filePath, line: UInt = #line) throws -> Element {
-        var match = runtime.root.style.id == id ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-        return try XCTUnwrap(match, file: file, line: line)
-    }
+    func element(_ id: String = "view", file: StaticString = #filePath, line: UInt = #line) throws -> Element { try XCTUnwrap(runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id), file: file, line: line) }
 
     func change(_ name: String, _ value: Value) {
         runtime.set(name, value)

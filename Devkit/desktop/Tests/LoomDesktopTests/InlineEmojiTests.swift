@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class InlineEmojiTests: DesktopStageTextTestCase {
+final class InlineEmojiTests: OpenStageTestCase {
     private final class Media: LoomHostedArtwork {
         let tint: LoomColor
         var playback: [Bool] = []
@@ -45,13 +45,6 @@ final class InlineEmojiTests: DesktopStageTextTestCase {
     }
 
     private let size = CGSize(width: 200, height: 120), source = Source(), registry = LoomHostText(limit: 4, keepsTextForRegistration: true)
-    private var window: LoomViewWindow!, stage: DesktopStage!
-
-    override func tearDown() {
-        Desktop.leaveStage()
-        (window, stage) = (nil, nil)
-        super.tearDown()
-    }
 
     private func hostText(_ id: String, spoiler: Bool = false, tint: LoomColor? = nil) throws -> Value {
         let range = NSRange(location: 0, length: 1)

@@ -282,6 +282,8 @@ final class KeyEntryTests: ScreenTestCase {
         XCTAssertEqual(log, [])
         XCTAssertNil(screen.index(session, inside))
         XCTAssertEqual(screen.caret(session, 0..<0), CGRect(x: 0, y: 40, width: 200, height: 40))
+        XCTAssertEqual(screen.fieldFrame(session), CGRect(x: 0, y: 40, width: 200, height: 40))
+        XCTAssertNil(screen.fieldFrame(session + 1))
         XCTAssertTrue(screen.imeCommitText("9", cursor: 1, session: UInt64(session)))
         XCTAssertTrue(screen.imeDeleteSurrounding(before: 1, after: 0, codePoints: false, session: UInt64(session)))
         XCTAssertTrue(screen.imePerformAction(103, session: UInt64(session)))

@@ -103,7 +103,7 @@ public struct LoomKeyframeClock {
 
     public func progress(at now: Double) -> Double? {
         let elapsed = elapsed(at: now)
-        if elapsed >= total { return nil }
+        guard elapsed < total else { return nil }
         if elapsed <= 0 { return 0 }
         let phase = elapsed.truncatingRemainder(dividingBy: cycle) / duration
         return phase > 1 ? 2 - phase : phase

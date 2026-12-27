@@ -83,6 +83,7 @@ pub struct Scene<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Input<'a> {
+    Field(super::field_display::FieldUpdate<'a>),
     RevealOption(super::reveal::Choice),
     Pick {
         instance: u32,
@@ -348,6 +349,7 @@ pub struct Controls {
     press_handler: Option<(u32, Point)>,
     finger: FingerDrag,
     pub focus: Option<u32>,
+    pub(crate) pending_field: Option<usize>,
     changes: Vec<Change>,
 }
 
@@ -407,9 +409,32 @@ impl Controls {
         scene: &mut Scene<'_>,
         events: &[TimedInput<'_>],
     ) -> &'a [Change] {
+        self.batch_with(scene, events, |_, _, _, _| false)
+    }
+
+    pub(super) fn batch_with(
+        &mut self,
+        scene: &mut Scene<'_>,
+        events: &[TimedInput<'_>],
+        mut intercept: impl FnMut(&mut HitWalk, &Scene<'_>, &TimedInput<'_>, &mut Vec<Change>) -> bool,
+    ) -> &[Change] {
         self.changes.clear();
-        for input in events {
+        self.pending_field = None;
+        for (position, input) in events.iter().enumerate() {
+            if intercept(&mut self.walk, scene, input, &mut self.changes) {
+                continue;
+            }
             match input.event {
+                Input::Field(update) => {
+                    if let Some(id) = self.focus
+                        && let Some(target) = scene.targets.get(id as usize)
+                        && target.identity == update.identity
+                        && target.control.kind == Kind::Field
+                        && !target.control.disabled
+                    {
+                        self.pending_field = Some(position);
+                    }
+                }
                 Input::RevealOption(choice) => {
                     if let Some(t) = scene.targets.get(choice.instance as usize)
                         && t.identity == choice.identity
@@ -1491,6 +1516,7 @@ impl Controls {
 
     fn set_focus(&mut self, next: Option<u32>) {
         if self.focus != next {
+            self.pending_field = None;
             self.focus = next;
             self.changes.push(Change::Focus(next));
         }

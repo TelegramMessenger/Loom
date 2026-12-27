@@ -354,6 +354,18 @@ impl Renderer {
         self.refinement.is_some()
     }
 
+    pub fn refine_with_sprites(&mut self, scene: &Scene) -> Result<Image<'_>, Error> {
+        if let Some(rest) = self.refinement.as_mut() {
+            if rest.raw.is_empty() && (scene.detail.sprites_behind.is_some() || scene.detail.sprites_in_front.is_some()) {
+                rest.raw = self.pixels.clone();
+                self.unfiltered = None;
+            }
+            rest.scene.detail.sprites_behind.clone_from(&scene.detail.sprites_behind);
+            rest.scene.detail.sprites_in_front.clone_from(&scene.detail.sprites_in_front);
+        }
+        self.refine()
+    }
+
     pub fn refine(&mut self) -> Result<Image<'_>, Error> {
         let Some(mut rest) = self.refinement.take() else { return Ok(self.image()) };
         let frame = &self.frame;

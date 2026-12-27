@@ -1,3 +1,5 @@
+#[path = "time_fills.rs"]
+mod time_fills;
 use loom_runtime::{
     controls::step_slider::{self, Geometry, StepSlider},
     layout::{box_model::Size, style::flag, tree::bit},
@@ -63,6 +65,16 @@ impl StepFills {
             tint: Some(tint),
         });
     }
+    pub fn chart_error(frame: Frame, label: Label, tint: u32) -> Self {
+        let mut drawing = Self::default();
+        let width = (label.width + 2.).ceil().min(frame.width - 32.);
+        let height = (label.height + 2.).ceil();
+        let x = frame.x + ((frame.width - width) / 2.).floor() + 0.5;
+        let y = frame.y + ((frame.height - height) / 2.).floor() + 0.5;
+        drawing.label(label, x, y, tint);
+        drawing
+    }
+
     pub fn prepare(
         items: &mut Vec<(u32, Self)>,
         page: &Snapshot<'_, '_>,
@@ -76,7 +88,7 @@ impl StepFills {
         let values = page.session.values();
         for cmd in &scene.commands {
             let Step::Control {
-                kind: Kind::StepSlider,
+                kind: kind @ (Kind::StepSlider | Kind::TimePicker),
                 frame,
             } = cmd.step
             else {
@@ -103,6 +115,13 @@ impl StepFills {
                     .find(|p| p.key == key && p.action.is_none())
                     .map_or(Value::Null, |p| p.value)
             };
+            if kind == Kind::TimePicker {
+                let disabled = values.truth(prop(58)).map_err(|_| Error::Index)?;
+                let clock = Self::time(page, prop(66), disabled, frame, &mut line)?;
+                budget = budget.checked_sub(clock.commands.len()).ok_or(Error::Limit)?;
+                items.push((cmd.instance, clock));
+                continue;
+            }
             let Value::List(range) = prop(65) else {
                 continue;
             };
@@ -224,7 +243,7 @@ impl StepFills {
                 next = i.saturating_add(track.stride());
                 let label = line(&text, 12., 400.)?;
                 let size = Size {
-                    width: label.width,
+                    width: label.width.ceil(),
                     height: label.height,
                 };
                 let target = place(if count == 1 {
@@ -242,4 +261,14 @@ impl StepFills {
         }
         Ok(drawing)
     }
+}
+
+#[test]
+fn chart_error_centers_the_padded_line_on_half_points() {
+    let frame = Frame { x: 34., y: 406., width: 412., height: 338. };
+    let label = Label { block: 1, width: 245.25, height: 16., ascent: 12. };
+    let drawn = StepFills::chart_error(frame, label, 0x8e8e93ff);
+    assert_eq!(drawn.text.len(), 1);
+    assert_eq!((drawn.text[0].x, drawn.text[0].baseline), (116.5, 578.5));
+    assert_eq!(drawn.text[0].tint, Some(0x8e8e93ff));
 }

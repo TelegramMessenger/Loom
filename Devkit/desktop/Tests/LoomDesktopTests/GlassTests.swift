@@ -1052,14 +1052,12 @@ final class GlassTests: DesktopTextTestCase {
         let size = CGSize(width: 44, height: 24)
         let screen = try screen("Toggle(value: false).onChange { emit(\"on\", newValue) }", size: size)
         func shot(at moment: Double) throws -> Data {
-            let file = temporaryFile(".png")
             time = moment
             Desktop.draw = { _ in
                 PressFades.areInstant = false
                 screen.frame(size, scale: 1, time: moment)
             }
-            XCTAssertTrue(try Desktop.run(screen, Options(["toggle.loom", "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(screen)
         }
         let rest = try shot(at: 0)
         screen.down(CGPoint(x: 10, y: 12), button: 0, clicks: 1, modifiers: 0)

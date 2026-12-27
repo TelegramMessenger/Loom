@@ -1,4 +1,6 @@
 use crate::number::{least, lower, most, sort_by_place, upper};
+use crate::strips::{share as share_out, workers};
+use std::cmp::Reverse;
 use std::ops::Range;
 
 const SAMPLES: [f64; 8] = [0.0625, 0.1875, 0.3125, 0.4375, 0.5625, 0.6875, 0.8125, 0.9375];
@@ -207,7 +209,6 @@ struct Corner {
 struct Reach {
     near: f64,
     far: f64,
-    samples: [f64; 8],
 }
 
 #[derive(Debug)]
@@ -227,10 +228,14 @@ pub(crate) struct Shape {
 
 #[derive(Debug, Default)]
 pub(crate) struct Row {
-    pub values: Vec<f32>,
+    values: Vec<f32>,
+    pub shown: Range<usize>,
+    pub solid: Range<usize>,
     widths: Vec<f64>,
+    whole: Range<usize>,
     height: f64,
     reaches: Vec<Reach>,
+    is_steady: bool,
     above: Vec<Corner>,
     below: Vec<Corner>,
     edges: Vec<bool>,
@@ -240,6 +245,36 @@ pub(crate) struct Row {
     crossings: Vec<Crossing>,
     line: Option<usize>,
     hole: Option<Box<Row>>,
+}
+
+impl Row {
+    fn pieces(&self) -> [Range<usize>; 2] {
+        around(&self.shown, &self.solid)
+    }
+
+    fn level(&mut self) {
+        self.values[..self.shown.start].fill(0.0);
+        self.values[self.shown.end..].fill(0.0);
+        self.values[self.solid.clone()].fill(1.0);
+    }
+
+    pub fn copy(&self, coverage: &mut [f32], first: usize) {
+        coverage.fill(1.0);
+        self.edges(coverage, first, |part, value| *part = value);
+    }
+
+    pub fn cut(&self, coverage: &mut [f32], first: usize) {
+        self.edges(coverage, first, |part, value| *part *= value);
+    }
+
+    fn edges(&self, coverage: &mut [f32], first: usize, change: impl Fn(&mut f32, f32)) {
+        let within = |at: usize| at.clamp(first, first + coverage.len()) - first;
+        let (start, end) = (within(self.solid.start), within(self.solid.end));
+        for part in [0..start.min(end), end..coverage.len()] {
+            let values = &self.values[first + part.start..];
+            coverage[part].iter_mut().zip(values).for_each(|(part, &value)| change(part, value));
+        }
+    }
 }
 
 impl Shape {
@@ -289,7 +324,8 @@ impl Shape {
     }
 
     pub fn row(&self, columns: &Range<usize>) -> Row {
-        let mut row = Row { values: vec![0.0; columns.len()], height: -1.0, ..Row::default() };
+        let count = columns.len();
+        let mut row = Row { values: vec![0.0; count], shown: 0..count, height: -1.0, ..Row::default() };
         if self.is_upright {
             match self.kind {
                 Kind::Rect => {
@@ -297,9 +333,12 @@ impl Shape {
                         let x = x as f64;
                         most(0.0, least(x + 1.0, self.frame[2]) - most(x, self.frame[0]))
                     }));
+                    walk(&mut row.whole, count, |index| row.widths[index] == 1.0);
                 }
                 Kind::Ellipse | Kind::Rounded(_) => {
                     row.reaches.extend(columns.clone().map(|x| self.reach(x as f64, self.place.a, 0)));
+                    row.is_steady =
+                        is_steady(&row.reaches, |reach| reach.near) && is_steady(&row.reaches, |reach| reach.far);
                 }
                 Kind::Path(_) => {}
             }
@@ -309,44 +348,78 @@ impl Shape {
     }
 
     pub fn fill(&self, row: &mut Row, columns: &Range<usize>, y: usize) {
-        if self.is_upright {
-            match &self.kind {
-                Kind::Rect => {
-                    let top = y as f64;
-                    let height = most(0.0, least(top + 1.0, self.frame[3]) - most(top, self.frame[1]));
-                    if height != row.height {
-                        row.height = height;
-                        row.values
-                            .iter_mut()
-                            .zip(&row.widths)
-                            .for_each(|(value, width)| *value = (width * height) as f32);
-                    }
-                    return;
+        match &self.kind {
+            Kind::Rect if self.is_upright => {
+                let top = y as f64;
+                let height = most(0.0, least(top + 1.0, self.frame[3]) - most(top, self.frame[1]));
+                if height != row.height {
+                    row.height = height;
+                    row.solid = if height == 1.0 { row.whole.clone() } else { 0..0 };
+                    row.values.iter_mut().zip(&row.widths).for_each(|(value, width)| *value = (width * height) as f32);
                 }
-                Kind::Path(path) => return self.fill_path(row, path, columns, y),
-                Kind::Ellipse | Kind::Rounded(_) => {
-                    let down = self.reach(y as f64, self.place.d, 1);
-                    for (value, across) in row.values.iter_mut().zip(&row.reaches) {
-                        *value = if across.far + down.far <= self.limit {
-                            1.0
-                        } else if across.near + down.near > self.limit {
-                            0.0
-                        } else {
-                            self.shared(across, &down)
-                        };
-                    }
-                }
+                return;
             }
-        } else {
-            self.fill_turned(row, columns, y);
+            Kind::Path(path) if self.is_upright => return self.fill_path(row, path, columns, y),
+            Kind::Ellipse | Kind::Rounded(_) if self.is_upright => self.fill_round(row, columns, y),
+            Kind::Rect if self.is_finite(columns, y) => self.fill_turned(row, columns, y),
+            _ => self.fill_corners(row, columns, y),
         }
-        if let (Some(hole), Some(hole_row)) = (&self.hole, &mut row.hole) {
-            hole.fill(hole_row, columns, y);
+        if let (Some(hole), Some(mut hole_row)) = (&self.hole, row.hole.take()) {
+            hole.fill(&mut hole_row, columns, y);
+            row.level();
+            hole_row.level();
             row.values.iter_mut().zip(&hole_row.values).for_each(|(value, hole)| *value -= hole);
+            (row.shown, row.solid, row.hole) = (0..columns.len(), 0..0, Some(hole_row));
         }
     }
 
+    fn fill_round(&self, row: &mut Row, columns: &Range<usize>, y: usize) {
+        let down = self.reach(y as f64, self.place.d, 1);
+        let covers = |across: &Reach| across.far + down.far <= self.limit;
+        let misses = |across: &Reach| across.near + down.near > self.limit;
+        let Row { values, shown, solid, reaches, is_steady, .. } = row;
+        if *is_steady {
+            walk(solid, reaches.len(), |index| covers(&reaches[index]));
+            walk(shown, reaches.len(), |index| !misses(&reaches[index]));
+        }
+        let rows = self.samples(y as f64, self.place.d, 1);
+        for index in around(shown, solid).into_iter().flatten() {
+            let across = &reaches[index];
+            values[index] = if covers(across) {
+                1.0
+            } else if misses(across) {
+                0.0
+            } else {
+                let columns = self.samples((columns.start + index) as f64, self.place.a, 0);
+                let mut hits = 0;
+                for row in rows {
+                    hits += columns.iter().map(|column| i32::from(column + row <= self.limit)).sum::<i32>();
+                }
+                hits as f32 / 64.0
+            };
+        }
+    }
+
+    fn is_finite(&self, columns: &Range<usize>, y: usize) -> bool {
+        [columns.start, columns.end].into_iter().all(|x| {
+            [y, y + 1].into_iter().all(|y| self.place.point(x as f64, y as f64).into_iter().all(f64::is_finite))
+        })
+    }
+
     fn fill_turned(&self, row: &mut Row, columns: &Range<usize>, y: usize) {
+        let corners = |index: usize| {
+            let (x, y) = ((columns.start + index) as f64, y as f64);
+            [[x, y], [x + 1.0, y], [x, y + 1.0], [x + 1.0, y + 1.0]].map(|[x, y]| self.place.point(x, y))
+        };
+        let Row { values, shown, solid, .. } = row;
+        walk(solid, columns.len(), |index| corners(index).into_iter().all(|corner| self.contains(corner)));
+        walk(shown, columns.len(), |index| self.touches(&corners(index)));
+        for index in around(shown, solid).into_iter().flatten() {
+            values[index] = self.share(columns.start + index, y);
+        }
+    }
+
+    fn fill_corners(&self, row: &mut Row, columns: &Range<usize>, y: usize) {
         if row.line == Some(y) {
             std::mem::swap(&mut row.above, &mut row.below);
         } else {
@@ -355,51 +428,38 @@ impl Shape {
         self.corners(columns, y + 1, &mut row.below);
         let corners = row.above.windows(2).zip(row.below.windows(2));
         for ((value, x), (above, below)) in row.values.iter_mut().zip(columns.clone()).zip(corners) {
-            let ([a, b], [c, d]) = ([above[0], above[1]], [below[0], below[1]]);
-            *value = if a.is_inside && b.is_inside && c.is_inside && d.is_inside {
+            let corners = [above[0], above[1], below[0], below[1]];
+            *value = if corners.iter().all(|corner| corner.is_inside) {
                 1.0
             } else {
-                let of = |pick: fn(f64, f64) -> f64| -> Point {
-                    std::array::from_fn(|axis| {
-                        pick(pick(a.point[axis], b.point[axis]), pick(c.point[axis], d.point[axis]))
-                    })
-                };
-                self.part(x, y, of(lower), of(upper))
+                self.part(x, y, &corners.map(|corner| corner.point))
             };
         }
-        row.line = Some(y + 1);
+        (row.shown, row.solid, row.line) = (0..columns.len(), 0..0, Some(y + 1));
     }
 
     fn fill_path(&self, row: &mut Row, path: &Path, columns: &Range<usize>, y: usize) {
-        let down = |y: f64| self.place.point(0.0, y)[1];
-        let count = columns.len();
+        let (left, count) = (columns.start as f64, columns.len());
         let Row { near, crossings, edges, next_edges, hits, .. } = row;
+        let down = |y: f64| self.place.point(0.0, y)[1];
         path.near(down(y as f64), down((y + 1) as f64), near);
-        let mut mark = |y: f64, count: usize, position: &dyn Fn(usize) -> f64, draw: &mut dyn FnMut(Range<usize>)| {
+        let mut mark = |y: f64, count: usize, start: f64, step: f64, draw: &mut dyn FnMut(Range<usize>)| {
             path.spans(near, down(y), crossings, |from, to| {
-                let first = |is_past: &dyn Fn(f64) -> bool| {
-                    let (mut low, mut high) = (0, count);
-                    while low < high {
-                        let middle = (low + high) / 2;
-                        if is_past(self.place.point(position(middle), 0.0)[0]) {
-                            high = middle;
-                        } else {
-                            low = middle + 1;
-                        }
-                    }
-                    low
-                };
+                let place = |index: usize| self.place.point(start + index as f64 * step, 0.0)[0];
+                let guess = |at: f64| ((at - self.place.tx) / self.place.a - start) / step;
                 draw(if self.place.a > 0.0 {
-                    first(&|x| x >= from)..first(&|x| x >= to)
+                    let first = |at: f64| first(count, guess(at), |index| place(index) >= at);
+                    first(from)..first(to)
                 } else {
-                    first(&|x| x < to)..first(&|x| x < from)
+                    let first = |at: f64| first(count, guess(at), |index| place(index) < at);
+                    first(to)..first(from)
                 });
             });
         };
         let mut edge = |y: usize, edges: &mut Vec<bool>| {
             edges.clear();
             edges.resize(count + 1, false);
-            mark(y as f64, count + 1, &|index| (columns.start + index) as f64, &mut |range| {
+            mark(y as f64, count + 1, left, 1.0, &mut |range| {
                 if range.start < range.end {
                     edges[range].fill(true);
                 }
@@ -414,8 +474,7 @@ impl Shape {
         hits.clear();
         hits.resize(count, 0);
         for sample in SAMPLES {
-            let position = |index: usize| (columns.start + index / 8) as f64 + SAMPLES[index % 8];
-            mark(y as f64 + sample, count * 8, &position, &mut |range| {
+            mark(y as f64 + sample, count * 8, left + SAMPLES[0], SAMPLES[1] - SAMPLES[0], &mut |range| {
                 if range.start >= range.end {
                     return;
                 }
@@ -427,8 +486,9 @@ impl Shape {
                 }
             });
         }
-        for (index, (value, &hits)) in row.values.iter_mut().zip(hits.iter()).enumerate() {
-            let is_whole = edges[index] && edges[index + 1] && next_edges[index] && next_edges[index + 1];
+        let pairs = edges.windows(2).zip(next_edges.windows(2));
+        for ((value, &hits), (above, below)) in row.values.iter_mut().zip(hits.iter()).zip(pairs) {
+            let is_whole = above[0] & above[1] & below[0] & below[1];
             *value = if is_whole { 1.0 } else { hits as f32 / 64.0 };
         }
         row.line = Some(y + 1);
@@ -437,22 +497,14 @@ impl Shape {
     fn reach(&self, start: f64, scale: f64, axis: usize) -> Reach {
         let origin = if axis == 0 { self.place.tx } else { self.place.ty };
         let (from, to) = (scale * start + origin, scale * (start + 1.0) + origin);
-        let distance = |at: f64| self.distance(at, axis);
-        let ends = (distance(from), distance(to));
+        let ends = self.distances([from, to], axis);
         let is_across = least(from, to) <= self.center[axis] && most(from, to) >= self.center[axis];
-        Reach {
-            near: if is_across { 0.0 } else { least(ends.0, ends.1) },
-            far: most(ends.0, ends.1),
-            samples: SAMPLES.map(|sample| distance(scale * (start + sample) + origin)),
-        }
+        Reach { near: if is_across { 0.0 } else { least(ends[0], ends[1]) }, far: most(ends[0], ends[1]) }
     }
 
-    fn shared(&self, across: &Reach, down: &Reach) -> f32 {
-        let mut hits = 0;
-        for row in down.samples {
-            hits += across.samples.iter().map(|column| i32::from(column + row <= self.limit)).sum::<i32>();
-        }
-        hits as f32 / 64.0
+    fn samples(&self, start: f64, scale: f64, axis: usize) -> [f64; 8] {
+        let origin = if axis == 0 { self.place.tx } else { self.place.ty };
+        self.distances(SAMPLES.map(|sample| scale * (start + sample) + origin), axis)
     }
 
     fn corners(&self, columns: &Range<usize>, y: usize, corners: &mut Vec<Corner>) {
@@ -466,48 +518,103 @@ impl Shape {
     fn contains(&self, point: Point) -> bool {
         match &self.kind {
             Kind::Path(path) => path.contains(point),
-            _ => self.distance(point[0], 0) + self.distance(point[1], 1) <= self.limit,
+            _ => self.distances([point[0]], 0)[0] + self.distances([point[1]], 1)[0] <= self.limit,
         }
     }
 
-    fn distance(&self, at: f64, axis: usize) -> f64 {
+    #[inline(always)]
+    fn distances<const COUNT: usize>(&self, places: [f64; COUNT], axis: usize) -> [f64; COUNT] {
         let (low, high, center, half) = (self.low[axis], self.high[axis], self.center[axis], self.half[axis]);
         match self.kind {
-            Kind::Ellipse => {
+            Kind::Ellipse => places.map(|at| {
                 let part = (at - center) / half;
                 part * part
-            }
-            Kind::Rounded(_) => {
-                if at < low || at > high {
-                    return f64::INFINITY;
-                }
+            }),
+            Kind::Rounded(_) => places.map(|at| {
                 let side = at - center;
                 let part = upper(upper(side, -side) - half + self.radius, 0.0);
-                part * part
-            }
-            Kind::Rect | Kind::Path(_) => {
-                if at < low || at >= high {
-                    f64::INFINITY
-                } else {
-                    0.0
-                }
-            }
+                if at < low || at > high { f64::INFINITY } else { part * part }
+            }),
+            Kind::Rect | Kind::Path(_) => places.map(|at| if at < low || at >= high { f64::INFINITY } else { 0.0 }),
         }
     }
 
-    fn part(&self, x: usize, y: usize, low: Point, high: Point) -> f32 {
+    fn is_near(&self, axis: usize, at: f64) -> bool {
+        self.frame[axis] <= at + 1.0 && self.frame[axis + 2] >= at
+    }
+
+    fn touches(&self, corners: &[Point; 4]) -> bool {
+        let [low, high] = around_all(corners);
+        self.contains(std::array::from_fn(|axis| lower(high[axis], upper(low[axis], self.center[axis]))))
+    }
+
+    fn part(&self, x: usize, y: usize, corners: &[Point; 4]) -> f32 {
         if let Kind::Path(path) = &self.kind {
+            let [low, high] = around_all(corners);
             if !path.has_edge(low, high) {
                 return if self.contains(self.place.point(x as f64 + 0.5, y as f64 + 0.5)) { 1.0 } else { 0.0 };
             }
-        } else {
-            let near = std::array::from_fn(|axis| lower(high[axis], upper(low[axis], self.center[axis])));
-            if !self.contains(near) {
-                return 0.0;
-            }
+        } else if !self.touches(corners) {
+            return 0.0;
         }
+        self.share(x, y)
+    }
+
+    fn share(&self, x: usize, y: usize) -> f32 {
         share(x, y, |x, y| self.contains(self.place.point(x, y)))
     }
+}
+
+fn around_all([a, b, c, d]: &[Point; 4]) -> [Point; 2] {
+    [lower, upper].map(|pick| std::array::from_fn(|axis| pick(pick(a[axis], b[axis]), pick(c[axis], d[axis]))))
+}
+
+pub(crate) fn around(shown: &Range<usize>, solid: &Range<usize>) -> [Range<usize>; 2] {
+    if solid.is_empty() { [shown.clone(), 0..0] } else { [shown.start..solid.start, solid.end..shown.end] }
+}
+
+fn is_steady(reaches: &[Reach], of: impl Fn(&Reach) -> f64) -> bool {
+    let falls = reaches.windows(2).take_while(|pair| of(&pair[0]) >= of(&pair[1])).count();
+    reaches.iter().all(|reach| !of(reach).is_nan())
+        && reaches.windows(2).skip(falls).all(|pair| of(&pair[0]) <= of(&pair[1]))
+}
+
+fn first(count: usize, guess: f64, holds: impl Fn(usize) -> bool) -> usize {
+    let guess = (most(0.0, guess).ceil() as usize).min(count);
+    if (guess == 0 || !holds(guess - 1)) && (guess == count || holds(guess)) {
+        return guess;
+    }
+    let (mut low, mut high) = (0, count);
+    while low < high {
+        let middle = (low + high) / 2;
+        if holds(middle) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    low
+}
+
+fn walk(range: &mut Range<usize>, count: usize, holds: impl Fn(usize) -> bool) {
+    let Range { mut start, mut end } = *range;
+    if start >= end || !holds(start) && !holds(end - 1) {
+        start = (0..count).find(|&index| holds(index)).unwrap_or(count);
+        end = (start + 1).min(count);
+    }
+    while start < end && !holds(start) {
+        start += 1;
+    }
+    while start < end && !holds(end - 1) {
+        end -= 1;
+    }
+    while start > 0 && holds(start - 1) {
+        start -= 1;
+    }
+    while end < count && holds(end) {
+        end += 1;
+    }
+    *range = start..end;
 }
 
 fn span(low: f64, high: f64, limit: usize) -> Range<usize> {
@@ -530,51 +637,172 @@ pub(crate) fn joined(shapes: &[Shape], even_odd: bool, width: usize, height: usi
     values.fill(0.0);
     let shapes: Vec<&Shape> =
         shapes.iter().filter(|shape| !shape.columns(width).is_empty() && !shape.rows(height).is_empty()).collect();
-    if let [shape] = shapes[..] {
-        let columns = shape.columns(width);
-        let mut row = shape.row(&columns);
-        for y in shape.rows(height) {
-            shape.fill(&mut row, &columns, y);
-            values[y * width..][columns.clone()].copy_from_slice(&row.values);
-        }
-        return;
+    if !shapes.is_empty() {
+        let workers = workers(values.len() / 2, height);
+        let count = height.div_ceil(workers);
+        share_out(values.chunks_mut(count * width).enumerate(), workers, |(index, lines)| {
+            Join { shapes: &shapes, even_odd, width, height }.fill(lines, index * count);
+        });
     }
-    let count = width * height;
-    let (mut whole, mut parts) = (vec![0i32; count], vec![0i32; count]);
-    for shape in &shapes {
-        let columns = shape.columns(width);
-        let mut row = shape.row(&columns);
-        for y in shape.rows(height) {
-            shape.fill(&mut row, &columns, y);
-            for (&value, index) in row.values.iter().zip(y * width + columns.start..) {
-                if value == 1.0 {
-                    whole[index] += 1;
-                } else if value > 0.0 {
-                    parts[index] += 1;
-                    values[index] = value;
+}
+
+struct Join<'a> {
+    shapes: &'a [&'a Shape],
+    even_odd: bool,
+    width: usize,
+    height: usize,
+}
+
+#[derive(Default)]
+struct Near<'a> {
+    y: Option<usize>,
+    line: Vec<&'a Shape>,
+    pixel: Vec<&'a Shape>,
+}
+
+struct Alive<'a> {
+    shape: &'a Shape,
+    columns: Range<usize>,
+    end: usize,
+    row: Row,
+}
+
+impl Join<'_> {
+    fn fill(&self, lines: &mut [f32], top: usize) {
+        let band = top..top + lines.len() / self.width;
+        let mut coming: Vec<_> = self
+            .shapes
+            .iter()
+            .map(|shape| (shape.rows(self.height), *shape))
+            .filter(|(rows, _)| rows.start < band.end && rows.end > band.start)
+            .map(|(rows, shape)| (rows.start.max(band.start)..rows.end.min(band.end), shape))
+            .collect();
+        let mut changes = vec![0; band.len() + 1];
+        for (rows, shape) in &coming {
+            let count = shape.columns(self.width).len() as isize;
+            changes[rows.start - top] += count;
+            changes[rows.end - top] -= count;
+        }
+        let mut sum = 0;
+        let limit = (lines.len() / 4).max(1 << 14) as isize;
+        if changes.iter().any(|change| {
+            sum += change;
+            sum > limit
+        }) {
+            return self.fill_one_by_one(&coming, lines, top);
+        }
+        coming.sort_unstable_by_key(|(rows, _)| Reverse(rows.start));
+        let mut alive: Vec<Alive> = Vec::new();
+        let (mut ends, mut parts) = (Vec::new(), Vec::new());
+        for (y, line) in (top..).zip(lines.chunks_exact_mut(self.width)) {
+            alive.retain(|alive| alive.end > y);
+            while let Some((rows, shape)) = coming.pop_if(|(rows, _)| rows.start == y) {
+                let columns = shape.columns(self.width);
+                alive.push(Alive { shape, end: rows.end, row: shape.row(&columns), columns });
+            }
+            if let ([_], [Alive { shape, columns, row, .. }]) = (self.shapes, &mut alive[..]) {
+                shape.fill(row, columns, y);
+                row.level();
+                line[columns.clone()].copy_from_slice(&row.values);
+                continue;
+            }
+            ends.clear();
+            parts.clear();
+            for Alive { shape, columns, row, .. } in &mut alive {
+                shape.fill(row, columns, y);
+                let mut add = |start: usize, count: usize| ends.extend([(start, 1), (start + count, -1)]);
+                add(columns.start + row.solid.start, row.solid.len());
+                for piece in row.pieces() {
+                    let mut at = columns.start + piece.start;
+                    for run in row.values[piece].chunk_by(|a, b| (*a == 1.0) == (*b == 1.0)) {
+                        if run[0] == 1.0 {
+                            add(at, run.len());
+                        } else {
+                            parts.extend((at..).zip(run.iter().copied()).filter(|part| part.1 > 0.0));
+                        }
+                        at += run.len();
+                    }
+                }
+            }
+            self.join(line, y, &mut ends, &mut parts);
+        }
+    }
+
+    fn fill_one_by_one(&self, shapes: &[(Range<usize>, &Shape)], lines: &mut [f32], top: usize) {
+        let mut counts = vec![[0i32; 2]; lines.len()];
+        for (rows, shape) in shapes {
+            let columns = shape.columns(self.width);
+            let mut row = shape.row(&columns);
+            for y in rows.clone() {
+                shape.fill(&mut row, &columns, y);
+                row.level();
+                let start = (y - top) * self.width + columns.start;
+                for ((&value, line), [whole, parts]) in
+                    row.values.iter().zip(&mut lines[start..]).zip(&mut counts[start..])
+                {
+                    if value == 1.0 {
+                        *whole += 1;
+                    } else if value > 0.0 {
+                        *parts += 1;
+                        *line = value;
+                    }
                 }
             }
         }
+        let mut near = Near::default();
+        for (index, (value, &[whole, parts])) in lines.iter_mut().zip(&counts).enumerate() {
+            let is_covered = self.is_inside(whole);
+            *value = if parts == 0 || is_covered && !self.even_odd {
+                f32::from(is_covered)
+            } else if parts > 1 {
+                self.share(index % self.width, top + index / self.width, &mut near)
+            } else if is_covered {
+                1.0 - *value
+            } else {
+                *value
+            };
+        }
     }
-    let mut near = Vec::new();
-    for index in 0..count {
-        let covers = if even_odd { whole[index] % 2 == 1 } else { whole[index] > 0 };
-        if parts[index] == 0 || covers && !even_odd {
-            values[index] = if covers { 1.0 } else { 0.0 };
-        } else if parts[index] > 1 {
-            let (x, y) = (index % width, index / width);
-            let (left, top) = (x as f64, y as f64);
-            near.clear();
-            near.extend(shapes.iter().copied().filter(|shape| {
-                let frame = shape.frame;
-                frame[0] <= left + 1.0 && frame[2] >= left && frame[1] <= top + 1.0 && frame[3] >= top
-            }));
-            values[index] = share(x, y, |x, y| {
-                let count = near.iter().filter(|shape| shape.contains(shape.place.point(x, y))).count();
-                if even_odd { count % 2 == 1 } else { count > 0 }
-            });
-        } else if covers {
-            values[index] = 1.0 - values[index];
+
+    fn is_inside(&self, count: i32) -> bool {
+        if self.even_odd { count % 2 == 1 } else { count > 0 }
+    }
+
+    fn share<'a>(&'a self, x: usize, y: usize, near: &mut Near<'a>) -> f32 {
+        let (left, top) = (x as f64, y as f64);
+        if near.y != Some(y) {
+            near.y = Some(y);
+            near.line.clear();
+            near.line.extend(self.shapes.iter().copied().filter(|shape| shape.is_near(1, top)));
+        }
+        near.pixel.clear();
+        near.pixel.extend(near.line.iter().copied().filter(|shape| shape.is_near(0, left)));
+        share(x, y, |x, y| {
+            self.is_inside(near.pixel.iter().filter(|shape| shape.contains(shape.place.point(x, y))).count() as i32)
+        })
+    }
+
+    fn join(&self, line: &mut [f32], y: usize, ends: &mut [(usize, i32)], parts: &mut [(usize, f32)]) {
+        let (mut from, mut count, mut near) = (0, 0, Near::default());
+        ends.sort_unstable();
+        for &mut (to, change) in ends {
+            if self.is_inside(count) {
+                line[from..to].fill(1.0);
+            }
+            (from, count) = (to, count + change);
+        }
+        parts.sort_unstable_by_key(|part| part.0);
+        for parts in parts.chunk_by(|a, b| a.0 == b.0) {
+            let (x, value) = parts[0];
+            let is_covered = line[x] == 1.0;
+            if is_covered && !self.even_odd {
+                continue;
+            }
+            line[x] = match (parts.len(), is_covered) {
+                (1, false) => value,
+                (1, true) => 1.0 - value,
+                _ => self.share(x, y, &mut near),
+            };
         }
     }
 }

@@ -7,7 +7,7 @@ use loom_render::{
     inline::Band,
     list::TextLine,
     page_text::{QuoteBox, TextOutput, TextRequest},
-    runtime::{Align, Rgba, Size, Theme, packed},
+    runtime::{Rgba, Size, Theme, packed},
     text::{Value, Values},
 };
 
@@ -170,13 +170,7 @@ impl Layout {
         output: &mut TextOutput<'_>,
     ) -> Result<Vec<Band>, Error> {
         let mut bands = self.bands.clone();
-        let [mut x, y] = request.origin(self.size.height);
-        let free = (request.inner.width - self.size.width).max(0.);
-        x += match request.alignment {
-            Align::Center => (free / 2.).round(),
-            Align::End => free,
-            _ => 0.,
-        };
+        let [x, y] = request.block_origin(self.size);
         for band in &mut bands {
             band.origin[0] += x;
             band.origin[1] += y;

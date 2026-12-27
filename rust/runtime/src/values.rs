@@ -57,6 +57,7 @@ impl KnownOrders {
 pub(crate) struct Arena {
     orders: KnownOrders,
     pub(crate) pending: Vec<Value>,
+    moved: Vec<u32>,
     pub(crate) app: bool,
     pub(crate) string_field: Option<(StringId, u8, Value)>,
     pub(crate) forms: Option<std::sync::Arc<crate::builtins::canonical::Forms>>,
@@ -312,17 +313,36 @@ impl Arena {
         if range.count as usize != names.len() {
             return Ok(None);
         }
-        let keys = range.slice(&self.keys).ok_or(Error::InvalidReference)?;
+        range.slice(&self.keys).ok_or(Error::InvalidReference)?;
+        Ok(self.has_names(constants, range, names)?.then_some(range))
+    }
+
+    pub(crate) fn forget_moves(&mut self) {
+        self.moved = Default::default();
+    }
+
+    fn has_names<'s>(
+        &self,
+        constants: &Constants<'_>,
+        shape: TableRange,
+        names: impl ExactSizeIterator<Item = Result<&'s str>>,
+    ) -> Result<bool> {
+        let Some(keys) = shape.slice(&self.keys) else {
+            return Ok(false);
+        };
+        if keys.len() != names.len() {
+            return Ok(false);
+        }
         let view = Values {
             constants,
             arena: self,
         };
         for (&key, name) in keys.iter().zip(names) {
             if view.string(key)? != name? {
-                return Ok(None);
+                return Ok(false);
             }
         }
-        Ok(Some(range))
+        Ok(true)
     }
 
     pub(crate) fn record_ordered(
@@ -639,10 +659,24 @@ impl Values<'_> {
                     .iter()
                     .map(|&v| self.transfer(v, into, depth + 1))
                     .collect::<Result<Vec<_>>>()?;
-                if let Some(shape) =
-                    into.shared_shape(self.constants, keys.iter().map(|&k| self.string(k)))?
-                {
+                let names = keys.iter().map(|&key| self.string(key));
+                let &(from, _) = self
+                    .arena
+                    .records
+                    .get((id - DYNAMIC) as usize)
+                    .ok_or(Error::InvalidReference)?;
+                let at = from.start as usize;
+                if let Some(shape) = into.shared_shape(self.constants, names.clone())? {
                     return into.shaped(shape, &items);
+                }
+                if let Some(&start) = into.moved.get(at) {
+                    let shape = TableRange {
+                        start,
+                        count: from.count,
+                    };
+                    if into.has_names(self.constants, shape, names)? {
+                        return into.shaped(shape, &items);
+                    }
                 }
                 let keys = keys
                     .iter()
@@ -655,7 +689,15 @@ impl Values<'_> {
                         Ok(key)
                     })
                     .collect::<Result<Vec<_>>>()?;
-                into.record_ordered(self.constants, &keys, &items)
+                let made = into.record_ordered(self.constants, &keys, &items)?;
+                if let Some(&(shape, _)) = into.records.last() {
+                    if into.moved.len() <= at {
+                        into.moved
+                            .resize(self.arena.keys.len().max(at + 1), u32::MAX);
+                    }
+                    into.moved[at] = shape.start;
+                }
+                Ok(made)
             }
             Value::Spans(id) => self.transfer_spans(id, into, depth),
             v => Ok(v),
@@ -919,6 +961,37 @@ mod tests {
                 vec![("a".into(), Value::Int(11)), ("b".into(), Value::Int(10))],
             ]
         );
+    }
+
+    #[test]
+    fn compaction_keeps_the_keys_of_kinds_in_turns_shared() {
+        let constants = Constants::default();
+        let kinds: [&[&str]; 3] = [&["b", "a"], &["premium", "id"], &["é", "text"]];
+        let mut arena = Arena::default();
+        let made: Vec<Value> = (0..30)
+            .map(|at| import(&mut arena, false, kinds[at % 2], at).unwrap())
+            .collect();
+        let view = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let mut next = Arena::default();
+        let mark = next.mark();
+        for &value in &made {
+            view.transfer(value, &mut next, 0).unwrap();
+        }
+        assert!(next.bytes <= arena.bytes);
+        assert!(next.keys.len() <= arena.keys.len());
+        assert_eq!(contents(&next), contents(&arena));
+        next.rewind(mark);
+        for at in 0..3 {
+            import(&mut next, false, kinds[2], at).unwrap();
+        }
+        let before = contents(&next).len();
+        for &value in &made {
+            view.transfer(value, &mut next, 0).unwrap();
+        }
+        assert_eq!(contents(&next)[before..], contents(&arena));
     }
 
     #[test]

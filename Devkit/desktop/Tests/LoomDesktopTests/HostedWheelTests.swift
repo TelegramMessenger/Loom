@@ -15,6 +15,8 @@ class HostedStageTestCase: WindowStageTestCase {
         super.tearDown()
         (hosted, heard) = ([:], [])
     }
+
+    func click(_ x: Float, _ y: Float, button: UInt32 = 0, clicks: UInt32 = 1) { for kind: UInt32 in 1...2 { mouse(kind, x, y, button, clicks, 0) } }
 }
 
 final class HostedWheelTests: HostedStageTestCase {
@@ -72,13 +74,16 @@ final class HostedWheelTests: HostedStageTestCase {
 
     func testAPageScrollsWhileThePointerIsOverAHostedRow() throws {
         let rows = ["Text(\"row\").fillWidth().fillHeight().onTap { emit(\"tap\") }", "ZStack {}.background(\"clear\").fillWidth().fillHeight().onMenu { emit(\"menu\") }"]
-        for (row, precise) in rows.flatMap({ [($0, false), ($0, true)] }) {
+        for (row, precise, z) in rows.flatMap({ [($0, false, 0), ($0, true, 0), ($0, true, 1)] }) as [(String, Bool, CGFloat)] {
             let page = try self.page(["*": row])
             let root = try XCTUnwrap(hosted["page"])
+            root.contentLayer.zPosition = z
             for (_, view) in hosted where view !== root {
+                view.passesThroughNonInteractive = z > 0
                 view.acceptsFocus = false
                 view.hostHitTest = { _, fallback in fallback() }
             }
+            draw()
             func returnsToTop(line: UInt = #line, _ input: () -> Void) {
                 var offsets: [CGFloat] = []
                 root.onScroll = { offsets.append($0.scrollOffset.y) }

@@ -2,6 +2,32 @@ use crate::binary::Constants;
 use crate::model::Value::{self, Null, String};
 use crate::values::{Arena, Error, Result, STRING_BYTES, Values};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keys {
+    Symbols,
+    Names,
+    Touch,
+}
+
+impl Keys {
+    pub(crate) const HERE: Self = if cfg!(any(target_os = "macos", target_os = "ios")) {
+        Self::Symbols
+    } else if cfg!(target_os = "android") {
+        Self::Touch
+    } else {
+        Self::Names
+    };
+}
+
+fn without_shortcut(text: &str) -> Option<&str> {
+    if !text.ends_with([')', '）']) {
+        return None;
+    }
+    let (shown, hint) = text.split_at(text.rfind(['(', '（'])?);
+    hint.contains(|c| matches!(c, '←'..='⏿'))
+        .then(|| shown.trim_end_matches(char::is_whitespace))
+}
+
 fn modifier(c: char) -> u8 {
     match c {
         '⌘' | '⌃' => 1,
@@ -15,7 +41,7 @@ pub(crate) fn label(
     c: &Constants<'_>,
     arena: &mut Arena,
     input: Value,
-    apple: bool,
+    keys: Keys,
 ) -> Result<Value> {
     let String(id) = input else {
         return Ok(Null);
@@ -25,25 +51,22 @@ pub(crate) fn label(
         arena,
     }
     .string(id)?;
-    if apple
-        || !text.chars().any(|c| {
-            modifier(c) != 0
-                || matches!(
-                    c,
-                    '↩' | '⌤'
-                        | '⌫'
-                        | '⌦'
-                        | '⎋'
-                        | '⇥'
-                        | '⎵'
-                        | '⇪'
-                        | '⇞'
-                        | '⇟'
-                        | '↖'
-                        | '↘'
-                )
-        })
+    if keys == Keys::Symbols {
+        return Ok(input);
+    }
+    if keys == Keys::Touch
+        && let Some(shown) = without_shortcut(text)
     {
+        let shown = shown.to_owned();
+        return arena.string(shown);
+    }
+    if !text.chars().any(|c| {
+        modifier(c) != 0
+            || matches!(
+                c,
+                '↩' | '⌤' | '⌫' | '⌦' | '⎋' | '⇥' | '⎵' | '⇪' | '⇞' | '⇟' | '↖' | '↘'
+            )
+    }) {
         return Ok(input);
     }
     if text
@@ -113,4 +136,41 @@ pub(crate) fn label(
         return Ok(input);
     }
     arena.string(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(text: &str, keys: Keys) -> std::string::String {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let input = arena.string(text.to_owned()).unwrap();
+        let String(id) = label(&constants, &mut arena, input, keys).unwrap() else {
+            panic!()
+        };
+        Values {
+            constants: &constants,
+            arena: &arena,
+        }
+        .string(id)
+        .unwrap()
+        .to_owned()
+    }
+
+    #[test]
+    fn a_phone_shows_no_shortcut_behind_a_label() {
+        for (text, label) in [
+            ("Search (⌘K)", "Search"),
+            ("搜索（⌘K）", "搜索"),
+            ("Search", "Search"),
+            ("Photos (12)", "Photos (12)"),
+            ("⌘C", "Ctrl+C"),
+            ("Send with ⌘ + Enter", "Send with Ctrl + Enter"),
+        ] {
+            assert_eq!(shown(text, Keys::Touch), label);
+        }
+        assert_eq!(shown("Search (⌘K)", Keys::Names), "Search (Ctrl+K)");
+        assert_eq!(shown("Search (⌘K)", Keys::Symbols), "Search (⌘K)");
+    }
 }

@@ -1,4 +1,5 @@
 use super::{Frame, Pace, blend};
+use loom_motion::Segments;
 use loom_vectors::{
     extent::path_bounds,
     geometry::{Rect, Transform},
@@ -85,22 +86,68 @@ fn encoded(path: &Path) -> Option<Arc<str>> {
 
 impl Run {
     fn sample(&self, now: f64) -> Path {
-        let t = self.pace.progress(now);
-        if t == 1. {
-            return self.end.clone();
+        interpolate(&self.start, &self.end, self.pace.progress(now))
+    }
+}
+
+fn interpolate(start: &Path, end: &Path, t: f64) -> Path {
+    if t == 1. {
+        return end.clone();
+    }
+    let mut path = start.clone();
+    if t != 0. {
+        for (a, b) in path
+            .points
+            .iter_mut()
+            .flatten()
+            .zip(end.points.iter().flatten())
+        {
+            *a = f64::from(blend(*a, *b, t) as f32);
         }
-        let mut path = self.start.clone();
-        if t != 0. {
-            for (a, b) in path
-                .points
-                .iter_mut()
-                .flatten()
-                .zip(self.end.points.iter().flatten())
-            {
-                *a = f64::from(blend(*a, *b, t) as f32);
-            }
+    }
+    path
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PathTrack {
+    frames: Vec<Path>,
+    segments: Segments,
+    discrete: bool,
+}
+
+impl PathTrack {
+    pub(crate) fn new<'a>(
+        frames: impl Iterator<Item = &'a str>,
+        segments: Segments,
+    ) -> Option<Self> {
+        let frames = frames.map(parse).collect::<Option<Vec<_>>>()?;
+        let first = frames.first()?;
+        let discrete = frames
+            .iter()
+            .skip(1)
+            .any(|frame| frame.verbs != first.verbs || frame.points.len() != first.points.len());
+        Some(Self {
+            frames,
+            segments,
+            discrete,
+        })
+    }
+
+    pub(crate) fn sample(&self, progress: f64) -> Option<Arc<str>> {
+        if !progress.is_finite() {
+            return None;
         }
-        path
+        if self.discrete {
+            let count = self.frames.len();
+            let index = (progress.clamp(0., 1.) * count as f64) as usize;
+            return encoded(&self.frames[index.min(count - 1)]);
+        }
+        let part = self.segments.sample(progress)?;
+        encoded(&interpolate(
+            &self.frames[part.from],
+            &self.frames[part.to],
+            part.fraction,
+        ))
     }
 }
 
@@ -177,6 +224,23 @@ impl Outline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_keyframes_interpolate_matching_commands_and_step_between_distinct_shapes() {
+        let segments = || Segments::new(2, &Default::default(), Some(loom_motion::Timing::LINEAR));
+        let frames = ["M0 0H120V120Z", "M0 0H120V0Z"];
+        let track = PathTrack::new(frames.into_iter(), segments()).unwrap();
+        let point = |time| parse(&track.sample(time).unwrap()).unwrap().points[2];
+        assert_eq!(point(0.), [120., 120.]);
+        assert_eq!(point(0.25), [120., 90.]);
+        assert_eq!(point(1.), [120., 0.]);
+        let shapes = ["M0 0L1 0", "M2 1Q3 4 5 6"];
+        let stepped = PathTrack::new(shapes.into_iter(), segments()).unwrap();
+        for (time, index) in [(0.49, 0), (0.5, 1), (1., 1)] {
+            assert_eq!(parse(&stepped.sample(time).unwrap()), parse(shapes[index]));
+        }
+        assert!(stepped.sample(f64::NAN).is_none());
+    }
 
     fn linear(now: f64) -> Option<Pace> {
         Some(Pace::new(loom_motion::Curve::named("linear", 1., 0.), now))

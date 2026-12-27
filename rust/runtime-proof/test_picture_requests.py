@@ -5,7 +5,7 @@ import struct
 import tempfile
 import unittest
 
-from picture_requests import frame_requests, inline_names, requests
+from picture_requests import frame_requests, inline_names, page_requests, requests
 
 
 class PictureRequestsTests(unittest.TestCase):
@@ -35,6 +35,28 @@ class PictureRequestsTests(unittest.TestCase):
             image = self.image(b"@1", name, 12, 14)
             for frame in (text + image, image + text):
                 self.assertEqual(list(frame_requests(frame)), [(name or "fallback", 12, 14)])
+
+    def test_expanded_manifest_follows_the_projection_used_by_the_pixel_recorder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bundle = root / "bundles" / "7"
+            bundle.mkdir(parents=True)
+            (bundle / "steps").write_text("1")
+            row = dict(page="example.loom", bundle=str(bundle))
+            for key, directory in (("default", root / "projection" / "7"),
+                                   ("corpus", root / "other" / "projection" / "7"),
+                                   ("projection", root / "expanded")):
+                directory.mkdir(parents=True)
+                frame = self.image(b"@1", key, 12, 14)
+                with gzip.open(directory / "steps.gz", "wb") as stream:
+                    stream.write(struct.pack("<II", 0, len(frame)) + frame)
+                if key == "corpus":
+                    row[key] = str(root / "other")
+                elif key == "projection":
+                    row[key] = str(directory)
+                self.assertEqual(page_requests(row, root)["requests"], [
+                    dict(name=key, width=12, height=14, scale=scale) for scale in (1, 2)
+                ])
 
     def test_preserves_sizes_and_scales_by_instance_across_steps(self):
         with tempfile.TemporaryDirectory() as temp:

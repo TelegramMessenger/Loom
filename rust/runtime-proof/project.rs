@@ -1,3 +1,5 @@
+#[path = "keyboard_outline.rs"]
+mod keyboard_outline;
 use super::{
     Binding, Input, Item, Reader, Result, Session, Trust, Value, compare_value, inputs, run_step,
 };
@@ -406,7 +408,11 @@ impl Reference {
     }
 }
 
+type ImageSize = fn(&str, bool) -> Option<Size>;
+
 struct PureReplies<'a> {
+    image_size: Option<ImageSize>,
+    dark: bool,
     reader: &'a Reader<'a>,
     scripts: std::sync::Mutex<BTreeMap<&'a str, std::collections::VecDeque<(usize, Input<'a>)>>>,
     clock: std::sync::atomic::AtomicU64,
@@ -419,6 +425,11 @@ impl PureReplies<'_> {
 }
 
 impl loom_runtime::host::PureHost for PureReplies<'_> {
+    fn image_size(&self, name: &str) -> Option<[f64; 2]> {
+        let size = self.image_size?(name, self.dark)?;
+        Some([size.width, size.height])
+    }
+
     fn reply(&self, name: &str, values: loom_runtime::values::Values<'_>, args: &[Value])
         -> loom_runtime::values::Result<Option<Input<'_>>>
     {
@@ -647,6 +658,7 @@ type Capture<'a> = dyn FnMut(usize, Size, &Snapshot<'_, '_>) -> Result<()> + 'a;
 
 #[derive(Default)]
 struct Report {
+    image_size: Option<ImageSize>,
     index: usize,
     matched: [usize; 4],
     first: Option<String>,
@@ -716,7 +728,13 @@ impl Report {
             let mut answers = BTreeMap::new();
             let mut host = Host::default();
             let mut sources = Sources::default();
-            let mut pure = PureReplies { reader: &reader, scripts: Default::default(), clock: Default::default() };
+            let mut pure = PureReplies {
+                image_size: self.image_size,
+                dark: *dark,
+                reader: &reader,
+                scripts: Default::default(),
+                clock: Default::default(),
+            };
             for &id in calls {
                 let Input::List(
                     [
@@ -792,6 +810,7 @@ impl Report {
             let mut environment = Some(facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources));
             let mut display = Display::default();
             let mut slides = loom_runtime::layout::slides::Slides::default();
+            let mut outline = keyboard_outline::KeyboardOutline::default();
             for at in 0..*n {
                 let command = packet(stream)?;
                 let text = packet(stream)?;
@@ -806,6 +825,7 @@ impl Report {
                             nodes: vec![],
                         };
                         let op = input.parse(0)?;
+                        if capture.is_some() { outline.record(s, &mut page, &mut input, op, host.now / 1000.)?; }
                         match input.text(op)? {
                             "advance" => {
                                 let id = input.parse(0)?;
@@ -813,6 +833,11 @@ impl Report {
                                     return Err("invalid time".into());
                                 };
                                 host.advance(s, &reader, end * 1000.0, &pure)?;
+                                if capture.is_some() {
+                                    let prior = s.effects().len();
+                                    s.advance_scene(end).map_err(|e| format!("scene clock: {e:?}"))?;
+                                    host.collect_from(s, &reader, prior)?;
+                                }
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,
                             _ => {}
@@ -881,6 +906,7 @@ impl Report {
                     if let Some(capture) = capture {
                         let stage = loom_runtime::display::Stage::at(host.now / 1000.0);
                         let grid = loom_runtime::display::Grid { factor: 1., backing: scale };
+                        outline.update(&mut page, s)?;
                         if slides.display(&mut page, stage, size, grid, &mut display) {
                             display.append_field_labels(&page, s).map_err(|e| format!("field labels: {e:?}"))?;
                         }
@@ -930,10 +956,10 @@ impl Report {
 
 pub(super) fn run(bundle: &Path, mode: &str) -> Result<bool> {
     let path = std::env::args_os().nth(3).ok_or("expected host file")?;
-    replay(bundle, mode, Path::new(&path), 1., &mut page_layout::Cells, None)
+    replay(bundle, mode, Path::new(&path), 1., &mut page_layout::Cells, None, None)
 }
 
-pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, measure: &mut impl TextHost, mut capture: Option<&mut Capture>) -> Result<bool> {
+pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, measure: &mut impl TextHost, image_size: Option<ImageSize>, mut capture: Option<&mut Capture>) -> Result<bool> {
     let bytes = std::fs::read(bundle.join("page.loomb")).map_err(|e| e.to_string())?;
     let expected: usize = std::fs::read_to_string(bundle.join("steps"))
         .map_err(|e| e.to_string())?
@@ -960,7 +986,7 @@ pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, measur
         return Err("expected project".into());
     }
     let mut stream = io::stdin().lock();
-    let mut report = Report::default();
+    let mut report = Report { image_size, ..Report::default() };
     while report.index < expected {
         let header = packet(&mut hosts)?;
         report.script(&bytes, &mut stream, &header, expected, &facts, scale, measure, &mut capture)?;

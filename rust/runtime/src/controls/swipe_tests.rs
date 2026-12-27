@@ -687,3 +687,38 @@ fn updates_follow_groups_and_destruction_and_replace_only_with_changes() {
         );
     }
 }
+
+#[test]
+fn button_fills_hold_from_the_first_resting_frame() {
+    let mut r = row();
+    let delivery = r.deliver(2, false, true).unwrap();
+    r.activate(delivery, 200., 10., true);
+    r.finish_delivery();
+    r.tick(10.1);
+    assert!(r.run.motion.filling);
+    r.tick(10.26);
+    assert!(r.moving());
+    r.tick(10.55);
+    assert!(r.run.motion.filling);
+    r.tick(10.57);
+    assert!(!r.run.motion.filling);
+    assert_eq!(r.run.motion.target, 0.);
+}
+
+#[test]
+fn waiting_buttons_close_on_update_or_the_half_second_timeout() {
+    for update in [true, false] {
+        let mut r = row();
+        let delivery = r.deliver(1, false, true).unwrap();
+        r.activate(delivery, 200., 10., false);
+        r.finish_delivery();
+        r.tick(10.499);
+        assert!(r.moving() && r.run.awaits_update);
+        if update {
+            r.updated();
+        } else {
+            r.tick(10.5);
+        }
+        assert!(!r.moving() && !r.run.awaits_update);
+    }
+}

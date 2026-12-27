@@ -548,7 +548,7 @@ impl Environment {
                 .map(|e| Issue::compiler(file, if e.strict { "error" } else { "warning" }, e)),
         );
         report.nodes += compiled.document.nodes.len();
-        let sites = sites::collect(file, text, &compiled.document, &mut report.issues, &resolve);
+        let sites = sites::collect(file, text, &compiled.document, &resolve);
         let cost = Cost::estimate(&compiled.document, |i| sites.get(i).cloned().flatten());
         let presentation = compiled
             .document
@@ -725,7 +725,7 @@ pub(crate) fn locations(
     doc: &loom_compiler::Document,
     resolve: loom_compiler::Resolver<'_>,
 ) -> Vec<Option<crate::Value>> {
-    sites::collect_paths(file, source, doc, &mut vec![], resolve, true)
+    sites::collect_paths(file, source, doc, resolve, true)
         .into_iter()
         .map(|site| {
             site.map(|s| crate::Value::string(&format!("{}:{}:{}", s.file, s.line, s.column)))

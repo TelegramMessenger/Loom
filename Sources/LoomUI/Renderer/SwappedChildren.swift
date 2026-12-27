@@ -1,51 +1,43 @@
+import CLoomHost
 import Foundation
 import LoomCore
 
 final class SwappedChildren {
-    struct Old {
-        let element: Element
-        let origin: CGPoint
-        let isGone: Bool
-    }
-
     private var link: ElementLink
     private var turn = 0
-    private(set) var shown: (children: [(element: Element, origin: CGPoint)], look: LaidLook)?
-    private(set) var old: [Old] = []
-    private(set) var look: LaidLook?
-    private(set) var swap: LoomChildSwap?
+    private var children: [(Element, CGPoint)] = []
+    private(set) var shown: LaidLook?
+    private(set) var old: (look: LaidLook, picture: FlightPicture, swap: LoomChildSwap)?
+    var videos: [ObjectIdentifier: FlightPicture] = [:]
+    var range: (start: UInt64, end: UInt64, area: Area)?
 
     init(_ e: Element) { link = e.link }
 
-    func follow(_ e: Element, _ look: LaidLook, turn: Int, at time: Double) {
+    func finished(in root: Element, at time: Double) -> Bool {
+        if old?.swap.isRunning(at: time) != true || link.element?.isShown(in: root) != true { old = nil }
+        return old == nil
+    }
+
+    func follow(_ e: Element, _ look: LaidLook, turn: Int, at time: Double, reduced: Bool, capture: ([(Element, CGPoint)], Canvas, Area) -> Void) {
         guard turn != self.turn || link !== e.link else { return }
-        let follows = turn == self.turn + 1 && link === e.link
-        self.turn = turn
-        if link !== e.link { link = e.link }
-        if !follows || swap?.isRunning(at: time) == false { (swap, old, self.look) = (nil, [], nil) }
-        var children: [Element] = []
-        Self.gather(e, into: &children)
-        if follows, let shown {
-            let present = Set(children.map(ObjectIdentifier.init)), before = shown.children.map { Old(element: $0.element, origin: $0.origin, isGone: !present.contains(ObjectIdentifier($0.element))) }
-            if before.contains(where: \.isGone) {
-                swap = LoomChildSwap(e.style.contentTransition, animation: e.style.animation, rightToLeft: e.rightToLeft, interruptsFlip: swap?.flips == true, at: time)
-                old = swap == nil ? [] : before.filter { Self.isStill($0.element) }
-                self.look = swap == nil ? nil : shown.look
-            }
-        }
-        shown = (children.map { ($0, $0.layerFrame.origin) }, look)
-    }
-
-    private static func gather(_ e: Element, into children: inout [Element]) {
-        for child in e.children where !child.isLazy {
-            if child.kind.isTransparent { gather(child, into: &children) } else { children.append(child) }
-        }
-    }
-
-    private static func isStill(_ e: Element) -> Bool {
-        switch e.kind {
-        case .media, .scene3D, .particles, .voiceBlob, .textField, .glassWave, .fireTimer: return false
-        default: return !e.kind.isFieldInput && e.style.backdrop == .null && e.style.glassGroup < 0 && e.children.allSatisfy(isStill)
+        let follows = turn == self.turn + 1 && link === e.link && !reduced
+        (self.turn, link) = (turn, e.link)
+        if !follows || old?.swap.isRunning(at: time) == false { old = nil }
+        let next = e.layoutChildren.filter { !$0.isLazy }
+        defer { (children, shown, range, videos) = (next.map { ($0, $0.layerFrame.origin) }, look, nil, [:]) }
+        guard follows, let shown, !children.elementsEqual(next, by: { $0.0 === $1 }) else { return }
+        let present = Set(next.map(ObjectIdentifier.init))
+        guard children.contains(where: { !present.contains(ObjectIdentifier($0.0)) }) else { return }
+        let flips = old?.swap.flips == true
+        old = nil
+        guard let swap = LoomChildSwap(e.style.contentTransition, animation: e.style.animation, rightToLeft: e.rightToLeft, interruptsFlip: flips, at: time) else { return }
+        let picture = FlightPicture(loom_image_create()), size = shown.rest.frame.size
+        if let range, loom_snapshot_previous(picture.id, range.start, range.end, Float(range.area.left), Float(range.area.top), Float(range.area.width), Float(range.area.height)) {
+            old = (shown, picture, swap)
+        } else {
+            loom_snapshot_begin()
+            capture(children, Canvas(), Area(CGRect(origin: .zero, size: size)))
+            if loom_snapshot_children(picture.id, Float(size.width), Float(size.height)) { old = (shown, picture, swap) }
         }
     }
 }

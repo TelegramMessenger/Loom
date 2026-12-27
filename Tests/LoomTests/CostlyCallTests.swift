@@ -319,10 +319,6 @@ final class CostlyCallTests: DocumentCacheTestCase {
         XCTAssertEqual(shown(true), expected)
     }
 
-    private func texts(_ element: Element) -> [String] {
-        (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
-    }
-
     func testUntrustedDocumentsKeepNothing() throws {
         let runtime = LoomRuntime(document: try document(), trust: .user)
         let first = try text(runtime, "draw", [.int(3), .int(1500)])

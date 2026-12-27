@@ -82,15 +82,7 @@ impl Measured<'_> {
         )
     }
     pub fn origin(&self, request: &loom_render::page_text::TextRequest<'_>) -> [f64; 2] {
-        let Size { width, height } = self.size;
-        let mut origin = request.origin(height);
-        let free = (request.inner.width - width).max(0.);
-        origin[0] += match request.alignment {
-            Align::Center => (free / 2.).round(),
-            Align::End => free,
-            _ => 0.,
-        };
-        origin
+        request.block_origin(self.size)
     }
     pub fn paint(
         &self,

@@ -52,14 +52,8 @@ private final class MeasuredShaper: LoomTextShaper {
     }
 }
 
-final class TypesetterTests: XCTestCase {
+final class TypesetterTests: TypesetterTestCase {
     private let face = Face(family: Palette.system, size: 14, weight: 400)
-    private var type: Typesetter!
-
-    override func setUpWithError() throws {
-        prepareDesktopText()
-        type = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
-    }
 
     private func block(_ text: String, width: Double = .infinity, limit: Int = 0, _ truncation: Typesetter.Truncation = .end, editing: Bool = false) -> TextBlock {
         type.block(.init(spans: [Span(text: text, face: face)], width: width, limit: limit, truncation: truncation, editing: editing))

@@ -8,7 +8,11 @@ public struct LoomMarkdown {
     public var links: [(range: NSRange, target: String)]
 
     public static let linksOnly = "links"
-    fileprivate static let search = ("**\u{1ACF}" as NSString).range(of: "**").location == 0 ? 0 : UInt64(LOOM_MARKDOWN_UNICODE_17)
+    fileprivate static let search: UInt64 = {
+        if ("**\u{1ACF}" as NSString).range(of: "**").location != 0 { return UInt64(LOOM_MARKDOWN_UNICODE_17) }
+        if ("**\u{0CC7}" as NSString).range(of: "**").location == 0 { return UInt64(LOOM_MARKDOWN_UNICODE_15) }
+        return 0
+    }()
 
     private static let star = UInt8(ascii: "*")
     private static let backslash = UInt8(ascii: "\\")

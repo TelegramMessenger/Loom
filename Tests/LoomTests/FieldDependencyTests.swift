@@ -34,11 +34,7 @@ final class FieldDependencyTests: XCTestCase {
         return rt
     }
 
-    private func element(_ rt: LoomRuntime, _ id: String) -> Element? {
-        var found: Element?
-        rt.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return found
-    }
+    private func element(_ rt: LoomRuntime, _ id: String) -> Element? { rt.root.descendant(id: id) }
 
     func testLinkLeavesIndependentExpressionsAloneAndFindsALastCaller() {
         let leaves = (0..<96).map { Expr(code: [.slot(Int32($0)), .field("value")]) }

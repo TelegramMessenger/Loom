@@ -2,18 +2,8 @@ use loom_asset_values::{Limits, decode, json, store};
 use std::io::{Error, Read, Write, stdin, stdout};
 use std::time::Instant;
 
-const LIMITS: [Limits; 7] = [
-    Limits::JSON,
-    Limits::PLUGIN_METADATA,
-    Limits::STORE_REGISTRY,
-    Limits::STORE_BLOB,
-    Limits::WIDGET_STATE,
-    Limits::WIDGET_CALLBACK,
-    Limits::WIDGET_RENDER_MESSAGE,
-];
-
 fn answer(operation: u8, input: &[u8]) -> Option<Vec<u8>> {
-    let limits = LIMITS[usize::from(operation & 7)];
+    let limits = Limits::ALL[usize::from(operation & 7)];
     match operation >> 3 {
         kind @ 0..4 => json(input, limits, kind & 1 != 0, kind & 2 != 0),
         kind @ 4..6 => store(input, kind == 5, limits),
@@ -26,7 +16,7 @@ fn main() -> Result<(), Error> {
     if let [_, operation, path, runs] = &arguments[..] {
         let operation: u8 = operation.parse().map_err(Error::other)?;
         let input = std::fs::read(path)?;
-        let limits = LIMITS[usize::from(operation & 7)];
+        let limits = Limits::ALL[usize::from(operation & 7)];
         for _ in 0..runs.parse().map_err(Error::other)? {
             let start = Instant::now();
             let is_accepted = if operation >> 3 == 6 {

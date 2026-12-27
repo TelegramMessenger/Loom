@@ -6,7 +6,6 @@ use std::{
     env,
     ffi::{CStr, c_void},
     path::Path,
-    process,
     ptr::null_mut,
     sync::atomic::{AtomicPtr, Ordering},
 };
@@ -62,9 +61,9 @@ fn android_main(app: AndroidApp) {
         .and_then(|()| Ok(crate::output::redirect()?))
         .and_then(|()| prepare())
         .and_then(|()| start());
-    if let Err(error) = ended {
+    gpui_platform::end();
+    if let Err(error) = &ended {
         log::error!("{error:#}");
-        process::exit(1);
     }
-    process::exit(0);
+    unsafe { libc::_exit(ended.is_err().into()) }
 }

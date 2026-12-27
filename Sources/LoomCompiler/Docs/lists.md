@@ -99,7 +99,7 @@ A state machine on the scroll position, such as a header that collapses at 60% o
         else if collapsed && newValue <= 50 { collapsed = false }
     }
 
-`.geometry($g)` on a ScrollView writes its extents: `g.width`, `g.height` (the viewport), `g.x`, `g.y` (the offsets), `g.contentWidth`, `g.contentHeight`, `g.fromBottom` and `g.fromTrailing` (how far the end is). `.onChange { … }` on it runs after each value it writes, with `newValue`: `.onChange { if g.fromBottom < 40 { unread = 0 } }`.
+`.geometry($g)` on a ScrollView writes its extents: `g.width`, `g.height` (the viewport), `g.x`, `g.y` (the offsets), `g.contentWidth`, `g.contentHeight`, `g.fromBottom` and `g.fromTrailing` (how far the end is). `.onChange { … }` on it runs on each write, with `newValue` (the offset, if bound): `.onChange { if g.fromBottom < 40 { unread = 0 } }`.
 
 **Scrolling from an action.** `import scroll`, then:
 

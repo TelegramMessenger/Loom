@@ -305,7 +305,7 @@ if arguments[1] == "names" {
     exit(0)
 }
 if arguments[1] == "heavy" {
-    var heavy = Heavy(name: arguments[4], runs: Int(arguments[5])!, cases: cases)
+    var heavy = Heavy(name: arguments[4], runs: Int(arguments[5]), cases: cases)
     heavy.run()
     cases = heavy.cases
 } else {

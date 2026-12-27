@@ -82,6 +82,31 @@ fn memory_follows_the_input_and_not_the_stated_size() {
     assert_eq!(inflate_zlib(&run, 1 << 16), Some(vec![0; 1 << 16]));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn many_large_results_leave_no_memory_behind() {
+    let resident = || {
+        let id = std::process::id().to_string();
+        let report = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &id])
+            .output()
+            .unwrap();
+        let kilobytes = String::from_utf8(report.stdout).unwrap();
+        kilobytes.trim().parse::<usize>().unwrap() << 10
+    };
+    let run = [2, 0, 0x10, 0];
+    let last = [3, 0, 0x10, 0];
+    let start = [0x28, 0xB5, 0x2F, 0xFD, 0, 0x58];
+    let frame = [&start[..], &run.repeat(511), &last].concat();
+    let before = resident();
+    for _ in 0..20 {
+        let output = decode_zstandard(&frame, 64 << 20).unwrap();
+        assert_eq!(output.len(), 64 << 20);
+    }
+    let left = resident().saturating_sub(before);
+    assert!(left < 256 << 20, "{left}");
+}
+
 #[test]
 fn long_and_short_streams_unpack_to_the_same_bytes() {
     let block = decode_base64(BLOCK.as_bytes()).unwrap();
@@ -138,7 +163,13 @@ fn json_refuses_broken_text_and_numbers() {
         b"\"\\x\"",
     ] {
         assert_eq!(Scanner::new(text, false).read_string(false), None);
+        if let Ok(text) = std::str::from_utf8(text) {
+            assert_eq!(Scanner::from_text(text, false).read_string(false), None);
+        }
     }
+    let mut scanner = Scanner::from_text("\u{FEFF}\"é\\n漢\"", true);
+    assert_eq!(scanner.read_string(false).as_deref(), Some("é\n漢"));
+    assert!(scanner.is_at_end());
     for text in ["-", "01", "1.", "1e", "1e400"] {
         assert_eq!(
             Scanner::new(text.as_bytes(), false).read_number(NumberMode::Exact),

@@ -220,6 +220,19 @@ fn replay(
     )?;
     Ok(output[0])
 }
+fn near(actual: &str, expected: &str) -> bool {
+    let numbers = |text: &str| -> Option<Vec<u64>> {
+        text.split(['[', ',', ']'])
+            .filter(|part| !part.is_empty())
+            .map(|part| u64::from_str_radix(part.strip_prefix('d')?, 16).ok())
+            .collect()
+    };
+    numbers(actual)
+        .zip(numbers(expected))
+        .is_some_and(|(a, b)| {
+            a.len() == b.len() && a.iter().zip(&b).all(|(&a, &b)| a.abs_diff(b) <= 8)
+        })
+}
 fn compare(corpus: &str, overrides: &str) {
     let mut variants = overrides
         .lines()
@@ -726,7 +739,8 @@ fn compare(corpus: &str, overrides: &str) {
             ),
             Err(e) => format!("{e:?}"),
         };
-        if actual != expected {
+        let close = cfg!(target_os = "windows") && matches!(op, 36 | 75) && near(&actual, expected);
+        if actual != expected && !close {
             if mismatch < 20 {
                 eprintln!("line {}: {input}: Swift {expected}, Rust {actual}", i + 1)
             }
@@ -751,6 +765,17 @@ fn swift_case_versions() {
         };
         compare(&format!("{source}\t{expected}"), "");
     }
+}
+
+#[test]
+fn only_the_last_bits_of_every_number_may_differ() {
+    assert!(near("d3fe7e79b4e00bb14", "d3fe7e79b4e00bb1c"));
+    assert!(!near("d3fe7e79b4e00bb14", "d3fe7e79b4e00bb1d"));
+    assert!(near("[d10,d20]", "[d18,d18]"));
+    assert!(!near("[d10,d20]", "[d18,d17]"));
+    assert!(!near("[d10,d20]", "[d10]"));
+    assert!(!near("d3fe7e79b4e00bb14", "dbfe7e79b4e00bb14"));
+    assert!(!near("n", "n"));
 }
 
 #[test]

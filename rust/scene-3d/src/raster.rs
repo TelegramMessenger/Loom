@@ -121,6 +121,8 @@ impl Picture {
             let mut v = part.clone();
             v.transform = transform;
             if let Some(Surface {
+                casts,
+                receives,
                 material,
                 roughness,
                 metalness,
@@ -130,6 +132,8 @@ impl Picture {
             {
                 v.color = color;
                 v.surface = raster::Surface::new(material as u8, roughness, metalness);
+                v.surface.casts = casts;
+                v.surface.receives = receives;
             }
             v
         });

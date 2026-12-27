@@ -299,9 +299,7 @@ public final class Images {
         if let gray = grays.discard(id) { samples.discard(gray) }
     }
 
-    private func packed(_ name: String) -> LoomVector? {
-        lookup(name) == nil ? iconSet?.vector(named: name) : nil
-    }
+    private func packed(_ name: String) -> LoomVector? { lookup(name) == nil ? iconSet?.vector(named: name) : nil }
 
     func takesInk(_ name: String) -> Bool {
         guard !hostHandles(name) else { return false }
@@ -341,12 +339,11 @@ public final class Images {
         generation += 1
     }
 
-    private func themePicture(_ name: String) -> Art? {
+    private func themePicture(_ name: String, sized: Bool = false) -> Art? {
+        if proofCatalogDark != nil, name.hasPrefix("\u{1f}") != sized { return nil }
         guard !name.isEmpty, lookup(name) == nil, themed != nil || proofCatalogDark != nil else { return nil }
         let known: (picture: OwnedDerivedImage, scale: Double)?
-        if let made = themePictures[name] {
-            known = made
-        } else {
+        if let made = themePictures[name] { known = made } else {
             themePictures[name] = .some(nil)
             asking(name, true)
             let entry = proofCatalogDark.map { loom_proof_catalog_picture(name, $0) }
@@ -375,11 +372,8 @@ public final class Images {
 
     public func prepare(_ names: [String]) {
         for name in names where arts[name] == nil {
-            if let file = lookup(name) {
-                _ = open(file)
-            } else if let (file, _) = icon(name), !Self.isDrawing(file) {
-                _ = open(file)
-            }
+            if let file = lookup(name) { _ = open(file) }
+            else if let (file, _) = icon(name), !Self.isDrawing(file) { _ = open(file) }
         }
     }
 
@@ -437,7 +431,12 @@ public final class Images {
     func hosted(_ name: String, _ size: CGSize, mode: String) -> HostPicture? {
         hostMode = Images.hostMode(mode)
         defer { hostMode = "fill" }
-        return host?(name, size) ?? supplementalMedia?(name, size)
+        if let live = host?(name, size) ?? supplementalMedia?(name, size) { return live }
+        func bits(_ n: CGFloat) -> String { String(Double(n).bitPattern, radix: 16) }
+        guard proofCatalogDark != nil, !name.isEmpty, !name.hasPrefix("\u{1f}"),
+              size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              case let .bitmap(id, scale)? = themePicture("\u{1f}\(bits(size.width))x\(bits(size.height))\u{1f}\(name)", sized: true) else { return nil }
+        return HostPicture(id: id, scale: scale)
     }
 
     func pageImage(_ name: String, mode: String, size: CGSize, scale: Double, current: Ink, painter: Painter) -> LoomPageImage {

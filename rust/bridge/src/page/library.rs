@@ -1,5 +1,6 @@
 use super::{
     frame::Writer,
+    host::{Asker, BUILTIN, FUNCTION},
     input::{integer, list, packet, text},
 };
 use loom_runtime::{
@@ -16,6 +17,11 @@ use std::{
 
 pub(super) const FORMAT_OPS: &[u8] = &[
     55, 56, 57, 58, 59, 60, 66, 67, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106,
+];
+
+const HOSTED_OPS: &[u8] = &[
+    13, 55, 56, 57, 58, 59, 60, 61, 65, 66, 67, 81, 82, 83, 84, 85, 86, 87, 102, 103, 105, 106, 107,
+    112,
 ];
 
 pub(super) struct Replies<'a> {
@@ -54,6 +60,7 @@ pub(super) struct Library {
     formatter: bool,
     answers: std::sync::RwLock<HashMap<Vec<u8>, Vec<u8>>>,
     pending: Option<Mutex<Pending>>,
+    asker: Option<Asker>,
 }
 
 fn input(w: &mut Writer, v: Input<'_>) -> Option<()> {
@@ -98,10 +105,44 @@ impl Library {
     ) -> loom_runtime::environment::Environment<'static> {
         let environment =
             loom_runtime::environment::Environment::default().with_library_host(self.clone());
-        if self.formatter {
+        if self.asker.is_some() {
+            environment.with_owned_fact_host(HOSTED_OPS, self.clone())
+        } else if self.formatter {
             environment.with_owned_fact_host(FORMAT_OPS, self.clone())
         } else {
             environment
+        }
+    }
+
+    pub(super) fn hosted(asker: Asker) -> Self {
+        Self {
+            asker: Some(asker),
+            ..Default::default()
+        }
+    }
+
+    fn ask(
+        &self,
+        kind: u32,
+        head: impl FnOnce(&mut Writer) -> Option<()>,
+        args: &[Value],
+        call: &mut LibraryCall<'_, '_>,
+    ) -> Result<()> {
+        let Some(asker) = self.asker else {
+            return Ok(());
+        };
+        let mut request = Writer(Vec::new());
+        head(&mut request)
+            .and_then(|()| request.count(args.len()))
+            .and_then(|()| {
+                args.iter()
+                    .try_for_each(|&arg| request.value(call.values(), arg, 0))
+            })
+            .ok_or(Error::Limit("host request"))?;
+        match asker.ask(kind, request.0) {
+            Some(answer) => packet(&answer, |input| Some(call.answer(input)))
+                .ok_or(Error::InvalidReference)?,
+            None => Ok(()),
         }
     }
 
@@ -216,6 +257,9 @@ impl Library {
 
 impl LibraryHost for Library {
     fn resolve(&self, name: &str, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()> {
+        if self.asker.is_some() {
+            return self.ask(FUNCTION, |w| w.string(name), args, call);
+        }
         let limit = || Error::Limit("host library batch");
         let mut key = Writer(vec![0]);
         key.string(name).ok_or_else(limit)?;
@@ -237,6 +281,10 @@ impl LibraryHost for Library {
             call.answer(Input::Null)?;
         }
         Ok(())
+    }
+
+    fn builtin(&self, opcode: u8, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()> {
+        self.ask(BUILTIN, |w| w.byte(opcode), args, call)
     }
 }
 

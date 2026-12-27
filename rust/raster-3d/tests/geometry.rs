@@ -351,3 +351,26 @@ fn refining_another_band_does_not_blend_the_sprites_twice() {
         assert_eq!(&renderer.refine().unwrap().pixels[..4], first);
     }
 }
+
+#[test]
+fn advancing_sprites_keeps_the_material_refinement_in_progress() {
+    let mut object = square(0.5, u32::MAX);
+    object.surface.shader = Some(std::sync::Arc::new(ScreenCoordinates));
+    let mut scene = Scene { instances: vec![object], ..Default::default() };
+    let mut renderer = Renderer::default();
+    let start = renderer.draw_progressive(&scene, 64, 64).unwrap().pixels.to_vec();
+    let mut count = 0;
+    while renderer.refining() {
+        let index = count % 2;
+        scene.detail.sprites_in_front = Some(loom_raster_3d::SpriteLayer::Sparse(
+            [(index as u32, [1., 0., 0., 1.])].into(),
+        ));
+        let pixels = renderer.refine_with_sprites(&scene).unwrap().pixels;
+        assert_eq!(&pixels[index * 4..index * 4 + 4], &[255, 0, 0, 255]);
+        assert_ne!(&pixels[(1 - index) * 4..(1 - index) * 4 + 4], &[255, 0, 0, 255]);
+        assert_ne!(&pixels[8..], &start[8..]);
+        count += 1;
+        assert!(count <= 64);
+    }
+    assert!(count > 1);
+}

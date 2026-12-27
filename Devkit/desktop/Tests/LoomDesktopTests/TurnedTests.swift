@@ -319,14 +319,7 @@ final class TurnedTests: XCTestCase {
     private func pixels(_ drawing: @escaping () -> Void) throws -> [UInt8] { try pixels(of: capture(drawing), count: 100 * 100) }
 
     private func pixels(of picture: Data, count: Int) throws -> [UInt8] {
-        let file = temporaryFile(".png")
-        try picture.write(to: file)
-        let id = loom_image_open(file.path)
-        defer { loom_image_close(id) }
-        var bytes = [UInt8](repeating: 0, count: count * 4), read = false
-        _ = try capture { if !read { read = loom_image_copy(id, &bytes, bytes.count) } }
-        XCTAssertTrue(read)
-        return bytes
+        try capturedPixels(picture, byteCount: count * 4) { _ = try capture($0) }
     }
 
     func testATurnedShadowIsAsSoftAsAnUprightOne() throws {

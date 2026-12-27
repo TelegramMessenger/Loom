@@ -145,18 +145,28 @@ impl Tree {
         ))
     }
 
-    pub(crate) fn near_pager_media(
+    pub(crate) fn media_in_range(
         &self,
         e: u32,
         frame: crate::model::Frame,
         clip: crate::model::Frame,
     ) -> bool {
-        self.n(e).kind == Kind::Media
-            && self.host(e).is_some_and(|host| self.is_pager(host))
-            && frame.x <= clip.x + clip.width + 60.
-            && frame.x + frame.width + 60. >= clip.x
-            && frame.y <= clip.y + clip.height + 60.
-            && frame.y + frame.height + 60. >= clip.y
+        self.n(e).kind == Kind::Media && {
+            let bounds = media_bounds(frame);
+            bounds.x <= clip.x + clip.width
+                && bounds.x + bounds.width >= clip.x
+                && bounds.y <= clip.y + clip.height
+                && bounds.y + bounds.height >= clip.y
+        }
+    }
+}
+
+pub(crate) fn media_bounds(frame: crate::model::Frame) -> crate::model::Frame {
+    crate::model::Frame {
+        x: frame.x - 60.,
+        y: frame.y - 60.,
+        width: frame.width + 120.,
+        height: frame.height + 120.,
     }
 }
 
@@ -189,11 +199,25 @@ mod tests {
             height: 180.,
         };
         let clip = crate::model::Frame { x: 0., ..edge };
-        assert!(tree.near_pager_media(slides[2], edge, clip));
-        assert!(!tree.near_pager_media(slides[2], crate::model::Frame { x: 361., ..edge }, clip));
+        assert!(tree.media_in_range(slides[2], edge, clip));
+        assert!(!tree.media_in_range(slides[2], crate::model::Frame { x: 361., ..edge }, clip));
         tree.own_scroll(pager).pager_keep = -1;
         let (ids, count) = tree.attached_slides(pager).unwrap();
         assert_eq!(&ids[..count], &slides[2..]);
+    }
+
+    #[test]
+    fn a_hosted_row_is_prepared_within_the_painter_margin() {
+        let mut tree = Tree::default();
+        let row = tree.create(Kind::Media, Default::default());
+        let clip = crate::model::Frame {
+            x: 0.,
+            y: 44.,
+            width: 320.,
+            height: 200.,
+        };
+        assert!(tree.media_in_range(row, crate::model::Frame { y: 304., ..clip }, clip));
+        assert!(!tree.media_in_range(row, crate::model::Frame { y: 305., ..clip }, clip));
     }
 
     #[test]

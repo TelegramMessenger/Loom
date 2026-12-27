@@ -150,6 +150,25 @@ pub struct ChartSelection {
 }
 
 impl ChartSource<'_> {
+    pub fn error_message(&self) -> Result<Option<&str>> {
+        let mut base = self.options;
+        for _ in 0..crate::values::VALUE_DEPTH {
+            if !matches!(base, Value::Record(_)) {
+                return Ok(None);
+            }
+            if let Some(value) = named(self.values, base, "error")?
+                && let Some(message) = text(self.values, value)?
+            {
+                return Ok((!message.is_empty()).then_some(message));
+            }
+            base = named(self.values, base, "_base")?.unwrap_or(Value::Null);
+        }
+        if matches!(base, Value::Record(_)) {
+            return Err(Error::Limit("chart options depth"));
+        }
+        Ok(None)
+    }
+
     pub fn selection(&self, data: &ChartData) -> Result<ChartSelection> {
         let mut base = self.options;
         let mut options = Vec::new();
@@ -163,18 +182,12 @@ impl ChartSource<'_> {
         let mut minimum = 0.05;
         let mut dual_axis = false;
         let mut header = true;
-        let mut error = "";
         let mut loading = false;
         for options in options.into_iter().rev() {
             if let Some(value) = named(self.values, options, "minRange")?
                 && let Some(n) = self.values.double(value).filter(|n| n.is_finite())
             {
                 minimum = n.clamp(0.005, 1.);
-            }
-            if let Some(value) = named(self.values, options, "error")?
-                && let Some(message) = text(self.values, value)?
-            {
-                error = message;
             }
             if let Some(value) = named(self.values, options, "header")? {
                 header = self.values.truth(value)?;
@@ -243,7 +256,7 @@ impl ChartSource<'_> {
             visible,
             dual_axis,
             header,
-            stage: if !error.is_empty() {
+            stage: if let Some(error) = self.error_message()? {
                 ChartStage::Error(error.to_owned())
             } else if loading {
                 ChartStage::Skeleton

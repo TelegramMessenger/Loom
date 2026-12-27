@@ -260,12 +260,7 @@ pub(crate) fn call(
             arena.list(&entries)?
         }
         112 => {
-            return keys::label(
-                constants,
-                arena,
-                a,
-                cfg!(any(target_os = "macos", target_os = "ios")),
-            );
+            return keys::label(constants, arena, a, keys::Keys::HERE);
         }
         15 => {
             let first = v.integer(a).unwrap_or(0);

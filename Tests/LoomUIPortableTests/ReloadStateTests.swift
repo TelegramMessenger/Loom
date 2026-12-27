@@ -21,11 +21,7 @@ final class ReloadStateTests: XCTestCase {
             engine.layout(runtime.root, in: CGSize(width: 200, height: 400))
         }
 
-        func element(_ id: String) throws -> Element {
-            var match: Element?
-            runtime.root.forEachDescendant { if match == nil, $0.style.id == id { match = $0 } }
-            return try XCTUnwrap(match, id)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(runtime.root.descendant(id: id), id) }
 
         func restore(_ state: LoomReloadState) {
             if let row = state.rowOffset(in: runtime) { row.scroll.scrollOffset.y = row.offset }

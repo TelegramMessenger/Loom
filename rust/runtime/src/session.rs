@@ -1098,6 +1098,20 @@ impl<'a> Session<'a> {
         }.with_desktop_defaults()
     }
 
+    pub fn bind_scene(&self, scene: std::sync::Weak<dyn crate::host::SceneHost>) -> Result<()> {
+        self.hosts.bind_scene(scene)
+    }
+
+    pub fn advance_scene(&mut self, now: f64) -> Result<()> {
+        if let Some(scene) = self.hosts.scene()?
+            && let Some(elapsed) = scene.advance(now)?
+            && self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some("tick"))
+        {
+            self.step(&[Event::Handler("tick", &[Input::Double(elapsed)])])?;
+        }
+        Ok(())
+    }
+
     pub fn trust(&self) -> Trust {
         self.trust
     }
@@ -1492,6 +1506,7 @@ impl<'a> Session<'a> {
             }
             if !reuse {
                 self.compact_at = next.arena.compaction_threshold();
+                next.arena.forget_moves();
             }
             self.frame = next;
             self.revision = revision;

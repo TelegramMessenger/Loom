@@ -5,6 +5,8 @@ mod desktop_measure;
 pub use desktop_measure::DesktopMeasurer;
 #[path = "desktop_quotes.rs"]
 mod desktop_quotes;
+#[path = "desktop_morph.rs"]
+mod desktop_morph;
 #[path = "desktop_rows.rs"]
 mod desktop_rows;
 #[path = "desktop_text.rs"]
@@ -22,6 +24,8 @@ use loom_render::{
 
 #[path = "desktop_scenes.rs"]
 mod desktop_scenes;
+#[path = "desktop_tokens.rs"]
+mod desktop_tokens;
 #[path = "desktop_steps.rs"]
 mod desktop_steps;
 
@@ -34,6 +38,7 @@ pub struct NativePage {
     public: Option<loom_render::runtime::Display>,
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
+    labels: desktop_morph::Labels,
     pictures: resources::NamedPictures,
     slots: Vec<(u32, super::Picture)>,
     exits: loom_render::hosted_exit::Exits,
@@ -140,7 +145,7 @@ impl NativePage {
                 }
                 Ok::<_, String>(())
             };
-            let image = super::media::named_pictures::slot_picture(
+            let image = pictures.slot(
                 &slot.source,
                 mode,
                 frame.width,
@@ -154,7 +159,6 @@ impl NativePage {
                 missing(&slot.source)?;
                 continue;
             }
-            pictures.retain_host_image(image);
             let placement = Placement::parse(mode).unwrap_or(Placement::Fit);
             let mut picture = None;
             let mut count = 0;
@@ -201,13 +205,12 @@ impl NativePage {
             }
         }
         exits.sample(|saved, picture| {
-            let image = super::media::named_pictures::slot_picture(
+            let image = pictures.slot(
                 &saved.source, &saved.mode, saved.width, saved.height, scale, snapshot.seconds, saved.current,
             );
             if image.id == 0 {
                 return missing(&saved.source);
             }
-            pictures.retain_host_image(image);
             let mut picture = picture.ok_or_else(|| format!("hosted exit {}", saved.source))?;
             picture.handle = image.id;
             leaving.push((saved.sinks, picture));
@@ -288,13 +291,17 @@ impl NativePage {
                 .prepare(&mut self.resources.images, snapshot)
                 .map_err(|e| ("picture placement".into(), e))?;
             self.blocks.clear();
-            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, snapshot).map_err(|e| ("step labels".into(), e))?;
+            self.labels.begin(snapshot.session_id);
+            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, snapshot).map_err(|e| ("step labels".into(), e))?;
             let mut palette = snapshot.layout.theme.clone();
             let mut resource = None;
 
             self.resources
                 .text
-                .prepare_layers(snapshot, |layer, field_lines, request, output| {
+                .prepare_layers(snapshot, |layer, field_lines, mut request, output| {
+                    if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
+                        desktop_tokens::prepare(snapshot, layer, &mut request, output, &mut self.blocks, &mut self.paragraphs, |batch| self.pictures.prepare(batch, snapshot))?;
+                    }
                     let search = loom_render::search_field::SearchField::read(snapshot, layer, &request)?;
                     match desktop_rows::shape(
                         &mut self.paragraphs,
@@ -324,6 +331,17 @@ impl NativePage {
                             Ok(())
                         },
                     ) {
+                        Ok(block) if field_lines.is_none() && desktop_morph::Labels::tracked(&request) => {
+                            self.labels.prepare(
+                                &mut self.paragraphs,
+                                &request,
+                                layer.frame,
+                                snapshot.layout.layout.tree.nodes.get(layer.element as usize).ok_or(Error::Index)?.frame,
+                                snapshot.layout.text_morph(layer.element),
+                                block,
+                                output,
+                            )?;
+                        }
                         Ok(block) => self.blocks.push(block),
                         Err(Error::Resource) if !strict => {
                             if self.reported.insert("text rows".into()) {
@@ -335,6 +353,7 @@ impl NativePage {
                     Ok(())
                 })
                 .map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
+            self.labels.finish();
         }
         self.scenes
             .prepare(snapshot, &mut self.resources.scene_pictures)

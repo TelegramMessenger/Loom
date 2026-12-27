@@ -1,7 +1,8 @@
 import Foundation
 
 typealias Payload = LoomAssetValuePayload
-let allLimits: [Payload.Limits] = [.json, .pluginMetadata, .storeRegistry, .storeBlob, .widgetState, .widgetCallback, .widgetRenderMessage]
+let allLimits: [Payload.Limits] = [.json, .pluginMetadata, .storeRegistry, .storeBlob, .widgetState, .widgetCallback, .widgetRenderMessage,
+                                    .localWidgetStorage]
 
 func hasOneOrder(_ value: LoomAssetValue) -> Bool {
     switch value {

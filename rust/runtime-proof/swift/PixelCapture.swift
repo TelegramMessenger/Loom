@@ -20,6 +20,7 @@ enum PixelCapture {
         LoomView.makeSurface = { [make = LoomView.makeSurface] request in
             let surface = make?(request)
             if let screen = surface as? Screen {
+                screen.clock.useRecordedTime()
                 screen.images.proofCatalogDark = screen.painter.palette.isDark
                 surfaces.setObject(screen, forKey: screen.runtime)
                 if ProcessInfo.processInfo.environment["LOOM_PROOF_SLOT_AUDIT"] == "1" {
@@ -34,9 +35,9 @@ enum PixelCapture {
         }
     }
     static func write(_ step: Int, runtime: LoomRuntime, size: CGSize, time: Double) throws {
-        painting = surfaces.object(forKey: runtime)
+        guard let surface = surfaces.object(forKey: runtime), surface.runtime.root != nil else { throw LoomToolError("missing desktop surface") }
+        painting = surface
         defer { painting = nil }
-        guard painting?.runtime.root != nil else { throw LoomToolError("missing desktop surface") }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
         (self.time, paintedScale) = (time, nil)
@@ -54,9 +55,8 @@ enum PixelCapture {
               image.bitmapInfo.intersection(.byteOrderMask) != .byteOrder32Little,
               let bytes = image.dataProvider?.data as Data?, bytes.count >= image.height * image.bytesPerRow
         else { throw LoomToolError("missing RGBA8 capture") }
-        let width = size.width * CGFloat(scale), height = size.height * CGFloat(scale)
-        guard (floor(width)...ceil(width)).contains(CGFloat(image.width)),
-              (floor(height)...ceil(height)).contains(CGFloat(image.height)) else { throw LoomToolError("snapshot dimensions differ from the requested viewport") }
+        let (width, height) = (size.width * CGFloat(scale), size.height * CGFloat(scale))
+        guard (floor(width)...ceil(width)).contains(CGFloat(image.width)), (floor(height)...ceil(height)).contains(CGFloat(image.height)) else { throw LoomToolError("snapshot dimensions differ from the requested viewport") }
         let output = FileHandle.standardOutput
         for name in unbound { output.write(Data("SLT1".utf8) + Data(word(name.utf8.count)) + Data(name.utf8)) }
         output.write(Data((whiteHost ? "LPXW" : "LPX1").utf8) + Data([step, scale, image.width, image.height].flatMap(word)))

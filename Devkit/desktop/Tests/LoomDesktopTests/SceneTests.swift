@@ -4,16 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SceneTests: ScreenTestCase {
-    override var holdsClock: Bool { true }
-
-    override func setUp() {
-        super.setUp()
-        let (measured, capturing) = (Scenes.drawTime, GlassHost.capturing)
-        (Scenes.drawTime, GlassHost.capturing) = ({ _ in 1 }, false)
-        addTeardownBlock { (Scenes.drawTime, GlassHost.capturing) = (measured, capturing) }
-    }
-
+final class SceneTests: SceneTestCase {
     private func scene(_ nodes: String, _ arguments: String = "") -> String {
         "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])\(arguments)) { \(nodes) }"
     }

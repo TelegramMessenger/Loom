@@ -210,6 +210,13 @@ fn ink(color: u32) -> (Hsla, Hsla) {
     (background.into(), text.into())
 }
 
+pub fn fill_below(content: Bounds<Pixels>, window: &mut Window) {
+    let below = Bounds::from_corners(content.bottom_left(), window.viewport_size().into());
+    if !below.is_empty() {
+        window.paint_quad(fill(below, ink(COLOR.get()).0));
+    }
+}
+
 pub fn paint(window: &mut Window, cx: &mut App) {
     let Some(shape) = shown() else { return };
     if let Some(part) = HOVER.get() {

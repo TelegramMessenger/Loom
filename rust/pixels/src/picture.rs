@@ -1,11 +1,12 @@
 use crate::Error;
-use crate::grid::{Color, Image, Level, color, levels, mix, times};
+use crate::blocks::{Colors, LANES, alphas, colors, each, in_blocks, over, padded, put_over, rounded, same, spread};
+use crate::grid::{Color, Image, Level, levels, times};
 use crate::number::{least, most};
 use crate::program::Program;
 use crate::ramp::{Ramp, premultiplied};
 use crate::resample::Band;
-use crate::sampler::Sampler;
-use crate::shape::{Row, Shape, joined};
+use crate::sampler::{Line, Sampler};
+use crate::shape::{Row, Shape, around, joined};
 use crate::strips::{share, workers};
 use std::ops::Range;
 
@@ -191,26 +192,32 @@ fn clamped(range: Range<usize>, limits: &Range<usize>) -> Range<usize> {
     within(range.start)..within(range.end)
 }
 
+fn shared(first: &Range<usize>, second: &Range<usize>) -> Range<usize> {
+    first.start.max(second.start)..first.end.min(second.end)
+}
+
 struct Painter<'a> {
     step: &'a Step<'a>,
     cuts: &'a [Cut<'a>],
     clip: Option<&'a Clip<'a>>,
     columns: Range<usize>,
     width: usize,
-    plain: Option<Level>,
     filled: Level,
-    is_copied: bool,
-    replaces: bool,
+    blend: Blend,
 }
 
 struct Lines {
     row: Option<Row>,
-    cuts: Vec<Row>,
+    cuts: Vec<(Row, Band)>,
     coverage: Vec<f32>,
-    colors: Vec<Color>,
-    shades: Vec<Color>,
     band: Band,
-    cut_bands: Vec<Band>,
+}
+
+enum Paint<'a> {
+    Plain(Level, Colors),
+    Color(Colors),
+    Ramp(&'a Ramp, usize),
+    Line(Line<'a>, usize),
 }
 
 fn paint(pixels: &mut [u8], page: &Page, step: &Step, cuts: &[Cut], clip: Option<&Clip>) {
@@ -224,89 +231,98 @@ fn paint(pixels: &mut [u8], page: &Page, step: &Step, cuts: &[Cut], clip: Option
     if columns.is_empty() || rows.is_empty() {
         return;
     }
-    let filled = [0, 0, 0, if page.is_opaque { 255 } else { 0 }];
-    let replaces = step.blend == Blend::Copy && !page.is_opaque;
-    let (mut plain, mut is_copied) = (None, false);
-    match &step.source {
-        Source::Clear => plain = Some(filled),
-        Source::Color(color) => {
-            let color = times(*color, step.opacity);
-            if step.blend == Blend::Copy || step.blend == Blend::Normal && color[3] == 1.0 {
-                plain = Some(over_filled(levels(times(color, 255.0)), filled));
-            }
-        }
-        Source::Picture(sampler) => {
-            is_copied = sampler.has_rows() && step.opacity == 1.0 && (step.blend == Blend::Normal || replaces);
-        }
-        Source::Ramp(_) => {}
-    }
-    let width = page.width;
-    let painter = Painter { step, cuts, clip, columns, width, plain, filled, is_copied, replaces };
-    let area = rows.len() * painter.columns.len();
+    let is_opaque = matches!(&step.source, Source::Ramp(ramp) if ramp.is_opaque() && step.opacity == 1.0);
+    let painter = Painter {
+        step,
+        cuts,
+        clip,
+        columns,
+        width: page.width,
+        filled: [0, 0, 0, if page.is_opaque { 255 } else { 0 }],
+        blend: match (&step.source, step.blend) {
+            (Source::Clear, _) => Blend::Copy,
+            (_, Blend::Normal) if is_opaque => Blend::Copy,
+            (_, blend) => blend,
+        },
+    };
     let row = page.bytes_per_row;
     let lines = &mut pixels[rows.start * row..rows.end * row];
-    let workers = workers(area, rows.len());
+    let effort = if let Source::Picture(sampler) = &step.source { sampler.effort() } else { 1 };
+    let workers = workers(rows.len() * painter.columns.len() * effort, rows.len());
     let count = rows.len().div_ceil(workers);
     share(lines.chunks_mut(count * row).enumerate(), workers, |(index, part)| {
         painter.paint(part, row, rows.start + index * count);
     });
 }
 
-fn over_filled(level: Level, filled: Level) -> Level {
-    [level[0], level[1], level[2], level[3] | filled[3]]
-}
-
 impl Painter<'_> {
     fn paint(&self, lines: &mut [u8], bytes_per_row: usize, top: usize) {
-        let count = self.columns.len();
         let mut state = Lines {
             row: self.step.shape.as_ref().map(|shape| shape.row(&self.columns)),
-            cuts: self.cuts.iter().map(|cut| cut.shape.row(&self.columns)).collect(),
-            coverage: vec![1.0; count],
-            colors: vec![[0.0; 4]; count],
-            shades: vec![[0.0; 4]; if self.cuts.iter().any(|cut| cut.sampler.is_some()) { count } else { 0 }],
+            cuts: self.cuts.iter().map(|cut| (cut.shape.row(&self.columns), Band::default())).collect(),
+            coverage: Vec::new(),
             band: Band::default(),
-            cut_bands: self.cuts.iter().map(|_| Band::default()).collect(),
         };
-        if let Source::Color(color) = &self.step.source {
-            state.colors.fill(times(*color, self.step.opacity));
-        }
-        let (from, to) = (self.columns.start * 4, self.columns.end * 4);
+        let bytes = self.columns.start * 4..self.columns.end * 4;
         for (index, line) in lines.chunks_mut(bytes_per_row).enumerate() {
-            self.paint_line(&mut line[from..to], top + index, &mut state);
+            self.paint_line(line[bytes.clone()].as_chunks_mut().0, top + index, &mut state);
         }
     }
 
-    fn paint_line(&self, out: &mut [u8], y: usize, state: &mut Lines) {
-        let Lines { row, cuts, coverage, colors, shades, band, cut_bands } = state;
-        let columns = &self.columns;
-        if let (Some(shape), Some(row)) = (&self.step.shape, row) {
-            shape.fill(row, columns, y);
-            coverage.copy_from_slice(&row.values);
-        } else {
-            coverage.fill(1.0);
+    fn paint_line(&self, out: &mut [Level], y: usize, state: &mut Lines) {
+        let (mut shown, mut solid) = (0..out.len(), 0..out.len());
+        if let (Some(shape), Some(row)) = (&self.step.shape, &mut state.row) {
+            shape.fill(row, &self.columns, y);
+            (shown, solid) = (row.shown.clone(), row.solid.clone());
         }
-        for ((cut, row), band) in self.cuts.iter().zip(cuts).zip(cut_bands) {
-            cut.shape.fill(row, columns, y);
+        for (cut, (row, _)) in self.cuts.iter().zip(&mut state.cuts) {
+            cut.shape.fill(row, &self.columns, y);
+            (shown, solid) = (shared(&shown, &row.shown), shared(&solid, &row.solid));
             if let Some(sampler) = &cut.sampler {
-                let shown = clamped(sampler.columns.clone(), columns);
-                let from = shown.start - columns.start;
-                let (shades, values) = (&mut shades[..shown.len()], &row.values[from..]);
-                shades.fill([0.0; 4]);
-                if !shown.is_empty() && sampler.rows.contains(&y) {
-                    if let Some(levels) = sampler.row(band, &shown, y) {
-                        shades.iter_mut().zip(levels).for_each(|(shade, &level)| *shade = color(level));
-                    } else {
-                        sampler.fill(shades, &shown, y, 1.0, values);
-                    }
+                let columns = clamped(sampler.columns.clone(), &self.columns);
+                let columns = columns.start - self.columns.start..columns.end - self.columns.start;
+                shown = if sampler.rows.contains(&y) { shared(&shown, &columns) } else { 0..0 };
+                solid = 0..0;
+            }
+        }
+        if shown.is_empty() {
+            return;
+        }
+        if solid.is_empty() || self.clip.is_some_and(|clip| clip.mask.is_some()) {
+            solid = 0..0;
+        }
+        let pieces = around(&shown, &solid);
+        for piece in pieces.clone() {
+            if !piece.is_empty() {
+                self.cover(piece, y, state);
+            }
+        }
+        let Lines { coverage, band, .. } = state;
+        let ink = self.ink(band, y);
+        for piece in pieces {
+            if !piece.is_empty() {
+                self.paint_piece(&mut out[piece.clone()], piece.start, &coverage[piece], &ink);
+            }
+        }
+        self.paint_solid(&mut out[solid.clone()], solid.start, &ink);
+    }
+
+    fn cover(&self, piece: Range<usize>, y: usize, state: &mut Lines) {
+        state.coverage.resize(self.columns.len(), 1.0);
+        let coverage = &mut state.coverage[piece.clone()];
+        match &state.row {
+            Some(row) => row.copy(coverage, piece.start),
+            None => coverage.fill(1.0),
+        }
+        for (cut, (row, band)) in self.cuts.iter().zip(&mut state.cuts) {
+            row.cut(coverage, piece.start);
+            if let Some(sampler) = &cut.sampler {
+                let first = self.columns.start + piece.start - sampler.columns.start;
+                let line = sampler.line(band, y);
+                for (index, parts) in coverage.chunks_mut(LANES).enumerate() {
+                    let colors = line.colors(first + index * LANES);
+                    parts.iter_mut().zip(colors.as_chunks::<4>().0).for_each(|(part, color)| *part *= color[3]);
                 }
-                coverage[..from].fill(0.0);
-                coverage[from + shown.len()..].fill(0.0);
-                for ((part, value), shade) in coverage[from..].iter_mut().zip(values).zip(shades.iter()) {
-                    *part *= value * shade[3];
-                }
-            } else {
-                coverage.iter_mut().zip(&row.values).for_each(|(part, value)| *part *= value);
             }
         }
         if let Some(clip) = self.clip {
@@ -314,59 +330,112 @@ impl Painter<'_> {
                 coverage.iter_mut().for_each(|part| *part = if *part > 1.0 / 512.0 { 1.0 } else { 0.0 });
             }
             if let Some(mask) = clip.mask {
-                let mask = &mask[y * self.width + columns.start..];
+                let mask = &mask[y * self.width + self.columns.start + piece.start..];
                 coverage.iter_mut().zip(mask).for_each(|(part, mask)| *part *= mask);
             }
         }
-        match &self.step.source {
-            Source::Ramp(ramp) => ramp.fill(colors, columns, y, self.step.opacity),
+    }
+
+    fn ink<'b>(&'b self, band: &'b mut Band, y: usize) -> Paint<'b> {
+        let color = match &self.step.source {
             Source::Picture(sampler) => {
-                if let Some(levels) = sampler.row(band, columns, y) {
-                    let is_whole = self.is_copied && coverage.iter().all(|&part| part == 1.0);
-                    if is_whole && (self.replaces || levels.iter().all(|level| level[3] == 255)) {
-                        out.copy_from_slice(levels.as_flattened());
-                        return;
-                    }
-                    for (out, &level) in colors.iter_mut().zip(levels) {
-                        *out = times(color(level), self.step.opacity);
-                    }
-                } else {
-                    sampler.fill(colors, columns, y, self.step.opacity, coverage);
-                }
+                return Paint::Line(sampler.line(band, y), self.columns.start - sampler.columns.start);
             }
-            Source::Clear | Source::Color(_) => {}
-        }
-        let out = out.as_chunks_mut::<4>().0;
-        if matches!(self.step.source, Source::Clear) {
-            return self.mix(out, colors, coverage, |_, _| [0.0; 4]);
-        }
-        match self.step.blend {
-            Blend::Normal => self.mix(out, colors, coverage, |color, under| {
-                let rest = 1.0 - color[3];
-                std::array::from_fn(|channel| color[channel] + under[channel] * rest)
-            }),
-            Blend::Copy => self.mix(out, colors, coverage, |color, _| color),
-            Blend::SoftLight => self.mix(out, colors, coverage, soft_light),
-            Blend::SourceIn => self.mix(out, colors, coverage, |color, under| times(color, under[3])),
-            Blend::DestinationIn => self.mix(out, colors, coverage, |color, under| times(under, color[3])),
-            Blend::DestinationOut => self.mix(out, colors, coverage, |color, under| times(under, 1.0 - color[3])),
-            Blend::Difference => self.mix(out, colors, coverage, difference),
+            Source::Ramp(ramp) if !ramp.is_level() => return Paint::Ramp(ramp, y),
+            Source::Ramp(ramp) => times(ramp.color(self.columns.start, y), self.step.opacity),
+            Source::Clear => [0.0; 4],
+            Source::Color(color) => times(*color, self.step.opacity),
+        };
+        if self.blend == Blend::Copy || self.blend == Blend::Normal && color[3] == 1.0 {
+            Paint::Plain(over_filled(levels(times(color, 255.0)), self.filled), same(color))
+        } else {
+            Paint::Color(same(color))
         }
     }
 
-    #[inline(always)]
-    fn mix(&self, out: &mut [Level], colors: &[Color], coverage: &[f32], blend: impl Fn(Color, Color) -> Color) {
-        for ((out, &source), &part) in out.iter_mut().zip(colors).zip(coverage) {
-            if let (true, Some(plain)) = (part == 1.0, self.plain) {
-                *out = plain;
-            } else if part > 0.0 {
-                let under = color(*out);
-                let blended = blend(source, under);
-                let mixed = if part < 1.0 { mix(under, blended, part) } else { blended };
-                *out = over_filled(levels(times(mixed, 255.0)), self.filled);
+    fn colors(&self, ink: &Paint, first: usize) -> Colors {
+        let colors = match ink {
+            Paint::Plain(_, colors) | Paint::Color(colors) => return *colors,
+            Paint::Ramp(ramp, y) => ramp.colors(self.columns.start + first, *y),
+            Paint::Line(line, left) => line.colors(left + first),
+        };
+        let opacity = self.step.opacity;
+        if opacity == 1.0 { colors } else { each(|index| colors[index] * opacity) }
+    }
+
+    fn paint_solid(&self, out: &mut [Level], first: usize, ink: &Paint) {
+        match ink {
+            Paint::Plain(level, _) => return out.fill(*level),
+            Paint::Line(Line::Levels(levels), left) if self.step.opacity == 1.0 => {
+                let levels = &levels[left + first..][..out.len()];
+                match self.blend {
+                    Blend::Normal => return put_over(out, levels, self.filled[3]),
+                    Blend::Copy if self.filled[3] == 0 => return out.copy_from_slice(levels),
+                    _ => {}
+                }
             }
+            _ => {}
+        }
+        in_blocks(out, |index, block| {
+            let source = self.colors(ink, first + index);
+            let mixed = if self.blend == Blend::Copy { source } else { self.blended(&source, &colors(block)) };
+            *block = rounded(&mixed).map(|level| over_filled(level, self.filled));
+        });
+    }
+
+    fn paint_piece(&self, out: &mut [Level], first: usize, coverage: &[f32], ink: &Paint) {
+        let count = out.len();
+        in_blocks(out, |index, block| {
+            let parts: [f32; LANES] = padded(&coverage[index..]);
+            let shown = LANES.min(count - index);
+            if parts[..shown].iter().all(|&part| part == 1.0) {
+                return self.paint_solid(&mut block[..shown], first + index, ink);
+            }
+            if !parts.iter().any(|&part| part > 0.0) {
+                return;
+            }
+            let (source, under) = (self.colors(ink, first + index), colors(block));
+            let blended = self.blended(&source, &under);
+            let shares = spread(&parts.map(|part| if part < 1.0 { part } else { 1.0 }));
+            let mixed = each(|index| under[index] * (1.0 - shares[index]) + blended[index] * shares[index]);
+            for ((out, level), part) in block.iter_mut().zip(rounded(&mixed)).zip(parts) {
+                *out = if part > 0.0 { over_filled(level, self.filled) } else { *out };
+            }
+        });
+    }
+
+    #[inline(always)]
+    fn blended(&self, source: &Colors, under: &Colors) -> Colors {
+        match self.blend {
+            Blend::Copy => *source,
+            Blend::Normal => over(source, under),
+            Blend::SourceIn => {
+                let alphas = alphas(under);
+                each(|index| source[index] * alphas[index])
+            }
+            Blend::DestinationIn => {
+                let alphas = alphas(source);
+                each(|index| under[index] * alphas[index])
+            }
+            Blend::DestinationOut => {
+                let alphas = alphas(source);
+                each(|index| under[index] * (1.0 - alphas[index]))
+            }
+            Blend::SoftLight => one_by_one(source, under, soft_light),
+            Blend::Difference => one_by_one(source, under, difference),
         }
     }
+}
+
+fn over_filled(level: Level, filled: Level) -> Level {
+    [level[0], level[1], level[2], level[3] | filled[3]]
+}
+
+fn one_by_one(source: &Colors, under: &Colors, blend: fn(Color, Color) -> Color) -> Colors {
+    let mut colors = [0.0; LANES * 4];
+    let pairs = source.as_chunks().0.iter().zip(under.as_chunks().0);
+    colors.as_chunks_mut().0.iter_mut().zip(pairs).for_each(|(color, (&source, &under))| *color = blend(source, under));
+    colors
 }
 
 fn difference(source: Color, under: Color) -> Color {

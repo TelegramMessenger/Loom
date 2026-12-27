@@ -100,6 +100,16 @@ fn inserted_element_moves_in_the_scene_and_the_retained_display() {
     page.show(&mut session, &mut Host, viewport).unwrap();
     assert!(session.instances().iter().all(|i| i.identity.0 != id));
     page.scene_at(Stage::at(3.5), viewport, Grid::default(), &mut scene);
+    let [exit] = scene.exits.samples.as_slice() else { panic!("expected a single departing group") };
+    assert!(exit.sinks);
+    assert_eq!(exit.id, id);
+    assert_eq!((exit.pose.opacity, exit.pose.scale, exit.pose.blur_radius), (1., 1., 0.));
+    assert!(scene.wake.is_some());
+    page.scene_at(Stage::at(4.), viewport, Grid::default(), &mut scene);
+    let [exit] = scene.exits.samples.as_slice() else { panic!("expected the same departing group") };
+    assert_eq!((exit.pose.opacity, exit.pose.scale, exit.pose.blur_radius), (0.5, 0.625, 3.));
+    page.scene_at(Stage::at(4.5), viewport, Grid::default(), &mut scene);
+    assert!(scene.exits.samples.is_empty());
     let mut retiring = loom_motion::retiring::Retiring::default();
     retiring.keep(
         loom_motion::exit_order::Leaving {

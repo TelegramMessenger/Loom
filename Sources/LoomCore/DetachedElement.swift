@@ -1,0 +1,67 @@
+import Foundation
+
+package struct LoomElementRow {
+    package let kind: NodeKind
+    package let properties: [(PropKey, Value)]
+
+    package init(kind: NodeKind, properties: [(PropKey, Value)]) {
+        self.kind = kind
+        self.properties = properties
+    }
+}
+
+extension Element {
+    private static let boxKeys: Set<PropKey> = [
+        .padding, .paddingH, .paddingV, .paddingTop, .paddingBottom, .paddingLeading, .paddingTrailing, .minWidth, .maxWidth, .minHeight, .maxHeight, .grow,
+        .background, .cornerRadius, .borderColor, .borderWidth, .opacity, .shadow, .offsetX, .offsetY, .scale, .scaleX, .scaleY, .rotation,
+    ]
+
+    package static func detached(_ rows: [LoomElementRow], vectors: [LoomVector], contentOnly: Bool) -> (element: Element, ancestors: [Element])? {
+        var chain: [Element] = []
+        for (index, row) in rows.enumerated() {
+            let element = Element(node: 0, kind: row.kind, scope: LocalScope.make(capacity: 0))
+            element.updateStyle { style in
+                for (key, value) in row.properties where !(contentOnly && index == 0 && boxKeys.contains(key)) {
+                    switch key {
+                    case .binding:
+                        style.apply(.value, value)
+                        if row.kind == .text || row.kind.isFieldInput { style.apply(.text, value) }
+                    case .svg:
+                        style.vector = value.asInt.flatMap { vectors.indices.contains($0) ? vectors[$0] : nil }
+                    default: style.apply(key, value)
+                    }
+                }
+            }
+            if let child = chain.last {
+                element.children = [child]
+                child.parent = element
+            }
+            chain.append(element)
+        }
+        guard let element = chain.first else { return nil }
+        return (element, Array(chain.dropFirst()))
+    }
+
+    private static let glassKeys: Set<PropKey> = [.backdrop, .cornerRadius, .corners, .pathData]
+
+    package static func detachedGlass(_ rows: [LoomElementRow]) -> Element? {
+        guard let row = rows.first else { return nil }
+        return detached([LoomElementRow(kind: .zstack, properties: row.properties.filter { glassKeys.contains($0.0) })], vectors: [], contentOnly: false)?.element
+    }
+
+    package func place(_ size: CGSize) {
+        frame = CGRect(origin: .zero, size: size)
+        needsLayout = false
+        subtreeNeedsLayout = false
+    }
+}
+
+extension Document {
+    package func withoutBehaviour() -> Document {
+        var copy = self
+        copy.actions = actions.map { _ in Action(ops: []) }
+        copy.handlers = []
+        copy.sources = []
+        return copy
+    }
+}

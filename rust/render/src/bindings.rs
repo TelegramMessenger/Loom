@@ -54,6 +54,9 @@ impl Prepared<'_> {
 }
 
 impl Bindings for Prepared<'_> {
+    fn mask_image(&self, operand: u32) -> Option<&crate::page_images::ImageAsset> {
+        self.image_rows?.0.masks.get(&operand)
+    }
     fn segment_icon(&self, element: u32, tab: usize, index: usize) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.segment_icons.get(&(element, tab, index))
     }

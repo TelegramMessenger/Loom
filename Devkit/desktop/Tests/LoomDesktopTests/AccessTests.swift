@@ -70,6 +70,9 @@ final class AccessTests: ScreenTestCase {
         screen.runtime.set("off", .bool(true))
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(offering(), ["Song", "A", "B"])
+        let row = try open("ScrollView { HStack { Text(\"Copy\").onTap { }.accessibility(\"Copy\", role: \"menuItem\") }.id(\"menu.0\") }")
+        row.speak(row.element(withId: "menu.0"))
+        XCTAssertEqual(row.accessNodes().filter(\.focused).map(\.label), ["Copy"])
     }
 
     func testAKeyEntryIsDescribedByItsGivenValue() throws {

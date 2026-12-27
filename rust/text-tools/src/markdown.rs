@@ -40,15 +40,61 @@ pub fn needs_parsing(text: &str, bold: bool) -> bool {
 pub enum MarkdownSearch {
     #[default]
     Standard,
+    Unicode15,
     Unicode16,
     Unicode17,
 }
 
 impl MarkdownSearch {
     fn joins(self, letter: char) -> bool {
-        match (self, letter as u32) {
+        let search = match self {
+            Self::Standard if cfg!(target_vendor = "apple") => Self::Unicode16,
+            Self::Standard => Self::Unicode15,
+            other => other,
+        };
+        match (search, letter as u32) {
+            (Self::Unicode15, 0x1171E) => true,
             (
-                Self::Unicode16,
+                Self::Unicode15,
+                0x897
+                | 0xCC0
+                | 0xCC7..=0xCC8
+                | 0xCCA..=0xCCB
+                | 0x1715
+                | 0x1734
+                | 0x1B3B
+                | 0x1B3D
+                | 0x1B43..=0x1B44
+                | 0x1BAA
+                | 0x1BF2..=0x1BF3
+                | 0xA953
+                | 0xA9C0
+                | 0x10D69..=0x10D6D
+                | 0x10EFC
+                | 0x111C0
+                | 0x11235
+                | 0x1134D
+                | 0x113B8
+                | 0x113BB..=0x113C0
+                | 0x113C2
+                | 0x113C5
+                | 0x113C7..=0x113C9
+                | 0x113CE..=0x113D0
+                | 0x113D2
+                | 0x113E1..=0x113E2
+                | 0x116B6
+                | 0x1193D
+                | 0x11F41
+                | 0x11F5A
+                | 0x1611E..=0x16129
+                | 0x1612D..=0x1612F
+                | 0x16FF0..=0x16FF1
+                | 0x1D166
+                | 0x1D16D
+                | 0x1E5EE..=0x1E5EF,
+            ) => false,
+            (
+                Self::Unicode15 | Self::Unicode16,
                 0x1ACF..=0x1ADD
                 | 0x1AE0..=0x1AEB
                 | 0x10EFA..=0x10EFB

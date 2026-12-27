@@ -170,7 +170,7 @@ final class PasteboardTransferTests: XCTestCase {
         let limits: [(PlatformPasteboardType, Format, Int)] = [
             (.string, .text, 4 << 20), (.html, .named("HTML Format"), 4 << 20), (.rtf, .named("Rich Text Format"), 4 << 20), (.fileURL, .files, 4 << 20),
             (telegramText, .telegramText, 4 << 20), (.url, .url, 128 << 10), (.png, .png, 64 << 20), (.pdf, .named("Portable Document Format"), 64 << 20),
-            (.png, .bitmapV5, 64 << 20),
+            (.png, .bitmap, 128 << 20), (.png, .bitmapV5, 128 << 20),
         ]
         for (type, format, limit) in limits {
             XCTAssertEqual(format.limit, limit)
@@ -180,7 +180,6 @@ final class PasteboardTransferTests: XCTestCase {
         }
         XCTAssertEqual(owner.reads, 0)
         XCTAssertEqual(Format.png.limit, WindowsClipboardCodec.maxPayloadBytes)
-        XCTAssertEqual(Format.bitmap.limit, WindowsClipboardCodec.maxPayloadBytes)
         owner.reportedSize = nil
         XCTAssertTrue(reader.copy("before"))
         XCTAssertFalse(reader.setString(String(repeating: "a", count: 2 << 20), forType: .string))

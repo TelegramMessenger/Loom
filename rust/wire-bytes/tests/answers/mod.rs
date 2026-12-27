@@ -72,8 +72,7 @@ impl Walker<'_> {
     }
 }
 
-fn walk(bytes: &[u8], options: i64) -> Option<Vec<u8>> {
-    let scanner = Scanner::new(bytes, options & 16 != 0);
+fn walk(scanner: Scanner<'_>, options: i64) -> Option<Vec<u8>> {
     let mut walker = Walker {
         scanner,
         options,
@@ -110,7 +109,14 @@ pub fn answer(kind: u8, option: i64, bytes: &[u8]) -> Option<Vec<u8>> {
         b't' => std::str::from_utf8(bytes)
             .ok()
             .map(|text| text.as_bytes().to_vec()),
-        b'j' => walk(bytes, option),
+        b'j' => {
+            let skip_bom = option & 16 != 0;
+            let result = walk(Scanner::new(bytes, skip_bom), option);
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                assert_eq!(walk(Scanner::from_text(text, skip_bom), option), result);
+            }
+            result
+        }
         b'c' => {
             let mut sums = crc32(bytes).to_le_bytes().to_vec();
             sums.extend_from_slice(&adler32(bytes).to_le_bytes());
