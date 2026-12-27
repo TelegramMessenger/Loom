@@ -45,6 +45,7 @@ pub struct Source {
     host: Host,
     parent: Host,
     parent_origin: [f64; 2],
+    pub scales: Vec<(Range<usize>, ExitScale)>,
     pub fades: Vec<(Range<usize>, ExitOpacity)>,
     pub colors: Vec<(Range<usize>, ExitColor)>,
     pub matched: Vec<(Range<usize>, u32)>,
@@ -204,16 +205,14 @@ impl PageLayout {
         !self.entrances.styles.is_empty() || self.structural_animation > 0. || self.animates
     }
 
-    fn exit_scale(&self, command: &Command, element: u32, time: f64) -> Option<ExitScale> {
+    fn exit_scale(&self, command: &Command, element: u32, time: f64, fill: Option<Frame>) -> Option<ExitScale> {
         if self.movers.motions.is_empty() {
             return None;
         }
-        let Step::Group {
-            effect: Effect::Transform(t),
-            ..
-        } = command.step
-        else {
-            return None;
+        let t = match command.step {
+            Step::Group { effect: Effect::Transform(t), .. } => t,
+            Step::Fill { .. } if fill.is_some() => Affine::moved(0., 0.),
+            _ => return None,
         };
         if command.element != element
             || t.a <= 0.
@@ -234,13 +233,14 @@ impl PageLayout {
         {
             return None;
         }
-        let node = self.layout.tree.n(element);
-        let (frame, [x, y]) = (node.frame, self.content_origin(node.parent, true));
-        let center = [
-            t.tx + t.a * (x + frame.x + frame.width / 2.),
-            t.ty + t.d * (y + frame.y + frame.height / 2.),
-        ];
-        ExitScale::capture(track, time, center)
+        let [cx, cy] = if let Some(frame) = fill {
+            self.pivot(element, frame)
+        } else {
+            let node = self.layout.tree.n(element);
+            let (frame, [x, y]) = (node.frame, self.content_origin(node.parent, true));
+            [x + frame.x + frame.width / 2., y + frame.y + frame.height / 2.]
+        };
+        ExitScale::capture(track, time, [t.tx + t.a * cx, t.ty + t.d * cy])
     }
 
     fn exit_geometry(&self, element: u32, frame: Frame, commands: &[Command], departure: &Departure) -> Option<Box<ExitPlacement>> {
@@ -748,6 +748,11 @@ impl ExitGroups {
                     open.clear();
                     continue;
                 }
+                let scaling = commands.get(start..at).and_then(|steps| {
+                    let ([fill] | [_, fill]) = steps else { return None };
+                    let Step::Fill { shell, .. } = fill.step else { return None };
+                    page.exit_scale(command, fill.element, now, Some(shell.frame))
+                });
                 let fade = commands
                     .get(start..at)
                     .and_then(|steps| page.exit_fade(steps, now))
@@ -758,6 +763,9 @@ impl ExitGroups {
                 for (_, source) in &open {
                     if let Some(source) = source.and_then(|index| self.sources.get_mut(index)) {
                         source.end = at;
+                        if command.element != source.element && let Some(scale) = &scaling {
+                            source.scales.push((start..at, scale.clone()));
+                        }
                         source.fades.extend(fade.clone());
                         source.colors.extend(color.clone());
                         if let Some(matched) = page.matched_owner(command.element, source.element) {
@@ -768,6 +776,9 @@ impl ExitGroups {
                 for &element in chain.iter().rev().skip(kept) {
                     let index = self.source(page, element, commands, (first, keeper), start..at, now);
                     if let Some(source) = index.and_then(|index| self.sources.get_mut(index)) {
+                        if command.element != source.element && let Some(scale) = &scaling {
+                            source.scales.push((start..at, scale.clone()));
+                        }
                         source.fades.extend(fade.clone());
                         source.colors.extend(color.clone());
                         if let Some(matched) = page.matched_owner(command.element, source.element) {
@@ -871,12 +882,13 @@ impl ExitGroups {
             None
         };
         self.sources.push(Source {
-            scale: page.exit_scale(steps.first()?, element, now),
+            scale: page.exit_scale(steps.first()?, element, now, None),
             motion,
             scope,
             host,
             parent,
             parent_origin,
+            scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),
             matched: Vec::new(),
