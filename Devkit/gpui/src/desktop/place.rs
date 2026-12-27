@@ -8,7 +8,7 @@ use gpui::{
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -33,7 +33,6 @@ struct Start {
     place: Option<LoomWindowPlace>,
     in_content: bool,
     buttons: Option<Point<Pixels>>,
-    floats: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -65,6 +64,7 @@ thread_local! {
     static MOVED: Cell<Option<extern "C" fn(f32, f32)>> = const { Cell::new(None) };
     static WORK_AREA: Cell<Option<extern "C" fn(u32, LoomWindowPlace)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
+    static FLOATS: RefCell<HashSet<u32>> = RefCell::default();
     static MOVES: RefCell<HashMap<u32, LoomWindowPlace>> = RefCell::default();
     static SCALES: RefCell<HashMap<u32, f32>> = RefCell::default();
     static AREAS: RefCell<HashMap<u32, Area>> = RefCell::default();
@@ -232,7 +232,7 @@ fn is_wayland(_: &Window) -> bool {
 }
 
 pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
-    let start = STARTS.with_borrow_mut(|starts| if starts.get(&id)?.floats || wm::is_bare(id) { starts.remove(&id) } else { None })?;
+    let start = STARTS.with_borrow_mut(|starts| if floats(id) || wm::is_bare(id) { starts.remove(&id) } else { None })?;
     let place = start.place.unwrap_or_default();
     let frame = LoomWindowPlace { width: place.width.max(1.), height: place.height.max(1.), ..place }.frame()?;
     if wm::is_bare(id) {
@@ -248,6 +248,10 @@ pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
         Some((parent, origin, scale, true)) => (frame, anchored(frame, parent, origin, scale)),
         _ => (frame, WindowKind::PopUp),
     })
+}
+
+pub fn floats(id: u32) -> bool {
+    FLOATS.with_borrow(|floats| floats.contains(&id))
 }
 
 pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>, Option<DisplayId>) {
@@ -303,6 +307,7 @@ pub fn closed(id: u32) {
     AREAS.with_borrow_mut(|areas| areas.remove(&id));
     SCALES.with_borrow_mut(|scales| scales.remove(&id));
     STARTS.with_borrow_mut(|starts| starts.remove(&id));
+    FLOATS.with_borrow_mut(|floats| floats.remove(&id));
 }
 
 #[cfg(target_os = "linux")]
@@ -424,7 +429,8 @@ pub fn loom_host_place_window(id: u32, place: LoomWindowPlace) {
 #[ffi_export]
 pub fn loom_host_float_window(id: u32) {
     if !panes::is_open(id) {
-        STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().floats = true);
+        STARTS.with_borrow_mut(|starts| _ = starts.entry(id).or_default());
+        FLOATS.with_borrow_mut(|floats| floats.insert(id));
     }
 }
 
