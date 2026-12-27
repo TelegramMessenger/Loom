@@ -111,6 +111,7 @@ pub(super) struct Source {
     id: u64,
     items: Range<usize>,
     skip: Vec<usize>,
+    drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
     shadow_alphas: std::collections::BTreeMap<usize, f64>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
     colors: Vec<(Range<usize>, drawing::ExitColor)>,
@@ -229,12 +230,13 @@ pub(super) fn walk(
         };
         let waves = batch.waves.iter().filter(is_drawn).copied().collect();
         let skip = batch.exit_skips.iter().copied().filter(|at| (start..end).contains(at)).collect();
+        let drops = batch.exit_drops.range(start..end).map(|(&at, &drop)| (at - start, drop)).collect();
         let shadow_alphas = batch.exit_shadows.range(start..end)
             .map(|(&at, &alpha)| (at - start, alpha))
             .collect();
         batch.sources.push(Source {
             waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end,
-            arrivals, skip, shadow_alphas, fades, colors, matched, saved: None,
+            arrivals, skip, drops, shadow_alphas, fades, colors, matched, saved: None,
         });
     }
     Ok(())
@@ -470,18 +472,19 @@ impl Groups {
                         let bytes = lens.program_at(opacity, scale, by).ok_or(Error::Effect)?;
                         crate::desktop::glass::loom_glass(bytes.as_slice().into());
                     }
-                    stage(|s| {
-                        let repositions = scales || geometry.is_some();
-                        let seen = s.visible_clip(None).filter(|_| repositions);
-                        if repositions && seen.is_none() {
-                            return Ok(());
-                        }
-                        let has_skipped = !scene.exits.skipped.is_empty()
-                            && !source.matched.is_empty()
-                            && scene.exits.skipped.iter().any(|&(id, _)| id == sample.id);
-                        let mut fades = source.fades.iter().peekable();
-                        let mut arrivals = source.arrivals.iter().peekable();
-                        for local in 0..=items.len() {
+                    let repositions = scales || geometry.is_some();
+                    let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions);
+                    if repositions && seen.is_none() {
+                        return Ok(());
+                    }
+                    let has_skipped = !scene.exits.skipped.is_empty()
+                        && !source.matched.is_empty()
+                        && scene.exits.skipped.iter().any(|&(id, _)| id == sample.id);
+                    let mut fades = source.fades.iter().peekable();
+                    let mut arrivals = source.arrivals.iter().peekable();
+                    let mut remaining = 0..=items.len();
+                    while let Some((drop, factor, clip, curve)) = stage(|s| {
+                        for local in remaining.by_ref() {
                             while let Some((_, child)) = arrivals.next_if(|(at, _)| *at == local) {
                                 child.replay(&mut s.frame, sample.time, opacity, scale, by)?;
                             }
@@ -498,14 +501,30 @@ impl Groups {
                             {
                                 continue;
                             }
+                            while fades.peek().is_some_and(|(span, _)| span.end <= index) {
+                                fades.next();
+                            }
+                            let fade = fades
+                                .peek()
+                                .filter(|(span, _)| span.contains(&index))
+                                .map_or(1., |(_, track)| f64::from(track.factor(sample.time)));
+                            let masks_only = masks.iter().any(|part| part.contains(&local));
+                            if scale != 1. && matches!(item.shape, Shape::Backdrop(_))
+                                && let Some(drop) = source.drops.get(&local)
+                                && let Some(seen) = &seen
+                                && s.fades_part_by_part()
+                            {
+                                let place = |v: f32, axis: usize| (f64::from(v) * scale + by[axis]) as f32;
+                                let clip = stretched(&item.clip, scale, place).intersect(seen);
+                                let factor = if masks_only { 1. } else { fade * opacity };
+                                return Ok(Some((*drop, factor, clip, item.curve)));
+                            }
                             let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default())?;
                             match moved.iter().find(|(at, _)| *at == index) {
                                 Some((_, Some(outline))) => redraw(&mut shape, outline),
                                 Some((_, None)) => continue,
                                 None => {}
                             }
-                            let local = index - source.items.start;
-                            let masks_only = masks.iter().any(|part| part.contains(&local));
                             if !masks_only && let Some((_, track)) = source.colors.iter().find(|(span, _)| span.contains(&index)) {
                                 recolor(&mut shape, |alpha| track.at(sample.time, alpha));
                             }
@@ -525,13 +544,6 @@ impl Groups {
                                 place(&mut image.bounds);
                                 place(&mut image.image);
                             }
-                            while fades.peek().is_some_and(|(span, _)| span.end <= index) {
-                                fades.next();
-                            }
-                            let fade = fades
-                                .peek()
-                                .filter(|(span, _)| span.contains(&index))
-                                .map_or(1., |(_, track)| f64::from(track.factor(sample.time)));
                             if let Shape::Glass(ref mut glass) = shape {
                                 let factor = opacity * fade;
                                 if factor != 1. || scales {
@@ -564,8 +576,21 @@ impl Groups {
                                 curve: item.curve,
                             });
                         }
-                        Ok::<_, Error>(())
-                    })
+                        Ok::<_, Error>(None)
+                    })? {
+                        let (at, pending) = stage(|s| (s.frame.items.len(), std::mem::replace(&mut s.curve, curve)));
+                        let drawn = drop.replay(scale, by, factor);
+                        stage(|s| {
+                            s.curve = pending;
+                            if let Some(item) = s.frame.items.get_mut(at) {
+                                item.clip = clip;
+                            }
+                        });
+                        if !drawn {
+                            return Err(Error::Effect);
+                        }
+                    }
+                    Ok(())
                 };
                 if !transformed && !frosted && pose.opacity != 1. && super::layer::loom_fade_begin() {
                     replay(1.)?;
@@ -1020,6 +1045,7 @@ mod tests {
             items: 1..2,
             skip: Vec::new(),
             arrivals: Vec::new(),
+            drops: Default::default(),
             shadow_alphas: Default::default(),
             fades: Vec::new(),
             colors: Vec::new(),
@@ -1059,6 +1085,7 @@ mod tests {
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
             arrivals: Vec::new(),
+            drops: Default::default(),
             shadow_alphas: Default::default(),
             joined: Vec::new(),
             id: 42,
@@ -1119,6 +1146,79 @@ mod tests {
     }
 
     #[test]
+    fn a_leaving_backdrop_rounds_blur_only_after_scaling() {
+        use super::super::super as host;
+        use super::super::{BoxShape, DisplayList, Stage, rect, scene_batch::Frost};
+        use crate::desktop::{
+            backdrop::{LoomBackdrop, loom_backdrop},
+            glass::{loom_glass_supported, set_window_effects},
+            media::tests::exclusive,
+        };
+        let _guard = exclusive();
+        let effects = loom_glass_supported();
+        set_window_effects(true);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        let viewport = rect(0., 0., 64., 64.);
+        let frame = Frame { x: 0., y: 0., width: 40., height: 40. };
+        let blur = 12.0_f64;
+        let scale = 0.9_f64;
+        let look = LoomBackdrop { blur: blur as f32, saturation: 1., opacity: 1., ..Default::default() };
+        host::begin(viewport, 1.);
+        assert!(loom_backdrop(0., 0., 40., 40., 0., 0., 0., 0., look, (&[][..]).into()));
+        let recorded = host::end().frame.clone().unwrap();
+        let own = BoxShape { frame, radii: [0.; 4], smooth: false };
+        let source = Source {
+            id: 42,
+            items: 0..1,
+            drops: [(0, Frost { own, look, blur, edge: 0. })].into(),
+            waves: Vec::new(),
+            scroll_snap: [0.; 2],
+            lenses: Vec::new(),
+            joined: Vec::new(),
+            skip: Vec::new(),
+            arrivals: Vec::new(),
+            shadow_alphas: Default::default(),
+            fades: Vec::new(),
+            colors: Vec::new(),
+            matched: Vec::new(),
+            saved: None,
+        };
+        let groups = Groups { previous: vec![(source, recorded)] };
+        let mut scene = drawing::Scene::default();
+        scene.exits.samples.push(drawing::ExitSample {
+            id: 42,
+            scope: None,
+            host: None,
+            before: None,
+            sinks: false,
+            frame,
+            pose: loom_render::motion::element_transition::Pose {
+                offset: loom_render::motion::Point { x: 0., y: 0. },
+                scale,
+                opacity: 0.5,
+                blur_radius: 0.,
+                blur_own: 0.,
+            },
+            zoom: None,
+            geometry: None,
+            time: 0.05,
+        });
+        host::begin(viewport, 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        groups.draw(&scene, &mut batch, false, None, |_| true).unwrap();
+        let direct = LoomBackdrop { blur: (blur * scale) as f32, opacity: 0.5, ..look };
+        assert!(loom_backdrop(2., 2., 36., 36., 0., 0., 0., 0., direct, (&[][..]).into()));
+        let built = host::end();
+        host::swap(&mut local);
+        set_window_effects(effects);
+        let [replayed, expected] = built.items() else { panic!("expected two backdrops") };
+        let (Shape::Backdrop(a), Shape::Backdrop(b)) = (&replayed.shape, &expected.shape) else { panic!("expected backdrops") };
+        assert_eq!(a.bounds, b.bounds);
+        assert!(a == b);
+    }
+
+    #[test]
     fn skipped_hosted_media_items_are_not_replayed() {
         replay_quad(0., 0., 1.);
     }
@@ -1171,6 +1271,7 @@ mod tests {
                     items: 0..2,
                     skip: vec![1],
                     arrivals: Vec::new(),
+                    drops: Default::default(),
                     shadow_alphas: Default::default(),
                     fades: Vec::new(),
                     colors: Vec::new(),
