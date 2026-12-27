@@ -27,14 +27,13 @@ struct Heavy {
         if !times.isEmpty { print("swift", times[0], times[times.count / 2], times[times.count - 1]) }
     }
 
-    mutating func run() -> Data {
+    mutating func run() {
         let parts = name.split(separator: "-").map(String.init)
         switch parts[0] {
         case "box", "gauss", "light": blur(parts[0], parts[1], Double(parts[2])!)
         case "shapes": shapes()
         default: picture()
         }
-        return cases.output.data
     }
 
     private mutating func blur(_ kind: String, _ size: String, _ radius: Double) {
@@ -128,20 +127,18 @@ struct Heavy {
         for step in drawing.steps { if case let .image(image, _, _) = step.content { grids[ObjectIdentifier(image)] = LoomPixelGrid(image) } }
         func painted() -> LoomSoftwarePicture { LoomSoftwarePicture(drawing, grid: { grids[ObjectIdentifier($0)] })! }
         measure { _ = painted() }
-        cases.add(drawing, painted())
+        cases.answers.add(name, painted().pixels)
     }
 
     private mutating func shapes() {
         let (width, height) = (1200, 800)
-        var program = PixelProgram(), shapes: [LoomShapeCoverage] = []
+        var shapes: [LoomShapeCoverage] = []
         for index in 0 ..< 40 {
             let rect = CGRect(x: Double(index % 8) * 140 + 3.3, y: Double(index / 8) * 150 + 5.7, width: 190, height: 160)
-            program.add(.identity)
-            program.add(index % 2 + 1, rect, .identity, radius: index % 2 == 1 ? 30 : nil)
             shapes.append(LoomShapeCoverage(index % 2 == 1 ? .roundedRect(rect, 30) : .ellipse(rect), transform: .identity)!)
         }
         func joined() -> [Float] { LoomShapeCoverage.joined(shapes, evenOdd: true, width: width, height: height) }
         measure { _ = joined() }
-        cases.add(joined: program, joined(), width, height, evenOdd: true)
+        cases.answers.add(name, joined())
     }
 }

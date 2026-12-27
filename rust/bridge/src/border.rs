@@ -2,7 +2,7 @@
 
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, charts, find, free,
-    radial, read, regex, spelling, text_tools,
+    pixels, radial, read, regex, spelling, text_tools,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -89,24 +89,57 @@ fn fill<I: Number, O: Number>(
 }
 
 fn fill_from_two<I: Number, J: Number, O: Number>(
-    (first, count): (*const I, usize),
-    (second, second_count): (*const J, usize),
-    (output, length): (*mut O, usize),
+    first: (*const I, usize),
+    second: (*const J, usize),
+    output: (*mut O, usize),
     work: impl FnOnce(&[I], &[J], &mut [O]) -> bool,
 ) -> u32 {
+    let none = NonNull::<u8>::dangling().as_ptr().cast_const();
+    let work = |first: &[I], second: &[J], _: &[u8], output: &mut [O]| work(first, second, output);
+    pass(first, second, (none, 0), output, true, work)
+}
+
+fn change<I: Number, J: Number, K: Number, O: Number>(
+    first: (*const I, usize),
+    second: (*const J, usize),
+    third: (*const K, usize),
+    output: (*mut O, usize),
+    work: impl FnOnce(&[I], &[J], &[K], &mut [O]) -> bool,
+) -> u32 {
+    pass(first, second, third, output, false, work)
+}
+
+fn pass<I: Number, J: Number, K: Number, O: Number>(
+    (first, count): (*const I, usize),
+    (second, second_count): (*const J, usize),
+    (third, third_count): (*const K, usize),
+    (output, length): (*mut O, usize),
+    empties: bool,
+    work: impl FnOnce(&[I], &[J], &[K], &mut [O]) -> bool,
+) -> u32 {
     guard(FAILED, || {
-        if overlaps(first, count, output, length) || overlaps(second, second_count, output, length)
+        if overlaps(first, count, output, length)
+            || overlaps(second, second_count, output, length)
+            || overlaps(third, third_count, output, length)
         {
             return REFUSED;
         }
         lend(first, count, |first| {
             lend(second, second_count, |second| {
-                let Some((first, second)) = first.zip(second) else {
-                    return REFUSED;
-                };
-                lend_mut(output, length, |output| {
-                    let is_done = output.is_some_and(|output| work(first, second, output));
-                    if is_done { DONE } else { REFUSED }
+                lend(third, third_count, |third| {
+                    let (Some(first), Some(second), Some(third)) = (first, second, third) else {
+                        return REFUSED;
+                    };
+                    let finish = |output: Option<&mut [O]>| {
+                        let is_done =
+                            output.is_some_and(|output| work(first, second, third, output));
+                        if is_done { DONE } else { REFUSED }
+                    };
+                    if empties {
+                        lend_mut(output, length, finish)
+                    } else {
+                        lend_written(output, length, finish)
+                    }
                 })
             })
         })
@@ -742,6 +775,53 @@ extern "C" fn loom_radial_frames(
     })
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_draw(
+    program: *const f64,
+    count: usize,
+    images: *const u8,
+    image_length: usize,
+    mask: *const f32,
+    mask_count: usize,
+    pixels: *mut u8,
+    length: usize,
+) -> u32 {
+    change(
+        (program, count),
+        (images, image_length),
+        (mask, mask_count),
+        (pixels, length),
+        pixels::draw,
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_coverage(
+    program: *const f64,
+    count: usize,
+    mask: *const f32,
+    mask_count: usize,
+    values: *mut f32,
+    length: usize,
+) -> u32 {
+    fill_from_two(
+        (program, count),
+        (mask, mask_count),
+        (values, length),
+        pixels::coverage,
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_bounds(
+    path: *const f64,
+    count: usize,
+    bounds: *mut f64,
+    length: usize,
+) -> u32 {
+    fill(path, count, bounds, length, pixels::bounds)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -869,6 +949,50 @@ mod tests {
         let second = (start.wrapping_add(2).cast_const(), 2);
         assert_eq!(fill_from_two(free, second, (start, 2), add), DONE);
         assert_eq!(shared, [8, 0, 5, 6]);
+    }
+
+    #[test]
+    fn a_change_keeps_the_numbers_in_the_buffer() {
+        let (words, bytes, floats, mut shared) = ([1u16, 2], [3u8, 4], [0.5f32], [5u32, 6, 7]);
+        let start = shared.as_mut_ptr();
+        let add = |words: &[u16], bytes: &[u8], floats: &[f32], output: &mut [u32]| {
+            assert_ne!(bytes[0], 0, "a panic on purpose");
+            output[0] += u32::from(words[1]) + u32::from(bytes[1]);
+            output[0] = (output[0] as f32 * floats[0]) as u32;
+            floats.len() == 1
+        };
+        let (first, second, third) = (
+            (words.as_ptr(), 2),
+            (bytes.as_ptr(), 2),
+            (floats.as_ptr(), 1),
+        );
+        let output = (start, 2);
+        let overlap = start.cast_const().wrapping_add(1);
+        assert_eq!(
+            change((overlap.cast(), 2), second, third, output, add),
+            REFUSED
+        );
+        assert_eq!(
+            change(first, (overlap.cast(), 2), third, output, add),
+            REFUSED
+        );
+        assert_eq!(
+            change(first, second, (overlap.cast(), 1), output, add),
+            REFUSED
+        );
+        assert_eq!(change(first, second, (null(), 1), output, add), REFUSED);
+        assert_eq!(change(first, second, third, (null_mut(), 2), add), REFUSED);
+        assert_eq!(change(first, ([0].as_ptr(), 1), third, output, add), FAILED);
+        assert_eq!(shared, [5, 6, 7]);
+        let output = (shared.as_mut_ptr(), 2);
+        assert_eq!(change(first, second, third, output, add), DONE);
+        assert_eq!(shared, [5, 6, 7]);
+        let output = (shared.as_mut_ptr(), 2);
+        assert_eq!(
+            change(first, second, ([1.0].as_ptr(), 1), output, add),
+            DONE
+        );
+        assert_eq!(shared, [11, 6, 7]);
     }
 
     #[test]

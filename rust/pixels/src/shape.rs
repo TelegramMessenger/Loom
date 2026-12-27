@@ -17,6 +17,20 @@ pub(crate) struct Bounds {
     pub height: f64,
 }
 
+impl Bounds {
+    pub fn applying(&self, transform: &Place) -> [f64; 4] {
+        let corners = [
+            transform.point(self.min_x, self.min_y),
+            transform.point(self.max_x, self.min_y),
+            transform.point(self.min_x, self.max_y),
+            transform.point(self.max_x, self.max_y),
+        ];
+        let least = |axis: usize| corners.iter().fold(f64::INFINITY, |least, corner| least.min(corner[axis]));
+        let most = |axis: usize| corners.iter().fold(f64::NEG_INFINITY, |most, corner| most.max(corner[axis]));
+        [least(0), least(1), most(0), most(1)]
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
     pub a: f64,
@@ -512,11 +526,21 @@ fn share(x: usize, y: usize, holds: impl Fn(f64, f64) -> bool) -> f32 {
     hits as f32 / 64.0
 }
 
-pub(crate) fn joined(shapes: &[Shape], even_odd: bool, width: usize, height: usize) -> Vec<f32> {
+pub(crate) fn joined(shapes: &[Shape], even_odd: bool, width: usize, height: usize, values: &mut [f32]) {
+    values.fill(0.0);
     let shapes: Vec<&Shape> =
         shapes.iter().filter(|shape| !shape.columns(width).is_empty() && !shape.rows(height).is_empty()).collect();
+    if let [shape] = shapes[..] {
+        let columns = shape.columns(width);
+        let mut row = shape.row(&columns);
+        for y in shape.rows(height) {
+            shape.fill(&mut row, &columns, y);
+            values[y * width..][columns.clone()].copy_from_slice(&row.values);
+        }
+        return;
+    }
     let count = width * height;
-    let (mut whole, mut parts, mut values) = (vec![0i32; count], vec![0i32; count], vec![0.0f32; count]);
+    let (mut whole, mut parts) = (vec![0i32; count], vec![0i32; count]);
     for shape in &shapes {
         let columns = shape.columns(width);
         let mut row = shape.row(&columns);
@@ -553,5 +577,4 @@ pub(crate) fn joined(shapes: &[Shape], even_odd: bool, width: usize, height: usi
             values[index] = 1.0 - values[index];
         }
     }
-    values
 }

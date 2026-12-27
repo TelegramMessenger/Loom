@@ -1,6 +1,6 @@
 use loom_pixels::{
-    Area, Blur, Canvas, Cap, Clip, Element, Gradient, Image, Ink, Join, Look, Outline, Page, Pen, Place, Round, Spread,
-    blur, box_blur, bytes, coverage, draw, round_coverage,
+    Area, Blur, Canvas, Cap, Element, Gradient, Image, Ink, Join, Look, Outline, Pen, Place, Round, Spread, blur,
+    box_blur, bytes, round_coverage,
 };
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -315,37 +315,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let note = format!("{width}x{height} {look:?}");
                 tallies.entry("gaussian blur").or_default().check(index, Some(&source), &pixels, &expected, &note);
                 tallies.entry("floats to bytes").or_default().check(index, None, &bytes(&pixels), levels, &note);
-            }
-            3 => {
-                let [width, height, bytes_per_row, is_opaque, has_clip] = input.numbers().map(|number| number as usize);
-                let page = Page { width, height, bytes_per_row, is_opaque: is_opaque == 1 };
-                let [left, right, top, bottom, is_crisp, has_mask] = input.numbers().map(|number| number as usize);
-                let program = input.doubles();
-                let images = input.images();
-                let mask = input.floats();
-                let clip = Clip {
-                    columns: left..right,
-                    rows: top..bottom,
-                    mask: (has_mask == 1).then_some(&mask),
-                    is_crisp: is_crisp == 1,
-                };
-                let (before, expected) = (input.bytes(), input.bytes());
-                let (pixels, result) = watch.time(|| {
-                    let mut pixels = before.to_vec();
-                    let result = draw(&mut pixels, &page, &program, &images, (has_clip == 1).then_some(&clip));
-                    (pixels, result)
-                });
-                let name = if has_clip == 1 { "clipped command" } else { "picture" };
-                let note = format!("{page:?} {result:?} {program:?}");
-                tallies.entry(name).or_default().check(index, Some(before), &pixels, expected, &note);
-            }
-            4 => {
-                let [width, height, even_odd] = input.numbers().map(|number| number as usize);
-                let (program, expected) = (input.doubles(), input.floats());
-                let values = watch.time(|| coverage(&program, width, height, even_odd == 1));
-                let values = values.map_err(|error| format!("{error:?}"))?;
-                let (note, empty) = (format!("{width}x{height} {even_odd} {program:?}"), vec![0.0; expected.len()]);
-                tallies.entry("joined shapes").or_default().check(index, Some(&empty), &values, &expected, &note);
             }
             kind @ (5 | 6) => {
                 let [left, top, width, height] = input.numbers();

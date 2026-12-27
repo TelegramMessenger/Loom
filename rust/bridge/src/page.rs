@@ -187,7 +187,12 @@ impl Measurements {
 
 impl AccessHost for Measurements {}
 impl Measurements {
-    fn measure(&mut self, item: TextItem<'_>, width: f64, style: Option<(Values<'_>, &[EvaluatedProperty])>) -> TextAnswer {
+    fn measure(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        style: Option<(Values<'_>, &[EvaluatedProperty])>,
+    ) -> TextAnswer {
         self.texts
             .get(item.text)
             .and_then(|sizes| sizes.get(&(item.instance, item.line_limit, width.to_bits())))
@@ -203,7 +208,6 @@ impl Measurements {
                 }
             })
     }
-
 }
 
 impl TextHost for Measurements {
@@ -211,7 +215,13 @@ impl TextHost for Measurements {
         self.measure(item, width, None)
     }
 
-    fn styled_text(&mut self, item: TextItem<'_>, width: f64, values: Values<'_>, props: &[EvaluatedProperty]) -> TextAnswer {
+    fn styled_text(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        values: Values<'_>,
+        props: &[EvaluatedProperty],
+    ) -> TextAnswer {
         self.measure(item, width, Some((values, props)))
     }
 
@@ -753,16 +763,45 @@ mod measurement_tests {
 
     #[test]
     fn text_request_keeps_its_font_after_the_instance_is_replaced() {
-        let hex = include_str!("../../runtime/tests/fixtures/looks.txt").lines().next().unwrap();
-        let bytes: Vec<_> = (0..hex.len()).step_by(2)
-            .map(|i| u8::from_str_radix(&hex[i..i+2], 16).unwrap()).collect();
-        let surface = surface(Input::List(&[64,32,0,1,1,0,0,0].map(Input::Int))).unwrap();
-        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Measurements::default()).unwrap();
+        let hex = include_str!("../../runtime/tests/fixtures/looks.txt")
+            .lines()
+            .next()
+            .unwrap();
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let surface = surface(Input::List(&[64, 32, 0, 1, 1, 0, 0, 0].map(Input::Int))).unwrap();
+        let page = Page::open_bytes(
+            &bytes,
+            Trust::App,
+            &[],
+            &[],
+            surface,
+            &mut Measurements::default(),
+        )
+        .unwrap();
         let snapshot = page.snapshot().unwrap();
-        let props = [EvaluatedProperty { key: 24, value: loom_runtime::model::Value::Int(14), action: None, binding: None }];
-        let mut metrics = Measurements { requests: Some(measurements::Requests::default()), ..Default::default() };
-        metrics.styled_text(TextItem { text: "row title", line_limit: 1, instance: u32::MAX },
-            120., snapshot.session.values(), &props);
+        let props = [EvaluatedProperty {
+            key: 24,
+            value: loom_runtime::model::Value::Int(14),
+            action: None,
+            binding: None,
+        }];
+        let mut metrics = Measurements {
+            requests: Some(measurements::Requests::default()),
+            ..Default::default()
+        };
+        metrics.styled_text(
+            TextItem {
+                text: "row title",
+                line_limit: 1,
+                instance: u32::MAX,
+            },
+            120.,
+            snapshot.session.values(),
+            &props,
+        );
         let bytes = metrics.requests.unwrap().encode(snapshot).unwrap();
         let mut expected = 1u32.to_le_bytes().to_vec();
         expected.extend(24u16.to_le_bytes());

@@ -72,9 +72,15 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     } else if let Some(image) = node.pixels.as_ref().filter(|_| event == 2) {
         (image.bgra.as_ptr(), image.bgra.len())
     } else if event == 2 && !node.operands.is_empty() {
-        (node.operands.as_ptr().cast(), node.operands.len() * size_of::<f64>())
+        (
+            node.operands.as_ptr().cast(),
+            node.operands.len() * size_of::<f64>(),
+        )
     } else if event == 2 && !node.stops.is_empty() {
-        (node.stops.as_ptr().cast(), node.stops.len() * size_of::<[f64; 5]>())
+        (
+            node.stops.as_ptr().cast(),
+            node.stops.len() * size_of::<[f64; 5]>(),
+        )
     } else if event == 2 && matches!(node.style.kind, 20 | 21) {
         (
             node.path.as_ptr().cast(),
@@ -472,9 +478,11 @@ impl Presenter {
                                 let stage = match filter {
                                     AlphaFilter::Morphology(radius) => [1., radius, 0., 0., 0., 0.],
                                     AlphaFilter::Blur(radius) => [2., radius, 0., 0., 0., 0.],
-                                    AlphaFilter::Matrix { gain, bias, rgb: [r, g, b] } => {
-                                        [3., gain, bias, r, g, b]
-                                    }
+                                    AlphaFilter::Matrix {
+                                        gain,
+                                        bias,
+                                        rgb: [r, g, b],
+                                    } => [3., gain, bias, r, g, b],
                                     AlphaFilter::Clamp => [4., 0., 0., 0., 0., 0.],
                                 };
                                 node.operands.extend(stage);
@@ -631,11 +639,18 @@ impl Presenter {
                         }
                     }
                 }
-                Step::Control { kind: loom_runtime::layout::tree::Kind::Scene3D, frame } => {
-                    let picture = self.pictures.images().iter().find(|p| p.instance == cmd.instance)?;
+                Step::Control {
+                    kind: loom_runtime::layout::tree::Kind::Scene3D,
+                    frame,
+                } => {
+                    let picture = self
+                        .pictures
+                        .images()
+                        .iter()
+                        .find(|p| p.instance == cmd.instance)?;
                     style.kind = 32;
                     style.rect(frame);
-                    style.args[..2].copy_from_slice(&[picture.width as f64,picture.height as f64]);
+                    style.args[..2].copy_from_slice(&[picture.width as f64, picture.height as f64]);
                     node.rgba = Some(picture.pixels.clone());
                 }
                 Step::Control { kind, frame } => {
@@ -749,13 +764,24 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         let name = if !state.reason.is_empty() {
             std::mem::take(&mut state.reason)
         } else if let Some((index, element, instance)) = command {
-            format!("Invalid display operands in command {index} at element {element}, instance {instance}")
+            format!(
+                "Invalid display operands in command {index} at element {element}, instance {instance}"
+            )
         } else if snapshot.is_none() {
             "Rust page snapshot unavailable".into()
         } else {
             "Display surface unavailable".into()
         };
-        send(sink, ctx, 7, 0, &Node { name, ..Node::default() });
+        send(
+            sink,
+            ctx,
+            7,
+            0,
+            &Node {
+                name,
+                ..Node::default()
+            },
+        );
         return None;
     };
     let Some(next) = next else { return Some(0) };

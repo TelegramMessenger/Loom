@@ -5,11 +5,12 @@ mod charts;
 mod mac_display;
 mod page;
 pub use page::with_page_snapshot;
+mod pixels;
 mod radial;
 mod regex;
 mod spelling;
-mod vectors;
 mod text_tools;
+mod vectors;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};

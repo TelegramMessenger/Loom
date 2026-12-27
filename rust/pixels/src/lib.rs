@@ -25,7 +25,7 @@ pub use grid::Image;
 pub use ink::{Ink, Outline};
 pub use layers::{Gradient, Look, Spread};
 pub use outline::{Cap, Element, Join, Pen, Point};
-pub use picture::{Clip, Page, coverage, draw};
+pub use picture::{Clip, Page, bounds, coverage, draw};
 pub use round::{Round, round_coverage};
 pub use runs::{Run, Runs};
 pub use shape::Place;

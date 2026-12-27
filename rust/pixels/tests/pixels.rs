@@ -1,4 +1,4 @@
-use loom_pixels::{Area, Canvas, Error, Image, Page, Runs, blur, box_blur, coverage, draw};
+use loom_pixels::{Area, Canvas, Error, Image, Page, Runs, blur, bounds, box_blur, coverage, draw};
 
 struct Dice(u64);
 
@@ -107,7 +107,8 @@ fn broken_programs_are_refused() {
         let program: Vec<f64> =
             (0..dice.next(60)).map(|_| numbers[dice.next(numbers.len()).min(dice.next(40))]).collect();
         let _ = draw(&mut pixels, &page, &program, &image, None);
-        let _ = coverage(&program, 4, 4, false);
+        let _ = coverage(&program, 4, 4, false, &mut [0.0; 16]);
+        let _ = bounds(&program);
     }
 }
 

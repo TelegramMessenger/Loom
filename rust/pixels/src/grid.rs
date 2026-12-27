@@ -159,3 +159,17 @@ fn lanczos(distance: f64) -> f64 {
         0.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::levels;
+
+    #[test]
+    fn levels_round_like_the_standard_library() {
+        for step in -40i16..=8240 {
+            let near = f32::from(step) / 32.0;
+            assert_eq!(levels([near; 4]), [near.round().clamp(0.0, 255.0) as u8; 4]);
+        }
+        assert_eq!(levels([f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 1e9]), [255, 0, 255, 255]);
+    }
+}
