@@ -2253,11 +2253,11 @@ final class TextLayer: LoomLayer {
     }
 
     private func updateEmoji(_ box: TextBox) {
-        guard !box.emojis.isEmpty else {
-            removeEmoji()
-            return
+        guard !box.emojis.isEmpty else { return removeEmoji() }
+        if self.emoji == nil, let renderer {
+            if renderer.emojiLayers == nil { renderer.emojiLayers = .weakObjects() }
+            renderer.emojiLayers?.add(self)
         }
-        if self.emoji == nil { renderer?.emojiLayers.add(self) }
         let emoji = self.emoji ?? LoomInlineEmoji()
         self.emoji = emoji
         if emoji.update(box.emojiRects(), at: TextLayer.origin(box, bounds: bounds, inset: inset, align: align), in: self, revealed: revealed, tint: box.hostInlineMediaTint ?? color,

@@ -126,7 +126,8 @@ pub(crate) struct Identities {
     known: Vec<Known>,
     keys: Vec<u8>,
     matched: usize,
-    moved: Option<HashMap<Address, Occurrences>>,
+    moved: HashMap<Address, Occurrences>,
+    indexed: bool,
     next: u64,
     left: usize,
     found: Option<u32>,
@@ -138,7 +139,8 @@ impl Identities {
             known: Vec::new(),
             keys: Vec::new(),
             matched: 0,
-            moved: None,
+            moved: HashMap::new(),
+            indexed: false,
             next,
             left: STATE_BYTES,
             found: None,
@@ -150,14 +152,34 @@ impl Identities {
     }
 
     pub(crate) fn skip(&mut self, from: usize, to: usize) {
-        if self.moved.is_none() && self.matched == from + 1 {
+        if !self.indexed && self.matched == from + 1 {
             self.matched = to;
         }
     }
 
-    pub(crate) fn resume(next: u64, prior: &[Instance], values: Values<'_>) -> Result<Self> {
-        let mut ids = Self::new(next);
-        ids.known.reserve_exact(prior.len());
+    pub(crate) fn recycle(mut self) -> Option<Self> {
+        if self.known.capacity() > 4096 || self.keys.capacity() > 65536 || self.moved.capacity() > 2048 {
+            return None;
+        }
+        self.known.clear();
+        self.keys.clear();
+        self.moved.clear();
+        self.indexed = false;
+        self.matched = 0;
+        self.found = None;
+        self.left = STATE_BYTES;
+        Some(self)
+    }
+
+    pub(crate) fn resume(
+        next: u64,
+        prior: &[Instance],
+        values: Values<'_>,
+        spare: Option<Self>,
+    ) -> Result<Self> {
+        let mut ids = spare.unwrap_or_else(|| Self::new(next));
+        ids.next = next;
+        ids.known.reserve(prior.len());
         let mut left = STATE_BYTES;
         for i in prior {
             let row = match i.row_key {
@@ -189,25 +211,25 @@ impl Identities {
     }
 
     fn moved(&mut self) -> &mut HashMap<Address, Occurrences> {
-        if self.moved.is_none() {
+        if !self.indexed {
             let rest = &self.known[self.matched..];
-            let mut moved = HashMap::<_, Occurrences>::with_capacity(rest.len());
+            self.moved.reserve(rest.len());
             for (at, known) in rest.iter().enumerate() {
                 let address = Address {
                     parent: known.parent.map(|p| p.1),
                     node: known.node,
                     row: self.row(known).map(<[u8]>::to_vec),
                 };
-                moved.entry(address).or_default().push((self.matched + at) as u32);
+                self.moved.entry(address).or_default().push((self.matched + at) as u32);
             }
-            self.moved = Some(moved);
+            self.indexed = true;
         }
-        self.moved.get_or_insert_default()
+        &mut self.moved
     }
 
     pub(crate) fn waiting(&self, parent: InstanceId, node: NodeId) -> Waiting {
         let mut rows = HashMap::new();
-        if self.moved.is_some() {
+        if self.indexed {
             return Waiting {
                 rows,
                 moved: Some((parent, node)),
@@ -248,7 +270,7 @@ impl Identities {
                 encode(values, key, &mut self.keys, &mut self.left, 0)?;
             }
             let row = i.row_key.map(|_| &self.keys[start..]);
-            let found = if self.moved.is_none()
+            let found = if !self.indexed
                 && let Some(known) = self.known.get(self.matched)
                 && known.node == i.node
                 && known.parent.map(|p| p.1) == parent
@@ -297,8 +319,7 @@ impl Waiting {
             };
             let count = ids
                 .moved
-                .as_ref()
-                .and_then(|moved| moved.get(&address))
+                .get(&address)
                 .map_or(0, |ids| {
                     usize::from(ids.first.is_some()) + ids.duplicates.len()
                 });
@@ -371,6 +392,7 @@ mod tests {
         };
         let mut seed = 7;
         let mut kept = 0;
+        let mut spare = None;
         for round in 0..4000 {
             let mut old = tree(&mut seed);
             let mut fresh = Identities::new(1);
@@ -394,7 +416,7 @@ mod tests {
                     .or_default()
                     .push_back(old[i].identity.0);
             }
-            let mut ids = Identities::resume(fresh.next(), &old, values).unwrap();
+            let mut ids = Identities::resume(fresh.next(), &old, values, spare).unwrap();
             let mut next = fresh.next();
             for i in 0..new.len() {
                 new[i].identity = InstanceId(0);
@@ -422,6 +444,7 @@ mod tests {
                 }
             }
             assert_eq!(ids.next(), next);
+            spare = ids.recycle();
         }
         assert!(kept > 10000);
     }

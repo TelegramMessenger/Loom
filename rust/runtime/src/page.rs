@@ -274,7 +274,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.layout.asks_for_more() || self.reports_at().is_some() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -304,7 +304,18 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
         }
+        if self.reports_at().is_some_and(|time| surface.now >= time) {
+            let report = TimedInput {
+                time: surface.now,
+                event: crate::controls::batch::Input::ReportSteps,
+            };
+            self.control(&[report], surface, host, |_, _, _| Tap::default())?;
+        }
         self.snapshot()
+    }
+
+    fn reports_at(&self) -> Option<f64> {
+        self.interaction.as_ref()?.controls.reports_at()
     }
 
     pub fn refresh_environment(
@@ -410,6 +421,16 @@ impl<'doc> Page<'doc> {
             if target.control.disabled || target.control.busy {
                 return Ok(false);
             }
+            let change = match change {
+                Change::Adjust { direction, .. } => {
+                    let id = target.identity;
+                    match state.controls.adjust(instance, id, direction) {
+                        Some(change) => change,
+                        None => return Ok(false),
+                    }
+                }
+                change => change,
+            };
             let captured = state.controls.capture_instances(self.session.instances());
             if !state
                 .actions
@@ -450,12 +471,36 @@ impl<'doc> Page<'doc> {
             return Err(Error::InvalidReference);
         }
         self.step(events, &[], surface, host)?;
+        self.control(inputs, surface, host, tap)?;
+        let changes = self
+            .interaction
+            .as_ref()
+            .ok_or(Error::PageFault)?
+            .controls
+            .changes();
+        Ok((self.snapshot()?, changes))
+    }
+
+    fn control(
+        &mut self,
+        inputs: &[TimedInput<'_>],
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
+    ) -> Result<()> {
         self.failed = true;
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
             let interaction = self.interaction.get_or_insert_with(Box::default);
             if interaction.revision != self.revision {
                 interaction.view.sync(&self.session, &mut self.layout)?;
                 interaction.revision = self.revision;
+            }
+            for choice in &mut interaction.view.choices {
+                choice.scroll(|instance| {
+                    let element = self.layout.element(instance as usize).unwrap_or_default();
+                    let scene = self.display.drawing();
+                    scene.map_or(0., |s| s.segment_offset(&self.layout, element))
+                });
             }
             let before = self.session.revision();
             let changed = self.session.project(|session| {
@@ -476,6 +521,11 @@ impl<'doc> Page<'doc> {
                 }
                 for &change in changes {
                     changed |= matches!(change, Change::Focus(_));
+                    if let Change::ScrollTitles { instance, offset } = change {
+                        let id = session.instances()[instance as usize].identity;
+                        self.display.scroll_titles(id, offset);
+                        changed = true;
+                    }
                     if let Change::RowSwipe(gesture) = change {
                         changed |= self.layout.track_row(gesture,session,host,surface.reduces_motion)?;
                     }
@@ -511,14 +561,7 @@ impl<'doc> Page<'doc> {
         }))
         .unwrap_or(Err(Error::PageFault));
         self.failed = result.is_err();
-        result?;
-        let changes = self
-            .interaction
-            .as_ref()
-            .ok_or(Error::PageFault)?
-            .controls
-            .changes();
-        Ok((self.snapshot()?, changes))
+        result
     }
 
     fn advance(

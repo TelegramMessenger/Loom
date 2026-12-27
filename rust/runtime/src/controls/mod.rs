@@ -7,6 +7,7 @@ pub mod caret;
 pub mod caret_places;
 pub mod chain;
 pub mod characters;
+pub mod choice;
 pub mod clipboard;
 pub mod code_entry;
 pub mod editing;

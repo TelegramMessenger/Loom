@@ -581,6 +581,61 @@ fn malformed_protocol_fuzzing_is_safe() {
 }
 
 #[test]
+fn step_matches_a_fresh_snapshot_when_a_sleeping_body_is_pushed() {
+    use loom_physics::math::V3;
+    use loom_physics::shapes::Geometry;
+    use loom_physics::world_types::{BodyDef, BodyType, WorldDef};
+    use WorldCommand::*;
+
+    let h = world_create(&[], Kernels::default()).unwrap();
+    let run = |commands| {
+        let mut bytes = Vec::new();
+        let status = world_exec_decoded(h, Ok(commands), |out| {
+            bytes.extend_from_slice(out);
+            LOOM_PHYSICS_OK
+        });
+        assert_eq!(status, LOOM_PHYSICS_OK);
+        bytes
+    };
+    run(vec![
+        SetDef(WorldDef {
+            enable_sleep: false,
+            ..WorldDef::default()
+        }),
+        SceneGround(10.0),
+    ]);
+    for (body, body_type) in [(1, BodyType::Kinematic), (2, BodyType::Dynamic)] {
+        run(vec![
+            CreateBody(BodyDef {
+                body_type,
+                position: V3::new(0.0, 5.0 + body as f32 * 0.9, 0.0),
+                ..BodyDef::default()
+            }),
+            AddShape {
+                body,
+                geometry: Geometry::Sphere { radius: 0.5 },
+                def: Default::default(),
+            },
+        ]);
+    }
+    let step = || Step {
+        dt: 1.0 / 60.0,
+        substeps: 4,
+        snapshot_flags: SNAP_ALL,
+    };
+    run(vec![
+        SetLinearVelocity {
+            body: 1,
+            velocity: V3::new(0.0, 0.3, 0.0),
+        },
+        step(),
+    ]);
+    run(vec![Sleep(2), step()]);
+    assert_eq!(run(vec![step()]), run(vec![GetSnapshot(SNAP_ALL)]));
+    assert_eq!(world_destroy(h), LOOM_PHYSICS_OK);
+}
+
+#[test]
 fn world_full_round_trip_and_queries() {
     let mut def = Enc::new();
     def.world_def_default();

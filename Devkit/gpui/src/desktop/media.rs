@@ -537,8 +537,11 @@ struct Store {
 }
 
 impl Store {
-    fn place(&mut self, media: Media) -> u32 {
-        let media = Media { stamp: next_stamp(), ..media };
+    fn place(&mut self, mut media: Media) -> u32 {
+        media.stamp = next_stamp();
+        if media.pixels.is_some() {
+            media.content = media.stamp;
+        }
         if let Some(id) = self.vacant.pop() {
             self.items[id as usize] = media;
             return id;
