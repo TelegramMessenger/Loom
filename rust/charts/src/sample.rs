@@ -294,6 +294,23 @@ impl Totals {
         found
     }
 
+    fn widest_pair(&mut self, data: &ChartData, range: Range<usize>) -> (Spread, usize, usize) {
+        if range.len() > BLOCK / 4 {
+            let Extrema { spread, low, high } = self.extrema(data, range, true);
+            return (spread, self.place(data, low, spread.low), self.place(data, high, spread.high));
+        }
+        let (mut spread, mut low, mut high) = (Spread::EMPTY, range.start, range.start);
+        for (index, &sum) in range.clone().zip(self.sums(data, range, CHUNK)) {
+            if sum < spread.low {
+                (spread.low, low) = (sum, index);
+            }
+            if sum > spread.high {
+                (spread.high, high) = (sum, index);
+            }
+        }
+        (spread, low, high)
+    }
+
     fn place(&mut self, data: &ChartData, part: Range<usize>, value: f64) -> usize {
         part.start + position(self.sums(data, part, 0), value)
     }
@@ -431,6 +448,7 @@ impl Stack {
         self.indices.push(window.start);
         let mut pair = 0;
         while pair < pairs {
+            let is_short = edge(pair + 1) - edge(pair) <= 2;
             self.edges.clear();
             self.edges.push(edge(pair));
             pair += 1;
@@ -443,21 +461,24 @@ impl Stack {
                 let end = if pair == pairs { window.end } else { edge(pair) };
                 let start = self.indices.get(self.scale.len()).map_or(self.edges[0], |index| *index);
                 self.totals.sums(data, start..end, 0);
-            } else {
-                let Extrema { spread, low, high } = self.totals.extrema(data, self.edges[0]..self.edges[1], true);
+            } else if !is_short {
+                let range = self.edges[0]..self.edges[1];
+                let (spread, low, high) = self.totals.widest_pair(data, range.clone());
                 if spread.high != spread.low {
-                    let (low, high) =
-                        (self.totals.place(data, low, spread.low), self.totals.place(data, high, spread.high));
-                    self.indices.extend(ordered(self.edges[0]..self.edges[1], spread, low, high));
+                    self.indices.extend(ordered(range, spread, low, high));
                     continue;
                 }
             }
-            self.totals.find_widest(data, &self.edges, normalized);
-            for (spread, edge) in self.totals.spreads.iter().zip(self.edges.windows(2)) {
-                let spread = spread.unwrap_or(Spread::EMPTY);
-                let part = &self.totals.widest[edge[0] - self.edges[0]..edge[1] - self.edges[0]];
-                let (low, high) = (edge[0] + position(part, spread.low), edge[0] + position(part, spread.high));
-                self.indices.extend(ordered(edge[0]..edge[1], spread, low, high));
+            if is_short {
+                self.indices.extend(self.edges.windows(2).flat_map(|edge| [edge[0], edge[1] - 1]));
+            } else {
+                self.totals.find_widest(data, &self.edges, normalized);
+                for (spread, edge) in self.totals.spreads.iter().zip(self.edges.windows(2)) {
+                    let spread = spread.unwrap_or(Spread::EMPTY);
+                    let part = &self.totals.widest[edge[0] - self.edges[0]..edge[1] - self.edges[0]];
+                    let (low, high) = (edge[0] + position(part, spread.low), edge[0] + position(part, spread.high));
+                    self.indices.extend(ordered(edge[0]..edge[1], spread, low, high));
+                }
             }
             if normalized {
                 self.keep_totals();
