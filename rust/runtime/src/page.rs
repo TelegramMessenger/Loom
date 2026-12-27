@@ -583,7 +583,7 @@ impl<'doc> Page<'doc> {
                 interaction.view.reduces_motion = surface.reduces_motion;
                 interaction.controls.reduces_motion = surface.reduces_motion;
                 let time = (!surface.reduces_motion).then_some(surface.now);
-                let changes = interaction.view.step(
+                interaction.view.step(
                     &mut interaction.controls,
                     &mut interaction.actions,
                     session,
@@ -591,6 +591,7 @@ impl<'doc> Page<'doc> {
                     inputs,
                     tap,
                 )?;
+                let changes = interaction.controls.changes();
                 let mut changed = interaction.view.row_dirty || before != session.revision();
                 for input in inputs {
                     if let crate::controls::batch::Input::Hover { point, .. } = input.event {
@@ -598,6 +599,7 @@ impl<'doc> Page<'doc> {
                     }
                 }
                 let mut redraws = false;
+                let mut chosen = Vec::new();
                 for &change in changes {
                     changed |= matches!(change, Change::Focus(_));
                     if let Change::TouchTitles { instance, touch } = change {
@@ -608,7 +610,12 @@ impl<'doc> Page<'doc> {
                         redraws = true;
                     }
                     if let Change::RowSwipe(gesture) = change {
-                        changed |= self.layout.track_row(gesture,session,host,surface.reduces_motion)?;
+                        let targets = interaction.view.targets();
+                        let busy = targets.get(gesture.instance as usize).is_none_or(|t| t.control.busy);
+                        let (moved, choice) =
+                            self.layout.track_row(gesture, session, host, busy, surface.reduces_motion)?;
+                        changed |= moved;
+                        chosen.extend(choice.map(Change::RevealOption));
                     }
                     if let Change::Scroll { instance, .. } = change {
                         let e = self
@@ -618,6 +625,12 @@ impl<'doc> Page<'doc> {
                         self.layout.cancel_scroll(e);
                         changed = true;
                     }
+                }
+                if !chosen.is_empty() {
+                    let captured = interaction.controls.capture_instances(session.instances());
+                    let targets = interaction.view.targets();
+                    interaction.actions.dispatch(session, targets, &chosen, |_, _, _| Tap::default())?;
+                    interaction.controls.rebind_instances(captured, session.instances());
                 }
                 let held = interaction.controls.held_titles();
                 let held = held.map(|at| session.instances()[at as usize].identity);
@@ -780,6 +793,7 @@ impl<'doc> Page<'doc> {
             },
         )?;
         self.session.dispatch_scrolls(&mut self.layout)?;
+        self.layout.follow_rows(&self.session, host, surface.now, surface.reduces_motion)?;
         self.pager_turns.extend(moved.turns);
         let stage = crate::display::Stage {
             reduces_motion: surface.reduces_motion,

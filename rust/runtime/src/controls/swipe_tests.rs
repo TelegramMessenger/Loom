@@ -715,7 +715,9 @@ fn waiting_buttons_close_on_update_or_the_half_second_timeout() {
         r.tick(10.499);
         assert!(r.moving() && r.run.awaits_update);
         if update {
-            r.updated();
+            let mut same = r.options.clone();
+            assert_eq!(r.update(true, &mut same, true, || 10.499), Update::Close);
+            r.close(10.499, false);
         } else {
             r.tick(10.5);
         }

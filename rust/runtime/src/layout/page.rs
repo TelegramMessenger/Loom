@@ -1031,7 +1031,7 @@ impl PageLayout {
         self.by_identity_synced = true;
     }
 
-    pub(super) fn is_hidden(&self, mut e: u32) -> bool {
+    pub(crate) fn is_hidden(&self, mut e: u32) -> bool {
         let tree = &self.layout.tree;
         while e != NIL && !tree.style(e).has(flag::HIDDEN) {
             e = tree.n(e).parent;
