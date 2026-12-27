@@ -162,6 +162,12 @@ class PixelComparison(unittest.TestCase):
         self.check_scene_arguments("p2d.setTile")
 
     def test_unbound_function_retries_with_drawing_hosts_and_checks_every_pixel(self):
+        self.check_drawing_hosts("handle: UnboundFunction(20)")
+
+    def test_missing_text_measurement_retries_with_drawing_hosts(self):
+        self.check_drawing_hosts(r'Error: "open: Unsupported(\"standard library function\")"', b"text.measure")
+
+    def check_drawing_hosts(self, error, code=b""):
         from contextlib import contextmanager
         from unittest.mock import patch
         from pixels import page
@@ -170,6 +176,7 @@ class PixelComparison(unittest.TestCase):
             bundle = Path(folder)
             (bundle / "steps").write_text("2")
             (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            (bundle / "page.loomb").write_bytes(code)
             row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
             recordings = []
 
@@ -182,7 +189,7 @@ class PixelComparison(unittest.TestCase):
                     command[4].write_bytes(bytes([scale]))
                 if command[0] == "rust":
                     if command[2] == bundle / "hosts":
-                        raise ValueError("handle: UnboundFunction(20)")
+                        raise ValueError(error)
                     self.assertEqual(command[2].read_bytes(), bytes([scale]))
                     self.assertEqual(env.get("LOOM_PROOF_DRAWING_HOSTS"), "1")
                 data = bytearray()
@@ -196,7 +203,7 @@ class PixelComparison(unittest.TestCase):
             self.assertEqual(recordings, [1, 2])
             self.assertEqual(result["status"], "equal")
             for scale in ("1", "2"):
-                self.assertIn("UnboundFunction(20)", result[scale]["projectionError"])
+                self.assertIn(error, result[scale]["projectionError"])
                 self.assertEqual(result[scale]["nonuniformFrames"], 2)
 
     def check_scene_arguments(self, action):
