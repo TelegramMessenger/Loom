@@ -1797,6 +1797,7 @@ fn outgoing_children_use_the_containers_local_bounds_and_separate_background() {
     };
     for (style, background) in [
         ("", false),
+        (".clip()", false),
         (r##".background("#ffffff").cornerRadius(12).clip()"##, true),
     ] {
         let bytes = drawing_document(&format!(

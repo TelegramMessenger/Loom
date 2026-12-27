@@ -2095,6 +2095,8 @@ impl Traversal<'_> {
             let mut own = commands.iter().filter(|c| c.element == e).map(|c| c.step);
             let snapshot = match own.next() {
                 None => Some((frame, false)),
+                Some(Step::Group { effect: Effect::Clip(shell), .. })
+                    if shell.radii == [0.; 4] && own.next().is_none() => Some((frame, false)),
                 Some(Step::Fill { .. }) if commands.first().is_some_and(|c| c.element == e)
                     && own.all(|step| matches!(step, Step::Group { effect: Effect::Clip(_), .. })) => Some((frame, true)),
                 _ => None,
