@@ -72,8 +72,39 @@ impl Wave {
     }
 }
 
+pub(super) struct Arrival {
+    pub motion: loom_render::motion::element_transition::Moving,
+    pub record: Rc<Recorded>,
+    pub alpha: f64,
+}
+
+impl Arrival {
+    fn replay(&self, frame: &mut Recorded, time: f64, opacity: f64, scale: f64, by: [f64; 2]) -> Result<(), Error> {
+        use crate::desktop::group::Group;
+        let alpha = self.motion.pose(time).opacity * self.alpha * opacity;
+        if alpha <= 0.001 {
+            return Ok(());
+        }
+        let place = |v: f32, axis: usize| (f64::from(v) * scale + by[axis]) as f32;
+        let items = &self.record.items;
+        let grouped = matches!(items.last().map(|i| &i.shape), Some(Shape::Group(Group::Over(_), _)));
+        for (i, item) in items.iter().enumerate() {
+            let mut shape = copy_shape(&item.shape, &self.record, frame, 0, Default::default())?;
+            if !grouped {
+                adjust_opacity(&mut shape, &mut frame.stops, alpha);
+            } else if i + 1 == items.len() && let Shape::Group(Group::Over(a), _) = &mut shape {
+                *a = alpha as f32;
+            }
+            stretch(&mut shape, scale, place);
+            frame.items.push(Item { shape, clip: stretched(&item.clip, scale, place), curve: item.curve });
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Source {
     waves: Vec<(usize, Wave)>,
+    arrivals: Vec<(usize, Rc<Arrival>)>,
     scroll_snap: [f64; 2],
     lenses: Vec<(usize, Rc<Lens>)>,
     joined: Vec<Rc<Lens>>,
@@ -173,7 +204,11 @@ pub(super) fn walk(
     for source in sources() {
         let Range { start, end } = items(&(source.start..source.end))?;
         let joined: Vec<_> = batch.joined.iter().filter(|(at, _)| (source.start..source.end).contains(at)).map(|(_, lens)| lens.clone()).collect();
-        if end < start || end == start && joined.is_empty() {
+        let arrivals: Vec<_> = batch.arrivals.iter()
+            .filter(|(at, slot, _)| (source.start..source.end).contains(at) && (start..=end).contains(slot))
+            .map(|(_, slot, child)| (*slot - start, child.clone()))
+            .collect();
+        if end < start || end == start && joined.is_empty() && arrivals.is_empty() {
             continue;
         }
         let mut fades = Vec::with_capacity(source.fades.len());
@@ -198,7 +233,8 @@ pub(super) fn walk(
             .map(|(&at, &alpha)| (at - start, alpha))
             .collect();
         batch.sources.push(Source {
-            waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end, skip, shadow_alphas, fades, colors, matched, saved: None,
+            waves, scroll_snap: batch.scroll_snap, lenses, joined, id: source.id, items: start..end,
+            arrivals, skip, shadow_alphas, fades, colors, matched, saved: None,
         });
     }
     Ok(())
@@ -372,11 +408,15 @@ impl Groups {
                 let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5);
                 let y = pose.offset.y + (1. - pose.scale) * (rect.y + rect.height * 0.5);
                 batch.spend(items.len())?;
+                for (_, child) in &source.arrivals {
+                    batch.spend(child.record.items.len())?;
+                }
                 if geometry.is_some()
                     && source.skip.is_empty()
                     && source.matched.is_empty()
                     && source.fades.is_empty()
                     && source.colors.is_empty()
+                    && source.arrivals.is_empty()
                     && source.joined.is_empty()
                     && shadowed_image(batch, items, sample)
                 {
@@ -440,7 +480,13 @@ impl Groups {
                             && !source.matched.is_empty()
                             && scene.exits.skipped.iter().any(|&(id, _)| id == sample.id);
                         let mut fades = source.fades.iter().peekable();
-                        for (index, item) in source.items.clone().zip(items) {
+                        let mut arrivals = source.arrivals.iter().peekable();
+                        for local in 0..=items.len() {
+                            while let Some((_, child)) = arrivals.next_if(|(at, _)| *at == local) {
+                                child.replay(&mut s.frame, sample.time, opacity, scale, by)?;
+                            }
+                            let Some(item) = items.get(local) else { break };
+                            let index = source.items.start + local;
                             if source.skip.contains(&index) {
                                 continue;
                             }
@@ -973,6 +1019,7 @@ mod tests {
             id: 7,
             items: 1..2,
             skip: Vec::new(),
+            arrivals: Vec::new(),
             shadow_alphas: Default::default(),
             fades: Vec::new(),
             colors: Vec::new(),
@@ -1011,6 +1058,7 @@ mod tests {
             colors: Vec::new(),
             scroll_snap: [0.; 2],
             lenses: Vec::new(),
+            arrivals: Vec::new(),
             shadow_alphas: Default::default(),
             joined: Vec::new(),
             id: 42,
@@ -1122,6 +1170,7 @@ mod tests {
                     id: 42,
                     items: 0..2,
                     skip: vec![1],
+                    arrivals: Vec::new(),
                     shadow_alphas: Default::default(),
                     fades: Vec::new(),
                     colors: Vec::new(),

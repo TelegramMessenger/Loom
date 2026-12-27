@@ -61,6 +61,70 @@ fn surface() -> Surface {
 }
 
 #[test]
+fn accessibility_press_prefers_the_app_action_and_falls_back_to_tap() {
+    use loom_runtime::{controls::actions::Tap, model::SlotId, page::AccessAction, session::Input};
+
+    let hex = concat!(
+        "4c4f4f4d0900070006726573756c740864697361626c6564046275737904426f74680354",
+        "61700a5072657373206f6e6c790000030103000201030100060100030201000304010101",
+        "010102010003060100030804010000000100000101000004010000050403000500000504",
+        "230300df03013a010203050300030002000005052303020003000200000506df03030000",
+        "000003000102030000070000",
+    );
+    let data: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let surface = surface();
+    let row = |page: &Page<'_>, label: &str| {
+        let view = page.snapshot().unwrap();
+        let index = view
+            .access
+            .iter()
+            .position(|node| node.label == label)
+            .unwrap();
+        (view.revision, u32::try_from(index).unwrap())
+    };
+    let press = |page: &mut Page<'_>, host: &mut Host, (revision, row)| {
+        page.accessibility_action(revision, row, AccessAction::Press, Tap::default(), host)
+            .unwrap()
+    };
+    let result = |page: &Page<'_>| page.snapshot().unwrap().session.state()[0];
+
+    for trust in [Trust::Untrusted, Trust::User] {
+        let mut page = Page::open_bytes(&data, trust, &[], &[], surface, &mut host).unwrap();
+        let both = row(&page, "Both");
+        assert!(press(&mut page, &mut host, both));
+        assert_eq!(result(&page), Value::Int(1));
+    }
+
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let stale = row(&page, "Both");
+    let tap = row(&page, "Tap");
+    assert!(press(&mut page, &mut host, tap));
+    assert!(!press(&mut page, &mut host, stale));
+    assert_eq!(result(&page), Value::Int(3));
+
+    for flag in [SlotId(1), SlotId(2)] {
+        let enabled = Event::Set(flag, Input::Bool(true));
+        page.step(&[enabled], &[], surface, &mut host).unwrap();
+        let both = row(&page, "Both");
+        assert!(!press(&mut page, &mut host, both));
+        assert_eq!(result(&page), Value::Int(3));
+        let cleared = Event::Set(flag, Input::Bool(false));
+        page.step(&[cleared], &[], surface, &mut host).unwrap();
+    }
+
+    let both = row(&page, "Both");
+    assert!(press(&mut page, &mut host, both));
+    assert_eq!(result(&page), Value::Int(2));
+    let authored = row(&page, "Press only");
+    assert!(press(&mut page, &mut host, authored));
+    assert_eq!(result(&page), Value::Int(4));
+}
+
+#[test]
 fn rows_preserve_emitted_values_and_idle_reuses_the_snapshot() {
     let data = document();
     let mut host = Host::default();

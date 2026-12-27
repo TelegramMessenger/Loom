@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn cached_reuses_bundled_document_across_reopens_and_keeps_facts() {
-        let one = bytes(include_str!("../../tests/fixtures/kept-rows.txt"));
+        let one = bytes(include_str!("../../tests/fixtures/nested-lists.txt"));
         let first = cached(&one, DecodeProfile::Bundled).unwrap();
         let ptr = Arc::as_ptr(&first);
         let facts_ptr = first.facts() as *const _;

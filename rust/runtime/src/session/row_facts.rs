@@ -897,7 +897,7 @@ impl Turn<'_, '_> {
             && std::sync::Arc::ptr_eq(b, &backing)
             && let Some((Some(ds), _)) =
                 crate::values::lazy::peek_two_slices(&backing, prev_row, Some(dpos), None)
-            && let Some(bytes) = crate::values::lazy::slice_str_bytes(ds)
+            && let Some(bytes) = crate::values::lazy::slice_str_bytes(&backing, ds)
         {
             prev_slice = Some((bytes, bytes.is_ascii()));
         }
@@ -965,7 +965,7 @@ impl Turn<'_, '_> {
                 )?;
                 if let Some((Some(ds), _)) =
                     crate::values::lazy::peek_two_slices(&backing, row_index, day_in_pos, None)
-                    && let Some(bytes) = crate::values::lazy::slice_str_bytes(ds)
+                    && let Some(bytes) = crate::values::lazy::slice_str_bytes(&backing, ds)
                 {
                     prev_slice = Some((bytes, bytes.is_ascii()));
                 }
@@ -976,38 +976,28 @@ impl Turn<'_, '_> {
                     .ok_or(Error::InvalidReference)?;
             let fp = match key_slice {
                 None => Some(crate::layout::page::fingerprint(self.values(), Value::Null)?),
-                Some(s) => match s.first().copied() {
-                    Some(0) => Some(crate::layout::page::fingerprint(self.values(), Value::Null)?),
-                    Some(tag @ (1 | 2)) => Some(crate::layout::page::fingerprint(
-                        self.values(),
-                        Value::Bool(tag == 2),
-                    )?),
-                    Some(3) => s.get(1..9).map(|b| {
-                        let bytes: [u8; 8] = b.try_into().unwrap();
-                        crate::layout::page::fingerprint_int(i64::from_le_bytes(bytes))
-                    }),
-                    Some(4) => match s.get(1..9) {
-                        Some(b) => {
-                            let bytes: [u8; 8] = b.try_into().unwrap();
-                            Some(crate::layout::page::fingerprint(
-                                self.values(),
-                                Value::Double(f64::from_le_bytes(bytes)),
-                            )?)
-                        }
-                        None => None,
-                    },
-                    Some(5) => match crate::values::lazy::slice_str_bytes(s) {
-                        Some(b) => {
-                            let text = std::str::from_utf8(b).map_err(|_| Error::InvalidReference)?;
-                            Some(crate::layout::page::fingerprint_str(text))
-                        }
-                        None => None,
-                    },
-                    _ => None,
+                Some(s) => match crate::values::lazy::peek_key_value(&backing, s) {
+                    Some(crate::values::lazy::PeekKey::Null) => {
+                        Some(crate::layout::page::fingerprint(self.values(), Value::Null)?)
+                    }
+                    Some(crate::values::lazy::PeekKey::Bool(flag)) => Some(
+                        crate::layout::page::fingerprint(self.values(), Value::Bool(flag))?,
+                    ),
+                    Some(crate::values::lazy::PeekKey::Int(v)) => {
+                        Some(crate::layout::page::fingerprint_int(v))
+                    }
+                    Some(crate::values::lazy::PeekKey::Double(d)) => Some(
+                        crate::layout::page::fingerprint(self.values(), Value::Double(d))?,
+                    ),
+                    Some(crate::values::lazy::PeekKey::Text(b)) => {
+                        let text = std::str::from_utf8(b).map_err(|_| Error::InvalidReference)?;
+                        Some(crate::layout::page::fingerprint_str(text))
+                    }
+                    None => None,
                 },
             };
             let cur_day = if day_in_pos.is_some() {
-                day_slice.and_then(crate::values::lazy::slice_str_bytes)
+                day_slice.and_then(|s| crate::values::lazy::slice_str_bytes(&backing, s))
             } else {
                 None
             };

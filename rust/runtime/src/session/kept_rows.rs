@@ -4,7 +4,7 @@ use crate::document::Instruction;
 use std::cell::RefCell;
 
 const ALWAYS: u8 = 1;
-const ORDINAL: u8 = 2;
+pub(super) const ORDINAL: u8 = 2;
 pub(super) const SLOTS: u8 = 4;
 pub(super) const HOST: u8 = 8;
 const KNOWN: u8 = 16;
@@ -12,13 +12,13 @@ const UNSET: u32 = u32::MAX;
 const EAGER_LIMIT: usize = 512;
 
 pub(super) struct RowPlan {
-    ordinal: usize,
-    keeps: bool,
-    shifts: bool,
-    checks: ChecksTable,
+    pub(super) ordinal: usize,
+    pub(super) keeps: bool,
+    pub(super) shifts: bool,
+    pub(super) checks: ChecksTable,
 }
 
-enum ChecksTable {
+pub(super) enum ChecksTable {
     Empty,
     Ready {
         ranges: Vec<TableRange>,
@@ -27,7 +27,7 @@ enum ChecksTable {
     Lazy(LazyChecks),
 }
 
-struct LazyChecks {
+pub(super) struct LazyChecks {
     uses: Uses,
     ranges: Vec<TableRange>,
     items: Vec<(u32, u8)>,
@@ -35,9 +35,9 @@ struct LazyChecks {
 
 #[derive(Default)]
 pub(super) struct Plans {
-    rows: RefCell<HashMap<NodeId, RowPlan>>,
+    pub(super) rows: RefCell<HashMap<NodeId, RowPlan>>,
     pub elements: RefCell<kept_elements::Elements>,
-    pub slot_uses: RefCell<HashMap<(NodeId, SlotId), patch_rows::SlotUse>>,
+    pub slot_uses: RefCell<HashMap<(NodeId, SlotId, Option<Box<str>>), patch_rows::SlotUse>>,
     pub locals: RefCell<Vec<kept_elements::Locals>>,
     compared: RefCell<Vec<(Value, Value, bool)>>,
 }
@@ -146,7 +146,7 @@ impl Uses {
 }
 
 impl LazyChecks {
-    fn of(&mut self, doc: &Document<'_>, id: NodeId) -> Result<&[(u32, u8)]> {
+    pub(super) fn of(&mut self, doc: &Document<'_>, id: NodeId) -> Result<&[(u32, u8)]> {
         let index = id.0 as usize;
         let range = *self.ranges.get(index).ok_or(Error::InvalidReference)?;
         let range = if range.start == UNSET {
@@ -188,7 +188,7 @@ fn collect_checks(
 }
 
 impl RowPlan {
-    fn new(doc: &Document<'_>, list: &Node) -> Result<Self> {
+    pub(super) fn new(doc: &Document<'_>, list: &Node) -> Result<Self> {
         let ordinal = list.locals as usize + 1;
         let mut keeps = true;
         let mut shifts = true;

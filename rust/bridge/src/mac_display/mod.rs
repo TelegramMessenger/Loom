@@ -183,6 +183,20 @@ struct Presenter {
     inside: Map<u64, bool>,
     inherited_look: Map<u32, Option<(u64, u16)>>,
     look_trail: Vec<u32>,
+    groups: Vec<(usize, usize, usize)>,
+    gone: Vec<bool>,
+    changes: Vec<usize>,
+    moves: Vec<usize>,
+    orders: Vec<usize>,
+    slides: Vec<usize>,
+}
+
+fn recycle_vec<T>(vec: &mut Vec<T>, limit: usize) {
+    if vec.capacity() > limit {
+        *vec = Vec::new();
+    } else {
+        vec.clear();
+    }
 }
 
 fn recycle<K, V, S: Default>(map: &mut HashMap<K, V, S>) {
@@ -810,7 +824,9 @@ impl Presenter {
         };
         let mut planes = Planes { routes: self.routes.clone(), ..Planes::default() };
         let mut pins = Pins::default();
-        let mut groups = vec![(scene.commands.len(), 0usize, 0usize)];
+        let mut groups = std::mem::take(&mut self.groups);
+        groups.clear();
+        groups.push((scene.commands.len(), 0usize, 0usize));
         self.counts.clear();
         let mut near = tree.nodes.len();
         let mut all = std::mem::take(&mut self.by_place);
@@ -900,7 +916,7 @@ impl Presenter {
                             let made = if let Some(copy) = copy {
                                 let (found, id) = reserve(copy.identity, copy.style.kind + 1000 * plane as u32)?;
                                 tree.add(id, copy, found);
-                                tree.nodes.get_mut(under)?.1.children.push(id);
+                                tree.push_child(under, id)?;
                                 Some(tree.nodes.len() - 1)
                             } else {
                                 None
@@ -930,7 +946,7 @@ impl Presenter {
                 let holder = Node { identity: owner.identity.0, instance: pin, style, ..Node::default() };
                 let (found, id) = reserve(holder.identity, PINNED)?;
                 tree.add(id, holder, found);
-                tree.nodes.get_mut(parent)?.1.children.push(id);
+                tree.push_child(parent, id)?;
                 parent = tree.nodes.len() - 1;
                 groups.push((end, parent, plane));
             }
@@ -1288,23 +1304,23 @@ impl Presenter {
                     let shell = snap_shell(shell);
                     use loom_runtime::display::{GradientShape, Shape};
                     let source = scene.gradients.get(gradient as usize)?;
+                    let mut stops = tree.take_stops();
                     let shape = if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
-                        node.stops = paint
-                            .stops
-                            .iter()
-                            .map(|&(position, ink)| {
-                                let [r, g, b, a] = theme.color(ink, "clear");
-                                [position, r, g, b, a]
-                            })
-                            .collect();
+                        stops.extend(paint.stops.iter().map(|&(position, ink)| {
+                            let [r, g, b, a] = theme.color(ink, "clear");
+                            [position, r, g, b, a]
+                        }));
+                        node.stops = stops;
                         paint.shape
                     } else {
-                        node.stops = source
-                            .stops
-                            .slice(&scene.stops)?
-                            .iter()
-                            .map(|&(at, [r, g, b, a])| [at, r, g, b, a])
-                            .collect();
+                        stops.extend(
+                            source
+                                .stops
+                                .slice(&scene.stops)?
+                                .iter()
+                                .map(|&(at, [r, g, b, a])| [at, r, g, b, a]),
+                        );
+                        node.stops = stops;
                         let (w, h) = (shell.frame.width, shell.frame.height);
                         match source.shape {
                             GradientShape::Linear { angle } => {
@@ -1910,6 +1926,9 @@ impl Presenter {
                         Effect::Project { matrix, anchor } => {
                             style.kind = 24;
                             style.args[..2].copy_from_slice(&anchor);
+                            if node.operands.capacity() == 0 {
+                                node.operands = tree.take_operands();
+                            }
                             node.operands.extend(scene.matrices.get(matrix as usize)?.0);
                         }
                         Effect::Replicate { copies, frame } => {
@@ -1927,6 +1946,9 @@ impl Presenter {
                         }
                         Effect::AlphaFilter(index) => {
                             style.kind = 26;
+                            if node.operands.capacity() == 0 {
+                                node.operands = tree.take_operands();
+                            }
                             for filter in scene.filters.get(index as usize)?.filters() {
                                 let stage = match filter {
                                     AlphaFilter::Morphology(radius) => [1., radius, 0., 0., 0., 0.],
@@ -2216,6 +2238,9 @@ impl Presenter {
                     if let Some(name) = &pattern.name {
                         node.name = name.to_string();
                     }
+                    if node.operands.capacity() == 0 {
+                        node.operands = tree.take_operands();
+                    }
                     for tile in tiles {
                         node.operands.extend([
                             tile.x - shell.frame.x,
@@ -2243,11 +2268,13 @@ impl Presenter {
             }
             if let Some(panel) = gradient_clip {
                 let (place, id) = reserve(node.identity, style.kind)?;
+                let mut children = tree.take_children();
+                children.push(id);
                 let wrapper = Node {
                     identity: node.identity,
                     instance: node.instance,
                     style: panel,
-                    children: vec![id],
+                    children,
                     ..Node::default()
                 };
                 tree.add(id, node, place);
@@ -2259,10 +2286,18 @@ impl Presenter {
                 let paper = last.filter(|&id| tree.nodes.iter().rev().any(|(other, n)| *other == id && n.identity == node.identity));
                 if let Some(paper) = paper {
                     tree.nodes.get_mut(parent)?.1.children.pop();
+                    if node.children.capacity() == 0 {
+                        node.children = tree.take_children();
+                    }
                     node.children.push(paper);
                 }
             }
             let owner = &mut tree.nodes.get_mut(parent)?.1;
+            if owner.children.capacity() == 0
+                && let Some(buf) = tree.child_lists.pop()
+            {
+                owner.children = buf;
+            }
             if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
                 owner.style.args[0] += 1.;
             }
@@ -2295,6 +2330,9 @@ impl Presenter {
             }
             if let Some(fill) = shape_fill {
                 let (fill_place, fill_id) = reserve(node.identity, fill.kind)?;
+                if node.children.capacity() == 0 {
+                    node.children = tree.take_children();
+                }
                 node.children.push(fill_id);
                 let fill = Node {
                     identity: node.identity,
@@ -2315,12 +2353,10 @@ impl Presenter {
         self.by_place = all;
         recycle(&mut inherited_look);
         self.inherited_look = inherited_look;
-        if look_trail.capacity() > 512 {
-            look_trail = Vec::new();
-        } else {
-            look_trail.clear();
-        }
+        recycle_vec(&mut look_trail, 512);
         self.look_trail = look_trail;
+        recycle_vec(&mut groups, 512);
+        self.groups = groups;
         Some(tree)
     }
 }
@@ -2385,20 +2421,21 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
     places::follow(&state.previous, &mut next, &mut state.by_id);
     recycle(&mut state.by_id);
     let old = &state.previous.nodes;
-    let mut gone = vec![true; old.len()];
+    state.gone.clear();
+    state.gone.resize(old.len(), true);
     let renewed = state.stamp.is_some_and(|old| old.0 != stamp.0);
-    let mut changes = Vec::new();
-    let mut moves = Vec::new();
-    let mut orders = Vec::new();
-    let mut slides = Vec::new();
-    for ((id, n), place) in next.nodes.iter().zip(&next.places) {
+    state.changes.clear();
+    state.moves.clear();
+    state.orders.clear();
+    state.slides.clear();
+    for (idx, ((id, n), place)) in next.nodes.iter().zip(&next.places).enumerate() {
         let before = place.1.map(|at| {
-            gone[at] = false;
+            state.gone[at] = false;
             &old[at].1
         });
         if is_root(*id) {
             if slid(*id) || before.map_or([0.; 2], |o| o.style.inner) != n.style.inner {
-                slides.push((*id, n));
+                state.slides.push(idx);
             }
         } else {
             match before {
@@ -2412,48 +2449,62 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     && (o.instance == n.instance || n.keeps_its_look())
                     && o.look == n.look
                     && (!renewed || n.is_plain()) => match o.style.change(&n.style) {
-                    Change::Same if slid(*id) => moves.push((*id, n)),
+                    Change::Same if slid(*id) => state.moves.push(idx),
                     Change::Same => {}
-                    Change::Place => moves.push((*id, n)),
-                    Change::Look => changes.push((*id, n)),
+                    Change::Place => state.moves.push(idx),
+                    Change::Look => state.changes.push(idx),
                 },
-                _ => changes.push((*id, n)),
+                _ => state.changes.push(idx),
             }
         }
         if before.map_or(&[][..], |o| o.children.as_slice()) != n.children
             || n.style.kind == 19 && before.is_none_or(|o| o.style.args[0] != n.style.args[0])
         {
-            orders.push((*id, n));
+            state.orders.push(idx);
         }
     }
-    let gone: Vec<_> = old.iter().zip(gone).filter(|(_, gone)| *gone).map(|(node, _)| node.0).collect();
-    let changed = !(slides.is_empty() && changes.is_empty() && moves.is_empty() && orders.is_empty() && gone.is_empty());
+    let any_gone = state.gone.iter().any(|&removed| removed);
+    let changed = !(state.slides.is_empty() && state.changes.is_empty() && state.moves.is_empty() && state.orders.is_empty() && !any_gone);
     let empty = Node::default();
     if changed {
-        for &(id, n) in &changes {
-            if !send(sink, ctx, 0, id, n) {
+        for &idx in &state.changes {
+            let (id, n) = &next.nodes[idx];
+            if !send(sink, ctx, 0, *id, n) {
                 send(sink, ctx, 6, 0, &empty);
                 return None;
             }
         }
         send(sink, ctx, 1, 0, &empty);
-        for id in gone {
-            send(sink, ctx, 4, id, &empty);
+        if any_gone {
+            for ((id, _), &removed) in old.iter().zip(&state.gone) {
+                if removed {
+                    send(sink, ctx, 4, *id, &empty);
+                }
+            }
         }
-        for (id, n) in changes {
-            send(sink, ctx, 2, id, n);
+        for &idx in &state.changes {
+            let (id, n) = &next.nodes[idx];
+            send(sink, ctx, 2, *id, n);
         }
-        for (id, n) in slides {
-            send(sink, ctx, 9, id, n);
+        for &idx in &state.slides {
+            let (id, n) = &next.nodes[idx];
+            send(sink, ctx, 9, *id, n);
         }
-        for (id, n) in moves {
-            send(sink, ctx, 8, id, n);
+        for &idx in &state.moves {
+            let (id, n) = &next.nodes[idx];
+            send(sink, ctx, 8, *id, n);
         }
-        for (id, n) in orders {
-            send(sink, ctx, 3, id, n);
+        for &idx in &state.orders {
+            let (id, n) = &next.nodes[idx];
+            send(sink, ctx, 3, *id, n);
         }
         send(sink, ctx, 5, 0, &empty);
     }
+    recycle_vec(&mut state.gone, 4096);
+    recycle_vec(&mut state.changes, 4096);
+    recycle_vec(&mut state.moves, 4096);
+    recycle_vec(&mut state.orders, 4096);
+    recycle_vec(&mut state.slides, 4096);
     state.spare = std::mem::replace(&mut state.previous, next).emptied();
     state.stamp = Some(stamp);
     Some(changed.into())

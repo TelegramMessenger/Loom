@@ -1,11 +1,13 @@
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+import bench
 
 BENCH = Path(__file__).resolve().with_name("bench.py")
 
@@ -70,7 +72,7 @@ class BenchmarkProjection(unittest.TestCase):
         self.assertIn(b"returned non-zero exit status 7", result.stderr)
         self.assertEqual(list(self.bundle.iterdir()), [])
 
-    def test_successful_recording_reaches_all_five_measurements(self):
+    def test_successful_recording_reaches_all_five_measurements(self) -> None:
         (self.root / "project").write_text(
             'import sys\nfrom pathlib import Path\n'
             'assert Path(sys.argv[2]).read_bytes() == b""\n'
@@ -85,7 +87,7 @@ class BenchmarkProjection(unittest.TestCase):
             'assert Path(sys.argv[3]).read_bytes() == b"fresh projection"\n'
             'print("0\\topen default\\t100", flush=True)\n'
             'assert input() == ""\n'
-            'print("1\\tupdate\\t200\\n2\\tscrollIfPresent\\t300\\n3\\tidle\\t400")\n',
+            'print("1\\tupdate\\t200\\n2\\tscrollIfPresent\\t300\\n3\\tframe\\t500\\n4\\tidle\\t400")\n',
             encoding="utf-8",
         )
         result = self.run_bench(sys.executable)
@@ -93,6 +95,19 @@ class BenchmarkProjection(unittest.TestCase):
         self.assertEqual(self.hosts.read_bytes(), b"fresh hosts")
         self.assertEqual(self.projection.read_bytes(), b"fresh projection")
         samples = json.loads((self.root / "rust-samples.json").read_bytes())
+        self.assertEqual(
+            list(samples),
+            [
+                "open page RSS (MiB)",
+                "list open default (ms)",
+                "list update (ms)",
+                "list scrollIfPresent (ms)",
+                "list idle (ms)",
+            ],
+        )
+        self.assertEqual(
+            [line.split(": ", 1)[0] for line in result.stdout.decode().splitlines()], list(samples)
+        )
         self.assertEqual(samples["list open default (ms)"], [0.0001] * 5)
         self.assertEqual(samples["list update (ms)"], [0.0002] * 5)
         self.assertEqual(samples["list scrollIfPresent (ms)"], [0.0003] * 5)
@@ -101,6 +116,33 @@ class BenchmarkProjection(unittest.TestCase):
         self.assertTrue(all(value > 0 for value in samples["open page RSS (MiB)"]))
         self.assertEqual({path.name for path in self.bundle.iterdir()},
                          {"hosts", "projection", "__main__.py"})
+
+    def test_rejects_unbalanced_operations_across_runs(self) -> None:
+        opening = "0\topen default\t1000000\t1048576\n"
+        update = "1\tupdate\t2000000\t0\n"
+        scroll_and_idle = "2\tscrollIfPresent\t3000000\t0\n3\tidle\t4000000\t0\n"
+        frame = "0\tframe\t5000000\t0\n"
+        duplicate = update + "1\tupdate\t9000000\t0\n"
+        for updates_by_run, error in (
+            (("", duplicate, update, update, update), "list run 1: missing operations: update"),
+            ((update, duplicate, "", update, update), "list run 2: duplicate operation 'update'"),
+        ):
+            with self.subTest(error=error):
+                outputs = [
+                    output
+                    for updates in updates_by_run
+                    for output in (opening + updates + scroll_and_idle, frame)
+                ]
+                with (
+                    patch.object(
+                        sys, "argv", [str(BENCH), "--prepared", "--bundles", str(self.root)]
+                    ),
+                    patch.dict(os.environ),
+                    patch("bench.subprocess.check_output", side_effect=outputs),
+                    self.assertRaisesRegex(ValueError, error),
+                ):
+                    bench.main()
+                self.assertFalse((self.root / "samples.json").exists())
 
 
 if __name__ == "__main__":

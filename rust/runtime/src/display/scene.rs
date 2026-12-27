@@ -1674,7 +1674,8 @@ impl Traversal<'_> {
         }
         let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
         let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
-        if !transparent && (paint.opacity <= UNSEEN || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
+        let held = !unseen && entrance.is_some() && paint.opacity == 0. && self.nested_entrance(e).is_some();
+        if !transparent && (paint.opacity <= UNSEEN && !held || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
             let enters = !unseen && entrance.is_some();
             let is_awaited = kind != Kind::Scene3D && self.matching.matches_views && !effects.is_some_and(|fx| self.shows_back(e, fx));
             if enters && is_awaited {

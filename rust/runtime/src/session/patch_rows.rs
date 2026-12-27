@@ -1,7 +1,9 @@
+use super::kept_rows::{ChecksTable, ORDINAL, RowPlan};
 use super::list_ops::{Extractor, Keys, same_item};
 use super::row_edit::edit_from_touched;
 use super::*;
 use crate::document::Instruction;
+use crate::values::COLLECTION_LIMIT;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum SlotUse {
@@ -9,7 +11,84 @@ pub(super) enum SlotUse {
     OnlyList {
         inside_reads_slot: bool,
         exclusive_list: bool,
+        key_reads_ordinal: bool,
     },
+}
+
+#[derive(Clone, Copy)]
+enum AppliedOp {
+    Replace(usize),
+    Insert(usize),
+    Remove(usize),
+    Move { from: usize, to: usize },
+    Splice { at: usize, removed: usize, added: usize },
+}
+
+#[derive(Clone, Copy)]
+enum UndoOp {
+    Replace { at: usize, old: Value },
+    Move { from: usize, to: usize },
+}
+
+struct TrackedRow {
+    cur_idx: usize,
+    old_idx: usize,
+    old_start: u32,
+    old_end: u32,
+    dirty: bool,
+}
+
+fn reads_local(doc: &Document<'_>, value: PropertyValue, local: usize) -> Result<bool> {
+    let PropertyValue::Expression(expr) = value else {
+        return Ok(false);
+    };
+    let mut stack = vec![expr];
+    let mut seen = Vec::new();
+    while let Some(id) = stack.pop() {
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        let code = doc
+            .program
+            .expressions
+            .get(id.0 as usize)
+            .and_then(|r| r.slice(&doc.program.instructions))
+            .ok_or(Error::InvalidReference)?;
+        for op in code {
+            match *op {
+                Instruction::Local(at) if at as usize == local => return Ok(true),
+                Instruction::Each(_, next, _) => stack.push(next),
+                _ => {}
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn is_other_field(
+    doc: &Document<'_>,
+    value: PropertyValue,
+    slot: SlotId,
+    field: Option<&str>,
+) -> Result<bool> {
+    let Some(target) = field else {
+        return Ok(false);
+    };
+    let PropertyValue::Expression(expr) = value else {
+        return Ok(false);
+    };
+    let code = doc
+        .program
+        .expressions
+        .get(expr.0 as usize)
+        .and_then(|r| r.slice(&doc.program.instructions))
+        .ok_or(Error::InvalidReference)?;
+    Ok(matches!(
+        code,
+        [Instruction::Slot(s), Instruction::Field(name)]
+            if *s == slot && doc.constants.string(*name).is_some_and(|n| n != target)
+    ))
 }
 
 fn is_prev_field_neq(doc: &Document<'_>, item_local: u8, value: PropertyValue, slot: SlotId) -> bool {
@@ -137,7 +216,12 @@ fn prop_reads_slot(doc: &Document<'_>, value: PropertyValue, slot: SlotId) -> Re
     }
 }
 
-fn analyze_slot_use(doc: &Document<'_>, list_node: NodeId, slot: SlotId) -> Result<SlotUse> {
+fn analyze_slot_use(
+    doc: &Document<'_>,
+    list_node: NodeId,
+    slot: SlotId,
+    field: Option<&str>,
+) -> Result<SlotUse> {
     let node = doc.tree.node(list_node).ok_or(Error::InvalidReference)?;
     if node.kind != 16 {
         return Ok(SlotUse::Outside);
@@ -147,10 +231,12 @@ fn analyze_slot_use(doc: &Document<'_>, list_node: NodeId, slot: SlotId) -> Resu
         .slice(&doc.tree.properties)
         .ok_or(Error::InvalidReference)?;
     let mut direct_items = false;
+    let mut key_reads_ordinal = false;
+    let ordinal = node.locals as usize + 1;
     for prop in props {
         if prop.key == 39 {
             direct_items = match prop.value {
-                PropertyValue::Binding(id) => id == slot,
+                PropertyValue::Binding(id) => id == slot && field.is_none(),
                 PropertyValue::Expression(expr) => {
                     let code = doc
                         .program
@@ -158,11 +244,24 @@ fn analyze_slot_use(doc: &Document<'_>, list_node: NodeId, slot: SlotId) -> Resu
                         .get(expr.0 as usize)
                         .and_then(|r| r.slice(&doc.program.instructions))
                         .ok_or(Error::InvalidReference)?;
-                    matches!(code, [Instruction::Slot(id)] if *id == slot)
+                    match code {
+                        [Instruction::Slot(id)] => *id == slot && field.is_none(),
+                        [Instruction::Slot(id), Instruction::Field(name)] => {
+                            *id == slot && field.is_some() && doc.constants.string(*name) == field
+                        }
+                        _ => false,
+                    }
                 }
                 _ => false,
             };
-        } else if prop_reads_slot(doc, prop.value, slot)? {
+        } else if prop.key == 40 {
+            if prop_reads_slot(doc, prop.value, slot)? {
+                return Ok(SlotUse::Outside);
+            }
+            key_reads_ordinal = reads_local(doc, prop.value, ordinal)?;
+        } else if !is_other_field(doc, prop.value, slot, field)?
+            && prop_reads_slot(doc, prop.value, slot)?
+        {
             return Ok(SlotUse::Outside);
         }
     }
@@ -204,6 +303,9 @@ fn analyze_slot_use(doc: &Document<'_>, list_node: NodeId, slot: SlotId) -> Resu
             .slice(&doc.tree.properties)
             .ok_or(Error::InvalidReference)?;
         for prop in current_props {
+            if is_other_field(doc, prop.value, slot, field)? {
+                continue;
+            }
             if !prop_reads_slot(doc, prop.value, slot)? {
                 continue;
             }
@@ -214,7 +316,7 @@ fn analyze_slot_use(doc: &Document<'_>, list_node: NodeId, slot: SlotId) -> Resu
                 return Ok(SlotUse::Outside);
             }
             inside_reads_slot = true;
-            if !is_prev_field_neq(doc, item_local, prop.value, slot) {
+            if field.is_some() || !is_prev_field_neq(doc, item_local, prop.value, slot) {
                 exclusive_list = false;
             }
         }
@@ -225,13 +327,121 @@ fn analyze_slot_use(doc: &Document<'_>, list_node: NodeId, slot: SlotId) -> Resu
     Ok(SlotUse::OnlyList {
         inside_reads_slot,
         exclusive_list,
+        key_reads_ordinal,
     })
 }
 
-fn rollback_in_place(arena: &mut Arena, list_start: usize, undo: &[(usize, Value)]) {
-    for &(idx, old) in undo.iter().rev() {
-        arena.set_list_item(list_start, idx, old);
+fn rollback_in_place(arena: &mut Arena, range: TableRange, undo: &[UndoOp]) {
+    if undo.is_empty() {
+        return;
     }
+    let Some(slice) = arena.list_mut(range) else {
+        return;
+    };
+    for &op in undo.iter().rev() {
+        match op {
+            UndoOp::Replace { at, old } => {
+                if let Some(slot) = slice.get_mut(at) {
+                    *slot = old;
+                }
+            }
+            UndoOp::Move { from, to } => {
+                if from < to && to < slice.len() {
+                    slice[from..=to].rotate_right(1);
+                } else if to < from && from < slice.len() {
+                    slice[to..=from].rotate_left(1);
+                }
+            }
+        }
+    }
+}
+
+fn apply_ops_to_tracked(tracked: &mut Vec<TrackedRow>, ops: &[AppliedOp]) -> bool {
+    let mut removed_realized = false;
+    for &op in ops {
+        match op {
+            AppliedOp::Replace(at) => {
+                for row in tracked.iter_mut() {
+                    if row.cur_idx == at {
+                        row.dirty = true;
+                    }
+                }
+            }
+            AppliedOp::Insert(at) => {
+                for row in tracked.iter_mut() {
+                    if row.cur_idx >= at {
+                        row.cur_idx += 1;
+                    }
+                }
+            }
+            AppliedOp::Remove(at) => {
+                let before = tracked.len();
+                tracked.retain(|row| row.cur_idx != at);
+                removed_realized |= tracked.len() != before;
+                for row in tracked.iter_mut() {
+                    if row.cur_idx > at {
+                        row.cur_idx -= 1;
+                    }
+                }
+            }
+            AppliedOp::Move { from, to } => {
+                if from != to {
+                    for row in tracked.iter_mut() {
+                        if row.cur_idx == from {
+                            row.cur_idx = to;
+                        } else if from < to && row.cur_idx > from && row.cur_idx <= to {
+                            row.cur_idx -= 1;
+                        } else if to < from && row.cur_idx >= to && row.cur_idx < from {
+                            row.cur_idx += 1;
+                        }
+                    }
+                }
+            }
+            AppliedOp::Splice { at, removed, added } => {
+                let end = at + removed;
+                if removed > 0 {
+                    let before = tracked.len();
+                    tracked.retain(|row| !(at..end).contains(&row.cur_idx));
+                    removed_realized |= tracked.len() != before;
+                }
+                if added != removed {
+                    for row in tracked.iter_mut() {
+                        if row.cur_idx >= end {
+                            row.cur_idx = row.cur_idx - removed + added;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    removed_realized
+}
+
+fn prev_field_unchanged(
+    in_place_list: bool,
+    has_move: bool,
+    touched: &[u32],
+    old_range: TableRange,
+    new_list: Value,
+    row: &TrackedRow,
+    values: Values<'_>,
+) -> Result<bool> {
+    if row.old_idx == 0 && row.cur_idx == 0 {
+        return Ok(true);
+    }
+    if in_place_list {
+        if !has_move && row.cur_idx == row.old_idx && row.cur_idx > 0 {
+            return Ok(touched.binary_search(&((row.cur_idx - 1) as u32)).is_err());
+        }
+        return Ok(false);
+    }
+    if row.old_idx > 0
+        && row.cur_idx > 0
+        && let Value::List(new_r) = new_list
+    {
+        return Ok(values.list(old_range)?[row.old_idx - 1] == values.list(new_r)?[row.cur_idx - 1]);
+    }
+    Ok(false)
 }
 
 fn prop_span(instances: &[Instance], range: &Range<u32>) -> Range<usize> {
@@ -308,51 +518,59 @@ fn push_order(order: &mut Vec<Range<u32>>, seg: Range<u32>, old_count: u32) {
 
 fn record_list_edit(
     list: &mut rows::List,
-    current: Value,
+    old_list_val: Value,
     new_list: Value,
+    old_len: u32,
+    new_len: u32,
     in_place_list: bool,
-    touched: Vec<u32>,
+    pending_edit_hint: Option<(Edit, Edit)>,
+    pending_touched_hint: Option<Vec<u32>>,
+    same_len_range: Option<Range<usize>>,
     edited_in_place: bool,
 ) {
-    let touched_min = touched[0] as usize;
-    let touched_max = *touched.last().unwrap() as usize;
     if in_place_list {
         if list.seen.is_some() {
-            list.pending_edit = Some(edit_from_touched(list.count as usize, &touched));
-            list.pending_touched = Some(touched);
-            list.seen = Some((new_list, list.count));
+            list.pending_edit = pending_edit_hint;
+            list.pending_touched = pending_touched_hint;
+            list.seen = Some((new_list, new_len));
         } else {
             list.pending_edit = None;
             list.pending_touched = None;
         }
         list.patched = None;
-    } else if list.seen == Some((current, list.count))
+    } else if list.seen == Some((old_list_val, old_len))
         && list.pending_edit.is_none()
         && list.patched.is_none()
     {
-        list.pending_edit = Some(edit_from_touched(list.count as usize, &touched));
-        list.pending_touched = Some(touched);
+        list.pending_edit = pending_edit_hint;
+        list.pending_touched = pending_touched_hint;
         list.patched = None;
     } else if list.pending_edit.is_some() {
         list.seen = None;
         list.pending_edit = None;
         list.pending_touched = None;
         list.patched = None;
-    } else {
+    } else if let Some(range) = same_len_range
+        && old_len == new_len
+    {
         let seen_base = match list.seen {
-            Some((base, count)) if count == list.count => Some(base),
+            Some((base, count)) if count == new_len => Some(base),
             _ => None,
         };
         list.patched = match (seen_base, list.patched.take()) {
-            (Some(base), None) if base == current => Some((base, touched_min..touched_max + 1)),
+            (Some(base), None) if base == old_list_val => Some((base, range)),
             (Some(base), Some((prev_base, prev_range))) if prev_base == base => Some((
                 base,
-                prev_range.start.min(touched_min)..prev_range.end.max(touched_max + 1),
+                prev_range.start.min(range.start)..prev_range.end.max(range.end),
             )),
             _ => None,
         };
         list.pending_touched = None;
+    } else {
+        list.patched = None;
+        list.pending_touched = None;
     }
+    list.count = new_len;
     list.items = new_list;
     list.is_edited_in_place = edited_in_place;
 }
@@ -426,16 +644,69 @@ fn find_in_list(
     Ok(None)
 }
 
+fn shifted_row_needs_rebuild(
+    doc: &Document<'_>,
+    plan: &mut RowPlan,
+    instances: &[Instance],
+    row: &TrackedRow,
+    item_local: u8,
+    slot: SlotId,
+    field_is_none: bool,
+    prev_unchanged: bool,
+) -> Result<bool> {
+    if matches!(plan.checks, ChecksTable::Empty) {
+        return Ok(false);
+    }
+    for inst in &instances[row.old_start as usize..row.old_end as usize] {
+        let checks = match &mut plan.checks {
+            ChecksTable::Empty => &[][..],
+            ChecksTable::Ready { ranges, items } => {
+                let r = ranges[inst.node.0 as usize];
+                r.slice(items).unwrap_or(&[])
+            }
+            ChecksTable::Lazy(lazy) => lazy.of(doc, inst.node)?,
+        };
+        if checks.is_empty() {
+            continue;
+        }
+        let node = doc.tree.node(inst.node).ok_or(Error::InvalidReference)?;
+        let props = node
+            .properties
+            .slice(&doc.tree.properties)
+            .ok_or(Error::InvalidReference)?;
+        for &(prop_at, mask) in checks {
+            if mask & ORDINAL == 0 {
+                continue;
+            }
+            let prop = &props[prop_at as usize];
+            if field_is_none
+                && prev_unchanged
+                && is_prev_field_neq(doc, item_local, prop.value, slot)
+            {
+                continue;
+            }
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Session<'_> {
-    fn slot_use(&self, list_node: NodeId, slot: SlotId) -> Result<SlotUse> {
-        if let Some(&cached) = self.plans.slot_uses.borrow().get(&(list_node, slot)) {
+    fn slot_use(
+        &self,
+        list_node: NodeId,
+        slot: SlotId,
+        field: Option<&str>,
+    ) -> Result<SlotUse> {
+        let key = (list_node, slot, field.map(Box::from));
+        if let Some(&cached) = self.plans.slot_uses.borrow().get(&key) {
             return Ok(cached);
         }
-        let use_kind = analyze_slot_use(&self.document, list_node, slot)?;
+        let use_kind = analyze_slot_use(&self.document, list_node, slot, field)?;
         self.plans
             .slot_uses
             .borrow_mut()
-            .insert((list_node, slot), use_kind);
+            .insert(key, use_kind);
         Ok(use_kind)
     }
 
@@ -443,7 +714,7 @@ impl Session<'_> {
         let &[
             Event::ListOps {
                 slot,
-                field: None,
+                field,
                 generation,
                 ops,
             },
@@ -451,19 +722,13 @@ impl Session<'_> {
         else {
             return Ok(false);
         };
-        if ops.is_empty()
-            || !ops.iter().all(|op| match op {
-                ListOp::Patch { .. } | ListOp::Update { .. } => true,
-                ListOp::Splice { count, records, .. } => *count == records.len(),
-                _ => false,
-            })
-        {
+        if ops.is_empty() {
             return Ok(false);
         }
         if !self.frame.orders.is_empty()
             || !self.frame.watches.is_empty()
             || !self.frame.views.is_empty()
-            || self.frame.lists.len() != 1
+            || self.frame.lists.is_empty()
         {
             return Ok(false);
         }
@@ -495,13 +760,36 @@ impl Session<'_> {
         let Some(&current) = self.frame.slots.get(slot.0 as usize) else {
             return Ok(false);
         };
-        let Value::List(old_range) = current else {
+        let (old_range, parent_rec) = match (current, field) {
+            (Value::List(range), None) => (range, None),
+            (Value::Record(id), Some(name)) => {
+                let values = self.values();
+                let (names, fields) = values.record(id)?;
+                let Some(i) = values.field_position(names, name)? else {
+                    return Ok(false);
+                };
+                let Value::List(range) = fields[i] else {
+                    return Ok(false);
+                };
+                (range, Some((id, names[i])))
+            }
+            _ => return Ok(false),
+        };
+        let old_list_val = Value::List(old_range);
+        let mut found_list = None;
+        for (&id, l) in &self.frame.lists {
+            if l.items == old_list_val {
+                if found_list.is_some() {
+                    return Ok(false);
+                }
+                found_list = Some(id);
+            }
+        }
+        let Some(list_id) = found_list else {
             return Ok(false);
         };
-        let Some((&list_id, list)) = self.frame.lists.iter().next() else {
-            return Ok(false);
-        };
-        if list.items != current || list.count != old_range.count {
+        let list = &self.frame.lists[&list_id];
+        if list.count != old_range.count {
             return Ok(false);
         }
         let list_instance = list.instance;
@@ -509,12 +797,31 @@ impl Session<'_> {
         let SlotUse::OnlyList {
             inside_reads_slot,
             exclusive_list,
-        } = self.slot_use(list_node, slot)?
+            key_reads_ordinal,
+        } = self.slot_use(list_node, slot, field)?
         else {
             return Ok(false);
         };
-        let extractor = Extractor::for_slot(&self.document, slot, None)?;
+        let extractor = Extractor::for_slot(&self.document, slot, field)?;
         if !extractor.reads_only_the_row(&self.document) {
+            return Ok(false);
+        }
+        let (row_plan_keeps, row_plan_shifts, row_ordinal) = {
+            let mut rows_plans = self.plans.rows.borrow_mut();
+            let rp = if let Some(rp) = rows_plans.get(&list_node) {
+                rp
+            } else {
+                let node = self
+                    .document
+                    .tree
+                    .node(list_node)
+                    .ok_or(Error::InvalidReference)?;
+                let built = RowPlan::new(&self.document, node)?;
+                rows_plans.entry(list_node).or_insert(built)
+            };
+            (rp.keeps, rp.shifts, rp.ordinal)
+        };
+        if !row_plan_keeps {
             return Ok(false);
         }
         let revision = self
@@ -522,47 +829,37 @@ impl Session<'_> {
             .checked_add(1)
             .ok_or(Error::Limit("revision"))?;
 
+        let has_structural_ops = !ops.iter().all(|op| match op {
+            ListOp::Patch { .. } | ListOp::Update { .. } => true,
+            ListOp::Splice { count, records, .. } => *count == records.len(),
+            _ => false,
+        });
+        let single_move = ops.len() == 1 && matches!(ops[0], ListOp::Move { .. });
+        let can_in_place_ops = !has_structural_ops || single_move;
         let frame_quiet = !self.projecting
             && self.frame.views.is_empty()
             && self.frame.pending.is_empty()
             && self.frame.timers.is_empty()
             && self.frame.effects.is_empty();
-        let aliased_slot = self
-            .frame
-            .slots
-            .iter()
-            .enumerate()
-            .any(|(i, &v)| i != slot.0 as usize && v == current);
-        let in_place_list = frame_quiet
+        let aliased_slot = self.frame.slots.iter().enumerate().any(|(i, &v)| {
+            i != slot.0 as usize && (v == current || v == old_list_val)
+        });
+        let in_place_list = can_in_place_ops
+            && frame_quiet
             && exclusive_list
             && !aliased_slot
             && self.frame.arena.is_young_list(old_range, self.settled.mark())
             && list.pending_edit.is_none()
             && list.patched.is_none()
-            && list.seen.is_none_or(|(s, c)| s == current && c == list.count);
+            && list.seen.is_none_or(|(s, c)| s == old_list_val && c == list.count);
 
         let old_len = old_range.count as usize;
+        let old_lists_len = self.frame.lists.len();
         let marks = self.frame.marks();
         let old_moved = self.frame.moved.clone();
         let follows = !self.frame.moved.is_replaced(slot)
             && (ops.len() <= 64 || ops.len() * 2 <= old_len);
-        let mut moved_places = self.frame.moved.take_places(slot, None);
-        let (new_list, list_start) = if in_place_list {
-            (current, (old_range.start - crate::values::DYNAMIC) as usize)
-        } else {
-            match self
-                .frame
-                .arena
-                .clone_list(&self.document.constants, old_range)
-            {
-                Ok(cloned) => cloned,
-                Err(error) => {
-                    self.frame.return_to(marks);
-                    self.frame.moved = old_moved;
-                    return Err(error);
-                }
-            }
-        };
+        let mut moved_places = self.frame.moved.take_places(slot, field);
 
         let mut budget = Budget::for_trust(self.trust);
         budget.swap_calls_with(&mut self.calls);
@@ -572,9 +869,21 @@ impl Session<'_> {
             hashes: None,
             index: None,
         };
-        let mut touched: Vec<u32> = Vec::with_capacity(ops.len());
-        let mut undo: Vec<(usize, Value)> = Vec::new();
+        let mut touched: Vec<u32> = Vec::new();
+        let mut applied_ops: Vec<AppliedOp> = Vec::with_capacity(ops.len());
+        let mut undo: Vec<UndoOp> = Vec::new();
         let mut key_changed = false;
+        let mut inserted_any = false;
+        let mut replaced_any = false;
+        let mut has_move = false;
+        let mut move_lo = usize::MAX;
+        let mut move_hi = 0usize;
+        let mut removed_op = false;
+        let mut min_insert_at = usize::MAX;
+        let mut new_list = old_list_val;
+        let mut new_slot_val = current;
+        let mut new_len = old_len;
+        let mut changed_any = false;
 
         let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
             let mut turn = Turn {
@@ -596,83 +905,359 @@ impl Session<'_> {
             let result = (|| -> Result<()> {
                 turn.budget.charge(ops.len())?;
                 turn.budget.charge(old_len)?;
-                for &op in ops {
-                    if let ListOp::Splice { at, count, records } = op {
-                        let end = at
-                            .checked_add(count)
-                            .filter(|&end| end <= old_len)
-                            .ok_or(Error::InvalidReference)?;
-                        moved_places.retain(|row| !(at..end).contains(row));
-                        for (offset, record) in records.iter().enumerate() {
-                            let i = at + offset;
-                            let before = turn.state.arena.list_item(list_start, i);
-                            let after = record.value(&turn.doc.constants, &mut turn.state.arena)?;
-                            if !same_item(turn.values(), before, after)? {
-                                let old_key = keys.key(&mut turn, before, i)?;
-                                let new_key = keys.key(&mut turn, after, i)?;
-                                if std::mem::discriminant(&old_key) != std::mem::discriminant(&new_key)
-                                    || !turn.values().equivalent(old_key, new_key)?
-                                {
-                                    key_changed = true;
-                                    break;
+                if in_place_list || !has_structural_ops {
+                    let (built_list, list_start) = if in_place_list {
+                        (old_list_val, (old_range.start - crate::values::DYNAMIC) as usize)
+                    } else {
+                        turn.state
+                            .arena
+                            .clone_list(&turn.doc.constants, old_range)?
+                    };
+                    new_list = built_list;
+                    for &op in ops {
+                        if let ListOp::Move { key, to, from } = op {
+                            let key = key.value(&turn.doc.constants, &mut turn.state.arena)?;
+                            let Some(i) =
+                                find_in_list(&mut keys, &mut turn, list_start, old_len, key, from, false)?
+                            else {
+                                continue;
+                            };
+                            let dest = to.clamp(0, old_len as i64 - 1) as usize;
+                            if i != dest {
+                                turn.budget.charge(i.abs_diff(dest))?;
+                                let lo = i.min(dest);
+                                let hi = i.max(dest);
+                                let moved_val = turn.state.arena.list_item(list_start, i);
+                                let mut differs = false;
+                                for k in lo..=hi {
+                                    let other = turn.state.arena.list_item(list_start, k);
+                                    if !same_item(turn.values(), moved_val, other)? {
+                                        differs = true;
+                                        break;
+                                    }
                                 }
-                                if in_place_list {
-                                    undo.push((i, before));
+                                if differs {
+                                    let slice = turn
+                                        .state
+                                        .arena
+                                        .list_mut(old_range)
+                                        .ok_or(Error::InvalidReference)?;
+                                    if i < dest {
+                                        slice[i..=dest].rotate_left(1);
+                                    } else {
+                                        slice[dest..=i].rotate_right(1);
+                                    }
+                                    undo.push(UndoOp::Move { from: i, to: dest });
+                                    has_move = true;
+                                    move_lo = move_lo.min(lo);
+                                    move_hi = move_hi.max(hi);
+                                    changed_any = true;
                                 }
-                                turn.state.arena.set_list_item(list_start, i, after);
-                                touched.push(i as u32);
+                                moved_places.retain(|&at| at != i);
+                                for at in &mut moved_places {
+                                    *at -= usize::from(*at > i);
+                                    *at += usize::from(*at >= dest);
+                                }
+                                if follows {
+                                    moved_places.push(dest);
+                                }
+                                applied_ops.push(AppliedOp::Move { from: i, to: dest });
                             }
+                            continue;
                         }
-                        if key_changed {
-                            break;
+                        if let ListOp::Splice { at, count, records } = op {
+                            let end = at
+                                .checked_add(count)
+                                .filter(|&end| end <= old_len)
+                                .ok_or(Error::InvalidReference)?;
+                            moved_places.retain(|row| !(at..end).contains(row));
+                            for (offset, record) in records.iter().enumerate() {
+                                let i = at + offset;
+                                let before = turn.state.arena.list_item(list_start, i);
+                                let after = record.value(&turn.doc.constants, &mut turn.state.arena)?;
+                                if !same_item(turn.values(), before, after)? {
+                                    let old_key = keys.key(&mut turn, before, i)?;
+                                    let new_key = keys.key(&mut turn, after, i)?;
+                                    if std::mem::discriminant(&old_key) != std::mem::discriminant(&new_key)
+                                        || !turn.values().equivalent(old_key, new_key)?
+                                    {
+                                        key_changed = true;
+                                        break;
+                                    }
+                                    if in_place_list {
+                                        undo.push(UndoOp::Replace { at: i, old: before });
+                                    }
+                                    turn.state.arena.set_list_item(list_start, i, after);
+                                    touched.push(i as u32);
+                                    applied_ops.push(AppliedOp::Replace(i));
+                                    replaced_any = true;
+                                    changed_any = true;
+                                }
+                            }
+                            if key_changed {
+                                break;
+                            }
+                            continue;
                         }
-                        continue;
+                        let (key, hint) = match op {
+                            ListOp::Patch { key, at, .. } | ListOp::Update { key, at, .. } => {
+                                (key, at)
+                            }
+                            _ => return Err(Error::InvalidReference),
+                        };
+                        let key = key.value(&turn.doc.constants, &mut turn.state.arena)?;
+                        let Some(i) =
+                            find_in_list(&mut keys, &mut turn, list_start, old_len, key, hint, ops.len() > 1)?
+                        else {
+                            continue;
+                        };
+                        let before = turn.state.arena.list_item(list_start, i);
+                        let after = match op {
+                            ListOp::Update { record, .. } => {
+                                record.value(&turn.doc.constants, &mut turn.state.arena)?
+                            }
+                            ListOp::Patch { fields, .. } => {
+                                turn.budget.charge(fields.len())?;
+                                let mut current_row = before;
+                                for &(field_name, value) in fields {
+                                    let Value::Record(id) = current_row else {
+                                        break;
+                                    };
+                                    let Value::String(name) = turn.state.arena.push_text(field_name)? else {
+                                        return Err(Error::Limit("input string"));
+                                    };
+                                    let value =
+                                        value.value(&turn.doc.constants, &mut turn.state.arena)?;
+                                    current_row = turn.write_record(id, name, value)?;
+                                }
+                                current_row
+                            }
+                            _ => return Err(Error::InvalidReference),
+                        };
+                        if !same_item(turn.values(), before, after)? {
+                            if !keys.matches(&mut turn, after, i, key)? {
+                                key_changed = true;
+                                break;
+                            }
+                            if in_place_list {
+                                undo.push(UndoOp::Replace { at: i, old: before });
+                            }
+                            turn.state.arena.set_list_item(list_start, i, after);
+                            touched.push(i as u32);
+                            applied_ops.push(AppliedOp::Replace(i));
+                            replaced_any = true;
+                            changed_any = true;
+                        }
                     }
-                    let (key, hint) = match op {
-                        ListOp::Patch { key, at, .. } | ListOp::Update { key, at, .. } => {
-                            (key, at)
+                    if !key_changed && changed_any && !in_place_list {
+                        new_slot_val = match parent_rec {
+                            Some((rec_id, name)) => turn.write_record(rec_id, name, new_list)?,
+                            None => new_list,
+                        };
+                    }
+                } else {
+                    let front = ops
+                        .iter()
+                        .take(COLLECTION_LIMIT.saturating_sub(old_len))
+                        .enumerate()
+                        .take_while(|(i, op)| matches!(op, ListOp::Insert { at, .. } if *at == *i as i64))
+                        .count();
+                    let (prefix, rest_ops) = ops.split_at(front);
+                    moved_places.iter_mut().for_each(|at| *at += front);
+                    let mut rows = Vec::with_capacity(old_len + front);
+                    for (idx, op) in prefix.iter().enumerate() {
+                        if let ListOp::Insert { record, .. } = op {
+                            turn.budget.charge(old_len)?;
+                            rows.push(record.value(&turn.doc.constants, &mut turn.state.arena)?);
+                            applied_ops.push(AppliedOp::Insert(idx));
+                            inserted_any = true;
+                            min_insert_at = min_insert_at.min(idx);
                         }
-                        _ => return Err(Error::InvalidReference),
-                    };
-                    let key = key.value(&turn.doc.constants, &mut turn.state.arena)?;
-                    let Some(i) =
-                        find_in_list(&mut keys, &mut turn, list_start, old_len, key, hint, ops.len() > 1)?
-                    else {
-                        continue;
-                    };
-                    let before = turn.state.arena.list_item(list_start, i);
-                    let after = match op {
-                        ListOp::Update { record, .. } => {
-                            record.value(&turn.doc.constants, &mut turn.state.arena)?
-                        }
-                        ListOp::Patch { fields, .. } => {
-                            turn.budget.charge(fields.len())?;
-                            let mut current_row = before;
-                            for &(field, value) in fields {
-                                let Value::Record(id) = current_row else {
-                                    break;
-                                };
-                                let Value::String(name) = turn.state.arena.push_text(field)? else {
-                                    return Err(Error::Limit("input string"));
-                                };
-                                let value =
-                                    value.value(&turn.doc.constants, &mut turn.state.arena)?;
-                                current_row = turn.write_record(id, name, value)?;
+                    }
+                    rows.extend_from_slice(turn.values().list(old_range)?);
+                    for &op in rest_ops {
+                        let (key, hint) = match op {
+                            ListOp::Insert { at, record } => {
+                                if rows.len() < COLLECTION_LIMIT {
+                                    let i = at.clamp(0, rows.len() as i64) as usize;
+                                    turn.budget.charge(rows.len() - i)?;
+                                    rows.insert(i, record.value(&turn.doc.constants, &mut turn.state.arena)?);
+                                    moved_places.iter_mut().filter(|at| **at >= i).for_each(|at| *at += 1);
+                                    keys.index = None;
+                                    applied_ops.push(AppliedOp::Insert(i));
+                                    inserted_any = true;
+                                    min_insert_at = min_insert_at.min(i);
+                                }
+                                continue;
                             }
-                            current_row
+                            ListOp::Splice { at, count, records } => {
+                                let end = at
+                                    .checked_add(count)
+                                    .filter(|&end| end <= rows.len())
+                                    .ok_or(Error::InvalidReference)?;
+                                if rows.len() - count + records.len() > COLLECTION_LIMIT {
+                                    return Err(Error::Limit("list"));
+                                }
+                                if count != records.len() {
+                                    turn.budget.charge(rows.len() - at)?;
+                                }
+                                let decoded = records
+                                    .iter()
+                                    .map(|record| record.value(&turn.doc.constants, &mut turn.state.arena))
+                                    .collect::<Result<Vec<_>>>()?;
+                                let added = decoded.len();
+                                let common = count.min(added);
+                                for k in 0..common {
+                                    let idx = at + k;
+                                    let before = rows[idx];
+                                    let after = decoded[k];
+                                    if !same_item(turn.values(), before, after)? {
+                                        let old_key = keys.key(&mut turn, before, idx)?;
+                                        let new_key = keys.key(&mut turn, after, idx)?;
+                                        if std::mem::discriminant(&old_key) != std::mem::discriminant(&new_key)
+                                            || !turn.values().equivalent(old_key, new_key)?
+                                        {
+                                            key_changed = true;
+                                            break;
+                                        }
+                                        touched.push(idx as u32);
+                                        applied_ops.push(AppliedOp::Replace(idx));
+                                        replaced_any = true;
+                                    }
+                                }
+                                if key_changed {
+                                    break;
+                                }
+                                if added > count {
+                                    applied_ops.push(AppliedOp::Splice {
+                                        at: at + count,
+                                        removed: 0,
+                                        added: added - count,
+                                    });
+                                    inserted_any = true;
+                                    min_insert_at = min_insert_at.min(at + count);
+                                } else if count > added {
+                                    applied_ops.push(AppliedOp::Splice {
+                                        at: at + added,
+                                        removed: count - added,
+                                        added: 0,
+                                    });
+                                    removed_op = true;
+                                }
+                                rows.splice(at..end, decoded);
+                                moved_places.retain(|row| !(at..end).contains(row));
+                                moved_places
+                                    .iter_mut()
+                                    .filter(|row| **row >= end)
+                                    .for_each(|row| *row = *row - count + added);
+                                keys.index = None;
+                                continue;
+                            }
+                            ListOp::Patch { key, at, .. }
+                            | ListOp::Update { key, at, .. }
+                            | ListOp::Remove { key, at } => (key, at),
+                            ListOp::Move { key, from, .. } => (key, from),
+                        };
+                        let key = key.value(&turn.doc.constants, &mut turn.state.arena)?;
+                        let Some(i) = keys.find(&mut turn, &rows, key, hint, rest_ops.len() > 1)? else {
+                            continue;
+                        };
+                        match op {
+                            ListOp::Remove { .. } => {
+                                turn.budget.charge(rows.len() - i)?;
+                                rows.remove(i);
+                                moved_places.retain(|&at| at != i);
+                                moved_places.iter_mut().filter(|at| **at > i).for_each(|at| *at -= 1);
+                                keys.index = None;
+                                applied_ops.push(AppliedOp::Remove(i));
+                                removed_op = true;
+                            }
+                            ListOp::Move { to, .. } => {
+                                let dest = to.clamp(0, rows.len() as i64 - 1) as usize;
+                                if i != dest {
+                                    turn.budget.charge(i.abs_diff(dest))?;
+                                    if i < dest {
+                                        rows[i..=dest].rotate_left(1);
+                                    } else {
+                                        rows[dest..=i].rotate_right(1);
+                                    }
+                                    moved_places.retain(|&at| at != i);
+                                    for at in &mut moved_places {
+                                        *at -= usize::from(*at > i);
+                                        *at += usize::from(*at >= dest);
+                                    }
+                                    if follows {
+                                        moved_places.push(dest);
+                                    }
+                                    keys.index = None;
+                                    applied_ops.push(AppliedOp::Move { from: i, to: dest });
+                                    has_move = true;
+                                }
+                            }
+                            ListOp::Update { record, .. } => {
+                                let before = rows[i];
+                                let after = record.value(&turn.doc.constants, &mut turn.state.arena)?;
+                                if !same_item(turn.values(), before, after)? {
+                                    if !keys.matches(&mut turn, after, i, key)? {
+                                        key_changed = true;
+                                        break;
+                                    }
+                                    rows[i] = after;
+                                    touched.push(i as u32);
+                                    applied_ops.push(AppliedOp::Replace(i));
+                                    replaced_any = true;
+                                }
+                            }
+                            ListOp::Patch { fields, .. } => {
+                                turn.budget.charge(fields.len())?;
+                                let before = rows[i];
+                                let mut cur = before;
+                                for &(field_name, value) in fields {
+                                    let Value::Record(id) = cur else {
+                                        break;
+                                    };
+                                    let Value::String(name) = turn.state.arena.push_text(field_name)? else {
+                                        return Err(Error::Limit("input string"));
+                                    };
+                                    let value = value.value(&turn.doc.constants, &mut turn.state.arena)?;
+                                    cur = turn.write_record(id, name, value)?;
+                                }
+                                if !same_item(turn.values(), before, cur)? {
+                                    if !keys.matches(&mut turn, cur, i, key)? {
+                                        key_changed = true;
+                                        break;
+                                    }
+                                    rows[i] = cur;
+                                    touched.push(i as u32);
+                                    applied_ops.push(AppliedOp::Replace(i));
+                                    replaced_any = true;
+                                }
+                            }
+                            ListOp::Insert { .. } | ListOp::Splice { .. } => {
+                                return Err(Error::InvalidReference);
+                            }
                         }
-                        _ => return Err(Error::InvalidReference),
-                    };
-                    if !same_item(turn.values(), before, after)? {
-                        if !keys.matches(&mut turn, after, i, key)? {
-                            key_changed = true;
-                            break;
+                    }
+                    if !key_changed {
+                        let old_rows = turn.values().list(old_range)?;
+                        changed_any = old_rows.len() != rows.len();
+                        if !changed_any {
+                            let values = turn.values();
+                            for (&a, &b) in old_rows.iter().zip(&rows) {
+                                if !same_item(values, a, b)? {
+                                    changed_any = true;
+                                    break;
+                                }
+                            }
                         }
-                        if in_place_list {
-                            undo.push((i, before));
+                        if changed_any {
+                            new_len = rows.len();
+                            new_list = turn.state.arena.list(&rows)?;
+                            new_slot_val = match parent_rec {
+                                Some((rec_id, name)) => turn.write_record(rec_id, name, new_list)?,
+                                None => new_list,
+                            };
                         }
-                        turn.state.arena.set_list_item(list_start, i, after);
-                        touched.push(i as u32);
                     }
                 }
                 Ok(())
@@ -684,27 +1269,33 @@ impl Session<'_> {
 
         if let Err(error) = applied {
             self.calls.clear();
-            rollback_in_place(&mut self.frame.arena, list_start, &undo);
+            rollback_in_place(&mut self.frame.arena, old_range, &undo);
             self.frame.return_to(marks);
             self.frame.moved = old_moved;
             return Err(error);
         }
         if key_changed {
-            rollback_in_place(&mut self.frame.arena, list_start, &undo);
+            rollback_in_place(&mut self.frame.arena, old_range, &undo);
             self.frame.return_to(marks);
             self.frame.moved = old_moved;
             return Ok(false);
         }
         touched.sort_unstable();
         touched.dedup();
-        if ops.len() > 1 && !touched.is_empty() {
+        if !has_structural_ops && !has_move && ops.len() > 1 && !touched.is_empty() {
             let mut truly_changed = Vec::with_capacity(touched.len());
             let values = self.values();
+            let list_start = match new_list {
+                Value::List(r) => (r.start - crate::values::DYNAMIC) as usize,
+                _ => 0,
+            };
             for &idx in &touched {
                 let i = idx as usize;
                 let orig = if in_place_list {
-                    undo.iter()
-                        .find_map(|&(at, old)| (at == i).then_some(old))
+                    undo.iter().find_map(|&u| match u {
+                        UndoOp::Replace { at, old } if at == i => Some(old),
+                        _ => None,
+                    })
                 } else {
                     values.list(old_range).ok().and_then(|s| s.get(i).copied())
                 };
@@ -715,9 +1306,10 @@ impl Session<'_> {
                 }
             }
             touched = truly_changed;
+            changed_any = !touched.is_empty();
         }
-        if touched.is_empty() {
-            rollback_in_place(&mut self.frame.arena, list_start, &undo);
+        if !changed_any {
+            rollback_in_place(&mut self.frame.arena, old_range, &undo);
             self.frame.return_to(marks);
             self.frame.moved = old_moved;
             if !self.projecting {
@@ -727,28 +1319,104 @@ impl Session<'_> {
             return Ok(true);
         }
 
-        let mut affected_in_window: Vec<u32> = {
-            let window = &self.frame.lists[&list_id].window;
-            touched
-                .iter()
-                .copied()
-                .filter(|i| {
-                    window.range.contains(i) || window.retained.binary_search(i).is_ok()
-                })
-                .collect()
-        };
+        let list_rows_start = list_instance + 1;
+        let mut tracked: Vec<TrackedRow> = Vec::new();
+        let mut at = list_rows_start as usize;
+        while let Some(row) = self
+            .frame
+            .instances
+            .get(at)
+            .filter(|row| row.parent == Some(list_instance))
+        {
+            let index = row.row_index.unwrap_or_default() as usize;
+            let start = at as u32;
+            at += 1;
+            while self
+                .frame
+                .instances
+                .get(at)
+                .is_some_and(|i| i.parent.is_some_and(|p| p > list_instance))
+            {
+                at += 1;
+            }
+            tracked.push(TrackedRow {
+                cur_idx: index,
+                old_idx: index,
+                old_start: start,
+                old_end: at as u32,
+                dirty: false,
+            });
+        }
+        let list_rows_end = at as u32;
+
+        let removed_realized = apply_ops_to_tracked(&mut tracked, &applied_ops);
+        if removed_realized && (inserted_any || replaced_any) {
+            rollback_in_place(&mut self.frame.arena, old_range, &undo);
+            self.frame.return_to(marks);
+            self.frame.moved = old_moved;
+            return Ok(false);
+        }
+        let shifted_any = tracked.iter().any(|r| r.cur_idx != r.old_idx);
+        if shifted_any && (!row_plan_shifts || key_reads_ordinal) {
+            rollback_in_place(&mut self.frame.arena, old_range, &undo);
+            self.frame.return_to(marks);
+            self.frame.moved = old_moved;
+            return Ok(false);
+        }
+        if has_move {
+            tracked.sort_unstable_by_key(|r| r.cur_idx);
+        }
+        let reordered = tracked.windows(2).any(|w| w[0].old_start >= w[1].old_start);
+
+        let item_local = self
+            .document
+            .tree
+            .node(list_node)
+            .ok_or(Error::InvalidReference)?
+            .locals;
+
+        if shifted_any {
+            let mut rows_plans = self.plans.rows.borrow_mut();
+            let rp = rows_plans
+                .get_mut(&list_node)
+                .ok_or(Error::InvalidReference)?;
+            let values = Values {
+                constants: &self.document.constants,
+                arena: &self.frame.arena,
+            };
+            for row in &mut tracked {
+                if row.dirty || row.cur_idx == row.old_idx {
+                    continue;
+                }
+                let prev_same = prev_field_unchanged(
+                    in_place_list,
+                    has_move,
+                    &touched,
+                    old_range,
+                    new_list,
+                    row,
+                    values,
+                )?;
+                if shifted_row_needs_rebuild(
+                    &self.document,
+                    rp,
+                    &self.frame.instances,
+                    row,
+                    item_local,
+                    slot,
+                    field.is_none(),
+                    prev_same,
+                )? {
+                    row.dirty = true;
+                }
+            }
+        }
 
         if inside_reads_slot {
             let consumers: Vec<usize> = self.frame.dependencies.affected_by(&[slot]).to_vec();
             if !consumers.is_empty() {
-                let item_local = self
-                    .document
-                    .tree
-                    .node(list_node)
-                    .ok_or(Error::InvalidReference)?
-                    .locals;
-                self.frame.slots[slot.0 as usize] = new_list;
-                let mut extra_rows = Vec::new();
+                self.frame.slots[slot.0 as usize] = new_slot_val;
+                let mut extra_rows: Vec<usize> = Vec::new();
                 let mut outside_row = false;
                 let mut eval_budget = Budget::for_trust(self.trust);
                 eval_budget.swap_calls_with(&mut self.calls);
@@ -770,6 +1438,7 @@ impl Session<'_> {
                         state: &mut self.frame,
                     };
                     let mut remaining = crate::values::STRING_BYTES;
+                    let mut scope_buf: Vec<Value> = Vec::new();
                     let result = (|| -> Result<()> {
                         for id in consumers {
                             let (inst_idx, prop_idx, source) = {
@@ -777,23 +1446,37 @@ impl Session<'_> {
                                 (c.instance, c.property, c.source)
                             };
                             let mut row_at = inst_idx;
-                            let mut found_row = None;
+                            let mut found_row_start = None;
                             while let Some(parent) = turn.state.instances[row_at as usize].parent {
                                 if parent == list_instance {
-                                    found_row = turn.state.instances[row_at as usize].row_index;
+                                    found_row_start = Some(row_at);
                                     break;
                                 }
                                 row_at = parent;
                             }
-                            let Some(row_index) = found_row else {
+                            let Some(row_start) = found_row_start else {
                                 outside_row = true;
                                 break;
                             };
-                            if affected_in_window.binary_search(&row_index).is_ok() {
+                            let Some(t_idx) = tracked.iter().position(|r| r.old_start == row_start)
+                            else {
+                                continue;
+                            };
+                            let row = &tracked[t_idx];
+                            if row.dirty {
                                 continue;
                             }
-                            if is_prev_field_neq(turn.doc, item_local, source, slot)
-                                && (row_index == 0 || touched.binary_search(&(row_index - 1)).is_err())
+                            if field.is_none()
+                                && is_prev_field_neq(turn.doc, item_local, source, slot)
+                                && prev_field_unchanged(
+                                    in_place_list,
+                                    has_move,
+                                    &touched,
+                                    old_range,
+                                    new_list,
+                                    row,
+                                    turn.values(),
+                                )?
                             {
                                 continue;
                             }
@@ -802,7 +1485,20 @@ impl Session<'_> {
                             let eval_mark = turn.state.arena.mark();
                             let value = match source {
                                 PropertyValue::Expression(expr) => {
-                                    turn.eval_scope(expr, &[], Some(locals_range))?
+                                    if row.cur_idx != row.old_idx {
+                                        scope_buf.clear();
+                                        scope_buf.extend_from_slice(
+                                            locals_range
+                                                .slice(&turn.state.locals)
+                                                .ok_or(Error::InvalidReference)?,
+                                        );
+                                        if let Some(ord) = scope_buf.get_mut(row_ordinal) {
+                                            *ord = Value::Int(row.cur_idx as i64);
+                                        }
+                                        turn.eval(expr, &scope_buf)?
+                                    } else {
+                                        turn.eval_scope(expr, &[], Some(locals_range))?
+                                    }
                                 }
                                 PropertyValue::Binding(s) => {
                                     turn.state.reads.push(s);
@@ -823,7 +1519,7 @@ impl Session<'_> {
                             if same && !reads_changed {
                                 turn.state.arena.rewind(eval_mark);
                             } else {
-                                extra_rows.push(row_index);
+                                extra_rows.push(t_idx);
                             }
                         }
                         Ok(())
@@ -835,227 +1531,251 @@ impl Session<'_> {
                 self.frame.slots[slot.0 as usize] = current;
                 if let Err(error) = checked {
                     self.calls.clear();
-                    rollback_in_place(&mut self.frame.arena, list_start, &undo);
+                    rollback_in_place(&mut self.frame.arena, old_range, &undo);
                     self.frame.return_to(marks);
                     self.frame.moved = old_moved;
                     return Err(error);
                 }
                 if outside_row {
-                    rollback_in_place(&mut self.frame.arena, list_start, &undo);
+                    rollback_in_place(&mut self.frame.arena, old_range, &undo);
                     self.frame.return_to(marks);
                     self.frame.moved = old_moved;
                     return Ok(false);
                 }
-                if !extra_rows.is_empty() {
-                    affected_in_window.extend(extra_rows);
-                    affected_in_window.sort_unstable();
-                    affected_in_window.dedup();
+                for t_idx in extra_rows {
+                    tracked[t_idx].dirty = true;
                 }
             }
         }
 
-        let mut realized_rows: Vec<(u32, Range<u32>)> = Vec::new();
-        let mut at = list_instance as usize + 1;
-        while let Some(row) = self
-            .frame
-            .instances
-            .get(at)
-            .filter(|row| row.parent == Some(list_instance))
-        {
-            let index = row.row_index.unwrap_or_default();
-            let start = at as u32;
-            at += 1;
-            while self
-                .frame
-                .instances
-                .get(at)
-                .is_some_and(|i| i.parent.is_some_and(|p| p > list_instance))
-            {
-                at += 1;
-            }
-            realized_rows.push((index, start..at as u32));
-        }
-
-        let update_list_prop = |instances: &[Instance], properties: &mut [EvaluatedProperty], list_inst: u32, value: Value| {
-            let range = instances[list_inst as usize].properties;
-            let start = range.start as usize;
-            let end = start + range.count as usize;
-            for prop in &mut properties[start..end] {
-                if prop.key == 39 {
-                    prop.value = value;
-                    break;
+        let update_list_prop =
+            |instances: &[Instance], properties: &mut [EvaluatedProperty], list_inst: u32, value: Value| {
+                let range = instances[list_inst as usize].properties;
+                let start = range.start as usize;
+                let end = start + range.count as usize;
+                for prop in &mut properties[start..end] {
+                    if prop.key == 39 {
+                        prop.value = value;
+                        break;
+                    }
                 }
-            }
-        };
-
-        if affected_in_window.is_empty() {
-            self.frame.slots[slot.0 as usize] = new_list;
-            if !in_place_list {
-                update_list_prop(&self.frame.instances, &mut self.frame.properties, list_instance, new_list);
-            }
-            if follows {
-                self.frame.moved.put_places(slot, None, moved_places);
-            } else {
-                self.frame.moved.replace(slot);
-            }
-            let edited_in_place = self
-                .frame
-                .is_edited_in_place(&self.document.constants, new_list)?;
-            self.frame.kept.clear();
-            for (_, range) in &realized_rows {
-                let len = (range.end - range.start) as usize;
-                if len > 1 {
-                    let start = range.start as usize + 1;
-                    let lists = self.frame.instances[range.start as usize..range.end as usize]
-                        .iter()
-                        .any(|i| i.kind == 16);
-                    self.frame.kept.push(Kept {
-                        start,
-                        from: start,
-                        count: len - 1,
-                        lists,
-                    });
-                }
-            }
-            if let Some(list) = self.frame.lists.get_mut(&list_id) {
-                record_list_edit(list, current, new_list, in_place_list, touched, edited_in_place);
-            }
-            self.frame.changed = Some(Vec::new());
-            self.frame.altered = None;
-            self.frame.rearranged = None;
-            self.frame.reused.clear();
-            if !self.projecting {
-                self.frame.effects.clear();
-                self.frame.animation_ms = 0;
-            }
-            self.slot_revisions[slot.0 as usize] = revision;
-            self.revision = revision;
-            return Ok(true);
-        }
-
-        let mut patched_rows: Vec<(u32, Range<u32>)> = Vec::with_capacity(affected_in_window.len());
-        let mut untouched_rows: Vec<Range<u32>> = Vec::with_capacity(realized_rows.len());
-        for (idx, range) in realized_rows {
-            if affected_in_window.binary_search(&idx).is_ok() {
-                patched_rows.push((idx, range));
-            } else {
-                untouched_rows.push(range);
-            }
-        }
-        if patched_rows.is_empty() {
-            rollback_in_place(&mut self.frame.arena, list_start, &undo);
-            self.frame.return_to(marks);
-            self.frame.moved = old_moved;
-            return Ok(false);
-        }
-
-        let patched_old_ranges: Vec<Range<u32>> =
-            patched_rows.iter().map(|(_, r)| r.clone()).collect();
-        let ids = Identities::resume_ranges(
-            self.next_identity,
-            &self.frame.instances,
-            &patched_old_ranges,
-            self.values(),
-            self.identities.take(),
-        )?;
-
-        let old_next_identity = self.next_identity;
-        let old_count = self.frame.instances.len();
-        let leaving: usize = patched_old_ranges.iter().map(|r| r.len()).sum();
-        let owner = self.frame.instances[list_instance as usize];
-        let node = *self
-            .document
-            .tree
-            .node(owner.node)
-            .ok_or(Error::InvalidReference)?;
-        let mut scope = owner
-            .locals
-            .slice(&self.frame.locals)
-            .ok_or(Error::InvalidReference)?
-            .to_vec();
-        let mut depth = 0;
-        let mut above = owner.parent;
-        while let Some(p) = above {
-            let instance = &self.frame.instances[p as usize];
-            depth += usize::from(instance.row_index.is_none());
-            above = instance.parent;
-        }
-
-        self.frame.slots[slot.0 as usize] = new_list;
-        self.frame.leaving = leaving;
-        let mut build_budget = Budget::for_trust(self.trust);
-        build_budget.swap_calls_with(&mut self.calls);
-        let mut new_ranges: Vec<Range<u32>> = Vec::with_capacity(patched_rows.len());
-
-        let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut turn = Turn {
-                ids,
-                windows: HashMap::new(),
-                budget: build_budget,
-                animation_ms: 0,
-                action_steps: 0,
-                handler_depth: 0,
-                exclusive: None,
-                prior: None,
-                target: None,
-                before: None,
-                doc: &self.document,
-                hosts: &self.hosts,
-                trust: self.trust,
-                state: &mut self.frame,
             };
-            let res = (|| -> Result<()> {
-                for &(row_idx, _) in &patched_rows {
-                    let start = turn.state.instances.len() as u32;
-                    turn.add_rows(
-                        list_instance,
-                        node,
-                        new_list,
-                        &mut scope,
-                        depth,
-                        std::iter::once(row_idx),
-                    )?;
-                    new_ranges.push(start..turn.state.instances.len() as u32);
-                }
-                turn.budget.check_time()?;
-                Ok(())
-            })();
-            turn.budget.swap_calls_with(&mut self.calls);
-            let next_id = turn.ids.next();
-            let recycled = turn.ids.recycle();
-            res.map(|()| (next_id, recycled))
-        }))
-        .unwrap_or(Err(Error::PageFault));
-        self.frame.leaving = 0;
 
-        let (new_next_identity, recycled_ids) = match built {
-            Ok(ok) => ok,
-            Err(error) => {
-                self.calls.clear();
+        let (pending_edit_hint, pending_touched_hint, same_len_range) =
+            if !has_structural_ops && !has_move && new_len == old_len && !touched.is_empty() {
+                let edits = edit_from_touched(new_len, &touched);
+                let range = touched[0] as usize..*touched.last().unwrap() as usize + 1;
+                (Some(edits), Some(touched), Some(range))
+            } else if in_place_list && has_move {
+                let e = Edit {
+                    start: move_lo,
+                    old_end: move_hi + 1,
+                    new_end: move_hi + 1,
+                };
+                (Some((e, e)), None, None)
+            } else if !in_place_list
+                && !removed_op
+                && !has_move
+                && new_len > old_len
+                && min_insert_at >= old_len
+            {
+                let last_differs = if old_len == 0 {
+                    true
+                } else if let Value::List(new_r) = new_list {
+                    let values = self.values();
+                    let old_last = values.list(old_range)?[old_len - 1];
+                    let new_last = values.list(new_r)?[new_len - 1];
+                    !same_item(values, old_last, new_last)?
+                } else {
+                    false
+                };
+                if last_differs {
+                    if !replaced_any {
+                        let e = Edit {
+                            start: old_len,
+                            old_end: old_len,
+                            new_end: new_len,
+                        };
+                        (Some((e, e)), None, None)
+                    } else if let (Some(&first_t), Some(&last_t)) = (touched.first(), touched.last())
+                        && first_t > 0
+                        && (last_t as usize) + 1 < old_len
+                    {
+                        let e = Edit {
+                            start: old_len,
+                            old_end: old_len,
+                            new_end: new_len,
+                        };
+                        let cov = Edit {
+                            start: first_t as usize,
+                            old_end: old_len,
+                            new_end: new_len,
+                        };
+                        (Some((e, cov)), None, None)
+                    } else {
+                        (None, None, None)
+                    }
+                } else {
+                    (None, None, None)
+                }
+            } else {
+                (None, None, None)
+            };
+
+        let patched_indices: Vec<usize> = tracked
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, r)| r.dirty.then_some(idx))
+            .collect();
+
+        let old_count = self.frame.instances.len();
+        let old_next_identity = self.next_identity;
+        let mut new_ranges: Vec<Range<u32>> = Vec::with_capacity(patched_indices.len());
+        let mut new_next_identity = self.next_identity;
+        let mut recycled_ids = None;
+
+        if !patched_indices.is_empty() {
+            let patched_old_ranges: Vec<Range<u32>> = patched_indices
+                .iter()
+                .map(|&idx| tracked[idx].old_start..tracked[idx].old_end)
+                .collect();
+            let ids = Identities::resume_ranges(
+                self.next_identity,
+                &self.frame.instances,
+                &patched_old_ranges,
+                self.values(),
+                self.identities.take(),
+            )?;
+            let leaving: usize = patched_old_ranges.iter().map(|r| r.len()).sum();
+            let owner = self.frame.instances[list_instance as usize];
+            let node = *self
+                .document
+                .tree
+                .node(owner.node)
+                .ok_or(Error::InvalidReference)?;
+            let mut scope = owner
+                .locals
+                .slice(&self.frame.locals)
+                .ok_or(Error::InvalidReference)?
+                .to_vec();
+            let mut depth = 0;
+            let mut above = owner.parent;
+            while let Some(p) = above {
+                let instance = &self.frame.instances[p as usize];
+                depth += usize::from(instance.row_index.is_none());
+                above = instance.parent;
+            }
+
+            self.frame.slots[slot.0 as usize] = new_slot_val;
+            self.frame.leaving = leaving;
+            let mut build_budget = Budget::for_trust(self.trust);
+            build_budget.swap_calls_with(&mut self.calls);
+
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut turn = Turn {
+                    ids,
+                    windows: HashMap::new(),
+                    budget: build_budget,
+                    animation_ms: 0,
+                    action_steps: 0,
+                    handler_depth: 0,
+                    exclusive: None,
+                    prior: None,
+                    target: None,
+                    before: None,
+                    doc: &self.document,
+                    hosts: &self.hosts,
+                    trust: self.trust,
+                    state: &mut self.frame,
+                };
+                let res = (|| -> Result<()> {
+                    for &t_idx in &patched_indices {
+                        let start = turn.state.instances.len() as u32;
+                        turn.add_rows(
+                            list_instance,
+                            node,
+                            new_list,
+                            &mut scope,
+                            depth,
+                            std::iter::once(tracked[t_idx].cur_idx as u32),
+                        )?;
+                        new_ranges.push(start..turn.state.instances.len() as u32);
+                    }
+                    turn.budget.check_time()?;
+                    Ok(())
+                })();
+                turn.budget.swap_calls_with(&mut self.calls);
+                let next_id = turn.ids.next();
+                let recycled = turn.ids.recycle();
+                res.map(|()| (next_id, recycled))
+            }))
+            .unwrap_or(Err(Error::PageFault));
+            self.frame.leaving = 0;
+
+            match built {
+                Ok((next_id, recycled)) => {
+                    new_next_identity = next_id;
+                    recycled_ids = Some(recycled);
+                }
+                Err(error) => {
+                    self.calls.clear();
+                    self.frame.slots[slot.0 as usize] = current;
+                    rollback_in_place(&mut self.frame.arena, old_range, &undo);
+                    self.frame.return_to(marks);
+                    self.frame.moved = old_moved;
+                    return Err(error);
+                }
+            }
+
+            if !self.frame.watches.is_empty()
+                || !self.frame.views.is_empty()
+                || !self.frame.orders.is_empty()
+                || self.frame.lists.len() != old_lists_len
+            {
+                if let Some(recycled) = recycled_ids {
+                    self.identities.set(recycled);
+                }
                 self.frame.slots[slot.0 as usize] = current;
-                rollback_in_place(&mut self.frame.arena, list_start, &undo);
+                rollback_in_place(&mut self.frame.arena, old_range, &undo);
                 self.frame.return_to(marks);
                 self.frame.moved = old_moved;
-                return Err(error);
+                return Ok(false);
             }
-        };
-
-        if !self.frame.watches.is_empty()
-            || !self.frame.views.is_empty()
-            || !self.frame.orders.is_empty()
-            || self.frame.lists.len() != 1
-        {
-            self.identities.set(recycled_ids);
-            self.frame.slots[slot.0 as usize] = current;
-            rollback_in_place(&mut self.frame.arena, list_start, &undo);
-            self.frame.return_to(marks);
-            self.frame.moved = old_moved;
-            return Ok(false);
         }
 
-        let mut same_shape = Vec::with_capacity(patched_rows.len());
+        self.frame.slots[slot.0 as usize] = new_slot_val;
+        self.frame.list_nodes.remove(&slot);
+
+        for row in &tracked {
+            if !row.dirty && row.cur_idx != row.old_idx {
+                self.frame.instances[row.old_start as usize].row_index = Some(row.cur_idx as u32);
+                for inst in &self.frame.instances[row.old_start as usize..row.old_end as usize] {
+                    if inst.locals.count as usize > row_ordinal {
+                        self.frame.locals[inst.locals.start as usize + row_ordinal] =
+                            Value::Int(row.cur_idx as i64);
+                    }
+                }
+            }
+        }
+
+        let new_window = if tracked.is_empty() {
+            let start = self.frame.lists[&list_id]
+                .window
+                .range
+                .start
+                .min(new_len as u32);
+            rows::Window {
+                range: start..start,
+                ..rows::Window::default()
+            }
+        } else {
+            rows::Window::of(tracked.iter().map(|r| r.cur_idx as u32).collect())
+        };
+
+        let mut same_shape = Vec::with_capacity(patched_indices.len());
         let mut all_same_shape = true;
-        for ((_, old_r), new_r) in patched_rows.iter().zip(&new_ranges) {
+        for (&t_idx, new_r) in patched_indices.iter().zip(&new_ranges) {
+            let old_r = tracked[t_idx].old_start..tracked[t_idx].old_end;
             let old_len_r = (old_r.end - old_r.start) as usize;
             let new_len_r = (new_r.end - new_r.start) as usize;
             let mut row_same = old_len_r == new_len_r;
@@ -1074,7 +1794,6 @@ impl Session<'_> {
                         || old_i.kind != new_i.kind
                         || old_i.properties.count != new_i.properties.count
                         || old_i.locals.count != new_i.locals.count
-                        || old_i.row_index != new_i.row_index
                         || !same_parent
                     {
                         row_same = false;
@@ -1086,72 +1805,83 @@ impl Session<'_> {
             same_shape.push(row_same);
         }
 
-        if all_same_shape {
+        if !removed_realized && !reordered && all_same_shape {
             let mut remaining = crate::values::STRING_BYTES;
             let mut dirty = Vec::new();
-            let has_new_deps = self.frame.dependencies.len() > marks.consumers;
-            let has_old_deps = patched_rows.iter().any(|(_, old_r)| {
-                let span = prop_span(&self.frame.instances, old_r);
-                !span.is_empty() && !self.frame.dependencies.within(span).is_empty()
-            });
-            if has_new_deps || has_old_deps {
-                let instances = &self.frame.instances;
-                let old_consumers = marks.consumers;
-                self.frame.dependencies.remap(|index, inst, prop| {
-                    if index < old_consumers {
-                        if patched_rows.iter().any(|(_, old_r)| old_r.contains(&inst)) {
-                            None
-                        } else {
-                            Some((inst, prop))
-                        }
-                    } else {
-                        for ((_, old_r), new_r) in patched_rows.iter().zip(&new_ranges) {
-                            if new_r.contains(&inst) {
-                                let off = inst - new_r.start;
-                                let old_inst = old_r.start + off;
-                                let old_start = instances[old_inst as usize].properties.start as usize;
-                                let new_start = instances[inst as usize].properties.start as usize;
-                                return Some((old_inst, old_start + (prop - new_start)));
-                            }
-                        }
-                        None
-                    }
+            if !patched_indices.is_empty() {
+                let has_new_deps = self.frame.dependencies.len() > marks.consumers;
+                let has_old_deps = patched_indices.iter().any(|&t_idx| {
+                    let old_r = tracked[t_idx].old_start..tracked[t_idx].old_end;
+                    let span = prop_span(&self.frame.instances, &old_r);
+                    !span.is_empty() && !self.frame.dependencies.within(span).is_empty()
                 });
+                if has_new_deps || has_old_deps {
+                    let instances = &self.frame.instances;
+                    let old_consumers = marks.consumers;
+                    self.frame.dependencies.remap(|index, inst, prop| {
+                        if index < old_consumers {
+                            if patched_indices.iter().any(|&t_idx| {
+                                let r = tracked[t_idx].old_start..tracked[t_idx].old_end;
+                                r.contains(&inst)
+                            }) {
+                                None
+                            } else {
+                                Some((inst, prop))
+                            }
+                        } else {
+                            for (&t_idx, new_r) in patched_indices.iter().zip(&new_ranges) {
+                                if new_r.contains(&inst) {
+                                    let off = inst - new_r.start;
+                                    let old_inst = tracked[t_idx].old_start + off;
+                                    let old_start = instances[old_inst as usize].properties.start as usize;
+                                    let new_start = instances[inst as usize].properties.start as usize;
+                                    return Some((old_inst, old_start + (prop - new_start)));
+                                }
+                            }
+                            None
+                        }
+                    });
+                }
+                for (&t_idx, new_r) in patched_indices.iter().zip(&new_ranges) {
+                    let old_r = tracked[t_idx].old_start..tracked[t_idx].old_end;
+                    self.frame.instances[old_r.start as usize].row_index =
+                        Some(tracked[t_idx].cur_idx as u32);
+                    overwrite_same_shape_row(
+                        &mut self.frame,
+                        &self.document.constants,
+                        &old_r,
+                        new_r,
+                        &mut remaining,
+                        &mut dirty,
+                    );
+                }
+                self.frame.instances.truncate(old_count);
+                self.frame.properties.truncate(marks.properties);
+                self.frame.locals.truncate(marks.locals);
             }
-            for ((_, old_r), new_r) in patched_rows.iter().zip(&new_ranges) {
-                overwrite_same_shape_row(
-                    &mut self.frame,
-                    &self.document.constants,
-                    old_r,
-                    new_r,
-                    &mut remaining,
-                    &mut dirty,
-                );
-            }
-            self.frame.instances.truncate(old_count);
-            self.frame.properties.truncate(marks.properties);
-            self.frame.locals.truncate(marks.locals);
             if !in_place_list {
                 update_list_prop(&self.frame.instances, &mut self.frame.properties, list_instance, new_list);
             }
             self.frame.kept.clear();
-            for old_r in untouched_rows {
-                let len = (old_r.end - old_r.start) as usize;
-                if len > 1 {
-                    let start = old_r.start as usize + 1;
-                    let lists = self.frame.instances[old_r.start as usize..old_r.end as usize]
-                        .iter()
-                        .any(|i| i.kind == 16);
-                    self.frame.kept.push(Kept {
-                        start,
-                        from: start,
-                        count: len - 1,
-                        lists,
-                    });
+            for row in &tracked {
+                if !row.dirty {
+                    let len = (row.old_end - row.old_start) as usize;
+                    if len > 1 {
+                        let start = row.old_start as usize + 1;
+                        let lists = self.frame.instances[row.old_start as usize..row.old_end as usize]
+                            .iter()
+                            .any(|i| i.kind == 16);
+                        self.frame.kept.push(Kept {
+                            start,
+                            from: start,
+                            count: len - 1,
+                            lists,
+                        });
+                    }
                 }
             }
             if follows {
-                self.frame.moved.put_places(slot, None, moved_places);
+                self.frame.moved.put_places(slot, field, moved_places);
             } else {
                 self.frame.moved.replace(slot);
             }
@@ -1159,15 +1889,43 @@ impl Session<'_> {
                 .frame
                 .is_edited_in_place(&self.document.constants, new_list)?;
             if let Some(list) = self.frame.lists.get_mut(&list_id) {
-                record_list_edit(list, current, new_list, in_place_list, touched, edited_in_place);
+                list.window = new_window;
+                record_list_edit(
+                    list,
+                    old_list_val,
+                    new_list,
+                    old_len as u32,
+                    new_len as u32,
+                    in_place_list,
+                    pending_edit_hint,
+                    pending_touched_hint,
+                    same_len_range,
+                    edited_in_place,
+                );
             }
-            self.frame.changed = Some(dirty);
-            self.frame.altered = None;
-            self.frame.rearranged = None;
+            self.frame.find_moved_rows(&self.document.constants)?;
+            if new_len != old_len || shifted_any {
+                self.frame.rearranged = Some(Rearranged {
+                    before: old_count as u32,
+                    order: vec![0..old_count as u32],
+                    lists: vec![list_id],
+                    dirty: dirty.clone(),
+                    reused_in_fresh: false,
+                    from_list_ops: true,
+                });
+                self.frame.changed = None;
+                self.frame.altered = Some(dirty);
+            } else {
+                self.frame.changed = Some(dirty);
+                self.frame.altered = None;
+                self.frame.rearranged = None;
+            }
             self.frame.reused.clear();
             self.frame.local_plan = None;
             self.next_identity = new_next_identity;
-            self.identities.set(recycled_ids);
+            if let Some(recycled) = recycled_ids {
+                self.identities.set(recycled);
+            }
             if !self.projecting {
                 self.frame.effects.clear();
                 self.frame.animation_ms = 0;
@@ -1181,29 +1939,34 @@ impl Session<'_> {
         let mut can_diff = true;
         let mut in_place_dirty: Vec<u32> = Vec::new();
         let mut raw_altered: Vec<u32> = Vec::new();
-        let mut in_place_row = vec![false; patched_rows.len()];
+        let mut rebuilt_map: Vec<Option<Range<u32>>> = vec![None; tracked.len()];
+        let mut any_rebuilt_in_order = false;
 
-        for (r_idx, ((_, old_r), new_r)) in patched_rows.iter().zip(&new_ranges).enumerate() {
-            if same_shape[r_idx] {
-                let old_span = prop_span(&self.frame.instances, old_r);
+        for (p_idx, (&t_idx, new_r)) in patched_indices.iter().zip(&new_ranges).enumerate() {
+            let old_r = tracked[t_idx].old_start..tracked[t_idx].old_end;
+            if same_shape[p_idx] {
+                let old_span = prop_span(&self.frame.instances, &old_r);
                 let new_span = prop_span(&self.frame.instances, new_r);
                 let old_free = old_span.is_empty()
                     || self.frame.dependencies.within(old_span).is_empty();
                 let new_free = new_span.is_empty()
                     || self.frame.dependencies.within(new_span).is_empty();
                 if old_free && new_free {
+                    self.frame.instances[old_r.start as usize].row_index =
+                        Some(tracked[t_idx].cur_idx as u32);
                     overwrite_same_shape_row(
                         &mut self.frame,
                         &self.document.constants,
-                        old_r,
+                        &old_r,
                         new_r,
                         &mut remaining,
                         &mut in_place_dirty,
                     );
-                    in_place_row[r_idx] = true;
                     continue;
                 }
             }
+            rebuilt_map[t_idx] = Some(new_r.clone());
+            any_rebuilt_in_order = true;
             let new_len_r = (new_r.end - new_r.start) as usize;
             let values = self.values();
             for off in 0..new_len_r {
@@ -1248,21 +2011,16 @@ impl Session<'_> {
             }
         }
 
-        let mut order: Vec<Range<u32>> = Vec::with_capacity(patched_rows.len() * 2 + 1);
-        let mut cursor = 0u32;
-        for (r_idx, ((_, old_r), new_r)) in patched_rows.iter().zip(&new_ranges).enumerate() {
-            if in_place_row[r_idx] {
-                continue;
+        let mut order: Vec<Range<u32>> = Vec::with_capacity(tracked.len() + 2);
+        push_order(&mut order, 0..list_rows_start, old_count as u32);
+        for (t_idx, row) in tracked.iter().enumerate() {
+            if let Some(ref new_r) = rebuilt_map[t_idx] {
+                push_order(&mut order, new_r.clone(), old_count as u32);
+            } else {
+                push_order(&mut order, row.old_start..row.old_end, old_count as u32);
             }
-            if cursor < old_r.start {
-                push_order(&mut order, cursor..old_r.start, old_count as u32);
-            }
-            push_order(&mut order, new_r.clone(), old_count as u32);
-            cursor = old_r.end;
         }
-        if cursor < old_count as u32 {
-            push_order(&mut order, cursor..old_count as u32, old_count as u32);
-        }
+        push_order(&mut order, list_rows_end..old_count as u32, old_count as u32);
 
         let new_count: usize = order.iter().map(|r| (r.end - r.start) as usize).sum();
         let moved_map = self.frame.arrange(&order, new_count);
@@ -1273,26 +2031,28 @@ impl Session<'_> {
         }
 
         self.frame.kept.clear();
-        for old_r in untouched_rows {
-            let len = (old_r.end - old_r.start) as usize;
-            if len > 1
-                && let Some(new_start) = moved_map.place(old_r.start)
-            {
-                let start = new_start as usize + 1;
-                let lists = self.frame.instances[new_start as usize..new_start as usize + len]
-                    .iter()
-                    .any(|i| i.kind == 16);
-                self.frame.kept.push(Kept {
-                    start,
-                    from: old_r.start as usize + 1,
-                    count: len - 1,
-                    lists,
-                });
+        for row in &tracked {
+            if !row.dirty {
+                let len = (row.old_end - row.old_start) as usize;
+                if len > 1
+                    && let Some(new_start) = moved_map.place(row.old_start)
+                {
+                    let start = new_start as usize + 1;
+                    let lists = self.frame.instances[new_start as usize..new_start as usize + len]
+                        .iter()
+                        .any(|i| i.kind == 16);
+                    self.frame.kept.push(Kept {
+                        start,
+                        from: row.old_start as usize + 1,
+                        count: len - 1,
+                        lists,
+                    });
+                }
             }
         }
 
         if follows {
-            self.frame.moved.put_places(slot, None, moved_places);
+            self.frame.moved.put_places(slot, field, moved_places);
         } else {
             self.frame.moved.replace(slot);
         }
@@ -1300,8 +2060,21 @@ impl Session<'_> {
             .frame
             .is_edited_in_place(&self.document.constants, new_list)?;
         if let Some(list) = self.frame.lists.get_mut(&list_id) {
-            record_list_edit(list, current, new_list, in_place_list, touched, edited_in_place);
+            list.window = new_window;
+            record_list_edit(
+                list,
+                old_list_val,
+                new_list,
+                old_len as u32,
+                new_len as u32,
+                in_place_list,
+                pending_edit_hint,
+                pending_touched_hint,
+                same_len_range,
+                edited_in_place,
+            );
         }
+        self.frame.find_moved_rows(&self.document.constants)?;
 
         let mut mapped_dirty: Vec<u32> = in_place_dirty
             .into_iter()
@@ -1316,7 +2089,7 @@ impl Session<'_> {
             order,
             lists: vec![list_id],
             dirty: mapped_dirty.clone(),
-            reused_in_fresh: true,
+            reused_in_fresh: any_rebuilt_in_order,
             from_list_ops: true,
         });
         self.frame.reused.clear();
@@ -1324,7 +2097,9 @@ impl Session<'_> {
         self.frame.changed = None;
         self.frame.altered = if can_diff { Some(mapped_dirty) } else { None };
         self.next_identity = new_next_identity;
-        self.identities.set(recycled_ids);
+        if let Some(recycled) = recycled_ids {
+            self.identities.set(recycled);
+        }
         if !self.projecting {
             self.frame.effects.clear();
             self.frame.animation_ms = 0;
@@ -1738,5 +2513,181 @@ mod tests {
         fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
         full_page.show(&mut full, &mut Cells, viewport).unwrap();
         assert_eq!(dump_session(&fast), dump_session(&full));
+    }
+
+    #[test]
+    fn structural_insert_remove_move_and_length_changing_splice_match_full_rebuild() {
+        for cross_row in [false, true] {
+            let viewport = Size { width: 300.0, height: 240.0 };
+            let count = 60usize;
+            let labels: Vec<String> = (0..count).map(|i| format!("row-{i}")).collect();
+            let initial_records: Vec<[(&str, Input<'_>); 4]> = (0..count)
+                .map(|i| {
+                    [
+                        ("id", Input::Int(i as i64)),
+                        ("text", Input::Text(&labels[i])),
+                        ("flag", Input::Bool(i % 2 == 0)),
+                        ("group", Input::Int((i / 5) as i64)),
+                    ]
+                })
+                .collect();
+            let initial_inputs: Vec<Input<'_>> = initial_records
+                .iter()
+                .map(|fields| Input::Record(fields))
+                .collect();
+            let initial = [(SlotId(0), Input::List(&initial_inputs))];
+            let mut fast = Session::open_with_host(list_doc(cross_row), Trust::App, &initial, &[]).unwrap();
+            let mut full = Session::open_with_host(list_doc(cross_row), Trust::App, &initial, &[]).unwrap();
+            let mut fast_page = PageLayout::default();
+            let mut full_page = PageLayout::default();
+            fast_page.layout.scale = 2.0;
+            full_page.layout.scale = 2.0;
+            fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
+            full_page.show(&mut full, &mut Cells, viewport).unwrap();
+
+            let mut next_id = 1000i64;
+            let mut live_ids: Vec<i64> = (0..count as i64).collect();
+            let mut seed = if cross_row { 0x9988_7766_5544_3322_u64 } else { 0x1122_3344_5566_7788_u64 };
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+
+            for step in 0..80 {
+                let mode = next() % 6;
+                match mode {
+                    0 => {
+                        let at = match step % 3 {
+                            0 => 0,
+                            1 => live_ids.len(),
+                            _ => (next() as usize) % live_ids.len().max(1),
+                        };
+                        let id = next_id;
+                        next_id += 1;
+                        let text = format!("ins-{step}-{id}");
+                        let fields = [
+                            ("id", Input::Int(id)),
+                            ("text", Input::Text(&text)),
+                            ("flag", Input::Bool(step % 2 == 0)),
+                            ("group", Input::Int((step / 4) as i64)),
+                        ];
+                        let ops = [ListOp::Insert { at: at as i64, record: Input::Record(&fields) }];
+                        let ev = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ops };
+                        fast.step(&[ev.clone()]).unwrap();
+                        full.step(&[ev, Event::Refresh]).unwrap();
+                        live_ids.insert(at, id);
+                    }
+                    1 if live_ids.len() > 20 => {
+                        let at = (next() as usize) % live_ids.len();
+                        let id = live_ids.remove(at);
+                        let ops = [ListOp::Remove { key: Input::Int(id), at: Some(at) }];
+                        let ev = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ops };
+                        fast.step(&[ev.clone()]).unwrap();
+                        full.step(&[ev, Event::Refresh]).unwrap();
+                    }
+                    2 => {
+                        let from = (next() as usize) % live_ids.len();
+                        let to = (next() as usize) % live_ids.len().min(15);
+                        let id = live_ids[from];
+                        let ops = [ListOp::Move { key: Input::Int(id), to: to as i64, from: Some(from) }];
+                        let ev = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ops };
+                        fast.step(&[ev.clone()]).unwrap();
+                        full.step(&[ev, Event::Refresh]).unwrap();
+                        if from < to {
+                            live_ids[from..=to].rotate_left(1);
+                        } else if to < from {
+                            live_ids[to..=from].rotate_right(1);
+                        }
+                    }
+                    3 => {
+                        let at = live_ids.len().saturating_sub(8);
+                        let count_s = live_ids.len() - at;
+                        let id_new = next_id;
+                        next_id += 1;
+                        let changed_text = format!("sp-{step}");
+                        let new_text = format!("app-{step}");
+                        let mut owned_texts: Vec<String> = Vec::new();
+                        let mut rec_specs: Vec<(i64, String, bool, i64)> = Vec::new();
+                        let values = fast.values();
+                        let Value::List(r) = fast.frame.slots[0] else { panic!() };
+                        let slice = values.list(r).unwrap();
+                        for k in 0..count_s {
+                            let Value::Record(rec_id) = slice[at + k] else { panic!() };
+                            let (ks, vs) = values.record(rec_id).unwrap();
+                            let get = |name: &str| {
+                                let p = ks.iter().position(|&s| values.string(s).unwrap() == name).unwrap();
+                                vs[p]
+                            };
+                            let Value::Int(id) = get("id") else { panic!() };
+                            let Value::String(t) = get("text") else { panic!() };
+                            let Value::Bool(fl) = get("flag") else { panic!() };
+                            let Value::Int(gr) = get("group") else { panic!() };
+                            let text = if k == 0 {
+                                changed_text.clone()
+                            } else {
+                                values.string(t).unwrap().to_owned()
+                            };
+                            rec_specs.push((id, text, if k == 0 { !fl } else { fl }, gr));
+                        }
+                        rec_specs.push((id_new, new_text, step % 2 == 0, (step / 3) as i64));
+                        for spec in &rec_specs {
+                            owned_texts.push(spec.1.clone());
+                        }
+                        let field_arrays: Vec<[(&str, Input<'_>); 4]> = rec_specs
+                            .iter()
+                            .enumerate()
+                            .map(|(i, spec)| {
+                                [
+                                    ("id", Input::Int(spec.0)),
+                                    ("text", Input::Text(&owned_texts[i])),
+                                    ("flag", Input::Bool(spec.2)),
+                                    ("group", Input::Int(spec.3)),
+                                ]
+                            })
+                            .collect();
+                        let recs: Vec<Input<'_>> = field_arrays.iter().map(|f| Input::Record(f)).collect();
+                        let ops = [ListOp::Splice { at, count: count_s, records: &recs }];
+                        let ev = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ops };
+                        fast.step(&[ev.clone()]).unwrap();
+                        full.step(&[ev, Event::Refresh]).unwrap();
+                        live_ids.push(id_new);
+                    }
+                    4 => {
+                        let i = (next() as usize) % live_ids.len().min(12);
+                        let id = live_ids[i];
+                        let text = format!("patch-{step}-{i}");
+                        let fields = [("text", Input::Text(&text)), ("flag", Input::Bool(step % 2 == 0))];
+                        let ops = [ListOp::Patch { key: Input::Int(id), fields: &fields, at: Some(i) }];
+                        let ev = Event::ListOps { slot: SlotId(0), field: None, generation: None, ops: &ops };
+                        fast.step(&[ev.clone()]).unwrap();
+                        full.step(&[ev, Event::Refresh]).unwrap();
+                    }
+                    _ => {
+                        let scroll_of = |page: &PageLayout, session: &Session<'_>| {
+                            (0..session.instances().len())
+                                .map(|at| page.element(at).unwrap())
+                                .find(|&e| page.layout.tree.n(e).kind == Kind::Scroll)
+                                .unwrap()
+                        };
+                        let delta = if step % 2 == 0 { 160.0 } else { -80.0 };
+                        let fs = scroll_of(&fast_page, &fast);
+                        let us = scroll_of(&full_page, &full);
+                        fast_page.follow_scroll(fs, delta);
+                        full_page.follow_scroll(us, delta);
+                    }
+                }
+                fast_page.show(&mut fast, &mut Cells, viewport).unwrap();
+                full_page.show(&mut full, &mut Cells, viewport).unwrap();
+                assert_eq!(dump_session(&fast), dump_session(&full), "structural cross_row={cross_row} step {step} mode {mode}");
+                let frames = |page: &PageLayout, session: &Session<'_>| -> Vec<_> {
+                    (0..session.instances().len())
+                        .map(|at| page.layout.tree.n(page.element(at).unwrap()).frame)
+                        .collect()
+                };
+                assert_eq!(frames(&fast_page, &fast), frames(&full_page, &full), "structural frames cross_row={cross_row} step {step} mode {mode}");
+            }
+        }
     }
 }

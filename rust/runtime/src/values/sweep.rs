@@ -12,15 +12,12 @@ const MAX_PRESERVED_TEXT: usize = 64 * 1024;
 
 fn empty_lazy_backing() -> Arc<LazyBacking> {
     Arc::new(LazyBacking {
-        bytes: Box::new([]),
-        offsets: Box::new([]),
+        data: Arc::new(super::lazy::CompactData::empty()),
         shape: TableRange::default(),
         field_count: 0,
-        key_wire_lens: [0; 32],
         input_for_sorted: [0; 32],
         sorted_for_input: [0; 32],
         sorted_input: true,
-        shaped_wire: true,
     })
 }
 
@@ -233,7 +230,7 @@ impl Drop for Sweep<'_> {
         for (idx, chunk) in self.arena.chunks.iter_mut().enumerate() {
             if !self.seen_chunks[idx] {
                 if chunk.row_count != 0
-                    || !chunk.backing.bytes.is_empty()
+                    || !chunk.backing.data.blocks.is_empty()
                     || chunk.materialized().is_some()
                 {
                     let blank = empty.get_or_insert_with(empty_lazy_backing).clone();
@@ -245,8 +242,8 @@ impl Drop for Sweep<'_> {
             if !backings.contains(&ptr) {
                 backings.push(ptr);
                 chunk_bytes = chunk_bytes
-                    .saturating_add(chunk.backing.bytes.len())
-                    .saturating_add(chunk.backing.offsets.len() * size_of::<u32>());
+                    .saturating_add(chunk.backing.data.total_bytes)
+                    .saturating_add(chunk.backing.data.offsets.len() * size_of::<u32>());
             }
             if let Some(data) = chunk.materialized() {
                 chunk_bytes = chunk_bytes
@@ -555,20 +552,15 @@ mod tests {
     }
 
     fn import_test_lazy(arena: &mut Arena, constants: &Constants<'_>, base_id: i64, rows: usize) -> Value {
-        let mut bytes = Vec::new();
-        let mut offsets = Vec::with_capacity(rows + 1);
+        let mut packer = crate::values::lazy::CompactPacker::new(rows);
         for i in 0..rows {
-            offsets.push(bytes.len() as u32);
-            bytes.push(7);
-            bytes.extend_from_slice(&2u32.to_le_bytes());
-            bytes.push(3);
-            bytes.extend_from_slice(&(base_id + i as i64).to_le_bytes());
+            packer.begin_row();
+            packer.emit_int((base_id + i as i64).to_le_bytes());
             let label = format!("row-{}", base_id + i as i64);
-            bytes.push(5);
-            bytes.extend_from_slice(&(label.len() as u32).to_le_bytes());
-            bytes.extend_from_slice(label.as_bytes());
+            packer.emit_text(label.as_bytes());
+            packer.end_row();
         }
-        offsets.push(bytes.len() as u32);
+        let data = packer.finish();
         let mut chunks = Vec::new();
         let mut first = 0usize;
         while first < rows {
@@ -576,18 +568,15 @@ mod tests {
             chunks.push((first as u32, take as u16));
             first += take;
         }
-        let charge = bytes.len() + offsets.len() * size_of::<u32>() + rows * size_of::<Value>();
+        let charge = data.total_bytes + data.offsets.len() * size_of::<u32>() + rows * size_of::<Value>();
         arena
             .import_lazy_rows(
                 constants,
-                &bytes,
-                offsets,
+                data,
                 &chunks,
                 &["id", "label"],
                 [0; 32],
                 [0; 32],
-                [0; 32],
-                true,
                 true,
                 charge,
             )

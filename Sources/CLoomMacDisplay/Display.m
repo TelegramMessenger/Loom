@@ -731,6 +731,7 @@ id LoomMacPaintImage(CGImageRef image, CGFloat scale, CALayerContentsGravity gra
     NSMutableArray<LoomDisplayLayer *> *_plainPool;
     NSMutableArray<LoomDisplayShapeLayer *> *_shapePool;
     NSMutableArray<LoomDisplayGradientLayer *> *_gradientPool;
+    NSUInteger _clean28, _clean4, _cleanRes, _cleanPlain, _cleanShape, _cleanGrad;
     NSString *_fallbackReason;
     NSMutableSet<NSString *> *_missingPictures;
     NSMapTable<NSNumber *,CALayer *> *_pinned;
@@ -768,6 +769,8 @@ static LoomDisplayShapeLayer *dequeueShape(LoomMacDisplay *display) {
     if (display->_shapePool.count) {
         LoomDisplayShapeLayer *s = display->_shapePool.lastObject;
         [display->_shapePool removeLastObject];
+        if (display->_shapePool.count < display->_cleanShape) display->_cleanShape = display->_shapePool.count;
+        if (s.superlayer) [s removeFromSuperlayer];
         return s;
     }
     return [[LoomDisplayShapeLayer alloc] init];
@@ -779,11 +782,15 @@ static LoomDisplayLayer *dequeuePlain(LoomMacDisplay *display, uint32_t kind) {
     if (same.count) {
         LoomDisplayLayer *dl = same.lastObject;
         [same removeLastObject];
+        if (bucket == 1 && same.count < display->_clean28) display->_clean28 = same.count;
+        else if (bucket == 2 && same.count < display->_clean4) display->_clean4 = same.count;
+        else if (bucket == 3 && same.count < display->_cleanRes) display->_cleanRes = same.count;
         return dl;
     }
     if (display->_plainPool.count) {
         LoomDisplayLayer *dl = display->_plainPool.lastObject;
         [display->_plainPool removeLastObject];
+        if (display->_plainPool.count < display->_cleanPlain) display->_cleanPlain = display->_plainPool.count;
         dl->_poolKind = bucket;
         return dl;
     }
@@ -794,7 +801,6 @@ static LoomDisplayLayer *dequeuePlain(LoomMacDisplay *display, uint32_t kind) {
 
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if (!layer) return;
-    [layer removeFromSuperlayer];
     if ([layer isKindOfClass:LoomDisplayLayer.class]) {
         LoomDisplayLayer *dl = (LoomDisplayLayer *)layer;
         uint32_t d = dl->_dirty;
@@ -811,7 +817,6 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
             }
             if (bucket == 3 && !(d & (LoomDirtyMask | LoomDirtyBg | LoomDirtyBorder | LoomDirtyOpacity | LoomDirtyShadow | LoomDirtyTransform)) && display->_poolRes.count < 512) {
                 if (d & LoomDirtySublayers) { dl.sublayers = nil; dl->_dirty &= ~LoomDirtySublayers; }
-                if (d & LoomDirtyContents) dl.contents = nil;
                 [display->_poolRes addObject:dl];
                 return;
             }
@@ -821,6 +826,7 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
                 return;
             }
         }
+        [dl removeFromSuperlayer];
         if (d & LoomDirtySublayers) dl.sublayers = nil;
         if (d & LoomDirtyMask) { retireObject(dl.mask); dl.mask = nil; }
         if (d & LoomDirtyContents) dl.contents = nil;
@@ -857,9 +863,50 @@ static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
         [display->_gradientPool addObject:gl];
         return;
     }
+    [layer removeFromSuperlayer];
     layer.sublayers = nil;
     if (layer.mask) { retireObject(layer.mask); layer.mask = nil; }
     retireObject(layer);
+}
+
+static void finishPooledLayers(LoomMacDisplay *display) {
+    NSUInteger n = display->_pool28.count;
+    for (NSUInteger i = display->_clean28; i < n; i++) {
+        CALayer *l = [display->_pool28 objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_clean28 = n;
+    n = display->_pool4.count;
+    for (NSUInteger i = display->_clean4; i < n; i++) {
+        CALayer *l = [display->_pool4 objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_clean4 = n;
+    n = display->_poolRes.count;
+    for (NSUInteger i = display->_cleanRes; i < n; i++) {
+        LoomDisplayLayer *dl = [display->_poolRes objectAtIndex:i];
+        if (dl.superlayer) [dl removeFromSuperlayer];
+        if (dl->_dirty & LoomDirtyContents) dl.contents = nil;
+    }
+    display->_cleanRes = n;
+    n = display->_plainPool.count;
+    for (NSUInteger i = display->_cleanPlain; i < n; i++) {
+        CALayer *l = [display->_plainPool objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_cleanPlain = n;
+    n = display->_shapePool.count;
+    for (NSUInteger i = display->_cleanShape; i < n; i++) {
+        CALayer *l = [display->_shapePool objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_cleanShape = n;
+    n = display->_gradientPool.count;
+    for (NSUInteger i = display->_cleanGrad; i < n; i++) {
+        CALayer *l = [display->_gradientPool objectAtIndex:i];
+        if (l.superlayer) [l removeFromSuperlayer];
+    }
+    display->_cleanGrad = n;
 }
 
 + (void)performFrame:(void (NS_NOESCAPE ^)(void))updates {
@@ -1107,6 +1154,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
         }
         case 5:
+            finishPooledLayers(display);
             if (!frameDepth) { [CATransaction commit]; beganFrame = NO; }
             if (CFDictionaryGetCount(display->_prepared)) CFDictionaryRemoveAllValues(display->_prepared);
             if (display->_preparedSources && CFDictionaryGetCount(display->_preparedSources)) CFDictionaryRemoveAllValues(display->_preparedSources);
@@ -1150,6 +1198,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (display->_gradientPool.count) {
                 layer = display->_gradientPool.lastObject;
                 [display->_gradientPool removeLastObject];
+                if (display->_gradientPool.count < display->_cleanGrad) display->_cleanGrad = display->_gradientPool.count;
             } else {
                 layer = [[LoomDisplayGradientLayer alloc] init];
             }

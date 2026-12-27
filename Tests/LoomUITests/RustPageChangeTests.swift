@@ -264,7 +264,7 @@ final class RustPageChangeTests: XCTestCase {
 
     func testFastPacketMatchesFallbackOnShapesStringsDoublesAndSpans() {
         let bridged = (NSString(string: "héllo 😀 world!") as String)
-        let strings = (0 ... 34).map { String(repeating: "x", count: $0) } + ["", "a", "é", "😀", bridged]
+        let strings = (0 ... 96).map { String(repeating: "x", count: $0) } + ["", "a", "é", "😀", bridged]
         var cases: [Value] = strings.map { .string($0) }
         for count in [0, 1, 2, 7, 8, 9, 15, 16, 17, 60] {
             let doubles = (0 ..< count).map { Value.double(Double($0) * 0.125 - 1.0) }
