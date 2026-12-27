@@ -1,9 +1,12 @@
-use crate::coloring::ContactColoring;
 use crate::math::F4;
 use crate::world_types::BodyState;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::thread;
+use std::cell::Cell;
+use std::hint::spin_loop;
+use std::ops::Range;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, TryLockError};
+use std::thread::{self, Thread};
 
 #[derive(Debug)]
 #[repr(C, align(16))]
@@ -101,212 +104,221 @@ pub fn default_max_workers() -> usize {
     (cores / 2).clamp(1, 6)
 }
 
+const SPINS: u32 = 1024;
+const LEAD_SPINS: u32 = 4096;
+const TASK_BITS: u32 = 16;
+const CLOSED: u64 = (1 << TASK_BITS) - 1;
+
+pub trait Work: Send + Sync + 'static {
+    fn most_parts(&self) -> usize;
+    fn parts(&self, task: u32) -> Range<usize>;
+    fn run(&self, task: u32, part: usize, worker: usize);
+}
+
 #[repr(align(64))]
-struct PaddedAtomicI32(AtomicI32);
+struct Padded<T>(T);
 
-#[repr(align(64))]
-struct PaddedAtomicBool(AtomicBool);
-
-pub struct StageSync {
-    next: PaddedAtomicI32,
-    completed: PaddedAtomicI32,
+struct Helper {
+    asleep: Padded<AtomicBool>,
+    thread: OnceLock<Thread>,
 }
 
-impl StageSync {
-    pub const fn new() -> Self {
-        Self {
-            next: PaddedAtomicI32(AtomicI32::new(0)),
-            completed: PaddedAtomicI32(AtomicI32::new(0)),
-        }
-    }
-
-    #[inline(always)]
-    pub fn reset(&self) {
-        self.next.0.store(0, Ordering::Release);
-        self.completed.0.store(0, Ordering::Release);
-    }
-
-    #[inline(always)]
-    pub fn claim(&self) -> usize {
-        self.next.0.fetch_add(1, Ordering::AcqRel) as usize
-    }
-
-    #[inline(always)]
-    pub fn barrier(&self, target: i32) {
-        if self.completed.0.fetch_add(1, Ordering::AcqRel) == target - 1 {
-            return;
-        }
-        let mut spins = 0u32;
-        while self.completed.0.load(Ordering::Acquire) < target {
-            spins += 1;
-            if spins < 4096 {
-                std::hint::spin_loop();
-            } else {
-                thread::yield_now();
-            }
-        }
-    }
+struct Desk<J> {
+    job: Option<J>,
+    workers: usize,
+    claims: Vec<AtomicU64>,
 }
 
-impl Default for StageSync {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-pub struct StageRunner<'a> {
-    pub sync: &'a StageSync,
-    pub worker: usize,
-    pub workers: usize,
-    pub target: i32,
-}
-
-impl<'a> StageRunner<'a> {
-    #[inline(always)]
-    pub fn new(sync: &'a StageSync, worker: usize, workers: usize) -> Self {
-        Self {
-            sync,
-            worker,
-            workers,
-            target: 0,
-        }
-    }
-
-    #[inline(always)]
-    pub fn parallel<F: FnMut(usize, usize)>(&mut self, n: usize, block: usize, mut work: F) {
-        if self.workers == 1 {
-            if n > 0 {
-                work(0, n);
-            }
-            return;
-        }
-        let blocks = n.div_ceil(block);
-        let mut b = self.worker;
-        while b < blocks {
-            work(b * block, n.min((b + 1) * block));
-            b += self.workers;
-        }
-        self.target += self.workers as i32;
-        self.sync.barrier(self.target);
-    }
-
-    #[inline(always)]
-    pub fn serial<F: FnOnce()>(&mut self, work: F) {
-        if self.worker == 0 {
-            work();
-        }
-        if self.workers > 1 {
-            self.target += self.workers as i32;
-            self.sync.barrier(self.target);
-        }
-    }
-
-    #[inline(always)]
-    pub fn distribute<F: FnMut(usize, usize)>(&self, n: usize, block: usize, mut work: F) {
-        let blocks = n.div_ceil(block);
-        loop {
-            let b = self.sync.claim();
-            if b >= blocks {
-                return;
-            }
-            work(b * block, n.min((b + 1) * block));
-        }
-    }
-
-    #[inline(always)]
-    pub fn colors<FS: FnOnce(), FB: FnMut(usize)>(
-        &mut self,
-        coloring: &ContactColoring,
-        blocks_per_worker: usize,
-        has_serial_work: bool,
-        serial_first: FS,
-        mut body: FB,
-    ) {
-        let overflow = coloring.bundles_of(ContactColoring::OVERFLOW);
-        if has_serial_work || !overflow.is_empty() {
-            self.serial(|| {
-                serial_first();
-                for k in overflow.clone() {
-                    body(k);
-                }
-            });
-        }
-        if self.workers == 1 {
-            for k in 0..overflow.start {
-                body(k);
-            }
-            return;
-        }
-        for color in 0..ContactColoring::OVERFLOW {
-            let own = coloring.bundles_of(color);
-            if own.is_empty() {
-                continue;
-            }
-            let blocks = self.workers * blocks_per_worker;
-            let count = own.len();
-            let block = 4.max(count.div_ceil(blocks));
-            self.parallel(count, block, |a, b| {
-                for k in (own.start + a)..(own.start + b) {
-                    body(k);
-                }
-            });
-        }
-    }
-}
-
-struct WorkerSlot {
-    parked: PaddedAtomicBool,
-    thread: OnceLock<thread::Thread>,
-}
-
-impl WorkerSlot {
-    fn new() -> Self {
-        Self {
-            parked: PaddedAtomicBool(AtomicBool::new(false)),
-            thread: OnceLock::new(),
-        }
-    }
-}
-
-struct PoolShared<J> {
-    stages: StageSync,
-    exited: PaddedAtomicI32,
-    gen_atomic: AtomicUsize,
-    active_atomic: AtomicUsize,
+struct Shared<J> {
+    stage: Padded<AtomicU64>,
+    done: Padded<AtomicUsize>,
+    broken: AtomicBool,
     shutdown: AtomicBool,
-    slots: Vec<WorkerSlot>,
-    payload: RwLock<Option<J>>,
-    job: fn(usize, usize, &StageSync, &J),
+    helpers: Vec<Helper>,
+    desk: RwLock<Desk<J>>,
 }
 
-pub struct ThreadPool<J: Send + Sync + 'static> {
+pub struct Shift<'a, J> {
+    job: &'a J,
+    crew: Option<(&'a Shared<J>, &'a Desk<J>)>,
+    called: Cell<bool>,
+}
+
+pub struct ThreadPool<J: Work> {
     max_workers: usize,
     run_lock: Mutex<()>,
-    started: AtomicBool,
-    start_lock: Mutex<()>,
-    shared: Arc<PoolShared<J>>,
+    hired: OnceLock<()>,
+    shared: Arc<Shared<J>>,
 }
 
-impl<J: Send + Sync + 'static> ThreadPool<J> {
-    pub fn new(job: fn(usize, usize, &StageSync, &J)) -> Self {
-        let max_workers = default_max_workers();
-        let slots = (0..max_workers).map(|_| WorkerSlot::new()).collect();
-        let shared = Arc::new(PoolShared {
-            stages: StageSync::new(),
-            exited: PaddedAtomicI32(AtomicI32::new(0)),
-            gen_atomic: AtomicUsize::new(0),
-            active_atomic: AtomicUsize::new(0),
-            shutdown: AtomicBool::new(false),
-            slots,
-            payload: RwLock::new(None),
-            job,
+struct Closing<'a>(&'a AtomicU64);
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        let turn = (self.0.load(Ordering::Relaxed) >> TASK_BITS) + 1;
+        self.0.store((turn << TASK_BITS) | CLOSED, Ordering::SeqCst);
+    }
+}
+
+fn is_open(stage: u64) -> bool {
+    stage & CLOSED != CLOSED
+}
+
+fn wait(spins: u32, mut ready: impl FnMut() -> bool) {
+    let mut turns = 0u32;
+    while !ready() {
+        turns += 1;
+        if turns < spins {
+            spin_loop();
+        } else {
+            thread::yield_now();
+        }
+    }
+}
+
+impl<J: Work> Desk<J> {
+    fn take_parts(&self, shared: &Shared<J>, stage: u64, worker: usize) {
+        let Some(job) = &self.job else {
+            return;
+        };
+        let (turn, task) = (stage >> TASK_BITS, (stage & CLOSED) as u32);
+        let parts = job.parts(task);
+        let own = parts.start + parts.len() * worker / self.workers;
+        let mut finished = 0;
+        for part in (own..parts.end).chain(parts.start..own) {
+            let claim = &self.claims[part];
+            if claim.load(Ordering::Relaxed) < turn
+                && claim.fetch_max(turn, Ordering::AcqRel) < turn
+            {
+                job.run(task, part, worker);
+                finished += 1;
+            }
+        }
+        if finished > 0 {
+            shared.done.0.fetch_add(finished, Ordering::Release);
+        }
+    }
+}
+
+impl<J: Work> Shared<J> {
+    fn sleep(&self, worker: usize, seen: Option<u64>) {
+        let asleep = &self.helpers[worker].asleep.0;
+        asleep.store(true, Ordering::SeqCst);
+        let missed = seen.is_some_and(|seen| self.stage.0.load(Ordering::SeqCst) != seen);
+        if missed || self.shutdown.load(Ordering::SeqCst) {
+            asleep.store(false, Ordering::Relaxed);
+        }
+        while asleep.load(Ordering::Acquire) {
+            thread::park();
+        }
+    }
+
+    fn wake(&self, workers: Range<usize>) {
+        for helper in &self.helpers[workers] {
+            if helper.asleep.0.swap(false, Ordering::SeqCst)
+                && let Some(thread) = helper.thread.get()
+            {
+                thread.unpark();
+            }
+        }
+    }
+
+    fn attend(&self, worker: usize) {
+        self.helpers[worker].thread.get_or_init(thread::current);
+        let mut seen = CLOSED;
+        let mut spins = 0u32;
+        while !self.shutdown.load(Ordering::Acquire) {
+            let stage = self.stage.0.load(Ordering::Acquire);
+            if stage == seen {
+                spins += 1;
+                if spins < SPINS {
+                    spin_loop();
+                } else if is_open(seen) {
+                    thread::yield_now();
+                } else {
+                    self.sleep(worker, Some(seen));
+                    spins = 0;
+                }
+                continue;
+            }
+            seen = stage;
+            spins = 0;
+            if !is_open(stage) {
+                continue;
+            }
+            let desk = self.desk.read().unwrap_or_else(PoisonError::into_inner);
+            if worker >= desk.workers {
+                drop(desk);
+                self.sleep(worker, None);
+                continue;
+            }
+            seen = self.stage.0.load(Ordering::Acquire);
+            if is_open(seen)
+                && catch_unwind(AssertUnwindSafe(|| desk.take_parts(self, seen, worker))).is_err()
+            {
+                self.broken.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
+impl<J: Work> Shift<'_, J> {
+    pub fn job(&self) -> &J {
+        self.job
+    }
+
+    pub fn stage(&self, task: u32) {
+        let parts = self.job.parts(task);
+        let count = parts.len();
+        let Some((shared, desk)) = self.crew.filter(|_| count > 1) else {
+            for part in parts {
+                self.job.run(task, part, 0);
+            }
+            return;
+        };
+        let turn = (shared.stage.0.load(Ordering::Relaxed) >> TASK_BITS) + 1;
+        let stage = (turn << TASK_BITS) | u64::from(task);
+        shared.done.0.store(0, Ordering::Relaxed);
+        shared.stage.0.store(stage, Ordering::SeqCst);
+        if !self.called.replace(true) {
+            shared.wake(1..desk.workers);
+        }
+        desk.take_parts(shared, stage, 0);
+        wait(LEAD_SPINS, || {
+            assert!(
+                !shared.broken.load(Ordering::Acquire),
+                "a physics worker failed"
+            );
+            shared.done.0.load(Ordering::Acquire) == count
         });
+    }
+}
+
+impl<J: Work> ThreadPool<J> {
+    pub fn new() -> Self {
+        let max_workers = default_max_workers();
+        let helpers = (0..max_workers)
+            .map(|_| Helper {
+                asleep: Padded(AtomicBool::new(false)),
+                thread: OnceLock::new(),
+            })
+            .collect();
         Self {
             max_workers,
             run_lock: Mutex::new(()),
-            started: AtomicBool::new(false),
-            start_lock: Mutex::new(()),
-            shared,
+            hired: OnceLock::new(),
+            shared: Arc::new(Shared {
+                stage: Padded(AtomicU64::new(CLOSED)),
+                done: Padded(AtomicUsize::new(0)),
+                broken: AtomicBool::new(false),
+                shutdown: AtomicBool::new(false),
+                helpers,
+                desk: RwLock::new(Desk {
+                    job: None,
+                    workers: 0,
+                    claims: Vec::new(),
+                }),
+            }),
         }
     }
 
@@ -315,126 +327,151 @@ impl<J: Send + Sync + 'static> ThreadPool<J> {
         self.max_workers
     }
 
-    fn start_if_needed(&self) {
-        if self.started.load(Ordering::Acquire) || self.max_workers <= 1 {
-            return;
-        }
-        let _guard = self.start_lock.lock().unwrap();
-        if self.started.load(Ordering::Relaxed) {
-            return;
-        }
-        for worker_id in 1..self.max_workers {
-            let shared = Arc::clone(&self.shared);
-            let handle = thread::Builder::new()
-                .name(format!("loom-physics-{worker_id}"))
-                .stack_size(1 << 20)
-                .spawn(move || {
-                    let mut seen_gen = 0usize;
-                    let slot = &shared.slots[worker_id];
-                    loop {
-                        let active;
-                        let mut spins = 0u32;
-                        loop {
-                            let cur = shared.gen_atomic.load(Ordering::Acquire);
-                            if cur != seen_gen {
-                                seen_gen = cur;
-                                active = shared.active_atomic.load(Ordering::Acquire);
-                                break;
-                            }
-                            if shared.shutdown.load(Ordering::Acquire) {
-                                return;
-                            }
-                            spins += 1;
-                            if spins < 1024 {
-                                std::hint::spin_loop();
-                            } else {
-                                slot.parked.0.store(true, Ordering::SeqCst);
-                                let cur2 = shared.gen_atomic.load(Ordering::SeqCst);
-                                if cur2 != seen_gen {
-                                    slot.parked.0.store(false, Ordering::Release);
-                                    seen_gen = cur2;
-                                    active = shared.active_atomic.load(Ordering::Acquire);
-                                    break;
-                                }
-                                if shared.shutdown.load(Ordering::SeqCst) {
-                                    return;
-                                }
-                                thread::park();
-                                slot.parked.0.store(false, Ordering::Release);
-                                spins = 0;
-                            }
-                        }
-                        if worker_id < active {
-                            let payload_guard = shared.payload.read().unwrap();
-                            if let Some(ref payload) = *payload_guard {
-                                (shared.job)(worker_id, active, &shared.stages, payload);
-                            }
-                            drop(payload_guard);
-                            shared.exited.0.fetch_add(1, Ordering::AcqRel);
-                        }
-                    }
-                });
-            if let Ok(h) = handle {
-                let _ = self.shared.slots[worker_id]
-                    .thread
-                    .set(h.thread().clone());
+    fn hire(&self) {
+        self.hired.get_or_init(|| {
+            for worker in 1..self.max_workers {
+                let shared = Arc::clone(&self.shared);
+                let _ = thread::Builder::new()
+                    .name(format!("loom-physics-{worker}"))
+                    .stack_size(1 << 20)
+                    .spawn(move || shared.attend(worker));
             }
-        }
-        self.started.store(true, Ordering::Release);
+        });
     }
 
-    pub fn run(&self, requested: usize, payload: J) -> J {
+    pub fn run(&self, requested: usize, job: J, lead: impl FnOnce(&Shift<'_, J>)) -> J {
         let workers = requested.min(self.max_workers).max(1);
-        if workers <= 1 {
-            let sync = StageSync::new();
-            (self.shared.job)(0, 1, &sync, &payload);
-            return payload;
+        if workers == 1 {
+            lead(&Shift {
+                job: &job,
+                crew: None,
+                called: Cell::new(true),
+            });
+            return job;
         }
-        let _run_guard = self.run_lock.lock().unwrap();
-        self.start_if_needed();
+        let _turn = self.run_lock.lock().unwrap_or_else(PoisonError::into_inner);
+        self.hire();
+        let shared = &*self.shared;
+        let mut desk = shared.desk.write().unwrap_or_else(PoisonError::into_inner);
+        let parts = job.most_parts();
+        if desk.claims.len() < parts {
+            desk.claims.resize_with(parts, AtomicU64::default);
+        }
+        desk.job = Some(job);
+        desk.workers = workers;
+        shared.broken.store(false, Ordering::Relaxed);
+        drop(desk);
         {
-            let mut slot = self.shared.payload.write().unwrap();
-            *slot = Some(payload);
+            let desk = shared.desk.read().unwrap_or_else(PoisonError::into_inner);
+            let _closing = Closing(&shared.stage.0);
+            lead(&Shift {
+                job: desk.job.as_ref().unwrap(),
+                crew: Some((shared, &desk)),
+                called: Cell::new(false),
+            });
         }
-        self.shared.stages.reset();
-        self.shared.exited.0.store(0, Ordering::Release);
-        self.shared.active_atomic.store(workers, Ordering::Release);
-        self.shared.gen_atomic.fetch_add(1, Ordering::SeqCst);
-        for worker_id in 1..workers {
-            if self.shared.slots[worker_id].parked.0.load(Ordering::SeqCst)
-                && let Some(t) = self.shared.slots[worker_id].thread.get()
-            {
-                t.unpark();
-            }
-        }
-        {
-            let payload_guard = self.shared.payload.read().unwrap();
-            if let Some(ref p) = *payload_guard {
-                (self.shared.job)(0, workers, &self.shared.stages, p);
-            }
-        }
-        let target = (workers - 1) as i32;
-        let mut spins = 0u32;
-        while self.shared.exited.0.load(Ordering::Acquire) < target {
-            spins += 1;
-            if spins < 4096 {
-                std::hint::spin_loop();
-            } else {
-                thread::yield_now();
-            }
-        }
-        let mut slot = self.shared.payload.write().unwrap();
-        slot.take().unwrap()
+        let mut job = None;
+        wait(LEAD_SPINS, || {
+            let desk = match shared.desk.try_write() {
+                Ok(desk) => Some(desk),
+                Err(TryLockError::Poisoned(broken)) => Some(broken.into_inner()),
+                Err(TryLockError::WouldBlock) => None,
+            };
+            job = desk.and_then(|mut desk| desk.job.take());
+            job.is_some()
+        });
+        job.unwrap()
     }
 }
 
-impl<J: Send + Sync + 'static> Drop for ThreadPool<J> {
+impl<J: Work> Default for ThreadPool<J> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<J: Work> Drop for ThreadPool<J> {
     fn drop(&mut self) {
         self.shared.shutdown.store(true, Ordering::SeqCst);
-        for worker_id in 1..self.max_workers {
-            if let Some(t) = self.shared.slots[worker_id].thread.get() {
-                t.unpark();
+        self.shared.wake(1..self.max_workers);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PARTS: usize = 40;
+
+    struct Sums {
+        cells: Vec<Mutex<u64>>,
+        breaks_at: u32,
+    }
+
+    impl Work for Sums {
+        fn most_parts(&self) -> usize {
+            PARTS
+        }
+
+        fn parts(&self, task: u32) -> Range<usize> {
+            task as usize % 3..PARTS
+        }
+
+        fn run(&self, task: u32, part: usize, _: usize) {
+            assert!(task < self.breaks_at);
+            let mut cell = self.cells[part]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *cell = cell
+                .wrapping_mul(31)
+                .wrapping_add(u64::from(task) + part as u64);
+        }
+    }
+
+    fn sums(pool: &ThreadPool<Sums>, workers: usize, breaks_at: u32) -> Vec<u64> {
+        let mut job = Sums {
+            cells: (0..PARTS).map(|_| Mutex::new(1)).collect(),
+            breaks_at,
+        };
+        for _ in 0..3 {
+            job = pool.run(workers, job, |shift| {
+                (0..400).for_each(|task| shift.stage(task))
+            });
+        }
+        job.cells
+            .into_iter()
+            .map(|cell| cell.into_inner().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn every_part_runs_once_in_every_stage() {
+        let pool = ThreadPool::new();
+        let alone = sums(&pool, 1, 400);
+        for workers in [2, 6, 3, 1, 4] {
+            assert_eq!(sums(&pool, workers, 400), alone);
+        }
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| assert_eq!(sums(&pool, 4, 400), alone));
             }
+        });
+    }
+
+    #[test]
+    fn the_lead_finishes_when_no_helper_comes() {
+        let pool = ThreadPool::new();
+        pool.hired.set(()).unwrap();
+        assert_eq!(sums(&pool, 4, 400), sums(&pool, 1, 400));
+    }
+
+    #[test]
+    fn a_failure_ends_the_run_and_the_next_one_works() {
+        let pool = ThreadPool::new();
+        let alone = sums(&pool, 1, 400);
+        for workers in [1, 4] {
+            assert!(catch_unwind(AssertUnwindSafe(|| sums(&pool, workers, 30))).is_err());
+            assert_eq!(sums(&pool, workers, 400), alone);
         }
     }
 }

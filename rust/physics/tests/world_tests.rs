@@ -974,6 +974,43 @@ fn same_result_for_any_thread_count() {
     assert_eq!(one, mixed_positions(4));
 }
 
+fn plate_positions(workers: usize) -> Vec<u32> {
+    let mut d = WorldDef::default();
+    d.workers = workers;
+    d.parallel_solve_bundles = 1;
+    let mut w = World::new(d);
+    w.watchdog.enabled = false;
+    let _ = Scenes::heightfield_ground(&mut w, 32, 40.0);
+    let wide = V3::new(6.0, 0.4, 6.0);
+    let at = V3::new(wide.x, 4.0, 0.0);
+    let mut bodies = vec![w.create_body(BodyDef::new(BodyType::Dynamic, at, Quat::IDENTITY))];
+    w.add_shape(bodies[0], &Geometry::Box { half_extents: wide }, ShapeDef::default());
+    for i in 0..144 {
+        let at = V3::new(0.5 + (i % 12) as f32, 4.9 + (i % 5) as f32 * 0.1, (i / 12) as f32 - 5.5);
+        let b = w.create_body(BodyDef::new(BodyType::Dynamic, at, Quat::IDENTITY));
+        w.add_shape(b, &Geometry::Box { half_extents: V3::splat(0.4) }, ShapeDef::default());
+        bodies.push(b);
+    }
+    let mut hinge = JointDef::new(JointType::Hinge, bodies[1], bodies[2]);
+    hinge.world_anchor = Some(w.position(bodies[1]));
+    w.create_joint(hinge);
+    run_steps(&mut w, 90, 60.0);
+    assert!(w.touching_contact_count() > 100);
+    let bits = |v: V3| [v.x, v.y, v.z].map(f32::to_bits);
+    bodies
+        .iter()
+        .flat_map(|&b| [bits(w.position(b)), bits(w.linear_velocity(b)), bits(w.angular_velocity(b))])
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn same_result_for_any_thread_count_when_one_body_has_many_contacts() {
+    let one = plate_positions(1);
+    assert_eq!(one, plate_positions(2));
+    assert_eq!(one, plate_positions(4));
+}
+
 fn total_energy(w: &World, bodies: &[i32]) -> f32 {
     let mut e = 0.0f32;
     for &b in bodies {

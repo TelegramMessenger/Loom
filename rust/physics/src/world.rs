@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
@@ -22,9 +23,9 @@ use crate::shapes::{
     Edge, Face, Geometry, GeometryRows, HullBuild, HullBuilder, MAX_POLY_FACES, MAX_POLY_VERTICES,
     Mass, MassData, PolyData, Proxy, ShapeKind,
 };
-use crate::solver::{SolveJob, SolverWorkspace, solve_step_with_runner, solve_worker_entry};
+use crate::solver::{SolveJob, SolverWorkspace, solve_step_with_runner};
 use crate::tree::BoxTree;
-use crate::workers::{StageRunner, StageSync, ThreadPool};
+use crate::workers::{ThreadPool, Work};
 use crate::world_types::{
     BodyDef, BodySim, BodyState, BodyType, CollideResult, Contact, ContactEvent, ContactFlags,
     Joint, Manifold, Profile, SatCache, ShapeData, ShapeDef, ShapeFlags, WorldDef,
@@ -34,14 +35,18 @@ pub type HeightfieldEntry = (HeightfieldPatch, Arc<RwLock<HeightSamples>>);
 
 struct CollideWorkerScratch {
     scratch: Scratch,
-    updates: Vec<(usize, u8, Manifold, SatCache)>,
+    results: Vec<(u32, u8)>,
+    manifolds: Vec<(u32, Manifold)>,
+    sats: Vec<(u32, SatCache)>,
 }
 
 impl CollideWorkerScratch {
     fn new() -> Self {
         Self {
             scratch: Scratch::new(),
-            updates: Vec::new(),
+            results: Vec::new(),
+            manifolds: Vec::new(),
+            sats: Vec::new(),
         }
     }
 }
@@ -145,38 +150,63 @@ enum WorldJob {
     Continuous(ContinuousJob),
 }
 
-fn world_job_entry(worker: usize, workers: usize, sync: &StageSync, job: &WorldJob) {
-    if let WorldJob::Solve(j) = job {
-        solve_worker_entry(worker, workers, sync, j);
-        return;
+const COLLIDE_BLOCK: usize = 32;
+const FINALIZE_BLOCK: usize = 128;
+const CONTINUOUS_BLOCK: usize = 8;
+
+impl Work for WorldJob {
+    fn most_parts(&self) -> usize {
+        if let Self::Solve(job) = self {
+            job.most_parts()
+        } else {
+            self.parts(0).len()
+        }
     }
-    let runner = StageRunner::new(sync, worker, workers);
+
+    fn parts(&self, task: u32) -> Range<usize> {
+        match self {
+            Self::Solve(job) => job.parts(task),
+            Self::Pairs(job) => 0..job.moves.len().div_ceil(job.block_size),
+            Self::Collide(job) => 0..job.contacts.len().div_ceil(COLLIDE_BLOCK) + 1,
+            Self::Finalize(job) => 0..job.awake.len().div_ceil(FINALIZE_BLOCK),
+            Self::Continuous(job) => 0..job.fast.len().div_ceil(CONTINUOUS_BLOCK),
+        }
+    }
+
+    fn run(&self, task: u32, part: usize, worker: usize) {
+        match self {
+            Self::Solve(job) => job.run(task, part, worker),
+            _ => run_world_part(self, part, worker),
+        }
+    }
+}
+
+fn block_of(part: usize, block: usize, count: usize) -> Range<usize> {
+    part * block..count.min((part + 1) * block)
+}
+
+fn run_world_part(job: &WorldJob, part: usize, worker: usize) {
     match job {
         WorldJob::Solve(_) => unreachable!(),
         WorldJob::Pairs(j) => {
-            let count = j.moves.len();
-            let block_size = j.block_size;
-            runner.distribute(count, block_size, |lo, hi| {
-                let b = lo / block_size;
-                let mut output = j.outputs[b].lock().unwrap();
-                collect_pairs_range(
-                    &j.moves[lo..hi],
-                    &j.shapes,
-                    &j.sims,
-                    &j.joints,
-                    &j.existing,
-                    &j.static_tree,
-                    &j.dynamic_tree,
-                    j.max_contacts,
-                    &mut output,
-                );
-            });
+            let mut output = j.outputs[part].lock().unwrap();
+            collect_pairs_range(
+                &j.moves[block_of(part, j.block_size, j.moves.len())],
+                &j.shapes,
+                &j.sims,
+                &j.joints,
+                &j.existing,
+                &j.static_tree,
+                &j.dynamic_tree,
+                j.max_contacts,
+                &mut output,
+            );
         }
         WorldJob::Collide(j) => {
-            if worker + 1 == workers {
+            if part == 0 {
                 j.dynamic_tree.lock().unwrap().rebuild();
+                return;
             }
-            let count = j.contacts.len();
             let rows = GeometryRows {
                 verts: &j.poly_verts,
                 planes: &j.poly_planes,
@@ -184,126 +214,123 @@ fn world_job_entry(worker: usize, workers: usize, sync: &StageSync, job: &WorldJ
                 face_verts: &j.poly_face_verts,
                 edges: &j.poly_edges,
             };
-            let locked_hf: Vec<Option<(&HeightfieldPatch, std::sync::RwLockReadGuard<'_, HeightSamples>)>> =
-                j.heightfields
-                    .iter()
-                    .map(|e| e.as_ref().map(|(p, s)| (p, s.read().unwrap())))
-                    .collect();
             let mut guard = j.workers[worker].lock().unwrap();
-            let CollideWorkerScratch { scratch, updates } = &mut *guard;
-            updates.clear();
-            runner.distribute(count, 32, |lo, hi| {
-                for i in lo..hi {
-                    let c = &j.contacts[i];
-                    let flags = j.states[c.body_a as usize].flags()
-                        | j.states[c.body_b as usize].flags();
-                    if (flags & BodyFlags::AWAKE) == 0 {
-                        continue;
-                    }
-                    let mut manifold = c.manifold;
-                    let mut sat = c.sat;
-                    let res = update_contact_parts(
-                        c,
-                        &mut manifold,
-                        &mut sat,
-                        &j.shapes,
-                        &j.sims,
-                        &j.polys,
-                        rows,
-                        &locked_hf,
-                        scratch,
-                    );
-                    updates.push((i, res, manifold, sat));
+            let CollideWorkerScratch {
+                scratch,
+                results,
+                manifolds,
+                sats,
+            } = &mut *guard;
+            for i in block_of(part - 1, COLLIDE_BLOCK, j.contacts.len()) {
+                let c = &j.contacts[i];
+                let flags = j.states[c.body_a as usize].flags()
+                    | j.states[c.body_b as usize].flags();
+                if (flags & BodyFlags::AWAKE) == 0 {
+                    continue;
                 }
-            });
+                let mut manifold = c.manifold;
+                let mut sat = c.sat;
+                let res = update_contact_parts(
+                    c,
+                    &mut manifold,
+                    &mut sat,
+                    &j.shapes,
+                    &j.sims,
+                    &j.polys,
+                    rows,
+                    &j.heightfields,
+                    scratch,
+                );
+                results.push((i as u32, res));
+                if c.manifold.count != 0 || manifold.count != 0 {
+                    manifolds.push((i as u32, manifold));
+                }
+                if !sat.same_bits(&c.sat) {
+                    sats.push((i as u32, sat));
+                }
+            }
         }
         WorldJob::Finalize(j) => {
-            let count = j.awake.len();
             let threshold_sq = j.threshold * j.threshold;
             let mut guard = j.workers[worker].lock().unwrap();
-            guard.bodies.clear();
-            guard.shapes.clear();
-            runner.distribute(count, 128, |lo, hi| {
-                for k in lo..hi {
-                    let i = j.awake[k] as usize;
-                    let state = j.states[i];
-                    let sim = j.sims[i];
-                    let c = sim.c0 + state.dp();
-                    let q = if state.dq == Quat::IDENTITY.to_f4() {
-                        sim.q0
-                    } else {
-                        (state.dq_quat() * sim.q0).normalize()
-                    };
-                    let v = state.v();
-                    let w = state.w();
-                    let max_extent = sim.max_extent;
-                    let travels = (state.flags() & BodyFlags::KINEMATIC) != 0
-                        && ((v != V3::ZERO && c != sim.c0)
-                            || (w != V3::ZERO
-                                && state.dq != Quat::IDENTITY.to_f4()
-                                && q.to_f4() != sim.q0.normalize().to_f4()));
-                    let sleep_time = if travels
-                        || (state.flags() & BodyFlags::SLEEP_ENABLED) == 0
-                        || v.len_sq() > threshold_sq
-                        || w.len_sq() * max_extent * max_extent > threshold_sq
+            for k in block_of(part, FINALIZE_BLOCK, j.awake.len()) {
+                let i = j.awake[k] as usize;
+                let state = j.states[i];
+                let sim = j.sims[i];
+                let c = sim.c0 + state.dp();
+                let q = if state.dq == Quat::IDENTITY.to_f4() {
+                    sim.q0
+                } else {
+                    (state.dq_quat() * sim.q0).normalize()
+                };
+                let v = state.v();
+                let w = state.w();
+                let max_extent = sim.max_extent;
+                let travels = (state.flags() & BodyFlags::KINEMATIC) != 0
+                    && ((v != V3::ZERO && c != sim.c0)
+                        || (w != V3::ZERO
+                            && state.dq != Quat::IDENTITY.to_f4()
+                            && q.to_f4() != sim.q0.normalize().to_f4()));
+                let sleep_time = if travels
+                    || (state.flags() & BodyFlags::SLEEP_ENABLED) == 0
+                    || v.len_sq() > threshold_sq
+                    || w.len_sq() * max_extent * max_extent > threshold_sq
+                {
+                    0.0
+                } else {
+                    sim.sleep_time + j.dt
+                };
+                if j.continuous_on && (state.flags() & BodyFlags::DYNAMIC) != 0 {
+                    let travel = state.dp().len() + w.len() * j.dt * max_extent;
+                    if sim.min_extent * 0.5 < travel
+                        || ((state.flags() & BodyFlags::BULLET) != 0
+                            && sim.min_extent < travel * 2.0)
                     {
-                        0.0
-                    } else {
-                        sim.sleep_time + j.dt
-                    };
-                    if j.continuous_on && (state.flags() & BodyFlags::DYNAMIC) != 0 {
-                        let travel = state.dp().len() + w.len() * j.dt * max_extent;
-                        if sim.min_extent * 0.5 < travel
-                            || ((state.flags() & BodyFlags::BULLET) != 0
-                                && sim.min_extent < travel * 2.0)
-                        {
-                            guard.bodies.push(FinalizeBodyUpdate {
-                                k,
-                                body: i,
-                                c,
-                                q,
-                                sleep_time,
-                                result: 2,
-                            });
-                            continue;
-                        }
-                    }
-                    let xf = Transform::new(c - rotate(q, sim.local_center), q);
-                    let mut moved: u8 = 0;
-                    let mut s = sim.first_shape;
-                    while s != -1 {
-                        let su = s as usize;
-                        let sh = &j.shapes[su];
-                        let sxf = xf.mul(sh.local);
-                        let box_aabb = shape_bounds_parts(
-                            sh,
-                            sxf,
-                            &j.poly_local_box,
-                            &j.heightfields,
-                        );
-                        guard.shapes.push(FinalizeShapeUpdate {
-                            shape: su,
-                            world_transform: sxf,
-                            tight: box_aabb,
+                        guard.bodies.push(FinalizeBodyUpdate {
+                            k,
+                            body: i,
+                            c,
+                            q,
+                            sleep_time,
+                            result: 2,
                         });
-                        if !sh.fat.contains(box_aabb.inflated(SPECULATIVE_DISTANCE)) {
-                            moved = 1;
-                        }
-                        s = sh.next;
+                        continue;
                     }
-                    guard.bodies.push(FinalizeBodyUpdate {
-                        k,
-                        body: i,
-                        c,
-                        q,
-                        sleep_time,
-                        result: moved,
-                    });
                 }
-            });
+                let xf = Transform::new(c - rotate(q, sim.local_center), q);
+                let mut moved: u8 = 0;
+                let mut s = sim.first_shape;
+                while s != -1 {
+                    let su = s as usize;
+                    let sh = &j.shapes[su];
+                    let sxf = xf.mul(sh.local);
+                    let box_aabb = shape_bounds_parts(
+                        sh,
+                        sxf,
+                        &j.poly_local_box,
+                        &j.heightfields,
+                    );
+                    guard.shapes.push(FinalizeShapeUpdate {
+                        shape: su,
+                        world_transform: sxf,
+                        tight: box_aabb,
+                    });
+                    if !sh.fat.contains(box_aabb.inflated(SPECULATIVE_DISTANCE)) {
+                        moved = 1;
+                    }
+                    s = sh.next;
+                }
+                guard.bodies.push(FinalizeBodyUpdate {
+                    k,
+                    body: i,
+                    c,
+                    q,
+                    sleep_time,
+                    result: moved,
+                });
+            }
         }
         WorldJob::Continuous(j) => {
-            let count = j.fast.len();
             let rows = GeometryRows {
                 verts: &j.poly_verts,
                 planes: &j.poly_planes,
@@ -311,24 +338,22 @@ fn world_job_entry(worker: usize, workers: usize, sync: &StageSync, job: &WorldJ
                 face_verts: &j.poly_face_verts,
                 edges: &j.poly_edges,
             };
-            runner.distribute(count, 8, |lo, hi| {
-                for k in lo..hi {
-                    let t_min = sweep_body_parts(
-                        j.fast[k],
-                        &j.states,
-                        &j.sims,
-                        &j.shapes,
-                        &j.joints,
-                        &j.polys,
-                        &j.poly_local_box,
-                        rows,
-                        &j.heightfields,
-                        &j.static_tree,
-                        &j.dynamic_tree,
-                    );
-                    j.results[k].store(t_min.to_bits(), Ordering::Relaxed);
-                }
-            });
+            for k in block_of(part, CONTINUOUS_BLOCK, j.fast.len()) {
+                let t_min = sweep_body_parts(
+                    j.fast[k],
+                    &j.states,
+                    &j.sims,
+                    &j.shapes,
+                    &j.joints,
+                    &j.polys,
+                    &j.poly_local_box,
+                    rows,
+                    &j.heightfields,
+                    &j.static_tree,
+                    &j.dynamic_tree,
+                );
+                j.results[k].store(t_min.to_bits(), Ordering::Relaxed);
+            }
         }
     }
 }
@@ -401,7 +426,7 @@ impl Default for World {
 
 impl World {
     pub fn new(def: WorldDef) -> Self {
-        let pool = ThreadPool::new(world_job_entry);
+        let pool = ThreadPool::new();
         let max_workers = pool.max_workers().max(1);
         let pair_outputs = (0..max_workers)
             .map(|_| Mutex::new(Vec::new()))
@@ -496,6 +521,7 @@ impl World {
     }
 
     pub fn memory_report(&self) -> Vec<(&'static str, usize)> {
+        let (bundle_bytes, point_bytes) = self.solver_ws.contact_bytes();
         let mut counted: HashSet<usize> = HashSet::new();
         let mut field_bytes = self.heightfields.capacity()
             * core::mem::size_of::<Option<HeightfieldEntry>>()
@@ -574,16 +600,8 @@ impl World {
                 self.sweep_results.capacity() * core::mem::size_of::<f32>(),
             ),
             ("pairOut", pair_out_bytes),
-            (
-                "bundles",
-                self.solver_ws.bundles.capacity()
-                    * core::mem::size_of::<crate::solver::Bundle>(),
-            ),
-            (
-                "bundlePoints",
-                self.solver_ws.bundle_points.capacity()
-                    * core::mem::size_of::<crate::solver::PointW>(),
-            ),
+            ("bundles", bundle_bytes),
+            ("bundlePoints", point_bytes),
             ("coloring", self.coloring.bytes()),
             (
                 "joints",
@@ -2169,8 +2187,13 @@ impl World {
                 dt,
                 clamped_substeps,
                 max_workers,
-                |workers, job| {
-                    let WorldJob::Solve(done) = pool.run(workers, WorldJob::Solve(job)) else {
+                |workers, job, joints| {
+                    let done = pool.run(workers, WorldJob::Solve(job), |shift| {
+                        if let WorldJob::Solve(job) = shift.job() {
+                            job.lead(joints, |task| shift.stage(task));
+                        }
+                    });
+                    let WorldJob::Solve(done) = done else {
                         unreachable!()
                     };
                     done
@@ -2287,7 +2310,7 @@ impl World {
             block_size,
             max_contacts: MAX_CONTACTS,
         });
-        let done = self.pool.run(workers, job);
+        let done = self.pool.run(workers, job, |shift| shift.stage(0));
         let WorldJob::Pairs(done) = done else {
             unreachable!()
         };
@@ -2440,11 +2463,6 @@ impl World {
                 face_verts: &self.poly_face_verts,
                 edges: &self.poly_edges,
             };
-            let locked_hf: Vec<Option<(&HeightfieldPatch, std::sync::RwLockReadGuard<'_, HeightSamples>)>> =
-                self.heightfields
-                    .iter()
-                    .map(|e| e.as_ref().map(|(p, s)| (p, s.read().unwrap())))
-                    .collect();
             let scratch = &mut self.collide_workers[0].get_mut().unwrap().scratch;
             for i in 0..count {
                 let c = &mut self.contacts[i];
@@ -2464,7 +2482,7 @@ impl World {
                     &self.sims,
                     &self.polys,
                     rows,
-                    &locked_hf,
+                    &self.heightfields,
                     scratch,
                 );
                 c.manifold = manifold;
@@ -2472,6 +2490,12 @@ impl World {
                 self.collide_results[i] = res;
             }
         } else {
+            for worker in &mut self.collide_workers {
+                let worker = worker.get_mut().unwrap();
+                worker.results.clear();
+                worker.manifolds.clear();
+                worker.sats.clear();
+            }
             let job = WorldJob::Collide(CollideJob {
                 contacts: core::mem::take(&mut self.contacts),
                 shapes: core::mem::take(&mut self.shapes),
@@ -2487,7 +2511,7 @@ impl World {
                 dynamic_tree: Mutex::new(core::mem::take(&mut self.dynamic_tree)),
                 workers: core::mem::take(&mut self.collide_workers),
             });
-            let done = self.pool.run(workers, job);
+            let done = self.pool.run(workers, job, |shift| shift.stage(0));
             let WorldJob::Collide(done) = done else {
                 unreachable!()
             };
@@ -2505,11 +2529,15 @@ impl World {
             self.dynamic_tree = done.dynamic_tree.into_inner().unwrap();
             self.collide_workers = done.workers;
             for worker in self.collide_workers.iter_mut().take(workers) {
-                let updates = &worker.get_mut().unwrap().updates;
-                for &(i, res, manifold, sat) in updates {
-                    self.collide_results[i] = res;
-                    self.contacts[i].manifold = manifold;
-                    self.contacts[i].sat = sat;
+                let done = worker.get_mut().unwrap();
+                for &(i, res) in &done.results {
+                    self.collide_results[i as usize] = res;
+                }
+                for (i, manifold) in &done.manifolds {
+                    self.contacts[*i as usize].manifold = *manifold;
+                }
+                for (i, sat) in &done.sats {
+                    self.contacts[*i as usize].sat = *sat;
                 }
             }
         }
@@ -2670,6 +2698,11 @@ impl World {
                 self.finalize_results[k] = moved;
             }
         } else {
+            for worker in &mut self.finalize_workers {
+                let worker = worker.get_mut().unwrap();
+                worker.bodies.clear();
+                worker.shapes.clear();
+            }
             let job = WorldJob::Finalize(FinalizeJob {
                 awake: core::mem::take(&mut self.awake),
                 states: core::mem::take(&mut self.states),
@@ -2683,7 +2716,7 @@ impl World {
                 threshold,
                 continuous_on,
             });
-            let done = self.pool.run(workers, job);
+            let done = self.pool.run(workers, job, |shift| shift.stage(0));
             let WorldJob::Finalize(done) = done else {
                 unreachable!()
             };
@@ -2818,7 +2851,7 @@ impl World {
                 dynamic_tree: core::mem::take(&mut self.dynamic_tree),
                 results: core::mem::take(&mut self.sweep_atomic),
             });
-            let done = self.pool.run(workers, job);
+            let done = self.pool.run(workers, job, |shift| shift.stage(0));
             let WorldJob::Continuous(done) = done else {
                 unreachable!()
             };
@@ -3067,7 +3100,7 @@ fn update_contact_parts(
     sims: &[BodySim],
     polys: &[PolyData],
     rows: GeometryRows<'_>,
-    heightfields: &[Option<(&HeightfieldPatch, std::sync::RwLockReadGuard<'_, HeightSamples>)>],
+    heightfields: &[Option<HeightfieldEntry>],
     scratch: &mut Scratch,
 ) -> u8 {
     let sa = &shapes[c.shape_a as usize];
@@ -3087,6 +3120,7 @@ fn update_contact_parts(
         let idx = sb.poly as usize;
         if idx < heightfields.len() {
             if let Some((patch, samples)) = &heightfields[idx] {
+                let samples = samples.read().unwrap();
                 Collide::local_manifold(
                     sa,
                     xf_a,
@@ -3094,7 +3128,7 @@ fn update_contact_parts(
                     xf_b,
                     polys,
                     rows,
-                    Some((patch, samples)),
+                    Some((patch, &samples)),
                     scratch,
                     sat,
                 )

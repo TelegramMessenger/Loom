@@ -530,6 +530,18 @@ pub struct SatCache {
     pub pose: Transform,
 }
 
+impl SatCache {
+    pub fn same_bits(&self, other: &Self) -> bool {
+        let bits = |cache: &Self| {
+            let (p, q) = (cache.pose.p, cache.pose.q);
+            [p.x, p.y, p.z, q.x, q.y, q.z, q.w].map(f32::to_bits)
+        };
+        (self.feature, self.index_a, self.index_b, self.flip)
+            == (other.feature, other.index_a, other.index_b, other.flip)
+            && bits(self) == bits(other)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Contact {
     pub shape_a: i32,

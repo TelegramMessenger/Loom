@@ -107,7 +107,7 @@ The solver is Box2D v3's soft step, in 3D.
 
 ## Threads and determinism
 
-`P3WorkerPool.shared` is a fixed pool of up to 6 threads (at most half the cores) that sleep on semaphores between jobs. Inside a job every stage hands out blocks through an atomic counter and ends in a spin barrier.
+`P3WorkerPool.shared` is a fixed pool of up to 6 threads (at most half the cores) that sleep on semaphores between jobs. Inside a job every stage hands out blocks through an atomic counter and ends in a spin barrier. The Rust pool (`rust/physics/src/workers.rs`) splits a stage into numbered parts instead: any thread claims a free part, and the calling thread waits only for claimed parts, so a late thread does not hold up the step.
 
 | Stage | Runs threaded from |
 |---|---|
