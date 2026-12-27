@@ -570,7 +570,8 @@ impl Pen<'_> {
                 *end = now as u32;
             }
             if now == at as usize + 1 {
-                if matches!(self.into.commands[at as usize], Command { step: Step::Group { effect: Effect::Clip(_), .. }, element, .. }
+                if matches!(self.into.commands[at as usize],
+                    Command { step: Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_), .. }, element, .. }
                     if self.into.exits.leaves_from(element))
                 {
                     self.into.breaks += 1;
@@ -1463,6 +1464,7 @@ impl Traversal<'_> {
                 && !self.watched.contains_key(&e)
                 && self.entrances.pose(e).is_none() && self.matching.transform(e).is_none()
                 && self.row_flight(e).is_none())
+            && !into.exits.dresses(e)
         {
             let ink = paint.foreground.or(scope.ink);
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
@@ -1984,7 +1986,7 @@ impl Traversal<'_> {
             }
         }
         let mut stencil = None;
-        if !transparent && (effects.is_some() || paint.opacity != 1.0 || entrance.is_some()) {
+        if !transparent && (effects.is_some() || paint.opacity != 1.0 || entrance.is_some() || pen.into.exits.dresses(e)) {
             stencil = self.open_effects(e, &paint, effects, shell, entrance, &mut pen);
             if let Some(shader) = effects.and_then(|fx| fx.shader.as_ref()) {
                 let reach = shader.reach([frame.width, frame.height]);
@@ -2699,11 +2701,14 @@ impl PageLayout {
         if let Some(mixing) = effects.and_then(|effects| effects.mixing) {
             pen.open(Effect::Mix(mixing));
         }
-        if paint.opacity != 1.0 {
-            pen.open(Effect::Opacity(paint.opacity));
-        }
         let base = effects.map_or(0., |effects| effects.blur);
         let blur = entrance.map_or(base, |p| p.blur(base, self.limits.blur));
+        if paint.opacity != 1.0 {
+            pen.open(Effect::Opacity(paint.opacity));
+        } else if blur <= 0. && pen.into.exits.dresses(e) {
+            pen.into.breaks += 1;
+            pen.open(Effect::Opacity(1.0));
+        }
         if blur > 0. { pen.open(Effect::Blur(blur)); }
         let effects = effects?;
         if let Some(shadow) = effects.shadow.filter(|shadow| shadow.follows_content) {
