@@ -63,8 +63,28 @@ struct Placement {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_ca_path_fit(x: f64, y: f64, width: f64, height: f64, w: f64, h: f64) -> Placement {
+extern "C" fn loom_ca_path_fit(
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    w: f64,
+    h: f64,
+) -> Placement {
     use loom_vectors::geometry::{Rect, Transform};
-    let transform = Transform::fit(Rect { x, y, width, height }, w, h);
-    Placement { scale: transform.a, x: transform.tx, y: transform.ty }
+    let transform = Transform::fit(
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        },
+        w,
+        h,
+    );
+    Placement {
+        scale: transform.a,
+        x: transform.tx,
+        y: transform.ty,
+    }
 }

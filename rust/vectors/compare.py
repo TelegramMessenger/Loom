@@ -9,6 +9,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser(description="Give Rust and Swift the same paths, pictures and tables and compare every bit and refusal.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
 parser.add_argument("parts", nargs="*", help="only these parts: paths, pictures, tables, scaling, effects, texts")
@@ -25,12 +28,12 @@ env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 
 def build():
     swiftc = os.environ.get("SWIFTC", "swiftc")
-    flags = ["-O", "-swift-version", "5", "-package-name", "loom", "-module-cache-path", out / "modules", "-I", out, "-I", crate.parent / "bridge" / "include"]
+    flags = ["-O", "-swift-version", "5", "-package-name", "loom", "-module-cache-path", out / "modules", "-I", out, *swift_bridge.include(out / "target")]
     if sys.platform == "darwin":
         found = subprocess.run(["xcrun", "--find", "swiftc"], check=True, capture_output=True, text=True).stdout.strip()
         flags += ["-Xlinker", "-rpath", "-Xlinker", Path(found).parents[1] / "lib" / "swift-6.2" / "macosx"]
-    libraries = []
-    for name in ("LoomBridge", "LoomGeometry", "LoomWireBytes", "LoomPortableSIMD", "LoomSIMD", "LoomGame", "LoomCoreAnimation", "LoomCore"):
+    libraries = swift_bridge.build(out / "target", [swiftc, *flags])
+    for name in ("LoomGeometry", "LoomWireBytes", "LoomPortableSIMD", "LoomSIMD", "LoomGame", "LoomCoreAnimation", "LoomCore"):
         library = out / (f"{name}.lib" if os.name == "nt" else f"lib{name}.a")
         sources = sorted((root / "Sources" / name).rglob("*.swift"))
         libraries.insert(0, library)
@@ -42,8 +45,6 @@ def build():
                         "-module-name", name, "-emit-module-path", out / f"{name}.swiftmodule", f"@{listing}", "-o", library], check=True, cwd=out)
     cargo = ["cargo", "build", "--release", "--offline", "-j", "4", "--manifest-path"]
     subprocess.run([*cargo, crate / "Cargo.toml", "--example", "compare"], env=env, check=True)
-    subprocess.run([*cargo, crate.parent / "bridge" / "Cargo.toml"], env=env, check=True)
-    libraries += ["-L", out / "target" / "release", "-lloom_bridge"] + (["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"] if os.name == "nt" else [])
     subprocess.run([swiftc, *flags, crate / "compare.swift", "-module-name", "Reference", "-parse-as-library", *libraries, "-o", swift_program],
                    check=True, cwd=out)
 

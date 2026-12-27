@@ -18,6 +18,8 @@ const LONGEST_DISTANCE: u32 = 15 + 13;
 const LITERALS_AT_ONCE: usize = 6;
 const LONGEST_WRITE: usize = LITERALS_AT_ONCE + LONGEST_MATCH + OVERRUN;
 
+pub const ROOM: usize = LONGEST_WRITE;
+
 type Literals = Table<LITERAL_BITS, { 2 << LITERAL_BITS }>;
 type Distances = Table<DISTANCE_BITS, { 2 << DISTANCE_BITS }>;
 type Metas = Table<7, { 1 << 7 }>;
@@ -254,11 +256,33 @@ struct Inflater<'a> {
     held: u64,
     held_count: usize,
     limit: usize,
-    output: Vec<u8>,
+    output: &'a mut [u8],
     filled: usize,
 }
 
 pub fn zlib(input: &[u8], expected: usize) -> Option<Vec<u8>> {
+    whole(input, expected, zlib_into)
+}
+
+pub fn raw(input: &[u8], expected: usize) -> Option<Vec<u8>> {
+    whole(input, expected, raw_into)
+}
+
+fn whole(
+    input: &[u8],
+    expected: usize,
+    unpack: fn(&[u8], &mut [u8]) -> Option<()>,
+) -> Option<Vec<u8>> {
+    if expected > input.len().saturating_mul(LARGEST_RATIO) {
+        return None;
+    }
+    let mut output = vec![0; expected.checked_add(ROOM)?];
+    unpack(input, &mut output)?;
+    output.truncate(expected);
+    Some(output)
+}
+
+pub fn zlib_into(input: &[u8], output: &mut [u8]) -> Option<()> {
     let ([method, flags], rest) = input.split_first_chunk()?;
     let (body, check) = rest.split_last_chunk()?;
     if method & 0x0F != 8
@@ -268,30 +292,24 @@ pub fn zlib(input: &[u8], expected: usize) -> Option<Vec<u8>> {
     {
         return None;
     }
-    raw(body, expected).filter(|output| adler32(output) == u32::from_be_bytes(*check))
+    raw_into(body, output)?;
+    let content = &output[..output.len() - ROOM];
+    (adler32(content) == u32::from_be_bytes(*check)).then_some(())
 }
 
-pub fn raw(input: &[u8], expected: usize) -> Option<Vec<u8>> {
-    if expected > input.len().saturating_mul(LARGEST_RATIO) {
-        return None;
-    }
-    let (output, used) = unpack(input, expected)?;
-    (used == input.len() && output.len() == expected).then_some(output)
-}
-
-fn unpack(input: &[u8], limit: usize) -> Option<(Vec<u8>, usize)> {
+pub fn raw_into(input: &[u8], output: &mut [u8]) -> Option<()> {
+    let limit = output.len().checked_sub(ROOM)?;
     let mut inflater = Inflater {
         input,
         cursor: 0,
         held: 0,
         held_count: 0,
         limit,
-        output: vec![0; limit.checked_add(LONGEST_WRITE)?],
+        output,
         filled: 0,
     };
     inflater.run()?;
-    inflater.output.truncate(inflater.filled);
-    Some((inflater.output, inflater.cursor))
+    (inflater.cursor == input.len() && inflater.filled == limit).then_some(())
 }
 
 impl Inflater<'_> {
@@ -453,7 +471,7 @@ impl Inflater<'_> {
 
     fn expand_quickly(&mut self, literals: &Literals, distances: &Distances) -> Option<bool> {
         let input = self.input;
-        let output = self.output.as_mut_slice();
+        let output = &mut *self.output;
         let (mut held, mut held_count) = (self.held, self.held_count as u32);
         let (mut cursor, mut filled) = (self.cursor, self.filled);
         let mut is_finished = false;
@@ -576,7 +594,7 @@ impl Inflater<'_> {
         if distance > self.filled || length > self.limit - self.filled {
             return None;
         }
-        repeat(&mut self.output, self.filled, distance, length);
+        repeat(self.output, self.filled, distance, length);
         self.filled += length;
         Some(())
     }

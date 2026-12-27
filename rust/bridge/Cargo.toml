@@ -18,3 +18,4 @@ loom-runtime = { path = "../runtime" }
 loom-render = { path = "../render" }
 loom-vectors = { path = "../vectors" }
 loom-text-tools = { path = "../text-tools" }
+loom-wire-bytes = { path = "../wire-bytes" }

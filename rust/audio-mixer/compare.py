@@ -4,7 +4,11 @@ import os
 import random
 import struct
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
 
 parser = argparse.ArgumentParser(description="Compare the samples of the Rust and the Swift sound mixer bit by bit.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
@@ -190,8 +194,8 @@ def build():
     programs = out / ("swift-reference" + program), target / "release" / "examples" / ("compare" + program)
     if args.built:
         return programs
-    flags = ["-O", "-wmo", "-j", "6", "-module-cache-path", str(out / "modules"), "-I", str(out)]
-    objects = []
+    flags = ["-O", "-wmo", "-j", "6", "-module-cache-path", str(out / "modules"), "-I", str(out), *swift_bridge.include(target)]
+    objects = swift_bridge.build(target, [swiftc, *flags])
 
     def module(name, inputs, *extra):
         objects.append(out / (name + suffix))

@@ -2,7 +2,7 @@
 
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, charts, find, free,
-    radial, read, regex, spelling, text_tools,
+    radial, read, regex, spelling, text_tools, wire_bytes,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -228,6 +228,47 @@ extern "C" fn loom_bridge_read(id: u64, buffer: *mut u8, length: usize) -> bool 
 #[unsafe(no_mangle)]
 extern "C" fn loom_bridge_free(id: u64) -> bool {
     guard(false, || free(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_bytes_unpack(
+    kind: u32,
+    input: *const u8,
+    count: usize,
+    expected: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(input, count, |input| {
+            wire_bytes::unpack(kind, input, expected)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_bytes_unpack_into(
+    kind: u32,
+    input: *const u8,
+    count: usize,
+    output: *mut u8,
+    length: usize,
+) -> u32 {
+    fill(input, count, output, length, |input, output| {
+        wire_bytes::unpack_into(kind, input, output)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_bytes_checksum(
+    kind: u32,
+    bytes: *const u8,
+    count: usize,
+    start: usize,
+    end: usize,
+    sum: *mut u64,
+) -> u32 {
+    fill(bytes, count, sum, 1, |bytes, sum| {
+        wire_bytes::checksum(kind, &bytes[start..end], sum)
+    })
 }
 
 #[unsafe(no_mangle)]

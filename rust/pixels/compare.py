@@ -4,6 +4,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
+
 parser = argparse.ArgumentParser(description="Draw the same random and heavy pictures with Swift and Rust and compare every pixel.")
 parser.add_argument("out", type=Path, help="directory for build products")
 parser.add_argument("--cases", type=int, default=4000, help="random cases for each seed")
@@ -26,8 +29,8 @@ products = Path(subprocess.run([*build, "--show-bin-path"], check=True, env=env,
 unused = ("LoomCompiler", "LoomTiledImport", "LoomAsepriteImport", "loom")
 objects = [path for path in [*products.glob("*.o"), *products.glob("*.build/**/*.o")]
            if not path.relative_to(products).parts[0].startswith(unused) and "-tool" not in str(path)]
-subprocess.run(["swiftc", "-O", "-wmo", "-I", products, "-I", products / "Modules",
-                *sorted((crate / "reference").glob("*.swift")), *objects, "-o", driver], check=True, env=env)
+subprocess.run(["swiftc", "-O", "-wmo", "-I", products, "-I", products / "Modules", *swift_bridge.include(out / "target"),
+                *sorted((crate / "reference").glob("*.swift")), *objects, *swift_bridge.library(out / "target"), "-o", driver], check=True, env=env)
 subprocess.run(["cargo", "build", "--release", "--offline", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                check=True, env=env)
 

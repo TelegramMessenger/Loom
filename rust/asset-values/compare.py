@@ -9,8 +9,12 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import unicodedata
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
+import swift_bridge
 
 crate = Path(__file__).resolve().parent
 sources = crate.parents[1] / "Sources"
@@ -28,8 +32,8 @@ OPERATIONS = [0, 1 << 3 | 4, 2 << 3 | 1, 1 << 3 | 5]
 
 def build(out):
     out.mkdir(parents=True, exist_ok=True)
-    swift = [os.environ.get("SWIFTC", "swiftc"), "-O", "-suppress-warnings", "-package-name", "Loom", "-module-cache-path", out / "modules", "-I", out]
-    objects = []
+    swift = [os.environ.get("SWIFTC", "swiftc"), "-O", "-suppress-warnings", "-package-name", "Loom", "-module-cache-path", out / "modules", "-I", out, *swift_bridge.include(out / "target")]
+    objects = swift_bridge.build(out / "target", swift)
     for name, files in [("LoomWireBytes", sorted((sources / "LoomWireBytes").glob("*.swift"))),
                         ("LoomAssetWire", [sources / "LoomAssetWire/ValuePayload.swift"]),
                         ("LoomAssetCore", [sources / "LoomAssetCore" / f"{name}.swift" for name in ("JSONParser", "LegacyStoreParser")])]:
