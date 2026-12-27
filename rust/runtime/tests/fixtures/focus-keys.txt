@@ -76,6 +76,12 @@ case keys without a focus press nothing
 key space | - | - | -
 key return | - | - | -
 key enter | - | - | -
+case Tab and Shift+Tab go around the ends of the page
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key shift+tab | last | 147.0 343.0 106.0 26.0 | -
+key tab | accept | 147.0 31.0 106.0 26.0 | -
+key space | accept | 147.0 31.0 106.0 26.0 | accept
 case hidden itself: the keys
 key tab | accept | 147.0 31.0 106.0 26.0 | -
 key tab | own | 147.0 59.0 106.0 26.0 | -
