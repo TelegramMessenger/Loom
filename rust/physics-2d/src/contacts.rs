@@ -9,7 +9,7 @@ use crate::distance::distance;
 use crate::lanes::LANES;
 use crate::math::{Transform, cross_sv, dot, inv_mul_transforms, max, min};
 use crate::pair_map::pair_key;
-use crate::physics_buffer::clear_tight;
+use crate::physics_buffer::empty;
 use crate::physics_world::body_flags::AWAKE;
 use crate::physics_world::contact_flags::{EVENTS, LEFT_OUT, SENSOR, TOUCHING};
 use crate::support::{ContactView, collide_result};
@@ -162,11 +162,12 @@ impl World {
         for &s in &self.moves {
             self.shapes[s as usize].flags &= !shape_flags::MOVED;
         }
-        clear_tight(&mut self.moves);
-        let found = take(&mut self.found_pairs);
+        empty(&mut self.moves);
+        let mut found = take(&mut self.found_pairs);
         for &(s, t) in &found {
             self.create_contact(s, t);
         }
+        empty(&mut found);
         self.found_pairs = found;
     }
 

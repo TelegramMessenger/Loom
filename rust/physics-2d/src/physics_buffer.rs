@@ -14,12 +14,18 @@ pub(crate) fn push_tight<T>(list: &mut Vec<T>, item: T) {
     list.push(item);
 }
 
+const SMALL: usize = 64;
+
 pub(crate) fn clear_tight<T>(list: &mut Vec<T>) {
-    const SMALL: usize = 64;
     if list.capacity() > SMALL && list.len() < list.capacity() / 4 {
         list.shrink_to(SMALL.max(list.len() * 2));
     }
     list.clear();
+}
+
+pub(crate) fn empty<T>(list: &mut Vec<T>) {
+    list.clear();
+    list.shrink_to(SMALL);
 }
 
 impl<T> Default for PhysicsBuffer<T> {

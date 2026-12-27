@@ -75,10 +75,10 @@ fn tree(input: &mut Input, out: &mut Output) {
         out.v2(node.bounds.upper);
         out.i32(node.parent);
         out.i32(node.child1);
-        out.i32(node.child2);
-        out.i32(node.height);
-        out.i32(node.data);
-        out.bool(node.enlarged);
+        out.i32(node.child2());
+        out.i32(node.height());
+        out.i32(node.data());
+        out.bool(node.is_enlarged());
     }
 }
 

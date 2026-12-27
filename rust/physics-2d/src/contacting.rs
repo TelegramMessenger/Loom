@@ -10,7 +10,7 @@ use crate::contacts::Block;
 use crate::crew::{Shift, Work};
 use crate::joints::Joint;
 use crate::pair_map::{PairMap, pair_key};
-use crate::physics_buffer::clear_tight;
+use crate::physics_buffer::empty;
 use crate::polygons::Polygons;
 use crate::quad_tree::QuadTree;
 use crate::touches::{Contacts, Touch};
@@ -121,7 +121,6 @@ impl Contacting {
     }
 
     fn search(&self, part: usize, Search { found, stack }: &mut Search) {
-        clear_tight(found);
         for &s in self.moves.iter().skip(part * SHAPES).take(SHAPES) {
             let shape = &self.shapes[s as usize];
             if !shape.has(shape_flags::ALIVE) {
@@ -205,11 +204,11 @@ impl World {
         Shift::run(&mut self.contacting, workers, parts, |shift| shift.stage(SEARCH));
         self.lend();
         let work = Shift::work_mut(&mut self.contacting);
-        clear_tight(&mut self.found_pairs);
         for cell in &mut work.searches[..parts] {
-            let found = &open(cell).found;
+            let found = &mut open(cell).found;
             let left = MAX_CONTACTS - self.found_pairs.len();
             self.found_pairs.extend(&found[..found.len().min(left)]);
+            empty(found);
         }
     }
 

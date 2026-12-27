@@ -152,6 +152,7 @@ impl World {
         let gravity = self.def.gravity;
         let steps = &mut Shift::work_mut(&mut self.solving).velocity_steps;
         steps.clear();
+        steps.reserve_exact(self.awake.len());
         for &i in self.awake.as_slice() {
             let s = &mut self.sims[i as usize];
             steps.push(VelocityStep {

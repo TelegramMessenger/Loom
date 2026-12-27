@@ -71,8 +71,8 @@ impl QuadTree {
                 quad.lower_y.0[lane] = lower.y;
                 quad.upper_x.0[lane] = upper.x;
                 quad.upper_y.0[lane] = upper.y;
-                quad.children[lane] = !node.data;
-                if node.child1 != -1 {
+                quad.children[lane] = !node.data();
+                if !node.is_leaf() {
                     self.waiting.push((id, at as u32, lane as u32));
                 }
             }
@@ -82,10 +82,10 @@ impl QuadTree {
             push_tight(&mut self.quads, Quad::EMPTY);
             let node = &nodes[id as usize];
             lanes = [-1; LANES];
-            for (pair, child) in [node.child2, node.child1].into_iter().enumerate() {
+            for (pair, child) in [node.child2(), node.child1].into_iter().enumerate() {
                 let below = &nodes[child as usize];
                 (lanes[2 * pair], lanes[2 * pair + 1]) =
-                    if below.child1 == -1 { (child, -1) } else { (below.child2, below.child1) };
+                    if below.is_leaf() { (child, -1) } else { (below.child2(), below.child1) };
             }
         }
     }

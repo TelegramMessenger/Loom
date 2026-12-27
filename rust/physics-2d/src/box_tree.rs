@@ -8,32 +8,55 @@ pub struct BoxTreeNode {
     pub bounds: Aabb,
     pub parent: i32,
     pub child1: i32,
-    pub child2: i32,
-    pub height: i32,
-    pub data: i32,
-    pub enlarged: bool,
+    second: i32,
+    twice_height: i32,
 }
 
 impl BoxTreeNode {
     fn leaf(bounds: Aabb, parent: i32, data: i32) -> Self {
-        Self { bounds, parent, child1: -1, child2: -1, height: 0, data, enlarged: false }
+        Self { bounds, parent, child1: -1, second: data, twice_height: 0 }
     }
 
     fn vacant(next: i32) -> Self {
-        Self { height: -1, ..Self::leaf(Aabb { lower: V2::ZERO, upper: V2::ZERO }, next, -1) }
+        Self { twice_height: -2, ..Self::leaf(Aabb { lower: V2::ZERO, upper: V2::ZERO }, next, -1) }
+    }
+
+    #[inline]
+    pub fn is_leaf(&self) -> bool {
+        self.child1 == -1
+    }
+
+    #[inline]
+    pub fn child2(&self) -> i32 {
+        if self.is_leaf() { -1 } else { self.second }
+    }
+
+    #[inline]
+    pub fn data(&self) -> i32 {
+        if self.is_leaf() { self.second } else { -1 }
+    }
+
+    #[inline]
+    pub fn height(&self) -> i32 {
+        self.twice_height >> 1
+    }
+
+    #[inline]
+    pub fn is_enlarged(&self) -> bool {
+        self.twice_height & 1 != 0
     }
 
     #[inline]
     fn fit(&mut self, first: Self, second: Self) {
         self.bounds = first.bounds.union(second.bounds);
-        self.height = 1 + first.height.max(second.height);
+        self.twice_height = 2 * (1 + first.height().max(second.height())) | self.twice_height & 1;
     }
 
     fn replace_child(&mut self, old: i32, new: i32) {
         if self.child1 == old {
             self.child1 = new;
         } else {
-            self.child2 = new;
+            self.second = new;
         }
     }
 }
@@ -97,7 +120,7 @@ impl BoxTree {
     }
 
     fn is_leaf(&self, leaf: i32) -> bool {
-        self.nodes.get(leaf as usize).is_some_and(|node| node.height == 0)
+        self.nodes.get(leaf as usize).is_some_and(|node| node.twice_height & !1 == 0)
     }
 
     pub fn insert(&mut self, bounds: Aabb, data: i32) -> i32 {
@@ -121,7 +144,7 @@ impl BoxTree {
     pub fn move_leaf(&mut self, leaf: i32, bounds: Aabb) {
         if self.is_leaf(leaf) {
             self.remove_leaf(leaf);
-            self.insert_leaf(leaf, bounds, self.nodes[leaf as usize].data);
+            self.insert_leaf(leaf, bounds, self.nodes[leaf as usize].second);
         }
     }
 
@@ -135,26 +158,26 @@ impl BoxTree {
             let node = &mut self.nodes[p as usize];
             if !node.bounds.contains(bounds) {
                 node.bounds = node.bounds.union(bounds);
-            } else if node.enlarged {
+            } else if node.is_enlarged() {
                 break;
             }
-            node.enlarged = true;
+            node.twice_height |= 1;
             p = node.parent;
         }
     }
 
     pub fn rebuild(&mut self) {
-        if self.root == -1 || !self.nodes[self.root as usize].enlarged {
+        if self.root == -1 || !self.nodes[self.root as usize].is_enlarged() {
             return;
         }
         self.units.clear();
         let mut i = self.root;
         loop {
             let node = self.nodes[i as usize];
-            if node.child1 != -1 && node.enlarged {
+            if !node.is_leaf() && node.is_enlarged() {
                 self.stack.push(node.child1);
                 self.release(i);
-                i = node.child2;
+                i = node.second;
             } else {
                 push_tight(&mut self.units, Unit { node: i, center: node.bounds.lower + node.bounds.upper });
                 let Some(waiting) = self.stack.pop() else { break };
@@ -206,7 +229,7 @@ impl BoxTree {
         let index = self.allocate();
         let child1 = self.build(lo, mid, index);
         let child2 = self.build(mid, hi, index);
-        let mut node = BoxTreeNode { child1, child2, ..BoxTreeNode::leaf(Aabb { lower, upper }, parent, -1) };
+        let mut node = BoxTreeNode { child1, ..BoxTreeNode::leaf(Aabb { lower, upper }, parent, child2) };
         node.fit(self.nodes[child1 as usize], self.nodes[child2 as usize]);
         self.nodes[index as usize] = node;
         index
@@ -222,24 +245,24 @@ impl BoxTree {
         let mut node = self.nodes[index as usize];
         let mut area = node.bounds.cost();
         let mut combined = node.bounds.union(bounds).cost();
-        while node.child1 != -1 {
+        while !node.is_leaf() {
             let first = self.nodes[node.child1 as usize];
-            let second = self.nodes[node.child2 as usize];
+            let second = self.nodes[node.second as usize];
             let area1 = first.bounds.cost();
             let area2 = second.bounds.cost();
             let combined1 = bounds.union(first.bounds).cost();
             let combined2 = bounds.union(second.bounds).cost();
             let cost = 2.0 * combined;
             let inheritance = 2.0 * (combined - area);
-            let cost1 = (if first.child1 == -1 { combined1 } else { combined1 - area1 }) + inheritance;
-            let cost2 = (if second.child1 == -1 { combined2 } else { combined2 - area2 }) + inheritance;
+            let cost1 = (if first.is_leaf() { combined1 } else { combined1 - area1 }) + inheritance;
+            let cost2 = (if second.is_leaf() { combined2 } else { combined2 - area2 }) + inheritance;
             if cost < cost1 && cost < cost2 {
                 break;
             }
             (index, node, area, combined) = if cost1 < cost2 {
                 (node.child1, first, area1, combined1)
             } else {
-                (node.child2, second, area2, combined2)
+                (node.second, second, area2, combined2)
             };
         }
         let parent = self.allocate();
@@ -247,10 +270,8 @@ impl BoxTree {
             bounds: bounds.union(node.bounds),
             parent: node.parent,
             child1: index,
-            child2: leaf,
-            height: node.height + 1,
-            data: -1,
-            enlarged: false,
+            second: leaf,
+            twice_height: 2 * (node.height() + 1),
         };
         self.replace_child(node.parent, index, parent);
         self.nodes[index as usize].parent = parent;
@@ -265,7 +286,7 @@ impl BoxTree {
         }
         let parent = self.nodes[leaf as usize].parent;
         let node = self.nodes[parent as usize];
-        let sibling = if node.child1 == leaf { node.child2 } else { node.child1 };
+        let sibling = if node.child1 == leaf { node.second } else { node.child1 };
         self.replace_child(node.parent, parent, sibling);
         self.nodes[sibling as usize].parent = node.parent;
         self.release(parent);
@@ -284,8 +305,8 @@ impl BoxTree {
         while index != -1 {
             let node = self.nodes[index as usize];
             let first = self.nodes[node.child1 as usize];
-            let second = self.nodes[node.child2 as usize];
-            if node.height >= 2 && second.height.abs_diff(first.height) > 1 {
+            let second = self.nodes[node.second as usize];
+            if node.height() >= 2 && second.height().abs_diff(first.height()) > 1 {
                 self.rotate(index, node, first, second);
             } else {
                 self.nodes[index as usize].fit(first, second);
@@ -295,22 +316,22 @@ impl BoxTree {
     }
 
     fn rotate(&mut self, index: i32, mut node: BoxTreeNode, first: BoxTreeNode, second: BoxTreeNode) {
-        let (raised, stays, mut top) = if second.height > first.height {
-            (node.child2, first, second)
+        let (raised, stays, mut top) = if second.height() > first.height() {
+            (node.second, first, second)
         } else {
             (node.child1, second, first)
         };
-        let (high, low) = if self.nodes[top.child1 as usize].height > self.nodes[top.child2 as usize].height {
-            (top.child1, top.child2)
+        let (high, low) = if self.nodes[top.child1 as usize].height() > self.nodes[top.second as usize].height() {
+            (top.child1, top.second)
         } else {
-            (top.child2, top.child1)
+            (top.second, top.child1)
         };
         top.parent = node.parent;
         node.replace_child(raised, low);
         node.parent = raised;
         node.fit(stays, self.nodes[low as usize]);
         top.child1 = index;
-        top.child2 = high;
+        top.second = high;
         top.fit(node, self.nodes[high as usize]);
         self.nodes[index as usize] = node;
         self.nodes[raised as usize] = top;
@@ -322,7 +343,7 @@ impl BoxTree {
     fn following(&self, mut i: i32, mut parent: i32) -> i32 {
         while parent != -1 {
             let above = &self.nodes[parent as usize];
-            if above.child2 == i {
+            if above.second == i {
                 return above.child1;
             }
             i = parent;
@@ -334,16 +355,16 @@ impl BoxTree {
     #[inline]
     pub fn next(&self, cursor: &mut i32, mut crosses: impl FnMut(Aabb) -> bool) -> Option<i32> {
         while let Some(node) = self.nodes.get(*cursor as usize) {
-            if node.height < 0 {
+            if node.twice_height < 0 {
                 break;
             }
             if !crosses(node.bounds) {
                 *cursor = self.following(*cursor, node.parent);
-            } else if node.child1 == -1 {
+            } else if node.is_leaf() {
                 *cursor = self.following(*cursor, node.parent);
-                return Some(node.data);
+                return Some(node.second);
             } else {
-                *cursor = node.child2;
+                *cursor = node.second;
             }
         }
         *cursor = -1;
