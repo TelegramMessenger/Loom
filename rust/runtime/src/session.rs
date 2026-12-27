@@ -1492,6 +1492,7 @@ impl<'a> Session<'a> {
             }
             if !reuse {
                 self.compact_at = next.arena.compaction_threshold();
+                next.arena.forget_moves();
             }
             self.frame = next;
             self.revision = revision;
