@@ -296,10 +296,11 @@ impl Timeline {
         }
         self.time = swift::max(self.time, timestamp);
         let now = self.time;
-        if !changes.is_empty() {
+        let prepare = !changes.is_empty() && (changes.len() != 1 || !self.tracks.is_empty());
+        if prepare {
             self.prepare(changes);
         }
-        self.settle(now, !changes.is_empty(), out);
+        self.settle(now, prepare, out);
         let mut group = 0;
         let mut grouped = None;
         for (index, change) in changes.iter().enumerate() {
@@ -308,7 +309,12 @@ impl Timeline {
                 continue;
             };
             let slot = layer * 3 + change.property.index();
-            if !(self.last[slot] == index as u32 && self.valid[index]) {
+            let valid = if prepare {
+                self.last[slot] == index as u32 && self.valid[index]
+            } else {
+                change.is_valid()
+            };
+            if !valid {
                 finish(change.token, false, out);
                 continue;
             }
