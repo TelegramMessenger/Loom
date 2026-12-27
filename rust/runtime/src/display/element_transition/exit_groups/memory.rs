@@ -1,0 +1,76 @@
+use super::{Arc, Departure, Host, NIL, PageLayout, Source};
+
+#[derive(Clone, Copy)]
+struct Known {
+    round: u32,
+    host: u32,
+    owner: u32,
+    source: u32,
+}
+
+const UNKNOWN: Known = Known { round: 0, host: NIL, owner: NIL, source: NIL };
+
+#[derive(Default)]
+pub(super) struct Memory {
+    key: Option<[u64; 4]>,
+    known: Vec<Known>,
+    round: u32,
+    pub former: Vec<Source>,
+    #[cfg(test)]
+    pub forgets: bool,
+    #[cfg(test)]
+    pub reused: usize,
+}
+
+impl Memory {
+    pub(super) fn begin(&mut self, page: &PageLayout, sources: &mut Vec<Source>) -> bool {
+        let [serial, revision, worn, ..] = page.stamp();
+        let key = Some([serial, revision, worn, page.structural_animation.to_bits()]);
+        let same = self.key == key;
+        #[cfg(test)]
+        let same = same && !self.forgets;
+        self.former.clear();
+        std::mem::swap(&mut self.former, sources);
+        if same {
+            return false;
+        }
+        self.key = key;
+        if self.round == u32::MAX {
+            self.round = 0;
+            self.known.clear();
+        }
+        self.round += 1;
+        true
+    }
+
+    pub(super) fn owner(&mut self, page: &PageLayout, e: u32, host: Host) -> Option<u32> {
+        let stop = host.map_or(NIL, |(host, _)| host);
+        if self.known.len() < page.layout.tree.nodes.len() {
+            self.known.resize(page.layout.tree.nodes.len(), UNKNOWN);
+        }
+        let known = &mut self.known[e as usize];
+        if known.round != self.round || known.host != stop {
+            let owner = page.exit_owner(e, host).unwrap_or(NIL);
+            *known = Known { round: self.round, host: stop, owner, ..*known };
+        }
+        let owner = (known.owner != NIL).then_some(known.owner);
+        debug_assert_eq!(owner, page.exit_owner(e, host));
+        owner
+    }
+
+    pub(super) fn departure(&mut self, page: &PageLayout, e: u32, instance: usize, duration: f64, next: usize) -> Option<Arc<Departure>> {
+        let source = std::mem::replace(&mut self.known[e as usize].source, next as u32);
+        let old = self.former.get(source as usize).filter(|old| old.departure.stays(page, e));
+        #[cfg(test)]
+        let old = old.filter(|_| !self.forgets);
+        #[cfg(test)]
+        {
+            self.reused += usize::from(old.is_some());
+        }
+        old.map(|old| old.departure.clone()).or_else(|| page.departure(instance, instance, duration).map(Arc::new))
+    }
+}
+
+#[cfg(test)]
+#[path = "memory_tests.rs"]
+mod tests;

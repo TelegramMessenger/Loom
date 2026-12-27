@@ -1,0 +1,40 @@
+state items = range(60)
+state gone = -1
+state back = false
+state way = "grow@0.6|shrink@0.6"
+state wide = false
+state side = "leftToRight"
+state slow = 0.3
+state on = false
+state count = 0
+
+on hide(i) { gone = i }
+on drop(i) { items = filter(items, k => k != i) }
+on fill() { items = range(60) }
+on flip() { back = !back }
+on style(i) { way = i == 0 ? "grow@0.6|shrink@0.6" : i == 1 ? "fade|slideLeading/0.3" : i == 2 ? "" : "slideBottom|shrink@0.4/0.5" }
+on widen() { wide = !wide }
+on turn() { side = side == "leftToRight" ? "rightToLeft" : "leftToRight" }
+on pace() { slow = slow == 0.3 ? 0.9 : 0.3 }
+on all() { on = !on }
+on count() { count = count + 1 }
+
+VStack(spacing: 0) {
+    Text("count \(count)").frame(height: 16)
+    if back { HStack { Text("banner"); if count % 2 == 0 { Text("even").transition("fade|fade") } }.padding(4).background("card").transition(way) }
+    ScrollView { List(spacing: 0) {
+        for i in items key i {
+            HStack(spacing: 6) {
+                Text("row \(i)")
+                if gone != i && i % 7 < 2 { Text("none").background("card") }
+                if gone != i && i % 7 == 0 { Text("plain").background("accent").animation(slow).transition("fade|slideLeading/0.4") }
+                if gone != i && i % 7 == 1 { Rect().fill("green").frame(width: 20, height: 20).keyframes(opacity: [1, 0.3, 1], duration: 0.8, repeat: true).transition("grow|shrink") }
+                if gone != i && i % 7 == 2 { HStack { Text("beats") }.keyframes(scale: [1, 1.4, 1], duration: 0.7, repeat: true).transition("fade|fade/0.5") }
+                if gone != i && i % 7 == 3 { HStack { Text("moves") }.offset(x: on ? 30 : 0).opacity(on ? 0.5 : 1).animation(duration: slow, curve: back ? "easeIn" : "linear").transition("fade|fade") }
+                if gone != i && i % 7 == 4 { HStack { HStack { Text("inner") }.transition("fade|shrink"); Text("outer") }.clip().transition(way) }
+                if i % 7 == 5 { ZStack(alignment: "topLeading") { Rect().fill("card").frame(width: wide ? 90 : 70, height: 20); if gone != i { HStack { Text("cut") }.frame(width: on ? 40 : 60).transition("fade|slideTrailing") } }.clip() }
+                if gone != i && i % 7 == 6 { Text("both").transition("slideTop|softShrink") }
+            }.padding(4).frame(width: wide ? 300 : 260, height: on && i % 5 == 0 ? 60 : 36).background(i % 2 == 0 ? "card" : "surface").transition(i % 3 == 0 ? way : "")
+        }
+    } }.fillWidth().fillHeight()
+}.background("background").layoutDirection(side)

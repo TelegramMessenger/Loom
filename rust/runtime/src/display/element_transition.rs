@@ -172,21 +172,40 @@ impl PageLayout {
     }
 }
 
+#[derive(Clone)]
 enum ExitStyle {
     Side(std::sync::Arc<str>, Context),
     Fade(loom_motion::Curve),
 }
 
+#[derive(Clone)]
 pub struct Departure {
     pub element: InstanceId,
     pub owner: InstanceId,
     pub sinks: bool,
     pub lifts: bool,
     motion: Moving,
+    settled: bool,
     style: ExitStyle,
 }
 
 impl Departure {
+    fn stays(&self, page: &PageLayout, e: u32) -> bool {
+        let tree = &page.layout.tree;
+        let (node, f) = (tree.n(e), tree.n(e).frame);
+        let m = page.effects.get(&e).and_then(|fx| fx.motions.as_ref());
+        self.settled && self.element == page.identity(e) && match &self.style {
+            ExitStyle::Fade(_) => false,
+            ExitStyle::Side(text, c) => page.entrances.styles.get(&e).is_some_and(|style| sides(style).1 == Some(&**text))
+                && c.own == m.and_then(|m| m.curve)
+                && c.animation == m.map_or(0., |m| m.duration)
+                && c.blur_limit == page.limits.blur
+                && c.frame == Rect::new(f.x, f.y, f.width, f.height)
+                && c.mirrored == node.has(bit::MIRRORED)
+                && c.container_width == tree.host(e).map(|h| tree.n(h).frame.width),
+        }
+    }
+
     pub fn retain<T>(self, visual: T, now: f64) -> Option<loom_motion::retiring::Retired<T>> {
         use loom_motion::retiring::Retired;
         match self.style {
@@ -259,6 +278,7 @@ impl PageLayout {
             element: self.identity(e),
             owner: self.identity(owner),
             motion: self.entrances.active.get(&e).cloned().unwrap_or_default(),
+            settled: !self.entrances.active.contains_key(&e),
             style,
             sinks,
             lifts,

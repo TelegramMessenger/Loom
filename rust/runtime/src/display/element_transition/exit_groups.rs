@@ -9,7 +9,9 @@ use crate::{
     page::hosted::HostedExit,
 };
 use loom_motion::element_transition::Pose;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
+
+mod memory;
 
 const LIMIT: usize = 512;
 
@@ -26,7 +28,7 @@ pub struct Source {
     pub end: usize,
     element: u32,
     frame: Frame,
-    departure: Departure,
+    departure: Arc<Departure>,
 }
 
 #[derive(Clone, Copy)]
@@ -47,6 +49,7 @@ pub struct ExitGroups {
     active: Vec<HostedExit<(u32, Frame, bool, Host, Option<ExitScale>, Host)>>,
     screen: Option<(InstanceId, Size, Grid)>,
     time: f64,
+    memory: memory::Memory,
 }
 
 impl PageLayout {
@@ -165,7 +168,8 @@ impl ExitGroups {
         }
         self.time = now;
         self.screen = screen;
-        for source in self.sources.drain(..) {
+        let changed = self.memory.begin(page, &mut self.sources);
+        for source in self.memory.former.iter_mut().filter(|_| changed) {
             if self.active.len() >= LIMIT
                 || page.present(source.element, source.id)
                 || self.active.iter().any(|exit| exit.id() == source.id)
@@ -177,10 +181,10 @@ impl ExitGroups {
                 source.frame,
                 source.departure.sinks,
                 source.host,
-                source.scale,
+                source.scale.take(),
                 source.parent,
             );
-            if let Some(exit) = HostedExit::start(source.departure, data, now) {
+            if let Some(exit) = HostedExit::start(source.departure.as_ref().clone(), data, now) {
                 self.active.push(exit);
             }
         }
@@ -238,7 +242,7 @@ impl ExitGroups {
                     let parent = command.element;
                     pending.push((start + 1, at, Some((parent, page.identity(parent).0))));
                 }
-                let Some(element) = page.exit_owner(command.element, host) else {
+                let Some(element) = self.memory.owner(page, command.element, host) else {
                     continue;
                 };
                 let fade = commands
@@ -269,7 +273,7 @@ impl ExitGroups {
                 } else {
                     page.structural_animation
                 };
-                if let Some(departure) = page.departure(i, i, duration) {
+                if let Some(departure) = self.memory.departure(page, element, i, duration, self.sources.len()) {
                     self.sources.push(Source {
                         scale: page.exit_scale(command, element, now),
                         scope: first,
