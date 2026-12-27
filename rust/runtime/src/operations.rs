@@ -105,6 +105,12 @@ impl Values<'_> {
                 }
                 return Ok(true);
             }
+            (List(x), List(y)) if x == y => {
+                return self.shared_items(self.list(x)?, left, depth);
+            }
+            (Record(x), Record(y)) if x == y && self.arena.forms.is_none() => {
+                return self.shared_items(self.record(x)?.1, left, depth);
+            }
             (List(x), List(y)) => (self.list(x)?, self.list(y)?),
             (Record(x), Record(y)) => {
                 let (kx, xs) = self.record(x)?;
@@ -127,6 +133,27 @@ impl Values<'_> {
         for (&x, &y) in xs.iter().zip(ys) {
             if !self.equality(x, y, false, left, depth + 1)? {
                 return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn shared_items(self, items: &[Value], left: &mut usize, depth: usize) -> Result<bool> {
+        for &item in items {
+            if matches!(item, List(_) | Record(_) | Spans(_)) {
+                if !self.equality(item, item, false, left, depth + 1)? {
+                    return Ok(false);
+                }
+            } else {
+                if depth == 128 || *left == 0 {
+                    return Err(Error::Limit("comparison"));
+                }
+                *left -= 1;
+                if let Double(n) = item
+                    && n.is_nan()
+                {
+                    return Ok(false);
+                }
             }
         }
         Ok(true)
@@ -250,6 +277,42 @@ pub(crate) fn binary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_rows_still_count_toward_comparison_limits() {
+        let mut arena = Arena::default();
+        let name = crate::model::StringId(0);
+        let constants = Constants::from_strings(vec!["value"]);
+        let row = arena
+            .record(&constants, &[name], &[Double(f64::NAN)])
+            .unwrap();
+        let mut tree = Int(1);
+        for _ in 0..19 {
+            tree = arena.list(&[tree, tree]).unwrap();
+        }
+        let exact = arena.list(&[tree]).unwrap();
+        let over = arena.list(&[tree, Int(0)]).unwrap();
+        let mut deep = Int(0);
+        for _ in 0..128 {
+            deep = arena.list(&[deep]).unwrap();
+        }
+        let deeper = arena.list(&[deep]).unwrap();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        assert_eq!(values.equivalent(row, row), Ok(false));
+        assert_eq!(values.equivalent(exact, exact), Ok(true));
+        assert_eq!(
+            values.equivalent(over, over),
+            Err(Error::Limit("comparison"))
+        );
+        assert_eq!(values.equivalent(deep, deep), Ok(true));
+        assert_eq!(
+            values.equivalent(deeper, deeper),
+            Err(Error::Limit("comparison"))
+        );
+    }
 
     #[test]
     fn texts_and_lists_count_as_numbers_like_in_swift() {
