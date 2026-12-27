@@ -96,6 +96,7 @@ impl Translations {
 pub struct Environment<'a> {
     pub(crate) palette: HashMap<String, crate::display::Rgba>,
     integers: Option<&'a LocaleInteger>,
+    symbols: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
     pub(crate) source_host: Option<&'a dyn crate::host::SourceHost>,
     pub(crate) millisecond_clock: bool,
     pub(crate) synchronous_sources: bool,
@@ -202,6 +203,11 @@ impl<'a> Environment<'a> {
 
     pub fn with_integer_format(mut self, format: &'a LocaleInteger) -> Self {
         self.integers = Some(format);
+        self
+    }
+
+    pub fn with_symbols(mut self, symbols: &'a (dyn Fn(&str) -> bool + Sync)) -> Self {
+        self.symbols = Some(symbols);
         self
     }
 
@@ -334,6 +340,7 @@ impl<'a> Environment<'a> {
 
     pub(crate) fn handles(&self, op: u8) -> bool {
         op == 55 && self.integers.is_some()
+            || op == 106 && self.symbols.is_some()
             || matches!(op, 13 | 61)
                 && (!self.strings.is_empty()
                     || self.translations.as_ref().is_some_and(|t| !t.0.is_empty()))
@@ -347,6 +354,13 @@ impl<'a> Environment<'a> {
         a: &mut Arena,
         req: Request<'_>,
     ) -> Result<Option<Value>> {
+        if req.opcode == 106
+            && let Some(draws) = self.symbols
+            && let Some(&Value::String(id)) = req.arguments.first()
+        {
+            let values = Values { constants: c, arena: a };
+            return Ok(Some(Value::Bool(draws(values.string(id)?))));
+        }
         let Some(host) = self
             .library_host
             .as_ref()
@@ -601,6 +615,28 @@ mod image_size_tests {
     use crate::host::PureHost;
 
     struct Pictures;
+
+    impl FactHost for Pictures {
+        fn resolve(&self, _: Values<'_>, queries: &[Query<'_>]) -> Result<Vec<Answer<'_>>> {
+            Ok(vec![Answer::Value(Input::Bool(false)); queries.len()])
+        }
+    }
+
+    #[test]
+    fn symbol_availability_uses_the_drawing_host_before_the_locale_host() {
+        let c = Constants::default();
+        let mut arena = Arena::default();
+        let screen = Environment::default().with_symbols(&|name| name == "star.fill");
+        assert!(screen.handles(106));
+        let env = screen.with_fact_host(&[106], &Pictures);
+        for (name, available) in [("star.fill", true), ("missing", false)] {
+            let value = Input::Text(name).value(&c, &mut arena).unwrap();
+            let request = Request { opcode: 106, arguments: &[value] };
+            let mut answers = Vec::new();
+            crate::builtins::batch::evaluate(&c, &mut arena, &[request], &mut &env, &mut answers).unwrap();
+            assert_eq!(answers, [Value::Bool(available)]);
+        }
+    }
 
     impl PureHost for Pictures {
         fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>> {

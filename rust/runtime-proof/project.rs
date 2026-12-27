@@ -425,6 +425,12 @@ impl Reference {
 
 type ImageSize = fn(&str, bool) -> Option<Size>;
 
+#[derive(Clone, Copy)]
+pub(crate) struct Pictures {
+    pub size: ImageSize,
+    pub draws_symbol: fn(&str, bool) -> bool,
+}
+
 struct PureReplies<'a> {
     image_size: Option<ImageSize>,
     dark: bool,
@@ -724,7 +730,7 @@ fn replay_calls<'a>(calls: &'a [usize], items: &[Input<'_>], sources: usize) -> 
 #[derive(Default)]
 struct Report {
     drawing_sources: usize,
-    image_size: Option<ImageSize>,
+    pictures: Option<Pictures>,
     index: usize,
     matched: [usize; 4],
     first: Option<String>,
@@ -796,7 +802,7 @@ impl Report {
             let mut host = Host { scrolls_pages: capture.is_some(), ..Host::default() };
             let mut sources = Sources::default();
             let mut pure = PureReplies {
-                image_size: self.image_size,
+                image_size: self.pictures.map(|pictures| pictures.size),
                 dark: *dark,
                 reader: &reader,
                 scripts: Default::default(),
@@ -883,8 +889,13 @@ impl Report {
             page.theme = Theme::standard(*dark);
             page.without_tokens = capture.is_none();
             if capture.is_some() { page.theme = page.theme.with_desktop_defaults(); }
+            let symbols = self.pictures.map(|pictures| move |name: &str| (pictures.draws_symbol)(name, *dark));
             let mut session: Option<Session<'_>> = None;
-            let mut environment = Some(facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources));
+            let mut env = facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources);
+            if let Some(draws) = &symbols {
+                env = env.with_symbols(draws);
+            }
+            let mut environment = Some(env);
             let mut display = Display::default();
             let mut slides = loom_runtime::layout::slides::Slides::default();
             let mut outline = keyboard_outline::KeyboardOutline::default();
@@ -1079,7 +1090,7 @@ pub(super) fn run(bundle: &Path, mode: &str) -> Result<bool> {
     replay(bundle, mode, Path::new(&path), 1., &mut page_layout::Cells, None, None)
 }
 
-pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, measure: &mut impl TextHost, image_size: Option<ImageSize>, mut capture: Option<&mut Capture>) -> Result<bool> {
+pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, measure: &mut impl TextHost, pictures: Option<Pictures>, mut capture: Option<&mut Capture>) -> Result<bool> {
     let bytes = std::fs::read(bundle.join("page.loomb")).map_err(|e| e.to_string())?;
     let expected: usize = std::fs::read_to_string(bundle.join("steps"))
         .map_err(|e| e.to_string())?
@@ -1111,7 +1122,7 @@ pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, measur
     } else {
         0
     };
-    let mut report = Report { image_size, drawing_sources, ..Report::default() };
+    let mut report = Report { pictures, drawing_sources, ..Report::default() };
     while report.index < expected {
         let header = packet(&mut hosts)?;
         report.script(&bytes, &mut stream, &header, expected, &facts, scale, measure, &mut capture)?;
