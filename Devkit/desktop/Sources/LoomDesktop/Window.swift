@@ -120,9 +120,20 @@ enum Desktop {
     }
 }
 
+#if os(Android)
+private var lastHostContentInsetBottom: CGFloat = -1
+#endif
+
 func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     defer { RunLoopAlarm.follow() }
     let size = CGSize(width: Double(width), height: Double(height))
+    #if os(Android)
+    let bottom = CGFloat(loom_host_content_inset_bottom())
+    if bottom != lastHostContentInsetBottom {
+        lastHostContentInsetBottom = bottom
+        Desktop.stage?.window.applyKeyboardContentInset(bottom: bottom)
+    }
+    #endif
     Desktop.size = size
     SystemDisplay.followRenderer()
     RenderWindows.parts[RenderWindows.current.id] = nil
@@ -162,6 +173,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     }
     if kind == 1 { pressedButtons.insert(button) } else if kind == 2 { pressedButtons.remove(button) }
     if kind == 0, button == 0 { pressedButtons = [] }
+    LoomHostPointerButtons.followMouse(kind: kind, button: button)
     if kind == 4 {
         pressedButtons = []
         Desktop.stage?.settlePress()
