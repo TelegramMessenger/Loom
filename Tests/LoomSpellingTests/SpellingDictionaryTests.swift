@@ -33,12 +33,11 @@ final class SpellingDictionaryTests: XCTestCase {
     }
 
     func testTurkishKeepsItsTwoLettersApart() throws {
-        let dictionary = try SpellingSamples.dictionary("SET UTF-8\nLANG tr_TR\n", "2\nışık\nizin\n")
-        check(dictionary, right: "Işık IŞIK İzin İZİN", wrong: "İşık Izin IZIN")
+        check(try SpellingSamples.dictionary("SET UTF-8\nLANG tr_TR\n", "2\nışık\nizin\n"), right: "Işık IŞIK İzin İZİN", wrong: "İşık Izin IZIN")
     }
 
     func testCompoundsUseTheirPlaces() throws {
-        let dictionary = try SpellingSamples.dictionary("""
+        check(try SpellingSamples.dictionary("""
         SET UTF-8
         COMPOUNDMIN 3
         COMPOUNDBEGIN b
@@ -51,8 +50,7 @@ final class SpellingDictionaryTests: XCTestCase {
         SFX S 0 s/pbmo .
         SFX N Y 1
         SFX N 0 en/e .
-        """, "4\nArbeit/S\ntag/bme\nzimmer/beN\nhaus/o\n")
-        check(dictionary, right: "Arbeit tag Arbeitstag Arbeitszimmer tagzimmer Arbeitstagzimmer", wrong: "Arbeits Arbeittag Arbeitzimmer haus tagtag zimmerhaus tagArbeit")
+        """, "4\nArbeit/S\ntag/bme\nzimmer/beN\nhaus/o\n"), right: "Arbeit tag Arbeitstag Arbeitszimmer tagzimmer Arbeitstagzimmer", wrong: "Arbeits Arbeittag Arbeitzimmer haus tagtag zimmerhaus tagArbeit")
     }
 
     func testLongHungarianCompoundsFollowTheirSyllables() throws {
@@ -110,7 +108,7 @@ final class SpellingDictionaryTests: XCTestCase {
     }
 
     func testReplacementsForbidACompoundOnlyWithoutAnchors() throws {
-        let dictionary = try SpellingSamples.dictionary("""
+        check(try SpellingSamples.dictionary("""
         SET UTF-8
         COMPOUNDFLAG c
         COMPOUNDPERMITFLAG p
@@ -125,8 +123,7 @@ final class SpellingDictionaryTests: XCTestCase {
         SFX E Y 2
         SFX E 0 e/cp [^a]
         SFX E a e/cp a
-        """, "15\nind/c\ngang/c\nudgang\nindgænge\nvej/c\nnet/c\nvegnet\nfod/c\nnot/E\ntype/c\nfodnoten\nmad/c\nmatnot\nuga/E\nfoduk\n")
-        check(dictionary, right: "indgang vejgang fodnotetype fodugetype", wrong: "vejnet vejnettype madnotetype fodnote")
+        """, "15\nind/c\ngang/c\nudgang\nindgænge\nvej/c\nnet/c\nvegnet\nfod/c\nnot/E\ntype/c\nfodnoten\nmad/c\nmatnot\nuga/E\nfoduk\n"), right: "indgang vejgang fodnotetype fodugetype", wrong: "vejnet vejnettype madnotetype fodnote")
     }
 
     func testCapitalsAndTripleLettersInACompoundAndHyphensAtItsEdges() throws {
@@ -152,7 +149,7 @@ final class SpellingDictionaryTests: XCTestCase {
     }
 
     func testAliasesTwoLetterFlagsAndTwoSuffixes() throws {
-        let dictionary = try SpellingSamples.dictionary("""
+        check(try SpellingSamples.dictionary("""
         SET UTF-8
         FLAG long
         AF 2
@@ -164,12 +161,11 @@ final class SpellingDictionaryTests: XCTestCase {
         SFX Bb 0 ing .
         SFX Cc Y 1
         SFX Cc 0 s .
-        """, "1\nwork/1\n")
-        check(dictionary, right: "work worker workers working", wrong: "works workings workerer")
+        """, "1\nwork/1\n"), right: "work worker workers working", wrong: "works workings workerer")
     }
 
     func testEndingsOfACircumfixNeedItsStart() throws {
-        let dictionary = try SpellingSamples.dictionary("""
+        check(try SpellingSamples.dictionary("""
         SET UTF-8
         CIRCUMFIX X
         COMPOUNDFLAG c
@@ -181,8 +177,7 @@ final class SpellingDictionaryTests: XCTestCase {
         SFX B 0 e/C .
         SFX C Y 1
         SFX C 0 n/X .
-        """, "2\nlach/AB\nhaus/c\n")
-        check(dictionary, right: "lach lache lachen gelacht gelachtn gelach hausgelach hausgelachhaus", wrong: "lacht lachtn gelache gelachen hauslach")
+        """, "2\nlach/AB\nhaus/c\n"), right: "lach lache lachen gelacht gelachtn gelach hausgelach hausgelachhaus", wrong: "lacht lachtn gelache gelachen hauslach")
     }
 
     func testIgnoredLettersStayInConditions() throws {

@@ -94,7 +94,7 @@ struct SpellingRules: Sendable {
             if Self.isAffix(bytes, ranges[0]) {
                 guard ranges.count >= 4 else { return true }
                 let atEnd = bytes[ranges[0].lowerBound] == 0x53
-                if tables.isEmpty || tables[last].atEnd != atEnd || !Self.isSame(bytes, ranges[1], tables[last].name) {
+                if tables.isEmpty || tables[last].atEnd != atEnd || !bytes[ranges[1]].elementsEqual(tables[last].name) {
                     let name = Array(bytes[ranges[1]]), key = [bytes[ranges[0].lowerBound]] + name
                     last = numbers[key] ?? tables.count
                     if last == tables.count {
@@ -152,12 +152,6 @@ struct SpellingRules: Sendable {
     private static func isAffix(_ bytes: [UInt8], _ name: Range<Int>) -> Bool {
         let at = name.lowerBound
         return name.count == 3 && (bytes[at] == 0x53 || bytes[at] == 0x50) && bytes[at + 1] == 0x46 && bytes[at + 2] == 0x58
-    }
-
-    private static func isSame(_ bytes: [UInt8], _ range: Range<Int>, _ name: [UInt8]) -> Bool {
-        guard range.count == name.count else { return false }
-        for offset in name.indices where bytes[range.lowerBound + offset] != name[offset] { return false }
-        return true
     }
 
     private static func eachLine(_ bytes: [UInt8], _ read: ([Range<Int>]) -> Bool) -> Bool {

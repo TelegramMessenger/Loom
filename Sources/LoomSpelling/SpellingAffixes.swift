@@ -151,22 +151,13 @@ final class SpellingAffixTree: Sendable {
 
     func node(after node: Int, _ letter: UInt16) -> Int? { links.node(after: node, letter) }
 
-    func holds(_ affix: Int, atEndOf word: [UInt16], _ rest: Range<Int>) -> Bool {
+    func holds(_ affix: Int, _ word: [UInt16], _ rest: Range<Int>) -> Bool {
         let units = affixes[affix].condition, strip = affixes[affix].strip
         guard units.count <= rest.count + strip.count else { return false }
+        func place(_ offset: Int, in range: Range<Int>) -> Int { atEnd ? range.upperBound - 1 - offset : range.lowerBound + offset }
         for offset in 0 ..< units.count {
-            let letter = offset < strip.count ? letters[strip.upperBound - 1 - offset] : word[rest.upperBound - 1 - (offset - strip.count)]
-            guard conditions.holds(units.upperBound - 1 - offset, letter) else { return false }
-        }
-        return true
-    }
-
-    func holds(_ affix: Int, atStartOf word: [UInt16], _ rest: Range<Int>) -> Bool {
-        let units = affixes[affix].condition, strip = affixes[affix].strip
-        guard units.count <= strip.count + rest.count else { return false }
-        for offset in 0 ..< units.count {
-            let letter = offset < strip.count ? letters[strip.lowerBound + offset] : word[rest.lowerBound + offset - strip.count]
-            guard conditions.holds(units.lowerBound + offset, letter) else { return false }
+            let letter = offset < strip.count ? letters[place(offset, in: strip)] : word[place(offset - strip.count, in: rest)]
+            guard conditions.holds(place(offset, in: units), letter) else { return false }
         }
         return true
     }
@@ -176,7 +167,7 @@ final class SpellingAffixTree: Sendable {
         guard restCount >= 0 else { return false }
         let cut = atEnd ? restCount : 0, rest = atEnd ? 0 ..< restCount : strip.count ..< word.count
         for offset in 0 ..< strip.count where word[cut + offset] != letters[strip.lowerBound + offset] { return false }
-        guard atEnd ? holds(affix, atEndOf: word, rest) : holds(affix, atStartOf: word, rest) else { return false }
+        guard holds(affix, word, rest) else { return false }
         result.removeAll(keepingCapacity: true)
         result.reserveCapacity(restCount + add.count)
         if atEnd { for at in rest { result.append(word[at]) } }

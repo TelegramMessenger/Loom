@@ -22,8 +22,7 @@ struct SpellingSimilarity {
             let most = best.count < limit ? reach * 5 : min(reach * 5, ((best.last?.cost ?? 0) - 1) / 2)
             guard fits(word.count), let cost = distance(word, within: most, &rows, &lowered) else { return }
             let place = best.firstIndex { $0.cost > cost } ?? best.count
-            guard place < limit else { return }
-            guard seen.insert(word).inserted else { return }
+            guard place < limit, seen.insert(word).inserted else { return }
             best.insert((word, cost), at: place)
             if best.count > limit { best.removeLast() }
         }
@@ -206,10 +205,7 @@ struct SpellingSimilarity {
                 if cost < least { least = cost }
             }
             guard least <= limit + 5 else { return nil }
-            let saved = before
-            before = row
-            row = next
-            next = saved
+            (before, row, next) = (row, next, before)
         }
         let cost = rows[row + wordCount]
         guard cost <= limit else { return nil }

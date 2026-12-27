@@ -6,13 +6,7 @@ final class SpellingCheckerTests: XCTestCase {
 
     private func checker() throws -> LoomSpellingChecker {
         let english = try SpellingSamples.english(), russian = try SpellingSamples.russian()
-        return LoomSpellingChecker { script, done in
-            switch script {
-            case .latin: done([english])
-            case .cyrillic: done([russian])
-            default: break
-            }
-        }
+        return LoomSpellingChecker { script, done in done(script == .latin ? [english] : script == .cyrillic ? [russian] : []) }
     }
 
     private func marked(_ checker: LoomSpellingChecker, _ text: String) -> [String] {

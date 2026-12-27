@@ -59,12 +59,9 @@ enum SpellingCorrection {
                 splits = splits || letters.lower(candidate.filter { $0 != 0x20 && $0 != 0x2D }) == source
                 continue
             }
-            guard let closeness = closeness(source, letters.lower(candidate)) else { continue }
-            guard let best = closest, closeness.rawValue >= best.closeness.rawValue else {
-                closest = (closeness, [candidate])
-                continue
-            }
-            if closeness == best.closeness, !best.words.contains(candidate) { closest = (closeness, best.words + [candidate]) }
+            guard let closeness = closeness(source, letters.lower(candidate)), closeness.rawValue <= closest?.closeness.rawValue ?? .max else { continue }
+            let alike = closest?.closeness == closeness ? closest?.words ?? [] : []
+            if !alike.contains(candidate) { closest = (closeness, alike + [candidate]) }
         }
         guard let closest, closest.words.count == 1, source.count >= closest.closeness.shortest, !splits || closest.closeness == .sameLetters else { return nil }
         let chosen = letters.shape(written) == .title ? letters.title(closest.words[0]) : closest.words[0]

@@ -23,14 +23,10 @@ extension LoomSpellingDictionary {
         let strip = rules.prefixes.groups[group].strip, affixes = rules.prefixes.groups[group].affixes
         guard spend(1 + range.count / 8 + affixes.count, &left), length < range.count || rules.stripsFully && !strip.isEmpty else { return false }
         let rest = range.lowerBound + length ..< range.upperBound
-        var fitting: [Int] = []
-        for member in affixes where rules.prefixes.holds(rules.prefixes.members[member], atStartOf: word, rest) { fitting.append(rules.prefixes.members[member]) }
+        let fitting = rules.prefixes.members[affixes].filter { rules.prefixes.holds($0, word, rest) }
         guard !fitting.isEmpty else { return false }
-        guard strip.isEmpty else {
-            let inner = Self.joined(rules.prefixes.letters, strip, word, rest)
-            return stripped(inner, inner.indices, by: fitting, &left, &search)
-        }
-        return stripped(word, rest, by: fitting, &left, &search)
+        let inner = strip.isEmpty ? word : Array(rules.prefixes.letters[strip]) + word[rest]
+        return stripped(inner, strip.isEmpty ? rest : inner.indices, by: fitting, &left, &search)
     }
 
     private func stripped(_ word: [UInt16], _ range: Range<Int>, by prefixes: [Int], _ left: inout Int, _ search: inout some SpellingSearch) -> Bool {
@@ -54,15 +50,10 @@ extension LoomSpellingDictionary {
                 let hash = start.followed(by: rules.suffixes.groups[group].tail)
                 if ends(word, rest, group, hash, by: prefixes, &left, &search) { return true }
                 guard !following.isEmpty, spend(following.count, &left) else { continue }
-                var outer: [Int] = []
-                for member in following where rules.suffixes.holds(rules.suffixes.members[member], atEndOf: word, rest) { outer.append(rules.suffixes.members[member]) }
+                let outer = rules.suffixes.members[following].filter { rules.suffixes.holds($0, word, rest) }
                 guard !outer.isEmpty else { continue }
-                if strip.isEmpty {
-                    if twice(word, rest, hash, by: outer, prefixes, &left, &search) { return true }
-                } else {
-                    let inner = Self.joined(word, rest, rules.suffixes.letters, strip)
-                    if twice(inner, inner.indices, hash, by: outer, prefixes, &left, &search) { return true }
-                }
+                let inner = strip.isEmpty ? word : Array(word[rest]) + rules.suffixes.letters[strip]
+                if twice(inner, strip.isEmpty ? rest : inner.indices, hash, by: outer, prefixes, &left, &search) { return true }
             }
             guard !rest.isEmpty, let next = rules.suffixes.node(after: node, word[rest.upperBound - 1]) else { return false }
             start.remove(word[rest.upperBound - 1])
@@ -83,7 +74,7 @@ extension LoomSpellingDictionary {
     @inline(__always)
     private func fits(_ word: [UInt16], _ rest: Range<Int>, _ stem: Int, _ set: UInt32, _ inner: Int, _ suffix: Int, _ prefixes: [Int], _ search: inout some SpellingSearch) -> Bool {
         let first = inner < 0 ? suffix : inner, affix = rules.suffixes.affixes[first], isListed = has(set, affix.flag)
-        guard isListed || !prefixes.isEmpty, rules.suffixes.holds(first, atEndOf: word, rest) else { return false }
+        guard isListed || !prefixes.isEmpty, rules.suffixes.holds(first, word, rest) else { return false }
         if prefixes.isEmpty { return search.take(SpellingReader.Reading(word: stem, suffix: suffix, inner: inner)) }
         guard affix.crosses, inner < 0 || rules.suffixes.affixes[suffix].crosses else { return false }
         for prefix in prefixes {
@@ -161,14 +152,6 @@ extension LoomSpellingDictionary {
             return false
         }
         return place != .alone || !has(set, rules.onlyInCompound)
-    }
-
-    private static func joined(_ first: [UInt16], _ head: Range<Int>, _ second: [UInt16], _ tail: Range<Int>) -> [UInt16] {
-        var result: [UInt16] = []
-        result.reserveCapacity(head.count + tail.count)
-        for at in head { result.append(first[at]) }
-        for at in tail { result.append(second[at]) }
-        return result
     }
 
     private func spend(_ steps: Int, _ left: inout Int) -> Bool {

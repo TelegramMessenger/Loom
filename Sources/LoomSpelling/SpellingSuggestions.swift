@@ -91,7 +91,7 @@ final class SpellingSuggester {
         }
         if result.count < limit, rules.similar > 0, word.count > 2, word.count <= SpellingSimilarity.longest, result.isEmpty || word.count > 4 && result.count < 3 {
             left = max(left, reserve)
-            add(SpellingSimilarity(reader.dictionary, low).nearest(rules.similar, unlike: seen).filter { suits($0, hash: SpellingHash($0, $0.indices), joins: false) })
+            add(SpellingSimilarity(reader.dictionary, low).nearest(rules.similar, unlike: seen).filter { suits($0) })
         }
         return result.isEmpty ? pieces(parts, limit) : result
     }
@@ -127,7 +127,7 @@ final class SpellingSuggester {
         return answer
     }
 
-    private func suits(_ word: [UInt16], hash: SpellingHash, joins: Bool) -> Bool {
+    private func suits(_ word: [UInt16], hash: SpellingHash? = nil, joins: Bool = false) -> Bool {
         word.first != 0x2D && works {
             let verdict = reader.look(word, hash: hash)
             if let reading = verdict.reading {
@@ -140,15 +140,14 @@ final class SpellingSuggester {
 
     private func offer(_ word: [UInt16], hash: SpellingHash? = nil, joins: Bool) {
         let hash = hash ?? SpellingHash(word, word.indices)
-        guard left > 0, !word.isEmpty, !joins || joined < Self.joinedWords, tried.insert(word, hash: hash), suits(word, hash: hash, joins: joins) else { return }
-        guard seen.insert(word).inserted else { return }
+        guard left > 0, !word.isEmpty, !joins || joined < Self.joinedWords, tried.insert(word, hash: hash), suits(word, hash: hash, joins: joins), seen.insert(word).inserted else { return }
         if joins { joined += 1 }
         found.append(word)
     }
 
     private func offer(pair: [UInt16]) {
         guard left > 0, tried.insert(pair, hash: SpellingHash(pair, pair.indices)) else { return }
-        guard words.contains(pair) || pair.split(separator: 0x20).allSatisfy({ let p = Array($0); return suits(p, hash: SpellingHash(p, p.indices), joins: false) }), seen.insert(pair).inserted else { return }
+        guard words.contains(pair) || pair.split(separator: 0x20).allSatisfy({ suits(Array($0)) }), seen.insert(pair).inserted else { return }
         found.append(pair)
     }
 
@@ -255,9 +254,7 @@ final class SpellingSuggester {
         guard rules.splits, !joins, count > 2, found.isEmpty else { return }
         for at in 1 ..< count {
             let head = Array(word[..<at]), tail = Array(word[at...])
-            guard min(head.count, tail.count) > 1 || count < 5,
-                  suits(head, hash: SpellingHash(head, head.indices), joins: false),
-                  suits(tail, hash: SpellingHash(tail, tail.indices), joins: false) else { continue }
+            guard min(head.count, tail.count) > 1 || count < 5, suits(head), suits(tail) else { continue }
             offer(pair: head + [0x20] + tail)
         }
     }

@@ -11,7 +11,7 @@ final class SpellerTests: XCTestCase {
     }
 
     private func environment(_ folder: URL, _ language: String) -> [String: String] {
-        ["DICPATH": folder.path, "LANG": language, "XDG_DATA_HOME": folder.path, "XDG_DATA_DIRS": folder.path]
+        ["DICPATH": folder.path, "LANG": language, "XDG_DATA_HOME": folder.path, "XDG_DATA_DIRS": folder.path, "LOCALAPPDATA": folder.path]
     }
 
     func testDictionariesFollowTheLanguagesOfTheUser() {
@@ -64,8 +64,7 @@ final class SpellerTests: XCTestCase {
 
     func testAFieldLoadsItsDictionaryInTheBackgroundAndLearnedWordsStay() throws {
         try write(["en_US.aff": "SET UTF-8\n", "en_US.dic": "1\nhello\n"]) { folder in
-            var environment = environment(folder, "en_US.UTF-8")
-            environment["LOCALAPPDATA"] = folder.path
+            let environment = environment(folder, "en_US.UTF-8")
             let first = Speller.make(environment: environment, home: folder, system: nil), loaded = expectation(description: "loaded")
             first.onChange = { loaded.fulfill() }
             XCTAssertEqual(first.misspellings(in: "hello loomish"), [])
@@ -94,8 +93,7 @@ final class SpellerTests: XCTestCase {
 
     func testLearnedWordsAreAddedToTheFileThatIsThere() throws {
         try write(["en_US.aff": "SET UTF-8\n", "en_US.dic": "1\nhello\n"]) { folder in
-            var environment = environment(folder, "en_US.UTF-8")
-            environment["LOCALAPPDATA"] = folder.path
+            let environment = environment(folder, "en_US.UTF-8")
             let file = folder.appendingPathComponent("LoomDesktop/spelling.txt"), old = Data("\u{FEFF}loomish\r\ngpui\r\n".utf8) + Data([0xFF, 0x0A]) + Data("wayland".utf8)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try old.write(to: file)
