@@ -86,7 +86,7 @@ let package = Package(
         .target(name: "LoomDeformables", dependencies: ["CLoomBridge", "LoomBridge", "LoomSIMD"]),
         .target(name: "Loom2D", dependencies: ["LoomSIMD", "LoomCore", "LoomUI", "LoomWorkers", "LoomDeformables", "LoomGame"]),
         .target(name: "LoomWireBytes"),
-        .target(name: "LoomSpelling"),
+        .target(name: "LoomSpelling", dependencies: ["CLoomBridge", "LoomBridge"]),
         .systemLibrary(name: "CLoomBridge", path: "rust/bridge/include"),
         .plugin(name: "LoomRustLibrary", capability: .buildTool()),
         .target(name: "LoomBridge", dependencies: ["CLoomBridge"], linkerSettings: programLink, plugins: portableOnly ? [] : ["LoomRustLibrary"]),

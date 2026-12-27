@@ -1,5 +1,16 @@
+import CLoomBridge
+import LoomBridge
+
 public enum LoomSpellingScript: Hashable, Sendable, CaseIterable {
     case latin, greek, cyrillic, armenian, hebrew, arabic, devanagari, bengali, gurmukhi, gujarati, tamil, telugu, kannada, malayalam, sinhala, georgian, hangul
+
+    var code: UInt8 { UInt8(Self.allCases.firstIndex(of: self) ?? 0) }
+
+    init?(code: UInt8) {
+        let all = Self.allCases
+        guard Int(code) < all.count else { return nil }
+        self = all[Int(code)]
+    }
 
     public init?(_ letter: UInt16) {
         switch letter {
@@ -65,8 +76,6 @@ public enum LoomSpellingScript: Hashable, Sendable, CaseIterable {
 }
 
 public struct LoomSpellingWord: Equatable, Sendable {
-    static let longestRun = 256
-
     public let range: Range<Int>
     public let text: String
     public let script: LoomSpellingScript
@@ -83,92 +92,37 @@ public struct LoomSpellingWord: Equatable, Sendable {
 
     public static func words(in letters: [UInt16], _ range: Range<Int>) -> [LoomSpellingWord] {
         let range = range.clamped(to: letters.indices)
-        var result: [LoomSpellingWord] = [], at = range.lowerBound
-        while at < range.upperBound {
-            guard !isSpace(letters[at]) else {
-                at += 1
-                continue
-            }
-            let start = at
-            while at < range.upperBound, !isSpace(letters[at]) { at += 1 }
-            if at - start <= longestRun, !isAddress(letters[start ..< at]) { gather(letters, start ..< at, &result) }
-        }
+        guard !range.isEmpty, let bytes = LoomSpellingDictionary.read(loom_spelling_scan(letters, letters.count, range.lowerBound, range.upperBound)), !bytes.isEmpty else { return [] }
+        var result: [LoomSpellingWord] = [], at = 0
+        while let word = decode(bytes, &at) { result.append(word) }
         return result
     }
 
     public static func surroundings(of range: Range<Int>, in letters: [UInt16]) -> Range<Int> {
-        var start = min(max(0, range.lowerBound), letters.count), end = min(max(start, range.upperBound), letters.count)
-        let first = max(0, start - longestRun - 1), last = min(letters.count, end + longestRun + 1)
-        while start > first, !isSpace(letters[start - 1]) { start -= 1 }
-        while end < last, !isSpace(letters[end]) { end += 1 }
-        return start ..< end
+        let start = min(max(0, range.lowerBound), letters.count), end = min(max(start, range.upperBound), letters.count)
+        let found = loom_spelling_surroundings(letters, letters.count, start, end)
+        return found.ok ? found.start ..< found.end : start ..< end
     }
 
-    static func isSpace(_ letter: UInt16) -> Bool {
-        if letter < 0x80 { return letter == 0x20 || letter >= 0x09 && letter <= 0x0D }
-        return letter == 0x85 || letter == 0xA0 || letter >= 0x1680 && (letter == 0x1680 || letter == 0x3000 || letter >= 0x2000 && (letter <= 0x200A || letter == 0x2028 || letter == 0x2029 || letter == 0x202F || letter == 0x205F))
-    }
-
-    private static func isAddress(_ part: ArraySlice<UInt16>) -> Bool {
-        var slashes = 0
-        for at in part.indices {
-            switch part[at] {
-            case 0x40, 0x23, 0x5C: return true
-            case 0x2F:
-                if part[..<at].allSatisfy({ $0 == 0x2E || $0 == 0x7E }) || at + 1 < part.endIndex && part[at + 1] == 0x2F { return true }
-                slashes += 1
-                if slashes > 1 { return true }
-            case 0x2E:
-                guard at > part.startIndex, at + 1 < part.endIndex, SpellingLetters.isLetter(part[at - 1]), SpellingLetters.isLetter(part[at + 1]) else { continue }
-                let letters = SpellingLetters.usual
-                let startsSentence = letters.isUpper(part[at + 1]) && !letters.isUpper(part[at - 1]) && at - part.startIndex > 1 && part.endIndex - at > 2
-                if !startsSentence { return true }
-            default: continue
-            }
+    static func decode(_ bytes: [UInt8], _ at: inout Int) -> LoomSpellingWord? {
+        guard at + 11 < bytes.count, let script = LoomSpellingScript(code: bytes[at + 8]) else { return nil }
+        let start = Int(LoomSpellingDictionary.u32(bytes, at)), end = Int(LoomSpellingDictionary.u32(bytes, at + 4))
+        let partCount = Int(bytes[at + 9]), textCount = Int(LoomSpellingDictionary.u16(bytes, at + 10))
+        at += 12
+        guard at + textCount <= bytes.count else { return nil }
+        let text = LoomSpellingDictionary.decodeUTF8(bytes, at, textCount)
+        at += textCount
+        var parts: [LoomSpellingWord] = []
+        if partCount > 0 { parts.reserveCapacity(partCount) }
+        for _ in 0 ..< partCount {
+            guard at + 9 < bytes.count else { return nil }
+            let pStart = Int(LoomSpellingDictionary.u32(bytes, at)), pEnd = Int(LoomSpellingDictionary.u32(bytes, at + 4))
+            let pCount = Int(LoomSpellingDictionary.u16(bytes, at + 8))
+            at += 10
+            guard at + pCount <= bytes.count else { return nil }
+            parts.append(LoomSpellingWord(range: pStart ..< pEnd, text: LoomSpellingDictionary.decodeUTF8(bytes, at, pCount), script: script, parts: []))
+            at += pCount
         }
-        return false
-    }
-
-    private static func isJoiner(_ letter: UInt16) -> Bool { letter == 0x27 || letter == 0x2019 || letter == 0x2D || letter == 0x2011 || letter == 0xAD || letter == 0x200C || letter == 0x200D }
-
-    private static func gather(_ letters: [UInt16], _ part: Range<Int>, _ result: inout [LoomSpellingWord]) {
-        var at = part.lowerBound
-        while at < part.upperBound {
-            guard SpellingLetters.isLetter(letters[at]) else {
-                at += 1
-                continue
-            }
-            let start = at
-            while at < part.upperBound, SpellingLetters.isLetter(letters[at]) || isJoiner(letters[at]) && at + 1 < part.upperBound && SpellingLetters.isLetter(letters[at + 1]) { at += 1 }
-            let touches = start > part.lowerBound && isCode(letters[start - 1]) || at < part.upperBound && isCode(letters[at])
-            guard !touches, let script = script(of: letters[start ..< at]) else { continue }
-            let parts = letters[start ..< at].split(whereSeparator: isHyphen).map { word(letters, $0.startIndex ..< $0.endIndex, script, []) }
-            result.append(word(letters, start ..< at, script, parts.count > 1 ? parts : []))
-        }
-    }
-
-    private static func word(_ letters: [UInt16], _ range: Range<Int>, _ script: LoomSpellingScript, _ parts: [LoomSpellingWord]) -> LoomSpellingWord {
-        let shown = letters[range].compactMap { $0 == 0xAD ? nil : $0 == 0x2011 ? 0x2D : $0 }
-        return LoomSpellingWord(range: range, text: SpellingLetters.composed(String(decoding: shown, as: UTF16.self)), script: script, parts: parts)
-    }
-
-    private static func isHyphen(_ letter: UInt16) -> Bool { letter == 0x2D || letter == 0x2011 }
-
-    private static func isCode(_ letter: UInt16) -> Bool { SpellingLetters.isDigit(letter) || letter == 0x5F }
-
-    private static func script(of word: ArraySlice<UInt16>) -> LoomSpellingScript? {
-        var result: LoomSpellingScript?, letters = 0, capitals = 0
-        let cases = SpellingLetters.usual
-        for letter in word where !isJoiner(letter) {
-            letters += 1
-            if cases.isUpper(letter) { capitals += 1 }
-            guard let script = LoomSpellingScript(letter) else {
-                if letter >= 0x300, letter <= 0x36F { continue }
-                return nil
-            }
-            if result != nil, result != script { return nil }
-            result = script
-        }
-        return letters < 2 || capitals == letters && letters <= 5 ? nil : result
+        return LoomSpellingWord(range: start ..< end, text: text, script: script, parts: parts)
     }
 }

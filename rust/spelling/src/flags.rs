@@ -505,3 +505,61 @@ impl FlagTable {
 fn bit(flag: u16) -> u64 {
     1 << (flag & 63)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{FlagSets, FlagTable};
+    use std::collections::BTreeSet;
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn number(&mut self, limit: usize) -> usize {
+            (self.next() as usize) % limit
+        }
+    }
+
+    #[test]
+    fn flags_of_a_set() {
+        let mut dice = Dice(0xF1A6);
+        let mut sets = FlagSets::new();
+        let lists: Vec<Vec<u16>> = (0..300)
+            .map(|_| {
+                let len = dice.number(9);
+                (0..len).map(|_| (dice.number(200) * 32) as u16).collect()
+            })
+            .collect();
+        let numbers: Vec<u32> = lists
+            .iter()
+            .map(|list| {
+                let mut filtered: Vec<u16> = list.iter().copied().filter(|&f| f != 0).collect();
+                sets.insert_slice(&mut filtered)
+            })
+            .collect();
+        let table = FlagTable::new(sets);
+        for (list, number) in lists.iter().zip(numbers) {
+            let expected: Vec<u16> = list
+                .iter()
+                .copied()
+                .filter(|&f| f != 0)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            assert_eq!(table.flags(number), expected.as_slice());
+            for flag in (0..6_400u16).step_by(32) {
+                assert_eq!(
+                    table.contains(number, flag),
+                    flag != 0 && list.contains(&flag)
+                );
+            }
+            assert!(!table.contains(number, 64 * 100 + 33));
+        }
+    }
+}

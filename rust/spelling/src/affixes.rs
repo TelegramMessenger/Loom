@@ -201,7 +201,11 @@ impl AffixTree {
             max_depth = max_depth.max(added.len());
             let mut node = 0;
             for offset in 0..added.len() {
-                let letter = added[if at_end { added.len() - 1 - offset } else { offset }];
+                let letter = added[if at_end {
+                    added.len() - 1 - offset
+                } else {
+                    offset
+                }];
                 node = links.node(node, letter).unwrap_or_else(|| {
                     links.insert(size, node, letter);
                     parents.push(node);
@@ -210,9 +214,7 @@ impl AffixTree {
                 });
             }
             let known = strips.len();
-            let strip = *strips
-                .entry(&letters[affix.strip.range()])
-                .or_insert(known);
+            let strip = *strips.entry(&letters[affix.strip.range()]).or_insert(known);
             let place = *places.entry((node, strip)).or_insert(lists.len());
             if place == lists.len() {
                 lists.push((node, Vec::new()));
@@ -269,7 +271,10 @@ impl AffixTree {
                     strip,
                     affixes: take(list, &|_| true),
                     following: take(list, &|affix| {
-                        continued.get(usize::from(affix.flag)).copied().unwrap_or(false)
+                        continued
+                            .get(usize::from(affix.flag))
+                            .copied()
+                            .unwrap_or(false)
                     }),
                     leading: take(list, &|affix| affix.next != flags::NONE),
                 }
@@ -302,7 +307,11 @@ impl AffixTree {
     }
 
     pub(crate) fn any_next_has(&self, flags: &FlagTable, flag: u16) -> bool {
-        flag != 0 && self.affixes.iter().any(|affix| flags.contains(affix.next, flag))
+        flag != 0
+            && self
+                .affixes
+                .iter()
+                .any(|affix| flags.contains(affix.next, flag))
     }
 
     pub(crate) fn init_suffix_effort(&mut self, max_homonyms: usize) -> usize {
@@ -465,7 +474,10 @@ impl AffixTree {
 
     #[inline]
     pub(crate) fn of_flag(&self, flag: u16) -> &[u32] {
-        match self.flag_spans.binary_search_by_key(&flag, |&(key, _, _)| key) {
+        match self
+            .flag_spans
+            .binary_search_by_key(&flag, |&(key, _, _)| key)
+        {
             Ok(pos) => {
                 let (_, start, end) = self.flag_spans[pos];
                 &self.flag_entries[start as usize..end as usize]
@@ -512,7 +524,11 @@ impl AffixTree {
             return false;
         };
         result.clear();
-        let (first, second) = if self.at_end { (rest, add) } else { (add, rest) };
+        let (first, second) = if self.at_end {
+            (rest, add)
+        } else {
+            (add, rest)
+        };
         result.extend_from_slice(first);
         result.extend_from_slice(second);
         true
@@ -607,6 +623,95 @@ impl Links {
             if entry.node != 0 {
                 self.put(entry.node, entry.key);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AffixList, AffixTree, Line, Links};
+    use crate::{
+        encoding::Encoding,
+        flags::{self, FlagSets},
+    };
+    use std::collections::HashMap;
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn number(&mut self, start: usize, end: usize) -> usize {
+            start + (self.next() as usize) % (end - start)
+        }
+
+        fn word(&mut self, letters: &[u16], start: usize, end: usize) -> Vec<u16> {
+            let len = self.number(start, end);
+            (0..len)
+                .map(|_| letters[self.number(0, letters.len())])
+                .collect()
+        }
+    }
+
+    #[test]
+    fn many_links_stay_apart() {
+        let mut links = Links::new();
+        let mut plain: HashMap<usize, u32> = HashMap::new();
+        for node in 0..400u32 {
+            for letter in 0..5u16 {
+                if (node as usize + letter as usize) % 3 != 0 {
+                    let next = plain.len() as u32 + 1;
+                    links.insert(next, node, 0x61 + letter);
+                    plain.insert(node as usize * 5 + letter as usize, next);
+                }
+            }
+        }
+        for node in 0..401u32 {
+            for letter in 0..5u16 {
+                assert_eq!(
+                    links.node(node, 0x61 + letter),
+                    plain.get(&(node as usize * 5 + letter as usize)).copied()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn affixes_are_listed_by_their_flags() {
+        let mut dice = Dice(0xAFF1);
+        let ab: Vec<u16> = "ab".encode_utf16().collect();
+        let abc: Vec<u16> = "abc".encode_utf16().collect();
+        let mut list = AffixList::default();
+        for _ in 0..400 {
+            let strip = dice.word(&ab, 0, 3);
+            let add = dice.word(&abc, 0, 4);
+            list.push(
+                Line {
+                    flag: dice.number(1, 9) as u16,
+                    crosses: true,
+                    next: flags::NONE,
+                    strip: &strip,
+                    add: &add,
+                },
+                b".",
+                &Encoding::Utf8,
+            );
+        }
+        let sets = FlagSets::new();
+        let tree = AffixTree::new(list, true, &[false; 9], &sets);
+        for flag in 0..10u16 {
+            let expected: Vec<u32> = tree
+                .affixes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, affix)| (affix.flag == flag).then_some(i as u32))
+                .collect();
+            assert_eq!(tree.of_flag(flag), expected.as_slice());
         }
     }
 }

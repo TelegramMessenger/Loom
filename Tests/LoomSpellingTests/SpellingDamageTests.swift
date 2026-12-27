@@ -12,13 +12,11 @@ final class SpellingDamageTests: XCTestCase {
         let rules = (0 ..< 6_000).map { "SFX A 0 a/AB [a\($0)]" }.joined(separator: "\n"), more = (0 ..< 6_000).map { "SFX B 0 a/BA [a\($0)]" }.joined(separator: "\n")
         let pairs = (0 ..< 4_000).map { "REP a \($0)a" }.joined(separator: "\n")
         let dictionary = try SpellingSamples.dictionary("SET UTF-8\nTRY ab\nCHECKCOMPOUNDREP\nCOMPOUNDFLAG C\nCOMPOUNDMIN 1\nREP 4000\n\(pairs)\nSFX A Y 6000\n\(rules)\nSFX B Y 6000\n\(more)\n", "3\na/ABC\naa/ABC\naab/BC\n")
-        let reader = SpellingReader(dictionary), suggester = SpellingSuggester(dictionary)
+        let word = String(repeating: "a", count: 60) + "x"
         let took = seconds {
-            XCTAssertTrue(reader.accepts(Array(String(repeating: "a", count: 60).utf16) + [0x78]))
-            _ = suggester.suggestions(Array(String(repeating: "a", count: 60).utf16) + [0x78], limit: 8)
+            XCTAssertTrue(dictionary.accepts(word))
+            _ = dictionary.suggestions(for: word, limit: 8)
         }
-        XCTAssertTrue(reader.isTired)
-        XCTAssertGreaterThanOrEqual(suggester.left, -SpellingReader.effort - 4)
         XCTAssertLessThan(took, 8)
     }
 
@@ -45,10 +43,10 @@ final class SpellingDamageTests: XCTestCase {
         let flags = (1 ... 60_000).map(String.init).joined(separator: ","), endings = Array(repeating: "SFX 65001 0 a .", count: 1_000).joined(separator: "\n")
         let first = try SpellingSamples.dictionary("SET UTF-8\nFLAG num\nAF 1\nAF \(flags)\nCOMPOUNDMIN 1\nCOMPOUNDFLAG 1\nSFX 65001 Y 1000\n\(endings)\n", "2\na/1\naa/1\n")
         let breaks = (0 ..< 60).map { "BREAK " + ["a", "^a", "a$"][$0 % 3] }.joined(separator: "\n")
-        let second = try SpellingSamples.dictionary("SET UTF-8\nBREAK 60\n\(breaks)\n", "1\nb\n"), word = Array(String(repeating: "a", count: 127).utf16)
+        let second = try SpellingSamples.dictionary("SET UTF-8\nBREAK 60\n\(breaks)\n", "1\nb\n"), word = String(repeating: "a", count: 127)
         let took = seconds {
-            _ = SpellingReader(first).accepts(word + [0x78])
-            _ = SpellingReader(second).accepts(word)
+            _ = first.accepts(word + "x")
+            _ = second.accepts(word)
         }
         XCTAssertLessThan(took, 5)
     }

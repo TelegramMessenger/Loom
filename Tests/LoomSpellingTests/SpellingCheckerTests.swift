@@ -111,4 +111,16 @@ final class SpellingCheckerTests: XCTestCase {
         XCTAssertEqual(LoomSpellingWord.surroundings(of: 90..<99, in: letters), 21..<25)
         XCTAssertEqual(LoomSpellingWord.words(in: letters, 4..<20).map(\.range), [4..<13])
     }
+
+    func testLongTextChecksWholeTextAndMatchesWordByWord() throws {
+        let checker = try checker()
+        let chunk = "hello wrold машина-лапма привет мошина "
+        let long = String(repeating: chunk, count: 400)
+        let whole = checker.misspellings(in: long)
+        let among = checker.misspellings(among: LoomSpellingWord.words(in: long))
+        XCTAssertEqual(whole.count, 1_200)
+        XCTAssertEqual(whole, among)
+        checker.learn("wrold")
+        XCTAssertEqual(checker.misspellings(in: long).count, 800)
+    }
 }
