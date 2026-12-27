@@ -1999,6 +1999,27 @@ pub extern "C" fn loom_physics_world_exec(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_world_update(
+    id: u64,
+    input: *const u8,
+    count: usize,
+    snapshot: *mut u8,
+    capacity: usize,
+) -> usize {
+    guard(0, || {
+        if overlaps(input, count, snapshot, capacity) {
+            return 0;
+        }
+        lend_short(input, count, |input| {
+            let Some(input) = input else { return 0 };
+            lend_written(snapshot, capacity, |output| {
+                output.map_or(0, |out| protocol::world_update(id, input, out))
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn loom_physics_world_read_out(
     id: u64,
     output: *mut u8,
