@@ -1,0 +1,5 @@
+state on = false
+on paint() { withAnimation(0.3) { on = !on } }
+ScrollView { List(spacing: 0) { for i in range(40) key i {
+  HStack { Text("row") }.frame(height: 40).background(on ? "red" : "card").animation(i < 0 ? 0.2 : 0)
+} } }.fillWidth().fillHeight()

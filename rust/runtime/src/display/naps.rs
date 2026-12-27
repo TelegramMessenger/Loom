@@ -187,7 +187,9 @@ impl PageLayout {
             let frame = self.layer(e, self.layout.tree.n(e).frame);
             let model = self.model(e, kind, &self.paints[e as usize], &effects, frame);
             let motion = self.movers.motions.get(&e);
-            motion.is_some_and(|motion| motion.rests_at(&model, &self.traits(e, kind)))
+            motion.is_some_and(|motion| {
+                (!motion.lent || effects.motions.is_some()) && motion.rests_at(&model, &self.traits(e, kind))
+            })
         })
     }
 

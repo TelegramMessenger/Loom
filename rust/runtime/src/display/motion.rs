@@ -330,7 +330,7 @@ impl Motion {
 
     pub fn rests_at(&self, model: &Shown, traits: &Traits) -> bool {
         let Frame { x, y, width, height } = model.frame;
-        !(self.lent || self.runs() || self.settling.is_some())
+        !(self.runs() || self.settling.is_some())
             && self.center.target == [x + width / 2.0, y + height / 2.0]
             && self.size.target == Lengths([width, height])
             && self.opacity.target == model.opacity

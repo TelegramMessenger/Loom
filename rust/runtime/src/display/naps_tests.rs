@@ -9,6 +9,7 @@ use crate::model::{Frame, Trust};
 use crate::session::{Event, Input, Session};
 
 const PAGE: &str = include_str!("../../tests/fixtures/scene-naps.txt");
+const LENT: &str = include_str!("../../tests/fixtures/scene-naps-lent.txt");
 const FRAME: f64 = 1.0 / 60.0;
 
 struct Lines;
@@ -705,5 +706,22 @@ fn a_change_of_direction_or_an_animated_update_reaches_rows_that_just_left() {
             assert!(pair.quiet() > 0);
             pair.go(Act::Wheel(0, -by));
         }
+    }
+}
+
+#[test]
+fn a_row_that_falls_asleep_as_a_borrowed_curve_ends_draws_like_one_that_never_sleeps() {
+    let bytes = bytes(LENT);
+    let mut pair = Pair::open(&bytes);
+    let lent = |shown: &Shown<'_>| shown.page.movers.motions.values().filter(|motion| motion.lent).count();
+    for turn in 0..6 {
+        pair.go(Act::Do("paint"));
+        for _ in 0..30 {
+            pair.go(Act::Wheel(0, 1.0));
+        }
+        assert!(lent(&pair.skips) > 0 && lent(&pair.never) == 0, "{turn}");
+        assert!(pair.skips.page.movers.naps.skipped > 0, "{turn}");
+        pair.go(Act::Wheel(0, if turn % 2 == 0 { 120.0 } else { -200.0 }));
+        pair.rest(3);
     }
 }
