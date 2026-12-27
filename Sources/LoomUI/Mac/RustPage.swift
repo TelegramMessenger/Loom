@@ -698,7 +698,7 @@ final class LoomRustPage {
     private var deadline = Double.infinity, isMoving = false, stopFrames: (() -> Void)?, commitObserver: CFRunLoopObserver?, observing = false
     private var drawn: [UInt64: Drawn] = [:], elementBytes = [UInt8](repeating: 0, count: 4096), isWorking = false, waiting: (reason: LoomRustTimes.Reason, swift: Double)?
     private var scrollBranches: [Bool] = [], places: [Place] = [], slid: Int?, shown: CGFloat = 0
-    private(set) var isLive = false, hasFailed = false
+    private(set) var isLive = false, hasFailed = false, hasBusy = false
     var shownContent: CALayer? { isLive ? root : nil }
     private var comparison: DispatchWorkItem?, isTicking = false
     private weak var adopted: CALayer?
@@ -1024,8 +1024,7 @@ final class LoomRustPage {
         guard let page, let bytes = LoomRustHandle.bytes(LoomRustMotion(page.id)) else { return nil }
         var reader = LoomRustReader(bytes)
         guard let moving = reader.byte(), let due = reader.double() else { return nil }
-        isMoving = moving != 0
-        deadline = due
+        (isMoving, hasBusy, deadline) = (moving & 1 != 0, moving & 2 != 0, due)
         var scrolls: [Scroll] = []
         while !reader.isAtEnd {
             guard let instance = reader.count(), let node = reader.integer(4) else { return nil }
@@ -1082,6 +1081,10 @@ final class LoomRustPage {
 
     private func distances(_ elements: inout [Int32: [Element]]?, adoptOffset: Bool = false) -> [Value]? {
         guard let scrolls = readMotion() else { return nil }
+        if adoptOffset, lostScroll(from: places, to: scrolls) {
+            view.wakeSwiftLayout()
+            elements = nil
+        }
         places = []
         guard !scrolls.isEmpty else { return [] }
         var known = elements ?? scrollElements()
@@ -1111,6 +1114,17 @@ final class LoomRustPage {
             }
         }
         return result
+    }
+
+    private func lostScroll(from places: [Place], to scrolls: [Scroll]) -> Bool {
+        var left: [Int32: Int] = [:]
+        for place in places { if let element = place.element, element.rendered { left[element.node, default: 0] += 1 } }
+        for scroll in scrolls { left[scroll.node]? -= 1 }
+        guard left.contains(where: { $0.value > 0 }) else { return false }
+        return places.contains { place in
+            guard let element = place.element, left[element.node, default: 0] > 0 else { return false }
+            return element.kind == .scroll || element === view.paging.pager
+        }
     }
 
     func alignSwiftScrolls() -> Bool {
@@ -1328,9 +1342,10 @@ final class LoomRustPage {
         pinnedLayers = [:]
         guard let pins = view.plugin(LoomRowPins.self) else { return }
         forEachName(where: { $0.style.rowPin != .null }) { element, name in
-            pinnedLayers[ObjectIdentifier(element)] = display.pinnedLayer(node: UInt32(bitPattern: element.node), ordinal: name)
+            let layer = display.pinnedLayer(node: UInt32(bitPattern: element.node), ordinal: name)
+            pinnedLayers[ObjectIdentifier(element)] = layer
+            layer?.transform = pins.transform(for: element) ?? CATransform3DIdentity
         }
-        pins.mirrorAll()
     }
 
     func spokenRows() -> [(Element, Int, LoomAccessibilityInfo)]? {
@@ -1519,6 +1534,7 @@ final class LoomRustPage {
         if !pendingTextRasters.isEmpty { pendingTextRasters.forEach { $0() }; pendingTextRasters.removeAll() }
         let spent = (CACurrentMediaTime() - start) * 1000
         LoomRustTimes.spent += spent
+        if isLive, view.rustDeferredLayout, view.runtime.hasBusy { view.syncBusyAnnouncement() }
         if isLive { LoomRustTimes.note(view.runtime.document, opened ? reason : .open, swift: swift, rust: spent) }
         #if DEBUG
         let runtime = view.runtime
@@ -1744,6 +1760,7 @@ final class LoomRustPage {
             let sameDocument = opening?.document == next.document
             opening = next
             guard open() else { return fail("open", reason) }
+            if !sameDocument { places = [] }
             if deferred, !sameDocument { guard distances(&elements, adoptOffset: true) != nil else { return fail("scroll", reason) } }
             else { guard settleScrolls(&elements), !deferred || distances(&elements, adoptOffset: true) != nil else { return fail("scroll", reason) } }
         } else {

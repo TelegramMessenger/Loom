@@ -1400,14 +1400,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     package func updateIfPending() { if runtime.hasPendingChanges || heldUpdate != nil || !committed { updateNow() } }
 
     public func releaseRowPins(duration: Double = 0, timing: CAMediaTimingFunction = CAMediaTimingFunction(name: .easeOut)) {
-        guard let pins = plugin(LoomRowPins.self) else { return }
-        pins.release(duration: duration) { element, values, progress in
-            let key = pins.nextMotionKey()
-            LoomRowMotion.installVerticalKeyframes(on: element.renderObject, values: values, progress: progress, duration: duration, timing: timing, key: key)
-            for layer in self.hostedLayers(in: element) {
-                LoomRowMotion.installVerticalKeyframes(on: layer, values: values, progress: progress, duration: duration, timing: timing, key: key)
-            }
-        }
+        plugin(LoomRowPins.self)?.release(duration: duration, timing: timing)
     }
 
     public func updateNow(movingRows duration: Double) {
@@ -1687,7 +1680,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if revealSession != nil || !closingReveals.isEmpty { syncReveal() }
         if !rustOwns { schedulePrefetch() }
         if structural && !accessibilityElements.isEmpty { NSAccessibility.post(element: self, notification: .layoutChanged) }
-        if runtime.hasBusy, structural || runtime.busyGeneration != busyAnnouncement.seenGeneration { syncBusyAnnouncement() }
+        if !rustOwns, runtime.hasBusy, structural || runtime.busyGeneration != busyAnnouncement.seenGeneration { syncBusyAnnouncement() }
         let t3 = CACurrentMediaTime()
         metrics.lastFlush = (t1 - t0) * 1000
         metrics.lastLayout = (t2 - t1) * 1000
@@ -1719,9 +1712,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func syncRustPage(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
         guard LoomRustPage.isOn, canPresentSceneEffects else { return }
-        let page = rustPage ?? LoomRustPage(self)
-        rustPage = page
-        page.sync(reason, swift: swift)
+        if rustPage == nil { rustPage = LoomRustPage(self) }
+        rustPage?.sync(reason, swift: swift)
     }
 
     private func documentNeedsSwiftLayout() -> Bool {
@@ -1746,7 +1738,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             && scrollObservers.entries.isEmpty && onScroll == nil && !handlesLiveScroll
             && raisedView == nil && belowView == nil && renderer.raised.isEmpty && renderer.lowered.isEmpty && scrollRaisedViews.isEmpty
             && textSelection.element == nil && !holdsFocusRing && activeTextSearches == 0 && accessibilityElements.isEmpty && !hasTooltips && anchoredPopover == nil
-            && !animatesEnteringListMoves && !tracksListMoveRows && !runtime.hasBusy && !runtime.dropTargets
+            && !animatesEnteringListMoves && !tracksListMoveRows && !runtime.dropTargets
             && keyframeMirrors.isEmpty && rowPinFollowers.isEmpty && heldRows.isEmpty
     }
 
@@ -3966,6 +3958,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func scrollWheel(with event: NSEvent, at p: CGPoint) {
         pendingReveal = nil
+        if runtime.hasSwallowsScroll, runtime.hasDeferredRust, event.momentumPhase.isEmpty, event.phase.isEmpty || !event.phase.isDisjoint(with: [.mayBegin, .began]) { wakeSwiftLayout() }
         if runtime.hasSwallowsScroll, !paging.gesture.isPaging, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return }
         if runtime.scrollHandlers, gestureScroll(event, at: p) { return }
         if handleRevealScrollWheel(event, at: p) {
