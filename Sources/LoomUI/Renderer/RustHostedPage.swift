@@ -39,13 +39,11 @@ final class RustHostedPage {
             switch node.kind {
             case .scroll, .hscroll: return "scrolling"
             case .textField, .searchField, .tokenField, .timePicker, .codeField, .keyEntry: return "field"
-            case .particles: return "particles"
             case .scene3D: return "game or 3D scene"
             case .media: return "media"
             default: break
             }
             if node.props.contains(where: { $0.key == .physics }) { return "game or 3D scene" }
-            if node.props.contains(where: { $0.key == .particles }) { return "particles" }
         }
         return nil
     }
@@ -295,7 +293,7 @@ extension Screen {
         if needsSwiftLayout { runHandlers(in: size, at: time) }
         let held = hostedPage ?? RustHostedPage()
         hostedPage = held
-        let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!Self.isWindowActive() ? 64 : 0)
+        let flags = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | 16 | (GlassSetting.reducesTransparency ? 32 : 0) | (!painter.glass.keyWindow() ? 64 : 0)
         guard held.update(runtime, palette: theme, type: type, trust: trust, size: size, scale: scale, time: time, flags: flags) else { return refuse(held.reason ?? "page refused") }
         return nil
     }
