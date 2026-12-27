@@ -974,7 +974,7 @@ impl PageLayout {
         self.layout.tree.nodes.get(element as usize).is_some_and(|node| self.needs_layer(element, node.kind, node.frame))
     }
 
-    fn needs_layer(&self, e: u32, kind: Kind, frame: Frame) -> bool {
+    pub(super) fn needs_layer(&self, e: u32, kind: Kind, frame: Frame) -> bool {
         match kind {
             Kind::Spacer | Kind::Conditional | Kind::ForEach | Kind::Group | Kind::Bind => false,
             Kind::VStack | Kind::HStack | Kind::ZStack | Kind::List | Kind::HList | Kind::Grid
