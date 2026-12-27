@@ -231,6 +231,13 @@ impl Scene {
         Some(index)
     }
 
+    /// Takes back the commands from `at` on, with every record that reaches into them.
+    pub(super) fn cut_commands(&mut self, at: u32) {
+        self.commands.truncate(at as usize);
+        while self.seen.pop_if(|seen| seen.cmd_end > at).is_some() {}
+        while self.exits.unseen.pop_if(|start| *start >= at as usize).is_some() {}
+    }
+
     pub(super) fn turn_over(&mut self, keeps: bool) {
         if keeps {
             std::mem::swap(&mut self.commands, &mut self.last.commands);
