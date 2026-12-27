@@ -3,7 +3,9 @@ use super::page::PageLayout;
 use super::tree::{Kind, Point, bit};
 use super::window::{furthest, position, starts_right};
 use crate::model::{Frame, Value};
+use crate::session::Session;
 use crate::values::{Result, Values};
+use loom_motion::{NavigationPlan, clamped};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
@@ -140,6 +142,40 @@ impl PageLayout {
         rect
     }
 
+    pub fn reveal_text(&self, instance: usize, mut first: Frame, mut span: Frame, scale: f64) -> Option<Vec<(u32, bool, f64)>> {
+        if !scale.is_finite() || scale <= 0. { return None; }
+        let mut targets = Vec::new();
+        let mut element = self.element(instance)?;
+        let tree = &self.layout.tree;
+        if tree.n(element).kind != Kind::Text { return None; }
+        while let Some(scroll) = self.nearest(element, true) {
+            let seen = self.seen(scroll);
+            let content = tree.content(scroll);
+            let across = tree.n(scroll).kind == Kind::HScroll;
+            let target = if across {
+                let x = first.x + first.width / 2. - seen.viewport.x + seen.offset.x;
+                let offset = loom_motion::clamped(x - seen.size.width / 2., (content.width - seen.size.width).max(0.));
+                let delta = offset - seen.offset.x;
+                first.x -= delta;
+                span.x -= delta;
+                delta
+            } else {
+                let [top, bottom] = seen.insets;
+                if span.height > seen.size.height - bottom { span = first; }
+                let y = span.y - seen.viewport.y + seen.offset.y;
+                let offset = center(seen.size.height, top, bottom, content.height, scale, y, span.height);
+                if offset.is_finite() {
+                    first.y += seen.offset.y - offset;
+                    span.y += seen.offset.y - offset;
+                }
+                offset
+            };
+            if target.is_finite() { targets.push((self.instance(scroll)?, across, target)); }
+            element = scroll;
+        }
+        Some(targets)
+    }
+
     pub fn reveal_location(&self, instance: u32, scroll: u32) -> Option<(Frame, f64)> {
         let e = self.element(instance as usize)?;
         let frame = self.frame_in_page(e);
@@ -185,6 +221,31 @@ impl PageLayout {
             host = tree.host(h);
         }
         None
+    }
+
+    pub fn scroll_moved_by(
+        &self,
+        session: &mut Session<'_>,
+        request: &ScrollRequest,
+    ) -> Result<Option<(u32, f64)>> {
+        let (scroll, edge) = if let Some(e) = self.find(session, &request.id)? {
+            let Some(to) = self.destination(request.aim, e, None) else { return Ok(None) };
+            let limit = furthest(&self.layout.tree, to.scroll);
+            let edge = if NavigationPlan::is_settled(clamped(to.offset, limit), 0.0) {
+                -1.0
+            } else if NavigationPlan::is_settled(clamped(to.offset, limit), limit) {
+                1.0
+            } else {
+                0.0
+            };
+            (Some(to.scroll), edge)
+        } else {
+            let row = self.matching_row(session, &request.id, None)?;
+            let list = row.and_then(|(list, _)| self.live(list));
+            let across = matches!(request.aim, Aim::Anchor(..));
+            (list.and_then(|list| self.nearest(list, across)), 0.0)
+        };
+        Ok(scroll.and_then(|scroll| self.instance(scroll)).map(|scroll| (scroll, edge)))
     }
 
     pub fn destination(&self, aim: Aim, e: u32, goal: Option<f64>) -> Option<Destination> {
