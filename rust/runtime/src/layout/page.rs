@@ -14,8 +14,8 @@ use crate::display::{
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
     MotionLimits, Movers, Paint, Pose, Reach, Theme,
 };
-use crate::identity::InstanceId;
 use crate::controls::Point;
+use crate::identity::InstanceId;
 use crate::model::{Frame, Value};
 use crate::session::{Edit, EvaluatedProperty, Instance, Kept, RowFacts, RowInputs, Session};
 use std::collections::hash_map::Entry;

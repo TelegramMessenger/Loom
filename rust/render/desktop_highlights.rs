@@ -168,6 +168,7 @@ pub(super) struct Lines<'a, 't> {
     pub rows: &'a [Row],
     pub spans: &'a [Span<'t>],
     pub bands: &'a [Band],
+    pub token: [f64; 2],
 }
 
 impl Lines<'_, '_> {
@@ -194,13 +195,12 @@ impl Lines<'_, '_> {
     pub fn link(&self, bytes: TableRange, mut add: impl FnMut(Frame)) -> Result<(), Error> {
         self.pieces(bytes, |index, x, width| {
             let (mut ascent, mut descent) = line_metrics(self.spans, &self.rows[index])?;
-            let band = &self.bands[index];
             if self.rows[index].cut.is_some() {
-                (ascent, descent) = (ascent.max(band.ascent), descent.max(band.descent));
+                (ascent, descent) = (ascent.max(self.token[0]), descent.max(self.token[1]));
             }
             add(Frame {
                 x,
-                y: band.origin[1] - ascent - LINK_SLOP,
+                y: self.bands[index].origin[1] - ascent - LINK_SLOP,
                 width,
                 height: ascent + descent + LINK_SLOP * 2.,
             });

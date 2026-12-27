@@ -548,6 +548,7 @@ pub(super) struct Laid<'a> {
     cut_width: Option<f64>,
     narrowest: f64,
     height: f64,
+    ascent: f64,
     descent: f64,
 }
 
@@ -572,17 +573,16 @@ impl<'t> Laid<'t> {
         {
             return Ok(quote.link);
         }
-        let Self { block, rows, spans, links, spoilers, fixed, height, .. } = self;
-        let lines = super::desktop_highlights::Lines { block: block.handle(), rows, spans, bands: &bands };
+        let lines = self.lines(&bands);
         let mut is_covered = false;
-        lines.spoilers(spoilers, fixed.unwrap_or(*height), |frame| {
+        lines.spoilers(&self.spoilers, self.fixed.unwrap_or(self.height), |frame| {
             is_covered |= holds(frame);
             Ok(())
         })?;
         if is_covered {
             return Ok(None);
         }
-        for link in links {
+        for link in &self.links {
             let mut is_here = false;
             lines.link(link.bytes, |frame| is_here |= holds(frame))?;
             if is_here {
@@ -590,6 +590,16 @@ impl<'t> Laid<'t> {
             }
         }
         Ok(None)
+    }
+
+    fn lines<'a>(&'a self, bands: &'a [loom_render::inline::Band]) -> super::desktop_highlights::Lines<'a, 't> {
+        super::desktop_highlights::Lines {
+            block: self.block.handle(),
+            rows: &self.rows,
+            spans: &self.spans,
+            bands,
+            token: [self.ascent, self.descent],
+        }
     }
 
     fn bands(
@@ -811,6 +821,7 @@ pub(super) fn lay<'a>(
         links,
         quote,
         height,
+        ascent,
         descent,
     })
 }
@@ -872,7 +883,7 @@ pub(super) fn shape<'a>(
             measured.origin(request)[0],
             output,
         )?;
-        super::desktop_highlights::Lines { block: block.handle(), rows, spans, bands: &bands }
+        laid.lines(&bands)
             .spoilers(spoilers, fixed.unwrap_or(*height), |frame| output.spoiler(frame))?;
         let mut pictures = Vec::new();
         let base = measured.origin(request);
