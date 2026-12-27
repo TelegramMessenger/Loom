@@ -1,12 +1,12 @@
 use crate::Error;
 use crate::blocks::{Colors, LANES, alphas, colors, each, in_blocks, over, padded, put_over, rounded, same, spread};
-use crate::grid::{Color, Image, Level, levels, times};
+use crate::grid::{Color, Image, Level, color, levels, mix, times};
 use crate::number::{least, most};
 use crate::program::Program;
 use crate::ramp::{Ramp, premultiplied};
 use crate::resample::Band;
 use crate::sampler::{Line, Sampler};
-use crate::shape::{Row, Shape, around, joined};
+use crate::shape::{Row, Shape, around, joined, overlap};
 use crate::strips::{share, workers};
 use std::ops::Range;
 
@@ -247,6 +247,15 @@ fn paint(pixels: &mut [u8], page: &Page, step: &Step, cuts: &[Cut], clip: Option
     };
     let row = page.bytes_per_row;
     let lines = &mut pixels[rows.start * row..rows.end * row];
+    if painter.columns.len() * rows.len() <= LANES
+        && cuts.is_empty()
+        && clip.is_none_or(|clip| clip.mask.is_none() && !clip.is_crisp)
+        && step.blend == Blend::Normal
+        && let Source::Color(source) = step.source
+        && let Some(rect) = step.shape.as_ref().and_then(Shape::rect)
+    {
+        return painter.small_rect(lines, row, rows.start, rect, times(source, step.opacity));
+    }
     let effort = if let Source::Picture(sampler) = &step.source { sampler.effort() } else { 1 };
     let workers = workers(rows.len() * painter.columns.len() * effort, rows.len());
     let count = rows.len().div_ceil(workers);
@@ -256,6 +265,29 @@ fn paint(pixels: &mut [u8], page: &Page, step: &Step, cuts: &[Cut], clip: Option
 }
 
 impl Painter<'_> {
+    fn small_rect(
+        &self,
+        lines: &mut [u8],
+        stride: usize,
+        top: usize,
+        [left, low, right, high]: [f64; 4],
+        source: Color,
+    ) {
+        let bytes = self.columns.start * 4..self.columns.end * 4;
+        for (y, line) in (top..).zip(lines.chunks_exact_mut(stride)) {
+            let height = overlap(y, low, high);
+            for (x, out) in self.columns.clone().zip(line[bytes.clone()].as_chunks_mut::<4>().0) {
+                let part = (overlap(x, left, right) * height) as f32;
+                if part > 0.0 {
+                    let under = color(*out);
+                    let blended = std::array::from_fn(|i| source[i] + under[i] * (1.0 - source[3]));
+                    let mixed = if part == 1.0 { blended } else { mix(under, blended, part) };
+                    *out = over_filled(levels(times(mixed, 255.0)), self.filled);
+                }
+            }
+        }
+    }
+
     fn paint(&self, lines: &mut [u8], bytes_per_row: usize, top: usize) {
         let mut state = Lines {
             row: self.step.shape.as_ref().map(|shape| shape.row(&self.columns)),

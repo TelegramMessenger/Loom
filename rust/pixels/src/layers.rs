@@ -181,7 +181,7 @@ impl Canvas {
         let Area { columns, rows } = coverage.area();
         let line = |row: i64| columns.clone().map(|column| color(column, row)).collect::<Vec<Color>>();
         let shared = if is_straight && along[1] == 0.0 && !rows.is_empty() { line(rows.start) } else { Vec::new() };
-        self.change_runs(&coverage, |row, first, value, out| {
+        self.change_runs(&coverage, 2, |row, first, value, out| {
             if is_straight && along[0] == 0.0 {
                 over_color(out, times(color(columns.start, row), value));
             } else if shared.is_empty() {

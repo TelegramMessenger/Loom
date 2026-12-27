@@ -128,11 +128,16 @@ impl Canvas {
         if !(source[3] > 0.0 && coverage.is_sound()) {
             return;
         }
-        self.change_runs(coverage, |_, _, value, out| over_color(out, times(source, value)));
+        self.change_runs(coverage, 1, |_, _, value, out| over_color(out, times(source, value)));
     }
 
-    pub(crate) fn change_runs(&mut self, coverage: &Runs, work: impl Fn(i64, i64, f32, &mut [Level]) + Sync) {
-        self.change(&coverage.area(), |row, first, line| {
+    pub(crate) fn change_runs(
+        &mut self,
+        coverage: &Runs,
+        effort: usize,
+        work: impl Fn(i64, i64, f32, &mut [Level]) + Sync,
+    ) {
+        self.change_with(&coverage.area(), effort, |(), row, first, line| {
             let last = first + line.len() as i64;
             for run in coverage.row(row) {
                 let columns = run.start.max(first)..run.end.min(last);
