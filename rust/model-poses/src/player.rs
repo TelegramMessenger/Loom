@@ -21,7 +21,8 @@ pub struct Layer {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode {
+pub enum Mode {
+    From,
     Mix,
     Replace,
     Add,
@@ -73,7 +74,7 @@ pub struct Span {
 pub struct Scratch {
     local: Vec<LocalPose>,
     other: Vec<LocalPose>,
-    first: Vec<LocalPose>,
+    offsets: Vec<LocalPose>,
     global: Vec<Mat4>,
     weights: Vec<f32>,
 }
@@ -433,10 +434,11 @@ impl Player {
             pose.copy_from_slice(model.bind());
             model.clips()[moment.clip].sample(moment.time, pose);
         };
-        scratch.local.copy_from_slice(model.bind());
-        if let Some(clip) = self.clip {
-            model.clips()[clip].sample(self.time, &mut scratch.local);
-        }
+        scratch.sample(
+            model.bind(),
+            self.clip.map(|i| &model.clips()[i]),
+            self.time,
+        );
         let Some((origin, share)) = self.fade() else {
             return;
         };
@@ -447,9 +449,7 @@ impl Player {
             }
             Origin::Snapshot(pose, _) => pose,
         };
-        for (local, from) in scratch.local.iter_mut().zip(from) {
-            *local = blend::toward(from, local, share);
-        }
+        mix_from(&mut scratch.local, from, share);
     }
 
     fn base_weights(&mut self, model: &Model, other: &mut [f32]) {
@@ -489,27 +489,19 @@ impl Player {
 
 impl Blend<'_> {
     fn apply(&self, model: &Model, scratch: &mut Scratch) {
-        scratch.other.copy_from_slice(model.bind());
-        self.clip.sample(self.time, &mut scratch.other);
-        if self.mode == Mode::Add {
-            scratch.first.copy_from_slice(model.bind());
-            self.clip.first(&mut scratch.first);
-        }
         let within = self.joint.map(|joint| model.subtree(joint));
-        for joint in self.clip.joints() {
-            if within
-                .as_ref()
-                .is_some_and(|ranks| !ranks.contains(&model.rank(joint)))
-            {
-                continue;
-            }
-            let (local, other) = (&mut scratch.local[joint], &scratch.other[joint]);
-            *local = match self.mode {
-                Mode::Add => blend::add(local, other, &scratch.first[joint], self.weight),
-                Mode::Replace if self.weight >= 1.0 => *other,
-                _ => blend::toward(local, other, self.weight),
-            };
-        }
+        scratch.mix(
+            model.bind(),
+            self.clip,
+            self.time,
+            self.weight,
+            self.mode,
+            |joint| {
+                within
+                    .as_ref()
+                    .is_none_or(|ranks| ranks.contains(&model.rank(joint)))
+            },
+        );
     }
 
     fn apply_to_weights(&self, model: &Model, weights: &mut [f32]) {
@@ -543,9 +535,77 @@ impl Blend<'_> {
     }
 }
 
+fn mix_from(local: &mut [LocalPose], from: &[LocalPose], share: f32) {
+    for (local, from) in local.iter_mut().zip(from) {
+        *local = blend::toward(from, local, share);
+    }
+}
+
 impl Scratch {
+    pub fn sample(&mut self, bind: &[LocalPose], clip: Option<&Clip>, time: f32) {
+        self.local.clear();
+        self.local.extend_from_slice(bind);
+        if let Some(clip) = clip {
+            clip.sample(time, &mut self.local);
+        }
+    }
+
+    pub fn fade(&mut self, from: impl Iterator<Item = LocalPose>, share: f32) {
+        self.other.clear();
+        self.other.extend(from);
+        mix_from(&mut self.local, &self.other, share);
+    }
+
+    pub fn mix(
+        &mut self,
+        bind: &[LocalPose],
+        clip: &Clip,
+        time: f32,
+        weight: f32,
+        mode: Mode,
+        includes: impl Fn(usize) -> bool,
+    ) {
+        if mode == Mode::Add {
+            self.prepare_additive(bind, clip, time, weight);
+            self.add(clip, includes);
+            return;
+        }
+        self.other.clear();
+        self.other.extend_from_slice(bind);
+        clip.sample_masked(time, &mut self.other, &includes);
+        if mode == Mode::From {
+            mix_from(&mut self.local, &self.other, weight);
+            return;
+        }
+        for joint in clip.joints().filter(|&j| includes(j)) {
+            let (local, other) = (&mut self.local[joint], &self.other[joint]);
+            *local = match mode {
+                Mode::Replace if weight >= 1.0 => *other,
+                _ => blend::toward(local, other, weight),
+            };
+        }
+    }
+
+    pub fn prepare_additive(&mut self, bind: &[LocalPose], clip: &Clip, time: f32, weight: f32) {
+        self.other.clear();
+        self.other.extend_from_slice(bind);
+        clip.sample(time, &mut self.other);
+        self.offsets.clear();
+        self.offsets.extend_from_slice(bind);
+        clip.first(&mut self.offsets);
+        for i in clip.joints() {
+            self.offsets[i] = blend::offset(&self.other[i], &self.offsets[i], weight);
+        }
+    }
+
+    pub fn add(&mut self, clip: &Clip, includes: impl Fn(usize) -> bool) {
+        for j in clip.joints().filter(|&j| includes(j)) {
+            self.local[j] = blend::add(&self.local[j], &self.offsets[j]);
+        }
+    }
+
     fn fit(&mut self, model: &Model) {
-        for pose in [&mut self.local, &mut self.other, &mut self.first] {
+        for pose in [&mut self.local, &mut self.other, &mut self.offsets] {
             pose.resize(model.bind().len(), LocalPose::default());
         }
         self.global.resize(model.bind().len(), IDENTITY_MATRIX);

@@ -12,6 +12,7 @@ module CLoomBridge {
     header "loom_physics_2d.h"
     header "loom_picture.h"
     header "loom_pixels.h"
+    header "loom_pose.h"
     header "loom_radial.h"
     header "loom_regex.h"
     header "loom_signatures.h"

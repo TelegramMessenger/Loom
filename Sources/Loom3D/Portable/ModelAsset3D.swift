@@ -1,5 +1,6 @@
 import CLoomBridge
 import Foundation
+import LoomBridge
 import LoomSIMD
 import LoomCore
 import LoomModelPayload
@@ -357,6 +358,16 @@ public final class ModelSubmesh3D {
     }
 }
 
+extension LoomRigVector {
+    init(_ vector: F3) { self.init(x: vector.x, y: vector.y, z: vector.z) }
+    var vector: F3 { F3(x, y, z) }
+}
+
+extension LoomRigQuaternion {
+    init(_ vector: F4) { self.init(x: vector.x, y: vector.y, z: vector.z, w: vector.w) }
+    var vector: F4 { F4(x, y, z, w) }
+}
+
 public struct Joint3D {
     public let name: String
     public let parentIndex: Int
@@ -442,50 +453,45 @@ public struct AnimationEvent3D: Equatable {
 public final class AnimationClip3D {
     public let name: String
     public let duration: Float
-    public let tracks: [AnimationTrack3D]
+    private let channels: [LoomJointTrack]
+    fileprivate let data: LoomBridgeObject
+    fileprivate let byteCost: Int
+
+    public var tracks: [AnimationTrack3D] {
+        channels.map { track in
+            var keys = [LoomJointKey](repeating: LoomJointKey(), count: Int(track.keys))
+            let state = data.use { loom_pose_keys($0, track.joint, &keys, keys.count) }
+            precondition(state == LOOM_BRIDGE_DONE)
+            return AnimationTrack3D(jointIndex: Int(track.joint), times: keys.map(\.time),
+                                    translations: track.channels & 1 == 0 ? [] : keys.map { $0.pose.translation.vector },
+                                    rotations: track.channels & 2 == 0 ? [] : keys.map { $0.pose.rotation.vector },
+                                    scales: track.channels & 4 == 0 ? [] : keys.map { $0.pose.scale.vector })
+        }
+    }
     public let trackForJoint: [Int32]
     public let events: [AnimationEvent3D]
     public let morphTracks: [MorphTrack3D]
 
-    init(_ clip: ModelPreviewPayload.AnimationClip, morphs: ModelPreviewPayload.MorphClip? = nil, jointCount: Int) {
+    init(_ clip: ModelPreviewPayload.AnimationClip, morphs: ModelPreviewPayload.MorphClip?, jointCount: Int, values: inout [Float]) throws {
         name = clip.name
         duration = max(clip.duration, morphs?.duration ?? 0)
         morphTracks = (morphs?.tracks ?? []).map {
             MorphTrack3D(submesh: Int($0.meshIndex), targets: $0.weights.count / $0.times.count, times: $0.times, weights: $0.weights)
         }
-        var list: [AnimationTrack3D] = []
-        list.reserveCapacity(clip.tracks.count)
+        values.removeAll(keepingCapacity: true)
+        values.reserveCapacity(clip.tracks.reduce(0) { $0 + $1.times.count + $1.translations.count + $1.rotations.count + $1.scales.count })
         var lut = [Int32](repeating: -1, count: jointCount)
-        for t in clip.tracks {
-            let kCount = t.times.count
-            var trans: [F3] = []
-            if !t.translations.isEmpty {
-                trans.reserveCapacity(kCount)
-                for i in 0 ..< kCount {
-                    trans.append(F3(t.translations[i * 3], t.translations[i * 3 + 1], t.translations[i * 3 + 2]))
-                }
-            }
-            var rots: [F4] = []
-            if !t.rotations.isEmpty {
-                rots.reserveCapacity(kCount)
-                for i in 0 ..< kCount {
-                    rots.append(F4(t.rotations[i * 4], t.rotations[i * 4 + 1], t.rotations[i * 4 + 2], t.rotations[i * 4 + 3]))
-                }
-            }
-            var scls: [F3] = []
-            if !t.scales.isEmpty {
-                scls.reserveCapacity(kCount)
-                for i in 0 ..< kCount {
-                    scls.append(F3(t.scales[i * 3], t.scales[i * 3 + 1], t.scales[i * 3 + 2]))
-                }
-            }
-            let ji = Int(t.jointIndex)
-            if ji >= 0 && ji < jointCount {
-                lut[ji] = Int32(list.count)
-            }
-            list.append(AnimationTrack3D(jointIndex: ji, times: t.times, translations: trans, rotations: rots, scales: scls))
+        channels = clip.tracks.enumerated().map { index, t in
+            lut[Int(t.jointIndex)] = Int32(index)
+            values += t.times
+            values += t.translations
+            values += t.rotations
+            values += t.scales
+            let flags: UInt32 = (t.translations.isEmpty ? 0 : 1) | (t.rotations.isEmpty ? 0 : 2) | (t.scales.isEmpty ? 0 : 4)
+            return LoomJointTrack(joint: t.jointIndex, keys: UInt32(t.times.count), channels: flags)
         }
-        tracks = list
+        byteCost = values.count * 4
+        data = try LoomBridgeObject(loom_pose_clip(channels, channels.count, values, values.count))
         trackForJoint = lut
         events = clip.events
             .map { AnimationEvent3D(time: $0.time, name: $0.name) }
@@ -501,6 +507,7 @@ public final class Model3DAsset {
     public let skeleton: Skeleton3D?
     public let clips: [AnimationClip3D]
     public let clipIndexByName: [String: Int]
+    fileprivate let poses: LoomBridgeObject?
     let morphLayout: MorphLayout3D?
     public let bindLo: F3
     public let bindHi: F3
@@ -623,12 +630,26 @@ public final class Model3DAsset {
         let jointClips = Set(payload.animations.map(\.name))
         let morphOnly = payload.morphClips.filter { !jointClips.contains($0.name) }
             .map { ModelPreviewPayload.AnimationClip(name: $0.name, duration: $0.duration, tracks: []) }
+        var keys: [Float] = []
         clipList.reserveCapacity(payload.animations.count + morphOnly.count)
         for c in payload.animations + morphOnly {
-            let built = AnimationClip3D(c, morphs: morphClips[c.name], jointCount: jointCount)
+            let built = try AnimationClip3D(c, morphs: morphClips[c.name], jointCount: jointCount, values: &keys)
             if clipMap[built.name] == nil { clipMap[built.name] = clipList.count }
             clipList.append(built)
         }
+        let poses: LoomBridgeObject?
+        if let skel, !skel.joints.isEmpty {
+            let joints = skel.joints.enumerated().map { i, j in
+                let pose = LoomRigPose(translation: .init(j.bindTranslation), rotation: .init(j.bindRotation), scale: .init(j.bindScale))
+                return LoomPoseJoint(pose: pose, rank: ranks[i], size: sizes[i])
+            }
+            poses = try withExtendedLifetime(clipList) {
+                try LoomBridgeObject(loom_pose_set(joints, joints.count, clipList.map(\.data.id), clipList.count))
+            }
+        } else {
+            poses = nil
+        }
+        self.poses = poses
         materials = mats
         textures = texs
         submeshes = subs
@@ -654,9 +675,7 @@ public final class Model3DAsset {
             bytes += skel.joints.count * MemoryLayout<Joint3D>.stride
         }
         for c in clipList {
-            for tr in c.tracks {
-                bytes += tr.times.count * 4 + tr.translations.count * 12 + tr.rotations.count * 16 + tr.scales.count * 12
-            }
+            bytes += c.byteCost
             for tr in c.morphTracks { bytes += (tr.times.count + tr.weights.count) * 4 }
         }
         if subs.isEmpty {
@@ -670,7 +689,7 @@ public final class Model3DAsset {
 
         var animLo = bLo
         var animHi = bHi
-        if let skel, !clipList.isEmpty {
+        if let skel, let poses, !clipList.isEmpty {
             let jointCount = skel.joints.count
             var squares = [Float](repeating: -1, count: jointCount)
             var minWeightSum: Float = 1, maxWeightSum: Float = 1
@@ -709,20 +728,17 @@ public final class Model3DAsset {
             let jointRadii = squares
             var cardLo = bLo, cardHi = bHi
             var gPose = [M4](repeating: M3D.identity, count: jointCount)
-            for clip in clipList {
+            var pose = [LoomRigPose](repeating: LoomRigPose(), count: jointCount)
+            for (index, clip) in clipList.enumerated() {
                 let sampleCount = 8
                 for step in 0 ... sampleCount {
                     let t = clip.duration > 0 ? clip.duration * Float(step) / Float(sampleCount) : 0
+                    var sample = LoomPoseSample(clip: Int32(index), root: -1, time: t, weight: 1, mode: LOOM_POSE_BASE)
+                    let state = poses.use { loom_pose_evaluate($0, &sample, 1, [], 0, &pose, jointCount) }
+                    precondition(state == LOOM_BRIDGE_DONE)
                     for j in skel.order {
                         let joint = skel.joints[j]
-                        let ti = Int(clip.trackForJoint[j])
-                        let (lt, lr, ls): (F3, F4, F3)
-                        if ti >= 0 {
-                            (lt, lr, ls) = AnimationPlayer3D.sampleTrack(clip.tracks[ti], at: t, bindT: joint.bindTranslation, bindR: joint.bindRotation, bindS: joint.bindScale)
-                        } else {
-                            (lt, lr, ls) = (joint.bindTranslation, joint.bindRotation, joint.bindScale)
-                        }
-                        let local = M3D.tqs(lt, simd_quatf(vector: lr), ls)
+                        let local = M3D.tqs(pose[j].translation.vector, simd_quatf(vector: pose[j].rotation.vector), pose[j].scale.vector)
                         gPose[j] = joint.parentIndex >= 0 ? gPose[joint.parentIndex] * local : local
                         if cardReach > 0 {
                             let (x, y, z, t) = gPose[j].columns
@@ -822,12 +838,21 @@ public final class AnimationPlayer3D {
     private var blendDuration: Float = 0
     private var blendElapsed: Float = 0
 
-    var localT: [F3]
-    var localR: [F4]
-    var localS: [F3]
-    private var snapT: [F3] = []
-    private var snapR: [F4] = []
-    private var snapS: [F3] = []
+    var local: [LoomRigPose]
+    var localT: [F3] {
+        get { local.map { $0.translation.vector } }
+        set { for i in local.indices { local[i].translation = .init(newValue[i]) } }
+    }
+    var localR: [F4] {
+        get { local.map { $0.rotation.vector } }
+        set { for i in local.indices { local[i].rotation = .init(newValue[i]) } }
+    }
+    var localS: [F3] {
+        get { local.map { $0.scale.vector } }
+        set { for i in local.indices { local[i].scale = .init(newValue[i]) } }
+    }
+    private var snapshot: [LoomRigPose] = []
+    private var samples: [LoomPoseSample] = []
     private var morph: MorphPose3D?
     private var morphedMeshes: [Int: MorphedMesh3D] = [:]
 
@@ -884,14 +909,9 @@ public final class AnimationPlayer3D {
         let count = skel?.joints.count ?? 0
         for r in resolved {
             var mask: [Float] = []
-            if r.root != -1 {
+            if morph != nil, r.root >= 0 {
                 mask = [Float](repeating: 0, count: count)
-                if r.root >= 0, let skel {
-                    for j in skel.order {
-                        let p = skel.joints[j].parentIndex
-                        if j == r.root || (p >= 0 && mask[p] > 0) { mask[j] = 1 }
-                    }
-                }
+                for j in asset.subtree(of: r.root) { mask[j] = 1 }
             }
             let kept = layers.first { $0.clip == r.clip }?.time ?? 0
             next.append(Layer(clip: r.clip, weight: r.weight, root: r.root, sync: r.sync, loop: r.loop, additive: r.additive, time: kept, mask: mask))
@@ -904,16 +924,11 @@ public final class AnimationPlayer3D {
         self.asset = asset
         morph = asset.morphLayout.map(MorphPose3D.init)
         let n = asset.skeleton?.joints.count ?? 0
-        localT = [F3](repeating: .zero, count: n)
-        localR = [F4](repeating: F4(0, 0, 0, 1), count: n)
-        localS = [F3](repeating: F3(1, 1, 1), count: n)
+        local = asset.skeleton?.joints.map { LoomRigPose(translation: .init($0.bindTranslation), rotation: .init($0.bindRotation), scale: .init($0.bindScale)) } ?? []
         globalPose = asset.skeleton?.bindGlobal ?? []
         skinMatrices = [M4](repeating: M3D.identity, count: n)
         if let skel = asset.skeleton {
             for i in 0 ..< n {
-                localT[i] = skel.joints[i].bindTranslation
-                localR[i] = skel.joints[i].bindRotation
-                localS[i] = skel.joints[i].bindScale
                 skinMatrices[i] = globalPose[i] * skel.joints[i].inverseBindMatrix
             }
         }
@@ -943,12 +958,10 @@ public final class AnimationPlayer3D {
         let clampedBlend = blend.isFinite ? max(0, min(10, blend)) : 0
         if clampedBlend > 1e-4 && clipIndex >= 0 {
             if isBlending {
-                evaluateBasePose()
+                evaluateLocalPose(baseOnly: true)
                 evaluateBaseMorphs()
                 morph?.capture()
-                snapT = localT
-                snapR = localR
-                snapS = localS
+                snapshot = local
                 blendFromSnapshot = true
                 blendFromClip = -1
             } else {
@@ -1136,73 +1149,6 @@ public final class AnimationPlayer3D {
         evaluatePose()
     }
 
-    private func evaluateBasePose() {
-        guard let skel = asset.skeleton else { return }
-        let clip = clipIndex >= 0 ? asset.clips[clipIndex] : nil
-        Self.pose(clip, at: time, joints: skel.joints, &localT, &localR, &localS)
-        guard isBlending else { return }
-        let alpha = max(0, min(1, blendElapsed / blendDuration))
-        if !blendFromSnapshot {
-            if snapT.count != localT.count { (snapT, snapR, snapS) = (localT, localR, localS) }
-            Self.pose(asset.clips[blendFromClip], at: blendFromTime, joints: skel.joints, &snapT, &snapR, &snapS)
-        }
-        Self.blend(from: snapT, snapR, snapS, alpha, &localT, &localR, &localS)
-    }
-
-    private static func pose(_ clip: AnimationClip3D?, at time: Float, joints: [Joint3D], _ t: inout [F3], _ r: inout [F4], _ s: inout [F3]) {
-        var key = 0
-        for j in joints.indices {
-            (t[j], r[j], s[j]) = (joints[j].bindTranslation, joints[j].bindRotation, joints[j].bindScale)
-            guard let clip, clip.trackForJoint[j] >= 0 else { continue }
-            (t[j], r[j], s[j]) = sampleTrack(clip.tracks[Int(clip.trackForJoint[j])], at: time, bindT: t[j], bindR: r[j], bindS: s[j], near: &key)
-        }
-    }
-
-    private static func blend(from t0: [F3], _ r0: [F4], _ s0: [F3], _ alpha: Float, _ t: inout [F3], _ r: inout [F4], _ s: inout [F3]) {
-        for j in t.indices {
-            t[j] = simd_mix(t0[j], t[j], F3(repeating: alpha))
-            r[j] = slerp(r0[j], r[j], alpha)
-            s[j] = simd_mix(s0[j], s[j], F3(repeating: alpha))
-        }
-    }
-
-    private static func mix(_ clip: AnimationClip3D, at time: Float, weight: Float, mask: [Float], replaces: Bool, joints: [Joint3D], _ t: inout [F3], _ r: inout [F4], _ s: inout [F3]) {
-        var key = 0
-        for j in joints.indices {
-            let w = mask.isEmpty ? weight : weight * mask[j]
-            let track = Int(clip.trackForJoint[j])
-            guard w > 0, track >= 0 else { continue }
-            let (lt, lr, ls) = sampleTrack(clip.tracks[track], at: time, bindT: joints[j].bindTranslation, bindR: joints[j].bindRotation, bindS: joints[j].bindScale, near: &key)
-            if replaces, w >= 1 {
-                (t[j], r[j], s[j]) = (lt, lr, ls)
-            } else {
-                t[j] = simd_mix(t[j], lt, F3(repeating: w))
-                r[j] = slerp(r[j], lr, w)
-                s[j] = simd_mix(s[j], ls, F3(repeating: w))
-            }
-        }
-    }
-
-    private static func add(_ clip: AnimationClip3D, at time: Float, weight: Float, mask: [Float], joints: [Joint3D], _ t: inout [F3], _ r: inout [F4], _ s: inout [F3]) {
-        var key = 0
-        for j in joints.indices {
-            let w = mask.isEmpty ? weight : weight * mask[j]
-            let index = Int(clip.trackForJoint[j])
-            guard w > 0, index >= 0 else { continue }
-            let track = clip.tracks[index]
-            let (lt, lr, ls) = sampleTrack(track, at: time, bindT: joints[j].bindTranslation, bindR: joints[j].bindRotation, bindS: joints[j].bindScale, near: &key)
-            let rt = track.translations.first ?? joints[j].bindTranslation
-            let rr = track.rotations.first ?? joints[j].bindRotation
-            let rs = track.scales.first ?? joints[j].bindScale
-            let delta = simd_quatf(vector: lr) * simd_quatf(vector: rr).inverse
-            let partial = simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), delta, w)
-            r[j] = simd_normalize(partial * simd_quatf(vector: r[j])).vector
-            t[j] += (lt - rt) * w
-            let ratio = F3(rs.x != 0 ? ls.x / rs.x : 1, rs.y != 0 ? ls.y / rs.y : 1, rs.z != 0 ? ls.z / rs.z : 1)
-            s[j] *= simd_mix(F3(1, 1, 1), ratio, F3(repeating: w))
-        }
-    }
-
     private var phase: Float {
         guard clipIndex >= 0, asset.clips[clipIndex].duration > 1e-6 else { return -1 }
         return max(0, min(1, time / asset.clips[clipIndex].duration))
@@ -1257,23 +1203,28 @@ public final class AnimationPlayer3D {
         }
     }
 
-    private func evaluateLocalPose() {
-        guard let skel = asset.skeleton else { return }
-        evaluateBasePose()
-        let phase = self.phase
-        if locomotionClip >= 0 && locomotionWeight > 0 && phase >= 0 {
-            let clip = asset.clips[locomotionClip]
-            Self.mix(clip, at: phase * clip.duration, weight: locomotionWeight, mask: [], replaces: false, joints: skel.joints, &localT, &localR, &localS)
+    private func evaluateLocalPose(baseOnly: Bool = false) {
+        guard let poses = asset.poses else { return }
+        samples.removeAll(keepingCapacity: true)
+        samples.append(LoomPoseSample(clip: Int32(clipIndex), root: -1, time: time, weight: 1, mode: LOOM_POSE_BASE))
+        if isBlending {
+            let alpha = max(0, min(1, blendElapsed / blendDuration))
+            samples.append(LoomPoseSample(clip: Int32(blendFromClip), root: -1, time: blendFromTime, weight: alpha, mode: LOOM_POSE_FROM))
         }
-        for layer in layers where layer.weight > 0 {
-            let clip = asset.clips[layer.clip]
-            let at = layer.sync && phase >= 0 ? phase * clip.duration : layer.time
-            if layer.additive {
-                Self.add(clip, at: at, weight: layer.weight, mask: layer.mask, joints: skel.joints, &localT, &localR, &localS)
-            } else {
-                Self.mix(clip, at: at, weight: layer.weight, mask: layer.mask, replaces: true, joints: skel.joints, &localT, &localR, &localS)
+        if !baseOnly {
+            let phase = self.phase
+            if locomotionClip >= 0 && locomotionWeight > 0 && phase >= 0 {
+                let t = phase * asset.clips[locomotionClip].duration
+                samples.append(LoomPoseSample(clip: Int32(locomotionClip), root: -1, time: t, weight: locomotionWeight, mode: LOOM_POSE_WALK))
+            }
+            for layer in layers where layer.weight > 0 && layer.root >= -1 {
+                let t = layer.sync && phase >= 0 ? phase * asset.clips[layer.clip].duration : layer.time
+                samples.append(LoomPoseSample(clip: Int32(layer.clip), root: Int32(layer.root), time: t, weight: layer.weight,
+                                               mode: layer.additive ? LOOM_POSE_ADD : LOOM_POSE_REPLACE))
             }
         }
+        let state = poses.use { loom_pose_evaluate($0, samples, samples.count, snapshot, snapshot.count, &local, local.count) }
+        precondition(state == LOOM_BRIDGE_DONE)
     }
 
     public func evaluatePose() {
@@ -1298,83 +1249,31 @@ public final class AnimationPlayer3D {
 
     func composeGlobals(_ joints: ArraySlice<Int>? = nil) {
         guard let skel = asset.skeleton else { return }
-        Self.compose(joints ?? skel.order[...], skel.joints, localT, localR, localS, into: &globalPose)
-    }
-
-    private static func compose(_ order: ArraySlice<Int>, _ joints: [Joint3D], _ t: [F3], _ r: [F4], _ s: [F3], into globals: inout [M4]) {
-        for j in order {
-            let local = M3D.tqs(t[j], simd_quatf(vector: r[j]), s[j])
-            let parent = joints[j].parentIndex
-            globals[j] = parent >= 0 ? globals[parent] * local : local
+        for j in joints ?? skel.order[...] {
+            let pose = local[j]
+            let matrix = M3D.tqs(pose.translation.vector, simd_quatf(vector: pose.rotation.vector), pose.scale.vector)
+            let parent = skel.joints[j].parentIndex
+            globalPose[j] = parent >= 0 ? globalPose[parent] * matrix : matrix
         }
     }
 
-    @inline(__always)
     public static func slerp(_ a: F4, _ b: F4, _ u: Float) -> F4 {
-        var dot = simd_dot(a, b)
-        var target = b
-        if dot < 0 {
-            dot = -dot
-            target = -b
-        }
-        if dot > 0.9995 {
-            let v = simd_mix(a, target, F4(repeating: u))
-            let l = simd_length(v)
-            return l > 1e-6 ? v / l : F4(0, 0, 0, 1)
-        }
-        let clamped = min(1, max(-1, dot))
-        let theta0 = acos(clamped)
-        let sin0 = sin(theta0)
-        if abs(sin0) < 1e-6 {
-            return a
-        }
-        let theta = theta0 * u
-        let s0 = sin(theta0 - theta) / sin0
-        let s1 = sin(theta) / sin0
-        let out = a * s0 + target * s1
-        let l = simd_length(out)
-        return l > 1e-6 ? out / l : F4(0, 0, 0, 1)
+        loom_pose_slerp(.init(a), .init(b), u).vector
     }
 
-    @inline(__always)
     public static func sampleTrack(_ track: AnimationTrack3D, at time: Float, bindT: F3, bindR: F4, bindS: F3) -> (F3, F4, F3) {
-        var key = 0
-        return sampleTrack(track, at: time, bindT: bindT, bindR: bindR, bindS: bindS, near: &key)
-    }
-
-    @inline(__always)
-    private static func sampleTrack(_ track: AnimationTrack3D, at time: Float, bindT: F3, bindR: F4, bindS: F3, near key: inout Int) -> (F3, F4, F3) {
-        let count = track.times.count
-        guard count > 0 else { return (bindT, bindR, bindS) }
-        if count == 1 || time <= track.times[0] {
-            let t = track.translations.isEmpty ? bindT : track.translations[0]
-            let r = track.rotations.isEmpty ? bindR : track.rotations[0]
-            let s = track.scales.isEmpty ? bindS : track.scales[0]
-            return (t, r, s)
+        guard !track.times.isEmpty else { return (bindT, bindR, bindS) }
+        let at = loom_pose_interval(track.times, track.times.count, time)
+        let i = at.from, j = at.to
+        if i == j {
+            return (track.translations.isEmpty ? bindT : track.translations[i],
+                    track.rotations.isEmpty ? bindR : track.rotations[i],
+                    track.scales.isEmpty ? bindS : track.scales[i])
         }
-        let last = count - 1
-        if time >= track.times[last] {
-            let t = track.translations.isEmpty ? bindT : track.translations[last]
-            let r = track.rotations.isEmpty ? bindR : track.rotations[last]
-            let s = track.scales.isEmpty ? bindS : track.scales[last]
-            return (t, r, s)
-        }
-        var lo = 0
-        var hi = last
-        if key < last, track.times[key] <= time, track.times[key + 1] > time {
-            (lo, hi) = (key, key + 1)
-        }
-        while lo + 1 < hi {
-            let mid = (lo + hi) >> 1
-            if track.times[mid] <= time { lo = mid } else { hi = mid }
-        }
-        key = lo
-        let span = track.times[hi] - track.times[lo]
-        let u = span > 1e-7 ? max(0, min(1, (time - track.times[lo]) / span)) : 0
-        let t = track.translations.isEmpty ? bindT : simd_mix(track.translations[lo], track.translations[hi], F3(repeating: u))
-        let r = track.rotations.isEmpty ? bindR : slerp(track.rotations[lo], track.rotations[hi], u)
-        let s = track.scales.isEmpty ? bindS : simd_mix(track.scales[lo], track.scales[hi], F3(repeating: u))
-        return (t, r, s)
+        let u = F3(repeating: at.share)
+        return (track.translations.isEmpty ? bindT : simd_mix(track.translations[i], track.translations[j], u),
+                track.rotations.isEmpty ? bindR : slerp(track.rotations[i], track.rotations[j], at.share),
+                track.scales.isEmpty ? bindS : simd_mix(track.scales[i], track.scales[j], u))
     }
 
     public static func skinPoint(

@@ -8,10 +8,11 @@ mod morph;
 mod player;
 mod scene;
 
+pub use blend::slerp;
 pub use bounds::Bounds;
-pub use clip::Clip;
+pub use clip::{Clip, interval};
 pub use loom_model_payload::Error;
 pub use model::Model;
 pub use morph::{Morph, MorphVertex, Target, Vertex};
-pub use player::{Layer, Player, Scratch, Span};
+pub use player::{Layer, Mode, Player, Scratch, Span};
 pub use scene::Poses;

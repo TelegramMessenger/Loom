@@ -2584,6 +2584,99 @@ extern "C" fn loom_particle_fade(
     })
 }
 
+use crate::pose::{
+    self, LoomJointKey, LoomJointTrack, LoomPoseInterval, LoomPoseJoint, LoomPoseSample,
+};
+
+numbers!(LoomJointTrack LoomJointKey LoomPoseJoint LoomPoseSample [u8; 4]);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_clip(
+    tracks: *const LoomJointTrack,
+    count: usize,
+    values: *const f32,
+    length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(tracks, count, |tracks| {
+            lend(values.cast::<[u8; 4]>(), length, |values| {
+                match (tracks, values) {
+                    (Some(tracks), Some(values)) => pose::clip(tracks, values),
+                    _ => REFUSED_ANSWER,
+                }
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_keys(
+    clip: u64,
+    joint: u32,
+    output: *mut LoomJointKey,
+    count: usize,
+) -> u32 {
+    fill(no_input(), 0, output, count, |_, out| {
+        pose::keys(clip, joint, out)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_set(
+    joints: *const LoomPoseJoint,
+    count: usize,
+    clips: *const u64,
+    length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(joints, count, |joints| {
+            lend(clips, length, |clips| match (joints, clips) {
+                (Some(joints), Some(clips)) => pose::set(joints, clips),
+                _ => REFUSED_ANSWER,
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_evaluate(
+    id: u64,
+    samples: *const LoomPoseSample,
+    count: usize,
+    snapshot: *const LoomRigPose,
+    saved: usize,
+    output: *mut LoomRigPose,
+    length: usize,
+) -> u32 {
+    change(
+        (samples, count),
+        (snapshot, saved),
+        (no_input(), 0),
+        (output, length),
+        |samples, snapshot, _, out| pose::evaluate(id, samples, snapshot, out),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_interval(times: *const f32, count: usize, time: f32) -> LoomPoseInterval {
+    guard(LoomPoseInterval::default(), || {
+        lend(times, count, |times| {
+            times.map_or_else(LoomPoseInterval::default, |times| {
+                pose::interval(times, time)
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_slerp(
+    a: LoomRigQuaternion,
+    b: LoomRigQuaternion,
+    weight: f32,
+) -> LoomRigQuaternion {
+    guard(LoomRigQuaternion::default(), || pose::slerp(a, b, weight))
+}
+
 use scene::rig::{
     self as rig_3d, LoomRigBinding, LoomRigFrame, LoomRigHit, LoomRigJoint, LoomRigLocomotion,
     LoomRigMotion, LoomRigOptionalFloat, LoomRigPlayback, LoomRigPose, LoomRigQuaternion,

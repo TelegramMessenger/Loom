@@ -7,7 +7,8 @@ use std::collections::HashMap;
 #[derive(Debug, Default)]
 struct Channel<const N: usize> {
     joints: Vec<u16>,
-    values: Vec<[f32; N]>,
+    rows_per_block: usize,
+    blocks: Vec<Box<[[f32; N]]>>,
 }
 
 impl<const N: usize> Channel<N> {
@@ -21,21 +22,41 @@ impl<const N: usize> Channel<N> {
             .map(|track| (track.joint as u16, read(track).rows::<N>()))
             .filter(|(_, rows)| !rows.is_empty())
             .collect();
-        let rows = 0..if used.is_empty() { 0 } else { keys };
+        if used.is_empty() {
+            return Self::default();
+        }
+        let rows_per_block = (512 / used.len()).max(1);
+        let mut blocks = Vec::with_capacity(keys.div_ceil(rows_per_block));
+        for first in (0..keys).step_by(rows_per_block) {
+            let count = rows_per_block.min(keys - first);
+            let mut values = Vec::with_capacity(count * used.len());
+            for key in first..first + count {
+                values.extend(
+                    used.iter()
+                        .map(|(_, rows)| rows[key].map(f32::from_le_bytes)),
+                );
+            }
+            blocks.push(values.into_boxed_slice());
+        }
         Self {
             joints: used.iter().map(|(joint, _)| *joint).collect(),
-            values: rows
-                .flat_map(|key| {
-                    used.iter()
-                        .map(move |(_, rows)| rows[key].map(f32::from_le_bytes))
-                })
-                .collect(),
+            rows_per_block,
+            blocks,
         }
     }
 
-    fn row(&self, key: usize) -> impl Iterator<Item = (usize, [f32; N])> {
+    fn values(&self, key: usize) -> &[[f32; N]] {
+        if self.joints.is_empty() {
+            return &[];
+        }
+        let block = &self.blocks[key / self.rows_per_block];
         let width = self.joints.len();
-        let row = &self.values[key * width..][..width];
+        let start = (key % self.rows_per_block) * width;
+        &block[start..start + width]
+    }
+
+    fn row(&self, key: usize) -> impl Iterator<Item = (usize, [f32; N])> {
+        let row = self.values(key);
         self.joints
             .iter()
             .map(|&joint| usize::from(joint))
@@ -45,10 +66,12 @@ impl<const N: usize> Channel<N> {
     fn sample(
         &self,
         at: Segment,
+        includes: impl Fn(usize) -> bool,
         joined: impl Fn([f32; N], [f32; N], f32) -> [f32; N],
     ) -> impl Iterator<Item = (usize, [f32; N])> {
         self.row(at.from)
             .zip(self.row(at.to))
+            .filter(move |((joint, _), _)| includes(*joint))
             .map(move |((joint, a), (_, b))| {
                 (
                     joint,
@@ -83,11 +106,11 @@ impl Clip {
         clip: Option<&payload::Clip<'_>>,
         morphs: Option<&payload::MorphClip<'_>>,
     ) -> Self {
-        let mut by_times: HashMap<Vec<u32>, usize> = HashMap::new();
+        let mut by_times: HashMap<&[u8], usize> = HashMap::new();
         let mut members: Vec<Vec<&payload::Track<'_>>> = Vec::new();
         for track in clip.map_or(&[][..], |clip| &clip.tracks) {
             let group = *by_times
-                .entry(track.times.integers().collect())
+                .entry(track.times.little_endian_bytes())
                 .or_insert(members.len());
             if group == members.len() {
                 members.push(Vec::new());
@@ -124,6 +147,67 @@ impl Clip {
         }
     }
 
+    pub fn from_keys(
+        tracks: impl ExactSizeIterator<Item = (u32, usize, u32)>,
+        mut data: &[[u8; 4]],
+    ) -> Option<Self> {
+        if tracks.len() > u16::MAX as usize {
+            return None;
+        }
+        let mut clip = payload::Clip {
+            name: "",
+            duration: 0.0,
+            tracks: Vec::with_capacity(tracks.len()),
+            events: Vec::new(),
+        };
+        for (joint, keys, flags) in tracks {
+            if joint > u16::MAX as u32 || keys == 0 || !(1..=7).contains(&flags) {
+                return None;
+            }
+            let mut take = |width: usize| {
+                let (words, tail) = data.split_at_checked(keys.checked_mul(width)?)?;
+                data = tail;
+                Some(payload::Words::from_little_endian_words(words))
+            };
+            clip.tracks.push(payload::Track {
+                joint,
+                times: take(1)?,
+                translations: take(if flags & 1 != 0 { 3 } else { 0 })?,
+                rotations: take(if flags & 2 != 0 { 4 } else { 0 })?,
+                scales: take(if flags & 4 != 0 { 3 } else { 0 })?,
+            });
+        }
+        data.is_empty().then(|| Self::new(Some(&clip), None))
+    }
+
+    pub fn track(&self, joint: u16, mut write: impl FnMut(f32, LocalPose)) -> bool {
+        let Some(group) = self.groups.iter().find(|g| g.joints.contains(&joint)) else {
+            return false;
+        };
+        let row = |joints: &[u16]| joints.iter().position(|&id| id == joint);
+        let t = row(&group.translations.joints);
+        let r = row(&group.rotations.joints);
+        let s = row(&group.scales.joints);
+        for (k, &time) in group.times.iter().enumerate() {
+            let mut pose = LocalPose::default();
+            if let Some(i) = t {
+                pose.translation = group.translations.values(k)[i];
+            }
+            if let Some(i) = r {
+                pose.rotation = group.rotations.values(k)[i];
+            }
+            if let Some(i) = s {
+                pose.scale = group.scales.values(k)[i];
+            }
+            write(time, pose);
+        }
+        true
+    }
+
+    pub fn fits(&self, count: usize) -> bool {
+        self.joints().all(|i| i < count)
+    }
+
     pub fn duration(&self) -> f32 {
         self.duration
     }
@@ -136,23 +220,37 @@ impl Clip {
     }
 
     pub(crate) fn sample(&self, time: f32, pose: &mut [LocalPose]) {
-        self.write(pose, |group| segment(&group.times, time));
+        self.write(pose, |group| segment(&group.times, time), |_| true);
     }
 
     pub(crate) fn first(&self, pose: &mut [LocalPose]) {
-        self.write(pose, |_| Segment::key(0));
+        self.write(pose, |_| Segment::key(0), |_| true);
     }
 
-    fn write(&self, pose: &mut [LocalPose], at: impl Fn(&Group) -> Segment) {
+    pub(crate) fn sample_masked(
+        &self,
+        time: f32,
+        pose: &mut [LocalPose],
+        includes: impl Fn(usize) -> bool,
+    ) {
+        self.write(pose, |group| segment(&group.times, time), includes);
+    }
+
+    fn write(
+        &self,
+        pose: &mut [LocalPose],
+        at: impl Fn(&Group) -> Segment,
+        includes: impl Fn(usize) -> bool,
+    ) {
         for group in &self.groups {
             let at = at(group);
-            for (joint, rotation) in group.rotations.sample(at, slerp) {
+            for (joint, rotation) in group.rotations.sample(at, &includes, slerp) {
                 pose[joint].rotation = rotation;
             }
-            for (joint, translation) in group.translations.sample(at, mix) {
+            for (joint, translation) in group.translations.sample(at, &includes, mix) {
                 pose[joint].translation = translation;
             }
-            for (joint, scale) in group.scales.sample(at, mix) {
+            for (joint, scale) in group.scales.sample(at, &includes, mix) {
                 pose[joint].scale = scale;
             }
         }
@@ -174,6 +272,14 @@ impl Segment {
             share: 0.0,
         }
     }
+}
+
+pub fn interval(times: &[f32], time: f32) -> (usize, usize, f32) {
+    if times.is_empty() {
+        return (0, 0, 0.0);
+    }
+    let at = segment(times, time);
+    (at.from, at.to, at.share)
 }
 
 fn segment(times: &[f32], time: f32) -> Segment {

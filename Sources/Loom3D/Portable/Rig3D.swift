@@ -163,16 +163,6 @@ extension F3 {
     func clamped(lowerBound: F3, upperBound: F3) -> F3 { simd_min(simd_max(self, lowerBound), upperBound) }
 }
 
-private extension LoomRigVector {
-    init(_ vector: F3) { self.init(x: vector.x, y: vector.y, z: vector.z) }
-    var vector: F3 { F3(x, y, z) }
-}
-
-private extension LoomRigQuaternion {
-    init(_ vector: F4) { self.init(x: vector.x, y: vector.y, z: vector.z, w: vector.w) }
-    var vector: F4 { F4(x, y, z, w) }
-}
-
 private extension LoomRigMatrix {
     init(_ matrix: M4) {
         self.init(columns: (.init(matrix[0]), .init(matrix[1]), .init(matrix[2]), .init(matrix[3])))
@@ -277,7 +267,6 @@ final class CharacterRig3D {
     private var runClip = -1
     private var idleClip = -1
 
-    private var poseInput: [LoomRigPose] = []
     private var poseOutput: [LoomRigPose] = []
     private var hitInput: [LoomRigHit] = []
 
@@ -390,7 +379,6 @@ final class CharacterRig3D {
         pelvisOffset = 0
         springClock = 0
         poseOutput = [LoomRigPose](repeating: .init(), count: joints.count)
-        poseInput.reserveCapacity(joints.count)
         boundAsset = id
     }
 
@@ -469,10 +457,10 @@ final class CharacterRig3D {
         let dt = pendingDt
         pendingDt = 0
         guard let object else { return }
-        let frame = preparePose(player, dt: dt)
+        let frame = preparePose(dt: dt)
         let result: LoomRigResult
         if let probe, !legs.isEmpty, (spec.footIK?.weight ?? 0) > 0 {
-            let output = withExtendedLifetime(object) { loom_rig_prepare(object.id, frame, poseInput, poseInput.count) }
+            let output = withExtendedLifetime(object) { loom_rig_prepare(object.id, frame, player.local, player.local.count) }
             guard output.state == LOOM_BRIDGE_DONE else { return }
             let q = output.queries
             hitInput.removeAll(keepingCapacity: true)
@@ -482,19 +470,14 @@ final class CharacterRig3D {
             }
             result = withExtendedLifetime(object) { loom_rig_finish(object.id, hitInput, hitInput.count, &poseOutput, poseOutput.count) }
         } else {
-            result = withExtendedLifetime(object) { loom_rig_apply(object.id, frame, poseInput, poseInput.count, &poseOutput, poseOutput.count) }
+            result = withExtendedLifetime(object) { loom_rig_apply(object.id, frame, player.local, player.local.count, &poseOutput, poseOutput.count) }
         }
         if result.state == LOOM_BRIDGE_DONE { readPose(result, player, dt: dt) }
     }
 
-    private func preparePose(_ player: AnimationPlayer3D, dt: Float) -> LoomRigFrame {
+    private func preparePose(dt: Float) -> LoomRigFrame {
         let ik = spec.footIK
         let look = spec.lookAt
-        poseInput.removeAll(keepingCapacity: true)
-        for joint in player.localT.indices {
-            poseInput.append(LoomRigPose(translation: .init(player.localT[joint]), rotation: .init(player.localR[joint]),
-                                         scale: .init(player.localS[joint])))
-        }
         return LoomRigFrame(instance: .init(instance), dt: dt, time: time, scene_wind: .init(sceneWind),
                             look_target: .init(lookTarget ?? .zero),
                             foot_ik: .init(weight: ik?.weight ?? 0, max_step: ik?.maxStep ?? 0, tilt: ik?.tilt ?? 0,
@@ -524,10 +507,7 @@ final class CharacterRig3D {
                 if ik.dust != nil, footsteps.count < 8 { footsteps.append(leg.landed.vector) }
             }
         }
-        for (i, pose) in poseOutput.enumerated() {
-            player.localT[i] = pose.translation.vector
-            player.localR[i] = pose.rotation.vector
-        }
+        swap(&player.local, &poseOutput)
         player.composeGlobals()
         let c = result.chains
         for (i, chain) in zip(chains.indices, [c.0, c.1, c.2, c.3, c.4, c.5, c.6, c.7]) {

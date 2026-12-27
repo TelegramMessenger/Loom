@@ -8,7 +8,7 @@ pub(crate) fn mix<const N: usize>(a: [f32; N], b: [f32; N], u: f32) -> [f32; N] 
 }
 
 #[inline]
-pub(crate) fn slerp(a: Quat, b: Quat, u: f32) -> Quat {
+pub fn slerp(a: Quat, b: Quat, u: f32) -> Quat {
     let mut dot = dot4(a, b);
     let mut to = b;
     if dot < 0.0 {
@@ -54,9 +54,9 @@ pub(crate) fn toward(from: &LocalPose, to: &LocalPose, u: f32) -> LocalPose {
 }
 
 #[inline]
-pub(crate) fn add(pose: &LocalPose, clip: &LocalPose, first: &LocalPose, w: f32) -> LocalPose {
+pub(crate) fn offset(clip: &LocalPose, first: &LocalPose, w: f32) -> LocalPose {
     let delta = mul_quat(clip.rotation, inverse_quat(first.rotation));
-    let turn = mul_quat(arc(IDENTITY, delta, w), pose.rotation);
+    let turn = arc(IDENTITY, delta, w);
     let ratio: Vec3 = std::array::from_fn(|i| {
         if first.scale[i] != 0.0 {
             clip.scale[i] / first.scale[i]
@@ -66,10 +66,17 @@ pub(crate) fn add(pose: &LocalPose, clip: &LocalPose, first: &LocalPose, w: f32)
     });
     let scale = mix([1.0; 3], ratio, w);
     LocalPose {
-        translation: std::array::from_fn(|i| {
-            pose.translation[i] + (clip.translation[i] - first.translation[i]) * w
-        }),
-        rotation: unit_quat(turn),
-        scale: std::array::from_fn(|i| pose.scale[i] * scale[i]),
+        translation: std::array::from_fn(|i| (clip.translation[i] - first.translation[i]) * w),
+        rotation: turn,
+        scale,
+    }
+}
+
+#[inline]
+pub(crate) fn add(pose: &LocalPose, offset: &LocalPose) -> LocalPose {
+    LocalPose {
+        translation: std::array::from_fn(|i| pose.translation[i] + offset.translation[i]),
+        rotation: unit_quat(mul_quat(offset.rotation, pose.rotation)),
+        scale: std::array::from_fn(|i| pose.scale[i] * offset.scale[i]),
     }
 }

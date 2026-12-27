@@ -124,6 +124,10 @@ impl Limits {
 pub struct Words<'a>(&'a [[u8; 4]]);
 
 impl<'a> Words<'a> {
+    pub fn from_little_endian_words(words: &'a [[u8; 4]]) -> Self {
+        Self(words)
+    }
+
     pub fn little_endian_bytes(self) -> &'a [u8] {
         self.0.as_flattened()
     }
