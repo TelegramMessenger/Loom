@@ -1,6 +1,6 @@
 use super::Scene;
 use super::keyframes::{Channel, Keyframes};
-use super::list::{around, framed, joined, widened};
+use super::list::{EVERYWHERE, around, framed, joined, widened};
 use super::motion::Stage;
 use crate::layout::page::PageLayout;
 use crate::layout::tree::{NIL, bit};
@@ -11,6 +11,7 @@ struct Nap {
     element: u32,
     first: u32,
     end: u32,
+    inner: u32,
 }
 
 #[derive(Default)]
@@ -31,7 +32,7 @@ pub(crate) struct Naps {
 }
 
 pub(super) struct Visit {
-    first: usize,
+    nap: Nap,
     commands: usize,
     wake: Option<f64>,
 }
@@ -67,7 +68,7 @@ impl PageLayout {
         naps.skipped = 0;
     }
 
-    pub(super) fn spill(&self, e: u32, sides: [f32; 4], mut still: [f32; 4]) -> f32 {
+    pub(super) fn still(&self, e: u32, sides: [f32; 4], mut still: [f32; 4]) -> [f32; 4] {
         let node = self.layout.tree.n(e);
         let effects = self.effects.get(&e);
         let transparent = node.kind.transparent();
@@ -79,7 +80,7 @@ impl PageLayout {
             pose.rotation % 180.0 != 0.0 || self.layout.right_to_left && pose.offset[0] != 0.0
         });
         if unbounded || strays || self.movers.covers(e) {
-            return f32::INFINITY;
+            return EVERYWHERE;
         }
         if !transparent {
             still = widened(still, effects.map_or(0.0, |effects| effects.spread()));
@@ -90,9 +91,8 @@ impl PageLayout {
                 still = joined(still, around(pose.bounds(framed(still))));
             }
         }
-        let over = [sides[0] - still[0], sides[1] - still[1], still[2] - sides[2], still[3] - sides[3]];
-        let spill = over.into_iter().fold(0.0, f32::max) + 1.0;
-        if over.iter().all(|over| over.is_finite()) { spill } else { f32::INFINITY }
+        let still = widened(joined(sides, still), 1.0);
+        if still.iter().all(|side| side.is_finite()) { still } else { EVERYWHERE }
     }
 
     fn cycle_bounds(&self, e: u32, still: [f32; 4], keys: &Keyframes) -> [f32; 4] {
@@ -134,7 +134,7 @@ impl PageLayout {
 
     pub(super) fn cycle_is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
         let reach = self.reaches[e as usize];
-        if !reach.spill.is_finite() || !outside(reach.sides, clip, origin) {
+        if reach.still == EVERYWHERE || !outside(reach.sides, clip, origin) {
             return false;
         }
         if self.is_far(e, clip, origin) {
@@ -150,8 +150,7 @@ impl PageLayout {
     }
 
     fn is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
-        let reach = self.reaches[e as usize];
-        reach.spill.is_finite() && outside(widened(reach.sides, f64::from(reach.spill)), clip, origin)
+        outside(self.reaches[e as usize].still, clip, origin)
     }
 
     fn naps_on(&mut self, e: u32) -> bool {
@@ -161,23 +160,25 @@ impl PageLayout {
         let Some(&nap) = naps.last.naps.get(at).filter(|nap| naps.skips && nap.element == e) else {
             return false;
         };
-        let first = naps.now.movers.len();
+        let (first, inner) = (naps.now.movers.len() as u32, naps.now.naps.len() as u32);
         for &mover in &naps.last.movers[nap.first as usize..nap.end as usize] {
             if let Some(motion) = movers.motions.get_mut(&mover) {
                 movers.painted += usize::from(motion.stamp(paint));
             }
             naps.now.movers.push(mover);
         }
+        for kept in &naps.last.naps[nap.inner as usize..=at] {
+            self.reaches[kept.element as usize].nap = naps.now.naps.len() as u32;
+            naps.now.naps.push(Nap {
+                first: kept.first - nap.first + first,
+                end: kept.end - nap.first + first,
+                inner: kept.inner - nap.inner + inner,
+                ..*kept
+            });
+        }
         naps.skipped += 1;
-        self.fall_asleep(e, first);
-        debug_assert!(self.sleeps_rightly(first), "{e} changed while it was skipped");
+        debug_assert!(self.sleeps_rightly(first as usize), "{e} changed while it was skipped");
         true
-    }
-
-    fn fall_asleep(&mut self, e: u32, first: usize) {
-        let round = &mut self.movers.naps.now;
-        self.reaches[e as usize].nap = round.naps.len() as u32;
-        round.naps.push(Nap { element: e, first: first as u32, end: round.movers.len() as u32 });
     }
 
     fn sleeps_rightly(&self, first: usize) -> bool {
@@ -206,8 +207,10 @@ impl PageLayout {
         if self.naps_on(e) {
             return Some(None);
         }
+        let round = &self.movers.naps.now;
+        let (first, inner) = (round.movers.len() as u32, round.naps.len() as u32);
         Some(Some(Visit {
-            first: self.movers.naps.now.movers.len(),
+            nap: Nap { element: e, first, end: first, inner },
             commands: into.commands.len(),
             wake: into.wake.take(),
         }))
@@ -221,10 +224,10 @@ impl PageLayout {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
+        let round = &mut self.movers.naps.now;
+        self.reaches[e as usize].nap = if rests { round.naps.len() as u32 } else { NIL };
         if rests {
-            self.fall_asleep(e, visit.first);
-        } else {
-            self.reaches[e as usize].nap = NIL;
+            round.naps.push(Nap { end: round.movers.len() as u32, ..visit.nap });
         }
     }
 }
