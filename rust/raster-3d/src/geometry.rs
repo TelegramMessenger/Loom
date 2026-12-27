@@ -7,6 +7,16 @@ pub(crate) const OUTSIDE: u8 = 63;
 pub(crate) const WIDE: u8 = 64;
 pub(crate) const INVALID: u8 = 128;
 
+fn project_instance(view: Matrix, instance: Matrix) -> Matrix {
+    instance.map(|p| {
+        std::array::from_fn(|i| {
+            let xy = view[1][i].mul_add(p[1], view[0][i] * p[0]);
+            let xyz = view[2][i].mul_add(p[2], xy);
+            view[3][i].mul_add(p[3], xyz)
+        })
+    })
+}
+
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Projected {
     pub clip: [f32; 4],
@@ -517,7 +527,7 @@ impl Frame {
         }
         for object in &scene.instances {
             self.flat_color = flat_color(object);
-            let whole = object.transform.map(|col| transform(scene.view.view_proj, col));
+            let whole = project_instance(scene.view.view_proj, object.transform);
             if !self.layers.add(object, whole, self.flat_color.unwrap_or(self.clear), self.half) {
                 return false;
             }
@@ -531,7 +541,7 @@ impl Frame {
             return Err(Error::Limit);
         }
         self.flat_color = flat_color(object);
-        let whole = object.transform.map(|col| transform(projection, col));
+        let whole = project_instance(projection, object.transform);
         if self.vertices.len() < vertices.len() {
             self.vertices.try_reserve(vertices.len() - self.vertices.len()).map_err(|_| Error::Limit)?;
         }
@@ -547,7 +557,7 @@ impl Frame {
 
     fn place(&mut self, object: &Instance, projection: Matrix) -> Result<u32, Error> {
         let m = object.transform;
-        let whole = m.map(|col| transform(projection, col));
+        let whole = project_instance(projection, m);
         let tint = if self.linear {
             gloss::decode(object.color.to_le_bytes())
         } else {
@@ -755,4 +765,17 @@ impl Frame {
         }
         Ok(())
     }
+}
+
+#[test]
+fn projection_preserves_the_residual_of_a_nearly_cancelled_translation() {
+    let mut view = IDENTITY;
+    view[0][0] = -1.;
+    view[1][0] = 1. + f32::EPSILON;
+    let mut object = IDENTITY;
+    object[3][0] = 1.;
+    object[3][1] = 1. - f32::EPSILON;
+    let matrix = project_instance(view, object);
+    assert_eq!(matrix[3][0], -f32::EPSILON * f32::EPSILON);
+    assert_eq!(matrix[3][3], 1.);
 }

@@ -4,7 +4,9 @@ use crate::{
     model::{Frame, Value},
     values::{Result, Values},
 };
-use loom_motion::{Align, LinearGeometry, LinearOptions, Range, Rect};
+use loom_motion::{
+    Align, Curve, LinearGeometry, LinearGlide, LinearOptions, LinearParts, Range, Rect,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Bar {
@@ -12,6 +14,50 @@ pub(super) struct Bar {
     scrubber: std::sync::Arc<str>,
     fetching: Ink,
     preview: Ink,
+}
+
+pub(super) struct Animation {
+    pub id: crate::identity::InstanceId,
+    pub time: f64,
+    pub curve: Option<Curve>,
+    pub target: Frame,
+}
+
+#[derive(Default)]
+pub(super) struct Motion {
+    pub drawn: bool,
+    shown: Option<LinearParts>,
+    end: Option<LinearParts>,
+    glide: Option<LinearGlide>,
+}
+
+impl Motion {
+    fn sample(
+        &mut self,
+        mut parts: LinearParts,
+        target: LinearParts,
+        curve: Option<Curve>,
+        time: f64,
+        scale: f64,
+    ) -> LinearParts {
+        self.drawn = true;
+        if self.end != Some(target) {
+            let from = self
+                .shown
+                .map(|p| self.glide.map_or(p, |g| g.place(p, time)));
+            self.glide = LinearGlide::new(from.as_ref(), &target, curve, time);
+            self.end = Some(target);
+        }
+        if self.glide.is_some_and(|g| g.is_over(time)) {
+            self.glide = None;
+        }
+        if let Some(glide) = self.glide {
+            parts = glide.place(parts, time);
+            parts.progress.size.width = (parts.progress.width() * scale).floor() / scale;
+        }
+        self.shown = Some(parts);
+        parts
+    }
 }
 
 impl Bar {
@@ -64,6 +110,7 @@ impl Bar {
         grid: Grid,
         paint: &Paint,
         theme: &Theme,
+        animation: Option<Animation>,
         pen: &mut Pen<'_>,
     ) {
         let scale = grid.backing.max(1.);
@@ -76,12 +123,23 @@ impl Bar {
                 ..Default::default()
             },
         };
-        let parts = geometry.parts(
-            fraction,
-            &Rect::new(0., 0., frame.width, frame.height),
-            scale,
-            None,
-        );
+        let layout =
+            |f: Frame| geometry.parts(fraction, &Rect::new(0., 0., f.width, f.height), scale, None);
+        let mut parts = layout(frame);
+        if let Some(animation) = animation {
+            let state = pen.bar(animation.id);
+            let target = if frame.width == animation.target.width
+                && frame.height == animation.target.height
+            {
+                parts
+            } else {
+                layout(animation.target)
+            };
+            parts = state.sample(parts, target, animation.curve, animation.time, scale);
+            if state.glide.is_some() {
+                pen.again(super::motion::FRAME);
+            }
+        }
         let track = parts.container;
         let shell = |x: f64, y: f64, rect: Rect, radius: f64| Shell {
             frame: Frame {
@@ -183,6 +241,31 @@ impl super::Scene {
 mod tests {
     use super::*;
     use crate::{binary::Constants, session::Input, values::Arena};
+
+    #[test]
+    fn linear_bar_retargets_from_its_current_width_and_stops_at_the_end() {
+        let geometry = LinearGeometry::default();
+        let bounds = Rect::new(0., 0., 101., 4.);
+        let curve = Some(Curve::named("linear", 1., 0.));
+        for scale in [1., 2.] {
+            let mut state = Motion::default();
+            let mut show = |time, value| {
+                let parts = geometry.parts(value, &bounds, scale, None);
+                state
+                    .sample(parts, parts, curve, time, scale)
+                    .progress
+                    .width()
+            };
+            assert_eq!(show(0., 1.), 101.);
+            assert_eq!(show(1., 0.), 101.);
+            let middle = (50.5 * scale).floor() / scale;
+            assert_eq!(show(1.5, 0.), middle);
+            assert_eq!(show(1.5, 1.), middle);
+            assert_eq!(show(2., 1.), (75.75 * scale).floor() / scale);
+            assert_eq!(show(2.5, 1.), 101.);
+            assert!(state.glide.is_none());
+        }
+    }
 
     #[test]
     fn scrubber_stays_inside_the_track_and_snaps_the_vertical_center() {

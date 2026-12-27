@@ -17,7 +17,7 @@ The output path must be new. Each row identifies the source and bundle. Each bac
 
 The Swift recorder plays each script on LoomRenderer.Screen and paints it into the desktop host. Rust plays the prepared commands through the runtime-proof session, builds its own Display with the requested backing scale, and sends the display to the gpui presenter. Unbound drawing resources can prevent a Rust capture. The comparison measures the desktop capture path on the machine running both executables.
 
-Each page and scale runs in a fresh pair of processes. The runner sets LOOM_CAPTURE_RETAIN_RESOURCES=1 for both. In a gpui capture build this keeps image and text handles alive while a single screen is being replayed across headless windows. Rebuild the desktop library linked to the Swift recorder when this behavior changes.
+Each page and scale runs in a fresh pair of processes. Both engines keep the page and its clock across checkpoints and draw each checkpoint in a fresh headless window. Reusing a window on just one side can change image sampling after a resize even when the image bounds are identical. The runner sets LOOM_CAPTURE_RETAIN_RESOURCES=1 for both. In a gpui capture build this keeps image and text handles alive while a single screen is being replayed across headless windows. Rebuild the desktop library linked to the Swift recorder when this behavior changes.
 
 The drawing surface publishes the viewport to widthState and heightState on first display. A projection made before this update can lack a measurement the displayed page requests. When Rust reports MissingReply, the runner calls the Swift recorder with `drawing-hosts BUNDLE FILE` to collect a fresh projection with the viewport published. It replays the original commands from checkpoint zero, matching the exact call arguments and comparing all pixels against the same Swift capture. The result retains the first error in `projectionError`. A missing reply on this second pass remains unavailable.
 
@@ -26,6 +26,8 @@ Each native frame is LPX1 followed by four little-endian u32 fields giving the z
 Run first_causes.py RESULTS.jsonl FIRST-CAUSES.tsv after a complete comparison. Each recorded page that failed to match contributes once, at the earliest observed failing checkpoint across the two backing scales. Named picture and hosted-slot errors retain their names in RESULTS.jsonl. Pixel differences include the topmost recorded Swift drawing operation whose bounding rectangle contains the sample, when available. This locates the difference in the reference projection. Overlapping operations, transforms and masks can affect which operation produced the final color.
 
 ## Hosted media
+
+Run `python3 -B rust/runtime-proof/check_hosted_resize.py SWIFT_RECORDER NATIVE_RECORDER` to check requested sizes, padding and sampling during a resize. The test supplies stripes at the two layout sizes and checks every intermediate checkpoint on both scales. It is separate from the page corpus.
 
 With a Telegram checkout, the runner supplies Resources/tgs to both captures. Set LOOM_PROOF_SLOT_ROOT to the equivalent directory for a standalone checkout. The generated layout scenarios use the desktop benchmark’s sticker and emoji frames. Both hosts use the recorded clock. An undecodable bundled animation fails the capture.
 

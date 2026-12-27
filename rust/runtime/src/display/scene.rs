@@ -127,6 +127,7 @@ pub struct Scene {
     voices: Map<InstanceId, Box<super::voice_blob::Motion>>,
     voice_serial: u64,
     meters: Map<InstanceId, super::radial::Motion>,
+    bars: Map<InstanceId, super::linear_bar::Motion>,
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
@@ -247,6 +248,10 @@ pub(super) struct Pen<'a> {
 }
 
 impl Pen<'_> {
+    pub(super) fn bar(&mut self, id: InstanceId) -> &mut super::linear_bar::Motion {
+        self.into.bars.entry(id).or_default()
+    }
+
     pub(super) fn scrubber(&mut self, part: super::linear_bar::Scrubber, frame: Frame) {
         self.into.scrubbers.insert(self.element, part);
         self.put(Step::Content(Op::Picture { frame, radius: 0. }));
@@ -514,6 +519,7 @@ impl PageLayout {
         into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
         into.pies.retain(|_, p| std::mem::take(&mut p.drawn));
         into.voices.retain(|_, voice| std::mem::take(&mut voice.drawn));
+        into.bars.retain(|_, bar| std::mem::take(&mut bar.drawn));
         into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
@@ -1151,20 +1157,14 @@ impl Traversal<'_> {
         };
         let inner = Scope { pinned: pin.as_ref().map_or(scope.pinned, |(views, _)| views), ..scope };
         let pages = if scope.presenting { self.layout.tree.attached_slides(e) } else { None };
-        let children = match &pages {
-            Some((ids, len)) => &ids[..*len],
-            None => self.layout.tree.children(e),
+        let first = into.order.len();
+        let copied = pages.is_some() || self.is_layered(e);
+        let count = if copied {
+            self.stack_children(e, pages.as_ref().map(|(ids, len)| &ids[..*len]), &mut into.order);
+            into.order.len() - first
+        } else {
+            self.layout.tree.children(e).len()
         };
-        let depth = |e: u32| self.paints[e as usize].depth;
-        let (first, count) = (into.order.len(), children.len());
-        let layered = children.iter().any(|&child| depth(child) != 0.0);
-        let copied = layered || pages.is_some();
-        if copied {
-            into.order.extend_from_slice(children);
-        }
-        if layered {
-            into.order[first..].sort_by(|&a, &b| depth(a).total_cmp(&depth(b)));
-        }
         for at in 0..count {
             let child =
                 if copied { into.order[first + at] } else { self.layout.tree.children(e)[at] };
@@ -1559,7 +1559,11 @@ impl PageLayout {
             return toggle.draw(super::list::inset(frame, self.insets(e)), place, paint, &self.theme, pen);
         }
         if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider.as_ref()) {
-            return slider.draw(frame, self.insets(e), grid, paint, &self.theme, pen);
+            let motion = self.movers.loops().filter(|_| slider.is_linear()).map(|time| {
+                let curve = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                super::linear_bar::Animation { id: self.identity(e), time, curve, target: self.layout.tree.n(e).frame }
+            });
+            return slider.draw(frame, self.insets(e), grid, paint, &self.theme, motion, pen);
         }
         if kind == Kind::CodeField {
             let count = self.layout.tree.style(e).columns.max(1);

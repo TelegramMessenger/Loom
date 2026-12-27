@@ -93,7 +93,7 @@ let package = Package(
         .target(name: "LoomServiceSandbox", linkerSettings: [.linkedFramework("Security")]),
         .target(name: "LoomAssetCore", dependencies: ["CLoomBridge", "LoomAssetWire", "LoomBridge", "LoomWireBytes"], linkerSettings: [.linkedLibrary("z", .when(platforms: [.macOS]))]),
         .target(name: "LoomAssetServer", dependencies: ["LoomAssetCore", "LoomAssetWire", "LoomServiceSandbox"]),
-        .target(name: "LoomCMSVerifierServer", dependencies: ["LoomAssetWire", "LoomServiceSandbox", "LoomWireBytes"]),
+        .target(name: "LoomCMSVerifierServer", dependencies: ["CLoomBridge", "LoomAssetWire", "LoomBridge", "LoomServiceSandbox"]),
         .target(name: "LoomModelPayload", dependencies: ["LoomSIMD", "LoomWireBytes"]),
         .target(name: "Loom3D", dependencies: ["LoomWireBytes", "LoomSIMD", "LoomGeometry", "LoomCore", "LoomUI", "Loom3DPhysics", "LoomModelPayload", "LoomDeformables", "LoomGame"]),
         .target(name: "LoomGLTF", dependencies: ["LoomSIMD", "LoomModelPayload", "LoomWireBytes"]),
@@ -175,7 +175,7 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     #if os(Linux) || os(Windows)
     package.targets.append(.executableTarget(name: "loomc", dependencies: ["LoomTools", "LoomFuzz", "LoomLanguageServer"], linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:16777216"], .when(platforms: [.windows]))]))
     package.products.append(.executable(name: "loomc", targets: ["loomc"]))
-    package.targets.append(.target(name: "LoomCMSVerifierServer", dependencies: ["LoomAssetWire", "LoomWireBytes"], exclude: ["CMSVerifier.swift"]))
+    package.targets.append(.target(name: "LoomCMSVerifierServer", dependencies: ["CLoomBridge", "LoomAssetWire", "LoomBridge"], exclude: ["CMSVerifier.swift"]))
     package.products.append(.library(name: "LoomCMSVerifierServer", targets: ["LoomCMSVerifierServer"]))
     package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire", "LoomCMSVerifierServer", "LoomWireBytes"],
                                        exclude: ["AssetServiceTests.swift", "CMSSignerRecordTests.swift", "CMSDecoderComparisonTests.swift"]))

@@ -3180,6 +3180,7 @@ dependencies = [
  "loom-render",
  "loom-runtime",
  "loom-shader-program",
+ "loom-signatures",
  "loom-spelling",
  "loom-svg",
  "loom-text-tools",
@@ -3362,6 +3363,13 @@ name = "loom-shader-program"
 version = "0.1.0"
 dependencies = [
  "loom-strings",
+]
+
+[[package]]
+name = "loom-signatures"
+version = "0.1.0"
+dependencies = [
+ "loom-wire-bytes",
 ]
 
 [[package]]

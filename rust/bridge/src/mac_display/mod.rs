@@ -82,6 +82,7 @@ type Key = (u64, u32, u32);
 #[derive(Default)]
 struct Tree {
     keys: HashMap<Key, u64>,
+    underlays: std::collections::HashSet<(u64, u64)>,
     nodes: Vec<(u64, Node)>,
 }
 #[derive(Default)]
@@ -328,6 +329,8 @@ impl Presenter {
         let mut groups = vec![(scene.commands.len(), 0usize)];
         let mut occurrences = HashMap::new();
         let mut stencil_starts = HashMap::new();
+        let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
+        let mut first_child = HashMap::new();
         let mut clip_fill = None;
         let mut clip_borders = std::collections::HashSet::new();
         let mut toggle_shadow = None;
@@ -1002,7 +1005,28 @@ impl Presenter {
             if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
                 owner.style.args[0] += 1.;
             }
-            owner.children.push(id);
+            let mut ancestor = item.parent;
+            while let Some(container) = ancestor {
+                let std::collections::hash_map::Entry::Vacant(start) = first_child.entry((parent, container)) else {
+                    break;
+                };
+                start.insert((owner.children.len(), node.identity));
+                ancestor = s.session.instances().get(container as usize)?.parent;
+            }
+            const BORDER_SIDES: u16 = 110;
+            if matches!(cmd.step, Step::Fill { .. })
+                && let Some((index, child)) = first_child.get_mut(&(parent, cmd.instance))
+                && (initial || self.previous.underlays.contains(&(node.identity, *child)))
+                && item.properties.slice(s.session.properties())?.iter().any(|p| {
+                    p.key == BORDER_SIDES && p.action.is_none() && p.value != Value::Null
+                })
+            {
+                tree.underlays.insert((node.identity, *child));
+                owner.children.insert(*index, id);
+                *index += 1;
+            } else {
+                owner.children.push(id);
+            }
             if let Some(end) = end {
                 groups.push((end, tree.nodes.len()));
             }

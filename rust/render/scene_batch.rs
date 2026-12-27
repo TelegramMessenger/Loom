@@ -980,7 +980,10 @@ impl Painter<'_> {
                     )
                     && let Step::Shade { shell, .. } = command.step
                 {
-                    return clipped(batch, canvas, shape(shell), |batch| {
+                    let scale = stage(|s| f64::from(s.scale));
+                    let mut clip = shape(shell);
+                    clip.frame = Edges::frame(canvas.t.bounds(clip.frame)).device(scale, false).points(scale);
+                    return clipped(batch, Canvas { t: Affine::IDENTITY, ..canvas }, clip, |batch| {
                         Self::path_mask(batch, canvas, bounds, operand, &found, Some(brush))
                     });
                 }

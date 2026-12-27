@@ -19,6 +19,7 @@ loom-physics-2d = { path = "../physics-2d" }
 loom-physics-ffi = { path = "../physics-ffi" }
 loom-regex = { path = "../regex" }
 loom-pixels = { path = "../pixels" }
+loom-signatures = { path = "../signatures" }
 loom-spelling = { path = "../spelling" }
 loom-runtime = { path = "../runtime" }
 loom-render = { path = "../render" }

@@ -22,12 +22,10 @@ fn main() -> Result<(), String> {
         .ok_or("invalid scale")?;
     let background = std::env::var_os("LOOM_PROOF_WHITE_HOST").map(|_| 0xffffffff);
     let audit = std::env::var("LOOM_PROOF_SLOT_AUDIT").as_deref() == Ok("1");
-    let mut window = None;
     let mut page = NativePage::default();
     let _fonts = Capture::open(1., 1., scale as f32).map_err(|e| format!("open: {e:?}"))?;
     let mut measure = DesktopMeasurer::new(scale.into());
     measure.proof(false);
-    let mut viewport = None;
     let mut out = io::stdout().lock();
     session::project::replay(
         Path::new(bundle),
@@ -37,14 +35,9 @@ fn main() -> Result<(), String> {
         &mut measure,
         Some(DesktopMeasurer::proof_image_size),
         Some(&mut |step, size, snapshot| {
-            if viewport != Some(size) {
-                window = Some(
-                    Capture::open_on(size.width as f32, size.height as f32, scale as f32, background)
-                        .map_err(|e| format!("open: {e:?}"))?,
-                );
-                viewport = Some(size);
-            }
-            let capture = window.as_mut().ok_or("no capture surface")?;
+            let mut capture = Capture::open_on(
+                size.width as f32, size.height as f32, scale as f32, background,
+            ).map_err(|e| format!("frame {step}: open: {e:?}"))?;
             let mut unbound = |name: &str| {
                 if !audit || name.starts_with("lottie:") || name.len() > 4096 {
                     return Err(format!("hosted slot {name}"));

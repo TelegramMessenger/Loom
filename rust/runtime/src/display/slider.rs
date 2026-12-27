@@ -25,6 +25,10 @@ pub(super) struct Slider {
 }
 
 impl Slider {
+    pub(super) fn is_linear(&self) -> bool {
+        self.bar.is_some()
+    }
+
     pub(super) fn read(
         values: Values<'_>,
         props: &[EvaluatedProperty],
@@ -97,6 +101,7 @@ impl Slider {
         grid: Grid,
         paint: &Paint,
         theme: &Theme,
+        motion: Option<super::linear_bar::Animation>,
         pen: &mut Pen<'_>,
     ) {
         if let (Some(bar), Form::Line(height)) = (&self.bar, self.form) {
@@ -108,6 +113,7 @@ impl Slider {
                 grid,
                 paint,
                 theme,
+                motion,
                 pen,
             );
         }

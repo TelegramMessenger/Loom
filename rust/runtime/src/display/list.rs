@@ -867,17 +867,9 @@ impl PageLayout {
         };
         let pages = if into.presenting { self.layout.tree.attached_slides(e) } else { None };
         let first = into.order.len();
-        if let Some((ids, len)) = pages {
-            into.order.extend_from_slice(&ids[..len]);
-        } else if layered {
-            into.order.extend_from_slice(self.layout.tree.children(e));
-        }
-        if layered {
-            let depth = |e: u32| self.paints[e as usize].depth;
-            into.order[first..].sort_by(|&a, &b| depth(a).total_cmp(&depth(b)));
-        }
-        let seen = if let Some((_, len)) = pages {
-            0..len
+        let seen = if layered || pages.is_some() {
+            self.stack_children(e, pages.as_ref().map(|(ids, len)| &ids[..*len]), &mut into.order);
+            0..into.order.len() - first
         } else if ordered {
             self.in_view(e, inner.view)
         } else {
@@ -951,9 +943,42 @@ impl PageLayout {
         })
     }
 
-    fn is_layered(&self, e: u32) -> bool {
-        let children = self.layout.tree.children(e);
-        children.iter().any(|&child| self.paints[child as usize].depth != 0.0)
+    pub(super) fn is_layered(&self, e: u32) -> bool {
+        self.has_raised_child(e, 0)
+    }
+
+    fn has_raised_child(&self, e: u32, level: usize) -> bool {
+        let tree = &self.layout.tree;
+        level < MAX_DEPTH && tree.children(e).iter().any(|&child| {
+            self.paints[child as usize].depth != 0.0
+                || tree.n(child).kind.transparent() && self.has_raised_child(child, level + 1)
+        })
+    }
+
+    fn gather_children(&self, e: u32, level: usize, order: &mut Vec<u32>) {
+        let tree = &self.layout.tree;
+        for &child in tree.children(e) {
+            if level < MAX_DEPTH && tree.n(child).kind.transparent() && self.paints[child as usize].depth == 0.0 {
+                if !tree.style(child).has(flag::HIDDEN) {
+                    self.gather_children(child, level + 1, order);
+                }
+            } else {
+                order.push(child);
+            }
+        }
+    }
+
+    pub(super) fn stack_children(&self, e: u32, pages: Option<&[u32]>, order: &mut Vec<u32>) {
+        let first = order.len();
+        if let Some(pages) = pages {
+            order.extend_from_slice(pages);
+        } else {
+            self.gather_children(e, 0, order);
+        }
+        order[first..].sort_by(|&a, &b| {
+            let depth = |id: u32| self.paints[id as usize].depth;
+            depth(a).partial_cmp(&depth(b)).unwrap_or(std::cmp::Ordering::Equal)
+        });
     }
 
     pub(crate) fn repaint(&mut self, e: u32) {

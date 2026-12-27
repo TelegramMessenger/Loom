@@ -78,6 +78,7 @@ fn linear_track_clips_load_preview_and_progress_at_device_scale() {
                 ..Default::default()
             },
             &theme,
+            None,
             &mut pen,
         );
         let [clip, track, loaded, range, preview, progress] = scene.commands.as_slice() else {

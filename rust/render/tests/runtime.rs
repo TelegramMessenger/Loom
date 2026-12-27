@@ -1263,9 +1263,24 @@ Scene3D(gravity: [0,-10,0]) {
     }
 }
 
+fn drawing_document(source: &str) -> Vec<u8> {
+    use loom_compiler::{Options, libraries::Libraries};
+    loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    ).unwrap().document.encoded().unwrap()
+}
+
 #[test]
 fn nested_pager_returns_to_the_selection_after_a_raw_scroll() {
-    use loom_compiler::{Options, libraries::Libraries};
     use loom_runtime::layout::tree::Kind;
     for (container, expected) in [("Pager(selection: $page)", 0.), ("ScrollView(.horizontal)", 240.)] {
         let source = format!(r#"
@@ -1277,18 +1292,7 @@ VStack {{
     }}.frame(width: 320, height: 80)
 }}
 "#);
-        let bytes = loom_compiler::compile(
-            &source,
-            &Options {
-                trust: loom_compiler::Trust::App,
-                prelude: None,
-                libraries: &Libraries::standard(),
-                resolver: None,
-                source_id: None,
-                lints: false,
-                pixels: false,
-            },
-        ).unwrap().document.encoded().unwrap();
+        let bytes = drawing_document(&source);
         let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
         let mut page = PageLayout::default();
         let size = Size { width: 320., height: 160. };
@@ -1298,4 +1302,37 @@ VStack {{
         page.show(&mut session, &mut Lines, size).unwrap();
         assert_eq!(page.layout.offset(element).x, expected, "{container}");
     }
+}
+
+#[test]
+fn raised_children_in_loops_share_their_parents_stacking_order() {
+    use loom_runtime::{display::{Scene, Step}, layout::tree::Kind};
+    let bytes = drawing_document(r#"
+ZStack {
+    for i in [3, 1, 2] key i {
+        if i > 0 {
+            Rect().background(.white).frame(width: 10 + i, height: 20).zIndex(i)
+        }
+    }
+    Rect().background(.white).frame(width: 20, height: 20).zIndex(2)
+    Rect().background(.white).frame(width: 30, height: 20)
+}
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let size = Size { width: 100., height: 100. };
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut display = Display::default();
+    page.display(size, Grid::default(), &mut display);
+    let widths = display.layers.iter()
+        .filter(|layer| page.layout.n(layer.element).kind == Kind::Rect)
+        .map(|layer| layer.frame.width).collect::<Vec<_>>();
+    assert_eq!(widths, [30., 11., 12., 20., 13.]);
+    let mut scene = Scene::default();
+    page.scene(size, Grid::default(), &mut scene);
+    let fills = scene.commands.iter().filter_map(|command| match command.step {
+        Step::Fill { shell, .. } => Some(shell.frame.width),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!(fills, widths);
 }
