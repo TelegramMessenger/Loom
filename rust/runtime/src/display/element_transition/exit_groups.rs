@@ -3,7 +3,7 @@ use crate::display::{
     ExitOpacity, Op, Rgba, Turn,
     affine::Affine,
     keyframes::{Channel, ExitScale, Playing},
-    motion::ExitGeometry,
+    motion::{ExitGeometry, Track},
 };
 use crate::{
     display::{Command, Effect, Step},
@@ -40,7 +40,7 @@ struct Place {
 pub struct Source {
     pub scope: usize,
     scale: Option<ExitScale>,
-    geometry: Option<Box<ExitPlacement>>,
+    motion: Option<ExitMotion>,
     host: Host,
     parent: Host,
     parent_origin: [f64; 2],
@@ -53,6 +53,16 @@ pub struct Source {
     frame: Frame,
     departure: Arc<Departure>,
     row: Option<Row>,
+}
+
+enum ExitMotion {
+    Geometry(Box<ExitPlacement>),
+    Translation(Box<Translation>),
+}
+
+struct Translation {
+    center: Track<[f64; 2]>,
+    from: [f64; 2],
 }
 
 struct ExitPlacement {
@@ -150,7 +160,7 @@ struct Active {
     sinks: bool,
     host: Host,
     scale: Option<ExitScale>,
-    geometry: Option<Box<ExitPlacement>>,
+    motion: Option<ExitMotion>,
     parent: Host,
     origin: [f64; 2],
     followers: Followers,
@@ -488,7 +498,7 @@ impl ExitGroups {
                 sinks: source.departure.sinks,
                 host: source.host,
                 scale: source.scale.take(),
-                geometry: source.geometry.take(),
+                motion: source.motion.take(),
                 parent: source.parent,
                 origin,
                 followers: followers(&places, source),
@@ -520,10 +530,20 @@ impl ExitGroups {
                             pose.offset.x += current[0] - active.origin[0];
                             pose.offset.y += current[1] - active.origin[1];
                         }
+                        let geometry = match &active.motion {
+                            Some(ExitMotion::Geometry(placement)) => placement.sample(now),
+                            Some(ExitMotion::Translation(translation)) => {
+                                let [x, y] = translation.center.value(now);
+                                pose.offset.x += x - translation.from[0];
+                                pose.offset.y += y - translation.from[1];
+                                None
+                            }
+                            None => None,
+                        };
                         self.samples.push(Sample {
                             host: active.host.map(|(e, _)| e),
                             zoom: active.scale.as_ref().and_then(|scale| scale.sample(now)),
-                            geometry: active.geometry.as_ref().and_then(|geometry| geometry.sample(now)),
+                            geometry,
                             time: now,
                             id,
                             frame: active.frame,
@@ -670,9 +690,18 @@ impl ExitGroups {
         let parent_origin = parent.map_or([0.; 2], |(parent, _)| page.content_origin(parent, true));
         let frame = page.shown_frame(element);
         let steps = commands.get(range.clone())?;
+        let motion = if let Some(placement) = page.exit_geometry(element, frame, steps, &departure) {
+            Some(ExitMotion::Geometry(placement))
+        } else if let Some(center) = page.movers.moving_center(element)
+            && page.matching.arriving_frame(element).is_none()
+        {
+            Some(ExitMotion::Translation(Box::new(Translation { center, from: center.value(now) })))
+        } else {
+            None
+        };
         self.sources.push(Source {
             scale: page.exit_scale(steps.first()?, element, now),
-            geometry: page.exit_geometry(element, frame, steps, &departure),
+            motion,
             scope,
             host,
             parent,

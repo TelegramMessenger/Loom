@@ -394,6 +394,41 @@ fn an_animated_removal_fades_below_the_neighbour_that_follows_it() {
 }
 
 #[test]
+fn an_element_removed_while_it_moves_finishes_its_way() {
+    let data = bytes(include_str!("fixtures/leaving-strip.txt").trim_end());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    let size = Size { width: 1800.0, height: 1360.0 };
+    let mut draw = |session: &mut Session<'_>, frame: u32| {
+        page.show(session, &mut Cells, size).unwrap();
+        page.scene_at(Stage::at(1.0 + f64::from(frame) / 60.0), size, Grid::default(), &mut scene);
+        let left = |exit: &loom_runtime::display::ExitSample| {
+            let frame = exit.geometry.map_or(exit.frame, |geometry| geometry.frame);
+            (frame.x + exit.pose.offset.x).round()
+        };
+        scene.exits.samples.iter().map(left).collect::<Vec<_>>()
+    };
+    let turn = |session: &mut Session<'_>, name: &str, to: i64| {
+        session.step(&[Event::Handler(name, &[Input::Int(to)])]).unwrap();
+    };
+    draw(&mut session, 0);
+    turn(&mut session, "show", 6);
+    for frame in 0..=26 {
+        assert!(draw(&mut session, frame).is_empty());
+    }
+    turn(&mut session, "turn", 11);
+    for frame in 26..=32 {
+        assert!(draw(&mut session, frame).is_empty());
+    }
+    turn(&mut session, "turn", 12);
+    assert_eq!(draw(&mut session, 32), [746.0]);
+    assert_eq!(draw(&mut session, 33), [729.0]);
+    assert_eq!(draw(&mut session, 38), [683.0]);
+    assert_eq!(draw(&mut session, 43), [683.0]);
+    assert!(draw(&mut session, 45).is_empty());
+}
+
+#[test]
 fn a_removed_row_fades_out_and_a_row_out_of_sight_does_not() {
     let data = bytes(include_str!("fixtures/leaving-rows.txt").trim_end());
     for (handler, leaving) in [("clear", 1), ("grow", 0)] {

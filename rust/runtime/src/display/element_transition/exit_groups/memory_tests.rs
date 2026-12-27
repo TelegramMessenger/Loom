@@ -205,6 +205,7 @@ fn a_departing_group_keeps_moving_to_its_last_layout_frame() {
     shown.draw(1.2);
     let sample = shown.scene.exits.samples.iter().find(|sample| sample.id == id).unwrap();
     let geometry = sample.geometry.unwrap();
+    assert_eq!(sample.pose.offset.x, 0.);
     assert!(geometry.frame.x > captured.x && geometry.frame.x < captured.x + 40.);
     assert!((geometry.delta.tx - (geometry.frame.x - captured.x)).abs() < 1e-9);
 }

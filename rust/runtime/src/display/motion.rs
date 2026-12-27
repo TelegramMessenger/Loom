@@ -591,6 +591,11 @@ impl Movers {
         playing.has(|c| c == channel).then(|| playing.clone())
     }
 
+    pub(super) fn moving_center(&self, e: u32) -> Option<Track<[f64; 2]>> {
+        let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
+        motion.center.runs().then_some(motion.center)
+    }
+
     pub(super) fn exit_geometry(&self, e: u32, traits: &Traits) -> Option<ExitGeometry> {
         let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
         let straight = |turn: Turn| turn.angle == 0. && turn.scale.into_iter().all(|v| v.is_finite() && v > 0.);
