@@ -11,10 +11,20 @@ parser = argparse.ArgumentParser()
 parser.add_argument("out", type=Path)
 parser.add_argument("--swift-tree", type=Path, default=Path(__file__).resolve().parents[2])
 parser.add_argument("--target")
+parser.add_argument("--border", action="store_true", help="build the reader of this tree, which goes through rust/bridge, instead of the old Swift reader")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(exist_ok=True, parents=True)
 src = args.swift_tree.resolve() / "Sources"
+reader = src / "LoomAsepriteImport"
+OLD = "5b47eb369"
+if not args.border and not (reader / "Blending.swift").exists():
+    old = out / "old"
+    reader = old / "Sources/LoomAsepriteImport"
+    if not reader.exists():
+        old.mkdir(exist_ok=True)
+        archive = subprocess.run(["git", "-C", args.swift_tree.resolve(), "archive", OLD, "Sources/LoomAsepriteImport"], check=True, capture_output=True).stdout
+        subprocess.run(["tar", "-x", "-C", old], input=archive, check=True)
 fuzz = (src / "LoomFuzz/Fuzz.swift").read_text()
 ase = (src / "LoomFuzz/FuzzAseprite.swift").read_text()
 rng = fuzz[fuzz.index("public struct LoomFuzzRng"):fuzz.index("public enum LoomFuzz")]
@@ -109,5 +119,5 @@ for module, files in [("LoomWireBytes",["LoomInflater.swift","ByteWords.swift","
     subprocess.run([*swift,"-parse-as-library","-whole-module-optimization","-emit-object","-emit-module","-module-name",module,
                     "-emit-module-path",out/(module+".swiftmodule"),*[src/module/f for f in files],"-o",obj],check=True,cwd=out)
     objects.append(obj)
-subprocess.run([*swift,*sorted((src/"LoomAsepriteImport").glob("*.swift")),out/"main.swift",*objects,
+subprocess.run([*swift,*sorted(reader.glob("*.swift")),out/"main.swift",*objects,
                 "-o",out/("swift-reference.exe" if os.name=="nt" else "swift-reference")],check=True,cwd=out)

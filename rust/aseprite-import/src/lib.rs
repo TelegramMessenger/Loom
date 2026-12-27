@@ -129,7 +129,9 @@ impl<'a> Reader<'a> {
     }
     fn string(&mut self) -> Result<&'a str> {
         let len = self.short()? as usize;
-        std::str::from_utf8(self.take(len)?).map_err(|_| "aseprite string is not UTF-8".into())
+        let text = std::str::from_utf8(self.take(len)?)
+            .map_err(|_| String::from("aseprite string is not UTF-8"))?;
+        Ok(text.strip_prefix('\u{feff}').unwrap_or(text))
     }
     fn rect(&mut self) -> Result<[i32; 4]> {
         let x = self.word()? as i32;

@@ -3,7 +3,7 @@
 use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
 use crate::terrain_particles as scene;
 use crate::{
-    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d,
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, aseprite,
     asset_values::{self, LoomAssetLimits},
     charts, clock, find, free, glass,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
@@ -4940,6 +4940,37 @@ extern "C" fn loom_glass_program(
     guard(FAILED_ANSWER, || {
         lend(words, count, |words| {
             lend(pixels, length, |pixels| glass::build(words, pixels))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_aseprite_read(source: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(source, length, aseprite::read))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_aseprite_frames(source: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(source, length, aseprite::compose))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_aseprite_frame(id: u64, index: usize, pixels: *mut u8, length: usize) -> bool {
+    guard(false, || {
+        lend_written(pixels, length, |pixels| aseprite::frame(id, index, pixels))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_aseprite_sheet(
+    source: *const u8,
+    length: usize,
+    numbers: *const u64,
+    count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(source, length, |source| {
+            lend(numbers, count, |numbers| aseprite::pack(source, numbers))
         })
     })
 }

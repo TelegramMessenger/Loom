@@ -39,6 +39,7 @@ version = "0.1.0"
 dependencies = [
  "loom-animation-clock",
  "loom-ascii-3d",
+ "loom-aseprite-import",
  "loom-asset-values",
  "loom-audio-mixer",
  "loom-charts",

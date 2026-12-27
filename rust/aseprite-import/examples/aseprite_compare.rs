@@ -121,8 +121,8 @@ impl Output {
                     s.frame_width,
                     s.frame_height,
                     s.columns,
-                    s.margin,
-                    s.spacing,
+                    s.margin as usize,
+                    s.spacing as usize,
                     s.palette.len(),
                 ]);
                 for color in s.palette {

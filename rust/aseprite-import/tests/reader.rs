@@ -50,14 +50,42 @@ fn sizes_are_checked_before_allocation() {
             ..Layout::default()
         },
         Layout {
-            spacing: usize::MAX,
+            spacing: isize::MAX,
             ..Layout::default()
         },
         Layout {
-            margin: usize::MAX,
+            margin: isize::MAX,
             ..Layout::default()
         },
     ] {
         assert!(doc.make_sprite_sheet("x", layout).is_err());
+    }
+}
+
+#[test]
+fn one_byte_order_mark_in_front_of_a_name_is_dropped() {
+    for (written, read) in [
+        ("\u{feff}n", "n"),
+        ("n\u{feff}m", "n\u{feff}m"),
+        ("\u{feff}\u{feff}n", "\u{feff}n"),
+        ("\u{feff}", ""),
+    ] {
+        let mut chunk = vec![0; 18];
+        chunk[0] = 1;
+        chunk[16..18].copy_from_slice(&(written.len() as u16).to_le_bytes());
+        chunk[12] = 255;
+        chunk.extend(written.as_bytes());
+        let mut file = TAGS[..128].to_vec();
+        file[6..8].copy_from_slice(&1u16.to_le_bytes());
+        let size = 16 + 6 + chunk.len();
+        file.extend((size as u32).to_le_bytes());
+        file.extend(0xf1fau16.to_le_bytes());
+        file.extend([1, 0, 100, 0, 0, 0, 1, 0, 0, 0]);
+        file.extend((chunk.len() as u32 + 6).to_le_bytes());
+        file.extend(0x2004u16.to_le_bytes());
+        file.extend(chunk);
+        let whole = file.len() as u32;
+        file[..4].copy_from_slice(&whole.to_le_bytes());
+        assert_eq!(parse(&file).unwrap().layers()[0].name, read);
     }
 }

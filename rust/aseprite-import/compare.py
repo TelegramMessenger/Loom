@@ -22,6 +22,7 @@ out = args.out.resolve()
 pkg = Path(__file__).resolve().parent
 suffix = ".exe" if os.name=="nt" else ""
 swift = out/("swift-reference"+suffix)
+border = out/"border"/("swift-reference"+suffix)
 rust = out/"target/release/examples"/("aseprite_compare"+suffix)
 if not args.replay:
     subprocess.run(["cargo","build","-j","6","--release","--manifest-path",pkg/"Cargo.toml","--example","aseprite_compare","--target-dir",out/"target"],check=True)
@@ -29,6 +30,7 @@ else:
     rust = out/("rust-reference"+suffix)
 archive = gzip.open(args.save_inputs,"wb") if args.save_inputs else None
 compared = accepted = 0
+print("through the border too" if border.exists() else "no border program in the folder: the crate alone")
 
 def compare(inputs):
     global compared, accepted
@@ -43,6 +45,9 @@ def compare(inputs):
         raise
     if len(reference)!=len(inputs):
         raise RuntimeError("incomplete Swift result")
+    if border.exists() and subprocess.check_output([border],input=rows).splitlines()!=reference:
+        (out/"failed-batch.txt").write_bytes(rows)
+        raise SystemExit(f"the border differs from the old Swift reader after case {compared}, batch saved in {out}")
     offset = 0
     for data, row in zip(inputs,reference):
         size, = struct.unpack_from("<Q",candidate,offset)
@@ -103,6 +108,17 @@ def fixtures():
             half = bytes(16*depth//8)+groups.randbytes(16*depth//8)
             layers = [layer(b"one",1,opacity=200),layer(b"a",level=1),layer(b"two",1,blend=mode,opacity=113),layer(b"b",level=1)]
             yield animation([layers+[cel(1,full),cel(3,half)],[cel(3,half[::-1])]],depth)
+    mark = b"\xef\xbb\xbf"
+    def tag(name, to):
+        return chunk(0x2018,struct.pack("<H8xHHBH10xH",1,0,to,0,0,len(name))+name)
+    def named(name, count=2):
+        return chunk(0x2022,struct.pack("<IIIH",count,0,0,len(name))+name+bytes(20*count))
+    for name in (mark, mark+b"n", b"n"+mark+b"m", mark+mark+b"n", mark+mark, b"n"+mark):
+        yield document([layer(name),cel(0,bytes(128))])
+        yield document([layer(name),cel(0,bytes(128)),tag(name,0)])
+        yield document([layer(b"a"),cel(0,bytes(128)),tag(name,5)])
+        yield document([layer(b"a"),cel(0,bytes(128)),named(name)])
+        yield document([named(name),named(b"other",3),named(name,1),named(b"",2),named(b"",1)])
     for n in (0,1,2,3,4,4096,4097,0xffffffff):
         yield document([chunk(0x2022,struct.pack("<IIIH",n,3,0,1)+b"s"+bytes(44))])
 

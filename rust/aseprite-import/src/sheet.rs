@@ -6,8 +6,8 @@ pub struct Layout {
     pub columns: Option<usize>,
     pub frame_width: Option<usize>,
     pub frame_height: Option<usize>,
-    pub margin: usize,
-    pub spacing: usize,
+    pub margin: isize,
+    pub spacing: isize,
 }
 #[derive(Debug)]
 pub struct Clip {
@@ -25,8 +25,8 @@ pub struct Sheet {
     pub frame_width: usize,
     pub frame_height: usize,
     pub columns: usize,
-    pub margin: usize,
-    pub spacing: usize,
+    pub margin: isize,
+    pub spacing: isize,
     pub palette: Vec<u32>,
     pub indices: Vec<u8>,
     pub clips: Vec<Clip>,
@@ -158,9 +158,10 @@ impl Document<'_> {
             margin, spacing, ..
         } = layout;
         let dimension = |n: usize, size: usize| {
+            let n = isize::try_from(n).ok()?;
             margin
                 .checked_mul(2)?
-                .checked_add(n.checked_mul(size)?)?
+                .checked_add(n.checked_mul(size as isize)?)?
                 .checked_add((n - 1).checked_mul(spacing)?)
         };
         let width = dimension(columns, fw).ok_or("aseprite atlas size overflows")?;
@@ -170,14 +171,22 @@ impl Document<'_> {
                 "aseprite atlas is {width} by {height}, pixel art is limited to 512"
             ));
         }
+        let refused = || format!("aseprite atlas of {width} by {height} is refused");
+        let width = usize::try_from(width).map_err(|_| refused())?;
+        let height = usize::try_from(height).map_err(|_| refused())?;
+        let mut outside = false;
         let mut indices = vec![0; width * height];
         let mut colors = HashMap::new();
         let mut cache = [(0u32, 0usize); 512];
         self.compose_frames(|frame, canvas| {
             let col = frame % columns;
             let row = frame / columns;
-            let ox = margin + col * fw + col * spacing;
-            let oy = margin + row * fh + row * spacing;
+            let step = |n: usize, size: usize| {
+                (n as isize)
+                    .saturating_mul((size as isize).saturating_add(spacing))
+                    .saturating_add(margin)
+            };
+            let (ox, oy) = (step(col, fw), step(row, fh));
             for (y, src) in canvas.chunks_exact(self.width).enumerate() {
                 for (x, &color) in src.iter().enumerate() {
                     if color & 255 == 0 {
@@ -190,11 +199,22 @@ impl Document<'_> {
                     }
                     let id = slot.1;
                     if id <= 60 && x < fw && y < fh {
-                        indices[(y + oy) * width + x + ox] = id as u8
+                        let place = (y as isize)
+                            .saturating_add(oy)
+                            .saturating_mul(width as isize)
+                            .saturating_add(ox)
+                            .saturating_add(x as isize);
+                        match usize::try_from(place).ok().and_then(|p| indices.get_mut(p)) {
+                            Some(index) => *index = id as u8,
+                            None => outside = true,
+                        }
                     }
                 }
             }
         })?;
+        if outside {
+            return Err(format!("aseprite atlas of {width} by {height} is refused"));
+        }
         if colors.len() > 60 {
             return Err(format!(
                 "aseprite sprite has {} colours, limit 60 — flatten the art or reduce the palette",
