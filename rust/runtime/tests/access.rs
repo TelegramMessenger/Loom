@@ -222,6 +222,12 @@ fn a_focused_control_belongs_to_the_outer_row_that_holds_it() {
     }
 }
 
+fn sent_by_return(page: &mut Page<'_>, surface: Surface) -> usize {
+    let key = TimedInput { time: 0., event: Input::Key("return") };
+    page.step_inputs(&[], &[key], surface, &mut Lines, |_, _, _| Tap::default()).unwrap();
+    page.snapshot().unwrap().session.effects().len()
+}
+
 #[test]
 fn a_focused_control_of_an_alternative_that_no_longer_fits_leaves_the_row() {
     let data = compiled(ROW_WITH_ALTERNATIVES);
@@ -232,6 +238,7 @@ fn a_focused_control_of_an_alternative_that_no_longer_fits_leaves_the_row() {
     assert_eq!(heard(&page), (["Anna", "Accept", "Last"].map(String::from).to_vec(), vec![1]));
     page.step(&[], &[], wide(200.), &mut Lines).unwrap();
     assert_eq!(heard(&page), (["Anna", "Last"].map(String::from).to_vec(), vec![]));
+    assert_eq!(sent_by_return(&mut page, wide(200.)), 0);
     assert_eq!(pressed(&mut page, 0), ["row"]);
 }
 
@@ -246,6 +253,7 @@ fn a_focused_control_of_a_page_that_is_turned_away_leaves_the_row() {
     page.step(&[Event::Set(SlotId(0), Given::Int(1))], &[], still(1.), &mut Lines).unwrap();
     page.step(&[], &[], still(2.), &mut Lines).unwrap();
     assert_eq!(heard(&page), (["Anna", "Last"].map(String::from).to_vec(), vec![]));
+    assert_eq!(sent_by_return(&mut page, still(3.)), 0);
     assert_eq!(pressed(&mut page, 0), ["row"]);
 }
 
