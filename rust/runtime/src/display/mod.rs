@@ -96,6 +96,7 @@ mod sparks;
 mod media_dust;
 pub use media_dust::Speck;
 mod shader;
+mod shader_glide;
 mod shimmer;
 mod space;
 mod theme;

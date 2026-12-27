@@ -1536,6 +1536,12 @@ impl Traversal<'_> {
         self.movers.updates.scrolled
     }
 
+    fn leave_shader(&mut self, e: u32) {
+        if let Self::Layout(page) = self {
+            page.movers.leave_shader(e);
+        }
+    }
+
     fn enter(&mut self, e: u32, stage: Option<Stage>, wake: &mut Option<f64>) -> [f64; 2] {
         match self {
             Self::Displayed(page) => page.movers.updates.slide(e),
@@ -1827,6 +1833,7 @@ impl Traversal<'_> {
         let layer = self.layer(e, own);
         let mut ignored = None;
         let shown = self.moved(e, kind, layer, scope, &mut ignored);
+        self.leave_shader(e);
         let opacity = shown.map_or(self.paints[e as usize].opacity, |s| s.opacity)
             * self.entrances.pose(e).map_or(1.0, |p| p.opacity);
         if opacity <= UNSEEN || self.effects.get(&e).is_some_and(|fx| self.shows_back(e, fx)) {
@@ -1915,7 +1922,8 @@ impl Traversal<'_> {
             if has_effects
                 && let Some(base) = self.effects.get(&e)
                 && (shown.blur.is_some() || shown.shadow.is_some() || base.shadow.is_some()
-                    || shown.trim.is_some() || shown.phase.is_some())
+                    || shown.trim.is_some() || shown.phase.is_some()
+                    || base.shader().is_some() && self.movers.glides_shader(e))
             {
                 let base = Arc::clone(base);
                 let motion = match self {
@@ -2102,6 +2110,7 @@ impl Traversal<'_> {
                 let inner = Scope { cube: None, clip, pinned: &[], origin, ..*scope };
                 self.move_inside(e, &inner, into.depth + 1, into);
             }
+            self.leave_shader(e);
             return;
         }
         let rests = keep_exit && !self.movers.lending
@@ -2441,6 +2450,9 @@ impl Traversal<'_> {
         if effects.is_some_and(|fx| fx.bends_bottom) {
             next = seen_in_bend(next, frame);
             pen.into.bends = true;
+        }
+        if has_effects && (!seen || pen.unseen) {
+            self.leave_shader(e);
         }
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
