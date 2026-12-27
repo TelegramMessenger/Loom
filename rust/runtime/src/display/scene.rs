@@ -127,6 +127,7 @@ pub struct Scene {
     pub exits: super::ExitGroups,
     pub(super) swaps: super::Swaps,
     pub commands: Vec<Command>,
+    pub entering_media: Vec<Command>,
     pub masks: Vec<MaskOperand>,
     pub mask_bands: Vec<(u32, super::MaskBand)>,
     moving_masks: Vec<u32>,
@@ -281,6 +282,7 @@ impl Scene {
         self.game.clear();
         self.turn_origins.clear();
         self.commands.clear();
+        self.entering_media.clear();
         self.scrubbers.clear();
         self.icons.clear();
         self.specks.clear();
@@ -1328,7 +1330,14 @@ impl Traversal<'_> {
         self.compose_effects(e, scope, grid, into);
     }
 
-    fn move_inside(&mut self, e: u32, scope: &Scope, depth: usize, wake: &mut Option<f64>) {
+    fn await_media(&self, e: u32, kind: Kind, frame: Frame, clip: Frame, into: &mut Scene) {
+        if kind == Kind::Media && self.matching.matches_views && touches_margin(frame, clip, CULL_MARGIN) {
+            let step = Step::Control { kind, frame };
+            into.entering_media.push(Command { element: e, instance: self.instance_of(e), step });
+        }
+    }
+
+    fn move_inside(&mut self, e: u32, scope: &Scope, depth: usize, into: &mut Scene) {
         if depth >= MAX_DEPTH || empty(scope.clip) {
             return;
         }
@@ -1349,7 +1358,7 @@ impl Traversal<'_> {
             let mut inner = Scope { chosen, ..*scope };
             if !kind.transparent() {
                 let layer = self.layer(child, own);
-                let shown = self.moved(child, kind, layer, scope, wake);
+                let shown = self.moved(child, kind, layer, scope, &mut into.wake);
                 let entry = self.entrances.pose(child);
                 let opacity = shown.map_or(self.paints[child as usize].opacity, |s| s.opacity)
                     * entry.map_or(1., |pose| pose.opacity);
@@ -1363,6 +1372,7 @@ impl Traversal<'_> {
                 let [x, y] = scope.origin;
                 let local = shown.map_or(layer, |s| s.frame);
                 let frame = Frame { x: x + local.x, y: y + local.y, ..local };
+                self.await_media(child, kind, frame, scope.clip, into);
                 if self.clips_children_with(child, kind, effects) {
                     let blur = shown.and_then(|s| s.blur).unwrap_or_else(|| effects.map_or(0., |fx| fx.blur));
                     let blur = entry.map_or(blur, |pose| pose.blur(blur, self.limits.blur));
@@ -1375,7 +1385,7 @@ impl Traversal<'_> {
                 inner.origin = [frame.x + own.x - layer.x - offset.x, frame.y + own.y - layer.y - offset.y];
                 inner.pinned = &[];
             }
-            self.move_inside(child, &inner, depth + 1, wake);
+            self.move_inside(child, &inner, depth + 1, into);
         }
     }
 
@@ -1610,14 +1620,17 @@ impl Traversal<'_> {
         let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
         let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
         if !transparent && (paint.opacity <= UNSEEN || side == Some(None) || effects.is_some_and(|fx| fx.one_sided)) {
-            if !leaf && !unseen && entrance.is_some()
-                && (self.movers.lending || kind != Kind::Scene3D && self.matching.matches_views && side != Some(None)
-                    && !effects.is_some_and(|fx| fx.one_sided))
-            {
+            let enters = !unseen && entrance.is_some();
+            let is_awaited = kind != Kind::Scene3D && self.matching.matches_views && !effects.is_some_and(|fx| fx.one_sided);
+            if enters && is_awaited {
+                self.await_media(e, kind, frame, clip, into);
+            }
+            if !leaf && enters && (self.movers.lending || is_awaited) {
                 let clip = if self.clips_children_with(e, kind, effects) { self.seen_through(e, clip, frame) } else { clip };
                 let offset = self.layout.tree.offset(e);
-                let inner = Scope { cube: None, clip, pinned: &[], origin: [content.x - offset.x, content.y - offset.y], ..*scope };
-                self.move_inside(e, &inner, into.depth + 1, &mut into.wake);
+                let origin = [content.x - offset.x, content.y - offset.y];
+                let inner = Scope { cube: None, clip, pinned: &[], origin, ..*scope };
+                self.move_inside(e, &inner, into.depth + 1, into);
             }
             return;
         }

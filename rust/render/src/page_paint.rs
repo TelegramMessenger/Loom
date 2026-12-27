@@ -328,6 +328,14 @@ impl<'a> PagePaint<'a> {
                     _ => {}
                 }
             }
+            for command in &drawing.entering_media {
+                let crate::drawing::Step::Control { frame, .. } = command.step else { continue };
+                let (element, instance) = (command.element, command.instance);
+                let layer = DisplayLayer { element, instance, frame, clip: frame, opacity: 0., ops: 0 };
+                if let Some(slot) = self.media_slot(&layer)? {
+                    found.push(PresentedMedia { layer, slot, transform: crate::geometry::Affine::IDENTITY, opacity: 0. });
+                }
+            }
             return Ok(found);
         }
         for entry in self.presented_media(layout, display) {
