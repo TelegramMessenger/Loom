@@ -36,6 +36,10 @@ impl Clone for Reads {
 }
 
 impl Consumer {
+    pub(crate) fn slots(&self) -> &[SlotId] {
+        self.reads.slots()
+    }
+
     pub(crate) fn reads_any(&self, slots: &[SlotId]) -> bool {
         self.reads.slots().iter().any(|slot| slots.contains(slot))
     }
