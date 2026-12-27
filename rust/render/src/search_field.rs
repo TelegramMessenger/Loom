@@ -55,7 +55,11 @@ impl SearchField {
             1.,
         );
         Ok(Some(Self {
-            frame: layer.frame,
+            frame: Frame {
+                width: node.frame.width,
+                height: node.frame.height,
+                ..layer.frame
+            },
             rtl: node.has(bit::RTL),
             model: Search {
                 focused: s.layout.active_field(layer.instance).is_some(),

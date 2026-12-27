@@ -839,6 +839,34 @@ fn page_snapshot_supplies_the_display_and_its_idle_revision() {
 }
 
 #[test]
+fn a_resizing_search_field_centers_the_prompt_in_its_layout_size() {
+    use loom_render::{page_images::ImageAsset, page_text::PageText, search_field::SearchField};
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(r#"
+state query = ""
+SearchField("Find", text: $query).frame(width: 240, height: 30)
+"#);
+    let surface = Surface { viewport: Size { width: 240., height: 30. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let mut prompt = None;
+    PageText::default().prepare_layers(&snapshot, |layer, _, request, output| {
+        let moving = DisplayLayer {
+            frame: Frame { x: 40., y: 8., width: 200., height: 20. },
+            ..*layer
+        };
+        let search = SearchField::read(&snapshot, &moving, &request)?.unwrap();
+        let icon = ImageAsset {
+            handle: 1, size: Size { width: 16., height: 16. },
+            tint: None, time: 0., grows: 1., viewport: None,
+        };
+        prompt = Some(search.paint([31., 16.], 1., &[Some(icon)], output)?);
+        Ok(())
+    }).unwrap();
+    assert_eq!(prompt, Some([157., 15.]));
+}
+
+#[test]
 fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
     use loom_render::{
         bindings::{PageScene, Prepared},
