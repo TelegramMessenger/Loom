@@ -1,29 +1,19 @@
-use super::Issue;
-use crate::{
-    Value as LoomValue,
-    cost::Site,
-    repair::{Edit, Fix},
-};
-use loom_compiler::{
-    Document, Node, NodeKind, PropKey, PropValue,
-    syntax::{Modifier, View},
-};
+use crate::cost::Site;
+use loom_compiler::{Document, NodeKind, syntax::View};
 use std::path::Path;
 
 pub(super) fn collect(
     file: &Path,
     source: &str,
     doc: &Document,
-    issues: &mut Vec<Issue>,
     resolve: loom_compiler::Resolver<'_>,
 ) -> Vec<Option<Site>> {
-    collect_paths(file, source, doc, issues, resolve, false)
+    collect_paths(file, source, doc, resolve, false)
 }
 pub(super) fn collect_paths(
     file: &Path,
     source: &str,
     doc: &Document,
-    issues: &mut Vec<Issue>,
     resolve: loom_compiler::Resolver<'_>,
     full_paths: bool,
 ) -> Vec<Option<Site>> {
@@ -31,7 +21,6 @@ pub(super) fn collect_paths(
         full_paths,
         doc,
         sites: vec![None; doc.nodes.len()],
-        issues,
         components: Default::default(),
         remaining: doc.nodes.len().saturating_mul(12) + 128,
     };
@@ -63,7 +52,7 @@ pub(super) fn collect_paths(
             }
         }
     }
-    map.roots(Origin { file, caller: None }, &ast.roots, doc.root, true, 0);
+    map.roots(Origin { file, caller: None }, &ast.roots, doc.root, 0);
     map.sites
 }
 
@@ -73,7 +62,6 @@ struct SourceMap<'a> {
     full_paths: bool,
     doc: &'a Document,
     sites: Vec<Option<Site>>,
-    issues: &'a mut Vec<Issue>,
     components: BTreeMap<String, (PathBuf, Rc<Component>)>,
     remaining: usize,
 }
@@ -122,7 +110,7 @@ impl<'a> Origin<'a> {
     }
 }
 impl SourceMap<'_> {
-    fn roots(&mut self, origin: Origin, views: &[View], root: i32, visible: bool, depth: usize) {
+    fn roots(&mut self, origin: Origin, views: &[View], root: i32, depth: usize) {
         let Some(node) = self.doc.nodes.get(root as usize) else {
             return;
         };
@@ -133,19 +121,12 @@ impl SourceMap<'_> {
                 .count()
                 > 1
         {
-            self.group(origin, views, &node.children, visible, depth)
+            self.group(origin, views, &node.children, depth)
         } else {
-            self.group(origin, views, &[root], visible, depth)
+            self.group(origin, views, &[root], depth)
         }
     }
-    fn group(
-        &mut self,
-        origin: Origin,
-        views: &[View],
-        indices: &[i32],
-        visible: bool,
-        depth: usize,
-    ) {
+    fn group(&mut self, origin: Origin, views: &[View], indices: &[i32], depth: usize) {
         if depth > 192 || self.remaining == 0 {
             return;
         }
@@ -175,7 +156,7 @@ impl SourceMap<'_> {
                     for (branch, index) in std::iter::once(yes).chain(no.iter()).zip(&node.children)
                     {
                         if let Some(group) = self.doc.nodes.get(*index as usize) {
-                            self.group(origin, branch, &group.children, false, depth + 1);
+                            self.group(origin, branch, &group.children, depth + 1);
                         }
                     }
                 }
@@ -185,15 +166,14 @@ impl SourceMap<'_> {
                     } else {
                         no.as_deref().unwrap_or_default()
                     };
-                    self.roots(origin, branch, i, false, depth + 1)
+                    self.roots(origin, branch, i, depth + 1)
                 }
                 View::ForEach { body, .. } if node.kind == NodeKind::ForEach => {
-                    self.group(origin, body, &node.children, false, depth + 1);
+                    self.group(origin, body, &node.children, depth + 1);
                 }
                 View::Call {
                     name,
                     loc,
-                    modifiers,
                     children,
                     ..
                 } => {
@@ -202,7 +182,7 @@ impl SourceMap<'_> {
                             file: &path,
                             caller: children.as_deref().map(|body| (&origin, body)),
                         };
-                        self.roots(nested, &component.body, i, false, depth + 1);
+                        self.roots(nested, &component.body, i, depth + 1);
                         continue;
                     }
                     if NodeKind::named(name) != Some(node.kind) {
@@ -220,202 +200,14 @@ impl SourceMap<'_> {
                         line: loc.line,
                         column: loc.column,
                     });
-                    if visible
-                        && let Some(m) = modifiers.iter().rev().find(|m| m.name == "keyframes")
-                        && let Some(issue) = timeline(file, node, m)
-                    {
-                        self.issues.push(issue)
-                    }
                     if let Some(children) = children {
-                        let visible = visible
-                            && !node.props.iter().any(|p| {
-                                matches!(
-                                    p.key,
-                                    PropKey::Hidden | PropKey::Keyframes | PropKey::Opacity
-                                )
-                            });
-                        self.group(origin, children, &node.children, visible, depth + 1);
+                        self.group(origin, children, &node.children, depth + 1);
                     }
                 }
                 _ => {}
             }
         }
     }
-}
-
-fn property(node: &Node, key: PropKey) -> Option<&PropValue> {
-    node.props
-        .iter()
-        .rev()
-        .find(|p| p.key == key)
-        .map(|p| &p.value)
-}
-fn own(node: &Node, key: PropKey, rest: f64) -> Option<f64> {
-    match property(node, key) {
-        None => Some(rest),
-        Some(PropValue::Constant(v)) => v.as_finite_double(),
-        _ => None,
-    }
-}
-
-fn timeline(file: &Path, node: &Node, modifier: &Modifier) -> Option<Issue> {
-    use PropKey::*;
-    if node.children.is_empty()
-        && matches!(
-            node.kind,
-            NodeKind::Spacer
-                | NodeKind::Vstack
-                | NodeKind::Hstack
-                | NodeKind::Zstack
-                | NodeKind::Group
-        )
-        && !node.props.iter().any(|p| {
-            matches!(
-                p.key,
-                Background
-                    | Gradient
-                    | Backdrop
-                    | BorderColor
-                    | BorderWidth
-                    | Shader
-                    | Shadow
-                    | ShadowStyle
-                    | Particles
-                    | Mask
-            )
-        })
-    {
-        return None;
-    }
-    if property(node, Scrub).is_some()
-        || property(node, Transform).is_some()
-        || property(node, Hidden)
-            .is_some_and(|p| !matches!(p,PropValue::Constant(v) if !v.is_truthy()))
-    {
-        return None;
-    }
-    let PropValue::Constant(LoomValue::Record(fields)) = property(node, Keyframes)? else {
-        return None;
-    };
-    if fields.iter().any(|(name, _)| {
-        matches!(
-            name.as_ref(),
-            "sampled"
-                | "timeline"
-                | "phase"
-                | "offset"
-                | "settle"
-                | "matrix"
-                | "fall"
-                | "copies"
-                | "scaleX"
-                | "scaleY"
-        )
-    }) {
-        return None;
-    }
-    if let Some(v) = fields.get("repeat")
-        && v.is_truthy()
-        && (matches!(v, LoomValue::Bool(_))
-            || !v.as_finite_double().is_some_and(|n| n.fract() == 0.))
-    {
-        return None;
-    }
-    let backwards = fields.get("autoreverse").is_some_and(LoomValue::is_truthy);
-    let opacity = own(node, Opacity, 1.)?;
-    let mut message = None;
-    let mut edits = String::new();
-    let mut certain = true;
-    let number = |v: f64| LoomValue::Double((v * 1000.).round() / 1000.).text();
-    for (track, key, rest, tolerance) in [
-        ("opacity", Opacity, 1., 0.02),
-        ("scale", Scale, 1., 0.02),
-        ("x", OffsetX, 0., 1.),
-        ("y", OffsetY, 0., 1.),
-        ("rotation", Rotation, 0., 1.),
-        ("blur", Blur, 0., 1.),
-    ] {
-        if opacity <= 0. && key != Opacity
-            || key == Scale
-                && (property(node, ScaleX).is_some() || property(node, ScaleY).is_some())
-        {
-            continue;
-        }
-        let Some(values) = fields
-            .get(track)
-            .and_then(LoomValue::as_list)
-            .filter(|list| list.len() >= 2)
-        else {
-            continue;
-        };
-        let v = if backwards {
-            values.first()?
-        } else {
-            values.last()?
-        };
-        if matches!(v, LoomValue::Bool(_)) {
-            continue;
-        }
-        let Some(end) = v.as_finite_double() else {
-            continue;
-        };
-        let Some(own) = own(node, key, rest) else {
-            continue;
-        };
-        let delta = match key {
-            Opacity => end.clamp(0., 1.) - own.clamp(0., 1.),
-            Rotation => (end - own + 180.).rem_euclid(360.) - 180.,
-            _ => end - own,
-        };
-        if delta.abs() <= tolerance {
-            continue;
-        }
-        let apply = |value: f64| {
-            if matches!(key, OffsetX | OffsetY) {
-                format!(".offset({track}: {})", number(value))
-            } else {
-                format!(".{track}({})", number(value))
-            }
-        };
-        if message.is_none() {
-            let vanished = key == Opacity && end <= tolerance;
-            let seen = if vanished {
-                "the view is visible again as soon as they end"
-            } else {
-                "the view jumps as soon as they end"
-            };
-            let other = if vanished {
-                String::new()
-            } else {
-                format!(" or end them at {}", number(own))
-            };
-            message = Some(format!(
-                "these keyframes end at {track} {}, but the view itself has {track} {}, so {seen}. Add {} to the view (the keyframes play as before){other} (loom docs specialised)",
-                number(end),
-                number(own),
-                apply(end)
-            ));
-        }
-        certain &= property(node, key).is_none()
-            && (!matches!(key, OffsetX | OffsetY)
-                || property(node, OffsetX).is_none() && property(node, OffsetY).is_none());
-        edits.push_str(&apply(if key == Opacity {
-            end.clamp(0., 1.)
-        } else {
-            end
-        }));
-    }
-    let mut issue = Issue::new(file, "warning", message?);
-    issue.line = Some(modifier.loc.line);
-    issue.column = Some(modifier.loc.column);
-    if certain {
-        issue.fix = Some(Fix(vec![Edit {
-            offset: modifier.loc.offset as usize,
-            old: "keyframes".into(),
-            new: format!("{}.keyframes", edits.trim_start_matches('.')),
-        }]))
-    }
-    Some(issue)
 }
 
 #[cfg(test)]
@@ -455,13 +247,7 @@ VStack {
             pixels: false,
         };
         let doc = loom_compiler::compile(source, &options).unwrap().document;
-        let sites = collect(
-            Path::new("root.loom"),
-            source,
-            &doc,
-            &mut Vec::new(),
-            &resolve,
-        );
+        let sites = collect(Path::new("root.loom"), source, &doc, &resolve);
         let mut text = doc
             .nodes
             .iter()
@@ -498,7 +284,7 @@ VStack {
             pixels: false,
         };
         let doc = loom_compiler::compile(source, &options).unwrap().document;
-        let result = collect(file, source, &doc, &mut vec![], &resolve);
+        let result = collect(file, source, &doc, &resolve);
         let i = doc
             .nodes
             .iter()
