@@ -1,21 +1,21 @@
 mod appearance;
-mod view_size;
 mod changes;
 mod edits;
 mod list_ops;
 mod locals;
 mod row_edit;
+mod view_size;
 pub use list_ops::ListOp;
 mod row_facts;
 mod row_inputs;
 mod row_search;
 mod row_windows;
 mod window_table;
-use window_table::WindowTable;
 pub use row_edit::Edit;
 pub use row_facts::RowFacts;
 pub use row_inputs::RowInputs;
 pub use row_windows::Rearranged;
+use window_table::WindowTable;
 mod rows;
 use crate::identity::{Identities, InstanceId};
 use std::collections::HashMap;
@@ -80,12 +80,15 @@ impl Input<'_> {
                 arena.push_text(v)?
             }
             Self::List(items) => {
+                if items.is_empty() {
+                    return Ok(arena.empty_list());
+                }
                 if items.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
                 }
                 if items.len() >= 256 && matches!(items[0], Input::Record(_)) {
                     let mut fields = 0usize;
-                    let mut rows = 0;
+                    let mut rows = 0usize;
                     for item in items {
                         if let Input::Record(record) = item {
                             fields = fields.checked_add(record.len()).ok_or(limit.clone())?;
@@ -98,7 +101,50 @@ impl Input<'_> {
                     {
                         return Err(limit);
                     }
-                    arena.reserve_rows(rows, fields)?;
+                    let sample = items.len().min(32);
+                    let mut s_rows = 0usize;
+                    let mut s_extra = 0usize;
+                    let mut s_strings = 0usize;
+                    let mut s_bytes = 0usize;
+                    for item in &items[..sample] {
+                        if let Input::Record(record) = item {
+                            s_rows += 1;
+                            for &(_, val) in *record {
+                                match val {
+                                    Input::Text(s) if !s.is_empty() => {
+                                        s_strings += 1;
+                                        s_bytes = s_bytes.saturating_add(s.len());
+                                    }
+                                    Input::List(inner) => {
+                                        s_extra = s_extra.saturating_add(inner.len());
+                                        for &elem in inner {
+                                            if let Input::Text(s) = elem
+                                                && !s.is_empty()
+                                            {
+                                                s_strings += 1;
+                                                s_bytes = s_bytes.saturating_add(s.len());
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    let scale = |n: usize| {
+                        if s_rows == 0 {
+                            0
+                        } else {
+                            n.saturating_mul(rows).saturating_mul(11) / (s_rows * 10)
+                        }
+                    };
+                    arena.reserve_rows(
+                        rows,
+                        fields,
+                        scale(s_extra),
+                        scale(s_strings).saturating_add(1),
+                        scale(s_bytes),
+                    )?;
                 }
                 arena.import_items(None, items.len(), |a, i| {
                     items[i].import(constants, a, left, depth + 1)
@@ -107,6 +153,55 @@ impl Input<'_> {
             Self::Record(fields) => {
                 if fields.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
+                }
+                if let Some((shape, _names_bytes, dest, count)) =
+                    arena.known_direct(fields.iter().map(|&(name, _)| name))
+                {
+                    if depth + 1 > crate::values::VALUE_DEPTH {
+                        return Err(limit);
+                    }
+                    let mut buf = [Value::Null; 32];
+                    for (i, &(name, item)) in fields.iter().enumerate() {
+                        let value = match item {
+                            Input::Null => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                Value::Null
+                            }
+                            Input::Bool(v) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                Value::Bool(v)
+                            }
+                            Input::Int(v) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                Value::Int(v)
+                            }
+                            Input::Double(v) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                Value::Double(v)
+                            }
+                            Input::Text(v) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                if v.len() > crate::values::STRING_BYTES {
+                                    return Err(Error::Limit("input string"));
+                                }
+                                *left = left.checked_sub(v.len()).ok_or(limit.clone())?;
+                                arena.push_text(v)?
+                            }
+                            Input::List(&[]) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                arena.empty_list()
+                            }
+                            other => {
+                                *left = left.checked_sub(name.len()).ok_or(limit.clone())?;
+                                other.import(constants, arena, left, depth + 1)?
+                            }
+                        };
+                        buf[dest[i] as usize] = value;
+                    }
+                    arena.charge(
+                        size_of::<(TableRange, TableRange)>() + count * size_of::<Value>(),
+                    )?;
+                    return Ok(arena.push_record_slice(shape, &buf[..count]));
                 }
                 let mut field = |a: &mut Arena, i: usize| {
                     let (name, item) = fields[i];
@@ -1097,7 +1192,8 @@ impl<'a> Session<'a> {
         match &self.hosts.environment {
             Some(env) => theme.with_palette(&env.palette),
             None => theme,
-        }.with_desktop_defaults()
+        }
+        .with_desktop_defaults()
     }
 
     pub fn bind_scene(&self, scene: std::sync::Weak<dyn crate::host::SceneHost>) -> Result<()> {
@@ -1105,14 +1201,24 @@ impl<'a> Session<'a> {
     }
 
     pub fn advance_scene(&mut self, now: f64) -> Result<()> {
-        let Some(scene) = self.hosts.scene()? else { return Ok(()) };
-        let handles = |name| self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(name));
+        let Some(scene) = self.hosts.scene()? else {
+            return Ok(());
+        };
+        let handles = |name| {
+            self.document
+                .handlers
+                .iter()
+                .any(|h| self.document.constants.string(h.name) == Some(name))
+        };
         let fixed = handles("fixedTick");
         let ticking = handles("tick");
         self.project(|session| {
             let mut run = |dt| session.step(&[Event::Handler("fixedTick", &[Input::Double(dt)])]);
-            let callback: Option<&mut dyn FnMut(f64) -> Result<()>> = if fixed { Some(&mut run) } else { None };
-            if let Some(elapsed) = scene.advance(now, callback)? && ticking {
+            let callback: Option<&mut dyn FnMut(f64) -> Result<()>> =
+                if fixed { Some(&mut run) } else { None };
+            if let Some(elapsed) = scene.advance(now, callback)?
+                && ticking
+            {
                 session.step(&[Event::Handler("tick", &[Input::Double(elapsed)])])?;
             }
             Ok(())
@@ -1232,7 +1338,11 @@ impl<'a> Session<'a> {
                     rebuild = true;
                     return Ok(None);
                 }
-                if let Some(reads) = turn.state.dependencies.updated_reads(id, &mut turn.state.reads) {
+                if let Some(reads) = turn
+                    .state
+                    .dependencies
+                    .updated_reads(id, &mut turn.state.reads)
+                {
                     changed_reads.push((id, reads));
                 }
                 turn.state.arena.pending.push(value);
@@ -1515,7 +1625,11 @@ impl<'a> Session<'a> {
                 self.compact_at = next.arena.compaction_threshold();
                 next.arena.forget_moves();
             }
-            let previous = if self.projecting { self.frame.effects.len() } else { 0 };
+            let previous = if self.projecting {
+                self.frame.effects.len()
+            } else {
+                0
+            };
             self.frame = next;
             self.revision = revision;
             for effect in self.frame.effects.iter().skip(previous) {
