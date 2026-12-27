@@ -65,7 +65,10 @@ impl Prepared<'_> {
 
 impl Bindings for Prepared<'_> {
     fn token_field(&self, instance: u32) -> Option<&crate::token_field::Layer> {
-        self.token_fields.iter().find(|entry| entry.0 == instance).map(|entry| &entry.1)
+        self.token_fields
+            .iter()
+            .find(|entry| entry.0 == instance)
+            .map(|entry| &entry.1)
     }
 
     fn particle_art(&self, art: u32) -> Option<&crate::page_images::ImageAsset> {

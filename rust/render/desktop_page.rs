@@ -366,7 +366,8 @@ impl NativePage {
             self.labels.begin(env);
             self.letters.begin();
             self.rolls.begin(snapshot.session_id);
-            self.tokens.begin(snapshot.session_id, &mut self.resources.token_fields);
+            self.tokens
+                .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, snapshot).map_err(|e| ("step labels".into(), e))?;
             let theme_gen = snapshot.layout.theme.generation();
@@ -399,7 +400,17 @@ impl NativePage {
                     |(text_cache, _), key, output| Ok(snapshot.layout.text_path(key.fast.element).is_none() && snapshot.layout.text_roll(key.fast.element).is_none() && text_cache.reuse(key, output)?),
                     |(text_cache, labels), layer, field_lines, mut request, cache_key, output| {
                     if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
-                        desktop_tokens::prepare(&mut self.tokens, &mut self.resources.token_fields, snapshot, layer, &mut request, output, &mut self.blocks, &mut self.paragraphs, |batch| self.pictures.prepare(batch, snapshot))?;
+                        desktop_tokens::prepare(
+                            &mut self.tokens,
+                            &mut self.resources.token_fields,
+                            snapshot,
+                            layer,
+                            &mut request,
+                            output,
+                            &mut self.blocks,
+                            &mut self.paragraphs,
+                            |batch| self.pictures.prepare(batch, snapshot),
+                        )?;
                     }
                     let search = loom_render::search_field::SearchField::read(snapshot, layer, &request)?;
                     let blocks_before = self.blocks.len();
@@ -521,7 +532,8 @@ impl NativePage {
             self.rolls.finish();
             prepared.map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
         }
-        self.tokens.advance(&mut self.resources.token_fields, snapshot.seconds, changed);
+        self.tokens
+            .advance(&mut self.resources.token_fields, snapshot.seconds, changed);
         let mut panel_resource = None;
         self.scenes
             .prepare(
@@ -699,9 +711,11 @@ impl DesktopPage {
         }
         self.draw(handle, surface)?;
         let scene = self.take().ok_or(Error::Resource)?;
-        if self.root.tokens.moving || self.children.iter().enumerate().any(|(i, (_, _, page))| {
-            self.active_children & (1 << i) != 0 && page.tokens.moving
-        }) {
+        if self.root.tokens.moving
+            || self.children.iter().enumerate().any(|(i, (_, _, page))| {
+                self.active_children & (1 << i) != 0 && page.tokens.moving
+            })
+        {
             crate::desktop::window::loom_host_wake(1. / 60.);
         }
         let by = gpui::point(gpui::px(x), gpui::px(y));
