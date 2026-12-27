@@ -129,15 +129,8 @@ impl Hosted {
         packet(&self.asker.ask(host::FUNCTION, request)?, number)
     }
 
-    fn sizes<const N: usize>(&self, kind: u32, request: Vec<u8>) -> Option<[f64; N]> {
-        let answer = self.asker.ask(kind, request)?;
-        packet(&answer, |value| {
-            let numbers = list(value)?
-                .iter()
-                .map(|&n| number(n).filter(|n| (0.0..=1e7).contains(n)))
-                .collect::<Option<Vec<_>>>()?;
-            numbers.try_into().ok()
-        })
+    fn sizes(&self, kind: u32, request: Vec<u8>) -> Option<[f64; 2]> {
+        input::size(&self.asker.ask(kind, request)?)
     }
 
     fn charge(&mut self, size: usize) {
@@ -151,19 +144,19 @@ impl Hosted {
     }
 
     fn text(&mut self, item: &TextItem<'_>, width: f64, session: &Session<'_>) -> Option<TextAnswer> {
-        let mut request = width.to_le_bytes().to_vec();
-        request.extend_from_slice(&item.line_limit.to_le_bytes());
-        request.extend(host::element(session, item.instance)?);
+        let mut request = host::element(session, item.instance)?;
+        request.splice(..0, width.to_le_bytes().into_iter().chain(item.line_limit.to_le_bytes()));
         if let Some(known) = self.texts.get(&request) {
             return Some(*known);
         }
-        let [width, height] = self.sizes(host::TEXT, request.clone())?;
+        let key = request.clone();
+        let [width, height] = self.sizes(host::TEXT, request)?;
         let answer = TextAnswer {
             size: Size { width, height },
             reusable: true,
         };
-        self.charge(request.len());
-        self.texts.insert(request, answer);
+        self.charge(key.len());
+        self.texts.insert(key, answer);
         Some(answer)
     }
 

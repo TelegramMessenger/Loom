@@ -1836,15 +1836,16 @@ impl Presenter {
                                 width: (frame.width - pad.horizontal()).max(0.),
                                 height: (frame.height - pad.vertical()).max(0.),
                             }));
-                            let (label, spans) = match shown_letters {
+                            node.name = tree.labels.pop().unwrap_or_default();
+                            let spans = match shown_letters {
                                 Some((text, copy)) => {
                                     node.instance = crate::page::host::lettered(cmd.instance, copy)?;
                                     node.identity |= u64::from(copy) << 48;
-                                    (text.to_string(), Value::Null)
+                                    node.name.push_str(text);
+                                    Value::Null
                                 }
-                                None => s.layout.content(s.session, cmd.instance).ok()?,
+                                None => s.layout.content_into(s.session, cmd.instance, &mut node.name).ok()?,
                             };
-                            node.name = label;
                             let values = s.session.values();
                             let text = |key| match last(key) {
                                 Value::String(i) => values.string(i).unwrap_or(""),

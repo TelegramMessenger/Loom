@@ -10,6 +10,7 @@ pub(super) struct Tree {
     pub(super) nodes: Vec<(u64, Node)>,
     pub(super) places: Vec<Place>,
     pub(super) underlays: HashSet<(u64, u64)>,
+    pub(super) labels: Vec<String>,
 }
 
 impl Tree {
@@ -40,7 +41,13 @@ impl Tree {
     }
 
     pub(super) fn emptied(mut self) -> Self {
-        self.nodes.clear();
+        self.labels.clear();
+        for (_, mut node) in self.nodes.drain(..) {
+            if node.style.kind == 9 && (1..=256).contains(&node.name.capacity()) && self.labels.len() < 256 {
+                node.name.clear();
+                self.labels.push(node.name);
+            }
+        }
         self.places.clear();
         self.underlays.clear();
         self

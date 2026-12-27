@@ -912,6 +912,11 @@ impl<'a> Values<'a> {
         Ok(out)
     }
 
+    pub(crate) fn write_text(self, value: Value, out: &mut String) -> Result<()> {
+        out.clear();
+        self.append(value, out, 0)
+    }
+
     fn append(self, value: Value, out: &mut String, depth: usize) -> Result<()> {
         if depth > 128 {
             return Err(Error::Limit("value depth"));
