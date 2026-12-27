@@ -19,6 +19,7 @@ pub(crate) mod text;
 mod wire;
 
 use crate::binary::Constants;
+use crate::letters;
 use crate::model::Value::{self, *};
 use crate::operations::{binary, character_count};
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
@@ -122,7 +123,13 @@ pub(crate) fn call(
                     p.runs.len() as i64
                 }
             }
-            String(id) => character_count(v.string(id)?)?,
+            String(id) => {
+                let text = v.string(id)?;
+                match (!text.is_ascii()).then(|| letters::count(text)).flatten() {
+                    Some(count) => count as i64,
+                    None => character_count(text)?,
+                }
+            }
             _ => list.len() as i64,
         }),
         1 => match a {
@@ -144,7 +151,7 @@ pub(crate) fn call(
         104 => return spans::text_runs(constants, arena, args),
         55..=60 | 65..=67 | 81..=87 | 102 | 103 => return locale::call(constants, arena, op, args),
         11 => match a {
-            String(id) => Bool(text::find(v.string(id)?, &text::text(v, b)?, 0)? >= 0),
+            String(id) => Bool(text::contains(v.string(id)?, &text::text(v, b)?)?),
             _ => return collection::call(constants, arena, op, args),
         },
         12 => {
@@ -350,7 +357,9 @@ pub(crate) fn call(
             };
             let (text, part) = (v.string(text)?, v.string(part)?);
             if !text.is_ascii() || !part.is_ascii() {
-                return Err(Error::Unsupported("Unicode prefix or suffix"));
+                return letters::borders(text, part, op == 47)
+                    .map(Bool)
+                    .ok_or(Error::Unsupported("Unicode prefix or suffix"));
             }
             Bool(if op == 46 {
                 text.starts_with(part)

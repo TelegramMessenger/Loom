@@ -1,5 +1,6 @@
 use super::numeric::exact_int;
 use crate::binary::Constants;
+use crate::letters;
 use crate::model::Value::{self, *};
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
 use std::borrow::Cow;
@@ -27,11 +28,13 @@ pub(crate) fn utf16_count(text: &str) -> usize {
         + usize::from(tail.iter().map(width).sum::<u8>())
 }
 
+const GRAPHEMES: Error = Error::Unsupported("Swift grapheme boundaries");
+
 fn plain(text: &str) -> Result<()> {
     if text.is_ascii() {
         Ok(())
     } else {
-        Err(Error::Unsupported("Swift grapheme boundaries"))
+        Err(GRAPHEMES)
     }
 }
 
@@ -55,6 +58,9 @@ fn cluster_boundary(bytes: &[u8], i: usize) -> bool {
 pub(super) fn find(text: &str, needle: &str, start: usize) -> Result<i64> {
     if needle.is_empty() && start == 0 {
         return Ok(0);
+    }
+    if let Some(place) = letters::find(text, needle, start) {
+        return Ok(place);
     }
     plain(text)?;
     plain(needle)?;
@@ -101,6 +107,13 @@ pub(super) fn find(text: &str, needle: &str, start: usize) -> Result<i64> {
     Ok(-1)
 }
 
+pub(super) fn contains(text: &str, needle: &str) -> Result<bool> {
+    match letters::contains(text, needle) {
+        Some(found) => Ok(found),
+        None => Ok(find(text, needle, 0)? >= 0),
+    }
+}
+
 fn swift_cased(c: char) -> bool {
     let contains = |bounds: &[[u8; 4]]| {
         bounds.partition_point(|&edge| u32::from_le_bytes(edge) <= u32::from(c)) % 2 == 1
@@ -111,24 +124,63 @@ fn swift_cased(c: char) -> bool {
             && contains(include_bytes!("cased-darwin.bin").as_chunks().0))
 }
 
-fn change_case<I: Iterator<Item = char> + Clone>(text: &str, map: fn(char) -> I) -> Cow<'_, str> {
-    let mut result: Option<std::string::String> = None;
-    for (i, c) in text.char_indices() {
-        let converted = map(c);
-        if converted.clone().eq([c]) || !swift_cased(c) {
-            if let Some(s) = &mut result {
-                s.push(c);
-            }
-        } else {
-            let s = result.get_or_insert_with(|| {
-                let mut s = std::string::String::with_capacity(text.len());
-                s.push_str(&text[..i]);
-                s
-            });
-            s.extend(converted);
+fn has_no_case(c: char) -> bool {
+    matches!(c, '\0'..='\u{7f}' | '\u{600}'..='\u{109f}' | '\u{2e80}'..='\u{a63f}' | '\u{1f000}'..)
+}
+
+fn change_case<const UPPER: bool>(text: &str) -> Cow<'_, str> {
+    let ascii = if UPPER {
+        text.to_ascii_uppercase()
+    } else {
+        text.to_ascii_lowercase()
+    };
+    let bytes = text.as_bytes();
+    let mut result = std::string::String::new();
+    let (mut copied, mut at) = (0, 0);
+    while let Some(&byte) = bytes.get(at) {
+        if byte < 0x80 {
+            let word = bytes[at..]
+                .first_chunk()
+                .map_or(!0, |word| u64::from_le_bytes(*word));
+            at += ((word & 0x8080_8080_8080_8080).trailing_zeros() / 8).max(1) as usize;
+            continue;
         }
+        let start = at;
+        let Some(c) = text[start..].chars().next() else {
+            break;
+        };
+        at += c.len_utf8();
+        let changed = match c {
+            c if has_no_case(c) => continue,
+            '\u{430}'..='\u{45f}' if !UPPER => continue,
+            '\u{400}'..='\u{42f}' if UPPER => continue,
+            '\u{410}'..='\u{42f}' => char::from_u32(c as u32 + 32),
+            '\u{430}'..='\u{44f}' => char::from_u32(c as u32 - 32),
+            _ => None,
+        };
+        let mut letters = [changed, None, None];
+        if changed.is_none() {
+            let (mut upper, mut lower) = (c.to_uppercase(), c.to_lowercase());
+            letters = std::array::from_fn(|_| if UPPER { upper.next() } else { lower.next() });
+            if letters == [Some(c), None, None] || !swift_cased(c) {
+                continue;
+            }
+        }
+        if copied == 0 {
+            result.reserve(text.len());
+        }
+        result.push_str(&ascii[copied..start]);
+        result.extend(letters.into_iter().flatten());
+        copied = at;
     }
-    result.map_or(Cow::Borrowed(text), Cow::Owned)
+    if copied > 0 {
+        result.push_str(&ascii[copied..]);
+        Cow::Owned(result)
+    } else if ascii == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(ascii)
+    }
 }
 
 pub(super) fn transform(op: u8, source: &str) -> Result<Cow<'_, str>> {
@@ -142,12 +194,13 @@ pub(super) fn transform(op: u8, source: &str) -> Result<Cow<'_, str>> {
                 Cow::Borrowed(source)
             }
         }
-        2 => change_case(source, char::to_uppercase),
-        3 => change_case(source, char::to_lowercase),
-        24 => {
-            plain(source)?;
-            Cow::Borrowed(source.trim_matches(|c| matches!(c, ' ' | '\t'..='\r')))
-        }
+        2 => change_case::<true>(source),
+        3 => change_case::<false>(source),
+        24 => Cow::Borrowed(if source.is_ascii() {
+            source.trim_matches(|c| matches!(c, ' ' | '\t'..='\r'))
+        } else {
+            letters::trimmed(source).ok_or(GRAPHEMES)?
+        }),
         _ => return Err(Error::Builtin(op)),
     })
 }
@@ -228,8 +281,13 @@ pub(super) fn call(
                 && !bytes[..end].contains(&b'\r')
             {
                 (from, end)
+            } else if !source.is_ascii() {
+                let slice = letters::slice(&source, from, through).ok_or(GRAPHEMES)?;
+                if slice.len() == source.len() && matches!(a, String(_)) {
+                    return Ok(a);
+                }
+                return arena.string(slice.to_owned());
             } else {
-                plain(&source)?;
                 let start = offset(&source, from);
                 (
                     start,
@@ -518,4 +576,41 @@ pub(super) fn call(
         _ => return Err(Error::Builtin(op)),
     };
     arena.string(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{change_case, swift_cased};
+    use std::borrow::Cow;
+
+    #[test]
+    fn every_letter_changes_its_case_like_before() {
+        let slow = |text: &str, is_upper: bool| -> String {
+            let change = |c: char| -> String {
+                if is_upper {
+                    c.to_uppercase().collect()
+                } else {
+                    c.to_lowercase().collect()
+                }
+            };
+            text.chars()
+                .map(|c| {
+                    if swift_cased(c) {
+                        change(c)
+                    } else {
+                        c.to_string()
+                    }
+                })
+                .collect()
+        };
+        for c in '\0'..=char::MAX {
+            for text in [format!("{c}"), format!("aB{c}é{c}ZÉ, maybe LATER{c}")] {
+                let found = [change_case::<true>(&text), change_case::<false>(&text)];
+                for (found, is_upper) in found.into_iter().zip([true, false]) {
+                    assert_eq!(found, slow(&text, is_upper));
+                    assert_eq!(matches!(found, Cow::Borrowed(_)), found == text);
+                }
+            }
+        }
+    }
 }

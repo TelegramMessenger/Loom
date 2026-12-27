@@ -5,8 +5,6 @@ mod page_layout;
 #[allow(dead_code)]
 #[path = "../../runtime-proof/session.rs"]
 mod proof;
-#[path = "support/letters.rs"]
-mod letters;
 
 use loom_runtime::binary::DecodeProfile;
 use loom_runtime::display::{Display, Grid, Scene};
@@ -31,10 +29,8 @@ struct Open<'a> {
     scene: Scene,
 }
 
-const LETTER_CALLS: [u8; 11] = [0, 11, 20, 24, 31, 32, 33, 46, 47, 74, 96];
-
 fn opened<'a>(document: Document<'a>, state: &[(SlotId, Input<'_>)]) -> Session<'a> {
-    let environment = Environment::default().with_fact_host(&LETTER_CALLS, &*letters::LETTERS);
+    let environment = Environment::default();
     Session::open_with_environment(document, Trust::App, state, &[], environment).unwrap()
 }
 
