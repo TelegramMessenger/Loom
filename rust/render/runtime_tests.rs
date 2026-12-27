@@ -1348,6 +1348,80 @@ fn fractional_scene3d_control_draws_through_a_turned_layer() {
 }
 
 #[test]
+fn opaque_fill_masked_by_one_stroke_draws_the_clipped_path_directly() {
+    use super::super::super as host;
+    use loom_render::drawing::{Cap, Command as SceneCommand, Effect, Join, MaskKind, MaskOperand, Scene, Shell, Step};
+    use loom_render::runtime::PageLayout;
+    struct Layout(Option<PageLayout>);
+    impl loom_render::runtime::Bindings for Layout {
+        fn layout(&self) -> Option<&PageLayout> {
+            self.0.as_ref()
+        }
+    }
+    let bounds = Frame { x: 4., y: 3., width: 14., height: 14. };
+    let draw = |alpha, outline: Vec<f64>, element, layout| {
+        let mut scene = Scene::default();
+        scene.masks.push(MaskOperand::Path {
+            data: "M7 2.5L7 11.5M-2 7L16 7".into(),
+            stroke: 1.25,
+            outline,
+            cap: Cap::Round,
+            join: Join::Miter,
+            even_odd: false,
+        });
+        scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Mask { kind: MaskKind::Path, bounds, stencil: u32::MAX, operand: 0 },
+                end: 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element,
+            instance: element,
+            step: Step::Fill {
+                shell: Shell { frame: bounds, radii: [0.; 4], smooth: false },
+                color: [1., 1., 1., alpha],
+            },
+        });
+        let display = Display::default();
+        let resources = Layout(layout);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 30., 30.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &resources },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built
+    };
+    let direct = draw(1., vec![], 0, None);
+    assert_eq!(direct.items().len(), 1);
+    assert_eq!(direct.items()[0].clip, rect(4., 3., 14., 14.));
+    assert!(matches!(direct.items()[0].shape, Shape::Path(_, Fill::Solid(_))));
+    assert!(matches!(draw(1., vec![1.25], 0, None).items()[0].shape, Shape::Path(..)));
+    let mut layout = PageLayout::default();
+    assert_eq!(layout.layout.tree.create_default(loom_render::Kind::Rect), 0);
+    assert!(!layout.is_bare_fill(0));
+    for grouped in [
+        draw(0.5, vec![], 0, None),
+        draw(1., vec![1., 2.], 0, None),
+        draw(1., vec![], 1, None),
+        draw(1., vec![], 0, Some(layout)),
+    ] {
+        assert!(grouped.items().iter().any(|item| matches!(item.shape, Shape::Group(..))));
+    }
+}
+
+#[test]
 fn picture_mask_tints_a_bare_fill_without_a_group_like_swift() {
     use super::super::super as host;
     use loom_render::drawing::{Command as SceneCommand, Effect, MaskKind, MaskOperand, Scene, Shell, Step};

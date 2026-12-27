@@ -929,6 +929,11 @@ impl PageLayout {
             })
     }
 
+    pub fn is_bare_stroke_fill(&self, element: u32) -> bool {
+        self.is_bare_fill(element)
+            && self.movers.shown(element).is_none_or(|shown| shown.border <= 0. && shown.shadow.is_none())
+    }
+
     pub fn has_wallpaper(&self, element: u32) -> bool {
         self.effects.get(&element).is_some_and(|fx| fx.wallpaper.is_some())
     }

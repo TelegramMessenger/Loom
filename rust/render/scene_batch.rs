@@ -1508,23 +1508,43 @@ impl Painter<'_> {
                     && even(canvas.t)
                     && let [command] = self.scene.commands[body.clone()]
                     && bare(command.element)
-                    && let Some(brush) = loom_render::scene_strokes::mask_gradient(
-                        self.scene,
-                        command.step,
-                        operand,
-                        bounds,
-                        found.bounds,
-                        &found.verbs,
-                        &found.points,
-                    )
-                    && let Step::Shade { shell, .. } = command.step
                 {
-                    let scale = stage(|s| f64::from(s.scale));
-                    let mut clip = shape(shell);
-                    clip.frame = Edges::frame(canvas.t.bounds(clip.frame)).device(scale, false).points(scale);
-                    return clipped(batch, Canvas { t: Affine::IDENTITY, ..canvas }, clip, |batch| {
-                        Self::path_mask(batch, canvas, bounds, operand, &found, brush.1[0].color, Some(brush))
-                    });
+                    let single_stroke = match outline.as_slice() {
+                        [] => *stroke > 0.,
+                        [width] => *width > 0.,
+                        _ => false,
+                    };
+                    let direct = match command.step {
+                        Step::Fill { shell, color }
+                            if single_stroke
+                                && shell.radii == [0.; 4]
+                                && shell.frame == bounds
+                                && color[3] == 1.
+                                && self.layout.is_none_or(|p| p.is_bare_stroke_fill(owner)) =>
+                        {
+                            Some((packed(color, 1.), None))
+                        }
+                        Step::Shade { .. } => loom_render::scene_strokes::mask_gradient(
+                            self.scene,
+                            command.step,
+                            operand,
+                            bounds,
+                            found.bounds,
+                            &found.verbs,
+                            &found.points,
+                        ).map(|brush| (brush.1[0].color, Some(brush))),
+                        _ => None,
+                    };
+                    if let Some((color, brush)) = direct {
+                        let scale = stage(|s| f64::from(s.scale));
+                        let clip = BoxShape {
+                            frame: Edges::frame(canvas.t.bounds(bounds)).device(scale, false).points(scale),
+                            ..Default::default()
+                        };
+                        return clipped(batch, Canvas { t: Affine::IDENTITY, ..canvas }, clip, |batch| {
+                            Self::path_mask(batch, canvas, bounds, operand, &found, color, brush)
+                        });
+                    }
                 }
                 let reach = outline.iter().copied().fold(*stroke, f64::max);
                 let reach = if *join == Join::Miter {
