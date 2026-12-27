@@ -67,6 +67,8 @@ public struct LoomRowMotionPolicy {
         }
     }
 
+    package var preset: String { curveName == "easeInEaseOut" ? "easeInOut" : curveName }
+
     package func entry(of id: AnyHashable, in plan: LoomRowMotionPlan, captured: Bool, hosted: Bool) -> LoomRowEntry {
         let fadesIn = plan.fadeIn.contains(id)
         let facts = plan.transition | (captured ? 4 : 0) | (plan.enterOffset[id] != nil ? 8 : 0) | (hosted ? 16 : 0)

@@ -73,4 +73,14 @@ final class ChartPaintTests: XCTestCase {
         XCTAssertEqual(priced.textX, 11.5)
         XCTAssertEqual(priced.iconOrigin, CGPoint(x: 0.5, y: 4))
     }
+
+    func testTooltipInkBarTypeAndPlotXMinRules() {
+        XCTAssertEqual(ChartType.allCases.filter(\.isBar), [.bars, .stackedBars])
+        let data = ChartData(x: [10, 20], series: [ChartSeries(id: "a", name: "A", color: nil, darkColor: nil, values: [1, 2])])
+        XCTAssertEqual([data.plotXMin(for: .line), data.plotXMin(for: .bars)], [10, 0])
+        let input = ChartPlotInput(data: data, type: .bars, size: CGSize(width: 100, height: 50), scale: 1, range: 0...1, left: 0...2, right: nil, weights: [1])
+        XCTAssertEqual(input.highlighting(1).hoveredIndex, 1)
+        let resolved = [ChartTooltipDrawing.Ink.text, .softText, .secondary, .series(2)].map { $0.color(text: "t", secondary: "s", faded: { "\($0):\($1)" }, series: { "c\($0)" }) }
+        XCTAssertEqual(resolved, ["t", "t:0.75", "s", "c2"])
+    }
 }

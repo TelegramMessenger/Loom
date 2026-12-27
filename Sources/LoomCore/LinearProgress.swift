@@ -106,12 +106,6 @@ public struct LoomLinearGeometry {
         return min(max(max(x - c.minX, 0) / c.width, 0), 1)
     }
 
-    public func scrubFraction(atX x: CGFloat, bounds: CGRect, scale: CGFloat) -> Double {
-        guard options.scrubUsesControlWidth else { return Double(Float(fraction(atX: x, bounds: bounds, scale: scale))) }
-        guard bounds.width > 0 else { return 0 }
-        return Double(min(max((x - bounds.minX) / bounds.width, 0), 1))
-    }
-
     public func progress(at value: CGFloat, in container: CGRect, scale: CGFloat) -> CGRect {
         CGRect(x: 0, y: 0, width: Self.floor(max(container.width * value, options.minimum ? height : 0), scale), height: height)
     }
@@ -182,7 +176,7 @@ public struct LoomLinearGlide {
     private let start: Double
 
     public init?(from shown: LoomLinearParts?, to parts: LoomLinearParts, curve: LoomCurve?, at time: Double) {
-        guard let shown, let curve, (shown.container, shown.progress, shown.scrubber) != (parts.container, parts.progress, parts.scrubber) else { return nil }
+        guard let shown, let curve, (curve.delay + curve.duration).isFinite, (shown.container, shown.progress, shown.scrubber) != (parts.container, parts.progress, parts.scrubber) else { return nil }
         (from, to, self.curve, start) = (shown, parts, curve, time)
     }
 

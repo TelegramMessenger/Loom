@@ -4,17 +4,12 @@ import LoomCompiler
 import XCTest
 
 final class OverMediaMarksTests: XCTestCase {
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 40, height: 16) }
-        func imageSize(_ element: Element) -> CGSize { CGSize(width: 20, height: 20) }
-    }
-
     private final class Page {
         let session: LoomLayoutSession
         var marks = LoomOverMediaMarks()
 
         init(_ source: String) throws {
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: Measurer())
+            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: FixedTextMeasurer(text: CGSize(width: 40, height: 16), image: CGSize(width: 20, height: 20)))
             layout()
         }
 
@@ -25,11 +20,7 @@ final class OverMediaMarksTests: XCTestCase {
             layout()
         }
 
-        func element(_ id: String) throws -> Element {
-            var found: Element?
-            session.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-            return try XCTUnwrap(found, id)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(session.runtime.root.descendant(id: id), id) }
 
         func mark(_ media: String = "photo", raises: Bool = true) throws { marks.markContent(over: try element(media)) { raises } }
 

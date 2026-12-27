@@ -25,11 +25,6 @@ struct LoomGlassPlacementInterval {
         return self.beginTime == beginTime
     }
 
-    func endsAfter(_ other: Self?) -> Bool {
-        guard let other else { return true }
-        return other.start + other.duration < start + duration
-    }
-
     func remaining(at now: Double) -> (duration: Double, progress: Double)? {
         let elapsed = max(0, now - start)
         guard elapsed < duration else { return nil }

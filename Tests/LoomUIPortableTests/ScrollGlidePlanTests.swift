@@ -46,6 +46,40 @@ final class ScrollGlidePlanTests: XCTestCase {
         }
     }
 
+    func testTheTimeOfAPlaceIsTheTimeWhenTheGlideIsThere() {
+        let plan = plan(velocity: 3000), half = (plan.anchor + plan.rest) / 2, time = plan.time(reaching: half)
+        XCTAssertTrue(time > 10 && time < plan.finish)
+        XCTAssertEqual(plan.offset(at: time), half, accuracy: 1)
+        XCTAssertEqual(plan.time(reaching: 400), 10)
+        XCTAssertEqual(plan.time(reaching: plan.rest + 1), .infinity)
+    }
+
+    func testAMovedGlideKeepsItsCourse() {
+        let first = plan(velocity: 3000), moved = first.translated(by: 300, maxY: 100_300)
+        XCTAssertEqual(moved.finish, first.finish)
+        XCTAssertEqual(moved.rest, first.rest + 300)
+        for time in stride(from: 10, through: first.finish, by: 1.0 / 120) {
+            XCTAssertEqual(moved.offset(at: time), first.offset(at: time) + 300)
+        }
+    }
+
+    func testBrokenFramePeriodsBecomeASixtieth() {
+        for period in [0, -1, Double.nan, .infinity] { XCTAssertEqual(LoomGlideFrames(phase: 3, period: period).period, 1.0 / 60) }
+        XCTAssertEqual(LoomGlideFrames(phase: 3, period: 0.5).frame(4), 5)
+        XCTAssertEqual(LoomGlideFrames(phase: 3, period: 0.5).nearestIndex(to: 5.2), 4)
+    }
+
+    func testAGlideWithBrokenNumbersEnds() {
+        for broken in [CGFloat.nan, .infinity, -.infinity] {
+            let still = plan(velocity: broken)
+            XCTAssertEqual([still.finish, still.offset(at: 10), still.offset(at: 20)], [10, 500, 500])
+            XCTAssertTrue(plan(velocity: 3000, maxY: broken, bounces: true).finish.isFinite)
+        }
+        let endless = LoomGlidePlan(at: .infinity, from: 500, velocity: 3000, maxY: 100_000, clipHeight: 600, bounceTop: false, bounceBottom: false, scale: 2,
+                                    frames: LoomGlideFrames(phase: 10, period: 1.0 / 120))
+        XCTAssertEqual(endless.samples(from: 10).times, [10, .infinity])
+    }
+
     func testWheelDistanceUsesLinesForACoarseWheel() {
         let event = InputEventStub(dy: -2)
         XCTAssertEqual(LoomLayerScrolling.wheelDistance(event), 2)

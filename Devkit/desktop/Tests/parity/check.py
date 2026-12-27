@@ -5,8 +5,10 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -40,10 +42,10 @@ def inputs(root, work):
     icons = work / "icons"
     icons.mkdir(parents=True, exist_ok=True)
     index = {}
+    for link in icons.glob("*.png"):
+        link.unlink()
     for file in (root / "tools/loom/theme/images").glob("*.png"):
-        link = icons / file.name
-        if not link.exists():
-            link.symlink_to(file)
+        (icons / file.name).symlink_to(file)
         index[file.stem] = {"file": file.name}
     (icons / "icons.json").write_text(json.dumps(index))
     raw = (root / "Telegram-Mac/en.lproj/Localizable.strings").read_bytes()
@@ -53,12 +55,25 @@ def inputs(root, work):
     return ["--prelude", str(root / "packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom"), "--icons", str(icons), "--strings", str(strings)]
 
 
+def fingerprint(root, cli, drawing):
+    settings = {k: v for k, v in drawing.items() if k.startswith(("LOOM_", "TG_LOOM_", "GPUI_", "LC_")) or k in ("LANG", "TZ")}
+    outside = [pathlib.Path(v) for v in settings.values() if os.path.isabs(v)]
+    resources = [pathlib.Path(settings[k]) for k in ("LOOM_LAYOUT_RESOURCES", "LOOM_SKIN_SOURCE") if settings.get(k)]
+    folders = [*resources, *root.glob("packages/*/Sources/*/Loom"), root / "packages/LoomTelegram/Sources/LoomTelegram/Resources", root / "tools/loom/theme", *cli.parent.glob("Loom*.bundle"), *cli.parent.glob("Loom*.resources")]
+    named = [cli, root / "Telegram-Mac/en.lproj/Localizable.strings", *outside]
+    digest = hashlib.sha256(json.dumps([str(root), sorted(settings.items())]).encode())
+    for file in sorted({f for f in [*named, *(f for folder in folders for f in folder.rglob("*"))] if f.is_file()}):
+        digest.update(str(file).encode() + b"\0" + hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()[:12]
+
+
 def attempt(command, output, limit, environment=None):
+    output.unlink(missing_ok=True)
     try:
         done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=limit, env=environment)
     except subprocess.TimeoutExpired:
         return "timed out"
-    if done.returncode or not pathlib.Path(output).exists():
+    if done.returncode or not output.exists():
         return ((done.stderr or done.stdout).strip().splitlines() or [f"exit {done.returncode}"])[-1][:240]
     return None
 
@@ -81,10 +96,11 @@ def main():
     files = documents(root)
     names = options.screens or (root / "tools/arena/screens.txt").read_text().split()
     shared, binary = inputs(root, work), tool(work)
-    cli = hashlib.sha256(pathlib.Path(options.cli).read_bytes()).hexdigest()[:12]
     metal = options.glass == "metal"
-    references = work / f"reference-{cli}{'-metal' if metal else ''}"
     drawing = {**os.environ, "TG_LOOM_METAL_GLASS": "1" if metal else "0"}
+    cli = pathlib.Path(shutil.which(options.cli) or options.cli).resolve()
+    identity = fingerprint(root, cli, drawing)
+    references = work / f"reference-{identity}"
     references.mkdir(exist_ok=True)
     started = time.time()
 
@@ -94,12 +110,11 @@ def main():
         file, picked = files[screen], ["--scenario", scenario] if scenario else []
         expected, actual = references / f"{name}.{theme}.png", shots / f"{name}.{theme}.png"
         if not expected.exists():
-            part = expected.with_name("part." + expected.name)
+            part = expected.with_name(f"part.{threading.get_ident()}.{expected.name}")
             failed = attempt([options.cli, "shot", str(file), str(part), "--repo", str(root), *picked, *(["--dark"] if theme == "dark" else [])], part, 120, drawing)
             if failed:
                 return {"name": f"{name}.{theme}", "error": "reference: " + failed}
             part.rename(expected)
-        actual.unlink(missing_ok=True)
         look = str(root / "tools/loom/theme/themes.json") + (":Night" if "dark" in (theme, own_theme(file, scenario)) else ":Day")
         failed = attempt([options.desktop, str(file), *shared, *picked, "--theme", look, "--fixture", "--glass", "gpui" if metal else "flat", "--shot", str(actual)], actual, 60)
         return {"name": f"{name}.{theme}", "error": failed} if failed else (f"{name}.{theme}", expected, actual)
@@ -111,6 +126,11 @@ def main():
         lines = ["\t".join(map(str, [*p, *([shots / f"{p[0]}.sheet.png"] if options.sheets else [])])) for p in pairs]
         parts = [part for i in range(options.jobs) if (part := lines[i::options.jobs])]
         measured = [r for out in pool.map(lambda part: subprocess.run([binary], input="\n".join(part), capture_output=True, text=True, check=True).stdout, parts) for r in json.loads(out)]
+    for r in measured:
+        if "error" in r:
+            (references / f"{r['name']}.png").unlink(missing_ok=True)
+    if fingerprint(root, cli, drawing) != identity:
+        shutil.rmtree(references)
     results = [d for d in drawn if isinstance(d, dict)] + measured
     results.sort(key=lambda r: (-r.get("far", 2), r["name"]))
     (work / "report.json").write_text(json.dumps(results, indent=1))

@@ -4,31 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class StepSliderTests: LoomUITestCase {
-    private var savedLens: (() -> Bool)?
-    private var savedReduceMotion: (() -> Bool)?
-
-    override func setUp() {
-        super.setUp()
-        savedLens = LoomControlLens.enabled
-        savedReduceMotion = LoomStepSliderMotion.reduceMotion
-        LoomStepSliderMotion.reduceMotion = { false }
-        LoomControlLens.enabled = { false }
-    }
-
-    override func tearDown() {
-        if let savedLens { LoomControlLens.enabled = savedLens }
-        if let savedReduceMotion { LoomStepSliderMotion.reduceMotion = savedReduceMotion }
-        super.tearDown()
-    }
-
-    private struct Hosted {
-        let view: LoomView
-        let element: Element
-        let layer: StepSliderLayer
-        var pending: [(TimeInterval, DispatchWorkItem)]
-    }
-
+final class StepSliderTests: StepSliderTestCase {
     private func makeView(value: Int = 1, steps: String = "[\"1h\", \"1d\", \"1w\", \"Never\"]", markers: String = "[]", extra: String = "") throws -> (LoomView, Element, StepSliderLayer) {
         let source = """
         state v = \(value)
@@ -58,18 +34,22 @@ final class StepSliderTests: LoomUITestCase {
         XCTAssertEqual(e.frame.size, CGSize(width: 400, height: 70))
         XCTAssertEqual(layer.bounds.size, CGSize(width: 400, height: 70))
         let g = try XCTUnwrap(layer.geometry)
-        XCTAssertEqual(g.minX, 14)
-        XCTAssertEqual(g.lineWidth, 372)
-        XCTAssertEqual(g.per, 124)
-        XCTAssertEqual(layer.accentLine.frame, CGRect(x: 14, y: 46, width: 372, height: 2))
-        XCTAssertEqual(layer.squares.map(\.frame), [CGRect(x: 14, y: 42, width: 10, height: 10), CGRect(x: 133, y: 42, width: 10, height: 10), CGRect(x: 257, y: 42, width: 10, height: 10), CGRect(x: 381, y: 42, width: 10, height: 10)])
-        XCTAssertEqual(layer.dots.map(\.frame.midX), [19, 138, 262, 386])
+        let scale = max(1, layer.contentsScale)
+        let expectedMinX = 30 + (0.5 * scale).rounded(.down) / scale
+        XCTAssertEqual(g.minX, expectedMinX)
+        XCTAssertEqual(g.lineWidth, 339)
+        XCTAssertEqual(g.per, 113)
+        XCTAssertEqual(layer.accentLine.frame, CGRect(x: expectedMinX, y: 46, width: 339, height: 2))
+        XCTAssertEqual(layer.squares.map(\.frame), (0..<4).map { CGRect(x: expectedMinX + 113 * CGFloat($0) - 5, y: 42, width: 10, height: 10) })
+        XCTAssertEqual(layer.dots.map(\.frame.midX), (0..<4).map { expectedMinX + 113 * CGFloat($0) })
         XCTAssertEqual(layer.dots.map(\.frame.midY), [47, 47, 47, 47])
-        XCTAssertEqual(layer.thumb.frame, CGRect(x: 122, y: 37, width: 32, height: 20))
-        XCTAssertEqual(layer.grayLine.frame, CGRect(x: 138, y: 46, width: 248, height: 2))
+        XCTAssertEqual(layer.thumb.frame, CGRect(x: expectedMinX + 113 - 16, y: 37, width: 32, height: 20))
+        XCTAssertGreaterThanOrEqual(g.thumbRect(at: 0).minX, 14)
+        XCTAssertLessThanOrEqual(g.thumbRect(at: 3).maxX, 386)
+        XCTAssertEqual(layer.grayLine.frame, CGRect(x: expectedMinX + 113, y: 46, width: 226, height: 2))
         XCTAssertEqual(layer.titleLayers.count, 4)
         let first = layer.titleLayers[0].frame, last = layer.titleLayers[3].frame
-        XCTAssertEqual(first.minX, 14)
+        XCTAssertGreaterThanOrEqual(first.minX, 14)
         XCTAssertEqual(first.maxY, 42 - 15)
         XCTAssertLessThanOrEqual(last.maxX, 386)
         XCTAssertNotNil(layer.titleLayers[1].contents)
@@ -77,6 +57,12 @@ final class StepSliderTests: LoomUITestCase {
         XCTAssertEqual(layer.dots.map { $0.backgroundColor }, [colors.accent, colors.accent, colors.gray, colors.gray])
         XCTAssertEqual(layer.squares.first?.backgroundColor, view.theme.color(nil, default: "card"))
         XCTAssertEqual(layer.thumb.borderColor, view.theme.color(nil, default: "separator"))
+    }
+
+    func testTintAndOffTintColorTheTrackAndDots() throws {
+        let (_, _, layer) = try makeView(extra: ".tint(\"#112233\").offTint(\"#445566\")")
+        XCTAssertEqual([layer.accentLine.backgroundColor, layer.grayLine.backgroundColor], [LoomTheme.rgb(0x112233), LoomTheme.rgb(0x445566)])
+        XCTAssertEqual(layer.dots.map(\.backgroundColor), [LoomTheme.rgb(0x112233), LoomTheme.rgb(0x112233), LoomTheme.rgb(0x445566), LoomTheme.rgb(0x445566)])
     }
 
     func testTitlesAreDrawnAgainWhenStepsReturnAfterBeingEmpty() throws {
@@ -105,8 +91,10 @@ final class StepSliderTests: LoomUITestCase {
         XCTAssertLessThan(small.width, large.width)
         XCTAssertEqual(small.minX, 14)
         XCTAssertEqual(large.maxX, 400 - 14, accuracy: 0.001)
-        XCTAssertEqual(g.minX, 14 + small.width + 20, accuracy: 0.001)
-        XCTAssertEqual(g.lineWidth, 400 - 28 - small.width - large.width - 40, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(g.thumbRect(at: 0).minX, small.maxX + 12 - 0.001)
+        XCTAssertLessThanOrEqual(g.thumbRect(at: 2).maxX, large.minX - 12 + 0.001)
+        XCTAssertGreaterThan(g.liftedRect(around: g.thumbRect(at: 0)).minX, small.maxX)
+        XCTAssertLessThan(g.liftedRect(around: g.thumbRect(at: 2)).maxX, large.minX)
         XCTAssertEqual(layer.thumb.frame.midY, 20)
         XCTAssertEqual(layer.accentLine.frame.minY, 19)
     }

@@ -31,12 +31,21 @@ package struct LoomGestureState {
     package var rotateResolved = false
     package var pinchMonitor: LoomEventMonitor?
     package var scroll = LoomScrollRoute()
-    var scrollPoint: CGPoint = .zero
+    package var scrollPoint: CGPoint = .zero
     var pinchPoint: CGPoint = .zero
 
     package init() {}
 
     package var isActive: Bool { drag?.active == true || magnifyTarget != nil || rotateTarget != nil }
+
+    package func pinchTarget(for kind: LoomEventKind) -> Element? { kind == .rotate ? rotateTarget : magnifyTarget }
+
+    func isPinchResolved(for kind: LoomEventKind) -> Bool { kind == .rotate ? rotateResolved : magnifyResolved }
+
+    mutating func setPinch(_ kind: LoomEventKind, target: Element?, resolved: Bool) {
+        if kind == .rotate { (rotateTarget, rotateResolved) = (target, resolved) }
+        else { (magnifyTarget, magnifyResolved) = (target, resolved) }
+    }
 }
 
 package protocol LoomGestureHost: AnyObject {
@@ -46,13 +55,35 @@ package protocol LoomGestureHost: AnyObject {
     var heldModifiers: LoomModifierFlags { get }
     var isInWindow: Bool { get }
     var tracksPointer: Bool { get set }
+    var usesDirectInput: Bool { get }
 
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)?
     func isInteractive(_ e: Element) -> Bool
+    func isBusy(_ e: Element) -> Bool
+    func isMirrored(_ e: Element) -> Bool
     func rect(of e: Element) -> CGRect
+    func pointInElement(_ p: CGPoint, of e: Element) -> CGPoint?
+    func dragWillBegin()
     func deferOffscreenRows()
     func dragDidEnd()
     func updateIfPending()
     func updateNow()
-    func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor
+    func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor?
+}
+
+package extension LoomGestureHost {
+    var heldModifiers: LoomModifierFlags { [] }
+    var isInWindow: Bool { false }
+    var usesDirectInput: Bool { false }
+    func isBusy(_ e: Element) -> Bool { runtime.hasBusy && e.isInBusySubtree }
+    func isMirrored(_ e: Element) -> Bool { false }
+    func pointInElement(_ p: CGPoint, of e: Element) -> CGPoint? {
+        let origin = rect(of: e).origin
+        return CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+    }
+    func dragWillBegin() {}
+    func deferOffscreenRows() {}
+    func dragDidEnd() {}
+    func updateIfPending() {}
+    func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor? { nil }
 }

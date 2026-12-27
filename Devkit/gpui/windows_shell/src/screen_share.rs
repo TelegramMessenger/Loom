@@ -31,10 +31,10 @@ fn scaled(value: i32, to: i32, of: i32) -> i32 {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
-    pub left: i32,
-    pub top: i32,
-    pub width: i32,
-    pub height: i32,
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
 }
 
 impl Area {
@@ -42,6 +42,10 @@ impl Area {
         let width = right.checked_sub(left).filter(|width| *width > 0)?;
         let height = bottom.checked_sub(top).filter(|height| *height > 0)?;
         Some(Self { left, top, width, height })
+    }
+
+    pub fn size(self) -> (i32, i32) {
+        (self.width, self.height)
     }
 
     fn of(bounds: RECT) -> Option<Self> {
@@ -207,7 +211,7 @@ fn canvas_size(window: HWND, bounds: Area) -> (i32, i32) {
     let known = unsafe { GetDpiForMonitor(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut dpi.0, &mut dpi.1) };
     let (own, awareness) = unsafe { (GetDpiForWindow(window), GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(window))) };
     if known.is_err() || dpi.0 == 0 || own == 0 || awareness == DPI_AWARENESS_PER_MONITOR_AWARE {
-        return (bounds.width, bounds.height);
+        return bounds.size();
     }
     let drawn = |value| scaled(value, own as i32, dpi.0 as i32).max(1);
     (drawn(bounds.width), drawn(bounds.height))

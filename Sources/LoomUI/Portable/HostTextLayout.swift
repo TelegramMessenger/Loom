@@ -21,20 +21,32 @@ public struct LoomHostTextAction {
     public let cursor: String
     public let label: String?
 
+    @_spi(LoomDesktop) public var range: NSRange? {
+        if case let .range(range) = area { return range }
+        return nil
+    }
+
+    @_spi(LoomDesktop) public func frames(_ find: (NSRange) -> [CGRect]) -> [CGRect] {
+        switch area {
+        case let .rect(rect): return [rect]
+        case let .range(range): return find(range)
+        }
+    }
+
+    @_spi(LoomDesktop) public func spokenLabel(in text: NSString) -> String { label ?? range.map(text.substring) ?? "" }
+
+    func hit(at index: Int, in element: Element, frame: CGRect) -> LoomTextActionHit {
+        LoomTextActionHit(element: element, index: index, id: id, payload: payload, cursor: cursor, frame: frame)
+    }
+}
+
+extension LoomHostTextAction {
     public init(range: NSRange, id: String, payload: Value = .null, cursor: String = "pointingHand", label: String? = nil) {
-        area = .range(range)
-        self.id = id
-        self.payload = payload
-        self.cursor = cursor
-        self.label = label
+        self.init(area: .range(range), id: id, payload: payload, cursor: cursor, label: label)
     }
 
     public init(rect: CGRect, id: String, payload: Value = .null, cursor: String = "pointingHand", label: String? = nil) {
-        area = .rect(rect)
-        self.id = id
-        self.payload = payload
-        self.cursor = cursor
-        self.label = label
+        self.init(area: .rect(rect), id: id, payload: payload, cursor: cursor, label: label)
     }
 }
 

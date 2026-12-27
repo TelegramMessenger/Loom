@@ -34,10 +34,12 @@ final class SpokenContentTests: XCTestCase {
     }
 
     func testTheFirstControlInsideGivesTheState() throws {
-        func state(_ content: String) throws -> (LoomSpokenContent.State, Bool)? { try self.content("HStack { Text(\"Sound\"); \(content) }").state.map { ($0.kind, $0.on) } }
+        func state(_ content: String) throws -> (LoomAccessibilityRole, Bool)? { try self.content("HStack { Text(\"Sound\"); \(content) }").state.map { ($0.kind, $0.on) } }
         XCTAssertTrue(try XCTUnwrap(try state("Toggle(value: true); Toggle(value: false)")) == (.toggle, true))
         XCTAssertTrue(try XCTUnwrap(try state("Image(\"box\").checkmark(\"check\").selected(false)")) == (.checkBox, false))
         XCTAssertTrue(try XCTUnwrap(try state("Rect().accessibility(role: \"radio\").accessibilityValue(\"1\")")) == (.radioButton, true))
+        XCTAssertTrue(try XCTUnwrap(try state("Image(\"dot\").checkmark(\"check\").selected(true).accessibility(role: \"radio\", value: \"0\")")) == (.radioButton, false))
+        XCTAssertTrue(try XCTUnwrap(try state("Rect().accessibility(role: \"checkBox\", value: \"rare\", selected: false)")) == (.checkBox, false))
         XCTAssertTrue(try XCTUnwrap(try state("Image(\"dot\").checkmark(\"check\").selected(true).accessibility(role: \"radio\")")) == (.radioButton, true))
         XCTAssertTrue(try XCTUnwrap(try state("Rect().accessibility(role: \"checkBox\"); Toggle(value: true)")) == (.checkBox, false))
         XCTAssertTrue(try XCTUnwrap(try state("VStack { Toggle(value: true) }")) == (.toggle, true))
@@ -51,17 +53,14 @@ final class SpokenContentTests: XCTestCase {
         XCTAssertEqual(row.named("Alerts").label, "Alerts")
         XCTAssertTrue(row.named("Alerts").details.isEmpty)
         XCTAssertEqual(row.help, "Turns it off")
-        XCTAssertTrue(row.isOn(.null))
-        XCTAssertFalse(row.isOn(.bool(false)))
-        XCTAssertTrue(LoomSpokenContent().isOn(.string("yes")))
-        XCTAssertFalse(LoomSpokenContent().isOn(.null))
         XCTAssertEqual(LoomSpokenContent().named("").label, "")
     }
 
-    func testRolesThatHoldAState() {
-        XCTAssertEqual(["checkBox", "checkbox", "radio", "radioButton", "switch"].map(LoomSpokenContent.State.init), [.checkBox, .checkBox, .radioButton, .radioButton, .toggle])
-        XCTAssertNil(LoomSpokenContent.State(role: "button"))
-        XCTAssertNil(LoomSpokenContent.State(role: ""))
+    func testAStateIsAFlagANumberOrTheTextOfOne() {
+        for (value, isOn, words) in [(.null, nil, nil), (.bool(false), false, nil), (.int(1), true, nil), (.string("1"), true, nil), (.string("0"), false, nil), (.string("10"), true, "10"), (.string(""), false, "")] as [(Value, Bool?, String?)] {
+            XCTAssertTrue(value.spokenState(selected: nil) == (isOn, words), "\(value)")
+            for selected in [true, false] { XCTAssertTrue(value.spokenState(selected: selected) == (selected, value.asString), "\(value)") }
+        }
     }
 
     func testArrowsAtTheEndAreNotRead() {

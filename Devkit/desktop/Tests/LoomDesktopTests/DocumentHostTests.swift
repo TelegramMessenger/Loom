@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -94,8 +93,7 @@ final class DocumentHostTests: ScreenTestCase {
         window.root.addSubview(view)
         let draw = {
             for _ in 0 ..< 3 {
-                stage.arrange(in: window.root.frame.size, scale: 1, time: 0)
-                stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+                stage.draw(in: window.root.frame.size)
             }
         }
         draw()
@@ -464,4 +462,3 @@ final class DocumentHostTests: ScreenTestCase {
         XCTAssertFalse(field.isAttached)
     }
 }
-#endif

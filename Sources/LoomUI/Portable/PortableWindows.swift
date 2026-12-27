@@ -7,24 +7,27 @@ import LoomNavigation
 public protocol LoomWindowPresenter: AnyObject {
     func present(_ window: LoomPresentedWindow)
     func withdraw(_ window: LoomPresentedWindow)
+    func hidesInTray(_ window: LoomPresentedWindow) -> Bool
     func activate(_ window: LoomPresentedWindow)
     func place(_ window: LoomPresentedWindow, _ frame: CGRect)
     func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool)
-    func setTitle(_ window: LoomPresentedWindow, _ title: String)
     var hasKeyWindow: Bool { get }
     func becameKey(_ window: LoomViewWindow)
     func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool)
     func limit(_ window: LoomPresentedWindow)
     func drag(_ window: LoomPresentedWindow)
+    func lastFrame(of window: LoomPresentedWindow, _ done: @escaping (LoomPixelImage?) -> Void)
 }
 
 public extension LoomWindowPresenter {
+    func hidesInTray(_ window: LoomPresentedWindow) -> Bool { false }
     func activate(_ window: LoomPresentedWindow) {}
     var hasKeyWindow: Bool { true }
     func becameKey(_ window: LoomViewWindow) {}
     func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool) {}
     func limit(_ window: LoomPresentedWindow) {}
     func drag(_ window: LoomPresentedWindow) {}
+    func lastFrame(of window: LoomPresentedWindow, _ done: @escaping (LoomPixelImage?) -> Void) { done(nil) }
 }
 
 open class LoomPresentedWindow: LoomViewWindow {
@@ -39,7 +42,6 @@ open class LoomPresentedWindow: LoomViewWindow {
     }
 
     public var name = "Window"
-    open override var title: String { didSet { Self.presenter?.setTitle(self, title) } }
     public var minSize: CGSize {
         get { limits.minimum }
         set { limits.minimum = newValue }
@@ -87,6 +89,10 @@ open class LoomPresentedWindow: LoomViewWindow {
     open override func orderFrontRegardless() { show(true) }
     public func orderFront(_ sender: Any?) { show(true) }
     public func orderOut(_ sender: Any?) { show(false) }
+
+    public func lastFrame(_ done: @escaping (LoomPixelImage?) -> Void) { Self.presenter?.lastFrame(of: self, done) ?? done(nil) }
+
+    public func closeOrHide() { if Self.presenter?.hidesInTray(self) != true { close() } }
 
     open func close() {
         guard closeInterceptor?() != true else { return }

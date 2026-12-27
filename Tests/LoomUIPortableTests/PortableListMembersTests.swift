@@ -7,10 +7,7 @@ import LoomGeometry
 @testable import LoomUI
 import XCTest
 
-final class PortableListMembersTests: XCTestCase {
-    private static var clock = 0.0
-
-    override func tearDown() { LoomHostMotion.now = { LoomHostClock.now } }
+final class PortableListMembersTests: HeldMotionTestCase {
 
     private func feed(_ count: Int = 60, at offset: CGFloat, prepare: (LoomView) -> Void = { _ in }) throws -> (view: LoomView, list: Element) {
         let view = try view("""
@@ -174,18 +171,16 @@ final class PortableListMembersTests: XCTestCase {
     }
 
     func testAnAnimatedScrollGoesOnThroughAKeptOffset() throws {
-        Self.clock = max(Self.clock, LoomHostMotion.latest)
-        LoomHostMotion.now = { Self.clock }
         let kept = try feed(at: 210)
         var finished: Bool?
         kept.view.scroll(kept.list, toOffset: 410, animated: true, duration: 1, timing: .named("linear")) { finished = $0 }
-        Self.clock += 0.5
+        now += 0.5
         kept.view.advanceScrolling()
         XCTAssertEqual(kept.list.scrollOffset.y, 360, accuracy: 0.5)
         change(kept.view, "rows", numbers([100, 101, 102] + Array(0..<60)))
         kept.view.updateNow(preservingScrollOffsetOf: kept.list)
         XCTAssertEqual(kept.list.scrollOffset.y, 360, accuracy: 0.5)
-        Self.clock += 0.5
+        now += 0.5
         kept.view.advanceScrolling()
         XCTAssertEqual(kept.list.scrollOffset.y, 410)
         XCTAssertEqual(finished, true)
@@ -233,6 +228,18 @@ final class PortableListMembersTests: XCTestCase {
             let moved = seen().flatMap { $0.places.map(\.element.style.id) }
             XCTAssertTrue(moved.contains("row1"), "\(rigid) \(moved)")
             XCTAssertEqual(moved.contains("dot0"), !rigid, "\(rigid) \(moved)")
+        }
+    }
+
+    func testRowsStandAtOnceWhenTheHostAsksForNoAnimation() throws {
+        let row = "Rect().frame(width: 50, height: row == 0 ? space : 20)"
+        let view = try view("meta structuralAnimation = 0.2\nstate space = 0\nScrollView { List { for row in range(0, 10) key row { \(row) } } }.frame(height: 100)")
+        let seen = updates(of: view)
+        for (duration, space, slides) in [(nil, 5, 1), (0.2, 10, 2), (0, 20, 2)] as [(Double?, Int, Int)] {
+            view.structuralAnimation = duration ?? view.structuralAnimation
+            change(view, "space", .int(space))
+            view.updateNow()
+            XCTAssertEqual(seen().count, slides, "\(String(describing: duration))")
         }
     }
 

@@ -4,7 +4,26 @@ import XCTest
 @testable import LoomUI
 @testable import LoomTools
 
-final class OverrideAccessTests: XCTestCase {
+func tempDir() -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-override-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+class OverrideTestCase: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        LoomCompilation.useInProcessCompiler()
+    }
+
+    override func tearDown() {
+        LoomScreenResolver.versioning = nil
+        LoomScreenResolver.lockedScreen = nil
+        super.tearDown()
+    }
+}
+
+final class OverrideAccessTests: OverrideTestCase {
     let key = Data((0..<32).map { UInt8($0 &* 7 &+ 3) })
     var bases: [String: String] = [:]
     var served: [String: String] = [:]
@@ -22,16 +41,8 @@ final class OverrideAccessTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        LoomCompilation.useInProcessCompiler()
         bases = ["player": base, "locked.screen": base]
-        build = "100"
         refreshVersioning()
-    }
-
-    override func tearDown() {
-        LoomScreenResolver.versioning = nil
-        LoomScreenResolver.lockedScreen = nil
-        super.tearDown()
     }
 
     func refreshVersioning() {
@@ -53,12 +64,6 @@ final class OverrideAccessTests: XCTestCase {
             libraries.implementAction(name) { _, _ in }
         }
         return libraries
-    }
-
-    func tempDir() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-access-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
     }
 
     func resolver(_ dir: URL, grants: Bool = true) -> LoomScreenResolver {

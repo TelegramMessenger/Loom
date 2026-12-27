@@ -158,6 +158,26 @@ final class DocumentModalTests: XCTestCase {
         XCTAssertFalse(window.isVisible)
     }
 
+    func testAClipRestsUnderAModalThatHidesItAndGoesOnWhenTheModalBeginsToClose() throws {
+        let assumed = LoomFrameClock.assumeVisible, window = window(), root = try XCTUnwrap(window.contentView), player = TestPlayer(key: "clip")
+        defer { LoomFrameClock.assumeVisible = assumed }
+        (LoomFrameClock.assumeVisible, window.key) = (true, true)
+        let page = LoomView(document: try LoomCompiler.compile("Media(\"clip\").frame(width: 40, height: 40)"), frame: root.bounds, trust: .app)
+        page.hostedLayers = { _ in player }
+        root.addSubview(page)
+        page.updateNow()
+        page.refreshInlinePlayback()
+        XCTAssertEqual(player.playable.last, true)
+        for (fill, plays) in [("#10101080", true), ("#101010", false)] {
+            let modal = LoomDocumentModal(content: Content(try LoomCompiler.compile("ZStack { Media(\"modal:content\").id(\"modal.content\") }.fillWidth().fillHeight().background(\"\(fill)\")")), window: window, animated: false)
+            modal.show()
+            page.refreshInlinePlayback()
+            XCTAssertEqual(player.playable.last, plays, fill)
+            modal.dismiss(.noneDelayed(duration: 0))
+            XCTAssertEqual(player.playable.last, true, fill)
+        }
+    }
+
     func testKeysGoToTheTopModalOfTheirWindowOnly() throws {
         let window = window(), other = self.window()
         let below = try content(), above = try content(), elsewhere = try content()

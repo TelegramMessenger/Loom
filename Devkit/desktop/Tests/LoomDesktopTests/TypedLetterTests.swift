@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -8,44 +7,24 @@ import LoomNavigation
 @_spi(LoomTools) import LoomUI
 import XCTest
 
-final class TypedLetterTests: XCTestCase {
-    private final class Sheet: LoomHostView, PaintedPane {
-        let picture: UInt32? = nil
-        let cursor: UInt32 = 0
-        let text: PaneText? = PaneText(caret: .zero, fontSize: 13, ink: Ink(rgb: 0), paper: Ink(rgb: 0xffffff), isSecret: false, composed: "")
-        var edits: [PaneEdit] = []
-        func edit(_ change: PaneEdit) { edits.append(change) }
-        func place(_: CGRect, clip _: CGRect, under _: [CGRect], isReachable _: Bool, in _: UInt32) {}
-        func unplace() {}
-        func takeFocus(step _: Int32) {}
-        func focusChanged(_: Bool) {}
-        func mouse(_: UInt32, at _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32) {}
-        func scroll(at _: CGPoint, dx _: Double, dy _: Double, modifiers _: UInt32) {}
-    }
-
-    private let size = CGSize(width: 200, height: 200)
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
+final class TypedLetterTests: WindowStageTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 200) }
+    override var title: String { "Chats" }
     private var view: LoomView!
     private var heard: [String] = []
     private var asks = 0
 
     override func setUpWithError() throws {
-        try super.setUpWithError()
         prepareDesktopText()
-        DesktopStage.install()
         Screen.isWindowActive = { true }
-        window = LoomViewWindow(size: size)
-        stage = try DesktopStage(window, title: "Chats")
-        stage.show()
+        try super.setUpWithError()
         view = try page("state query = \"\"\nSearchField(text: $query).fillWidth().frame(height: 40).id(\"search\")", at: 0)
     }
 
     override func tearDown() {
-        Desktop.leaveStage()
-        Screen.isWindowActive = loom_host_active
-        (window, stage, view, heard) = (nil, nil, nil, [])
         super.tearDown()
+        Screen.isWindowActive = loom_host_active
+        (view, heard) = (nil, [])
     }
 
     private func page(_ source: String, at y: CGFloat) throws -> LoomView {
@@ -163,7 +142,8 @@ final class TypedLetterTests: XCTestCase {
     }
 
     func testALetterThatOpensAPaneOfTheHostGoesThere() {
-        let sheet = Sheet(frame: CGRect(x: 0, y: 100, width: 200, height: 100))
+        let sheet = TestSheet(frame: CGRect(x: 0, y: 100, width: 200, height: 100))
+        sheet.text = PaneText(caret: .zero, fontSize: 13, ink: Ink(rgb: 0), paper: Ink(rgb: 0xffffff), isSecret: false, composed: "")
         window.root.addSubview(sheet)
         draw()
         onLetter { [unowned self] in XCTAssertTrue(window.makeFirstResponder(sheet)) }
@@ -383,4 +363,3 @@ final class TypedLetterTests: XCTestCase {
         XCTAssertEqual(heard, ["f"])
     }
 }
-#endif

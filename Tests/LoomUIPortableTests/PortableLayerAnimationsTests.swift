@@ -347,26 +347,12 @@ final class PortableLayerAnimationsTests: XCTestCase {
     }
 
     func testTheAlarmRingsInTheWindowOfItsLayer() {
-        let system = Windows()
+        let system = TestWindowSystem(occluded: true)
         window.system = system
         layer.apply(.named("linear", 1), keyPath: "opacity", from: 0, to: 1, completion: end("fade"))
         sleep(1)
         XCTAssertEqual(ends, ["fade true"])
         XCTAssertEqual(system.performed, [ObjectIdentifier(window)])
-    }
-
-    private final class Windows: LoomWindowSystem {
-        var performed: [ObjectIdentifier] = []
-        func isOccluded(_: LoomViewWindow) -> Bool? { true }
-        func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { nil }
-        func setCaptureExclusion(_: CGRect?, of _: LoomViewWindow) -> Bool { false }
-        func isFullScreen(_: LoomViewWindow) -> Bool? { nil }
-        func titleChanged(of _: LoomViewWindow) {}
-        func hasSheetOrMenu(_: LoomViewWindow) -> Bool { false }
-        func perform(in window: LoomViewWindow, _ work: () -> Void) {
-            performed.append(ObjectIdentifier(window))
-            work()
-        }
     }
 
     func testAMovingLayerRedrawsOnlyItself() {

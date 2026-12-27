@@ -141,6 +141,15 @@ public struct ChartTooltipDrawing: Equatable {
         case softText
         case secondary
         case series(Int)
+
+        public func color<Color>(text: Color, secondary: Color, faded: (Color, Double) -> Color, series: (Int) -> Color) -> Color {
+            switch self {
+            case .text: return text
+            case .softText: return faded(text, 0.75)
+            case .secondary: return secondary
+            case let .series(index): return series(index)
+            }
+        }
     }
 
     public enum Mark: Equatable {

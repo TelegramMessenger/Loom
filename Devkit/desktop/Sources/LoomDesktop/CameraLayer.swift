@@ -17,6 +17,13 @@ final class CameraLayer: SimpleLayer, PlatformVideoSurface {
         masksToBounds = true
     }
 
+    func fitted() -> PlatformShareSurface {
+        let view = LoomHostView()
+        (contentsGravity, autoresizingMask) = (.resizeAspect, [.layerWidthSizable, .layerHeightSizable])
+        view.layer?.addSublayer(self)
+        return (view, self)
+    }
+
     func show(_ frame: PlatformVideoFrame) {
         present(CameraStill(frame).flatMap { LoomPixelImage.of(rgba: $0.rgba, width: $0.width, height: $0.height) })
     }

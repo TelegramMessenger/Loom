@@ -3,6 +3,7 @@ import CLoomHost
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
+import LoomUI
 import XCTest
 
 final class PointerHoverTests: ScreenTestCase {
@@ -21,9 +22,7 @@ final class PointerHoverTests: ScreenTestCase {
     }
 
     private func element(_ id: String, _ screen: Screen) throws -> Element {
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
+        try XCTUnwrap(screen.element(withId: id))
     }
 
     func testTheStepsOfASliderShowAHand() throws {
@@ -107,5 +106,30 @@ final class PointerHoverTests: ScreenTestCase {
         XCTAssertEqual(screen.highlighted?.style.id, "a")
         press(60)
         XCTAssertEqual(drag(100), "b")
+    }
+
+    func testBusyFieldsAndChartPreviewsKeepTheArrowCursor() throws {
+        let field = try open("""
+        state wait = false
+        state text = ""
+        VStack(spacing: 0) { TextField("Name", text: $text).id("field").frame(width: 200, height: 40).busy(wait) }
+        """)
+        let fieldPoint = field.window(try element("field", field)).apply(CGPoint(x: 50, y: 20))
+        XCTAssertEqual(shape(field, fieldPoint), UInt32(LOOM_CURSOR_I_BEAM))
+        field.show(["wait": .bool(true)])
+        XCTAssertEqual(shape(field, fieldPoint), UInt32(LOOM_CURSOR_ARROW))
+        let chart = try open("""
+        state wait = false
+        state days = [1704067200.0, 1704153600.0, 1704240000.0, 1704326400.0]
+        state series = [["id": "y0", "name": "Joined", "color": "#34C759", "values": [10.0, 50.0, 20.0, 30.0]]]
+        state range = [0.2, 0.8]
+        state visible = ["y0"]
+        VStack(spacing: 0) { ChartPreview(type: .line, series: series, x: days, range: $range, visible: $visible).id("chart").frame(width: 200, height: 48).busy(wait) }
+        """)
+        let preview = try element("chart", chart), area = ChartPreview.area(preview.frame.size)
+        let edge = chart.window(preview).apply(CGPoint(x: area.minX + area.width * 0.2, y: area.midY))
+        XCTAssertEqual(shape(chart, edge), UInt32(LOOM_CURSOR_RESIZE_LEFT_RIGHT))
+        chart.show(["wait": .bool(true)])
+        XCTAssertEqual(shape(chart, edge), UInt32(LOOM_CURSOR_ARROW))
     }
 }

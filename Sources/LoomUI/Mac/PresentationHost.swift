@@ -677,13 +677,6 @@ extension LoomHostWindow {
 }
 
 extension LoomDocumentModalView {
-    func takeOver(_ content: NSView) -> CGRect {
-        let frame = content.convert(content.bounds, to: view)
-        view.addSubview(content)
-        content.frame = frame
-        return frame
-    }
-
     func layerRect(_ rect: CGRect) -> CGRect { view.convertToLayer(rect) }
 
     var outline: CGFloat {
@@ -692,24 +685,6 @@ extension LoomDocumentModalView {
     }
 
     static func of(_ view: NSView) -> LoomDocumentModalView? { (view as? LoomNativeContainerView)?.surface as? LoomDocumentModalView }
-
-    func fly(_ content: NSView, to rect: CGRect) {
-        let frame = takeOver(content)
-        play("fly", LoomDocumentModal.flight(layerRect(frame), layerRect(rect)), moving: [.flight], flight: content.layer, holdsLastFrame: true)
-    }
-
-    func fly(_ flying: CALayer, from rect: CGRect, of source: NSView, to destination: CGRect) {
-        guard let layer else { return }
-        let start = layerRect(source.convert(rect, to: view)), end = layerRect(destination)
-        guard LoomDocumentModalDismissAction.shouldFlyLayer(oldRect: start) else { return }
-        LoomLayerTransaction.begin(animated: false)
-        flying.removeFromSuperlayer()
-        flying.anchorPoint = .zero
-        flying.frame = start
-        layer.addSublayer(flying)
-        play("fly", LoomDocumentModal.flight(start, end), moving: [.flight], flight: flying, holdsLastFrame: true)
-        LoomLayerTransaction.commit()
-    }
 }
 
 extension LoomModalMorph: LoomDocumentModalMorphing {}

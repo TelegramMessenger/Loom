@@ -59,12 +59,18 @@ public final class HostedText {
         let id: String
         let payload: Value
         let cursor: String
+        let label: () -> String
         let isArea: Bool
         let frames: [CGRect]
     }
 
     func action(at p: CGPoint) -> (index: Int, frame: CGRect)? {
         LoomTextActionRules.firstHit(in: actions, isArea: \.isArea) { _, action in action.frames.first { $0.contains(p) } }
+    }
+
+    func hit(_ index: Int, in e: Element, frame: CGRect) -> LoomTextActionHit {
+        let action = actions[index], origin = origin(in: e)
+        return LoomTextActionHit(element: e, index: index, id: action.id, payload: action.payload, cursor: action.cursor, frame: frame.offsetBy(dx: origin.x, dy: origin.y))
     }
 
     let generation: UInt64
@@ -110,7 +116,8 @@ public final class HostedText {
             case let .fill(rect, color): return Ink(color).map { [.fill(rect, $0)] } ?? []
             case let .letters(pieces):
                 return pieces.map { piece in
-                    var span = Span(text: piece.text, face: palette.face(FontSpec(piece.style.font)), kern: Double(piece.style.kern))
+                    let mark = piece.isRightToLeft && !LoomTextDirection.startsRightToLeft(piece.text) ? "\u{200F}" : ""
+                    var span = Span(text: mark + piece.text, face: palette.face(FontSpec(piece.style.font)), kern: Double(piece.style.kern))
                     if piece.style.font.isItalic { span.flags |= 1 }
                     if piece.style.underline { span.flags |= 2 }
                     if piece.style.strikethrough { span.flags |= 4 }
@@ -130,10 +137,8 @@ public final class HostedText {
             return (layout.string.substring(with: link.range), link.target, range, layout.frames(of: link.range))
         }
         actions = layout.actions.map { action in
-            switch action.area {
-            case let .rect(frame): return Action(id: action.id, payload: action.payload, cursor: action.cursor, isArea: true, frames: [frame])
-            case let .range(range): return Action(id: action.id, payload: action.payload, cursor: action.cursor, isArea: false, frames: layout.frames(of: range))
-            }
+            Action(id: action.id, payload: action.payload, cursor: action.cursor, label: { [text = layout.string] in action.spokenLabel(in: text) },
+                   isArea: action.range == nil, frames: action.frames(layout.frames(of:)))
         }
         spoilers = layout.spoilers.map(\.rect)
         spoilerInk = layout.spoilerColor.flatMap(Ink.init)
@@ -181,7 +186,7 @@ extension HostedText {
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         let ink = palette.ink(e.effectiveForeground, "text")
-        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible))
+        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible), visible: visible)
     }
 
     private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
@@ -203,13 +208,13 @@ extension Painter {
         }
     }
 
-    func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas, tiles: [HostedText.Tile]? = nil) {
+    func draw(_ text: HostedText, at origin: CGPoint, ink base: Ink, _ c: Canvas, tiles: [HostedText.Tile]? = nil, visible: Area) {
         if let tiles {
             for tile in tiles { _ = c.image(recorded(tile.picture.id), tile.frame, picture: tile.frame, Radii(), time: 0, tint: nil) }
         } else {
             text.draw(on: c, at: origin, type: type, current: base)
         }
-        cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base)
+        cover(text.spoilers.map { $0.offsetBy(dx: origin.x, dy: origin.y) }, c, text.spoilerInk ?? base, visible)
     }
 }
 
@@ -232,6 +237,8 @@ final class LabelShaper: LoomTextShaper {
     }
 
     func lineBreaks(in text: String) -> [Int]? { shaper.lineBreaks(in: text) }
+
+    func readingParts(of text: String) -> [LoomReadingPart] { shaper.readingParts(of: text) }
 
     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? {
         let face = palette.face(FontSpec(font))

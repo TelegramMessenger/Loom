@@ -18,7 +18,7 @@ extension LoomView {
         }
     }
 
-    func finishChildDocumentsChange() {
+    func redrawAll() {
         renderer.detach(runtime.root)
         update(force: true)
     }

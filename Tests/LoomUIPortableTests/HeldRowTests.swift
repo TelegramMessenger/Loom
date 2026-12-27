@@ -27,11 +27,7 @@ final class HeldRowTests: XCTestCase {
             layout(building: building)
         }
 
-        func element(_ id: String) throws -> Element {
-            var match = runtime.root.style.id == id ? runtime.root : nil
-            runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-            return try XCTUnwrap(match, id)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id), id) }
 
         func shown(_ key: Int, in scroll: Element) throws -> CGFloat {
             for rows in runtime.lazyForEaches {

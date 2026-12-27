@@ -1169,6 +1169,48 @@ final class LayoutSessionTests: XCTestCase {
         }
     }
 
+    func testAListKeepsItsItemsAlongEitherAxisWhenOthersComeOrGo() throws {
+        let cases: [(name: String, start: CGFloat, pull: CGFloat, items: ClosedRange<Int>, moves: CGFloat)] = [
+            ("ten arrive before", 410, 0, 90...199, 0), ("one leaves before", 410, 0, 101...199, 0), ("two arrive at the start of a list that stands there", 0, 0, 98...199, 82),
+            ("ten arrive after a list pulled past its end", .infinity, 30, 100...209, 0), ("ten arrive before it", .infinity, 30, 90...199, 0), ("one leaves before it", .infinity, 30, 101...199, 0),
+        ]
+        for (scroll, list, kind) in [("ScrollView", "List", NodeKind.scroll), ("ScrollView(.horizontal)", "List(.horizontal,", .hscroll)] {
+            for rightToLeft in [false, true] {
+                for (name, start, pull, items, moves) in cases {
+                    let session = try makeSession("""
+                    state first = 100
+                    state last = 199
+                    \(scroll) { \(list.hasSuffix(",") ? list : list + "(") spacing: 0) { for i in range(first, last + 1) key i { Rect().frame(width: 40 + i % 3, height: 40 + i % 3).id(str(i)) } } }
+                    """, [:])
+                    session.engine.rightToLeft = rightToLeft
+                    let size = CGSize(width: 200, height: 200), scroll = try first(kind, session.layout(in: size)), way: CGFloat = rightToLeft && kind == .hscroll ? -1 : 1
+                    for _ in 0..<6 {
+                        scroll.scrollPosition = scroll.clampedScrollOffset(way < 0 ? scroll.furthestScrollOffset - start : start)
+                        _ = session.layout(in: size)
+                    }
+                    scroll.elasticOffsets = pull != 0
+                    scroll.scrollPosition += pull * way
+                    _ = session.layout(in: size)
+                    func shown() -> [String: CGFloat] {
+                        var places: [String: CGFloat] = [:]
+                        scroll.forEachDescendant { e in
+                            guard !e.style.id.isEmpty else { return }
+                            let origin = sequence(first: e, next: \.layoutParent).prefix { $0 !== scroll }.reduce(CGFloat(0)) { $0 + (kind == .hscroll ? $1.frame.minX : $1.frame.minY) }
+                            if (-39..<200).contains(origin - scroll.scrollPosition) { places[e.style.id] = origin - scroll.scrollPosition }
+                        }
+                        return places
+                    }
+                    let before = shown().filter { items.contains(Int($0.key) ?? 0) }.mapValues { $0 + moves * way }.filter { (-39..<200).contains($0.value) }
+                    session.runtime.set("first", .int(items.lowerBound))
+                    session.runtime.set("last", .int(items.upperBound))
+                    _ = session.layout(in: size)
+                    XCTAssertGreaterThan(before.count, 2, name)
+                    XCTAssertEqual(shown().filter { before[$0.key] != nil }, before, "\(kind) \(rightToLeft) \(name)")
+                }
+            }
+        }
+    }
+
     func testAGridKeepsItsPlaceWhenItsFirstVisibleCellsLeave() throws {
         let source = """
         state photos = []
@@ -1296,6 +1338,46 @@ final class LayoutSessionTests: XCTestCase {
         let scroll = try checkRowKeepsItsPlace("590", in: "ScrollView(anchor: .bottom)", at: 11_670, lastHeight: 100) { $0[599] = Self.box(9_000, 100) }
         XCTAssertFalse(scroll.sticksToBottom)
         XCTAssertEqual(scroll.scrollOffset.y, 11_670)
+    }
+
+    func testOnlyRowsWithANewLetterAreMeasuredAgainAndAllStayInTheirPlaceWhenAFontArrives() throws {
+        final class Measurer: TextMeasurer, LoomSpanTextLayout {
+            var height: CGFloat = 20, asked: Set<String> = [], isAnswerOutdated = true
+            func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
+                asked.insert(element.style.text)
+                return CGSize(width: 10, height: height)
+            }
+            func loomSpanTextSize(_ spans: Value, style: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
+                asked.insert(LoomSpans.plainText(spans))
+                return (CGSize(width: height, height: height), 1)
+            }
+            func imageSize(_ element: Element) -> CGSize { .zero }
+            func isOutdated(_ element: Element) -> Bool { element.style.text.hasSuffix("0") }
+            func forgetShapes() -> Bool {
+                (height, asked) = (height + 10, [])
+                return isAnswerOutdated
+            }
+        }
+        let document = try LoomCompiler.compile("""
+        import text
+        func room(name) = text.measure(name, 13)[0]
+        ZStack {
+            ScrollView { List(spacing: 0) { for i in range(600) key i { Text(str(i)).id(str(i)) } } }
+            Rect().frame(width: room("title0"), height: 5).id("title")
+        }
+        """)
+        let measurer = Measurer(), session = LoomLayoutSession(document: document, measurer: measurer, visibleRowsOnly: true), scroll = try scrolled(session, to: 6_010)
+        let before = visibleRows(scroll)
+        LoomTextShapers.reset()
+        for _ in 0..<2 { _ = session.layout(in: Self.chatSize) }
+        XCTAssertEqual(visibleRows(scroll)["300"], before["300"].map { CGRect(x: 0, y: $0.minY, width: $0.width, height: 30) })
+        XCTAssertEqual(visibleRows(scroll)["301"], before["301"]?.offsetBy(dx: 0, dy: 10))
+        XCTAssertEqual(session.runtime.root.descendant(id: "title")?.frame.width, 30)
+        XCTAssertTrue(measurer.asked.contains("300") && measurer.asked.allSatisfy { $0.hasSuffix("0") })
+        measurer.isAnswerOutdated = false
+        LoomTextShapers.reset()
+        _ = session.layout(in: Self.chatSize)
+        XCTAssertFalse(measurer.asked.contains("title0"))
     }
 
     private static func box(_ id: Int, _ height: Int) -> Value { .record(["id": .int(id), "height": .int(height)]) }

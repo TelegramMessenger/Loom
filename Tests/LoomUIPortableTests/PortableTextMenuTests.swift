@@ -6,26 +6,15 @@ import LoomCore
 import XCTest
 
 final class PortableTextMenuTests: XCTestCase {
-    private final class Surface: LoomViewSurface {
-        let session: LoomLayoutSession
-        var inputCaptureHint: String?
+    private final class Surface: TestSurface, LoomViewSurface {
         var textSelection: LoomSurfaceSelection?
         var textRules = LoomSurfaceTextRules()
-        func wear(_ theme: LoomTheme) {}
         func text(of element: Element) -> String? { element.kind == .text ? element.style.text : nil }
         func textStyles(of element: Element) -> [LoomSurfaceTextStyle] {
             [LoomSurfaceTextStyle(NSRange(location: 0, length: 5), font: .systemFont(ofSize: 20), underline: true, strikethrough: false), LoomSurfaceTextStyle(NSRange(location: 6, length: 5), link: "loom:there")]
         }
 
-        init(_ request: LoomViewSurfaceRequest) {
-            session = LoomLayoutSession(document: request.document, state: request.state, measurer: LoomMeasurer(), environment: request.environment, libraries: request.context.libraries, trust: request.trust,
-                                        maximumElements: request.context.maximumElements, visibleRowsOnly: false)
-        }
-    }
-
-    private final class LoomMeasurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 50, height: 10) }
-        func imageSize(_ element: Element) -> CGSize { .zero }
+        init(_ request: LoomViewSurfaceRequest) { super.init(request, measurer: FixedTextMeasurer(text: CGSize(width: 50, height: 10)), maximumElements: request.context.maximumElements) }
     }
 
     private let makeSurface = LoomView.makeSurface

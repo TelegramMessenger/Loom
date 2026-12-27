@@ -126,7 +126,7 @@ extension LoomLayerScrollMotion {
         glide.release()
         glide.element = e
         glide.owned = true
-        glide.projectsLazyRows = view.runtime.lazyForEaches.contains { view.verticalListTop($0)?.scroll === e }
+        glide.projectsLazyRows = view.runtime.lazyForEaches.contains { $0.verticalListPlace?.scroll === e }
         glide.reachFraction = glide.projectsLazyRows ? LoomLayerScrolling.glideRampStart : 1
         reportGlidePath(of: layer, e)
         glide.lastModel = model

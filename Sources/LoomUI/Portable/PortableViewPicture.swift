@@ -5,14 +5,28 @@ import LoomGeometry
 import LoomNavigation
 
 extension LoomHostView {
-    func picture(in region: CGRect) -> LoomPixelImage? {
-        guard let proxy = self as? LoomInteractionView, let document = proxy.host else { return LoomViewPicture.image(of: self, in: region) }
-        return document.whileShown(document.element(id: proxy.elementId)) { LoomViewPicture.image(of: document, in: region.offsetBy(dx: frame.minX, dy: frame.minY)) }
+    func picture(in region: CGRect, scale: CGFloat? = nil) -> LoomPixelImage? {
+        guard let proxy = self as? LoomInteractionView, let document = proxy.host else { return LoomViewPicture.image(of: self, in: region, scale: scale) }
+        return document.whileShown(document.element(id: proxy.elementId)) { LoomViewPicture.image(of: document, in: region.offsetBy(dx: frame.minX, dy: frame.minY), scale: scale) }
     }
 }
 
 extension LoomView {
     func capture(scale: CGFloat) -> LoomPixelImage? { LoomViewPicture.image(of: self, in: bounds, scale: scale) }
+
+    @_spi(LoomDesktop) public func withVideoPicture(of element: Element, _ keep: (LoomPixelImage?) -> Void) {
+        func contains(_ view: LoomHostView, checkingProtection: Bool) -> Bool {
+            func matches(_ layer: SimpleLayer) -> Bool {
+                (checkingProtection ? layer.isHeldFromCapture : layer is LoomVideoLayer) || layer.sublayers?.contains(where: matches) == true
+            }
+            if checkingProtection && view.isHeldFromCapture { return true }
+            if let layer = (view as? LoomLayerView)?.hosted ?? view.layer, matches(layer) { return true }
+            return view.subviews.contains { !$0.isHidden && $0.shownOpacity > 0 && contains($0, checkingProtection: checkingProtection) }
+        }
+        guard let view = nativeView(for: element) ?? mountedLayers.first(where: { $0.element === element && $0.isCurrent })?.view, contains(view, checkingProtection: false) else { return }
+        guard !view.isHidden, view.shownOpacity > 0, !contains(view, checkingProtection: true) else { return keep(nil) }
+        keep(view.picture(in: view.bounds))
+    }
 
     func interactionPicture(of element: Element) -> LoomInteractionPicture<LoomPixelImage> {
         let mounted = mountedLayers.first { $0.element === element && $0.isCurrent }

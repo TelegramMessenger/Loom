@@ -63,17 +63,8 @@ final class MaterialShaderTests: Loom3DTestCase {
         view.updateNow()
         guard let plugin = view.plugin(LoomScenePlugin.self), let renderer = plugin.renderer else { throw XCTSkip("Metal unavailable") }
         guard renderer.metal.materialPipeline("screenLens", library: plugin.scene.shaderLibrary) != nil else { throw XCTSkip("LoomUI shader library unavailable") }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 240, height: 160, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .shared
-        let target = try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: d))
-        func frame() -> [UInt8] {
-            plugin.render(dt: 0, snapshot: target)
-            renderer.waitIdle()
-            var pixels = [UInt8](repeating: 0, count: 240 * 160 * 4)
-            target.getBytes(&pixels, bytesPerRow: 240 * 4, from: MTLRegionMake2D(0, 0, 240, 160), mipmapLevel: 0)
-            return pixels
-        }
+        let target = try XCTUnwrap(plugin.snapshotTarget(width: 240, height: 160))
+        func frame() -> [UInt8] { plugin.snapshotPixels(from: target) }
         func px(_ p: [UInt8], _ x: Int, _ y: Int) -> [UInt8] { Array(p[(y * 240 + x) * 4 ..< (y * 240 + x) * 4 + 3]) }
         var p = frame()
         XCTAssertEqual(px(p, 120, 40), [0, 0, 255])
@@ -132,17 +123,8 @@ final class MaterialShaderTests: Loom3DTestCase {
         }
         view.updateNow()
         guard LoomShaders.spritePipeline("paint", place: "paintPlace", library: plugin.scene.shaderLibrary, samples: Metal3D.sampleCount) != nil else { throw XCTSkip("LoomUI shader library unavailable") }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 200, height: 200, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .shared
-        let target = try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: d))
-        func frame(_ dt: Double = 0) -> [UInt8] {
-            plugin.render(dt: dt, snapshot: target)
-            renderer.waitIdle()
-            var p = [UInt8](repeating: 0, count: 200 * 200 * 4)
-            target.getBytes(&p, bytesPerRow: 800, from: MTLRegionMake2D(0, 0, 200, 200), mipmapLevel: 0)
-            return p
-        }
+        let target = try XCTUnwrap(plugin.snapshotTarget(width: 200, height: 200))
+        func frame(_ dt: Double = 0) -> [UInt8] { plugin.snapshotPixels(from: target, dt: dt) }
         func px(_ p: [UInt8], _ x: Int, _ y: Int) -> [UInt8] { Array(p[(y * 200 + x) * 4 ..< (y * 200 + x) * 4 + 3]) }
         var p = frame()
         XCTAssertEqual(px(p, 30, 100), [0, 0, 255], "the back sprite shows around the mesh")
@@ -185,14 +167,7 @@ final class MaterialShaderTests: Loom3DTestCase {
         view.updateNow()
         guard let plugin = view.plugin(LoomScenePlugin.self), let renderer = plugin.renderer else { throw XCTSkip("Metal unavailable") }
         guard renderer.metal.materialPipeline("sides", library: plugin.scene.shaderLibrary) != nil else { throw XCTSkip("LoomUI shader library unavailable") }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 200, height: 200, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .shared
-        let target = try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: d))
-        plugin.render(dt: 0, snapshot: target)
-        renderer.waitIdle()
-        var p = [UInt8](repeating: 0, count: 200 * 200 * 4)
-        target.getBytes(&p, bytesPerRow: 800, from: MTLRegionMake2D(0, 0, 200, 200), mipmapLevel: 0)
+        let p = plugin.snapshotPixels(from: try XCTUnwrap(plugin.snapshotTarget(width: 200, height: 200)))
         func px(_ x: Int, _ y: Int) -> [UInt8] { Array(p[(y * 400 + x * 2) * 4 ..< (y * 400 + x * 2) * 4 + 3]) }
         XCTAssertEqual(px(35, 50), [0, 0, 255])
         XCTAssertEqual(px(65, 50), [0, 255, 0])
@@ -223,14 +198,7 @@ final class MaterialShaderTests: Loom3DTestCase {
         }
         view.updateNow()
         XCTAssertNotNil(plugin.scene.shaderLibrary)
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 200, height: 200, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .shared
-        let target = try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: d))
-        plugin.render(dt: 0, snapshot: target)
-        renderer.waitIdle()
-        var p = [UInt8](repeating: 0, count: 200 * 200 * 4)
-        target.getBytes(&p, bytesPerRow: 800, from: MTLRegionMake2D(0, 0, 200, 200), mipmapLevel: 0)
+        let p = plugin.snapshotPixels(from: try XCTUnwrap(plugin.snapshotTarget(width: 200, height: 200)))
         func px(_ x: Int, _ y: Int) -> [UInt8] { Array(p[(y * 400 + x * 2) * 4 ..< (y * 400 + x * 2) * 4 + 3]) }
         XCTAssertEqual(px(35, 50), [0, 0, 255])
         XCTAssertEqual(px(65, 50), [0, 255, 0])

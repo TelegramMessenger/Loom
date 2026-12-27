@@ -1,10 +1,7 @@
 import LoomCore
 
 extension LoomView {
-    public var focusesKeyEntry: Bool {
-        guard let responder = window?.firstResponder as? LoomKeyFieldResponder else { return false }
-        return responder.field is KeyEntryLayer && responder.view === self
-    }
+    public var focusesKeyEntry: Bool { focusedKeyField is KeyEntryLayer }
 
     func keyEntry(at p: CGPoint) -> KeyEntryLayer? {
         guard renderer.keyEntriesCount > 0, let e = uncoveredControl(.keyEntry, at: p) else { return nil }
@@ -112,9 +109,5 @@ final class KeyEntryLayer: LoomLayer {
 
     func moveFocus(forward: Bool) {
         view?.moveFocus(from: self, forward: forward)
-    }
-
-    var screenFrame: CGRect {
-        view?.screenRect(bounds, in: self) ?? .zero
     }
 }

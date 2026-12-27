@@ -98,8 +98,7 @@ final class PieChartLayer: LoomLayer {
                 box = r
                 let begin = r.convertTime(CACurrentMediaTime(), from: nil) - PieChartParticles.lead
                 for track in PieChartParticles.tracks {
-                    let p = CALayer()
-                    p.delegate = LoomActionlessDelegate.shared
+                    let p = LoomActionlessDelegate.layer()
                     r.addSublayer(p)
                     PieChartParticles.animate(p, track, begin: begin)
                 }
@@ -115,7 +114,7 @@ final class PieChartLayer: LoomLayer {
 
     static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "opacity": NSNull(), "transform": NSNull(), "contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "anchorPoint": NSNull(), "sublayers": NSNull(), "mask": NSNull(), "contentsScale": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(), "path": NSNull(), "colors": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(), "fillColor": NSNull()]
 
-    private let chart = CALayer()
+    private let chart = LoomActionlessDelegate.layer()
     let total = CounterLayer()
     private var sections: [String: Section] = [:]
     private(set) var state = State()
@@ -126,7 +125,6 @@ final class PieChartLayer: LoomLayer {
 
     override func commonInit() {
         super.commonInit()
-        chart.delegate = LoomActionlessDelegate.shared
         total.actions = PieChartLayer.noActions
         total.clip.masksToBounds = true
         addSublayer(chart)
@@ -149,18 +147,9 @@ final class PieChartLayer: LoomLayer {
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
-        let s = e.style
-        var m = Model()
-        m.items = Model.items(s.steps, color: { theme.color($0, default: "accent") }, badge: { PieChartText.badge($0, theme: theme) }, particle: { theme.images?($0) })
-        m.text = s.text
-        m.stroke = theme.color(s.borderColor, default: "background")
-        m.strokeWidth = s.lineWidth ?? 1
-        m.textColor = theme.color(s.foreground, default: "text")
-        m.labelColor = theme.color(s.tint, default: "white")
-        m.tooltipTint = theme.color(PieChartBubble.tint, default: "card")
-        m.dark = theme.isDark
-        m.particleScale = theme.resolvedImageScale(fallback: max(1, contentsScale))
-        advance(to: m)
+        let model = Model(style: e.style, dark: theme.isDark, particleScale: theme.resolvedImageScale(fallback: max(1, contentsScale)),
+                          color: { theme.color($0, default: $1) }, badge: { PieChartText.badge($0, theme: theme) }, particle: { theme.images?($0) })
+        advance(to: model)
     }
 
     override func layoutContent() { advance() }
@@ -262,13 +251,12 @@ final class PieChartLayer: LoomLayer {
 
     final class Tooltip: CALayer {
         let material = LoomMaterial()
-        let text = CALayer()
+        let text = LoomActionlessDelegate.layer()
         var key: (LoomCoreTextBackend.Label, CGFloat, CGColor?, Bool)?
 
         override init() {
             super.init()
             delegate = LoomActionlessDelegate.shared
-            text.delegate = LoomActionlessDelegate.shared
             cornerRadius = PieChartBubble.cornerRadius
             loomContinuousCorners = true
             masksToBounds = true

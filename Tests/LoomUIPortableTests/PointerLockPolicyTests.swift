@@ -3,63 +3,15 @@ import LoomCore
 @testable import LoomUI
 
 final class PointerLockPolicyTests: XCTestCase {
+    private func canBegin(lookHandlers: Bool = true, alreadyLocked: Bool = false, kind: LoomEventKind = .primaryDown, hasCaptureHint: Bool = true, hasDisallowedModifier: Bool = false, sameWindow: Bool = true, isKeyWindow: Bool = true, appActive: Bool = true, hasModal: Bool = false, playbackActive: Bool = true, visible: Bool = true, containsPoint: Bool = true) -> Bool {
+        LoomPointerLockPolicy.canBeginLock(lookHandlers: lookHandlers, alreadyLocked: alreadyLocked, kind: kind, hasCaptureHint: hasCaptureHint, hasDisallowedModifier: hasDisallowedModifier, sameWindow: sameWindow, isKeyWindow: isKeyWindow, appActive: appActive, hasModal: hasModal, playbackActive: playbackActive, visible: visible, containsPoint: containsPoint)
+    }
+
     func testCanBeginLockRequiresAllConditions() {
-        XCTAssertTrue(LoomPointerLockPolicy.canBeginLock(
-            lookHandlers: true,
-            alreadyLocked: false,
-            kind: .primaryDown,
-            hasCaptureHint: true,
-            hasDisallowedModifier: false,
-            sameWindow: true,
-            isKeyWindow: true,
-            appActive: true,
-            hasModal: false,
-            playbackActive: true,
-            visible: true,
-            containsPoint: true
-        ))
-        XCTAssertFalse(LoomPointerLockPolicy.canBeginLock(
-            lookHandlers: true,
-            alreadyLocked: true,
-            kind: .primaryDown,
-            hasCaptureHint: true,
-            hasDisallowedModifier: false,
-            sameWindow: true,
-            isKeyWindow: true,
-            appActive: true,
-            hasModal: false,
-            playbackActive: true,
-            visible: true,
-            containsPoint: true
-        ))
-        XCTAssertFalse(LoomPointerLockPolicy.canBeginLock(
-            lookHandlers: true,
-            alreadyLocked: false,
-            kind: .primaryDown,
-            hasCaptureHint: true,
-            hasDisallowedModifier: false,
-            sameWindow: true,
-            isKeyWindow: true,
-            appActive: true,
-            hasModal: true,
-            playbackActive: true,
-            visible: true,
-            containsPoint: true
-        ))
-        XCTAssertFalse(LoomPointerLockPolicy.canBeginLock(
-            lookHandlers: true,
-            alreadyLocked: false,
-            kind: .secondaryDown,
-            hasCaptureHint: true,
-            hasDisallowedModifier: false,
-            sameWindow: true,
-            isKeyWindow: true,
-            appActive: true,
-            hasModal: false,
-            playbackActive: true,
-            visible: true,
-            containsPoint: true
-        ))
+        XCTAssertTrue(canBegin())
+        XCTAssertFalse(canBegin(alreadyLocked: true))
+        XCTAssertFalse(canBegin(hasModal: true))
+        XCTAssertFalse(canBegin(kind: .secondaryDown))
     }
 
     func testShouldReleaseOnMonitor() {
@@ -182,20 +134,8 @@ final class PointerLockPolicyTests: XCTestCase {
             probes += 1
             return value
         }
-        XCTAssertFalse(LoomPointerLockPolicy.canBeginLock(
-            lookHandlers: false,
-            alreadyLocked: false,
-            kind: .primaryDown,
-            hasCaptureHint: true,
-            hasDisallowedModifier: false,
-            sameWindow: true,
-            isKeyWindow: true,
-            appActive: probe(true),
-            hasModal: probe(false),
-            playbackActive: true,
-            visible: probe(true),
-            containsPoint: probe(true)
-        ))
+        XCTAssertFalse(LoomPointerLockPolicy.canBeginLock(lookHandlers: false, alreadyLocked: false, kind: .primaryDown, hasCaptureHint: true, hasDisallowedModifier: false, sameWindow: true, isKeyWindow: true,
+                                                          appActive: probe(true), hasModal: probe(false), playbackActive: true, visible: probe(true), containsPoint: probe(true)))
         XCTAssertEqual(probes, 0)
 
         XCTAssertEqual(LoomPointerLockPolicy.gestureCaptureAction(

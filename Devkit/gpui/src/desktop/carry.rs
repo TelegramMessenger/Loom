@@ -203,6 +203,12 @@ mod tests {
         cx.run_until_parked();
     }
 
+    fn next_release() -> oneshot::Sender<()> {
+        let (release, released) = oneshot::channel();
+        wm::tests::RELEASE.set(Some(released));
+        release
+    }
+
     fn with_window(check: impl FnOnce(&mut VisualTestContext, oneshot::Sender<()>)) {
         with_window_of(480., check);
     }
@@ -215,8 +221,7 @@ mod tests {
         let handle = cx.open_window(size(px(width), px(320.)), screen_view);
         let mut cx = VisualTestContext::from_window(handle.into(), &cx);
         cx.run_until_parked();
-        let (release, released) = oneshot::channel();
-        wm::tests::RELEASE.set(Some(released));
+        let release = next_release();
         check(&mut cx, release);
         panes::closed(0);
         cx.update(|window, _| window.remove_window());
@@ -306,6 +311,7 @@ mod tests {
     #[test]
     fn a_new_press_ends_the_move_before_it() {
         carried(|cx, _release| {
+            let _next = next_release();
             cx.simulate_mouse_down(at(100.), MouseButton::Left, Modifiers::default());
             assert_eq!(HEARD.take(), [LETS_GO, 2, 1, HOLDS]);
         });
@@ -373,6 +379,7 @@ mod tests {
         wm::loom_host_bare_window(0);
         with_window(|cx, _release| {
             for x in [1., 479.] {
+                let _next = next_release();
                 cx.simulate_mouse_down(at(x), MouseButton::Left, Modifiers::default());
                 assert_eq!(HEARD.take(), [PULLS, 5]);
                 cx.simulate_mouse_move(at(x), None, Modifiers::default());
@@ -507,6 +514,7 @@ mod tests {
     #[test]
     fn a_window_that_the_app_drags_ends_the_move_of_another() {
         with_two(|cx, second| {
+            let _next = next_release();
             second.update(cx, |_, window, cx| {
                 panes::enter(window);
                 start(window, cx);

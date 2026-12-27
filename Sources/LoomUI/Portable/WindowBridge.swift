@@ -18,6 +18,9 @@ public struct LoomWindowBridge {
     public func acceptsFirstMouse(_ window: LoomPlatformWindow) -> Bool { routed(window)?.acceptFirstMouse ?? true }
     public func removeAllHandlers(_ window: LoomPlatformWindow, _ owner: AnyObject) { routed(window)?.router.removeAll(of: owner) }
     public func removeObserver(_ window: LoomPlatformWindow, _ owner: AnyObject) { routed(window)?.router.removeResponder(of: owner) }
+    func keepingFront(_ window: LoomPlatformWindow?, _ register: () -> Void) {
+        if let router = window.flatMap(routed)?.router { router.keepingFront(register) } else { register() }
+    }
     public func removeKeyHandler(_ window: LoomPlatformWindow, _ owner: AnyObject, _ code: UInt16) { routed(window)?.router.removeKey(code, of: owner) }
     public func applyResponderIfNeeded(_ window: LoomPlatformWindow) { routed(window)?.applyResponder() }
     public func ensureSwipeBlocker(_ window: LoomPlatformWindow, _ blocks: @escaping (LoomPlatformWindow) -> Bool) {

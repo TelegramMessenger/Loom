@@ -413,10 +413,10 @@ struct LoomShaderMachineBuilder {
                 s.active |= after
             }
         case let .loop(slot, start, count, step, body):
-            let at = locals[slot]
-            let outside = cost
+            let at = locals[slot], outside = cost
+            cost = 0
             let inner = try block(body)
-            cost = outside + (cost - outside + 1) * Double(count)
+            cost = outside + (count == 0 ? 0 : (cost + 1) * Double(count))
             return { s in
                 let (skipped, left) = (s.skipped, s.left)
                 s.left = 0
@@ -664,27 +664,24 @@ struct LoomShaderMachineBuilder {
         let (ac, aa) = try expr(a), (bc, ba) = try expr(b)
         let dst = try alloc(t.components)
         if op == .multiply, at.isMatrix || bt.isMatrix, !(at.isScalar || bt.isScalar) {
-            let rows = at.isMatrix ? at.size : 1
-            let inner = at.isMatrix ? at.columns : at.size
-            let cols = bt.isMatrix ? bt.columns : 1
-            let rowsOut = at.isMatrix ? at.size : 1
-            let vectorLeft = !at.isMatrix
-            cost += Double((inner - 1) * t.components)
+            let size = bt.size
+            cost += Double((size - 1) * t.components)
             return ({ s in
                 ac?(&s)
                 bc?(&s)
-                if vectorLeft {
-                    for c in 0 ..< cols {
+                if at.isVector {
+                    for c in 0 ..< bt.columns {
                         var sum = F4.zero
-                        for k in 0 ..< inner { sum += s.r[aa + k] * s.r[ba + c * bt.size + k] }
+                        for k in 0 ..< size { sum += s.r[aa + k] * s.r[ba + c * size + k] }
                         s.r[dst + c] = sum
                     }
                 } else {
-                    for c in 0 ..< cols {
-                        for row in 0 ..< rowsOut {
+                    for c in 0 ..< bt.columns {
+                        let column = ba + c * size
+                        for row in 0 ..< size {
                             var sum = F4.zero
-                            for k in 0 ..< inner { sum += s.r[aa + k * rows + row] * s.r[ba + c * inner + k] }
-                            s.r[dst + c * rowsOut + row] = sum
+                            for k in 0 ..< size { sum += s.r[aa + k * size + row] * s.r[column + k] }
+                            s.r[dst + c * size + row] = sum
                         }
                     }
                 }
@@ -851,25 +848,25 @@ struct LoomShaderMachineBuilder {
         case .fract: return map(Fract.self)
         case .sqrt: return map(Root.self)
         case .rsqrt: return map(InverseRoot.self)
-        case .exp: return call1 { Foundation.exp($0) }
-        case .exp2: return call1 { Foundation.exp2($0) }
-        case .log: return call1 { Foundation.log($0) }
-        case .log2: return call1 { Foundation.log2($0) }
-        case .sin: return call1 { Foundation.sin($0) }
-        case .cos: return call1 { Foundation.cos($0) }
-        case .tan: return call1 { Foundation.tan($0) }
-        case .asin: return call1 { Foundation.asin($0) }
-        case .acos: return call1 { Foundation.acos($0) }
-        case .atan: return call1 { Foundation.atan($0) }
-        case .sinh: return call1 { Foundation.sinh($0) }
-        case .cosh: return call1 { Foundation.cosh($0) }
-        case .tanh: return call1 { Foundation.tanh($0) }
+        case .exp: return call1 { exp($0) }
+        case .exp2: return call1 { exp2($0) }
+        case .log: return call1 { log($0) }
+        case .log2: return call1 { log2($0) }
+        case .sin: return call1 { sin($0) }
+        case .cos: return call1 { cos($0) }
+        case .tan: return call1 { tan($0) }
+        case .asin: return call1 { asin($0) }
+        case .acos: return call1 { acos($0) }
+        case .atan: return call1 { atan($0) }
+        case .sinh: return call1 { sinh($0) }
+        case .cosh: return call1 { cosh($0) }
+        case .tanh: return call1 { tanh($0) }
         case .saturate: return map(Saturate.self)
         case .radians: return map(Radians.self)
         case .degrees: return map(Degrees.self)
         case .fwidth, .dfdx, .dfdy: return map(Zero.self)
-        case .pow: return call2 { Foundation.pow($0, $1) }
-        case .atan2: return call2 { Foundation.atan2($0, $1) }
+        case .pow: return call2 { pow($0, $1) }
+        case .atan2: return call2 { atan2($0, $1) }
         case .fmod: return map(Remainder.self)
         case .mod: return map(Modulo.self)
         case .step: return map(Step.self)
@@ -919,8 +916,10 @@ struct LoomShaderMachineBuilder {
             cost += size == 2 ? 7 : size == 3 ? 14 : 100
             @inline(__always) func minor(_ s: LoomShaderLanes, _ first: Int, _ x: Int, _ y: Int, _ z: Int) -> F4 {
                 let p = a + first * size, q = p + size, r = q + size
-                let one = s.r[q + y] * s.r[r + z] - s.r[r + y] * s.r[q + z], two = s.r[p + y] * s.r[r + z] - s.r[r + y] * s.r[p + z]
-                return s.r[p + x] * one - s.r[q + x] * two + s.r[r + x] * (s.r[p + y] * s.r[q + z] - s.r[q + y] * s.r[p + z])
+                let one = s.r[q + y] * s.r[r + z] - s.r[r + y] * s.r[q + z]
+                let two = s.r[p + y] * s.r[r + z] - s.r[r + y] * s.r[p + z]
+                let three = s.r[p + y] * s.r[q + z] - s.r[q + y] * s.r[p + z]
+                return s.r[p + x] * one - s.r[q + x] * two + s.r[r + x] * three
             }
             switch size {
             case 2: return run { s in s.r[dst] = s.r[a] * s.r[a + 3] - s.r[a + 2] * s.r[a + 1] }

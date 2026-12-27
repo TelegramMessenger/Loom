@@ -1,6 +1,8 @@
 import Foundation
 import LoomCore
 
+typealias LoomPaging = LoomPagingState
+
 final class LoomViewPaging {
     var gesture = LoomPaging()
     weak var pager: Element?
@@ -57,15 +59,15 @@ extension PagerStage {
         case let .begin(delta):
             paging.gesture.selectedAtStart = e.selectedPage
             if let x = endGlide(of: e) { catchPager(e, at: x) }
-            trackPager(e, delta * sign)
-        case let .track(delta): trackPager(e, delta * sign)
+            trackPager(e, CGFloat(delta) * sign)
+        case let .track(delta): trackPager(e, CGFloat(delta) * sign)
         case .cancel:
             paging.gesture.selectedAtStart = nil
             settlePager(e, to: e.selectedPage)
         case let .release(velocity):
             let target = paging.gesture.releaseTarget(
                 selected: e.selectedPage, count: e.pageCount, disabled: e.style.disabled,
-                offset: e.pagerOffset, width: e.pageWidth, velocity: velocity * sign
+                offset: e.pagerOffset, width: e.pageWidth, velocity: CGFloat(velocity) * sign
             )
             settlePager(e, to: target)
         }
@@ -108,8 +110,8 @@ extension PagerStage {
         let selected = e.selectedPage
         let pages = e.layoutChildren
         guard !pages.isEmpty else { return }
-        let offset = LoomPaging.offset(e.pagerOffset, adding: delta, selected: selected, count: pages.count, width: width)
-        if let neighbor = LoomPaging.neighbor(of: selected, offset: offset) {
+        let offset = CGFloat(LoomPagingState.offset(e.pagerOffset, adding: delta, selected: selected, count: pages.count, width: width))
+        if let neighbor = LoomPagingState.neighbor(of: selected, offset: offset) {
             let page = pages[neighbor]
             if e.pagerKeep != neighbor {
                 e.keepPage(neighbor)
@@ -127,10 +129,9 @@ extension PagerStage {
                 return
             }
         }
-        e.pagerOffset = offset
-        e.scrollOffset.x = LayoutEngine.pagerScroll(e, page: selected, offset: offset, width: width)
+        e.placePager(offset: offset, width: width)
         applyScroll(e)
-        firePage(e, position: CGFloat(selected) - e.pagerOffset / width, animated: false)
+        firePage(e, position: e.pagerPosition(width: width), animated: false)
     }
 
     private func settlePager(_ e: Element, to target: Int) {

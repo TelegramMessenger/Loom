@@ -38,7 +38,7 @@ extension LoomWindowLimits {
 
 extension HostWindow {
     func start(at place: WindowPlace?, minimumSize: CGSize?) {
-        if let place { loom_host_place_window(id, place.hosted) }
+        if let place { Desktop.placeWindow(id, place.hosted) }
         guard let minimumSize else { return }
         var limits = presented?.limits ?? LoomWindowLimits()
         limits.minimum = minimumSize
@@ -61,6 +61,38 @@ extension HostWindow {
         stage?.window.origin = corner
     }
 
+    func keepPlace(_ write: @escaping (WindowPlace) throws -> Void) -> () -> Void {
+        let queue = DispatchQueue(label: "loom.window.place")
+        var pending: DispatchWorkItem?
+        var warned = false
+        func save(_ place: WindowPlace) {
+            do { try write(place) } catch {
+                guard !warned else { return }
+                warned = true
+                Log.warn("cannot keep the place of the window: \(error)")
+            }
+        }
+
+        place = nil
+        placeChanged = { place in
+            pending?.cancel()
+            let work = DispatchWorkItem { save(place) }
+            pending = work
+            queue.asyncAfter(deadline: .now() + 0.3, execute: work)
+        }
+        let finish = { [self] in
+            guard placeChanged != nil else { return }
+            placeChanged = nil
+            pending?.cancel()
+            if let place { queue.sync { save(place) } }
+        }
+        let observer = NotificationCenter.default.addObserver(forName: Desktop.willTerminate, object: nil, queue: nil) { _ in finish() }
+        return {
+            NotificationCenter.default.removeObserver(observer)
+            finish()
+        }
+    }
+
     func moved(to place: WindowPlace) {
         guard place != self.place else { return }
         let old = self.place ?? place
@@ -73,6 +105,8 @@ extension HostWindow {
 
 extension Desktop {
     static var turnFullScreen: (Bool?) -> Void = { loom_host_full_screen($0.map { $0 ? 1 : 0 } ?? 2) }
+    static var placeWindow: (UInt32, LoomWindowPlace) -> Void = loom_host_place_window
+    static var reframeWindow: (UInt32, LoomWindowPlace) -> Void = loom_host_reframe_window
 
     static func fullScreen(_ args: [Value], from document: Screen) -> Bool {
         guard document.runtime.trust >= .app else { return false }

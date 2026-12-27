@@ -135,7 +135,7 @@ public enum LoomPaintedPart {
 
     public var zPosition: CGFloat {
         switch self {
-        case let .view(view): return (view.backing as? LoomViewLayer)?.zPosition ?? 0
+        case let .view(view): return view.madeLayer?.zPosition ?? 0
         case let .layer(layer): return layer.zPosition
         }
     }
@@ -169,7 +169,7 @@ public extension LoomHostView {
         set { if newValue { _ = layer } }
     }
 
-    var paintedSubviews: [LoomHostView] { inPaintOrder(subviews) { ($0.backing as? LoomViewLayer)?.zPosition ?? 0 } }
+    var paintedSubviews: [LoomHostView] { inPaintOrder(subviews) { $0.madeLayer?.zPosition ?? 0 } }
 
     var paintedOverlays: [SimpleLayer] { (backing as? LoomViewLayer)?.paintedSublayers ?? [] }
 
@@ -221,7 +221,7 @@ extension LoomHostView {
         pose = nil
         move()
         pose = pose ?? posed
-        guard slides, clipLag == nil, let travel else { return }
+        guard slides, clipLag == nil, let travel, left.viewport?.isNull != true, viewport?.isNull != true else { return }
         let page = left.viewport.flatMap { left in viewport.map { LoomClipLag(from: left, to: $0) } }
         clipLag = (page, left.rounded.count == roundedClips.count ? zip(left.rounded, roundedClips).map { LoomClipLag(from: $0.rect, to: $1.rect) } : [], travel)
     }

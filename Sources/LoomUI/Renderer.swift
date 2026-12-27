@@ -66,7 +66,6 @@ final class Renderer {
     private var activeCreateMargin: CGFloat = 300
     private(set) var liveLayers = 0
     private(set) var createdLayers = 0
-    var hostedPlaybackChecks = 0
     var hostedPlaybackSkips = 0
     var counters = LoomRenderCounters()
     static var skipsUnchangedRevisits = true
@@ -419,6 +418,7 @@ final class Renderer {
     var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 || playingHosts.count > 0 || viewportPlaybackHosts.count > 0 || !nativePlayback.isEmpty }
     var onInlineMedia: (() -> Void)?
     var onPagerSettled: ((Element) -> Void)?
+    var holdsInput: ((Element) -> Bool)?
     private var pagerOwner: Element?
     var pagers = false
 
@@ -1221,6 +1221,18 @@ final class Renderer {
         layer.add(fade, forKey: listMoveEntrance)
     }
 
+    func coverListMove(_ row: CALayer, with color: CGColor) -> CAAnimation? {
+        guard let entrance = row.animation(forKey: Self.listMoveEntrance) as? CABasicAnimation, let fade = entrance.copy() as? CABasicAnimation else { return nil }
+        row.removeAnimation(forKey: Self.listMoveEntrance)
+        let cover = LoomLayer()
+        (cover.frame, cover.backgroundColor, cover.zPosition, cover.opacity) = (row.bounds, color, 1000, 0)
+        (fade.fromValue, fade.toValue) = (1, 0)
+        cover.add(fade, forKey: "retire")
+        row.addSublayer(cover)
+        finishRetirement(cover, masks: [], after: fade)
+        return entrance
+    }
+
     private static func fadeOutListMove(_ layer: CALayer, curve: LoomCurve, scrollShift: CGFloat = 0) -> CAAnimation {
         let presented = layer.presentation()
         let opacity: Float
@@ -1843,7 +1855,7 @@ final class Renderer {
               s.matchedGeometry.isEmpty, s.zIndex == 0, s.contentTransition.isEmpty, s.glassGroup < 0, s.reveal == .null, !s.hasEffects, !s.hasSurface,
               !s.hasStateContent, s.transform == .null, s.rotation3D == .null, s.pointerTransform == .null, s.cube == .null, s.mask == .null, s.roll == .null,
               !s.aboveNatives, !s.belowNatives, !s.maskContent, s.shadowStyle == .null, s.shader == .null, s.backdrop == .null,
-              Renderer.cubeContainer(of: e) == nil else { return false }
+              LoomCubeGeometry.container(of: e) == nil else { return false }
         return l.shader == nil && l.surface == nil && l.hosted == nil && !l.hasEffectSublayers && l.keyframes == nil && !l.zIndexed && l.pressTransform == nil
             && l.groupBackground == nil && l.mask == nil && !l.mayMove && !l.animating && !l.hasState && !l.customTiming && l.letters == nil && l.morph == nil
             && l.roll == nil && l.themeBits.isSubset(of: .configure) && l.backgroundColor == nil && l.modelCornerRadius == 0 && l.borderWidth == 0
@@ -1860,7 +1872,7 @@ final class Renderer {
             t.bounds = CGRect(origin: .zero, size: box.size)
             noteHostGeometry(e, t, fresh: false)
         }
-        let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
+        let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : s.transformAnchor
         let center = CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y)
         if t.position != center {
             noteHostGeometry(e, t, fresh: false)
@@ -2337,7 +2349,7 @@ final class Renderer {
             case .kept:
                 break
             case .gone:
-                if e.rendered { detach(e) }
+                if e.rendered, holdsInput?(e) != true { detach(e) }
                 return
             case .waiting:
                 if !prefetchWanted, window.projects(e.frame, in: v) { prefetchWanted = true }
@@ -2514,7 +2526,7 @@ final class Renderer {
             let moved = keepsFlip || l.superlayer === host
             if !moved { attach(l, e, to: host) }
             if let from = promotedFrom {
-                let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
+                let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : s.transformAnchor
                 LoomLayerTransaction.begin(animated: false)
                 l.bounds = CGRect(origin: .zero, size: frame.size)
                 l.position = CGPoint(x: from.x + frame.width * anchor.x, y: from.y + frame.height * anchor.y)
@@ -2557,7 +2569,7 @@ final class Renderer {
             let oldSize = l.bounds.size
             let sizeChanged = oldSize != box.size
             let grouped = zoomGroup != nil
-            let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
+            let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : s.transformAnchor
             let center = CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y)
             let followsZoom = grouped && zoomFillParent.map { fill in
                 guard !created, moved, (l.trackedAnimBits & (LoomLayer.animBitGeometryMask | LoomLayer.animBitTransform)) == 0,
@@ -2753,7 +2765,14 @@ final class Renderer {
                     let folded = s.foldResiduals(committed: before.y)
                     s.addResidual(y: before.y - s.content.position.y + folded, curve: structuralCurve, offset: e.scrollOffset.y, counter: false)
                 }
-                if let shift = rowShift(id), shift != 0 {
+                if let shift = rowShift(id), shift != 0, s.horizontal {
+                    withoutLayerActions {
+                        for r in s.content.sublayers ?? [] {
+                            r.removeAnimation(forKey: "position")
+                            r.position.x += shift
+                        }
+                    }
+                } else if let shift = rowShift(id), shift != 0 {
                     for r in s.content.sublayers ?? [] where (r as? LoomLayer)?.owner == nil && r.animation(forKey: "retire") != nil { r.position.y += shift }
                 }
                 childVisible = s.presentedRect(offset: e.scrollOffset, size: frame.size)
@@ -3377,7 +3396,7 @@ final class Renderer {
                   s.shader == .null, !s.hasBoxShape,
                   !s.hasEffects, !s.hasSurface, s.glassGroup < 0, s.mask == .null else { return nil }
         }
-        guard Renderer.cubeContainer(of: e) == nil else { return nil }
+        guard LoomCubeGeometry.container(of: e) == nil else { return nil }
         let rs = r.style
         guard !rs.hidden, rs.cornerRadius == 0, rs.opacity == 1, !r.defaultHoverFeedback, !rs.clip else { return nil }
         if r.hasExtendedStyle {
@@ -3419,7 +3438,7 @@ final class Renderer {
               l.carriesNoEffects, l.shader == nil, l.surface == nil, !l.customTiming,
               l.backgroundColor == nil, l.groupBackground == nil, l.modelBorderWidth == 0,
               l.modelShadowOpacity == 0, !l.modelMasksToBounds, !l.modelHasTransform, l.modelOpacity == 1,
-              l.themeBits.isEmpty, cubes.isEmpty, Renderer.cubeContainer(of: e) == nil else { return false }
+              l.themeBits.isEmpty, cubes.isEmpty, LoomCubeGeometry.container(of: e) == nil else { return false }
         return true
     }
 
@@ -3542,7 +3561,7 @@ final class Renderer {
         applyEffects(l, e, s)
         if l.castsShadow, l.modelShadowOpacity == 0 { l.castsShadow = false }
         if s.cube != .null || (!cubes.isEmpty && cubes[ObjectIdentifier(l)] != nil) { applyCube(e, l) }
-        if Renderer.cubeContainer(of: e) != nil { applyCubeFace(e, l) }
+        if LoomCubeGeometry.container(of: e) != nil { applyCubeFace(e, l) }
         if e.kind == .svg { applyVector(l, e) }
         if s.glassGroup >= 0 || l.surface?.glassGroup != nil { applyGlassGroup(l, e) }
         if s.hasSurface || e.kind == .segments || e.kind == .scene3D || e.kind == .particles || l.surface != nil || l.customTiming { applySurface(l, e) }
@@ -3754,7 +3773,7 @@ final class Renderer {
         counters.motionPainted &+= 1
         let s = e.style
         let repaint = LoomMotionRepaint(e, layer: Renderer.motionLayer(l), shaded: l.shader != nil, surfaced: l.surface != nil, turned: !CATransform3DIsIdentity(l.transform),
-                                        turnsCube: !cubes.isEmpty && cubes[ObjectIdentifier(l)] != nil, inCube: Renderer.cubeContainer(of: e) != nil)
+                                        turnsCube: !cubes.isEmpty && cubes[ObjectIdentifier(l)] != nil, inCube: LoomCubeGeometry.container(of: e) != nil)
         let steps = repaint.steps
         if steps.contains(.background) {
             let bg = theme.colorOrNil(s.background ?? s.foreground)

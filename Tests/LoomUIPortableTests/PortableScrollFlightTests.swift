@@ -6,21 +6,15 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableScrollFlightTests: XCTestCase {
+final class PortableScrollFlightTests: HeldMotionTestCase {
     private let height: CGFloat = 200
-    private var time = 0.0
     private var answers: [Bool] = []
 
     override func setUp() {
         super.setUp()
-        let now = LoomHostMotion.now, still = LoomPortableInput.shared.reducesMotion
-        time = max(now(), LoomHostMotion.latest)
-        LoomHostMotion.now = { self.time }
+        let still = LoomPortableInput.shared.reducesMotion
         answers = []
-        addTeardownBlock {
-            LoomHostMotion.now = now
-            LoomPortableInput.shared.reducesMotion = still
-        }
+        addTeardownBlock { LoomPortableInput.shared.reducesMotion = still }
     }
 
     private func open(_ count: Int = 5000, at offset: CGFloat = 0, row: String = "Rect().fillWidth().frame(height: 20)", scroller: String = "ScrollView") throws -> (view: LoomView, list: Element) {
@@ -38,7 +32,7 @@ final class PortableScrollFlightTests: XCTestCase {
     }
 
     private func frame(_ view: LoomView, after interval: Double = 0) {
-        time += interval
+        now += interval
         view.advanceScrolling()
         view.updateIfPending()
     }
@@ -235,11 +229,11 @@ final class PortableScrollFlightTests: XCTestCase {
         defer { LoomHostMotion.later = later }
         fly(page, to: 0)
         XCTAssertEqual(alarms.count, 1)
-        time += 0.4
+        now += 0.4
         alarms.removeFirst().ring()
         XCTAssertEqual(answers, [])
         XCTAssertEqual(try XCTUnwrap(alarms.first).delay, 0.6 + LoomScrollNavigationPlan.trailPadding, accuracy: 0.001)
-        time += try XCTUnwrap(alarms.first).delay
+        now += try XCTUnwrap(alarms.first).delay
         alarms.removeFirst().ring()
         XCTAssertEqual(page.list.scrollOffset.y, 0)
         XCTAssertEqual(answers, [true])

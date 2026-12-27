@@ -33,11 +33,7 @@ final class PropertyExpressionReuseTests: XCTestCase {
         })
         for document in [compiled, try Document(data: compiled.encoded())] {
             let runtime = LoomRuntime(document: document)
-            func labels() -> [String] {
-                var text: [String] = []
-                runtime.root.forEachDescendant { if $0.kind == .text { text.append($0.style.text) } }
-                return text
-            }
+            func labels() -> [String] { texts(runtime.root) }
             XCTAssertEqual(labels(), ["State", "Module", "Last", "State", "Prelude", "Local", "Local", "Local", "Prelude"])
             runtime.set("item", .record(["title": "Changed"]))
             _ = runtime.flush()
@@ -142,11 +138,7 @@ final class PropertyExpressionReuseTests: XCTestCase {
         XCTAssertEqual(decoded.exprs.count, 6)
         XCTAssertEqual(decoded.exprs.prefix(2).map { $0.fieldDeps.map(\.name) }, [["title"], ["label"]])
         let runtime = LoomRuntime(document: decoded)
-        func labels() -> [String] {
-            var text: [String] = []
-            runtime.root.forEachDescendant { if $0.kind == .text { text.append($0.style.text) } }
-            return text
-        }
+        func labels() -> [String] { texts(runtime.root) }
         XCTAssertEqual(labels(), ["First", "Second", "First", "idle", "idle"])
         XCTAssertTrue(runtime.handle("update", []))
         _ = runtime.flush()
@@ -170,11 +162,7 @@ final class PropertyExpressionReuseTests: XCTestCase {
         XCTAssertEqual(try LoomCompiler.compile(source).encoded(), bytes)
         let decoded = try Document(data: bytes)
         let runtime = LoomRuntime(document: decoded)
-        func labels() -> [String] {
-            var text: [String] = []
-            runtime.root.forEachDescendant { if $0.kind == .text { text.append($0.style.text) } }
-            return text
-        }
+        func labels() -> [String] { texts(runtime.root) }
         XCTAssertEqual(labels(), ["Fixed", "Count: 3", "working"])
         XCTAssertTrue(runtime.handle("update", [.int(5)]))
         _ = runtime.flush()
@@ -224,11 +212,7 @@ final class PropertyExpressionReuseTests: XCTestCase {
         let bytes = compiled.document.encoded()
         XCTAssertEqual(try LoomCompiler.compile(source).encoded(), bytes)
         let runtime = LoomRuntime(document: try Document(data: bytes))
-        func labels() -> [String] {
-            var text: [String] = []
-            runtime.root.forEachDescendant { if $0.kind == .text { text.append($0.style.text) } }
-            return text
-        }
+        func labels() -> [String] { texts(runtime.root) }
         XCTAssertEqual(labels(), ["First!?", "High", "First!"])
         runtime.set("name", .string("Next"))
         runtime.set("rows", .list([.record(["score": 3])]))

@@ -80,6 +80,11 @@ pub fn current() -> u32 {
     CURRENT.get()
 }
 
+pub fn id_of(window: &Window) -> Option<u32> {
+    let handle = window.window_handle();
+    OPEN.with_borrow(|open| open.iter().find(|pane| pane.window == handle).map(|pane| pane.id))
+}
+
 pub fn is_open(id: u32) -> bool {
     OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id))
 }
@@ -89,8 +94,16 @@ pub fn is_front(id: u32) -> bool {
     FRONT.get() == id
 }
 
+pub fn front_id() -> u32 {
+    FRONT.get()
+}
+
 pub fn is_opening() -> bool {
     !(OPENING.with_borrow(Vec::is_empty) && ASKED.with_borrow(Vec::is_empty))
+}
+
+pub fn has_others(id: u32) -> bool {
+    is_opening() || OPEN.with_borrow(|open| open.iter().any(|pane| pane.id != id && !place::floats(pane.id)))
 }
 
 pub fn free() -> u32 {
@@ -126,6 +139,7 @@ pub fn opened(id: u32, window: &Window) {
 }
 
 pub fn closed(id: u32) {
+    window::picture_unasked(id);
     super::stay::closed(id);
     carry::closed(id);
     wm::closed(id);
@@ -162,6 +176,7 @@ pub fn failed(id: u32) {
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
     CLOSING.with_borrow_mut(|closing| closing.retain(|closing| *closing != id));
     if !is_open(id) {
+        super::stay::closed(id);
         wm::closed(id);
         gone(id);
     }
@@ -169,6 +184,7 @@ pub fn failed(id: u32) {
 }
 
 fn gone(id: u32) {
+    place::closed(id);
     if let Some(hooks) = HOOKS.get() {
         (hooks.closed)(id);
     }
@@ -217,7 +233,7 @@ pub fn front_display(cx: &mut App) -> Option<DisplayId> {
     front.update(cx, |_, window, cx| window.display(cx).map(|display| display.id())).ok().flatten()
 }
 
-pub fn report(window: &Window) -> (bool, bool) {
+pub fn report(window: &Window) {
     let (handle, active, visible) = (window.window_handle(), window.is_window_active(), window.is_visible());
     OPEN.with_borrow_mut(|open| {
         if let Some(pane) = open.iter_mut().find(|pane| pane.window == handle) {
@@ -226,8 +242,11 @@ pub fn report(window: &Window) -> (bool, bool) {
                 FRONT.set(pane.id);
             }
         }
-        (open.iter().any(|pane| pane.active), open.iter().any(|pane| pane.visible))
-    })
+    });
+}
+
+pub fn presence() -> (bool, bool) {
+    OPEN.with_borrow(|open| (open.iter().any(|pane| pane.active), open.iter().any(|pane| pane.visible)))
 }
 
 pub fn drawn(window: &Window, drawn: bool) -> bool {
@@ -242,7 +261,7 @@ pub fn loom_window_hidden(id: u32) -> bool {
 
 #[ffi_export]
 pub fn loom_app_active() -> bool {
-    OPEN.with_borrow(|open| open.iter().any(|pane| pane.active))
+    presence().0
 }
 
 pub fn may_close(id: u32) -> bool {
@@ -352,6 +371,17 @@ pub fn loom_host_redraw_window(id: u32) {
         window::redraw_alone();
     } else if is_open(id) {
         KEPT.with_borrow_mut(|kept| kept.entry(id).or_default().window.redraw_alone());
+    }
+}
+
+#[ffi_export]
+pub fn loom_show_damage(on: bool) {
+    if stage::SHOWS_DAMAGE.replace(on) != on {
+        let open: Vec<_> = OPEN.with_borrow(|open| open.iter().map(|pane| pane.id).collect());
+        for id in open {
+            loom_host_redraw_window(id);
+        }
+        window::loom_host_signal();
     }
 }
 
@@ -487,8 +517,8 @@ mod tests {
     fn a_window_is_scaled_once_for_each_screen_and_keeps_its_size() {
         use super::super::place as screens;
         thread_local! { static TOLD: RefCell<Vec<(u32, f32, f32)>> = RefCell::default(); }
-        extern "C" fn told(id: u32, width: f32, height: f32) {
-            TOLD.with_borrow_mut(|told| told.push((id, width, height)));
+        extern "C" fn told(id: u32, area: screens::LoomWindowPlace) {
+            TOLD.with_borrow_mut(|told| told.push((id, area.width, area.height)));
             screens::loom_host_scale_window(id, 1.5);
         }
         let (left, right) = (DisplayId::new(1), DisplayId::new(2));
@@ -514,6 +544,50 @@ mod tests {
         });
         screens::forget();
         [0, 1].into_iter().for_each(|id| screens::loom_host_scale_window(id, 1.));
+    }
+
+    #[test]
+    fn scaled_windows_stand_where_the_app_puts_them() {
+        use super::super::place as screens;
+        thread_local! { static CORNERS: RefCell<HashMap<u32, [f32; 2]>> = RefCell::default(); }
+        extern "C" fn moved(x: f32, y: f32) {
+            CORNERS.with_borrow_mut(|corners| corners.insert(current(), [x, y]));
+        }
+        let at = |x: f32, y: f32, width: f32, height: f32| Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+        let screen = |id: u64, x: f32| screens::Screen { id: DisplayId::new(id), frame: at(x, 0., 1920., 1080.), work: at(x, 40., 1920., 1040.), offset: point(px(-x), px(0.)) };
+        let asked = |x: f32, y: f32| screens::LoomWindowPlace { state: 0, x, y, width: 200., height: 100. };
+        screens::loom_host_on_corner(moved);
+        screens::SCREENS.set(vec![screen(1, 0.), screen(2, 1920.)]);
+        two(|cx, first, _| {
+            cx.platform().simulate_display_added(DisplayId::new(2), None);
+            [0, 7, 8].into_iter().for_each(|id| screens::loom_host_scale_window(id, 1.5));
+            cx.update_window(first, |_, window, cx| screens::scale(0, window, cx)).unwrap();
+            screens::loom_host_float_window(7);
+            for (id, place) in [(0, asked(560., 360.)), (7, asked(1520., 500.))] {
+                screens::loom_host_reframe_window(id, place);
+            }
+            for id in [7, 8] {
+                loom_host_open_window(id, c"Chat".into(), 400., 900.);
+            }
+            cx.update(|cx| {
+                screens::move_asked(cx);
+                window::open_asked(cx);
+            });
+            cx.run_until_parked();
+            for (id, frame) in [(0, at(360., 260., 300., 150.)), (7, at(-120., 470., 300., 150.)), (8, at(660., 0., 600., 1080.))] {
+                let window = handle(id).unwrap();
+                draw(cx, window);
+                assert_eq!(cx.update_window(window, |_, window, _| window.bounds()).unwrap(), frame);
+            }
+            let corners = CORNERS.take();
+            assert_eq!((corners[&0], corners[&7]), ([560., 360.], [1520., 500.]));
+            cx.update_window(first, |_, window, _| window.set_bounds(at(180., 260., 300., 150.), None)).unwrap();
+            cx.run_until_parked();
+            cx.platform().window(first).unwrap().simulate_move_to_display(DisplayId::new(2));
+            cx.run_until_parked();
+            assert_eq!(CORNERS.take()[&0], [2360., 360.]);
+        });
+        screens::forget();
     }
 
     #[test]
@@ -774,6 +848,29 @@ mod tests {
             assert_eq!(GOT.take().iter().filter(|got| **got == Got::Closed(7)).count(), 1);
             assert_eq!(windows().len(), 2);
             assert!(OPENING.with_borrow(Vec::is_empty) && CLOSING.with_borrow(Vec::is_empty));
+        });
+    }
+
+    #[test]
+    fn the_app_stays_active_while_the_front_moves_between_its_windows() {
+        thread_local! { static SEEN: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) }; }
+        extern "C" fn seen(active: bool, _: bool) {
+            SEEN.with_borrow_mut(|seen| seen.push(active));
+        }
+        two(|cx, first, second| {
+            cx.update_window(first, |_, window, _| window.activate_window()).unwrap();
+            cx.run_until_parked();
+            window::loom_host_presence(seen);
+            for (front, id) in [(second, 1), (first, 0)] {
+                cx.update_window(front, |_, window, _| window.activate_window()).unwrap();
+                cx.run_until_parked();
+                let heard = SEEN.take();
+                assert!(!heard.is_empty() && heard.iter().all(|active| *active), "{heard:?}");
+                assert_eq!(current(), id);
+            }
+            VisualTestContext::from_window(first, cx).deactivate_window();
+            assert_eq!(SEEN.take().last(), Some(&false));
+            assert!(!loom_app_active());
         });
     }
 

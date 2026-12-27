@@ -7,11 +7,10 @@ import XCTest
 final class GlyphRangeTests: XCTestCase {
     private func shot(_ body: String, scale: Double = 2) throws -> (picture: Data, texts: [Typesetter.Placed]) {
         let screen = try Screen(document: LoomCompiler.compile("ZStack(alignment: .topLeading) { \(body) }.font(size: 14).padding(20)"), title: "", size: CGSize(width: 320, height: 160), state: [:])
-        let file = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(screen, Options(["pieces.loom", "--scale", "\(scale)", "--shot", file.path])))
+        let picture = try pictureData(screen, ["--scale", "\(scale)"])
         var texts: [Typesetter.Placed] = []
         screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { texts.append(screen.type.placed($0)) } } }
-        return (try Data(contentsOf: file), texts)
+        return (picture, texts)
     }
 
     private func stacked(_ text: String, _ ranges: [Range<Int>], _ modifiers: String = "", line: UInt = #line) throws {

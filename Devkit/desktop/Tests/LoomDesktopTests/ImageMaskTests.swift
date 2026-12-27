@@ -3,9 +3,7 @@
 import LoomCompiler
 import LoomCore
 import XCTest
-#if LOOM_PORTABLE
 import LoomUI
-#endif
 
 final class ImageMaskTests: XCTestCase {
     private let content = """
@@ -16,9 +14,7 @@ final class ImageMaskTests: XCTestCase {
     """
 
     private func withIcon(_ body: (URL) throws -> Void) throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder()
         let svg = """
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
           <path d="M0 0H120L55 60H0Z" fill="red"/>
@@ -50,7 +46,6 @@ final class ImageMaskTests: XCTestCase {
         }
     }
 
-    #if LOOM_PORTABLE
     func testThemeBitmapMaskKeepsAlphaInDayAndNight() throws {
         let width = 120, height = 90
         let name = "theme:RibbonMask"
@@ -136,7 +131,6 @@ final class ImageMaskTests: XCTestCase {
             XCTAssertGreaterThan(Double(texels.filter { $0 == SIMD4(repeating: 255) }.count), 0.95 * 200 * 60 * scale * scale, "\(scale)")
         }
     }
-    #endif
 
     func testMissingImageAndUnsupportedVectorSliceLeaveContentVisible() throws {
         try withIcon { icons in

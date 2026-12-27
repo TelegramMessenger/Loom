@@ -6,17 +6,9 @@ import LoomCompiler
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class PortablePresentationHostTests: XCTestCase {
+final class PortablePresentationHostTests: HeldMotionTestCase {
     private final class Box: LoomHostedControl {}
-
-    private final class Player: LoomHostProvider, LoomNativePlaybackControl {
-        var playsInBackgroundWindow = false
-        var clipsToScrollViewport = false
-        var changes: [Bool] = []
-        let nativeHost: LoomHost = LoomHostView(frame: .zero)
-        func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-        func setPlayable(_ playable: Bool) { changes.append(playable) }
-    }
+    private typealias Player = TestPlaybackControl
 
     private static let scene = """
     state left = 50
@@ -39,14 +31,6 @@ final class PortablePresentationHostTests: XCTestCase {
 
     private let window = LoomViewWindow(size: CGSize(width: 400, height: 400))
     private var controls: [String: Box] = [:]
-    private var time = 0.0
-
-    override func setUp() {
-        time = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in time }
-    }
-
-    override func tearDown() { LoomHostMotion.now = { LoomHostClock.now } }
 
     private func view(_ source: String = scene, _ frame: CGRect = CGRect(x: 10, y: 20, width: 300, height: 200)) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, media: { [unowned self] element, _ in
@@ -133,15 +117,13 @@ final class PortablePresentationHostTests: XCTestCase {
         XCTAssertEqual(host.frame, CGRect(x: 80, y: 40, width: 150, height: 120))
         XCTAssertTrue(host.isSliding)
         XCTAssertEqual(host.shownFrame.minX, 60, accuracy: 0.01)
-        time += 0.1
-        LoomHostMotion.advance(to: time)
+        pass(0.1)
         XCTAssertEqual(host.shownFrame.minX, 70, accuracy: 0.01)
         window.root.addSubview(host)
         view.runtime.set("left", .double(10))
         view.updateNow()
         XCTAssertEqual(host.frame, CGRect(x: 80, y: 40, width: 150, height: 120))
-        time += 0.2
-        LoomHostMotion.advance(to: time)
+        pass(0.2)
         XCTAssertFalse(host.isSliding)
     }
 
@@ -299,6 +281,11 @@ final class PortablePresentationHostTests: XCTestCase {
         XCTAssertNotEqual(player.changes.last, true)
         let host = overlay(CGRect(x: 0, y: 200, width: 40, height: 40))
         view.setPresentationHosts([(try element("row", view), host)])
+        XCTAssertEqual(player.changes.last, true)
+        window.isKeyWindow = false
+        XCTAssertEqual(player.changes.last, false)
+        player.playsInBackgroundWindow = true
+        view.updateNow()
         XCTAssertEqual(player.changes.last, true)
         host.isHidden = true
         view.updateNow()

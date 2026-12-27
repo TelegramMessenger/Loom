@@ -15,11 +15,11 @@ final class SpriteParticlesTests: XCTestCase {
         XCTAssertFalse(plain.isAdditive)
         XCTAssertNil(plain.scales)
         let emission = plain.emission
-        XCTAssertEqual([emission.birthRate, emission.lifetime, emission.speed, emission.scale], [10, 2, 40, 1])
-        XCTAssertEqual(emission.angle, .pi / 2, accuracy: 1e-12)
-        XCTAssertEqual([emission.lifetimeRange, emission.speedRange, emission.angleRange, emission.spin, emission.alphaSpeed], [0, 0, 0, 0, 0])
-        XCTAssertEqual(emission.spread, .zero)
-        XCTAssertEqual(emission.count, 0)
+        XCTAssertEqual([emission.birthRate, emission.lifetime, emission.velocity, emission.scale], [10, 2, 40, 1])
+        XCTAssertEqual(emission.direction, -.pi / 2, accuracy: 1e-12)
+        XCTAssertEqual([emission.lifetimeRange, emission.velocityRange, emission.emissionRange, emission.spin, emission.alphaSpeed], [0, 0, 0, 0, 0])
+        XCTAssertEqual(plain.spread, .zero)
+        XCTAssertEqual(plain.count, 0)
     }
 
     func testNumbersOutsideTheLimitsCountAsMissingOrStayInside() {
@@ -27,21 +27,22 @@ final class SpriteParticlesTests: XCTestCase {
         XCTAssertEqual(particles(["size": "inf"]).textureSize, 1e7)
         XCTAssertEqual(particles(["size": .double(-1e300)]).textureSize, -1e7)
         XCTAssertEqual(particles(["x": "nan", "y": "inf"]).place, SpritePlace(x: 0.5, y: 1e7))
-        XCTAssertEqual(particles(["count": "nan"]).emission.count, 0)
+        XCTAssertEqual(particles(["count": "nan"]).count, 0)
     }
 
-    func testAnglesTurnToRadiansAndTheVerticalAxisFlips() {
-        let emission = particles(["direction": .int(180), "emissionRange": .int(90), "spin": .int(-180), "spinRange": .int(360), "xAcceleration": .int(3),
-                                  "yAcceleration": .int(5), "rangeX": .int(7), "rangeY": .int(9), "count": .int(12)]).emission
-        XCTAssertEqual(emission.angle, -.pi, accuracy: 1e-12)
-        XCTAssertEqual(emission.angleRange, .pi / 2, accuracy: 1e-12)
+    func testAnglesTurnToRadians() {
+        let turned = particles(["direction": .int(180), "emissionRange": .int(90), "spin": .int(-180), "spinRange": .int(360), "xAcceleration": .int(3),
+                                "yAcceleration": .int(5), "rangeX": .int(7), "rangeY": .int(9), "count": .int(12)])
+        let emission = turned.emission
+        XCTAssertEqual(emission.direction, .pi, accuracy: 1e-12)
+        XCTAssertEqual(emission.emissionRange, .pi / 2, accuracy: 1e-12)
         XCTAssertEqual(emission.spin, -.pi, accuracy: 1e-12)
         XCTAssertEqual(emission.spinRange, 2 * .pi, accuracy: 1e-12)
-        XCTAssertEqual(emission.acceleration, CGPoint(x: 3, y: -5))
-        XCTAssertEqual(emission.spread, CGSize(width: 7, height: 9))
-        XCTAssertEqual(emission.count, 12)
-        XCTAssertEqual(particles(["count": .int(-4)]).emission.count, 0)
-        XCTAssertEqual(particles(["count": .double(5e9)]).emission.count, 1_000_000)
+        XCTAssertEqual([emission.xAcceleration, emission.yAcceleration], [3, 5])
+        XCTAssertEqual(turned.spread, CGSize(width: 7, height: 9))
+        XCTAssertEqual(turned.count, 12)
+        XCTAssertEqual(particles(["count": .int(-4)]).count, 0)
+        XCTAssertEqual(particles(["count": .double(5e9)]).count, 1_000_000)
     }
 
     func testColorsFallBackToTheTintAndAFileBringsItsOwn() {

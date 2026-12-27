@@ -39,10 +39,7 @@ final class LinearScene3DTests: Loom3DTestCase {
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
         guard let renderer = plugin.renderer else { throw XCTSkip("no Metal device") }
         plugin.render(dt: 0)
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: renderer.pixelFormat, width: Self.side, height: Self.side, mipmapped: false)
-        descriptor.usage = [.renderTarget, .shaderRead]
-        descriptor.storageMode = .shared
-        let texture = try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: descriptor))
+        let texture = try XCTUnwrap(plugin.snapshotTarget(width: Self.side, height: Self.side, pixelFormat: renderer.pixelFormat))
         let deadline = Date().addingTimeInterval(5)
         repeat {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))

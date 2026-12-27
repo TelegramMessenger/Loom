@@ -19,7 +19,6 @@ final class InstanceRecordTests: XCTestCase {
     private func shot(_ source: String, scale: Int = 1, trust: LoomTrust = .app, state: [String: Value] = [:]) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(source, trust: trust), title: "", size: CGSize(width: 16, height: 16), state: state)
         screen.runtime.trust = trust
-        let file = temporaryFile(".png")
         let id = loom_image_create()
         defer { loom_image_close(id) }
         screen.images.host = { name, _ in
@@ -28,8 +27,7 @@ final class InstanceRecordTests: XCTestCase {
             XCTAssertTrue(loom_image_show(id, 2, 1, rgba, rgba.count))
             return HostPicture(id: id)
         }
-        XCTAssertTrue(try Desktop.run(screen, Options(["records.loom", "--scale", "\(scale)", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen, ["--scale", "\(scale)"])
     }
 
     func testCheckedInstancesTurnScaleAndClipTheirLocalCoordinates() throws {
@@ -323,20 +321,14 @@ final class InstanceRecordTests: XCTestCase {
     }
 
     func testAShaderTooCostlyForOnePixelIsNotDrawn() throws {
-        let (fills, elements) = try batches(1, """
-        float wave(float x) {
-            float sum = 0;
-            for (int i = 0; i < 1024; i++) { for (int j = 0; j < 64; j++) { sum += sin(x * float(i + j)); } }
-            return sum;
+        let loops = "for (int i = 0; i < 1024; i++) { for (int j = 0; j < 64; j++) {"
+        let waves = (0 ..< 52).map { "float wave\($0)(float x) { float sum = 0; \(loops) \(String(repeating: $0 == 0 ? "sum = sin(x); " : "sum = wave\($0 - 1)(x); ", count: 16)) } } return sum; }" }.joined(separator: "\n")
+        let wave = "float wave(float x) { float sum = 0; \(loops) sum += sin(x * float(i + j)); } } return sum; }"
+        for (code, body) in [(wave, "for (int i = 0; i < 1024; i++) { sum += wave(float(i)); }"), (waves, "for (int i = 0; i < 0; i++) { sum += wave51(1); } sum += wave51(1);")] {
+            let (fills, elements) = try batches(1, "\(code)\nLOOM_INSTANCE(solid) { float sum = 0; \(body) return half4(sum); }")
+            XCTAssertNil(try picture(fills, elements[0], layers: 1), body)
+            XCTAssertEqual(fills.computed, 0, body)
         }
-        LOOM_INSTANCE(solid) {
-            float sum = 0;
-            for (int i = 0; i < 1024; i++) { sum += wave(float(i)); }
-            return half4(sum);
-        }
-        """)
-        XCTAssertNil(try picture(fills, elements[0], layers: 1))
-        XCTAssertEqual(fills.computed, 0)
     }
 
     private func batches(_ count: Int, _ code: String) throws -> (PortableFills, [Element]) {

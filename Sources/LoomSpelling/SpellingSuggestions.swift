@@ -91,7 +91,7 @@ final class SpellingSuggester {
         }
         if result.count < limit, rules.similar > 0, word.count > 2, word.count <= SpellingSimilarity.longest, result.isEmpty || word.count > 4 && result.count < 3 {
             left = max(left, reserve)
-            add(SpellingSimilarity(reader.dictionary, low).nearest(rules.similar, unlike: seen).filter { suits($0, hash: SpellingHash($0, $0.indices), joins: false) })
+            add(SpellingSimilarity(reader.dictionary, low).nearest(rules.similar, unlike: seen).filter { suits($0) })
         }
         return result.isEmpty ? pieces(parts, limit) : result
     }
@@ -127,11 +127,11 @@ final class SpellingSuggester {
         return answer
     }
 
-    private func suits(_ word: [UInt16], hash: SpellingHash, joins: Bool) -> Bool {
+    private func suits(_ word: [UInt16], hash: SpellingHash? = nil, joins: Bool = false) -> Bool {
         word.first != 0x2D && works {
             let verdict = reader.look(word, hash: hash)
             if let reading = verdict.reading {
-                let set = reader.stem(reading)
+                let set = words.flags(reading.word)
                 return !reader.has(set, rules.noSuggest) && !(rules.substandard != 0 && reader.has(set, rules.substandard))
             }
             return joins && verdict.answer == .unknown && reader.joins(word, capital: false)
@@ -148,7 +148,7 @@ final class SpellingSuggester {
 
     private func offer(pair: [UInt16]) {
         guard left > 0, tried.insert(pair, hash: SpellingHash(pair, pair.indices)) else { return }
-        guard words.contains(pair) || pair.split(separator: 0x20).allSatisfy({ let p = Array($0); return suits(p, hash: SpellingHash(p, p.indices), joins: false) }), seen.insert(pair).inserted else { return }
+        guard words.contains(pair) || pair.split(separator: 0x20).allSatisfy({ suits(Array($0)) }), seen.insert(pair).inserted else { return }
         found.append(pair)
     }
 
@@ -220,7 +220,6 @@ final class SpellingSuggester {
         }
         var inserted = [UInt16](repeating: 0, count: count + 1)
         for letter in letters {
-            guard left > 0 else { break }
             for i in 0 ..< count { inserted[i] = word[i] }
             inserted[count] = letter
             let letterTerm = UInt64(letter) &+ 1
@@ -241,7 +240,6 @@ final class SpellingSuggester {
             }
         }
         for letter in letters {
-            guard left > 0 else { break }
             for at in (0 ..< count).reversed() where word[at] != letter && left > 0 {
                 probe[at] = letter
                 let h = prefix[count] &+ (UInt64(letter) &- UInt64(word[at])) &* pow[count - at]
@@ -256,8 +254,8 @@ final class SpellingSuggester {
         for at in 1 ..< count {
             let head = Array(word[..<at]), tail = Array(word[at...])
             guard min(head.count, tail.count) > 1 || count < 5,
-                  suits(head, hash: SpellingHash(head, head.indices), joins: false),
-                  suits(tail, hash: SpellingHash(tail, tail.indices), joins: false) else { continue }
+                  suits(head),
+                  suits(tail) else { continue }
             offer(pair: head + [0x20] + tail)
         }
     }

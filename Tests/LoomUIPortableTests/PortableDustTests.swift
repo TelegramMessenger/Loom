@@ -5,19 +5,17 @@ import LoomNavigation
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class PortableDustTests: XCTestCase {
-    private var clock = 0.0
+final class PortableDustTests: HeldMotionTestCase {
+    private var clock: Double { get { now } set { now = newValue } }
     private let first = CGRect(x: 0, y: 2, width: 40, height: 12), second = CGRect(x: 50, y: 2, width: 20, height: 12), third = CGRect(x: 80, y: 2, width: 30, height: 12)
     private let dust = SpoilerDust.make()
 
     override func setUp() {
         super.setUp()
-        clock = LoomHostClock.now + 100
-        LoomHostMotion.now = { [unowned self] in clock }
+        now = LoomHostClock.now + 100
     }
 
     override func tearDown() {
-        LoomHostMotion.now = { LoomHostClock.now }
         LoomPortableInput.shared.reducesMotion = false
         super.tearDown()
     }

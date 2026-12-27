@@ -62,7 +62,7 @@ final class StepSliderTests: XCTestCase {
 
     func testAPressPicksTheNearestDrawnStep() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
-        XCTAssertEqual([399, 77, 75, 262, 199, 201, 325].map { press(screen, $0) }, ["3", "1", "0", "2", "1", "2", "3"])
+        XCTAssertEqual([388, 87, 86, 256, 199, 200, 325].map { press(screen, $0) }, ["3", "1", "0", "2", "1", "2", "3"])
     }
 
     func testAPressAboveTheTrackDoesNothing() throws {
@@ -178,7 +178,9 @@ final class StepSliderTests: XCTestCase {
             if busyAt < 0.42 { screen.show(["saving": .bool(true)]) }
             for time in [busyAt, 0.42, 1] {
                 screen.frame(size, scale: 1, time: time)
-                XCTAssertEqual(screen.accessNodes().first?.value, "Never")
+                let node = try XCTUnwrap(screen.accessNodes().first)
+                XCTAssertEqual(node.value, "Never, Loading")
+                XCTAssertEqual(node.range?.value, 3)
                 XCTAssertEqual(picked, time < 0.42 ? [] : ["3"])
             }
             screen.show(["step": .int(3), "saving": .bool(false)])
@@ -291,7 +293,7 @@ final class StepSliderTests: XCTestCase {
 
     func testRightToLeftStepsStartOnTheRight() throws {
         let screen = try open(#"["1h", "1d", "1w"]"#, modifier: ".padding(leading: 60, top: 12, bottom: 12, trailing: 20)", rightToLeft: true)
-        XCTAssertEqual([20, 259, 261, 340, 101, 99].map { press(screen, $0) }, ["2", "1", "0", nil, "1", "2"])
+        XCTAssertEqual([20, 251, 253, 324, 109, 107].map { press(screen, $0) }, ["2", "1", "0", nil, "1", "2"])
     }
 
     private func inks(_ screen: Screen, in parts: [ClosedRange<Double>]) throws -> [(columns: ClosedRange<Int>, pixels: [[UInt8]])] {

@@ -15,8 +15,8 @@ struct HostedLetters: MorphedText {
         let placed: Typesetter.Placed
 
         func local(_ range: Range<Int>) -> Range<Int> {
-            let shown = range.clamped(to: units)
-            return shown.lowerBound - units.lowerBound..<shown.upperBound - units.lowerBound
+            let shown = range.clamped(to: units), start = units.upperBound - placed.text.utf16.count
+            return shown.lowerBound - start..<shown.upperBound - start
         }
     }
 

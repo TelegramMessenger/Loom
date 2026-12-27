@@ -34,12 +34,27 @@ public final class LoomSpellingChecker {
 
     public func misspellings(among words: [LoomSpellingWord]) -> [Range<Int>] {
         words.flatMap { word -> [Range<Int>] in
-            let parts = word.parts.filter { $0.text.utf16.count > 1 }
-            if served.contains(word.script) { parts.forEach { _ = accepts($0) } }
-            guard !accepts(word) else { return [] }
-            let wrong = parts.filter { !accepts($0) }
-            return wrong.isEmpty ? [word.range] : wrong.map(\.range)
+            guard !word.joined.isEmpty else { return wrong(in: word) }
+            var found = word.parts.flatMap(wrong)
+            let dot = LoomSpellingWord.middleDot, hasDot = word.text.utf16.contains(dot)
+            let isSpelledWithDots = hasDot && dictionaries[word.script]?.contains { $0.rules.tried.contains(dot) } == true
+            if hasDot, !isSpelledWithDots, !served.contains(word.script) { return found }
+            if found.isEmpty || accepts(word) { return [] }
+            for whole in word.joined where found.contains(where: whole.range.overlaps) {
+                let isRight = accepts(whole)
+                guard isRight || isSpelledWithDots else { continue }
+                found = found.filter { !whole.range.overlaps($0) } + (isRight ? [] : [whole.range])
+            }
+            return found.sorted { $0.lowerBound < $1.lowerBound }
         }
+    }
+
+    private func wrong(in word: LoomSpellingWord) -> [Range<Int>] {
+        let parts = word.parts.filter { $0.text.utf16.count > 1 }
+        if served.contains(word.script) { parts.forEach { _ = accepts($0) } }
+        guard !accepts(word) else { return [] }
+        let wrong = parts.filter { !accepts($0) }
+        return wrong.isEmpty ? [word.range] : wrong.map(\.range)
     }
 
     public func suggestions(for word: String, limit: Int = 8) -> [String] { finder(word, limit)() }

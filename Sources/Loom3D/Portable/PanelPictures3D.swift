@@ -82,5 +82,5 @@ extension SceneDriver3D {
         return hits.sorted { $0.depth < $1.depth }.map(\.hit)
     }
 
-    public func letsPointerThrough(_ element: Element) -> Bool { scene.panelNodes[ObjectIdentifier(element)]?.hoverable == false }
+    public func letsPointerThrough(_ element: Element) -> Bool { core.letsPointerThrough(element, stoppingAt: core.container) }
 }

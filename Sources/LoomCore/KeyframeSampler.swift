@@ -72,7 +72,9 @@ extension LoomKeyframes {
         return name == "blur" ? values.map { min(maximumBlur, max(0, $0)) } : values
     }
 
-    public func track(_ name: String) -> LoomKeyframeTrack? { played(name).map { LoomKeyframeTrack($0, in: self, named: name) } }
+    public func track(_ name: String, maximumBlur: Double = 200) -> LoomKeyframeTrack? {
+        played(name, maximumBlur: maximumBlur).map { LoomKeyframeTrack($0, in: self, named: name) }
+    }
 }
 
 public struct LoomKeyframeClock {
@@ -101,7 +103,7 @@ public struct LoomKeyframeClock {
 
     public func progress(at now: Double) -> Double? {
         let elapsed = elapsed(at: now)
-        if elapsed >= total { return nil }
+        guard elapsed < total else { return nil }
         if elapsed <= 0 { return 0 }
         let phase = elapsed.truncatingRemainder(dividingBy: cycle) / duration
         return phase > 1 ? 2 - phase : phase

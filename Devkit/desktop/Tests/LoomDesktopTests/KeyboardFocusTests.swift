@@ -8,17 +8,6 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
     override var holdsClock: Bool { true }
 
-    private func make(_ source: String, _ size: CGSize) throws -> Screen {
-        let screen = try make(source)
-        return screen
-    }
-
-    private func open(_ source: String, _ size: CGSize? = nil) throws -> Screen {
-        let screen = try make(source, size ?? self.size)
-        screen.frame(size ?? self.size, scale: 1, time: 0)
-        return screen
-    }
-
     private func press(_ screen: Screen, _ keys: String...) -> [String] {
         events = []
         for key in keys {
@@ -174,18 +163,20 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         XCTAssertEqual(focusedID(screen), "second")
     }
 
+    private func scrollOffset(_ screen: Screen) -> CGFloat {
+        var found: CGFloat = -1
+        screen.change(0) { runtime in
+            if runtime.root.kind == .scroll { found = runtime.root.scrollOffset.y }
+            runtime.root.forEachDescendant { if $0.kind == .scroll { found = $0.scrollOffset.y } }
+        }
+        return found
+    }
+
     func testSpaceScrollsAPageWithoutAFocusedControl() throws {
         let screen = try open("""
         ScrollView { VStack(spacing: 0) { Rect().frame(width: 100, height: 40).id("top"); Rect().frame(width: 100, height: 600) } }.frame(width: 200, height: 100)
         """)
-        func offset() -> CGFloat {
-            var found: CGFloat = -1
-            screen.change(0) { runtime in
-                if runtime.root.kind == .scroll { found = runtime.root.scrollOffset.y }
-                runtime.root.forEachDescendant { if $0.kind == .scroll { found = $0.scrollOffset.y } }
-            }
-            return found
-        }
+        let offset = { self.scrollOffset(screen) }
         var time = 0.0
         func settle() {
             for _ in 0..<2 {
@@ -218,14 +209,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         let screen = try open("""
         ScrollView { VStack(spacing: 0) { for i in range(10) { Rect().frame(width: 100, height: 40).onTap { } } } }.frame(width: 200, height: 100)
         """)
-        func offset() -> CGFloat {
-            var found: CGFloat = -1
-            screen.change(0) { runtime in
-                if runtime.root.kind == .scroll { found = runtime.root.scrollOffset.y }
-                runtime.root.forEachDescendant { if $0.kind == .scroll { found = $0.scrollOffset.y } }
-            }
-            return found
-        }
+        let offset = { self.scrollOffset(screen) }
         _ = press(screen, "tab", "tab")
         XCTAssertEqual(offset(), 0)
         _ = press(screen, "tab")
@@ -370,9 +354,8 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     }
 
     private func run(_ source: String, _ keys: String...) throws -> Screen {
-        let screen = try make(source, size)
-        let file = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(screen, Options(["key.loom"] + keys.flatMap { ["--key", $0] } + ["--shot", file.path])))
+        let screen = try make(source, size: size)
+        _ = try pictureData(screen, keys.flatMap { ["--key", $0] })
         return screen
     }
 
@@ -384,12 +367,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     """
 
     func testTheMenuKeyOpensTheMenuAtTheFocusedControl() throws {
-        #if os(macOS)
-        let keys = ["menu"]
-        #else
-        let keys = ["menu", "shift-f10"]
-        #endif
-        for key in keys {
+        for key in LoomSystem.current == .mac ? ["menu"] : ["menu", "shift-f10"] {
             events = []
             let screen = try run(menuRows, key, "tab", key, "tab", key)
             XCTAssertEqual(events, ["row 100 20 100 20", "two 100 30 100 70"], key)
@@ -403,6 +381,32 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         let screen = try run(nameField, "tab", "home", "shift+right", "shift+right", "menu")
         XCTAssertEqual(screen.painter.field?.edit.selected, "on")
         XCTAssertEqual(screen.openMenu?.enabled, [.cut, .copy, .paste, .delete, .selectAll])
+    }
+
+    func testAnInputMethodThatMarksAWordAgainLeavesTheEditMenuOpen() throws {
+        let screen = try run(nameField, "tab", "home", "menu"), session = try XCTUnwrap(screen.painter.field?.session)
+        for (kind, range, text, isOpen) in [(2, nil, "", true), (1, 0..<3, "one", true), (1, 0..<3, "ones", false)] as [(UInt32, Range<Int>?, String, Bool)] {
+            screen.edit(kind, session: session, range: range, text: text, selected: nil)
+            XCTAssertEqual(screen.openMenu != nil, isOpen, text)
+        }
+        XCTAssertEqual(screen.painter.field?.edit.text, "ones two")
+    }
+
+    func testCopyFromTheEditMenuTakesTheSelectedWordThatAnInputMethodMarksMeanwhile() throws {
+        var copies: [String] = []
+        hold(Screen.copy, { text in
+            copies.append(text)
+            return true
+        }) { Screen.copy = $0 }
+        for selected in [nil, 0..<3] as [Range<Int>?] {
+            let screen = try run(nameField, "tab", "home", "shift+right", "shift+right", "shift+right", "menu"), session = try XCTUnwrap(screen.painter.field?.session)
+            screen.edit(1, session: session, range: 0..<3, text: "one", selected: selected)
+            XCTAssertEqual(screen.painter.field?.edit.marked, 0..<3)
+            screen.choose(.copy)
+            XCTAssertEqual(copies.popLast(), "one")
+            XCTAssertNil(screen.openMenu)
+            XCTAssertEqual(screen.painter.field?.edit.text, "one two")
+        }
     }
 
     private func menuKey(_ screen: Screen, held: Bool = false) throws {
@@ -460,8 +464,8 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     func testTheEditMenuOpensUnderTheCaretInAnEmbeddedScreenToo() throws {
         prepareDesktopText()
         let size = CGSize(width: 400, height: 600)
-        let window = try open("VStack(spacing: 0) { Rect().frame(width: 400, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }", size)
-        let child = try open(nameField, size)
+        let window = try open("VStack(spacing: 0) { Rect().frame(width: 400, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }", size: size)
+        let child = try open(nameField, size: size)
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
         XCTAssertTrue(child.focus(on: "name"))

@@ -1,6 +1,6 @@
 # Building plugins and widgets on Loom
 
-A Loom plugin or widget is a set of `.loom` source documents. A host app compiles them, checks every library call against the trust it gives you, and renders them with native Core Animation layers. You ship source, never compiled bytecode. This kit covers writing those documents against the engine alone, checking them the way a host will, and testing them without a host.
+A Loom plugin or widget is a set of `.loom` source documents. A host app compiles them, checks every library call against the trust it gives you, and renders them natively on macOS, Linux and Windows. You ship source, never compiled bytecode. This kit covers writing those documents against the engine alone, checking them the way a host will, and testing them without a host.
 
 ## The trust model
 

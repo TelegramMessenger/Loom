@@ -21,16 +21,7 @@ final class Character3DTests: Headless3DTestCase {
     }.frame(height: 300)
     """
 
-    func make(_ source: String = Character3DTests.course) throws -> LoomScenePlugin {
-        let v = try loomView(source, width: 400, height: 300, trust: .user)
-        v.startSources()
-        v.updateNow()
-        return try XCTUnwrap(v.plugin(LoomScenePlugin.self))
-    }
-
-    func run(_ p: LoomScenePlugin, _ seconds: Double) {
-        for _ in 0..<Int(seconds * 120) { p.tick(1 / 120) }
-    }
+    func make(_ source: String = Character3DTests.course) throws -> LoomScenePlugin { try loadScene(source, trust: .user).1 }
 
     func pos(_ p: LoomScenePlugin, _ id: String) -> F3 { p.scene.node(id)?.bodyPos ?? F3(repeating: .nan) }
 

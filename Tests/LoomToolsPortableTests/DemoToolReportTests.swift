@@ -7,11 +7,7 @@ import XCTest
 final class DemoToolReportTests: XCTestCase {
     private let plain = LoomRedactor(slots: [], secrets: [])
 
-    private func element(_ id: String, in runtime: LoomRuntime) throws -> Element {
-        var found: Element?
-        runtime.root?.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
-    }
+    private func element(_ id: String, in runtime: LoomRuntime) throws -> Element { try XCTUnwrap(runtime.root.descendant(id: id)) }
 
     func testTheRasterScaleStaysBetweenOneAndThree() {
         XCTAssertEqual([0.5, 2, 9].map { DemoToolReport.rasterScale($0) }, [1, 2, 3])

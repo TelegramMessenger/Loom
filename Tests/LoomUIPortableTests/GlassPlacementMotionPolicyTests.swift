@@ -14,8 +14,6 @@ final class GlassPlacementMotionPolicyTests: XCTestCase {
         XCTAssertEqual(group.remaining(at: 10)?.progress, 0.25)
         XCTAssertEqual(group.remaining(at: 10)?.duration, 3)
         XCTAssertNil(group.remaining(at: 13))
-        XCTAssertTrue(group.endsAfter(nil))
-        XCTAssertFalse(group.endsAfter(group))
 
         let delayed = try XCTUnwrap(LoomGlassPlacementInterval(
             now: 10, localNow: 15, installed: nil, justInstalled: false, beginTime: 17, offset: 0,
@@ -25,7 +23,6 @@ final class GlassPlacementMotionPolicyTests: XCTestCase {
         XCTAssertFalse(delayed.matches(installed: nil, beginTime: 0))
         XCTAssertEqual(delayed.duration, 2 * .pi)
         XCTAssertEqual(delayed.remaining(at: 10)?.progress, 0)
-        XCTAssertTrue(delayed.endsAfter(group))
     }
 
     func testSamplingCombinesOnlyAnimatedComponents() {

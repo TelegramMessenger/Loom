@@ -1,6 +1,6 @@
 use super::*;
-use crate::desktop::{media, panes::loom_host_open_window, place};
-use gpui::{AnyWindowHandle, AppContext, QuitMode, TestAppContext, TestBackgroundExecutorExt as _, VisualTestContext, px, size};
+use crate::desktop::{drops, media, panes::loom_host_open_window, place};
+use gpui::{AnyWindowHandle, AppContext, ExternalPaths, FileDropEvent, PlatformInput, QuitMode, TestAppContext, TestBackgroundExecutorExt as _, VisualTestContext, WindowVisibility, point, px, size};
 
 struct Kept;
 
@@ -9,8 +9,12 @@ impl Drop for Kept {
         HIDDEN.take();
         WANTED.set(false);
         QUITS.set(false);
+        HIDES.set(false);
+        HELD.set(false);
         ASKED.set(false);
         WAITS.set(None);
+        STARTS_HIDDEN.set(false);
+        FRESH.set(false);
         ICON.store(false, Ordering::Relaxed);
     }
 }
@@ -40,6 +44,88 @@ fn ask(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
+fn begin(cx: &mut TestAppContext, main: AnyWindowHandle) {
+    STARTS_HIDDEN.set(true);
+    cx.update_window(main, |_, window, _| super::begin(Kind::X11, window)).unwrap();
+}
+
+const KINDS: [Kind; 4] = [Kind::X11, Kind::Wayland, Kind::Windows, Kind::Other];
+
+#[test]
+fn each_system_opens_the_window_unshown_only_where_it_can_be_brought_back() {
+    for (kind, minimize, expected) in [
+        (Kind::X11, false, Start::Unshown),
+        (Kind::X11, true, Start::Unshown),
+        (Kind::Windows, false, Start::Unshown),
+        (Kind::Wayland, true, Start::Minimized),
+        (Kind::Wayland, false, Start::Shown),
+        (Kind::Other, false, Start::Shown),
+        (Kind::Other, true, Start::Shown),
+    ] {
+        assert_eq!(start(kind, minimize), expected, "{kind:?} {minimize}");
+    }
+    let unshown: Vec<_> = KINDS.into_iter().filter(|&kind| [false, true].into_iter().any(|minimize| start(kind, minimize) == Start::Unshown)).collect();
+    assert_eq!(unshown, [Kind::X11, Kind::Windows]);
+    for kind in KINDS {
+        assert_eq!(start(kind, true) == Start::Unshown, start(kind, false) == Start::Unshown, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_program_that_starts_hidden_opens_its_main_window_unshown_only_on_x11_and_windows() {
+    for (hidden, compositor) in [(false, "X11"), (true, "X11"), (true, "Wayland"), (true, "headless"), (true, "")] {
+        STARTS_HIDDEN.set(hidden);
+        assert_eq!(opens_main_unshown(compositor), hidden && (compositor == "X11" || cfg!(target_os = "windows")), "{hidden} {compositor}");
+    }
+}
+
+#[test]
+fn a_window_that_started_hidden_comes_by_an_activation_and_is_hidden_again_by_the_close_button() {
+    open(|cx, main| {
+        begin(cx, main);
+        assert!(is_hidden() && !STARTS_HIDDEN.get());
+        ask(cx, main);
+        assert!(is_hidden());
+        window::loom_host_activate_main();
+        ask(cx, main);
+        assert!(!is_hidden());
+        assert!(cx.update_window(main, |_, window, _| window.is_window_active()).unwrap());
+        assert!(!closes(cx, main));
+        assert!(is_hidden());
+    });
+}
+
+#[test]
+fn a_window_that_started_hidden_shows_without_an_icon_but_not_before_the_icon_had_its_time() {
+    for icon_comes in [false, true] {
+        open(|cx, main| {
+            icon_shown(false);
+            begin(cx, main);
+            ask(cx, main);
+            if icon_comes {
+                icon_shown(true);
+                ask(cx, main);
+            }
+            cx.executor().advance_clock(PATIENCE);
+            cx.run_until_parked();
+            assert!(is_hidden());
+            cx.executor().advance_clock(LOGIN_PATIENCE - PATIENCE);
+            cx.run_until_parked();
+            assert_eq!(is_hidden(), icon_comes);
+        });
+    }
+}
+
+#[test]
+fn a_program_that_did_not_ask_keeps_its_window_shown() {
+    open(|cx, main| {
+        cx.update_window(main, |_, window, _| super::begin(Kind::X11, window)).unwrap();
+        assert!(!is_hidden());
+        ask(cx, main);
+        assert!(!is_hidden());
+    });
+}
+
 #[test]
 fn the_main_window_hides_only_when_wanted_and_with_an_icon() {
     for (wanted, icon) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -47,6 +133,20 @@ fn the_main_window_hides_only_when_wanted_and_with_an_icon() {
             (WANTED.set(wanted), ICON.store(icon, Ordering::Relaxed));
             assert_eq!(closes(cx, main), !(wanted && icon));
             assert_eq!(is_hidden(), wanted && icon);
+        });
+    }
+}
+
+#[test]
+fn the_program_hides_the_main_window_as_its_close_button_does() {
+    for (wanted, icon) in [(false, false), (true, false), (false, true), (true, true)] {
+        open(|cx, main| {
+            (WANTED.set(wanted), ICON.store(icon, Ordering::Relaxed));
+            assert_eq!(loom_host_hide_in_tray(), wanted && icon);
+            ask(cx, main);
+            assert_eq!(is_hidden(), wanted && icon);
+            assert!(panes::handle(MAIN).is_some());
+            assert!(!loom_host_hide_in_tray());
         });
     }
 }
@@ -73,6 +173,44 @@ fn another_window_closes_and_the_main_one_stays_hidden() {
 }
 
 #[test]
+fn without_an_icon_the_main_window_hides_while_another_window_is_open_and_the_program_ends_with_that_window() {
+    for (floats, icon_comes, icon_goes) in [(true, false, false), (false, false, false), (false, true, false), (false, true, true)] {
+        open(|cx, main| {
+            let id = if floats { 2 } else { 1 };
+            icon_shown(false);
+            if floats {
+                place::loom_host_float_window(id);
+            }
+            loom_host_open_window(id, c"Other".into(), 200., 100.);
+            cx.update(window::open_asked);
+            cx.run_until_parked();
+            let other = panes::handle(id).unwrap();
+            assert_eq!(closes(cx, main), floats);
+            if floats {
+                return assert!(!is_hidden());
+            }
+            for icon in [false, icon_comes, icon_comes && !icon_goes] {
+                icon_shown(icon);
+                ask(cx, other);
+            }
+            cx.executor().advance_clock(PATIENCE);
+            cx.run_until_parked();
+            assert_eq!(is_hidden(), !icon_goes);
+            window::loom_host_activate_main();
+            ask(cx, other);
+            assert!(!is_hidden());
+            assert!(!closes(cx, main));
+            assert!(closes(cx, other));
+            cx.update_window(other, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            cx.update(settle);
+            assert_eq!((is_hidden(), QUITS.get()), (true, !icon_comes || icon_goes));
+            ask(cx, main);
+        });
+    }
+}
+
+#[test]
 fn activating_the_program_brings_the_window_back() {
     for from_other in [false, true] {
         open(|cx, main| {
@@ -88,6 +226,65 @@ fn activating_the_program_brings_the_window_back() {
             assert!(cx.update_window(main, |_, window, _| window.is_window_active()).unwrap());
         });
     }
+}
+
+#[test]
+fn activating_the_program_shows_a_minimized_main_window_unless_another_window_is_activated_after_it() {
+    for (minimized, other_after, comes) in [(false, false, false), (true, false, true), (true, true, false)] {
+        open(|cx, main| {
+            loom_host_open_window(1, c"Other".into(), 200., 100.);
+            cx.update(window::open_asked);
+            cx.run_until_parked();
+            let other = panes::handle(1).unwrap();
+            if minimized {
+                VisualTestContext::from_window(main, cx).simulate_visibility_change(WindowVisibility::Hidden);
+            }
+            cx.update_window(other, |_, window, _| {
+                window.activate_window();
+                panes::enter(window);
+            })
+            .unwrap();
+            window::loom_host_activate_main();
+            if other_after {
+                window::loom_host_activate();
+            }
+            ask(cx, other);
+            for (window, active) in [(main, comes), (other, !comes)] {
+                assert_eq!(cx.update_window(window, |_, window, _| window.is_window_active()).unwrap(), active, "{minimized} {other_after}");
+            }
+        });
+    }
+}
+
+#[test]
+fn a_file_dropped_on_another_window_leaves_the_main_one_minimized() {
+    extern "C" fn path(_: char_p::Raw) {}
+    extern "C" fn change(kind: u32, _: f32, _: f32) {
+        if kind == 1 {
+            window::loom_host_activate_main();
+        }
+    }
+    drops::loom_host_on_drop(path, change);
+    open(|cx, main| {
+        loom_host_open_window(1, c"Other".into(), 200., 100.);
+        cx.update(window::open_asked);
+        cx.run_until_parked();
+        let other = panes::handle(1).unwrap();
+        VisualTestContext::from_window(main, cx).simulate_visibility_change(WindowVisibility::Hidden);
+        cx.update_window(other, |_, window, cx| {
+            window.activate_window();
+            window.draw(cx).clear(cx);
+            let (position, paths) = (point(px(30.), px(40.)), ExternalPaths(vec!["/tmp/a.png".into()].into()));
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }), cx);
+            window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
+        })
+        .unwrap();
+        ask(cx, other);
+        assert!(!cx.update_window(main, |_, window, _| window.is_window_active()).unwrap());
+        window::loom_host_activate_main();
+        ask(cx, other);
+        assert!(cx.update_window(main, |_, window, _| window.is_window_active()).unwrap());
+    });
 }
 
 #[test]

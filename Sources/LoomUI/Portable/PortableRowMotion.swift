@@ -13,6 +13,7 @@ public final class LoomRowMotion {
     private var ghosts: [AnyHashable: (drawn: AnyObject?, hosted: SimpleLayer?)] = [:]
     private var fading: [AnyHashable: SimpleLayer] = [:]
     private var pending = LoomRowMotionPlan()
+    private var drawnGhostUntil = -Double.infinity
 
     public init(policy: Policy) { self.policy = policy }
 
@@ -40,8 +41,9 @@ public final class LoomRowMotion {
         depth -= 1
         guard depth == 0 else { return }
         defer { forget() }
-        guard let view, view.window != nil else { return }
-        let motion = pending, rows = rows().filter { !LoomRowMotionRuntimePlan.isRowLifted($0.value, isLifted: view.isLifted) }, surface = view.surface
+        let motion = pending, hasFading = !fading.isEmpty || LoomHostMotion.now() < drawnGhostUntil
+        guard LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: !motion.isEmpty, hasFading: hasFading, rescaling: false), let view, view.window != nil else { return }
+        let rows = rows().filter { !LoomRowMotionRuntimePlan.isRowLifted($0.value, isLifted: view.isLifted) }, surface = view.surface
         surface.removeGhosts(Set(rows.keys))
         for id in rows.keys { fading.removeValue(forKey: id)?.removeFromSuperlayer() }
         guard !motion.isEmpty else { return }
@@ -75,7 +77,10 @@ public final class LoomRowMotion {
         }
         for id in motion.fadeOut where rows[id] == nil {
             guard let ghost = ghosts[id], let frame = captured[id]?.frame else { continue }
-            if let drawn = ghost.drawn { surface.fade(drawn, as: id, in: frame, duration: policy.duration) }
+            if let drawn = ghost.drawn {
+                drawnGhostUntil = max(drawnGhostUntil, LoomHostMotion.now() + policy.duration)
+                surface.fade(drawn, as: id, in: frame, duration: policy.duration)
+            }
             if let hosted = ghost.hosted { fade(hosted, as: id, over: view) }
         }
     }
@@ -107,7 +112,6 @@ public final class LoomRowMotion {
 }
 
 private extension LoomRowMotionPolicy {
-    var preset: String { curveName == "easeInEaseOut" ? "easeInOut" : curveName }
     func timing(_ name: String) -> LoomAnimationTiming { LoomAnimationTiming(kind: .timing(name), duration: duration, delay: 0) }
 }
 

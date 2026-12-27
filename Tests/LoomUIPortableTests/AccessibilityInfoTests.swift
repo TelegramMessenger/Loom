@@ -27,14 +27,14 @@ final class AccessibilityInfoTests: XCTestCase {
 
     func testRolesHaveTheirNamesInTheDocument() {
         let roles: [(LoomAccessibilityRole, [String])] = [
-            (.button, ["button", "buttonWithChildren"]), (.checkBox, ["checkBox", "checkbox", "switch"]), (.radioButton, ["radioButton", "radio"]),
+            (.button, ["button", "buttonWithChildren"]), (.checkBox, ["checkBox", "checkbox"]), (.toggle, ["switch"]), (.radioButton, ["radioButton", "radio"]),
             (.staticText, ["staticText", "staticTextValue", "text", "sensitive"]), (.link, ["link"]), (.image, ["image"]), (.slider, ["slider"]),
             (.levelIndicator, ["levelIndicator"]), (.progressIndicator, ["progressIndicator"]), (.group, ["group", "groupWithChildren"]),
             (.row, ["row"]), (.menuItem, ["menuItem"]), (.tabGroup, ["tabGroup"]),
         ]
         for (role, names) in roles {
             for name in names { XCTAssertEqual(LoomAccessibilityRole(named: name), role, name) }
-            XCTAssertEqual(role.holdsState, role == .checkBox || role == .radioButton)
+            XCTAssertEqual(role.holdsState, [.checkBox, .radioButton, .toggle].contains(role))
         }
         for name in ["", "none", "Button", "textField"] { XCTAssertNil(LoomAccessibilityRole(named: name), name) }
         XCTAssertEqual(["button", "buttonWithChildren", "group", "groupWithChildren", ""].map(LoomAccessibilityRole.exposesChildren), [false, true, false, true, false])

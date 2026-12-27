@@ -4,7 +4,7 @@ import LoomCore
 import XCTest
 
 final class WindowRouterTests: XCTestCase {
-    private final class Event: LoomInputEvent {
+    final class Event: LoomInputEvent {
         let eventKind: LoomEventKind, keyCode: UInt16, eventModifiers: LoomModifierFlags, eventPhase: LoomEventPhase
         let eventWindow: LoomHostWindow? = nil, eventMomentum: LoomEventPhase = [], rawScrollDelta = (x: 0.0, y: 0.0, count: 0)
         let timestamp = 0.0, locationInWindow = CGPoint.zero, eventNumber = 0, clickCount = 0
@@ -17,7 +17,7 @@ final class WindowRouterTests: XCTestCase {
         }
     }
 
-    private final class Target: LoomFocusTarget {}
+    final class Target: LoomFocusTarget {}
 
     private let router = LoomWindowRouter(), owner = NSObject(), other = NSObject()
     private var log: [String] = []
@@ -147,6 +147,18 @@ final class WindowRouterTests: XCTestCase {
         XCTAssertTrue(targets(Event(key: 0, modifiers: .command)).isEmpty)
         router.removeResponder(of: other)
         XCTAssertEqual(targets(nil).count, 1)
+    }
+
+    func testAColumnThatComesBackTakesTypingAfterTheOthersOfItsPriority() {
+        let targets = (0..<4).map { _ in Target() }
+        func respond(_ index: Int, _ priority: HandlerPriority) { router.setResponder(with: owner, priority: priority) { targets[index] } }
+        respond(0, .medium)
+        respond(1, .modal)
+        router.keepingFront {
+            respond(2, .medium)
+            respond(3, .modal)
+        }
+        XCTAssertEqual(router.responderTargets().map { target in targets.firstIndex { $0 === target() } }, [1, 3, 0, 2])
     }
 
     func testAResponderWhoseOwnerIsGoneIsNotReturned() {

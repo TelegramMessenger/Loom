@@ -3,18 +3,12 @@ import LoomCore
 import XCTest
 
 final class InputLookupTests: XCTestCase {
-    private var runtimes: [LoomRuntime] = []
-
     private func root(_ source: String) throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-        runtimes.append(runtime)
-        return try XCTUnwrap(runtime.root)
+        try LoomTests.root(source, trust: .app)
     }
 
     private func element(_ id: String, in root: Element) throws -> Element {
-        var found: Element?
-        root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found, id)
+        try XCTUnwrap(root.descendant(id: id), id)
     }
 
     func testAnIdNamesTheInputOrTheFirstTextFieldInside() throws {
@@ -32,7 +26,7 @@ final class InputLookupTests: XCTestCase {
     func testAPressReachesAFieldBesideItOrTwoLevelsBelow() throws {
         let root = try root("""
         VStack {
-            HStack { Rect().id("icon"); HStack { Rect().id("deep"); TextField("a").id("a") }.id("inner") }.id("row")
+            HStack { Rect().id("icon"); HStack { TextField("Hidden").id("hidden") }.hidden(true); HStack { Rect().id("deep"); TextField("a").id("a") }.id("inner") }.id("row")
             VStack { Rect().id("far") }.id("other")
         }.id("form")
         """)
@@ -47,9 +41,10 @@ final class InputLookupTests: XCTestCase {
 
     func testAFieldThatCannotOpenGivesTheParentOneMoreTry() throws {
         let root = try root("""
-        HStack { TextField("a").id("a"); HStack { Rect().id("gap"); TextField("b").id("b") }.id("inner") }
+        HStack { Pager(selection: 1) { HStack { Rect().id("back"); TextField("Off").id("off") }; TextField("a").id("a") }; HStack { Rect().id("gap"); TextField("b").id("b") }.id("inner") }
         """)
         var asked: [String] = []
+        XCTAssertNil(LoomInputLookup.near(try element("back", in: root)) { asked.append($0.style.id); return $0 })
         let found = LoomInputLookup.near(try element("inner", in: root)) { field -> String? in
             asked.append(field.style.id)
             return field.style.id == "a" ? "a" : nil

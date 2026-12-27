@@ -42,6 +42,14 @@ final class ChildScreenTests: DesktopTextTestCase {
         }
     }
 
+    func testAnEmbeddedScreenKeepsTheRoundedCornersOfItsMedia() throws {
+        let window = try make("ZStack { Media(\"child\").frame(width: 80, height: 80).cornerRadius(40) }.fillWidth().fillHeight().background(\"#ffffff\")")
+        let child = try make("Rect().fill(\"#000000\").fillWidth().fillHeight()")
+        window.embedded = { _ in child }
+        let picture = try XCTUnwrap(TestPNG.decode(film(window, size, 1, steps: 0) { _ in }))
+        XCTAssertEqual([picture.rgb(62, 112).r, picture.rgb(100, 150).r], [255, 0])
+    }
+
     func testANoticeStaysForItsTimeInAWindowThatHasBeenOpenForLonger() throws {
         let window = try make("state shown = false\nVStack { if shown { Media(\"screen:notice\").frame(width: 200, height: 100) } }")
         let notice = try make("state closed = false\non appear() { after(5) { closed = true } }\nText(\"Copied\")")
@@ -411,6 +419,21 @@ final class ChildScreenTests: DesktopTextTestCase {
         XCTAssertEqual(offsets(after: 60), [30, 30])
         screens["button"]?.passesThroughNonInteractive = false
         XCTAssertFalse(page.scroll(CGPoint(x: 60, y: 20), dx: 0, dy: -30, precise: false))
+    }
+
+    func testAWheelGoesToTheListOrTheScreenThatIsOnTop() throws {
+        let list = "ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()", media = "Media(\"child\").fillWidth().fillHeight()"
+        for (layers, expected) in [("\(media); \(list)", [60, 0]), ("\(list); \(media).onScroll { }", [0, 60]), ("\(list); if shown { \(media) }", [30, 30])] as [(String, [CGFloat?])] {
+            let page = try make("state shown = true\nZStack(alignment: .topLeading) { \(layers) }.fillWidth().fillHeight()"), child = try make(list)
+            page.embedded = { _ in child }
+            draw(page)
+            for precise in [false, true] {
+                page.scroll(CGPoint(x: 20, y: 20), dx: 0, dy: -30, precise: precise)
+                page.runtime.set("shown", .bool(false))
+                draw(page)
+            }
+            XCTAssertEqual([page, child].map { screen in screen.hit(CGPoint(x: 20, y: 20)) { $0.kind == .scroll }?.element.scrollOffset.y }, expected, layers)
+        }
     }
 
     func testAPressReachesAScreenInsideAScreenThatLetsPressesThrough() throws {

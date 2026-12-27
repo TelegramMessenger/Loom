@@ -16,7 +16,7 @@ final class FilePanelsTests: XCTestCase {
 }
 
 final class FileDialogTests: XCTestCase {
-    private let panels = WindowsFilePanels(driver: HostFileDialogs())
+    private var panels = WindowsFilePanels(driver: HostFileDialogs())
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dialog-" + UUID().uuidString, isDirectory: true)
 
     override func setUpWithError() throws {
@@ -54,12 +54,15 @@ final class FileDialogTests: XCTestCase {
 
     func testParentWindow() throws {
         let parent = try XCTUnwrap(ParentWindow())
-        check("parent", ["a b.txt"], open(host: .sheet(window: parent)), act: { dialog in
-            XCTAssertTrue(Self.wait { !IsWindowEnabled(parent.window) })
-            XCTAssertEqual(GetWindow(dialog, UINT(GW_OWNER)), parent.window)
-            Self.accept(dialog, typing: "a b.txt")
-        })
-        XCTAssertTrue(IsWindowEnabled(parent.window))
+        for (step, window) in [("parent", parent), ("active", NSObject())] as [(String, AnyObject)] {
+            check(step, ["a b.txt"], open(host: .sheet(window: window)), act: { dialog in
+                XCTAssertTrue(Self.wait { !IsWindowEnabled(parent.window) })
+                XCTAssertEqual(GetWindow(dialog, UINT(GW_OWNER)), parent.window)
+                Self.accept(dialog, typing: "a b.txt")
+            })
+            XCTAssertTrue(IsWindowEnabled(parent.window))
+            panels = WindowsFilePanels(driver: HostFileDialogs(window: { parent.windowHandle }))
+        }
         check("parent-closes", ["cancelled"], open(host: .sheet(window: parent)), act: { _ in parent.close() })
         check("parent-gone", ["failed"], open(host: .sheet(window: parent)), act: nil)
         check("parent-foreign", ["failed"], open(host: .sheet(window: ShellWindow())), act: nil)
@@ -105,10 +108,10 @@ final class FileDialogTests: XCTestCase {
         }
         wait(for: [finished], timeout: 20)
         panel.cancel()
-        _ = Self.wait { HostFileDialogs.openCount == 0 }
+        _ = Self.wait { HostFileDialogs.replies.count == 0 }
         print("dialog smoke: \(step): \(results)")
         XCTAssertEqual(results, [expected], step)
-        XCTAssertEqual(HostFileDialogs.openCount, 0, step)
+        XCTAssertEqual(HostFileDialogs.replies.count, 0, step)
         XCTAssertNil(FindWindowW(nil, Array(title.utf16) + [0]), step)
     }
 

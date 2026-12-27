@@ -15,7 +15,6 @@ final class PortableWindowsTests: XCTestCase {
         func activate(_ window: LoomPresentedWindow) { log.append("activate \(window.name)") }
         func place(_ window: LoomPresentedWindow, _ frame: CGRect) { log.append("place \(Int(frame.minX)) \(Int(frame.width))") }
         func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) { log.append("full \(full)") }
-        func setTitle(_ window: LoomPresentedWindow, _ title: String) { log.append("title \(title)") }
         func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool) { log.append("top \(onTop)") }
         func limit(_ window: LoomPresentedWindow) { log.append("limit \(Int(window.minSize.width))") }
         func drag(_ window: LoomPresentedWindow) { log.append("drag") }
@@ -43,12 +42,11 @@ final class PortableWindowsTests: XCTestCase {
         window._canBecomeKey = true
         window.makeKeyAndOrderFront(nil)
         XCTAssertTrue(window.isKeyWindow)
-        window.title = "Title"
         window.setFrameOrigin(CGPoint(x: 5, y: 6))
         window.slide(by: CGSize(width: 10, height: 0))
         window.toggleFullScreen(nil)
         window.orderOut(nil)
-        XCTAssertEqual(presenter.log, ["present Sample", "present Sample", "activate Sample", "title Title", "place 5 200", "place 15 200", "full true", "withdraw Sample"])
+        XCTAssertEqual(presenter.log, ["present Sample", "present Sample", "activate Sample", "place 5 200", "place 15 200", "full true", "withdraw Sample"])
         XCTAssertEqual(window.seen, ["shown", "shown", "full true", "hidden"])
         XCTAssertFalse(window.isVisible)
     }

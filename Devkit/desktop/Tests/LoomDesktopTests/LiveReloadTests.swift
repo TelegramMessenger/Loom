@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCore
@@ -672,4 +671,3 @@ final class LiveReloadTests: XCTestCase {
         XCTAssertEqual(try Options([path("page.loom")]).sibling("page")?.watch, false)
     }
 }
-#endif

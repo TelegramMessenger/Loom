@@ -3,6 +3,9 @@ import Foundation
 import PlatformWindows
 
 final class ClipboardTransport: WindowsClipboardTransport {
+    private static let standard: [Format: WindowsClipboardFormat] = [
+        .text: .unicodeText, .files: .dropFiles, .bitmap: .dib, .bitmapV5: .dibV5,
+    ]
     private static let marks: [WindowsClipboardFormat] = [.excludeFromMonitor, .canIncludeInHistory, .canUploadToCloud]
     private static let known = Dictionary(uniqueKeysWithValues: (marks + [.concealedMarker, .html, .rtf, .png, .jpeg, .jpegMIME, .tiff, .pdf, .url]).compactMap { format -> (String, WindowsClipboardFormat)? in
         guard case let .registered(name) = format else { return nil }
@@ -17,7 +20,7 @@ final class ClipboardTransport: WindowsClipboardTransport {
 
     func availableFormats() -> [WindowsClipboardFormat] {
         let formats = board.formats
-        return (formats + (Self.isLinkAlone(formats) ? [.text] : [])).map(Self.format)
+        return (formats + (Self.isLinkAlone(formats) ? [.text] : [])).compactMap(Self.format)
     }
 
     func read(_ format: WindowsClipboardFormat) -> Data? {
@@ -42,23 +45,14 @@ final class ClipboardTransport: WindowsClipboardTransport {
 
     private static func isLinkAlone(_ formats: [Format]) -> Bool { formats.contains(.url) && !formats.contains(.text) }
 
-    private static func format(_ format: Format) -> WindowsClipboardFormat {
-        switch format {
-        case .text: return .unicodeText
-        case .files: return .dropFiles
-        case .bitmap: return .dib
-        case let .named(name): return known[name.lowercased()] ?? .registered(name)
-        }
+    private static func format(_ format: Format) -> WindowsClipboardFormat? {
+        if case let .named(name) = format { return known[name.lowercased()] ?? .registered(name) }
+        return standard[format]
     }
 
     private static func format(_ format: WindowsClipboardFormat) -> Format? {
-        switch format {
-        case .unicodeText: return .text
-        case .dropFiles: return .files
-        case .dib: return .bitmap
-        case let .registered(name): return .named(name)
-        case .text, .dibV5: return nil
-        }
+        if case let .registered(name) = format { return .named(name) }
+        return standard.first { $0.value == format }?.key
     }
 }
 #endif

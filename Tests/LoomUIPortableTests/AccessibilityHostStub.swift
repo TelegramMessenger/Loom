@@ -5,11 +5,6 @@ import LoomCore
 import XCTest
 
 final class AccessibilityHostStub: LoomAccessibilityHost {
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 20, height: 12) }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
     let runtime: LoomRuntime
     var trust = LoomTrust.app
     var readsSensitive = false
@@ -27,16 +22,12 @@ final class AccessibilityHostStub: LoomAccessibilityHost {
         state name = "Ann"
         state chosen = ""
         \(source)
-        """), measurer: Measurer(), trust: .app)
+        """), measurer: FixedTextMeasurer(text: CGSize(width: 20, height: 12)), trust: .app)
         runtime = session.runtime
         _ = session.layout(in: CGSize(width: 400, height: 400))
     }
 
-    func element(_ id: String = "view", file: StaticString = #filePath, line: UInt = #line) throws -> Element {
-        var match = runtime.root.style.id == id ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-        return try XCTUnwrap(match, file: file, line: line)
-    }
+    func element(_ id: String = "view", file: StaticString = #filePath, line: UInt = #line) throws -> Element { try XCTUnwrap(runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id), file: file, line: line) }
 
     func change(_ name: String, _ value: Value) {
         runtime.set(name, value)

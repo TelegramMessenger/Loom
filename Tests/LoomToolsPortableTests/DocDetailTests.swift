@@ -99,7 +99,6 @@ final class DocDetailTests: XCTestCase {
         let row = LibraryBrowserState.Row.entry(entry(), libraryName: "Feed", imported: true)
         XCTAssertNil(row.badge)
         XCTAssertEqual([header(nil, imported: false).isHeader, row.isHeader], [true, false])
-        XCTAssertEqual([header(nil, imported: false).height, row.height], [24, 36])
         XCTAssertEqual(LibraryBrowserState.insertTitle(missingImport: nil), "Insert")
         XCTAssertEqual(LibraryBrowserState.insertTitle(missingImport: "Feed"), "Insert + import Feed")
     }

@@ -128,25 +128,6 @@ public enum LoomText {
         return changed ? VM.string(lowered) : same(value, text)
     }
 
-    @available(macOS 26, *)
-    static func keepsLowerScripts(_ text: String) -> Bool {
-        let utf8 = text.utf8
-        let bytes = utf8.span
-        var i = 0
-        while i < bytes.count {
-            let lead = bytes[i]
-            if lead < 0x80 {
-                if lead &- 65 < 26 { return false }
-                i += 1
-                continue
-            }
-            let width = unchangedWidth(lead, bytes[i + 1])
-            guard width > 0 else { return false }
-            i += width
-        }
-        return true
-    }
-
     private static func latinCapital(_ next: UInt8) -> Bool {
         (0x80 ... 0x96).contains(next) || (0x98 ... 0x9E).contains(next)
     }
@@ -174,11 +155,7 @@ public enum LoomText {
         }
     }
 
-    static func lowerScripts(_ text: String) -> String? {
-        lowerScriptsResult(text)?.0
-    }
-
-    private static func lowerScriptsResult(_ text: String) -> (String, Bool)? {
+    static func lowerScriptsResult(_ text: String) -> (String, Bool)? {
         var bytes = Array(text.utf8)
         var changed = false
         var i = 0
@@ -437,7 +414,7 @@ public enum LoomText {
     }
 
     static func firstMatch(of part: String, in text: String) -> Range<String.Index>? {
-        #if os(Linux) || os(Windows)
+        #if os(Linux) || os(Android) || os(Windows)
         return text.firstRange(of: part)
         #else
         return text.range(of: part)

@@ -2,7 +2,6 @@
 import LoomCore
 @testable import LoomNavigation
 
-#if LOOM_PORTABLE
 enum HeldClock {
     static var start: Double { max(LoomHostClock.now, LoomHostMotion.latest) + 1 }
 
@@ -10,4 +9,3 @@ enum HeldClock {
 
     static func catchUp() { Desktop.ahead = max(Desktop.ahead, LoomHostMotion.latest - LoomHostClock.now) }
 }
-#endif

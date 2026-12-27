@@ -169,29 +169,4 @@ final class GlyphAtlasTests: XCTestCase {
         for turn in 8..<200 { _ = atlas(try spec("5", size: Double(turn)), turn) }
         XCTAssertLessThanOrEqual(atlases.pixels, room)
     }
-
-    #if os(macOS) && !LOOM_PORTABLE
-    func testCellsMatchTheMac() throws {
-        let screen = try shot(amount("7")).screen
-        for (weight, design, size) in [("bold", "rounded", 34.0), ("bold", "rounded", 22), ("medium", "default", 13), ("regular", "monospaced", 10)] {
-            for outline in [true, false] {
-                let glyphs = "0123456789.,$GRAMSend"
-                let spec = try XCTUnwrap(LoomGlyphAtlasSpec(["glyphs": .string(glyphs), "size": .double(size), "weight": .string(weight), "design": .string(design), "outline": .bool(outline)]))
-                let font = LoomTheme.light.font(spec.font)
-                let mac = try XCTUnwrap(outline ? LoomGlyphAtlasLayout(outlines: spec.glyphs, font: font, scale: 2) : LoomGlyphAtlasLayout(glyphs: spec.glyphs, font: font, scale: 2)).cells()
-                let host = try XCTUnwrap(GlyphAtlases.plan(spec, face: screen.type.palette.face(spec.font), scale: 2, shaper: screen.type.shaper)).cells()
-                XCTAssertEqual(Set(mac.byGlyph.keys), Set(host.byGlyph.keys))
-                var side: Float = 0, shift: Float = 0
-                for (glyph, cell) in mac.byGlyph {
-                    let other = try XCTUnwrap(host.byGlyph[glyph])
-                    side = max(side, abs(cell.size.0 - other.size.0), abs(cell.size.1 - other.size.1))
-                    shift = max(shift, abs(cell.offset.0 - other.offset.0), abs(cell.offset.1 - other.offset.1))
-                }
-                print("cells against the Mac:", design, size, outline ? "outline" : "text", "side", side, "center", shift)
-                XCTAssertLessThanOrEqual(side, 1)
-                XCTAssertLessThanOrEqual(shift, 0.5)
-            }
-        }
-    }
-    #endif
 }

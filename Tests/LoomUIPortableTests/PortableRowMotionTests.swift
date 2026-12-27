@@ -7,7 +7,7 @@ import LoomCore
 import XCTest
 
 final class PortableRowMotionTests: HeldMotionTestCase {
-    private final class Surface: LoomViewSurface {
+    private final class Surface: TestSurface, LoomViewSurface {
         private struct Move {
             let start: Double
             let duration: Double
@@ -15,19 +15,15 @@ final class PortableRowMotionTests: HeldMotionTestCase {
             let curve: LoomTimingCurve
         }
 
-        let session: LoomLayoutSession
-        var inputCaptureHint: String?
         var pinTiming: LoomTiming?
         private(set) var cuts: [(row: ObjectIdentifier, height: CGFloat)] = []
         private(set) var fades: [AnyHashable: CGRect] = [:]
+        private(set) var removedGhosts: Set<AnyHashable> = []
         var moving: Set<String> = []
         var drawnLayers: Set<String> = []
         var lifted: Set<ObjectIdentifier> = []
         private var moves: [ObjectIdentifier: Move] = [:]
 
-        init(_ request: LoomViewSurfaceRequest) { session = LoomPlainSurface(request).session }
-
-        func wear(_ theme: LoomTheme) {}
 
         func shownFrame(of row: Element) -> (frame: CGRect, isClipped: Bool) {
             (RenderedInspection.frame(row) { _ in nil }.offsetBy(dx: rowShift(of: row).x, dy: rowShift(of: row).y), cuts.contains { $0.row == ObjectIdentifier(row) })
@@ -50,6 +46,7 @@ final class PortableRowMotionTests: HeldMotionTestCase {
 
         func ghost(of row: Element) -> AnyObject? { row }
         func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) { fades[id] = frame }
+        func removeGhosts(_ ids: Set<AnyHashable>) { removedGhosts.formUnion(ids) }
         func releaseRowPins(duration: Double, timing: LoomTiming) { pinTiming = timing }
         func isLifted(_ element: Element) -> Bool { lifted.contains(ObjectIdentifier(element)) }
     }
@@ -87,7 +84,7 @@ final class PortableRowMotionTests: HeldMotionTestCase {
 
     override func setUp() {
         super.setUp()
-        LoomView.makeSurface = { Surface($0) }
+        LoomView.makeSurface = { Surface(plain: $0) }
     }
 
     override func tearDown() {
@@ -649,6 +646,20 @@ final class PortableRowMotionTests: HeldMotionTestCase {
         XCTAssertEqual(native.shownFrame.minY, 60, accuracy: 0.01)
         XCTAssertEqual(native.shownOpacity, 1, accuracy: 0.001)
         XCTAssertEqual(raised.shownOpacity, 0.5, accuracy: 0.001)
+    }
+
+    func testEmptyEndSkipsRowsWhenIdleAndClearsActiveDrawnGhosts() throws {
+        let view = try view(), motion = try motion(), surface = try XCTUnwrap(view.surface as? Surface)
+        var calls = 0
+        motion.begin(view: view, rows: { self.rows(view) })
+        motion.end(LoomRowMotionPlan(), view: view, rows: { calls += 1; return self.rows(view) })
+        XCTAssertEqual(calls, 0)
+        change(view, motion, LoomRowMotionPlan(slides: true, fadeOut: [2])) { show([1, 3], in: view) }
+        show([1, 2, 3], in: view)
+        motion.begin(view: view, rows: { self.rows(view) })
+        motion.end(LoomRowMotionPlan(), view: view, rows: { calls += 1; return self.rows(view) })
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(surface.removedGhosts.contains(2))
     }
 }
 #endif

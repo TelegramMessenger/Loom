@@ -8,12 +8,11 @@ import LoomCompiler
 import LoomCore
 import LoomModelPayload
 
-final class RenderLimitsTests: XCTestCase {
+final class RenderLimitsTests: Loom3DTestCase {
     static let artifacts = ProcessInfo.processInfo.environment["LOOM_RENDER_ARTIFACTS"].map { URL(fileURLWithPath: $0) }
 
     override func setUp() {
         super.setUp()
-        Loom3D.install()
         var payload = ModelPartTests.payload()
         payload.materials[0].name = "Hood.001"
         payload.materials[1].name = "Coat"

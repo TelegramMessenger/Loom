@@ -31,6 +31,7 @@ public protocol LoomRenderWindow: AnyObject {
     var isActive: Bool { get }
     var isOccluded: Bool { get }
     var isFullScreen: Bool? { get }
+    var visibleScreenFrame: CGRect? { get }
     var pointer: PointerCapture { get }
     var frameScreen: LoomFrameScreen? { get }
     var announcements: Announcements { get set }
@@ -60,6 +61,7 @@ public extension LoomRenderWindow {
     var isActive: Bool { loom_host_active() }
     var isOccluded: Bool { loom_window_hidden(id) }
     var isFullScreen: Bool? { nil }
+    var visibleScreenFrame: CGRect? { nil }
     var pointer: PointerCapture { .system }
     var frameScreen: LoomFrameScreen? { nil }
     var interfaceScale: CGFloat { 1 }
@@ -104,6 +106,7 @@ public enum RenderWindows {
     public static var current: LoomRenderWindow = Unopened()
     public static var drawsFrames = false
     public static var ahead = 0.0
+    public static var parts: [UInt32: [UInt32: (Double) -> Double?]] = [:]
     static var isAppActive: () -> Bool = loom_app_active
     static var isActive: Bool { all.count > 1 ? isAppActive() : Screen.isWindowActive() }
     private static var wasActive = false

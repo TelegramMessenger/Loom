@@ -18,6 +18,15 @@ final class ShaderMachineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try cost(identity + "a.x = determinant(m);") - made, 100)
     }
 
+    func testWorkWithoutEndIsNeverCountedAsNone() throws {
+        let loops = "for (int i = 0; i < 1024; i++) { for (int j = 0; j < 64; j++) {", call = "sum += wave51(1);"
+        let waves = (0 ..< 52).map { "static float wave\($0)(float x) { float sum = 0; \(loops) \(String(repeating: $0 == 0 ? "sum = x; " : "sum = wave\($0 - 1)(x); ", count: 16)) } } return sum; }" }.joined(separator: "\n")
+        for body in [call, "for (int i = 0; i < 0; i++) { \(call) } \(call)", "\(call) for (int i = 0; i < 2; i++) { sum += 1; }"] {
+            let program = try LoomShaderLanguage.compile("\(waves)\nLOOM_FILL(s) { float sum = 0; \(body) return half4(sum); }", name: "s")
+            XCTAssertEqual([program.work, try LoomShaderMachine(program).cost], [.infinity, .infinity], body)
+        }
+    }
+
     func testConstantVectorsStayTheSameWhileTheirCopiesChange() throws {
         let m = try machine("""
         static float4 mixed(float2 p) {
@@ -122,6 +131,7 @@ final class ShaderMachineTests: XCTestCase {
             ("select(p, -p, p < 0.0)", SIMD4(3, 2, 7, 0.5)),
             ("select(p, 1.0, p > 2.5 || p < -1.0)", SIMD4(1, 2, 1, 0.5)),
             ("select(p, float4(8), p.x > p.y && true)", SIMD4(8, 8, 8, 8)),
+            ("float4(p.xy * float2x2(p.xy, p.zw), float2x2(p.xy, p.zw) * p.xy)", SIMD4(13, -20, -5, 7)),
             ("float4(uint4(17, 18, 19, 20) % 5u)", SIMD4(2, 3, 4, 0)),
             ("float4(7 - int4(1, 2, 3, 4) * 2)", SIMD4(5, 3, 1, -1)),
             ("float4(int4(3) << 2)", SIMD4(12, 12, 12, 12)),

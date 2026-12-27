@@ -93,7 +93,7 @@ public enum LoomLocaleFormatters {
     private static var temperatureFormatters: [Locale: NumberFormatter] = [:]
     private static var separators: [Locale: Separators] = [:]
     private static var calendars: [TimeZone: Calendar] = [:]
-    #if os(Linux)
+    #if os(Linux) || os(Android)
     private static var zoneFiles: [String: Bool] = [:]
     #endif
 
@@ -148,14 +148,14 @@ public enum LoomLocaleFormatters {
     static func formatterZone(_ zone: TimeZone, at date: Date) -> TimeZone {
         #if os(Windows)
         return TimeZone(secondsFromGMT: zone.secondsFromGMT(for: date)) ?? LoomDate.utc
-        #elseif os(Linux)
+        #elseif os(Linux) || os(Android)
         return hasFile(zone) ? zone : TimeZone(secondsFromGMT: zone.secondsFromGMT(for: date)) ?? LoomDate.utc
         #else
         return zone
         #endif
     }
 
-    #if os(Linux)
+    #if os(Linux) || os(Android)
     private static func hasFile(_ zone: TimeZone) -> Bool {
         lock.lock()
         defer { lock.unlock() }

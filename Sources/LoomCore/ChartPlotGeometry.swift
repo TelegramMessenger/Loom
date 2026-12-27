@@ -27,6 +27,12 @@ public struct ChartPlotInput {
         self.hoveredIndex = hoveredIndex
         self.preview = preview
     }
+
+    public func highlighting(_ index: Int?) -> Self {
+        var copy = self
+        copy.hoveredIndex = index
+        return copy
+    }
 }
 
 public struct ChartSeriesPath<Path> {
@@ -77,13 +83,13 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
     public func makePaths(_ input: ChartPlotInput) -> [ChartPlotPath] {
         let size = input.size
         var paths: [ChartPlotPath] = []
-        if input.type != .bars && input.type != .stackedBars {
+        if !input.type.isBar {
             barPlot = nil
             paths.reserveCapacity(input.data.series.count)
         }
         let data = input.data
         let leading = data.leadingInterval(for: input.type)
-        let xStart = data.xMin - leading
+        let xStart = data.plotXMin(for: input.type)
         let span = max(1e-9, data.xMax - xStart)
         let lo = xStart + input.range.lowerBound * span
         let hi = xStart + input.range.upperBound * span

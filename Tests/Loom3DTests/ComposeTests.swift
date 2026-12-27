@@ -9,18 +9,14 @@ import LoomCore
 import LoomGalleryDemos
 import LoomTools
 
-final class ComposeTests: XCTestCase {
+final class ComposeTests: Loom3DTestCase {
     override func setUp() {
-        Loom3D.install()
+        super.setUp()
         Loom2D.install()
     }
 
-    func view(_ source: String, trust: LoomTrust = .app, size: CGSize = CGSize(width: 400, height: 400)) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(origin: .zero, size: size), trust: trust)
-        v.startSources()
-        v.updateNow()
-        return v
+    override func view(_ source: String, trust: LoomTrust = .app, size: CGSize = CGSize(width: 400, height: 400)) throws -> LoomView {
+        try super.view(source, trust: trust, size: size)
     }
 
     func project(_ p: LoomScenePlugin, _ world: F3) -> CGPoint {

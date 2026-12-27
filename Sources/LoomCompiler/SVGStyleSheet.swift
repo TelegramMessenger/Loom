@@ -16,6 +16,10 @@ struct SVGStyleSheet {
             return (min(ids.count, 1023) << 20) | (min(middle, 1023) << 10) | (type == nil ? 0 : 1)
         }
 
+        func work(_ node: Node) -> Int {
+            1 + (ids.count + attributes.count + classes.count * (node.singleClass == nil ? node.classes.count : 1)) / 8
+        }
+
         func matches(_ node: Node, isRoot: Bool, sourceBytes: [UInt8]) -> Bool {
             if let type, type != node.element.name { return false }
             if self.isRoot, !isRoot { return false }
@@ -124,10 +128,14 @@ struct SVGStyleSheet {
 
     init(maximumSteps: Int) { self.maximumSteps = maximumSteps }
 
+    private mutating func note(_ message: String) {
+        if warnings.count < 32, !warnings.contains(message) { warnings.append(message) }
+    }
+
     mutating func add(_ element: XMLElement) {
         let type = (element.attrs["type"] ?? "").trimmed(newlines: true).lowercased()
         guard type.isEmpty || type == "text/css" else {
-            warnings.append("style sheets of type \(type.prefix(32)) are ignored")
+            note("style sheets of type \(type.prefix(32)) are ignored")
             return
         }
         guard applies(media: element.attrs["media"] ?? "") else { return }
@@ -219,7 +227,7 @@ struct SVGStyleSheet {
     }
 
     private mutating func match(_ rule: Rule, _ position: Int, _ path: [Node], _ depth: Int, sourceBytes: [UInt8]) throws -> Outcome {
-        steps += 1
+        steps += rule.compounds[position].work(path[depth])
         guard steps <= maximumSteps else { throw SVGError(message: "style sheets need more than \(maximumSteps) matching steps") }
         guard rule.compounds[position].matches(path[depth], isRoot: depth == 0, sourceBytes: sourceBytes) else { return .failed }
         guard position < rule.combinators.count else { return .matched }
@@ -282,7 +290,7 @@ struct SVGStyleSheet {
     private mutating func applies(media: String) -> Bool {
         let queries = media.lowercased().split(separator: ",").map { String($0).trimmed(newlines: true) }
         if queries.isEmpty || queries.contains(where: { $0.isEmpty || $0 == "all" || $0 == "screen" }) { return true }
-        if queries.contains(where: { $0 != "print" }) { warnings.append("media conditions in style sheets are ignored with their rules") }
+        if queries.contains(where: { $0 != "print" }) { note("media conditions in style sheets are ignored with their rules") }
         return false
     }
 
@@ -294,7 +302,7 @@ struct SVGStyleSheet {
             let end = Self.end(css, start..<range.upperBound) { $0 == UInt8(ascii: "{") || isAtRule && $0 == UInt8(ascii: ";") }
             let prelude = Self.string(css, start..<end)
             guard end < range.upperBound, css[end] == UInt8(ascii: "{") else {
-                if prelude.lowercased().hasPrefix("@import") { warnings.append("external references are ignored") }
+                if prelude.lowercased().hasPrefix("@import") { note("external references are ignored") }
                 start = end + 1
                 continue
             }
@@ -315,8 +323,8 @@ struct SVGStyleSheet {
             guard nesting < Self.maximumNesting, applies(media: String(prelude.dropFirst(name.count))) else { return }
             parseBlocks(css, body, nesting: nesting + 1)
         case "@font-face", "@page": break
-        case "@keyframes", "@-webkit-keyframes": warnings.append("SVG animations are ignored; animate with Loom modifiers")
-        default: warnings.append("\(name.prefix(32)) rules in style sheets are ignored")
+        case "@keyframes", "@-webkit-keyframes": note("SVG animations are ignored; animate with Loom modifiers")
+        default: note("\(name.prefix(32)) rules in style sheets are ignored")
         }
     }
 
@@ -336,7 +344,7 @@ struct SVGStyleSheet {
             if let (compounds, combinators) = Self.selector(source[start..<end]) {
                 add(Rule(compounds: compounds, combinators: combinators, specificity: compounds.reduce(0) { $0 + $1.specificity }, declarations: declarations, hasDuplicateNames: hasDuplicateNames))
             } else {
-                warnings.append("the style selector \(Self.string(source, start..<end).prefix(48)) is not supported and is ignored")
+                note("the style selector \(Self.string(source, start..<end).prefix(48)) is not supported and is ignored")
             }
             start = end + 1
         }
@@ -367,10 +375,10 @@ struct SVGStyleSheet {
             guard let colon = text.firstIndex(of: ":"), !text.contains("{"), !text.contains(";") else { continue }
             let name = String(text[..<colon]).trimmed(newlines: true).lowercased()
             let (value, isImportant) = Self.stripImportant(String(text[text.index(after: colon)...]).trimmed(newlines: true))
-            if name == "transform" { warnings.append("transform in style sheets is ignored; use the transform attribute") }
+            if name == "transform" { note("transform in style sheets is ignored; use the transform attribute") }
             guard Self.properties.contains(name), !value.isEmpty else { continue }
             guard !Self.paints.contains(name) || Self.isPaint(value) else {
-                warnings.append("unknown paint \(value.prefix(32))")
+                note("unknown paint \(value.prefix(32))")
                 continue
             }
             for property in Self.expandedNames(name) {

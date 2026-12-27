@@ -88,6 +88,28 @@ final class PortableFillTests: XCTestCase {
         }
     }
 
+    func testShadersTooCostlyForOnePixelAreNotDrawn() throws {
+        let wave = "float wave(float x) { float sum = 0; for (int i = 0; i < 1024; i++) { for (int j = 0; j < 64; j++) { sum += sin(x * float(i + j)); } } return sum; }"
+        let loop = "float sum = 0; for (int i = 0; i < 1024; i++) { sum += wave(float(i)); }"
+        let size = CGSize(width: 30, height: 10)
+        let (painter, fill, _) = try stage(.untrusted, """
+        shader slow \"\"\"
+        \(wave)
+        LOOM_FILL(slow) { \(loop) return half4(sum); }
+        \"\"\"
+        MetalView("slow").frame(width: 30, height: 10).id("fill")
+        """)
+        let arguments = ShaderArguments([.int(0)], painter.palette)
+        XCTAssertNil(painter.portableFills.picture("slow", for: fill, size: size, magnitude: 1, arguments: arguments, time: 0, moving: false, turn: 1))
+        for head in ["LOOM_INSTANCE(dots) {", "LOOM_PLACE(dotsPlace) {"] {
+            let slow = Self.dots.replacingOccurrences(of: head, with: "\(wave)\n\(head) \(loop) if (sum == 0.5) { return \(head.contains("PLACE") ? "float4x4(float4(sum), float4(0), float4(0), float4(0))" : "half4(sum)"); }")
+            XCTAssertNotEqual(slow, Self.dots)
+            let (painter, dots, _) = try stage(.untrusted, slow)
+            XCTAssertTrue(painter.portableFills.places("dots", with: "dotsPlace"))
+            XCTAssertNil(painter.portableFills.placed("dots", place: "dotsPlace", count: 3, for: dots, size: size, magnitude: 1, arguments: arguments, time: 0, moving: false, turn: 1))
+        }
+    }
+
     func testLargeAndMovingFillsAreDrawnAtABoundedSize() throws {
         let (painter, element, _) = try stage(.app)
         let fills = painter.portableFills

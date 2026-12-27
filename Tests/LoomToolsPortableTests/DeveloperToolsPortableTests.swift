@@ -9,12 +9,7 @@ import XCTest
 final class DeveloperToolsPortableTests: XCTestCase {
     private var folder: URL!
 
-    override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-screen-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
-
-    override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
+    override func setUpWithError() throws { folder = try temporaryFolder() }
 
     private func run(_ screen: String, _ fixture: String, mock: String? = nil, invoke: (name: String, arguments: [Value])? = nil, filter: String? = nil) throws -> [String: String] {
         let file = folder.appendingPathComponent("screen.test.loom")
@@ -115,6 +110,16 @@ final class DeveloperToolsPortableTests: XCTestCase {
         """)
         XCTAssertEqual(errors.keys.sorted(), ["focus", "key", "menu", "move", "select"])
         XCTAssertEqual(Set(errors.values), ["this step needs a screen of LoomDesktop, and the view has none"])
+    }
+
+    func testSharedFixtureLoadingHelpers() throws {
+        let fixture = folder.appendingPathComponent("chat.test.loom")
+        try "".write(to: fixture, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try LoomTestReport.loadFixture(fixture)) { XCTAssertEqual("\($0)", "expected at least one test") }
+        try "test \"Send Message\" { expect(true) }\ntest \"Scroll List\" { expect(true) }".write(to: fixture, atomically: true, encoding: .utf8)
+        let blocks = try LoomTestReport.loadFixture(fixture)
+        XCTAssertEqual([nil, "", "send", "missing"].map { LoomTestReport.filterCases(blocks, filter: $0).count }, [2, 2, 1, 0])
+        XCTAssertEqual(["chat.test.loom", "chat.mock.json"].map { LoomTestReport.fixtureScreen(for: folder.appendingPathComponent($0)).lastPathComponent }, ["chat.loom", "chat.loom"])
     }
 }
 #endif

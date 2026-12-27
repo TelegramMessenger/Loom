@@ -151,22 +151,18 @@ final class SpellingAffixTree: Sendable {
 
     func node(after node: Int, _ letter: UInt16) -> Int? { links.node(after: node, letter) }
 
-    func holds(_ affix: Int, atEndOf word: [UInt16], _ rest: Range<Int>) -> Bool {
+    func holds(_ affix: Int, atEndOf word: [UInt16], _ rest: Range<Int>) -> Bool { holds(affix, word, rest, atEnd: true) }
+
+    func holds(_ affix: Int, atStartOf word: [UInt16], _ rest: Range<Int>) -> Bool { holds(affix, word, rest, atEnd: false) }
+
+    @inline(__always)
+    private func holds(_ affix: Int, _ word: [UInt16], _ rest: Range<Int>, atEnd: Bool) -> Bool {
         let units = affixes[affix].condition, strip = affixes[affix].strip
         guard units.count <= rest.count + strip.count else { return false }
+        func place(_ offset: Int, in range: Range<Int>) -> Int { atEnd ? range.upperBound - 1 - offset : range.lowerBound + offset }
         for offset in 0 ..< units.count {
-            let letter = offset < strip.count ? letters[strip.upperBound - 1 - offset] : word[rest.upperBound - 1 - (offset - strip.count)]
-            guard conditions.holds(units.upperBound - 1 - offset, letter) else { return false }
-        }
-        return true
-    }
-
-    func holds(_ affix: Int, atStartOf word: [UInt16], _ rest: Range<Int>) -> Bool {
-        let units = affixes[affix].condition, strip = affixes[affix].strip
-        guard units.count <= strip.count + rest.count else { return false }
-        for offset in 0 ..< units.count {
-            let letter = offset < strip.count ? letters[strip.lowerBound + offset] : word[rest.lowerBound + offset - strip.count]
-            guard conditions.holds(units.lowerBound + offset, letter) else { return false }
+            let letter = offset < strip.count ? letters[place(offset, in: strip)] : word[place(offset - strip.count, in: rest)]
+            guard conditions.holds(place(offset, in: units), letter) else { return false }
         }
         return true
     }

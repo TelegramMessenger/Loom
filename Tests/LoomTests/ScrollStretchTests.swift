@@ -99,4 +99,18 @@ final class ScrollStretchTests: XCTestCase {
             XCTAssertEqual(scroll.overscrollY, over)
         }
     }
+
+    func testSettledOffsetOfElementRebasesWhenStripContentGrows() throws {
+        let strip = Element(node: 0, kind: .hscroll, scope: .empty)
+        (strip.frame, strip.contentSize, strip.storedStyle.elastic, strip.scrollOffset.x) = (CGRect(x: 0, y: 0, width: 200, height: 40), CGSize(width: 500, height: 40), .both, 300)
+        XCTAssertTrue(Track(strip).stretches(strip, by: -10))
+        strip.scrollOffset.x = 100
+        XCTAssertFalse(Track(strip).stretches(strip, by: -10))
+        var stretch = LoomScrollStretch()
+        strip.scrollOffset.x = 320
+        stretch.settle(from: 320, velocity: 0, along: Track(strip), scale: 1, at: 0)
+        (strip.contentSize.width, strip.scrollOffset.x) = (700, 520)
+        XCTAssertGreaterThan(try XCTUnwrap(stretch.settledOffset(of: strip, at: 0.05)), 500)
+        XCTAssertEqual(stretch.settledOffset(of: strip, at: 3), 500)
+    }
 }

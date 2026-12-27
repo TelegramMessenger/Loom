@@ -9,17 +9,15 @@ final class ShaderInstanceTests: XCTestCase {
 
     private func shot(_ body: String, scale: Int = 1, state: [String: Value] = [:], changes: [LoomTrust] = []) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 96, height: 96), state: state)
-        let file = temporaryFile(".png")
         let pause = Desktop.pause, ahead = Desktop.ahead
         defer { Desktop.pause = pause; Desktop.ahead = ahead }
         var pending = changes.makeIterator()
         Desktop.pause = { _ in
             if let trust = pending.next() { screen.runtime.trust = trust }
         }
-        let steps = changes.flatMap { _ in ["--wait", "0"] }
-        XCTAssertTrue(try Desktop.run(screen, Options(["instances.loom", "--scale", "\(scale)", "--shot", file.path] + steps)))
+        let picture = try pictureData(screen, ["--scale", "\(scale)"] + changes.flatMap { _ in ["--wait", "0"] })
         XCTAssertNil(pending.next())
-        return try Data(contentsOf: file)
+        return picture
     }
 
     func testQuadsDrawTintedBarsAroundTheirCenters() throws {
@@ -201,5 +199,11 @@ final class ShaderInstanceTests: XCTestCase {
         XCTAssertEqual(try shot(source, state: ["bars": .list([bar, ["x": "bad"]])]), empty)
         XCTAssertEqual(try shot(source, state: ["bars": [["x": 48, "y": 48, "width": 1000000, "height": 1, "scale": 1000000]]]), empty)
         XCTAssertEqual(try shot(source, state: ["bars": .list(Array(repeating: bar, count: LoomShaderCode.maxAppInstances + 1))]), empty)
+    }
+
+    func testCustomInstanceShaderPreservesPackedArgsAndStillTime() throws {
+        let source = "shader stamp \"\"\"\nLOOM_INSTANCE(stamp) { return half4(half(floor(u.args[0].x / 65536.0) / 255.0), half(floor(fmod(u.args[0].x, 65536.0) / 256.0) / 255.0), half(fmod(u.args[0].x, 256.0) / 255.0), 1.0h); }\n\"\"\"\nMetalView(\"stamp\", 16728128, still: true, instances: [[\"x\": 48, \"y\": 48, \"width\": 96, \"height\": 96]]).frame(width: 96, height: 96)"
+        let pixels = try DocumentShaderTests.unpacked(try shot(source), 96, 96)
+        XCTAssertEqual(Array(pixels[(48 * 96 + 48) * 4..<(48 * 96 + 48) * 4 + 4]), [255, 64, 64, 255])
     }
 }

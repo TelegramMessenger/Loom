@@ -2033,17 +2033,20 @@ final class AnimationTests: XCTestCase {
     }
 
     func testViewsOfAHorizontalListSlide() throws {
-        let stage = try Stage("""
-        meta structuralAnimation = 1
-        state items = \(Array(1...30))
-        ZStack(alignment: .topLeading) { ScrollView(.horizontal) { List(axis: .horizontal, spacing: 0) { for item in items key item { Image("\\(item)").frame(width: 20, height: 20) } } }.fillWidth().frame(height: 20).id("scroll") }.fillWidth().fillHeight()
-        """), draw = pictures(stage)
-        _ = draw(0, [:])
-        try XCTUnwrap(stage.find("scroll")).scrollOffset.x = 200
-        XCTAssertEqual(draw(0.5, [:])["12"]?.minX, 20)
-        XCTAssertEqual(draw(1, ["items": numbers([91, 92] + Array(1...30))])["12"]?.minX, 20)
-        XCTAssertEqual(try XCTUnwrap(draw(1.5, [:])["12"]).minX, 20 + 40 * eased(0.5), accuracy: 1e-6)
-        XCTAssertEqual(draw(2, [:])["12"]?.minX, 60)
+        for (name, count, offset, held) in [("12", 30, 200, 11), ("2", 30, 0, 0), ("2", 5, 0, 0)] {
+            let stage = try Stage("""
+            meta structuralAnimation = 1
+            state items = \(Array(1...count))
+            ZStack(alignment: .topLeading) { ScrollView(.horizontal) { List(axis: .horizontal, spacing: 0) { for item in items key item { Image("\\(item)").frame(width: 20, height: 20) } } }.fillWidth().frame(height: 20).id("scroll") }.fillWidth().fillHeight()
+            """), draw = pictures(stage), items = Array(1..<held + 1) + [91, 92] + Array(held + 1...count)
+            _ = draw(0, [:])
+            try XCTUnwrap(stage.find("scroll")).scrollOffset.x = CGFloat(offset)
+            XCTAssertEqual(draw(0.5, [:])[name]?.minX, 20)
+            XCTAssertEqual(draw(1, ["items": numbers(items)])[name]?.minX, 20)
+            XCTAssertEqual(try XCTUnwrap(draw(1.5, [:])[name]).minX, 20 + 40 * eased(0.5), accuracy: 1e-6)
+            XCTAssertEqual(draw(2, [:])[name]?.minX, 60)
+            for time in [3, 3.5, 4] where held > 0 { XCTAssertEqual(draw(time, ["items": numbers([93, 94] + items)])[name]?.minX, 60) }
+        }
     }
 
     private func shot(_ modifiers: String, _ steps: [String]) throws -> Data {

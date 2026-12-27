@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -445,4 +444,3 @@ final class SystemSpellingTests: XCTestCase {
         checker.onChange = nil
     }
 }
-#endif

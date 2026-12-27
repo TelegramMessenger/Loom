@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -21,15 +20,13 @@ final class OutsideGlassPressTests: XCTestCase {
 
     private let size = CGSize(width: 240, height: 120)
     private var stage: DesktopStage?
-    private var drawsFrames = false
     private var time = 0.0
     private var calls: [Call] = []
 
     override func setUp() {
         super.setUp()
-        drawsFrames = Desktop.drawsFrames
         DesktopStage.install()
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let origin = LoomHostClock.now
         LoomHostMotion.now = { [unowned self] in origin + time }
         GlassClock.override = { [unowned self] in time }
@@ -37,7 +34,6 @@ final class OutsideGlassPressTests: XCTestCase {
 
     override func tearDown() {
         stage = nil
-        Desktop.drawsFrames = drawsFrames
         Desktop.leaveStage()
         GlassClock.override = nil
         super.tearDown()
@@ -188,4 +184,3 @@ final class OutsideGlassPressTests: XCTestCase {
         XCTAssertEqual(try width(at: 10), 64, accuracy: 0.001)
     }
 }
-#endif

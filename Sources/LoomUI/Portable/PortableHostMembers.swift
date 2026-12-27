@@ -6,6 +6,11 @@ import LoomNavigation
 
 public typealias LoomAccessibilitySubrole = LoomNavigation.LoomAccessibilitySubrole
 
+public enum LoomRedrawMarks {
+    public static var show: (Bool) -> Void = { _ in }
+    static let shownAtStart = ProcessInfo.processInfo.environment["LOOM_GPUI_DAMAGE"] == "1"
+}
+
 public struct LoomHostAccessibility {
     public var role: String?
     public var label: String?
@@ -27,6 +32,11 @@ public struct LoomHostAccessibility {
     public init() {}
 
     public func isWithheld(readsSensitive: Bool) -> Bool { LoomAccessibilityRole.isWithheld(role, readsSensitive: readsSensitive) }
+}
+
+@_spi(LoomDesktop) public final class LoomSpokenPart {
+    public let read: () -> LoomHostAccessibility
+    init(read: @escaping () -> LoomHostAccessibility) { self.read = read }
 }
 
 func inPaintOrder<Item>(_ items: [Item], _ depth: (Item) -> CGFloat) -> [Item] {
@@ -104,8 +114,7 @@ extension LoomView: LoomFrameHost {
 
     public func observeFrameWindow(_ window: LoomHostWindow, _ changed: @escaping () -> Void) -> () -> Void {
         let observations = LoomHostObservations()
-        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification, LoomViewWindow.didChangeFrameScreenNotification,
-                     LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification] { observations.watch(name, of: window, changed) }
+        for name in LoomViewWindow.keyAndVisibilityNotifications + [LoomViewWindow.didChangeFrameScreenNotification] { observations.watch(name, of: window, changed) }
         let stop = LoomPlatformScreens.observe(changed)
         return {
             observations.stopAll()
@@ -144,20 +153,29 @@ extension LoomView {
         return window.isVisible && !window.isMiniaturized && (ignoringOcclusion || window.isOccluded != true)
     }
 
-    func isInactiveForPause(_ element: Element) -> Bool {
-        guard pausesWhenInactive, let window, !window.isKeyWindow else { return false }
-        guard let id = inactivePauseRootId else { return true }
-        return sequence(first: element) { $0.layoutParent }.contains { $0.style.id == id }
+    private var inactivePause: ((Element) -> Bool)? {
+        guard pausesWhenInactive, let window, !window.isKeyWindow else { return nil }
+        guard let id = inactivePauseRootId else { return { _ in true } }
+        return { sequence(first: $0) { $0.layoutParent }.contains { $0.style.id == id } }
     }
 
+    @_spi(LoomDesktop) public func pausedLoops() -> ((Element) -> Bool)? {
+        guard documentLayer != nil else { return inactivePause }
+        guard let mount = viewAround as? LoomLayerView, let document = mount.superview as? LoomView, let holder = mount.hosted.hostedMount?.element else { return nil }
+        return document.pausedLoops()?(holder) == true ? { _ in true } : nil
+    }
+
+    func inactivePauseChanged() { if let window { LoomHostMotion.requestFrame(in: window) } }
+
     func followsKeyWindow() {
-        let key = [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification]
-        let visibility = [LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification]
-        for name in key + visibility {
-            guard pausesWhenInactive || visibility.contains(name), let window else { windowObservations.stop(name); continue }
-            windowObservations.watch(name, of: window) { [weak self] in self?.syncHostedPlayback() }
+        guard let window else { return windowObservations.stopAll() }
+        for name in LoomViewWindow.keyAndVisibilityNotifications {
+            windowObservations.watch(name, of: window) { [weak self] in
+                guard let self else { return }
+                refreshInlinePlayback()
+                if pausesWhenInactive, LoomViewWindow.keyNotifications.contains(name) { inactivePauseChanged() }
+            }
         }
-        guard let window else { return windowObservations.stop(LoomPresentedWindow.willCloseNotification) }
         windowObservations.watch(LoomPresentedWindow.willCloseNotification, of: window) { [weak self] in self?.runtime.endTimers() }
     }
 }
@@ -225,6 +243,11 @@ public extension LoomHostedArtwork {
     }
 
     func hosted(in host: LoomHostView?) { mount(in: host) }
+}
+
+extension LoomViewWindow {
+    static let keyNotifications = [didBecomeKeyNotification, didResignKeyNotification]
+    static let keyAndVisibilityNotifications = keyNotifications + [didChangeOcclusionStateNotification, didMiniaturizeNotification, didDeminiaturizeNotification]
 }
 
 public extension LoomViewWindow {

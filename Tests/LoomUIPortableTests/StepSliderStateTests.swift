@@ -48,7 +48,7 @@ final class StepSliderStateTests: XCTestCase {
         XCTAssertEqual(press(&state, step: 2), 0)
         XCTAssertTrue(state.lifted)
         XCTAssertEqual(state.settle(at: 10), LoomStepSliderSettle(from: 0, to: 2, begin: 10))
-        XCTAssertTrue(state.drag(toX: geometry.center(1) + 31, in: geometry))
+        XCTAssertTrue(state.drag(toX: geometry.center(1) + geometry.per * 0.25, in: geometry))
         XCTAssertEqual(state.dragPosition, 1.25)
         XCTAssertNil(state.settle(at: 10))
         XCTAssertEqual(state.release(reduceMotion: false, time: 11), .init(from: 1.25, index: 1, changes: true))

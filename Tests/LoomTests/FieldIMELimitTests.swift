@@ -2,6 +2,29 @@ import XCTest
 import LoomCore
 
 final class FieldIMELimitTests: XCTestCase {
+    func testLocalizedDigitsKeepTheSuffixAndUndoWhenTheMarkEndsOrMoves() {
+        var field = LoomFieldEditor(text: "19", limit: 4)
+        field.edit.allow = "[0-9]"
+        field.setSelection(utf16Start: 1, utf16End: 1)
+        field.setComposingText("𝟚۳４", newCursorPosition: 1)
+        XCTAssertEqual(field.markedText, "𝟚۳４")
+        field.setSelection(utf16Start: 4, utf16End: 3)
+        for move in [false, true] {
+            var editor = field
+            if move { editor.setComposingRegion(utf16Start: 5, utf16End: 6) }
+            else { editor.finishComposingText() }
+            XCTAssertEqual(editor.text, "1239")
+            XCTAssertEqual(editor.markedText, move ? "9" : nil)
+            XCTAssertEqual(editor.edit.anchor, 3)
+            XCTAssertEqual(editor.edit.caret, 2)
+            editor.finishComposingText()
+            XCTAssertEqual(editor.edit.undoDepth, 1)
+            editor.revert()
+            XCTAssertEqual(editor.text, "19")
+            XCTAssertEqual(editor.edit.caret, 1)
+        }
+    }
+
     func testPinyinPreeditExceedsLimitUntilCommit() {
         var field = LoomFieldEditor(text: "ab", limit: 3, sessionID: 1)
         let composed = field.setComposingText("zhong", newCursorPosition: 1, session: 1)
@@ -40,32 +63,27 @@ final class FieldIMELimitTests: XCTestCase {
         XCTAssertFalse(field.edit.revertible)
     }
 
-    func testFinishTrimsOverLimitPreeditAndKeepsFittingPrefix() {
-        var field = LoomFieldEditor(text: "ab", limit: 3, sessionID: 1)
-        _ = field.setComposingText("zhong", newCursorPosition: 1, session: 1)
-        _ = field.finishComposingText(session: 1)
-        XCTAssertEqual(field.text, "abz")
-        XCTAssertNil(field.marked)
-        XCTAssertEqual(field.caret, 3)
-        XCTAssertEqual(field.edit.undoDepth, 1)
-        field.revert()
-        XCTAssertEqual(field.text, "ab")
-        XCTAssertEqual(field.caret, 2)
-    }
-
-    func testCommitStillEnforcesLimitWithoutPriorComposition() {
-        var field = LoomFieldEditor(text: "ab", limit: 3, sessionID: 1)
-        _ = field.commitText("zhong", newCursorPosition: 1, session: 1)
-        XCTAssertEqual(field.text, "abz")
-        XCTAssertNil(field.marked)
-        XCTAssertEqual(field.caret, 3)
-    }
-
-    func testReplaceTextStillEnforcesLimit() {
-        var field = LoomFieldEditor(text: "ab", limit: 3, sessionID: 1)
-        _ = field.replaceText(utf16Start: 2, utf16End: 2, text: "zhong", newCursorPosition: 1, session: 1)
-        XCTAssertEqual(field.text, "abz")
-        XCTAssertEqual(field.caret, 3)
+    func testTheLimitAndUndoAtEachCommitPath() {
+        enum Path { case commit, replace, finish, convert }
+        for path in [Path.commit, .replace, .finish, .convert] {
+            var field = LoomFieldEditor(text: "ab", limit: 3, sessionID: 1)
+            switch path {
+            case .commit: field.commitText("zhong", newCursorPosition: 1, session: 1)
+            case .replace: field.replaceText(utf16Start: 2, utf16End: 2, text: "zhong", newCursorPosition: 1, session: 1)
+            case .finish, .convert:
+                field.setComposingText("zhong", newCursorPosition: 1, session: 1)
+                if path == .finish { field.finishComposingText(session: 1) }
+                else { field.commitText("中", newCursorPosition: 1, session: 1) }
+            }
+            XCTAssertEqual(field.text, path == .convert ? "ab中" : "abz")
+            XCTAssertNil(field.marked)
+            XCTAssertEqual(field.caret, 3)
+            XCTAssertEqual(field.edit.undoDepth, 1)
+            field.revert()
+            XCTAssertEqual(field.text, "ab")
+            XCTAssertEqual(field.caret, 2)
+            XCTAssertNil(field.marked)
+        }
     }
 
     func testComposingOverSelectionKeepsFullDraftThenCommitFits() {
@@ -207,18 +225,6 @@ final class FieldIMELimitTests: XCTestCase {
         XCTAssertNil(field.marked)
         XCTAssertFalse(field.endSession().anyChange)
         XCTAssertEqual(field.commitCount, 1)
-    }
-
-    func testUndoAfterTrimmedCommitRestoresOriginal() {
-        var field = LoomFieldEditor(text: "ab", limit: 3, sessionID: 1)
-        _ = field.setComposingText("zhong", newCursorPosition: 1, session: 1)
-        _ = field.commitText("中", newCursorPosition: 1, session: 1)
-        XCTAssertEqual(field.text, "ab中")
-        XCTAssertEqual(field.edit.undoDepth, 1)
-        _ = field.revert()
-        XCTAssertEqual(field.text, "ab")
-        XCTAssertEqual(field.caret, 2)
-        XCTAssertNil(field.marked)
     }
 
     func testUpdatingPreeditKeepsGrowingPastTheLimit() {

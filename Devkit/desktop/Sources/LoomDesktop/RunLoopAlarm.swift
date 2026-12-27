@@ -5,7 +5,7 @@ enum RunLoopAlarm {
 }
 #else
 import CLoomHost
-#if os(Linux)
+#if os(Linux) || os(Android)
 import CoreFoundation
 #elseif os(Windows)
 import WinSDK
@@ -20,7 +20,7 @@ enum RunLoopAlarm {
     private static var due: Double?
 
     static func follow() {
-        #if os(Linux)
+        #if os(Linux) || os(Android)
         schedule(next)
         #else
         if !GlassHost.capturing { ring() }
@@ -64,7 +64,7 @@ enum RunLoopAlarm {
         schedule(next)
     }
 
-    #if os(Linux)
+    #if os(Linux) || os(Android)
     private static var next: Double? {
         let date = CFRunLoopGetNextTimerFireDate(CFRunLoopGetMain(), kCFRunLoopDefaultMode)
         return date > 0 && date.isFinite ? date : nil

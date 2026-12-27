@@ -72,15 +72,17 @@ extension Desktop {
         HostWebViews.makePane = { WebPane() }
         CameraRecording.makeLayer = { CameraLayer() }
         LinuxPlatform.speak = { Desktop.announce($0) }
-        LinuxPlatform.install()
+        LinuxPlatform.install(app: identity?.id)
         running = LinuxPlatform.run
         #elseif os(Windows)
         HostWebViews.makePane = { WebPane() }
         CameraRecording.makeLayer = { CameraLayer() }
+        WindowsPlatform.makeSharePreview = { CameraLayer().fitted() }
         if let identity { WindowsPlatform.install(app: identity.id, name: identity.name, program: identity.program, earlier: identity.earlierID, icon: identity.icon) } else { WindowsPlatform.install() }
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
         #endif
+        willTerminate = Platform.current.application.notification(.willTerminate)
         if followsSystem { followSystem() }
         Screen.beep = { Platform.current.sounds.beep() }
         readPlatformRows()
@@ -94,8 +96,8 @@ extension Desktop {
         if let copy {
             Screen.copy = copy
             LoomTypesetEditor.pastesText = { Platform.current.pasteboard.string(forType: .string) }
-            loom_host_on_paste {
-                if Desktop.stage?.takesPaste() == true { return }
+            loom_host_on_paste { plain in
+                if Desktop.stage?.takesPaste(plain: plain) == true { return }
                 guard let screen = Desktop.screen, screen.editing,
                       let text = Platform.current.pasteboard.string(forType: .string) else { return }
                 screen.paste(text)

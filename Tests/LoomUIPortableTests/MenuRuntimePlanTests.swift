@@ -1,16 +1,26 @@
-import XCTest
+import Foundation
+import LoomCompiler
+import LoomCore
 @testable import LoomUI
+import XCTest
 
 final class MenuRuntimePlanTests: XCTestCase {
     func testHeightsAndTimings() {
-        XCTAssertEqual(LoomMenuRuntimePlan.minWidth, 100)
-        XCTAssertEqual(LoomMenuRuntimePlan.maxHeight(isClick: true), 600)
-        XCTAssertEqual(LoomMenuRuntimePlan.maxHeight(isClick: false), 288)
-        XCTAssertEqual(LoomMenuRuntimePlan.submenuDelay, 0.157)
-        XCTAssertEqual(LoomMenuRuntimePlan.submenuCancelDelay, 0.1)
-        XCTAssertEqual(LoomMenuRuntimePlan.searchReset, 0.3)
-        XCTAssertEqual(LoomMenuRuntimePlan.hoverDelay, 0.5)
-        XCTAssertTrue(LoomMenuRuntimePlan.shouldToggleScrolls(current: false, next: true))
-        XCTAssertFalse(LoomMenuRuntimePlan.shouldToggleScrolls(current: true, next: true))
+        XCTAssertEqual(LoomMenuLayout.minWidth, 100)
+        XCTAssertEqual(LoomMenuPresenter.AppearMode.click.maxHeight, 600)
+        XCTAssertEqual(LoomMenuPresenter.AppearMode.hover.maxHeight, 288)
+        XCTAssertEqual(LoomMenuPresenter.submenuDelay, 0.157)
+        XCTAssertEqual(LoomMenuPresenter.submenuCancelDelay, 0.1)
+        XCTAssertEqual(LoomMenuPresenter.searchReset, 0.3)
+        XCTAssertEqual(LoomMenuPresenter.hoverDelay, 0.5)
+    }
+
+    func testAMenuScrollsOnlyWhenItIsTallerThanItsLimit() throws {
+        let document = try LoomCompiler.compile("state scrolls = false\nRect().frame(width: 120, height: 300).opacity(scrolls ? 1 : 0.5)")
+        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app)
+        for (limit, scrolls) in [(600, false), (200, true), (200, true), (600, false)] as [(CGFloat, Bool)] {
+            XCTAssertEqual(LoomMenuLayout.measure(view, maxHeight: limit, screenHeight: 900), CGSize(width: 120, height: min(300, limit)))
+            XCTAssertEqual(view.runtime.value(of: "scrolls"), .bool(scrolls))
+        }
     }
 }

@@ -42,16 +42,9 @@ final class FlightModuleTests: Headless3DTestCase {
         """
     }
 
-    func make(_ source: String) throws -> (LoomView, LoomScenePlugin) {
-        let v = try loomView(source, width: 400, height: 300, trust: .user)
-        v.startSources()
-        v.updateNow()
-        return (v, try XCTUnwrap(v.plugin(LoomScenePlugin.self)))
-    }
+    func make(_ source: String) throws -> (LoomView, LoomScenePlugin) { try loadScene(source, trust: .user) }
 
-    func run(_ p: LoomScenePlugin, _ seconds: Double, hz: Double = 60) {
-        for _ in 0..<Int(seconds * hz) { p.tick(1 / hz) }
-    }
+    func run(_ p: LoomScenePlugin, _ seconds: Double) { run(p, seconds, hz: 60) }
 
     func pos(_ p: LoomScenePlugin) -> F3 { p.scene.node("f")?.bodyPos ?? F3(repeating: .nan) }
 

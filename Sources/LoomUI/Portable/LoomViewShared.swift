@@ -23,6 +23,7 @@ public extension LoomView {
     static var buttonFeedback = false
     static var buttonHoverFallback = true
     static var allowsPressScaling = true
+    static var showsRedraws = LoomRedrawMarks.shownAtStart { didSet { if showsRedraws != oldValue { LoomRedrawMarks.show(showsRedraws) } } }
     static var glideActive: Bool { LoomTraceClock.glideActive }
     static let scrollTiming = LoomTiming.bezier(0.5, 1.0 + 0.4 / 3.0, 1, 1)
 
@@ -156,7 +157,8 @@ public extension LoomView {
 
     func firstTextInputResponder() -> LoomPlatformResponder? {
         guard !skipsTextInputLookup, hasTextInput else { return nil }
-        return LoomInputLookup.first(in: runtime.root, open: fallbackTextInputResponder)
+        let next = LoomFocusTraversal.fields(after: focused, in: runtime).lazy.compactMap(fallbackTextInputResponder).first
+        return next ?? LoomInputLookup.first(in: runtime.root, open: fallbackTextInputResponder)
     }
 
     func setInteractionHidden(_ hidden: Bool, id: String) {
@@ -270,7 +272,7 @@ extension LoomView {
             affected = true
         }
         guard affected, committed else { return }
-        finishChildDocumentsChange()
+        redrawAll()
     }
 
     func observeVisibleRect() {

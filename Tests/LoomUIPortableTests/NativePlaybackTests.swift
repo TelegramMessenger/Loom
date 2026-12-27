@@ -85,15 +85,12 @@ final class NativePlaybackTests: XCTestCase {
         view.pausesWhenInactive = true
         view.inactivePauseRootId = "panel"
         window.isKeyWindow = false
-        XCTAssertEqual(first.changes, [true, false])
-        XCTAssertEqual(second.changes, [true])
+        XCTAssertEqual([first.changes, second.changes], [[true, false], [true, false]])
         second.playsInBackgroundWindow = true
-        view.inactivePauseRootId = nil
-        XCTAssertEqual(second.changes, [true])
         view.setPlaybackActive(false)
-        XCTAssertEqual(second.changes, [true, false])
-        window.isKeyWindow = true
         view.setPlaybackActive(true)
+        XCTAssertEqual([first.changes, second.changes], [[true, false], [true, false, true]])
+        window.isKeyWindow = true
         view.removeFromSuperview()
         XCTAssertEqual(first.changes, [true, false, true, false])
         XCTAssertEqual(second.changes, first.changes)

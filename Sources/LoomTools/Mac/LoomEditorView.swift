@@ -34,6 +34,7 @@ final class LoomChromeHostView: NSView {
     let loomView: LoomView
     var onEmit: ((String, [Value]) -> Void)?
     var dragsWindowOnEmptyClick = false
+    var onType: ((String) -> Void)?
 
     init(source: String, frame: NSRect = .zero) {
         let doc = EditorChromeDocuments.document(source)
@@ -47,10 +48,13 @@ final class LoomChromeHostView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var isDark: Bool { effectiveAppearance.loomIsDark }
+    override func keyDown(with event: NSEvent) {
+        guard let onType, event.modifierFlags.isDisjoint(with: [.command, .control]), let text = event.characters, EditorTreeState.types(text) else { return super.keyDown(with: event) }
+        onType(text)
+    }
 
     func updateAppearance() {
-        loomView.update(context: LoomUIContext(theme: EditorDesign.chromeTheme(dark: isDark), localize: { $0 }))
+        loomView.update(context: LoomUIContext(theme: EditorDesign.chromeTheme(dark: effectiveAppearance.loomIsDark), localize: { $0 }))
     }
 
     @available(macOS 10.14, *)
@@ -99,7 +103,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     public var source: String { codeView.string }
     public var title: String { config.title }
     public var onEvent: ((String, [Value]) -> Void)?
-    public var onToggleSidebar: (() -> Void)?
     public var onOpenQuickOpen: (() -> Void)?
     public var onCloseTab: (() -> Void)?
     public var onFocusModeChange: ((Bool) -> Void)?
@@ -117,7 +120,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     let codeUndoManager = UndoManager()
     private var ruler: LineNumberRuler!
     let canvas = PreviewCanvas()
-    let overlay = InspectOverlay()
 
     private let toolbarHost = LoomChromeHostView(source: EditorChromeDocuments.toolbar)
     private let previewBarHost = LoomChromeHostView(source: EditorChromeDocuments.previewBar)
@@ -236,8 +238,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private var placingDividers = false
     private var renderMs: Double = 0
 
-    private var sidebarAvailable = false
-    private var sidebarVisible = true
     public private(set) var isBottomPanelVisible = true
     public private(set) var selectedBottomTab = "state"
     public private(set) var isFocusMode = false
@@ -269,7 +269,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     var stopPerformanceClock: (() -> Void)?
     var displayFrameMs: Double?
     var lastPerformanceRefresh: CFTimeInterval = 0
-    let performanceLabel = NSTextField(labelWithString: "")
     var snapshot: CGImage?
     var golden: CGImage?
     var goldenLoad: LoomImageRequest?
@@ -313,9 +312,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         isBottomPanelVisible = !layoutStore.bottomPanelCollapsed
         isMinimapVisible = layoutStore.minimapVisible
         selectedBottomTab = layoutStore.selectedBottomTab
-        canvas.preset = layoutStore.previewPreset
-        canvas.zoom = layoutStore.previewZoom
-        canvas.deviceTitle = config.title
+        canvas.stage.preset = layoutStore.previewPreset
+        canvas.stage.zoom = layoutStore.previewZoom
+        canvas.stage.title = config.title
 
         journal.diagnostics.actionDebugger = debugger
         debugger.onPause = { [weak self] action in
@@ -469,16 +468,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             }
         }
 
-        if config.demoTools != nil {
-            performanceLabel.font = LoomFont.loomMonospaced(ofSize: 10, weight: .medium) as NSFont
-            performanceLabel.textColor = .white
-            performanceLabel.backgroundColor = NSColor(srgbRed: 0.1, green: 0.12, blue: 0.16, alpha: 0.88)
-            performanceLabel.drawsBackground = true
-            performanceLabel.alignment = .center
-            performanceLabel.isHidden = true
-            canvas.performanceLabel = performanceLabel
-        }
-
         breakpointPopup.controlSize = .small
         breakpointPopup.target = self
         breakpointPopup.action = #selector(breakpointChanged)
@@ -491,9 +480,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         debugBar.edgeInsets = NSEdgeInsets(top: 3, left: 10, bottom: 3, right: 10)
         debugBar.isHidden = true
 
-        canvas.overlay = overlay
-        overlay.onHover = { [weak self] p in self?.hover(p) }
-        overlay.onPick = { [weak self] p in self?.pick(p) }
+        canvas.onHover = { [weak self] p in self?.hover(p) }
+        canvas.onPick = { [weak self] p in self?.pick(previewPoint: p) }
 
         let previewColumn = NSView(frame: NSRect(x: 0, y: 0, width: max(360, bounds.width / 2), height: max(320, bounds.height - 260)))
         previewColumnView = previewColumn
@@ -637,7 +625,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         let items: [(String, NSView)] = [
             ("state", stateHost),
             ("events", eventsHost),
-            ("tree", tree.scroll),
+            ("tree", tree.host),
             ("journal", journalHost),
             ("profile", profilePanel),
             ("bytecode", bytecodePanel),
@@ -690,7 +678,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         journalView.backgroundColor = editorBg
         profileView.backgroundColor = editorBg
         bytecodeView.backgroundColor = editorBg
-        tree.outline.backgroundColor = editorBg
         bottomPanel.layer?.backgroundColor = editorBg.cgColor
         codeView.applyEditorAppearance()
     }
@@ -829,10 +816,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             openCommandPalette()
             return true
         }
-        if flags == .command && key == "b" {
-            onToggleSidebar?()
-            return onToggleSidebar != nil
-        }
         if flags == .command && key == "j" {
             toggleBottomPanel()
             return true
@@ -866,11 +849,11 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             return true
         }
         if flags == .command && (key == "=" || key == "+") {
-            setPreviewZoom(canvas.zoom + 0.25)
+            setPreviewZoom(canvas.stage.zoom + 0.25)
             return true
         }
         if flags == .command && key == "-" {
-            setPreviewZoom(canvas.zoom - 0.25)
+            setPreviewZoom(canvas.stage.zoom - 0.25)
             return true
         }
         if flags == .command && key == "0" {
@@ -882,12 +865,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             return true
         }
         return false
-    }
-
-    public func setSidebarState(visible: Bool, available: Bool) {
-        sidebarVisible = visible
-        sidebarAvailable = available
-        syncChromeBars()
     }
 
     public func setBottomPanelVisible(_ visible: Bool, animated: Bool = false) {
@@ -944,7 +921,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         } else {
             inspectorTabs.selectTabViewItem(withIdentifier: id)
         }
-        tree.setVisible(id == "tree")
+        tree.visible = id == "tree"
         switch id {
         case "state":
             stateEmpty.isHidden = !slots.isEmpty
@@ -1006,27 +983,26 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         invokeAssistant(target: nil)
     }
 
-    public var previewPreset: LoomPreviewDevicePreset { canvas.preset }
-    public var previewZoom: CGFloat { canvas.zoom }
+    public var previewPreset: LoomPreviewDevicePreset { canvas.stage.preset }
+    public var previewZoom: CGFloat { canvas.stage.zoom }
 
     public func selectPreviewPreset(_ preset: LoomPreviewDevicePreset) {
-        canvas.preset = preset
-        if case .fit = preset { canvas.previewWidth = nil }
-        else if preset.frameStyle == .sheet, let w = preset.size?.width { canvas.previewWidth = w }
+        canvas.stage.preset = preset
+        if case .fit = preset { canvas.stage.previewWidth = nil }
+        else if preset.frameStyle == .sheet, let w = preset.size?.width { canvas.stage.previewWidth = w }
         layoutStore.previewPreset = preset
         syncChromeBars()
     }
 
     public func setPreviewZoom(_ zoom: CGFloat) {
         let clamped = (min(2.0, max(0.5, zoom)) * 20).rounded() / 20
-        canvas.zoom = clamped
+        canvas.stage.zoom = clamped
         layoutStore.previewZoom = clamped
         syncChromeBars()
     }
 
     public var commandPaletteEntries: [EditorPaletteEntry] {
         var entries: [EditorPaletteEntry] = [
-            EditorPaletteEntry(id: "toggle.sidebar", title: "Toggle Sidebar", subtitle: "Show or hide the pages & projects sidebar", icon: "sidebar.left", shortcut: "⌘B", keywords: "explorer navigation"),
             EditorPaletteEntry(id: "toggle.panel", title: "Toggle Bottom Panel", subtitle: "Show or hide tools, diagnostics, and tests", icon: "rectangle.bottomthird.inset.filled", shortcut: "⌘J", keywords: "tools drawer console"),
             EditorPaletteEntry(id: "toggle.focus", title: isFocusMode ? "Exit Focus Mode" : "Enter Focus Mode", subtitle: "Hide surrounding chrome for distraction-free editing", icon: "arrow.up.left.and.arrow.down.right", shortcut: "⌘⇧F", keywords: "zen fullscreen"),
             EditorPaletteEntry(id: "toggle.minimap", title: isMinimapVisible ? "Hide Minimap" : "Show Minimap", subtitle: "Toggle code overview strip on the right edge", icon: "map", shortcut: "", keywords: "overview map"),
@@ -1067,7 +1043,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     @discardableResult
     public func runCommand(_ id: String) -> Bool {
         switch id {
-        case "toggle.sidebar": onToggleSidebar?(); return true
         case "toggle.panel": toggleBottomPanel(); return true
         case "toggle.focus": toggleFocusMode(); return true
         case "toggle.minimap": setMinimapVisible(!isMinimapVisible); return true
@@ -1082,8 +1057,8 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         case "action.comment": codeView.toggleComment(); return true
         case "preview.reset": resetState(); return true
         case "preview.rtl": toggleDemoDirection(); return true
-        case "preview.zoom.in": setPreviewZoom(canvas.zoom + 0.25); return true
-        case "preview.zoom.out": setPreviewZoom(canvas.zoom - 0.25); return true
+        case "preview.zoom.in": setPreviewZoom(canvas.stage.zoom + 0.25); return true
+        case "preview.zoom.out": setPreviewZoom(canvas.stage.zoom - 0.25); return true
         case "preview.zoom.reset": setPreviewZoom(1.0); return true
         default:
             if id.hasPrefix("preset."), let preset = LoomPreviewDevicePreset(rawValue: String(id.dropFirst(7))) {
@@ -1104,7 +1079,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
 
     private func handleToolbarAction(_ action: String) {
         switch action {
-        case "sidebar": onToggleSidebar?()
         case "run":
             resetState()
             builtInToolbarState.run = .passed
@@ -1138,9 +1112,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         switch action {
         case "inspect": setInspecting(!inspecting)
         case "presetMenu": showPresetMenu()
-        case "zoomOut": setPreviewZoom(canvas.zoom - 0.25)
+        case "zoomOut": setPreviewZoom(canvas.stage.zoom - 0.25)
         case "zoomReset": setPreviewZoom(1.0)
-        case "zoomIn": setPreviewZoom(canvas.zoom + 0.25)
+        case "zoomIn": setPreviewZoom(canvas.stage.zoom + 0.25)
         case "scenarioMenu": showScenarioMenu()
         case "rtl": toggleDemoDirection()
         case "scale":
@@ -1175,7 +1149,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             let item = NSMenuItem(title: preset.title + suffix, action: #selector(pickPresetItem(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = preset.rawValue
-            item.state = canvas.preset == preset ? .on : .off
+            item.state = canvas.stage.preset == preset ? .on : .off
             menu.addItem(item)
             if preset == .wide640 { menu.addItem(.separator()) }
         }
@@ -1417,10 +1391,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         }
 
         let unifiedWindow = window?.styleMask.contains(.fullSizeContentView) ?? false
-        let needsTrafficLightInset = unifiedWindow && (!sidebarAvailable || !sidebarVisible || isFocusMode)
-        toolbarHost.set("leadingInset", .int(needsTrafficLightInset ? Int(LoomEditorWindowStyle.trafficLightInset) : 12))
-        toolbarHost.set("showSidebarToggle", .bool(sidebarAvailable && (!sidebarVisible || isFocusMode)))
-        toolbarHost.set("sidebarOpen", .bool(sidebarVisible && !isFocusMode))
+        toolbarHost.set("leadingInset", .int(unifiedWindow ? Int(LoomEditorWindowStyle.trafficLightInset) : 12))
         toolbarHost.set("title", .string(config.title))
         toolbarHost.set("dirty", .bool(dirty))
         toolbarHost.set("trust", .string(config.trust.name))
@@ -1438,9 +1409,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         toolbarHost.flush()
 
         previewBarHost.set("inspecting", .bool(inspecting))
-        previewBarHost.set("presetTitle", .string(canvas.preset.shortTitle))
-        previewBarHost.set("presetIcon", .string(canvas.preset.symbolName))
-        previewBarHost.set("zoomLabel", .string("\(Int(round(canvas.zoom * 100)))%"))
+        previewBarHost.set("presetTitle", .string(canvas.stage.preset.shortTitle))
+        previewBarHost.set("presetIcon", .string(canvas.stage.preset.symbolName))
+        previewBarHost.set("zoomLabel", .string("\(Int(round(canvas.stage.zoom * 100)))%"))
         previewBarHost.set("themes", .list(config.themes.map { .string($0.name) }))
         previewBarHost.set("selectedTheme", .int(selectedThemeIndex))
         previewBarHost.set("rtl", .bool(rtl))
@@ -2096,7 +2067,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 
     public func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        tree.tabView(tabView, didSelect: tabViewItem)
+        tree.visible = tabViewItem?.identifier as? String == "tree"
         if tabViewItem?.identifier as? String == "state" { reloadStateIfChanged(force: true) }
         if tabViewItem?.identifier as? String == "journal" { renderJournal() }
     }
@@ -2218,8 +2189,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         selectedScenarioName = name
         do {
             editedScenario = name == "Live state" ? nil : try config.scenarioFile?.resolve(name)
-            if let width = editedScenario?.width { canvas.previewWidth = width }
-            else { canvas.previewWidth = nil }
+            canvas.stage.previewWidth = (editedScenario?.width).map { CGFloat($0) }
             rebuildScenario()
         } catch {
             journal.diagnostics.record("error", String(describing: error))
@@ -2304,20 +2274,13 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         return preview.deepestRenderedElement(at: point) { self.sourceMap[$0.node] != nil }
     }
 
-    func element(at windowPoint: CGPoint) -> Element? {
-        guard let p = canvas.previewPoint(fromWindowPoint: windowPoint) else { return nil }
-        return element(atPreviewPoint: p)
-    }
-
-    func hover(_ windowPoint: CGPoint?) {
-        let e = windowPoint.flatMap { element(at: $0) }
+    func hover(_ point: CGPoint?) {
+        let e = point.flatMap { element(atPreviewPoint: $0) }
         guard e !== hoverNode else { return }
         hoverNode = e
         refreshOutlines()
         if let e = e, let preview {
-            let frame = preview.renderedFrame(e)
-            let hud = String(format: "%@ · %.0f × %.0f", tree.label(e), frame.width, frame.height)
-            canvas.showInspectorHUD(hud, targetRectInPreview: frame)
+            canvas.stage.note = PreviewStageState.Note(label: EditorTreeModel.label(e), target: preview.renderedFrame(e))
             if let r = sourceMap[e.node] {
                 let ns = codeView.string as NSString
                 if r.upperBound <= ns.length {
@@ -2328,21 +2291,13 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
                 }
             }
         } else {
-            canvas.showInspectorHUD(nil, targetRectInPreview: nil)
+            canvas.stage.note = nil
         }
-    }
-
-    func pick(_ windowPoint: CGPoint) {
-        guard let e = element(at: windowPoint) else { return }
-        pickElement(e)
     }
 
     func pickElement(_ e: Element) {
         tree.reveal(e)
-        if let preview {
-            let frame = preview.renderedFrame(e)
-            canvas.showInspectorHUD(String(format: "%@ · %.0f × %.0f", tree.label(e), frame.width, frame.height), targetRectInPreview: frame)
-        }
+        canvas.stage.note = preview.map { PreviewStageState.Note(label: EditorTreeModel.label(e), target: $0.renderedFrame(e)) }
         if config.demoTools != nil { showTool(.properties) }
         jump(to: e, focus: true)
     }
@@ -2641,13 +2596,9 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 }
 
-final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
+final class EditorPalettePanel: NSObject {
     private let panel: NSPanel
     private let effect = NSVisualEffectView()
-    private let searchIcon = NSImageView()
-    private let searchField = NSTextField()
-    private let hintBadge = NSTextField(labelWithString: "ESC")
-    private let divider = NSView()
     private let listHost: LoomChromeHostView
     private var palette = EditorPaletteState()
     var filtered: [EditorPaletteEntry] { palette.filtered }
@@ -2656,11 +2607,11 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
     private var clickMonitor: Any?
 
     var isVisible: Bool { panel.isVisible }
-    var query: String { searchField.stringValue }
+    var query: String { palette.query }
 
     override init() {
         panel = PaletteWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 390), styleMask: [.borderless], backing: .buffered, defer: true)
-        listHost = LoomChromeHostView(source: EditorChromeDocuments.paletteList, frame: NSRect(x: 0, y: 0, width: 540, height: 340))
+        listHost = LoomChromeHostView(source: EditorChromeDocuments.paletteList, frame: NSRect(x: 0, y: 0, width: 540, height: 390))
         super.init()
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -2682,55 +2633,12 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
         effect.layer?.borderWidth = 1
         effect.layer?.borderColor = NSColor.loomSeparator.withAlphaComponent(0.75).cgColor
 
-        if let sym = EditorDesign.symbolImage("magnifyingglass", pointSize: 14, weight: .medium) {
-            searchIcon.image = sym
-            if #available(macOS 10.14, *) { searchIcon.contentTintColor = .secondaryLabelColor }
-        }
-        searchField.isBordered = false
-        searchField.drawsBackground = false
-        searchField.focusRingType = .none
-        searchField.font = NSFont.systemFont(ofSize: 14, weight: .regular)
-        searchField.textColor = .labelColor
-        searchField.delegate = self
-        searchField.setAccessibilityIdentifier("palette.search")
-
-        hintBadge.font = (LoomFont.loomMonospaced(ofSize: 9.5, weight: .semibold) as NSFont)
-        hintBadge.textColor = .tertiaryLabelColor
-
-        divider.wantsLayer = true
-        divider.layer?.backgroundColor = NSColor.loomSeparator.cgColor
-
-        listHost.onEmit = { [weak self] name, args in
-            guard let self, name == "pick", let first = args.first else { return }
-            let idx: Int?
-            if case let .int(v) = first { idx = v }
-            else if case let .double(v) = first { idx = Int(v) }
-            else { idx = nil }
-            if let idx, self.palette.select(idx) {
-                self.confirmSelection()
-            }
-        }
-
-        for v in [searchIcon, searchField, hintBadge, divider, listHost] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            effect.addSubview(v)
-        }
-        pin(divider, to: effect, .leading, .trailing)
-        pin(listHost, to: effect, .leading, .trailing, .bottom)
-        NSLayoutConstraint.activate([
-            searchIcon.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 14),
-            searchIcon.topAnchor.constraint(equalTo: effect.topAnchor, constant: 14),
-            searchIcon.widthAnchor.constraint(equalToConstant: 16),
-            searchIcon.heightAnchor.constraint(equalToConstant: 16),
-            searchField.leadingAnchor.constraint(equalTo: searchIcon.trailingAnchor, constant: 8),
-            searchField.centerYAnchor.constraint(equalTo: searchIcon.centerYAnchor),
-            hintBadge.leadingAnchor.constraint(equalTo: searchField.trailingAnchor, constant: 8),
-            hintBadge.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -14),
-            hintBadge.centerYAnchor.constraint(equalTo: searchIcon.centerYAnchor),
-            divider.topAnchor.constraint(equalTo: effect.topAnchor, constant: 44),
-            divider.heightAnchor.constraint(equalToConstant: 1),
-            listHost.topAnchor.constraint(equalTo: divider.bottomAnchor),
-        ])
+        listHost.loomView.routesShortcutKeys = true
+        listHost.loomView.backgroundToken = "clear"
+        listHost.onEmit = { [weak self] name, args in self?.receive(name, args) }
+        listHost.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(listHost)
+        pin(listHost, to: effect)
         panel.contentView = effect
     }
 
@@ -2741,14 +2649,13 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
     func show(placeholder: String, emptyTitle: String, entries: [EditorPaletteEntry], parent: NSWindow, onPick: @escaping (EditorPaletteEntry) -> Void) {
         palette.setEntries(entries)
         self.onPick = onPick
-        searchField.placeholderString = placeholder
-        searchField.stringValue = ""
+        listHost.set("placeholder", .string(placeholder))
         listHost.set("emptyTitle", .string(emptyTitle))
         listHost.set("emptyHint", .string("Type to filter by name, section, or shortcut."))
         panel.appearance = parent.effectiveAppearance
         listHost.appearance = parent.effectiveAppearance
         listHost.updateAppearance()
-        applyFilter("")
+        setQuery("")
 
         panel.hidesOnDeactivate = parent.canBecomeKey
         panel.setFrame(EditorPaletteState.frame(in: parent.frame), display: true)
@@ -2764,7 +2671,7 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
             panel.alphaValue = 1
             panel.orderFront(nil)
         }
-        if parent.canBecomeKey { panel.makeFirstResponder(searchField) }
+        if parent.canBecomeKey { listHost.loomView.focusField(id: "palette.search") }
         installDismissMonitor()
     }
 
@@ -2779,12 +2686,17 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
     }
 
     func setQuery(_ text: String) {
-        searchField.stringValue = text
-        applyFilter(text)
+        listHost.set("query", .string(text))
+        palette.applyFilter(text)
+        syncList()
     }
 
     func move(_ delta: Int) {
         guard palette.move(delta) else { return }
+        reveal(delta)
+    }
+
+    private func reveal(_ delta: Int) {
         syncSelection()
         listHost.loomView.revealMinimalWhenReady(id: "pal.\(selectedIndex)", edge: delta < 0 ? "top" : "bottom")
     }
@@ -2798,32 +2710,15 @@ final class EditorPalettePanel: NSObject, NSTextFieldDelegate {
         return entry
     }
 
-    func controlTextDidChange(_ obj: Notification) {
-        applyFilter(searchField.stringValue)
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        switch commandSelector {
-        case #selector(NSResponder.moveUp(_:)):
-            move(-1)
-            return true
-        case #selector(NSResponder.moveDown(_:)):
-            move(1)
-            return true
-        case #selector(NSResponder.insertNewline(_:)):
-            _ = confirmSelection()
-            return true
-        case #selector(NSResponder.cancelOperation(_:)):
-            hide()
-            return true
-        default:
-            return false
+    private func receive(_ name: String, _ args: [Value]) {
+        switch palette.handle(name, args) {
+        case .filtered: syncList()
+        case .moved(let delta): reveal(delta)
+        case .confirm: confirmSelection()
+        case .close: hide()
+        case .pass: listHost.loomView.passEvent()
+        case .none: break
         }
-    }
-
-    private func applyFilter(_ raw: String) {
-        palette.applyFilter(raw)
-        syncList()
     }
 
     private func syncList() {

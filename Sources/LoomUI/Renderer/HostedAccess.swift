@@ -15,7 +15,7 @@ public final class DocumentPart {
 
     fileprivate static func parts(of nodes: [Access.Node]) -> [DocumentPart] {
         nodes.reduce(into: []) { parts, node in
-            if node.link != nil, node.part > 0, let text = parts.last, text.node.element === node.element { text.links.append(DocumentPart(node)) } else { parts.append(DocumentPart(node)) }
+            if node.role == .link, node.part > 0, let text = parts.last, text.node.element === node.element { text.links.append(DocumentPart(node)) } else { parts.append(DocumentPart(node)) }
         }
     }
 
@@ -74,8 +74,7 @@ extension Screen {
         guard let view = hostingView, editor != nil || view.hostAccessibilityIsElement?() ?? (viewSpeech?().role != nil && !isAccessibilityHidden) else { return nil }
         var read = view.accessibility
         read.label = view.accessibilityLabel()
-        var node = node(read, owner: self, frame: area)
-        node.hostedID = hostedOwners.viewID
+        let node = node(read, owner: self, frame: area, hitTest: accessHitTest(), hostedID: hostedOwners.viewID)
         return editor.map { editorNode(node, of: view, $0) } ?? node
     }
 
@@ -97,7 +96,7 @@ extension Screen {
         }
         func placed(_ node: Access.Node) -> [Access.Node] {
             guard node.marksHost, let screen = node.screen, let view = screen.hostingView else { return [node] }
-            return screen.hostedNodes(of: view, (inside[ObjectIdentifier(view)] ?? []).flatMap(placed), in: node.frame, readsSensitive: readsSensitive)
+            return !view.isReachable ? [] : screen.hostedNodes(of: view, (inside[ObjectIdentifier(view)] ?? []).flatMap(placed), in: node.frame, readsSensitive: readsSensitive)
         }
         return outside.flatMap(placed)
     }
@@ -110,16 +109,16 @@ extension Screen {
         lazy var held: [ObjectIdentifier: [DocumentPart]] = parts.reduce(into: [:]) { held, part in
             for host in part.node.hosts.prefix(while: { $0 !== view }) { held[ObjectIdentifier(host), default: []].append(part) }
         }
-        let isSecret = isReadSecretly
+        let isSecret = isReadSecretly, hitTest = accessHitTest()
         var seen: [ObjectIdentifier: AnyObject] = [:]
         func nodes(of item: Any, depth: Int) -> [Access.Node] {
             if let part = item as? DocumentPart { return part.read() }
             if let hosted = item as? LoomHostView { return (held[ObjectIdentifier(hosted)] ?? []).flatMap { $0.read() } }
             let owner = item as AnyObject
             guard depth < Self.deepestHost, !isSecret, seen.updateValue(owner, forKey: ObjectIdentifier(owner)) == nil,
-                  let read = LoomView.readHostAccessibility(item), !read.isWithheld(readsSensitive: readsSensitive) else { return [] }
+                  let read = (item as? LoomSpokenPart)?.read() ?? LoomView.readHostAccessibility(item), !read.isWithheld(readsSensitive: readsSensitive) else { return [] }
             let frame = (read.screenFrame.flatMap(windowFrame) ?? area).intersection(area)
-            let row = read.isElement ? [node(read, owner: owner, frame: frame.isNull || frame.isEmpty ? .zero : frame)] : []
+            let row = read.isElement ? [node(read, owner: owner, frame: frame.isNull || frame.isEmpty ? .zero : frame, hitTest: hitTest)] : []
             return read.isSecure ? row : row + read.children.flatMap { nodes(of: $0, depth: depth + 1) }
         }
         var found = children.flatMap { nodes(of: $0, depth: 0) }
@@ -131,11 +130,11 @@ extension Screen {
         hostingView?.window.map { CGRect(origin: $0.convertPoint(fromScreen: frame.origin), size: frame.size) }
     }
 
-    private func node(_ read: LoomHostAccessibility, owner: AnyObject, frame: CGRect) -> Access.Node {
+    private func node(_ read: LoomHostAccessibility, owner: AnyObject, frame: CGRect, hitTest: ((CGPoint) -> Bool)?, hostedID: UInt64? = nil) -> Access.Node {
         let isSecret = read.isSecure || isReadSecretly
-        let role = isSecret ? .secret : read.role.flatMap(Access.Role.init(hosted:)) ?? (viewSpeech?().role).map(Access.Role.init) ?? .group
-        var node = Access.Node(element: runtime.root, screen: self, role: role, frame: frame, label: read.label ?? "", help: read.help ?? "", enabled: read.isEnabled, focused: read.isFocused,
-                               selected: read.isSelected ? true : nil, actions: .init(hostedNames: read.isEnabled ? read.actions.map(\.name) : []), owner: owner)
+        let role = isSecret ? .secret : (read.role.flatMap(LoomAccessibilityRole.init(hosted:)) ?? viewSpeech?().role).map(Access.Role.init) ?? .group
+        var node = Access.Node(element: runtime.root, screen: self, role: role, frame: !frame.isEmpty && hitTest?(CGPoint(x: frame.midX, y: frame.midY)) == false ? .zero : frame,
+                               label: read.label ?? "", help: read.help ?? "", enabled: read.isEnabled, focused: read.isFocused, selected: read.isSelected ? true : nil, actions: .init(hostedNames: read.isEnabled ? read.actions.map(\.name) : []), owner: owner, hostedID: hostedID)
         if role.holdsState { node.on = (read.value as? Bool) ?? (read.value as? Int).map { $0 != 0 } ?? false } else if !isSecret, let value = read.value { node.value = value as? String ?? (value as? NSAttributedString)?.string ?? "\(value)" }
         if role == .text, !node.value.isEmpty {
             (node.label, node.value) = (node.label.isEmpty || node.label == node.value ? node.value : node.label + ", " + node.value, "")
@@ -146,7 +145,6 @@ extension Screen {
             if read.showMenu != nil { node.allowed.insert(.menu) }
             if read.adjust != nil { node.allowed.insert(.adjust) }
         }
-        if !frame.isEmpty, !takesAccess(CGPoint(x: frame.midX, y: frame.midY)) { node.frame = .zero }
         node.act = { action, value in
             switch action {
             case .press: _ = read.press?()
@@ -161,10 +159,10 @@ extension Screen {
     }
 }
 
-private extension Access.Role {
+private extension LoomAccessibilityRole {
     init?(hosted name: String) {
         switch name {
-        case "busyIndicator": self = .progress
+        case "busyIndicator": self = .progressIndicator
         case "incrementor": self = .slider
         default: self.init(named: name)
         }

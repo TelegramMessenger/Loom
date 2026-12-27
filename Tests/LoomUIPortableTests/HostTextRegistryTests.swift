@@ -8,7 +8,11 @@ import XCTest
 final class HostTextRegistryTests: XCTestCase {
     private final class Shaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            text.utf16.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10, rightToLeft: (0x590 ... 0x5FF).contains($0.element)) }
+            (0 ..< text.utf16.count).map { LoomGlyphCluster(range: NSRange(location: $0, length: 1), advance: 10) }
+        }
+
+        func readingParts(of text: String) -> [LoomReadingPart] {
+            text == "אב cd 12 הו" ? [(3, 1), (8, 2), (11, 1)].map { LoomReadingPart(end: $0.0, level: $0.1, paragraph: 1) } : LoomEstimatedTextShaper().readingParts(of: text)
         }
     }
 

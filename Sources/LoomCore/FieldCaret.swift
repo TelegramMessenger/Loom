@@ -1,6 +1,12 @@
 import Foundation
 
 public enum LoomFieldCaret {
+    package static func paragraphStep(in text: NSString, from caret: Int, forward: Bool) -> Int {
+        let at = forward ? caret : max(0, caret - 1)
+        let paragraph = text.paragraphRange(for: NSRange(location: at, length: 0))
+        return forward ? NSMaxRange(paragraph) : paragraph.location
+    }
+
     public static func location(after text: String, replacing previous: String, caret: Range<Int>) -> Int {
         let end = text.utf16.count
         guard caret.isEmpty, caret.lowerBound < previous.utf16.count, content(of: previous) == content(of: text) else { return end }

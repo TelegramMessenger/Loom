@@ -53,8 +53,7 @@ package extension LoomGestureHost {
 
     func gestureMouseDown(_ p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         endDrag()
-        guard let (e, grab) = hit(runtime.root, p, { $0.style.onDrag != nil && !$0.style.disabled }) else { return }
-        if e.style.yieldsToControls, controlAbove(e, at: p, scrollOnly: false) { return }
+        guard let (e, grab) = hit(runtime.root, p, { $0.style.onDrag != nil && !$0.style.disabled }), !yields(e, at: p) else { return }
         gestures.drag = LoomDragGesture(target: LoomGestureTarget(e, in: runtime), start: p, grab: grab, time: time)
         if runtime.pinchHandlers { updatePinchRouting() }
     }
@@ -74,6 +73,10 @@ package extension LoomGestureHost {
         return dragThreshold(for: e)
     }
 
+    func yields(_ e: Element, at p: CGPoint, scrollOnly: Bool = false) -> Bool {
+        e.style.yieldsToControls && controlAbove(e, at: p, scrollOnly: scrollOnly)
+    }
+
     func controlAbove(_ e: Element, at p: CGPoint, scrollOnly: Bool) -> Bool {
         e.isBelowControl(scrollOnly: scrollOnly, isInteractive: { self.isInteractive($0) }, hit: { self.hit(self.runtime.root, p, $0)?.0 })
     }
@@ -84,15 +87,16 @@ package extension LoomGestureHost {
         return top.style.declinesFocus
     }
 
-    func gestureMouseDragged(_ p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
-        guard var g = gestures.drag, let e = g.target.current(in: runtime), let action = e.style.onDrag else { return false }
+    func gestureMouseDragged(_ p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime, modifiers: LoomModifierFlags? = nil) -> Bool {
+        guard var g = gestures.drag, let e = g.target.follow(in: runtime), let action = e.style.onDrag else { return false }
         g.sample(p, at: time)
         let started = g.activate(to: p, threshold: dragThreshold(for: e))
         gestures.drag = g
         guard started else { return false }
+        dragWillBegin()
         tracksPointer = true
         deferOffscreenRows()
-        let arguments = g.arguments(for: e, to: p, ended: false, time: time, modifiers: heldModifiers.names)
+        let arguments = g.arguments(for: e, to: p, ended: false, time: time, modifiers: (modifiers ?? heldModifiers).names)
         gestures.drag = g
         runtime.perform(action: action, on: e, arguments: arguments)
         updateIfPending()
@@ -102,15 +106,15 @@ package extension LoomGestureHost {
 
     func doubleTapMouseUp(_ p: CGPoint, clicks: Int) {
         guard clicks == 2, let (e, local) = hit(runtime.root, p, { $0.style.onDoubleTap != nil && !$0.style.disabled }), let action = e.style.onDoubleTap else { return }
-        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.doubleTap(local: local))
+        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.doubleTap(local: local), directInput: usesDirectInput)
     }
 
-    func gestureMouseUp(_ p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+    func gestureMouseUp(_ p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime, modifiers: LoomModifierFlags? = nil) -> Bool {
         defer { endDrag() }
-        guard var g = gestures.drag, let e = g.target.current(in: runtime), let action = e.style.onDrag else { return false }
+        guard var g = gestures.drag, let e = g.target.follow(in: runtime), let action = e.style.onDrag else { return false }
         guard g.finishes(at: p, threshold: dragThreshold(for: e)) else { return false }
         if g.last != p { g.sample(p, at: time) }
-        runtime.perform(action: action, on: e, arguments: g.arguments(for: e, to: p, ended: true, time: time, modifiers: heldModifiers.names))
+        runtime.perform(action: action, on: e, arguments: g.arguments(for: e, to: p, ended: true, time: time, modifiers: (modifiers ?? heldModifiers).names))
         return true
     }
 
@@ -122,83 +126,82 @@ package extension LoomGestureHost {
         gesturePinch(.rotate, at: p, phase: phase, amount: degrees)
     }
 
+    func lookTarget(at p: CGPoint) -> Element? {
+        guard runtime.lookHandlers, let e = hit(runtime.root, p, { $0.style.onLook != nil && !$0.style.disabled })?.0, !controlAbove(e, at: p, scrollOnly: false) else { return nil }
+        return e
+    }
+
+    func pinchTarget(_ kind: LoomEventKind, at p: CGPoint) -> Element? {
+        LoomPinchRule.target(
+            active: nil,
+            hit: { hit(runtime.root, p) { LoomPinchRule.action(kind, on: $0) != nil && !$0.style.disabled }?.0 },
+            isBelowControl: { controlAbove($0, at: p, scrollOnly: false) })
+    }
+
     private func gesturePinch(_ kind: LoomEventKind, at p: CGPoint, phase: LoomEventPhase, amount: CGFloat) -> Bool {
         guard runtime.pinchHandlers else { return false }
         gestures.pinchPoint = p
         let ended = phase == .ended || phase == .cancelled
-        let isRotate = kind == .rotate
-        if !ended, phase == .began || !(isRotate ? gestures.rotateResolved : gestures.magnifyResolved) {
-            if isRotate { gestures.rotateResolved = true } else { gestures.magnifyResolved = true }
-            let resolved = LoomPinchRule.target(
-                active: activePointerTarget { LoomPinchRule.action(kind, on: $0) != nil },
-                hit: { hit(runtime.root, p) { LoomPinchRule.action(kind, on: $0) != nil && !$0.style.disabled }?.0 },
-                isBelowControl: { controlAbove($0, at: p, scrollOnly: false) })
-            if isRotate { gestures.rotateTarget = resolved } else { gestures.magnifyTarget = resolved }
+        if phase == .began || (phase.isEmpty && !gestures.isPinchResolved(for: kind)) {
+            let resolved = activePointerTarget { LoomPinchRule.action(kind, on: $0) != nil } ?? pinchTarget(kind, at: p)
+            gestures.setPinch(kind, target: resolved, resolved: true)
         }
-        let target = isRotate ? gestures.rotateTarget : gestures.magnifyTarget
-        if ended {
-            if isRotate {
-                gestures.rotateTarget = nil
-                gestures.rotateResolved = false
-            } else {
-                gestures.magnifyTarget = nil
-                gestures.magnifyResolved = false
-            }
-        }
-        guard let e = target, let action = LoomPinchRule.action(kind, on: e) else { return false }
+        let target = gestures.pinchTarget(for: kind)
+        if ended { gestures.setPinch(kind, target: nil, resolved: false) }
+        guard let e = target, let action = LoomPinchRule.action(kind, on: e), let raw = pointInElement(p, of: e) else { return false }
         tracksPointer = true
-        let local = localPoint(p, in: e)
+        let local = CGPoint(x: logicalX(raw.x, in: e), y: raw.y)
         runtime.perform(action: action, on: e, arguments: LoomPinchRule.arguments(Double(amount), ended: ended, x: Double(local.x), y: Double(local.y), cancelled: phase == .cancelled))
         updateNow()
         tracksPointer = false
         return true
     }
 
-    func pressBegin(at p: CGPoint) {
-        guard runtime.pressHandlers else { return }
-        pressEnd(at: nil)
-        guard let (e, local) = hit(runtime.root, p, { $0.style.onPress != nil && !$0.style.disabled }), let action = e.style.onPress else { return }
-        if e.style.yieldsToControls, controlAbove(e, at: p, scrollOnly: false) { return }
+    func pressBegin(at p: CGPoint, replacing: Bool = true) {
+        guard runtime.pressHandlers, replacing || gestures.press == nil else { return }
+        if replacing { pressEnd(at: nil) }
+        guard let (e, local) = hit(runtime.root, p, { $0.style.onPress != nil && !$0.style.disabled }), let action = e.style.onPress, !yields(e, at: p) else { return }
         gestures.press = LoomGestureTarget(e, in: runtime)
         gestures.pressedPoint = p
         if runtime.pinchHandlers { updatePinchRouting() }
-        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: true, local: local))
+        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: true, local: local), directInput: usesDirectInput)
     }
 
     func pressEnd(at p: CGPoint?) {
         guard let e = currentPressElement() else { return }
         gestures.press = nil
         guard let action = e.style.onPress else { return }
-        let point = p ?? gestures.pressedPoint
-        let origin = rect(of: e).origin
-        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: false, local: CGPoint(x: point.x - origin.x, y: point.y - origin.y)))
+        let local = pointInElement(p ?? gestures.pressedPoint, of: e) ?? .zero
+        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: false, local: local), directInput: usesDirectInput)
     }
 
     func localPoint(_ p: CGPoint, in e: Element) -> CGPoint {
-        let origin = rect(of: e).origin
-        return CGPoint(x: logicalX(p.x - origin.x, in: e), y: p.y - origin.y)
+        let raw = pointInElement(p, of: e) ?? .zero
+        return CGPoint(x: logicalX(raw.x, in: e), y: raw.y)
     }
 
     func logicalX(_ x: CGFloat, in e: Element) -> CGFloat {
-        e.rightToLeft ? e.frame.width - x : x
+        e.rightToLeft && !isMirrored(e) ? e.frame.width - x : x
     }
 
     func gestureScroll(at p: CGPoint, phase: LoomEventPhase, momentum: LoomEventPhase, dx: CGFloat, dy: CGFloat, timestamp: TimeInterval, precise: Bool = true, modifiers: LoomModifierFlags = [], inverted: Bool = false) -> Bool {
         guard runtime.scrollHandlers else { return false }
         gestures.scrollPoint = p
-        var route = gestures.scroll
-        let outcome = route.route(phase: phase, momentum: momentum) { scrollHandler(at: p) }
-        gestures.scroll = route
-        switch outcome {
+        switch gestures.scroll.route(phase: phase, momentum: momentum, find: { scrollHandler(at: p) }) {
         case .passes: return false
         case .swallowed: return true
-        case let .delivers(delivery): return deliverScroll(delivery, at: p, dx: dx, dy: dy, timestamp: timestamp, precise: precise, modifiers: modifiers, inverted: inverted)
+        case let .delivers(delivery): return deliverScroll(to: delivery.element, at: p, dx: dx, dy: dy, timestamp: timestamp, precise: precise, phase: delivery.phase, momentum: delivery.momentum, modifiers: modifiers, inverted: inverted)
         }
     }
 
+    func routeScroll(at p: CGPoint, phase: LoomEventPhase, dx: CGFloat, dy: CGFloat, timestamp: TimeInterval, precise: Bool, modifiers: LoomModifierFlags, find: () -> Element?) -> Element? {
+        guard case let .delivers(delivery) = gestures.scroll.route(phase: phase, momentum: [], find: find),
+              deliverScroll(to: delivery.element, at: p, dx: dx, dy: dy, timestamp: timestamp, precise: precise, phase: delivery.phase, momentum: delivery.momentum, modifiers: modifiers) else { return nil }
+        return delivery.element
+    }
+
     func scrollHandler(at p: CGPoint) -> Element? {
-        guard let e = hit(runtime.root, p, { $0.style.onScroll != nil && !$0.style.disabled })?.0 else { return nil }
-        if e.style.yieldsToControls, controlAbove(e, at: p, scrollOnly: true) { return nil }
+        guard let e = hit(runtime.root, p, { $0.style.onScroll != nil && !$0.style.disabled })?.0, !yields(e, at: p, scrollOnly: true) else { return nil }
         return e
     }
 
@@ -211,14 +214,15 @@ package extension LoomGestureHost {
         gestures.magnifyResolved = false
         gestures.rotateResolved = false
         guard let e = target else { return }
-        _ = deliverScroll(LoomScrollRoute.Delivery(element: e, phase: "cancelled", momentum: ""), at: gestures.scrollPoint, dx: 0, dy: 0, timestamp: ProcessInfo.processInfo.systemUptime, precise: true, modifiers: [])
+        _ = deliverScroll(to: e, at: gestures.scrollPoint, dx: 0, dy: 0, timestamp: ProcessInfo.processInfo.systemUptime, precise: true, phase: "cancelled", modifiers: [])
     }
 
-    private func deliverScroll(_ delivery: LoomScrollRoute.Delivery, at p: CGPoint, dx: CGFloat, dy: CGFloat, timestamp: TimeInterval, precise: Bool, modifiers: LoomModifierFlags, inverted: Bool = false) -> Bool {
-        let e = delivery.element
-        guard let action = e.style.onScroll else { return false }
+    func deliverScroll(to e: Element, at p: CGPoint, dx: CGFloat, dy: CGFloat, timestamp: TimeInterval, precise: Bool, phase: String = "", momentum: String = "", modifiers: LoomModifierFlags, inverted: Bool = false) -> Bool {
+        guard LoomFocusTraversal.isVisible(e, in: runtime, forTab: false), !e.style.disabled,
+              let action = e.style.onScroll, let raw = pointInElement(p, of: e) else { return false }
+        let local = CGPoint(x: logicalX(raw.x, in: e), y: raw.y)
         tracksPointer = true
-        runtime.perform(action: action, on: e, arguments: LoomScrollRoute.arguments(for: e, dx: Double(dx), dy: Double(dy), at: localPoint(p, in: e), phase: delivery.phase, momentum: delivery.momentum, time: timestamp, precise: precise, modifiers: modifiers.names, inverted: inverted))
+        runtime.perform(action: action, on: e, arguments: LoomScrollRoute.arguments(for: e, dx: Double(dx), dy: Double(dy), at: local, phase: phase, momentum: momentum, time: timestamp, precise: precise, modifiers: modifiers.names, inverted: inverted))
         updateNow()
         tracksPointer = false
         return true

@@ -19,7 +19,8 @@ final class FlightTests: XCTestCase {
             window.close()
         }
         windows = []
-        LoomFlights.reduceMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+        LoomStandardLibrary.reduceMotionOverride = nil
+        LoomFlights.reduceMotion = LoomFlights.defaultReduceMotion
     }
 
     private func view(_ source: String, frame: NSRect, in content: NSView) throws -> LoomView {
@@ -148,6 +149,11 @@ final class FlightTests: XCTestCase {
         LoomFlights.reduceMotion = { true }
         XCTAssertFalse(input.launchFlight("send"))
         XCTAssertFalse(input.launchFlight("missing"))
+        LoomFlights.reduceMotion = LoomFlights.defaultReduceMotion
+        LoomStandardLibrary.reduceMotionOverride = true
+        XCTAssertFalse(input.launchFlight("send"))
+        LoomStandardLibrary.reduceMotionOverride = false
+        XCTAssertTrue(input.launchFlight("send"))
     }
 
     func testGhostImageNameDrawsTheSnapshot() throws {

@@ -16,18 +16,62 @@ public enum LoomPinchRule {
     }
 }
 
+public struct LoomViewSwipe {
+    public static func takes(_ e: Element) -> Bool { e.style.onSwipe != nil && !e.style.disabled }
+
+    public static func direction(for dx: CGFloat, rightToLeft: Bool) -> Int { (dx > 0) != rightToLeft ? -1 : 1 }
+
+    public static func triggered(_ e: Element, dx: CGFloat) -> (action: Int32, direction: Int)? {
+        guard abs(dx) > 50, !e.style.disabled, let action = e.style.onSwipe else { return nil }
+        return (action, direction(for: dx, rightToLeft: e.rightToLeft))
+    }
+
+    public private(set) weak var target: Element?
+    public private(set) var deltaX: CGFloat = 0
+
+    public init() {}
+
+    public mutating func wheel(phase: LoomEventPhase, dx: CGFloat, dy: CGFloat, hit: () -> Element?) -> (consumed: Bool, fired: (Element, Int32, Int)?) {
+        switch phase {
+        case .began:
+            deltaX = 0
+            target = abs(dy) > abs(dx) ? nil : hit()
+            return (target != nil && dy == 0, nil)
+        case .changed:
+            guard target != nil else { return (false, nil) }
+            if deltaX == 0, abs(dy) > abs(dx) { target = nil; return (false, nil) }
+            deltaX += dx
+            return (deltaX != 0, nil)
+        case .ended:
+            guard let e = target else { return (false, nil) }
+            let dx = deltaX
+            reset()
+            return (true, Self.triggered(e, dx: dx).map { (e, $0.action, $0.direction) })
+        case .cancelled:
+            reset()
+            return (false, nil)
+        default:
+            return (false, nil)
+        }
+    }
+
+    public mutating func reset() { target = nil; deltaX = 0 }
+}
+
 package extension LoomGestureHost {
     func activePointerTarget(_ handles: (Element) -> Bool) -> Element? {
         var drag = gestures.drag
-        for candidate in [drag?.target.current(in: runtime), currentPressElement()] {
-            if let e = candidate, !e.style.disabled, handles(e) { return e }
+        let dragged = drag?.target.follow(in: runtime)
+        gestures.drag = drag
+        for candidate in [dragged, currentPressElement()] {
+            if let e = candidate, !e.style.disabled, !isBusy(e), handles(e) { return e }
         }
         return nil
     }
 
     func currentPressElement() -> Element? {
         guard var press = gestures.press else { return nil }
-        let e = press.current(in: runtime)
+        let e = press.follow(in: runtime)
         gestures.press = press
         return e
     }

@@ -3,9 +3,8 @@ import LoomCore
 
 extension LoomView {
     public func scroll(_ e: Element, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing explicitTiming: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) {
-        let maxY = LoomScrollNavigationPlan.maxOffset(contentHeight: e.contentSize.height, viewportHeight: e.frame.height)
-        let target = LoomScrollNavigationPlan.clampedTarget(y, maxOffset: maxY)
-        if LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(animated: animated, overscrollY: e.overscrollY, currentOffset: e.scrollOffset.y, target: target, maxOffset: maxY) {
+        let target = LoomScrollNavigationPlan.clampedTarget(y, maxOffset: e.maxScrollOffset)
+        if LoomScrollNavigationPlan.shouldIgnoreUnanimatedOverscroll(for: e, animated: animated, target: target) {
             completion?(true)
             return
         }
@@ -32,19 +31,9 @@ extension LoomView {
             completion?(true)
             return
         }
-        let viewport = e.frame.height
-        let presented = old + layer.residualOffsetY()
-        let plan = LoomScrollNavigationPlan.plan(
-            oldOffset: old,
-            presentedOffset: presented,
-            target: target,
-            viewportHeight: viewport,
-            maxOffset: maxY,
-            replacing: layer.activeNavigation != nil,
-            contentPositionY: layer.content.position.y,
-            duration: duration,
-            now: layer.localTime
-        )
+        let viewport = e.frame.height, presented = old + layer.residualOffsetY()
+        let plan = LoomScrollNavigationPlan.plan(for: e, from: old, presented: presented, to: target, replacing: layer.activeNavigation != nil,
+                                                 contentPositionY: layer.content.position.y, duration: duration, now: layer.localTime)
         if plan.resetsResiduals {
             layer.cancelReveal()
             layer.dropResiduals()
@@ -96,14 +85,5 @@ extension LoomView {
         }
         let position = layer.content.presentation()?.position ?? layer.content.position
         return CGPoint(x: -position.x, y: -position.y)
-    }
-
-    @discardableResult
-    public func addScrollObserver(strips: Bool = false, _ observer: @escaping (Element) -> Void) -> Int {
-        LoomScrollObserverRegistry.add(nextId: &nextScrollObserver, observers: &scrollObservers, strips: strips, observer: observer)
-    }
-
-    public func removeScrollObserver(_ id: Int) {
-        LoomScrollObserverRegistry.remove(id: id, from: &scrollObservers)
     }
 }

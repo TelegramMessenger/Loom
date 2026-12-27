@@ -94,8 +94,11 @@ final class TokenList {
 
     var kept: [Token] { removed.isEmpty ? tokens : tokens.filter { !removed.contains($0.part) } }
 
-    func key(_ name: String, selected: Bool, typed: Bool) -> LoomTokenStep.Key? {
-        if name == (mirrored ? "right" : "left") { return selected || !mirrored || !typed ? .left : nil }
+    func key(_ name: String, selected: Bool, text: String) -> LoomTokenStep.Key? {
+        if name == (mirrored ? "right" : "left") {
+            if selected || text.isEmpty { return .left }
+            return mirrored || LoomTextDirection.startsRightToLeft(text) ? nil : .left
+        }
         if name == (mirrored ? "left" : "right") { return .right }
         return ["backspace": .deleteBackward, "enter": .insertNewline][name]
     }

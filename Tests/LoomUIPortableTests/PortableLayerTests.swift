@@ -6,7 +6,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableLayerTests: XCTestCase {
+final class PortableLayerTests: HeldMotionTestCase {
     private final class Sticker: LoomHostedArtwork {
         var events: [String] = []
         override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { events.append("arrange \(Int(size.width))") }
@@ -151,6 +151,26 @@ final class PortableLayerTests: XCTestCase {
         XCTAssertEqual(order(host, names), "|zCwBx")
         views[1].layer?.zPosition = -1
         XCTAssertEqual(order(host, names), "|BzCwx")
+    }
+
+    func testHostedLayerZPositionOrdersPaintedPartsAndSubviews() {
+        let host = LoomView(document: try! LoomCompiler.compile("Spacer()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        let back = SimpleLayer(), front = SimpleLayer(), middle = LoomHostView()
+        back.zPosition = -1
+        front.zPosition = 2
+        let backView = LoomLayerView(back), frontView = LoomLayerView(front)
+        host.addSubview(frontView)
+        host.addSubview(middle)
+        host.addSubview(backView)
+        XCTAssertEqual(host.paintedSubviews.map(ObjectIdentifier.init), [backView, middle, frontView].map(ObjectIdentifier.init))
+        let overlay = SimpleLayer()
+        host.layer?.addSublayer(overlay)
+        let over = host.paintedParts.over
+        XCTAssertEqual(over.map(\.zPosition), [-1, 0, 0, 2])
+        XCTAssertEqual(over.compactMap { part -> ObjectIdentifier? in
+            if case let .view(view) = part { return ObjectIdentifier(view) }
+            return nil
+        }, [backView, middle, frontView].map(ObjectIdentifier.init))
     }
 
     func testALayerUnderADocumentIsPaintedBeforeIt() throws {
@@ -405,21 +425,17 @@ final class PortableLayerTests: XCTestCase {
     }
 
     func testALayerMovesAndFadesTogether() {
-        var now = max(LoomHostClock.now, LoomHostMotion.latest), finished = 0
-        LoomHostMotion.now = { now }
-        defer { LoomHostMotion.now = { LoomHostClock.now } }
+        var finished = 0
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
         (layer.frame.origin.x, layer.opacity) = (100, 0)
         layer.apply(.named("linear", 1), keyPath: "position", from: CGPoint(x: -100, y: 0), to: CGPoint.zero, additive: true) { if $0 { finished += 1 } }
         layer.animateAlpha(from: 1, to: 0, duration: 1, timingFunction: .linear) { if $0 { finished += 1 } }
         XCTAssertEqual(layer.frame.minX, 100)
         XCTAssertEqual(layer.shownFrame.minX, 0, accuracy: 0.01)
-        now += 0.5
-        LoomHostMotion.advance(to: now)
+        pass(0.5)
         XCTAssertEqual(layer.shownFrame.minX, 50, accuracy: 1)
         XCTAssertEqual(layer.shownOpacity, 0.5, accuracy: 0.02)
-        now += 1
-        LoomHostMotion.advance(to: now)
+        pass(1)
         XCTAssertEqual(layer.shownFrame.minX, 100)
         XCTAssertEqual(layer.shownOpacity, 0)
         XCTAssertEqual(finished, 2)

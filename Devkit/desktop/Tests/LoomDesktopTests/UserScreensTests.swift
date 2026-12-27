@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -12,7 +11,7 @@ final class UserScreensTests: XCTestCase {
     private let prelude = "let pageInset = 20\ncomponent Title(text) { Text(text).font(size: 14) }"
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("user-screens-" + UUID().uuidString)
+        root = try temporaryFolder()
         try write("screens/prelude.loom", prelude)
         try write("screens/page.loom", "state count = 1\nVStack { Title(text: \"Page\").id(\"title\")\nText(\"\\(pageInset)\").id(\"inset\") }")
         try write("screens/pay.loom", "meta sensitive = true\nText(\"\\(pageInset)\").id(\"inset\")")
@@ -20,9 +19,8 @@ final class UserScreensTests: XCTestCase {
         Log.record = { self.notes.append($0) }
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() {
         Log.record = nil
-        try FileManager.default.removeItem(at: root)
     }
 
     private func write(_ path: String, _ source: String) throws {
@@ -290,4 +288,3 @@ final class UserScreensTests: XCTestCase {
         XCTAssertThrowsError(try Options([root.appendingPathComponent("screens/page.loom").path, "--overrides", root.appendingPathComponent("none").path]))
     }
 }
-#endif

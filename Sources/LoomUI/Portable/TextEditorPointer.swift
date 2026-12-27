@@ -98,15 +98,12 @@ extension LoomTextEditor {
         guard outside else { return stopAutoscrolling() }
         autoscrollEvent = event
         guard autoscrollTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            guard let self, self.viewport != nil, let event = self.autoscrollEvent, self.dragOrigin != nil else {
-                self?.stopAutoscrolling()
-                return
+        autoscrollTimer = startTimer(interval: 0.05) { editor in
+            guard editor.viewport != nil, let event = editor.autoscrollEvent, editor.dragOrigin != nil else {
+                return editor.stopAutoscrolling()
             }
-            _ = self.press(event, at: self.location(of: event))
+            _ = editor.press(event, at: editor.location(of: event))
         }
-        RunLoop.main.add(timer, forMode: .common)
-        autoscrollTimer = timer
     }
 
     func setFocused(_ value: Bool) {

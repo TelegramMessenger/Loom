@@ -3,10 +3,6 @@ protocol SpellingSearch {
 }
 
 extension LoomSpellingDictionary {
-    func each(_ word: [UInt16], _ range: Range<Int>, _ left: inout Int, _ search: inout some SpellingSearch) -> Bool {
-        each(word, range, hash: SpellingHash(word, range), &left, &search)
-    }
-
     func each(_ word: [UInt16], _ range: Range<Int>, hash: SpellingHash, _ left: inout Int, _ search: inout some SpellingSearch) -> Bool {
         guard spend(1 + range.count / 8, &left) else { return false }
         var steps = 0
@@ -174,7 +170,7 @@ extension LoomSpellingDictionary {
         return result
     }
 
-    private func spend(_ steps: Int, _ left: inout Int) -> Bool {
+    func spend(_ steps: Int, _ left: inout Int) -> Bool {
         left = max(0, left - steps)
         return left > 0
     }

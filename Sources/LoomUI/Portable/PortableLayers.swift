@@ -105,20 +105,8 @@ open class SimpleLayer: LoomHostLayer {
     private weak var masked: SimpleLayer?
     public var borderWidth: CGFloat = 0 { didSet { if borderWidth != oldValue { changed() } } }
     public var borderColor: LoomColor? = .black { didSet { changed() } }
-    public var magnificationFilter = LoomLayerFilter.linear {
-        didSet {
-            guard magnificationFilter != oldValue else { return }
-            enlarged = nil
-            changed()
-        }
-    }
-    public var minificationFilter = LoomLayerFilter.linear {
-        didSet {
-            guard minificationFilter != oldValue else { return }
-            enlarged = nil
-            changed()
-        }
-    }
+    public var magnificationFilter = LoomLayerFilter.linear { didSet { if magnificationFilter != oldValue { filterChanged() } } }
+    public var minificationFilter = LoomLayerFilter.linear { didSet { if minificationFilter != oldValue { filterChanged() } } }
     public var isGeometryFlipped = false { didSet { if isGeometryFlipped != oldValue { changed() } } }
     public var autoresizingMask: LoomLayerAutoresizingMask = []
     public var actions: [String: Any]?
@@ -229,6 +217,11 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     public var paintedFill: LoomColor? { stencil == nil ? shownBackground : nil }
+
+    private func filterChanged() {
+        enlarged = nil
+        changed()
+    }
 
     func filter(for picture: LoomPixelImage, across pixels: CGFloat) -> LoomLayerFilter {
         CGFloat(picture.width) > pixels ? minificationFilter : magnificationFilter
@@ -473,7 +466,9 @@ open class SimpleLayer: LoomHostLayer {
     func resizeSublayers(from previous: CGSize) {
         let change = CGSize(width: bounds.width - previous.width, height: bounds.height - previous.height)
         for layer in sublayers ?? [] where !layer.autoresizingMask.isEmpty {
-            layer.frame = LoomHostView.resized(layer.frame, by: change, layer.autoresizingMask, across: [.layerMinXMargin, .layerWidthSizable, .layerMaxXMargin], down: [.layerMinYMargin, .layerHeightSizable, .layerMaxYMargin])
+            layer.frame = layer.frame.resized(by: change, mask: layer.autoresizingMask,
+                                              horizontal: (.layerMinXMargin, .layerWidthSizable, .layerMaxXMargin),
+                                              vertical: (.layerMinYMargin, .layerHeightSizable, .layerMaxYMargin))
         }
     }
 
@@ -550,15 +545,7 @@ public final class LoomLayerHostRootLayer: SimpleLayer {
 }
 
 open class LoomDocumentLayer: SimpleLayer {
-    public var host: LoomLayerHost? {
-        didSet {
-            guard host !== oldValue else { return }
-            oldValue?.layer.removeFromSuperlayer()
-            guard let host else { return }
-            host.scale = contentsScale
-            addSublayer(host.layer)
-        }
-    }
+    public var host: LoomLayerHost? { didSet { replaceHost(oldValue) } }
 
     open override var contentsScale: CGFloat {
         didSet { host?.scale = contentsScale }
@@ -572,7 +559,7 @@ public final class LoomLayerHost {
     public var onUpdate: (() -> Void)?
     public var onIntrinsicSizeChange: ((CGSize) -> Void)?
     public private(set) var intrinsicSize = CGSize.zero
-    public let foreground = LoomPlaneLayer.make()
+    public let foreground: SimpleLayer = LoomPlaneLayer.make()
     weak var foregroundSlot: LoomLayerHostSlot?
     weak var contentSlot: LoomLayerHostSlot?
     private var arranging = false
@@ -588,6 +575,7 @@ public final class LoomLayerHost {
         view.playsHostedLayers = false
         view.hostedLayers = layers
         layer.host = self
+        (foreground as? LoomPlaneLayer)?.host = self
         view.documentLayer = layer
         layer.anchorPoint = .zero
         layer.bounds.size = size
@@ -646,19 +634,11 @@ public final class LoomLayerHost {
         set { view.playsHostedLayers = newValue }
     }
 
-    public func startSources() { runtime.activateSources() }
-    public func publish(_ name: String, _ value: Value) { runtime.publish(name, value) }
-    public func set(_ name: String, _ value: Value) { runtime.set(name, value) }
-    public func value(of name: String) -> Value? { runtime.value(of: name) }
-
-    @discardableResult
-    public func handle(_ name: String, _ arguments: [Value] = []) -> Bool { runtime.handle(name, arguments) }
-
     public func updateNow() { view.updateNow() }
 
     public func fittingSize(for proposal: CGSize = CGSize(width: CGFloat.infinity, height: .infinity)) -> CGSize {
         view.updateIfPending()
-        return LoomHostedDocumentCycle.fitted(layoutEngine.size(runtime.root, proposal))
+        return measure(proposal)
     }
 
     public func element(id: String) -> Element? { view.element(id: id) }
@@ -682,7 +662,7 @@ public final class LoomLayerHost {
     private func documentDidUpdate() {
         guard !arranging else { return }
         arranging = true
-        let measured = LoomHostedDocumentCycle.fitted(layoutEngine.size(runtime.root, CGSize(width: fittingWidth ?? .infinity, height: .infinity)))
+        let measured = measure()
         if sizesToFit { layer.bounds.size = measured }
         view.frame.size = layer.bounds.size
         arranging = false
@@ -694,9 +674,10 @@ public final class LoomLayerHost {
     }
 }
 
-enum LoomPlaneLayer {
+public final class LoomPlaneLayer: SimpleLayer {
+    public internal(set) weak var host: LoomLayerHost?
     static func make() -> SimpleLayer {
-        let layer = SimpleLayer()
+        let layer = LoomPlaneLayer()
         layer.anchorPoint = .zero
         return layer
     }
@@ -707,27 +688,33 @@ extension LoomCurve {
 }
 
 open class LoomLayerSlot {
+    private final class Place {
+        var resized: ((CGSize) -> Void)?, moved: ((Bool) -> Void)?
+        var size = CGSize.zero
+        weak var window: LoomViewWindow?
+        let observations = LoomHostObservations()
+    }
+
     public let view: LoomHostView
-    public var onResize: ((CGSize) -> Void)?
-    public var onMove: ((Bool) -> Void)?
-    private weak var lastWindow: LoomViewWindow?
-    private var size: CGSize
-    private let observations = LoomHostObservations()
+    private let place = Place()
+    public var onResize: ((CGSize) -> Void)? { get { place.resized } set { place.resized = newValue } }
+    public var onMove: ((Bool) -> Void)? { get { place.moved } set { place.moved = newValue } }
 
     public init(content: LoomHostView? = nil, flipped: Bool = true, interactive: Bool = false) {
         view = content ?? LoomHostView(frame: .zero)
-        size = view.frame.size
         view.isEventLess = !interactive
-        observations.watch(LoomHostView.frameDidChangeNotification, of: view) { [weak self] in
-            guard let self, self.size != self.view.frame.size else { return }
-            self.size = self.view.frame.size
-            self.onResize?(self.size)
+        view.layerSlotPlace = place
+        place.size = view.frame.size
+        place.observations.watch(LoomHostView.frameDidChangeNotification, of: view) { [weak place, weak view] in
+            guard let place, let size = view?.frame.size, place.size != size else { return }
+            place.size = size
+            place.resized?(size)
         }
-        observations.watch(LoomHostView.didMoveToWindowNotification, of: view) { [weak self] in
-            guard let self else { return }
-            let changed = self.lastWindow !== self.view.window
-            self.lastWindow = self.view.window
-            self.onMove?(changed)
+        place.observations.watch(LoomHostView.didMoveToWindowNotification, of: view) { [weak place, weak view] in
+            guard let place, let view else { return }
+            let changed = place.window !== view.window
+            place.window = view.window
+            place.moved?(changed)
         }
     }
 }

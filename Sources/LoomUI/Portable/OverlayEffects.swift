@@ -109,3 +109,20 @@ extension LoomView {
               let plan = OverlayEffectPlan.fly(from: start, to: target, options), runOverlayEffect(name, plan, then: then) else { then(); return }
     }
 }
+
+public extension LoomParabola {
+    @discardableResult
+    static func animate(_ layer: LoomPlatformLayer, fromPoint: CGPoint, toPoint: CGPoint, in window: LoomHostWindow, completion: ((Bool) -> Void)? = nil, duration: Double = 0.2) -> LoomPresentationHost {
+        let overlay = LoomPresentationHost(frame: CGRect(origin: .zero, size: window.frame.size))
+        (window as? LoomPlatformWindow)?.contentView?.addSubview(overlay)
+        let from = overlay.convert(fromPoint, from: nil)
+        let to = overlay.convert(toPoint, from: nil)
+        layer.removeFromSuperlayer()
+        layer.frame.origin = CGPoint(x: to.x - layer.frame.width / 2, y: to.y - layer.frame.height / 2)
+        overlay.layer?.addSublayer(layer)
+        animate(layer, from: from, to: to, duration: duration) { [weak overlay] completed in
+            finishOverlay(overlay, completed: completed, completion: completion)
+        }
+        return overlay
+    }
+}

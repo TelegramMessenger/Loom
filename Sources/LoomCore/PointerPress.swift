@@ -14,8 +14,25 @@ public struct LoomPointerPress {
         travel = LoomPressTravel(from: start)
     }
 
+    public static func takesHold(_ element: Element) -> Bool {
+        element.kind == .toggle || LoomPressFeedback.applies(to: element)
+    }
+
+    public static func keepsDoubleClick(_ element: Element) -> Bool {
+        element.kind == .textField || element.kind.isFieldInput
+            || [.segments, .stepSlider, .chart, .chartPreview, .chartLegend].contains(element.kind)
+    }
+
+    public static func canActivate(_ element: Element, isBusy: Bool) -> Bool {
+        !(element.kind == .button && element.style.disabled) && !isBusy
+    }
+
+    public static func holdAction(of element: Element) -> Int32? {
+        takesHold(element) && !element.style.disabled ? element.style.onLongPress : nil
+    }
+
     public static func holdDelay(of element: Element, otherwise delay: Double = holdDelay) -> Double? {
-        element.style.onLongPress == nil || element.style.disabled ? nil : element.style.longPressDelay ?? delay
+        holdAction(of: element) != nil ? element.style.longPressDelay ?? delay : nil
     }
 
     public var isDrag: Bool { travel.isDrag }
@@ -29,7 +46,7 @@ public struct LoomPointerPress {
     }
 
     public mutating func hold(_ element: Element, isBusy: Bool, isShown: Bool = true) -> Int32? {
-        guard !isHeld, !isDrag, isShown, !isBusy, !element.style.disabled, let action = element.style.onLongPress else { return nil }
+        guard !isHeld, !isDrag, isShown, !isBusy, let action = Self.holdAction(of: element) else { return nil }
         isHeld = true
         return action
     }

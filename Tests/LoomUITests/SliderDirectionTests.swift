@@ -4,23 +4,8 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class SliderDirectionTests: LoomUITestCase {
-    private var savedLens: (() -> Bool)?
-    private var savedReduceMotion: (() -> Bool)?
-
-    override func setUp() {
-        super.setUp()
-        savedLens = LoomControlLens.enabled
-        savedReduceMotion = LoomStepSliderMotion.reduceMotion
-        LoomStepSliderMotion.reduceMotion = { true }
-        LoomControlLens.enabled = { false }
-    }
-
-    override func tearDown() {
-        if let savedLens { LoomControlLens.enabled = savedLens }
-        if let savedReduceMotion { LoomStepSliderMotion.reduceMotion = savedReduceMotion }
-        super.tearDown()
-    }
+final class SliderDirectionTests: StepSliderTestCase {
+    override var reducesMotion: Bool { true }
 
     private func view(_ source: String, rtl: Bool) throws -> LoomView {
         let view = try loomView(source, width: 400, height: 200, encoded: true)
@@ -176,12 +161,12 @@ final class SliderDirectionTests: LoomUITestCase {
         let layer = try XCTUnwrap(view.element(id: "slider")?.renderObject as? StepSliderLayer)
         let superlayer = try XCTUnwrap(layer.superlayer)
         let line = layer.convert(layer.accentLine.frame, to: superlayer)
-        XCTAssertEqual(line.minX - layer.frame.minX, 20, accuracy: 0.001)
-        XCTAssertEqual(layer.frame.maxX - line.maxX, 60, accuracy: 0.001)
+        XCTAssertEqual(line.minX - layer.frame.minX, 36, accuracy: 0.001)
+        XCTAssertEqual(layer.frame.maxX - line.maxX, 76, accuracy: 0.001)
     }
 }
 
-final class ControlPaddingTests: LoomUITestCase {
+final class ControlPaddingTests: StepSliderTestCase {
     private func view(_ source: String, rtl: Bool = false) throws -> LoomView {
         let view = try loomView(source, width: 400, height: 500)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }

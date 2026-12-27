@@ -1,9 +1,13 @@
 #![cfg(target_os = "linux")]
 use serde_json::{Value, json};
 use std::{
+    fs::{self, Permissions},
     io::{Read, Write},
     net::TcpListener,
-    os::{fd::OwnedFd, unix::net::UnixStream},
+    os::{
+        fd::OwnedFd,
+        unix::{fs::PermissionsExt, net::UnixStream},
+    },
     process::{Child, Command, Stdio},
     thread,
     time::Duration,
@@ -32,6 +36,12 @@ const FORM: &str = "<body style='margin:0;font:16px monospace;background:#123'>\
 <input id=pass type=password style='position:absolute;left:0;top:200px'>\
 <iframe id=inner src='app://site/form-frame' style='position:absolute;left:30px;top:300px;border:0'></iframe>";
 
+const CLIPBOARD: &str = "<body style='margin:0'><script>const tell = body => window.webkit.messageHandlers.app.postMessage(body)</script>\
+<button style='position:absolute;left:0;top:0;width:100px;height:40px' onclick=\"navigator.clipboard.readText().then(read => tell({read}), error => tell({read: error.name}))\">paste</button>\
+<button style='position:absolute;left:0;top:40px;width:100px;height:40px' onclick=\"navigator.clipboard.writeText('address').then(() => tell('written'))\">copy</button>\
+<input id=old value=older style='position:absolute;left:0;top:120px'>\
+<button style='position:absolute;left:0;top:80px;width:100px;height:40px' onclick=\"old.select(); document.execCommand('copy'); tell('written')\">old</button>";
+
 impl Engine {
     fn start(mut open: Value) -> Self {
         let (stream, other) = UnixStream::pair().unwrap();
@@ -40,7 +50,9 @@ impl Engine {
         let mut engine = Self { child, stream, seen: Vec::new(), size: (0, 0), pixels: Vec::new(), refused: "refused" };
         engine.until("ready");
         for (name, value) in [("do", json!("open")), ("message", json!("app")), ("store", json!("private")), ("schemes", json!(["app"]))] {
-            open[name] = value;
+            if open[name].is_null() {
+                open[name] = value;
+            }
         }
         engine.send(open);
         engine.send(json!({"do": "size", "width": 200, "height": 160, "scale": 1}));
@@ -90,9 +102,25 @@ impl Engine {
             if event["event"] == "resource" {
                 let url = event["url"].as_str().unwrap();
                 let frame = url.strip_prefix("app://site/frame-").map(|kind| format!("<body style='margin:0'><iframe src='go-{kind}' style='border:0'></iframe>"));
+                let asks = url.split_once("/asks-").and_then(|(_, how)| how.split_once('-')).map(|(kind, how)| {
+                    let act = match how {
+                        "script" => "location.href = to",
+                        "link" => "document.links[0].click()",
+                        "loose" => "Object.assign(document.createElement('a'), {href: to}).click()",
+                        "event" => "Object.assign(document.createElement('a'), {href: to}).dispatchEvent(new MouseEvent('click'))",
+                        "form" => "document.forms[0].submit()",
+                        "blank" => "document.forms[1].submit()",
+                        "window" => "window.open(to)",
+                        _ => "0",
+                    };
+                    format!("<body style='margin:0'><a href='{kind}://x' style='position:absolute;width:100px;height:40px'>a</a><form action='{kind}://x'></form><form action='{kind}://x' target=_blank></form>\
+<script>const to = '{kind}://x'; setTimeout(() => {act}, 50); setTimeout(() => window.webkit.messageHandlers.app.postMessage('over'), 400)</script>")
+                });
+                let shows = url.strip_prefix("app://site/shows-").map(|how| format!("<iframe src='app://advert/asks-{how}' style='position:absolute;left:0;top:0;border:0'></iframe>"));
                 let body = match url {
                     "app://site/first" => PAGE,
                     "app://site/form" => FORM,
+                    "app://site/clipboard" | "app://other/clipboard" => CLIPBOARD,
                     "app://site/form-frame" => "<body style='margin:0'><input style='position:absolute;left:20px;top:10px;width:80px;height:20px;padding:0;border:0'>",
                     "app://site/second" => "<title>Second</title>two",
                     "app://site/go-link" => "<body style='margin:0'><a href='second' style='position:absolute;width:100px;height:40px'>a</a>",
@@ -101,7 +129,7 @@ impl Engine {
                     "app://site/go-get" => "<body style='margin:0'><form action=second><button style='position:absolute;width:100px;height:40px'>b</button></form>",
                     "app://site/go-post" => "<body style='margin:0'><form action=second method=post><button style='position:absolute;width:100px;height:40px'>b</button></form>",
                     "app://site/frame" => "<script>window.webkit.messageHandlers.app.postMessage({from:'frame'})</script>",
-                    _ => frame.as_deref().unwrap_or_default(),
+                    _ => frame.as_deref().or(asks.as_deref()).or(shows.as_deref()).unwrap_or_default(),
                 };
                 let answer = json!({"status": 200, "headers": {"Content-Type": "text/html"}, "body": glib::base64_encode(body.as_bytes()).as_str()});
                 self.send(json!({"do": "answer", "question": event["question"], "value": answer}));
@@ -196,6 +224,19 @@ fn a_frame_in_a_sandbox_has_no_origin() {
 }
 
 #[test]
+fn only_the_user_can_open_the_folder_of_the_pages() {
+    let folder = std::env::temp_dir().join(format!("loom-pages-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
+    let mut engine = Engine::start(json!({"folder": folder, "store": "shared"}));
+    engine.load("app://site/second");
+    let modes = [folder.clone(), folder.join("shared")].map(|path| fs::metadata(path).unwrap().permissions().mode() & 0o777);
+    drop(engine);
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(modes, [0o700; 2]);
+}
+
+#[test]
 fn loads_links_and_history_come_in_order() {
     let mut engine = Engine::start(json!({}));
     engine.load("app://site/first");
@@ -272,6 +313,14 @@ fn a_page_tells_when_an_element_fills_the_screen() {
 }
 
 #[test]
+fn a_page_loads_its_sounds_and_films() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/second");
+    let loads = "for (const kind of ['audio', 'video']) await new Promise(done => Object.assign(document.createElement(kind), { onloadstart: done, src: 'data:,' })); return true";
+    assert_eq!(engine.call(loads, json!({}), false)["value"], true);
+}
+
+#[test]
 fn dialogs_and_windows_are_asked_for() {
     let mut engine = Engine::start(json!({}));
     engine.load("app://site/second");
@@ -299,6 +348,7 @@ fn serve() -> u16 {
                 let (status, headers) = match request.split(' ').nth(1) {
                     Some("/moved") => ("302 Found", "Location: /page\r\n"),
                     Some("/lost") => ("302 Found", "Location: /refused\r\n"),
+                    Some("/app") => ("302 Found", "Location: tg://x\r\n"),
                     Some("/file") => ("200 OK", "Content-Type: application/zip\r\n"),
                     Some("/slow") => {
                         thread::sleep(Duration::from_secs(30));
@@ -311,6 +361,66 @@ fn serve() -> u16 {
         }
     });
     port
+}
+
+#[test]
+fn only_the_first_page_is_told_where_it_stands() {
+    let url = format!("http://127.0.0.1:{}/page", serve());
+    let mut engine = Engine::start(json!({}));
+    for (referrer, seen) in [(json!("https://film.test"), "https://film.test"), (json!(""), ""), (Value::Null, "")] {
+        engine.send(json!({"do": "load", "url": url, "referrer": referrer}));
+        engine.until("finished");
+        assert_eq!(engine.call("return document.referrer", json!({}), false)["value"], seen);
+        engine.send(json!({"do": "run", "script": "location.href = '/next'", "call": 1}));
+        engine.until("finished");
+        assert_eq!(engine.call("return document.referrer", json!({}), false)["value"], url.as_str());
+    }
+}
+
+fn leaves(event: &Value) -> bool {
+    let address = event["url"].as_str().unwrap_or_default();
+    address.contains("://x") && (event["event"] == "window" || event["event"] == "decide" && (event["link"] == true || address.starts_with("tg:")))
+}
+
+#[test]
+fn a_frame_opens_nothing_outside_the_page_by_itself() {
+    let mut engine = Engine::start(json!({}));
+    engine.refused = "://x";
+    let opened = |engine: &mut Engine| engine.seen.drain(..).any(|event| leaves(&event));
+    for by_key in [false, true] {
+        engine.send(json!({"do": "load", "url": "app://site/shows-https-nothing"}));
+        engine.wait(|event| event["body"] == "over");
+        if by_key {
+            engine.send(json!({"do": "focus", "value": true}));
+            for key in ["tab", "enter"] {
+                for down in [true, false] {
+                    engine.send(json!({"do": "key", "key": key, "down": down}));
+                }
+            }
+        } else {
+            engine.click(50, 20);
+        }
+        engine.wait(leaves);
+        engine.seen.clear();
+    }
+    for kind in ["tg", "https"] {
+        for how in ["script", "link", "loose", "event", "form", "blank", "window"] {
+            for page in ["asks", "shows"] {
+                engine.refused = if how == "blank" { "refused" } else { "://x" };
+                engine.send(json!({"do": "load", "url": format!("app://site/{page}-{kind}-{how}")}));
+                engine.wait(|event| event["body"] == "over");
+                assert_eq!(opened(&mut engine), page == "asks" && (kind == "tg" || !["script", "form"].contains(&how)), "{page}-{kind}-{how}");
+            }
+        }
+    }
+    let port = serve();
+    engine.load(&format!("http://127.0.0.1:{port}/page"));
+    let frame = "document.body.append(Object.assign(document.createElement('iframe'), {src})); await new Promise(done => setTimeout(done, 400))";
+    engine.call(frame, json!({"src": format!("http://localhost:{port}/app")}), false);
+    assert!(!opened(&mut engine), "a frame that is sent on");
+    engine.send(json!({"do": "run", "script": "location.href = '/app'", "call": 1}));
+    engine.until("failed");
+    assert!(opened(&mut engine), "a page that is sent on");
 }
 
 #[test]
@@ -377,6 +487,39 @@ fn without_the_sandbox_no_page_opens() {
         assert!(told.is_empty(), "{name}");
         assert!(!child.wait().unwrap().success(), "{name}");
     }
+}
+
+#[test]
+fn a_page_pastes_only_after_the_person_agrees() {
+    let mut other = Engine::start(json!({}));
+    other.load("app://other/clipboard");
+    other.click(50, 60);
+    other.wait(|event| event["body"] == "written");
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/clipboard");
+    for (answer, read) in [(json!(false), "NotAllowedError"), (json!("address"), "address"), (json!(false), "NotAllowedError")] {
+        engine.click(50, 20);
+        let asked = engine.until("paste");
+        engine.send(json!({"do": "answer", "question": asked["question"], "value": answer}));
+        assert_eq!(engine.wait(|event| event["body"]["read"].is_string())["body"]["read"], read);
+    }
+}
+
+#[test]
+fn a_page_under_wayland_copies_through_the_app() {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return;
+    }
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/clipboard");
+    engine.send(json!({"do": "run", "script": "dispatchEvent(new CustomEvent('loom-copy', { detail: 'forged' }))", "call": 1}));
+    engine.until("answer");
+    for (y, text) in [(60, "address"), (100, "older")] {
+        engine.click(50, y);
+        assert_eq!(engine.until("copied")["text"], text);
+    }
+    engine.click(50, 20);
+    engine.until("paste");
 }
 
 #[test]

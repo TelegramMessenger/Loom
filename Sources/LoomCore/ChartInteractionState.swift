@@ -16,6 +16,7 @@ public struct ChartInteractionState {
     private var rightTicks: [ChartYTick] = []
     private var selection = ChartRangeSelection()
     private var configuredRange = Value.null
+    private var configuredVisible = Value.null
     private var pickedSeries: [String]?
     public private(set) var restsAt: CGPoint?
     private var looksAgain = false
@@ -50,10 +51,15 @@ public struct ChartInteractionState {
         return change
     }
 
+    public func matches(data: ChartData, type: ChartType, options: ChartOptions, range: Value, visible: Value) -> Bool {
+        data == self.data && type == chartType && options == self.options && range == configuredRange && visible == configuredVisible
+    }
+
     public mutating func configure(_ change: ChartInteractiveModel, data nextData: ChartData, type nextType: ChartType, options nextOptions: ChartOptions,
                             range value: Value, visible: Value) {
         let previous = range
         configuredRange = value
+        configuredVisible = visible
         selection.configure(ChartRange.parse(value, minRange: nextOptions.minRange), zoomed: nextOptions.zoomed, changedData: change.changedData)
         data = nextData
         chartType = nextType

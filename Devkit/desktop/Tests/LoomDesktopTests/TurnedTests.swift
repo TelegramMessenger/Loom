@@ -319,14 +319,7 @@ final class TurnedTests: XCTestCase {
     private func pixels(_ drawing: @escaping () -> Void) throws -> [UInt8] { try pixels(of: capture(drawing), count: 100 * 100) }
 
     private func pixels(of picture: Data, count: Int) throws -> [UInt8] {
-        let file = temporaryFile(".png")
-        try picture.write(to: file)
-        let id = loom_image_open(file.path)
-        defer { loom_image_close(id) }
-        var bytes = [UInt8](repeating: 0, count: count * 4), read = false
-        _ = try capture { if !read { read = loom_image_copy(id, &bytes, bytes.count) } }
-        XCTAssertTrue(read)
-        return bytes
+        try capturedPixels(picture, byteCount: count * 4) { _ = try capture($0) }
     }
 
     func testATurnedShadowIsAsSoftAsAnUprightOne() throws {
@@ -378,7 +371,7 @@ final class TurnedTests: XCTestCase {
             let session = LoomLayoutSession(document: try LoomCompiler.compile("ZStack { \(view) }.fillWidth().fillHeight()", trust: .app), measurer: type), size = CGSize(width: 100, height: 100)
             let painter = Painter(type: type, images: images, document: session.runtime.document), root = session.layout(in: size)
             painter.holdsRaised = true
-            painter.flightsPaint = { [unowned painter] in painter.paintRaised(in: CGRect(origin: .zero, size: size), Radii(), on: $0) }
+            painter.flightsPaint = { [unowned painter] in painter.paintRaised(on: $0) }
             let shown = try pixels { painter.paint(root, size: size, background: .clear) }
             let green = (0..<100 * 100).filter { shown[$0 * 4 + 1] > 200 && shown[$0 * 4] < 100 && shown[$0 * 4 + 2] < 100 }
             XCTAssertGreaterThan(green.count, 200, turn)

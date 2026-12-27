@@ -80,7 +80,7 @@ final class LoomSpriteView: SKView, SpriteHost {
     }
 
     fileprivate static func drawn(_ particles: SpriteParticles, theme: LoomTheme, scale: CGFloat) -> SKEmitterNode {
-        let node = SKEmitterNode(), emission = particles.emission, side = particles.textureSize, name = particles.texture
+        let node = SKEmitterNode(), emission = particles.emission, spread = particles.spread, side = particles.textureSize, name = particles.texture
         let size = CGSize(width: side, height: side)
         let image = name.isEmpty ? Renderer.dot(size: side, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: size, color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
         if let image {
@@ -90,10 +90,10 @@ final class LoomSpriteView: SKView, SpriteHost {
         node.particleBirthRate = emission.birthRate
         node.particleLifetime = emission.lifetime
         node.particleLifetimeRange = emission.lifetimeRange
-        node.particleSpeed = emission.speed
-        node.particleSpeedRange = emission.speedRange
-        node.emissionAngle = emission.angle
-        node.emissionAngleRange = emission.angleRange
+        node.particleSpeed = emission.velocity
+        node.particleSpeedRange = emission.velocityRange
+        node.emissionAngle = -emission.direction
+        node.emissionAngleRange = emission.emissionRange
         node.particleRotationSpeed = emission.spin
         node.particleRotationRange = emission.spinRange
         node.particleScale = emission.scale
@@ -101,10 +101,10 @@ final class LoomSpriteView: SKView, SpriteHost {
         node.particleScaleSpeed = emission.scaleSpeed
         node.particleAlphaSpeed = emission.alphaSpeed
         node.particleAlphaRange = emission.alphaRange
-        node.xAcceleration = emission.acceleration.x
-        node.yAcceleration = emission.acceleration.y
-        node.particlePositionRange = CGVector(dx: emission.spread.width, dy: emission.spread.height)
-        node.numParticlesToEmit = emission.count
+        node.xAcceleration = emission.xAcceleration
+        node.yAcceleration = -emission.yAcceleration
+        node.particlePositionRange = CGVector(dx: spread.width, dy: spread.height)
+        node.numParticlesToEmit = particles.count
         node.particleColorBlendFactor = 1
         node.particleBlendMode = particles.isAdditive ? .add : .alpha
         let color = { (ref: ColorRef?) in NSColor(cgColor: theme.color(ref, default: "white")) ?? .white }

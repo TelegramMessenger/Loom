@@ -7,6 +7,8 @@ package final class HostReplies<Value> {
 
     package init() {}
 
+    package var count: Int { lock.withLock { waiting.count } }
+
     package func add(_ reply: @escaping (Value) -> Void) -> UInt32 {
         lock.withLock {
             repeat { lastID &+= 1 } while waiting[lastID] != nil

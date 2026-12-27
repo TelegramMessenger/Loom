@@ -42,12 +42,5 @@ final class HostMemory: WindowsMemorySource {
     }
 
     func observeLowMemory(_ handler: @escaping () -> Void) -> PlatformObservation { Self.observers.add(handler) }
-
-    static func repeating(_ read: @escaping () -> Void) -> PlatformObservation {
-        PlatformBlockObservation.repeating(every: 10) {
-            read()
-            loom_host_signal()
-        }
-    }
 }
 #endif

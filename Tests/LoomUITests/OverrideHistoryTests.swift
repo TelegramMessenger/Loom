@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomUI
 @testable import LoomTools
 
-final class OverrideHistoryTests: XCTestCase {
+final class OverrideHistoryTests: OverrideTestCase {
     let key = Data((0..<32).map { UInt8($0 &* 7 &+ 3) })
     var build = "100"
     let abi = String(repeating: "b", count: 64)
@@ -20,26 +20,6 @@ final class OverrideHistoryTests: XCTestCase {
         Toggle(value: on)
     }
     """
-
-    override func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-        build = "100"
-        LoomScreenResolver.lockedScreen = nil
-        LoomScreenResolver.versioning = nil
-    }
-
-    override func tearDown() {
-        LoomScreenResolver.versioning = nil
-        LoomScreenResolver.lockedScreen = nil
-        super.tearDown()
-    }
-
-    func tempDir() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-history-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
 
     func testPreviewWithoutScenarioActionsDeliversZeroDelayMocks() throws {
         let root = tempDir()
@@ -673,7 +653,7 @@ final class OverrideHistoryTests: XCTestCase {
         func keys(_ result: [String: Any]) -> Set<String> { Set(result.keys).subtracting(["ok"]) }
         func check(_ result: [String: Any], _ label: String) {
             XCTAssertEqual(result["ok"] as? Bool, true, "\(label): \(result)")
-            XCTAssertEqual(keys(result), ["edit", "write"].contains(label) ? move.union(["changes", "transaction"]) : move, label)
+            XCTAssertEqual(keys(result), ["edit", "write"].contains(label) ? move.union(["changes", "transaction", "findings"]) : move, label)
             XCTAssertNotNil(result["diff"] as? String, label)
             XCTAssertNotNil(result["version"] as? Int, label)
             XCTAssertNotNil(result["versions"] as? Int, label)

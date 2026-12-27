@@ -13,11 +13,7 @@ final class ScrollDestinationTests: XCTestCase {
             _ = session.layout(in: CGSize(width: 200, height: 200))
         }
 
-        func element(_ id: String) throws -> Element {
-            var match = session.runtime.root.style.id == id ? session.runtime.root : nil
-            session.runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-            return try XCTUnwrap(match, id)
-        }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(session.runtime.root.style.id == id ? session.runtime.root : session.runtime.root.descendant(id: id), id) }
 
         func destination(_ id: String, _ target: LoomScrollRequest.Target) throws -> (scroll: String, offset: CGFloat, sticks: Bool)? {
             LoomScrollRequest(id: id, target: target, animated: true).destination(from: try element(id), frame: frame).map { ($0.scroll.style.id, $0.offset, $0.sticksToBottom) }

@@ -383,16 +383,10 @@ final class TabLensTests: XCTestCase {
     private func shot(_ source: String, dark: Bool = false, _ steps: [Options.Step] = []) throws -> TestPNG.Picture {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
         if dark { screen.painter.type.palette = try Palette(file: nil, name: "Night") }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png"), clock = GlassClock.override
+        let clock = GlassClock.override
         GlassClock.override = nil
-        defer {
-            GlassClock.override = clock
-            try? FileManager.default.removeItem(at: file)
-        }
-        var options = try Options(["tabs.loom", "--shot", file.path, "--scale", "2"])
-        options.steps = steps
-        XCTAssertTrue(try Desktop.run(screen, options))
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        defer { GlassClock.override = clock }
+        return try XCTUnwrap(TestPNG.decode(pictureData(screen, ["--scale", "2"], steps: steps)))
     }
 
     private func settled(_ step: Options.Step) -> [Options.Step] { [step] + (0 ..< 180).map { _ in .wait(1.0 / 60) } }

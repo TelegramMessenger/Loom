@@ -7,11 +7,18 @@ enum Desktop {
     static var retitle: (String) -> Void = { loom_host_title($0) }
     static var shield: (Bool) -> Void = { loom_host_shield($0) }
     static var signal: () -> Void = { loom_host_signal() }
+    #if os(Android)
+    static var leave: (() -> Void)? = { loom_android_leave() }
+    #else
+    static var leave: (() -> Void)?
+    #endif
     static var move: (UInt32) -> Void = { loom_host_move_window($0) }
     static var drag: () -> Void = { loom_host_drag_window() }
     static var stayOnTop: (UInt32, Bool) -> Void = { loom_host_stay_on_top($0, $1) }
     static var limit: (UInt32, LoomWindowLimits) -> Void = { loom_host_limit_window($0, $1.hosted) }
     static var running: (@escaping () -> Bool) -> Bool = { $0() }
+    private static let hostWillTerminate = Notification.Name("LoomDesktop.hostWillTerminate")
+    static var willTerminate = hostWillTerminate
     static var steps: [Options.Step] = []
     static var element: String?
     static var tree: URL?
@@ -91,25 +98,25 @@ enum Desktop {
             #endif
         } else {
             let title = screen.title
-            main.start(at: options.place.flatMap(WindowPlace.init(contentsOf:)), minimumSize: options.minimumSize)
+            let file = options.hasExplicitSize ? nil : options.place
+            main.start(at: file.flatMap(WindowPlace.init(contentsOf:)), minimumSize: options.minimumSize)
+            let finish = file.map { file in main.keepPlace { try $0.write(to: file) } }
             drivesFrames = true
             defer {
                 drivesFrames = false
-                keepPlace(in: options.place)
+                finish?()
             }
             return running {
                 #if os(Windows)
+                if file != nil, willTerminate == hostWillTerminate {
+                    loom_window_observe({ _ in }, { NotificationCenter.default.post(name: Desktop.hostWillTerminate, object: nil) })
+                }
                 defer { loom_host_hold_main_queue(true) }
                 #endif
                 return loom_host_run(title, width, height, { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
                                      { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) })
             }
         }
-    }
-
-    private static func keepPlace(in file: URL?) {
-        guard let file, let place = main.place else { return }
-        do { try place.write(to: file) } catch { Log.warn("cannot keep the place of the window: \(error)") }
     }
 }
 
@@ -118,6 +125,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     let size = CGSize(width: Double(width), height: Double(height))
     Desktop.size = size
     SystemDisplay.followRenderer()
+    RenderWindows.parts[RenderWindows.current.id] = nil
     if let draw = Desktop.draw { return draw(Double(scale)) }
     let now = Desktop.now(at: time)
     Shot.advance(to: now)
@@ -135,9 +143,27 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     LeftTimers.stop()
 }
 
+private var pressedButtons = Set<UInt32>()
+
+func goBack() {
+    guard pressedButtons.isEmpty, PointerLock.active == nil, Desktop.screen?.isComposingText != true, let stage = Desktop.stage, !stage.isComposingText else { return }
+    if stage.takesBackAsEscape || Desktop.documents?.popover != nil {
+        key(0, UInt32(Screen.editKeys.firstIndex(of: "escape") ?? 0), 0)
+    } else {
+        _ = stage.goBack()
+    }
+}
+
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
+    if kind == 1 || kind == 2, button > 2 {
+        if kind == 1, button == 3 { goBack() }
+        return
+    }
+    if kind == 1 { pressedButtons.insert(button) } else if kind == 2 { pressedButtons.remove(button) }
+    if kind == 0, button == 0 { pressedButtons = [] }
     if kind == 4 {
+        pressedButtons = []
         Desktop.stage?.settlePress()
         Desktop.screen?.settlePress()
         return
@@ -145,7 +171,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     if kind == 1 { Desktop.window.stopGlide() }
     var p = CGPoint(x: Double(x), y: Double(y))
     if kind == 5 {
-        Desktop.documents?.menu?.close()
+        Desktop.window.menu?.close()
         Desktop.documents?.leavePopovers(at: p)
         for open in [Desktop.screen].compactMap({ $0 }) + (Desktop.stage?.embeddedScreens ?? []) where open.showsMenu {
             open.down(p, button: 0, clicks: 1, modifiers: 0)
@@ -226,12 +252,11 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         }
         let windowFirst = modifiers & 14 != 0 || isTyping || name == "escape" || Int(code) >= Screen.editKeys.count
         if windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        if name == "[" && modifiers & 28 == 16 && Desktop.stage?.isWriting != true && Desktop.screen?.isWriting != true || name == "left" && modifiers & 30 == 4 && !isTyping && Desktop.screen?.editing != true { return goBack() }
         if Int(code) >= Screen.editKeys.count { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
-            if name == "escape" {
-                if Desktop.stage == nil, Desktop.back?() == true { return }
-            } else if !windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+            if name == "escape" { Desktop.leave?() } else if !windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
             if name == "enter", Desktop.documents?.reader?.takesReturn() == true { return }
         }
         Desktop.screen?.key(name, modifiers: modifiers)
@@ -273,7 +298,7 @@ func listen() {
         Desktop.window.stopGlide()
         typeText(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
     }, { session, start, end in
-        let range = span(start, end), rect = Desktop.stage?.caret(session, range) ?? range.flatMap { Desktop.screen?.caret(session, $0) }
+        let rect = span(start, end).map { Desktop.stage?.caret(session, $0) ?? Desktop.screen?.caret(session, $0) } ?? Desktop.stage?.fieldFrame(session) ?? Desktop.screen?.fieldFrame(session)
         return LoomHostRect(x: Float(rect?.minX ?? 0), y: Float(rect?.minY ?? 0), w: Float(rect?.width ?? 0), h: Float(rect?.height ?? 0), found: rect != nil)
     }, { session, x, y in
         let point = CGPoint(x: Double(x), y: Double(y))

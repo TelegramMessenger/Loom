@@ -25,13 +25,7 @@ final class NavGrid3DTests: Headless3DTestCase {
     }.frame(height: 200)
     """
 
-    func make(_ source: String, trust: LoomTrust = .user) throws -> (LoomView, LoomScenePlugin) {
-        let doc = try LoomCompiler.compile(source, trust: trust)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: trust)
-        v.startSources()
-        v.updateNow()
-        return (v, try XCTUnwrap(v.plugin(LoomScenePlugin.self)))
-    }
+    func make(_ source: String, trust: LoomTrust = .user) throws -> (LoomView, LoomScenePlugin) { try loadScene(source, trust: trust) }
 
     func points(_ v: Value?) -> [SIMD2<Double>] {
         (v?.asList ?? []).compactMap { p in

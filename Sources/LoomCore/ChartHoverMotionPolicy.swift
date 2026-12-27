@@ -8,7 +8,7 @@ package enum ChartPieHoverPolicy {
 
 package enum ChartHoverClearPolicy {
     package static func redrawPlot(_ type: ChartType) -> Bool {
-        type == .bars || type == .stackedBars || type == .pie
+        type.isBar || type == .pie
     }
 }
 

@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomGeometry
 
 struct SpinnerSegment: Equatable {
@@ -47,10 +48,11 @@ enum DesktopSpinner {
 }
 
 extension Painter {
-    func spinnerFins(_ c: Canvas, _ rect: CGRect, _ ink: Ink) {
-        let segments = DesktopSpinner.segments(in: rect, at: time)
+    func spinnerFins(_ e: Element, _ pause: inout LoomPausedLoop, _ c: Canvas, _ rect: CGRect, _ ink: Ink) {
+        pause.follow(animations.pausesLoops(e), at: time)
+        let now = pause.time(at: time), segments = DesktopSpinner.segments(in: rect, at: now)
         guard !segments.isEmpty else { return }
-        let count = segments.count, phase = DesktopSpinner.phase(at: time)
+        let count = segments.count, phase = DesktopSpinner.phase(at: now)
         let turn = DesktopSpinner.alphas.map { ink.faded(c.alpha * $0).packed }, colors = turn + turn
         var isPlayed = true
         for (fin, segment) in segments.enumerated() {
@@ -58,9 +60,9 @@ extension Painter {
             c.move(Double(segment.start.x), Double(segment.start.y))
             c.line(Double(segment.end.x), Double(segment.end.y))
             let first = (count - fin) % count
-            isPlayed = loom_path_cycle_part(colors, first, count, time, SpinnerDrawing.stepInterval) && isPlayed
+            isPlayed = (pause.isPaused || loom_path_cycle_part(colors, first, count, now, SpinnerDrawing.stepInterval)) && isPlayed
             loom_path_stroke(colors[first + phase], Float(segment.width * c.t.magnitude), 1, 1)
         }
-        if isPlayed { spoil() } else { again(DesktopSpinner.wake(at: time)) }
+        if isPlayed { spoil() } else { again(DesktopSpinner.wake(at: now)) }
     }
 }

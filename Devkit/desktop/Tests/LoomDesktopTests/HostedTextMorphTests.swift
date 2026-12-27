@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -80,8 +79,8 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
     }
 
     func testEveryStyledPieceGivesItsOwnLetters() throws {
-        func styled(_ name: String) throws -> LoomHostTextLayout {
-            let spans = [LoomCoreTextBackend.Label.Span(name, font: .systemFont(ofSize: 20, weight: .bold), color: red), LoomCoreTextBackend.Label.Span(" сказал: да", font: .systemFont(ofSize: 20), color: .black)]
+        func styled(_ name: String, _ rest: String = " сказал: да") throws -> LoomHostTextLayout {
+            let spans = [LoomCoreTextBackend.Label.Span(name, font: .systemFont(ofSize: 20, weight: .bold), color: red), LoomCoreTextBackend.Label.Span(rest, font: .systemFont(ofSize: 20), color: .black)]
             return try XCTUnwrap(LoomCoreTextBackend.Label(spans: spans).layout(width: 90)).withFixedColors()
         }
         let screen = try open(styled("Ira"))
@@ -96,6 +95,8 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         }
         let kept = morph.letters.steps(at: 1).filter { $0.isNew && $0.pose.opacity == 1 }
         XCTAssertGreaterThanOrEqual(kept.count, 9)
+        change(screen, to: try styled("שלום", "!"), at: 2)
+        XCTAssertEqual(try XCTUnwrap(shown().hostedMorph).letters.new.letters, LoomTextMorph.letters(of: "שלום!"))
     }
 
     func testAnInterruptedMorphGoesOnFromTheShownLetters() throws {
@@ -225,4 +226,3 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         XCTAssertLessThan(try XCTUnwrap(rows.last), Int(new.size.height.rounded(.up)))
     }
 }
-#endif

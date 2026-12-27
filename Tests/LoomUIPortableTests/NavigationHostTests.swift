@@ -93,6 +93,12 @@ final class NavigationHostTests: HeldMotionTestCase {
         return screen
     }
 
+    func testSpokenLabelsFillTranslatedPlaceholders() throws {
+        let page = try open("Details")
+        XCTAssertEqual(["Back to {0}", "Back to %1$@"].map { text in page.backLabel { _ in text } }, ["Back to Chats", "Back to Chats"])
+        XCTAssertEqual(LoomCodeFieldNames { _ in "{1} digits, number {0}" }.cell(1, of: 5), "5 digits, number 2")
+    }
+
     func testTheRootFillsTheWindowUnderItsBar() throws {
         XCTAssertTrue(root.view.window === window)
         XCTAssertEqual(root.view.frame.width, 400)
@@ -116,6 +122,42 @@ final class NavigationHostTests: HeldMotionTestCase {
         settle()
         XCTAssertTrue(navigation.controller === root)
         XCTAssertEqual(root.view.frame.minX, 0)
+    }
+
+    func testWhatAPageHoldsAtItsBottomStaysWhileABarAboveComesAndGoes() throws {
+        defer { LoomPortableInput.shared.reducesMotion = false }
+        let bar = try Screen("Player", Self.detail).document, page = try XCTUnwrap(root.page?.view), half = LoomNavigationStage.headerMotion.duration / 2
+        func held(_ top: CGFloat, line: UInt = #line) {
+            XCTAssertEqual(page.shownFrame.minY, top, accuracy: 0.5, line: line)
+            XCTAssertEqual(page.shownFrame.minY + root.view.frame.maxY, 600, accuracy: 0.5, line: line)
+        }
+        navigation.showHeader(.audio, view: bar, height: 40)
+        pass(half)
+        let shown = page.shownFrame.minY
+        XCTAssertTrue(shown > 1 && shown < 39, "\(shown)")
+        navigation.viewDidResized(navigation.view.frame.size)
+        held(shown)
+        navigation.hideHeader(.audio)
+        XCTAssertEqual(bar.shownFrame.maxY, shown, accuracy: 0.5)
+        held(shown)
+        navigation.showHeader(.audio, view: bar, height: 40)
+        pass(half)
+        _ = try open("Over", settles: false)
+        awaitMain()
+        pass(half / 4)
+        XCTAssertNotNil(page.superview)
+        settle()
+        XCTAssertEqual(page.frame.minY, 40)
+        navigation.back()
+        settle()
+        held(40)
+        navigation.hideHeader(.audio)
+        pass(half)
+        navigation.view.frame.size.width = 500
+        XCTAssertEqual(page.frame, CGRect(x: 0, y: 0, width: 500, height: 600))
+        LoomPortableInput.shared.reducesMotion = true
+        navigation.showHeader(.audio, view: bar, height: 40)
+        held(40)
     }
 
     func testTheRoomAPageLeavesAboveItselfStillTakesClicksOfThePageBelow() throws {
@@ -167,28 +209,10 @@ final class NavigationHostTests: HeldMotionTestCase {
         XCTAssertEqual(next.events.suffix(2), ["willDisappear", "didDisappear"])
     }
 
-    private final class Input: LoomInputEvent {
-        var eventKind = LoomEventKind.scroll
-        weak var eventWindow: LoomHostWindow?
-        var eventPhase: LoomEventPhase = []
-        var eventMomentum: LoomEventPhase = []
-        var eventModifiers: LoomModifierFlags = []
-        var rawScrollDelta: (x: Double, y: Double, count: Int) = (0, 0, 0)
-        var timestamp: TimeInterval = 0
-        var locationInWindow = CGPoint(x: 200, y: 300)
-        var eventNumber = 0, clickCount = 0
-        var deltaX: CGFloat = 0, deltaY: CGFloat = 0, scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0
-        var hasPreciseScrollingDeltas = true, isDirectionInvertedFromDevice = true
-        var magnification: CGFloat = 0, rotation: Float = 0
-        var keyCode: UInt16 = 0
-        var isARepeat = false
-        var characters: String?, charactersIgnoringModifiers: String?
-    }
-
     @discardableResult
     private func send(_ phase: LoomEventPhase, _ delta: CGFloat = 0) -> Bool {
-        let event = Input()
-        (event.eventPhase, event.scrollingDeltaX, event.timestamp) = (phase, delta, now)
+        let event = InputEventStub(dx: delta, phase: phase, at: now)
+        (event.locationInWindow, event.isDirectionInvertedFromDevice) = (CGPoint(x: 200, y: 300), true)
         let handled = window.send(event)
         pass(0.02)
         return handled
@@ -313,7 +337,7 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testEscapeGoesBackOnlyInTheKeyWindow() throws {
         _ = try open("keys")
-        let event = Input()
+        let event = InputEventStub()
         (event.eventKind, event.keyCode) = (.keyDown, 53)
         window.isKeyWindow = false
         XCTAssertFalse(window.send(event))

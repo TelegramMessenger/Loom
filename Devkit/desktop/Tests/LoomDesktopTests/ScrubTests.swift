@@ -4,12 +4,11 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ScrubTests: XCTestCase {
-    private let size = CGSize(width: 216, height: 60)
-    private var events: [String] = []
+final class ScrubTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 216, height: 60) }
 
     private func open(_ slider: String, state: String = "", below: String = "") throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile("""
+        let screen = try super.open("""
         state position = 0
         state off = false
         state shown = true
@@ -21,20 +20,14 @@ final class ScrubTests: XCTestCase {
                 .disabled(off) }
             \(below)
         }
-        """), title: "", size: size, state: [:])
+        """)
         screen.hear { name, args in self.events.append(((name == "scrub" ? [] : [name]) + args.map { $0 == .null ? "null" : $0.text }).joined(separator: " ")) }
-        screen.frame(size, scale: 1, time: 0)
         return screen
     }
 
     private func at(_ x: Double, _ y: Double = 20) -> CGPoint { CGPoint(x: 8 + x, y: y) }
 
     private func bar(_ percent: Double, _ y: Double = 20) -> CGPoint { CGPoint(x: size.width * percent / 100, y: y) }
-
-    private func take() -> [String] {
-        defer { events = [] }
-        return events
-    }
 
     func testABarThatIsNotLiveChangesTheValueOnRelease() throws {
         let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": false])")

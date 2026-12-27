@@ -7,10 +7,7 @@ import CoreText
 #endif
 
 func prepareDesktopText() {
-    let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-    defer { try? FileManager.default.removeItem(at: image) }
-    XCTAssertTrue(loom_host_capture(image.path, 16, 16, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in },
-                                   { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+    XCTAssertNoThrow(try paintedData(CGSize(width: 16, height: 16)) { _ in })
 }
 
 private struct SplitMix: RandomNumberGenerator {
@@ -36,8 +33,7 @@ private final class MeasuredShaper: LoomTextShaper {
         return text.map { character in
             let start = end
             end += character.utf16.count
-            let isRightToLeft = character.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
-            return LoomGlyphCluster(range: NSRange(location: start, length: end - start), advance: width(end) - width(start), rightToLeft: isRightToLeft)
+            return LoomGlyphCluster(range: NSRange(location: start, length: end - start), advance: width(end) - width(start))
         }
     }
 
@@ -56,14 +52,8 @@ private final class MeasuredShaper: LoomTextShaper {
     }
 }
 
-final class TypesetterTests: XCTestCase {
+final class TypesetterTests: TypesetterTestCase {
     private let face = Face(family: Palette.system, size: 14, weight: 400)
-    private var type: Typesetter!
-
-    override func setUpWithError() throws {
-        prepareDesktopText()
-        type = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
-    }
 
     private func block(_ text: String, width: Double = .infinity, limit: Int = 0, _ truncation: Typesetter.Truncation = .end, editing: Bool = false) -> TextBlock {
         type.block(.init(spans: [Span(text: text, face: face)], width: width, limit: limit, truncation: truncation, editing: editing))
@@ -188,6 +178,7 @@ final class TypesetterTests: XCTestCase {
         let shaper = LabelShaper(try Palette(file: nil, name: "light")), done = expectation(description: "breaks"), text = "see https://t.me/a :) and 1/2"
         let breaks = shaper.lineBreaks(in: text)
         XCTAssertEqual(breaks, [4, 12, 17, 22, 26, 29])
+        XCTAssertEqual(shaper.readingParts(of: "שלום 12").map(\.level), [1, 2])
         DispatchQueue.global().async {
             XCTAssertEqual(shaper.lineBreaks(in: text), breaks)
             done.fulfill()
@@ -211,7 +202,6 @@ final class TypesetterTests: XCTestCase {
     }
     #endif
 
-    #if LOOM_PORTABLE
     func testLabelsHaveTheSameWidthsOffTheMainThread() throws {
         let shaper = LabelShaper(try Palette(file: nil, name: "light")), style = LoomClusterStyle(font: .systemFont(ofSize: 13), kern: 0.25)
         let texts = ["Look at ", "#samples", "Привет, дом", "שלום 12", "👍 ok\nnext"], shown = texts.map { shaper.clusters(of: $0, style: style) }
@@ -224,7 +214,6 @@ final class TypesetterTests: XCTestCase {
         }
         wait(for: [done], timeout: 10)
     }
-    #endif
 
     #if canImport(CoreText)
     func testRandomLinesEndWhereCoreTextEndsThem() throws {

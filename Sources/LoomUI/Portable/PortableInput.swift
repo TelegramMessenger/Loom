@@ -79,7 +79,7 @@ public final class LoomPortableInput: LoomInputHost {
         return body()
     }
 
-    private func route(_ event: LoomInputEvent, to send: (LoomInputEvent) -> Bool) -> Bool { offered !== event && isConsumed(event) || send(event) }
+    private func route(_ event: LoomInputEvent, to send: (LoomInputEvent) -> Bool) -> Bool { offered !== event && event.keyCode != LoomKeyNames.pointerBack && isConsumed(event) || send(event) }
 
     private func isConsumed(_ event: LoomInputEvent) -> Bool {
         (modifiers, eventTime) = (event.eventModifiers, event.timestamp)

@@ -1,14 +1,14 @@
 use super::{Group, Held, STILL_AREA, bitmap, edges, flat::{is_drawable, picture}};
 use crate::desktop::{
-    blend::{Blend, area, soft::Mixed},
+    blend::{Blend, area, soft::{Mixed, Stencils}},
     media,
     stage::{Item, Shape, Stage, hidden, layer::is_on_grid},
 };
 use gpui::{Bounds, CornerCurve, Corners, Pixels, RenderImage, px};
 use std::sync::Arc;
-use tiny_skia::Pixmap;
 
 const MOST_TEXELS: f32 = STILL_AREA / 4.;
+const MOST_STRIPS: f32 = 8.;
 const READ: u32 = u32::MAX - 4;
 
 pub(in crate::desktop) type Texels = Vec<[f32; 4]>;
@@ -33,6 +33,10 @@ pub(in crate::desktop) trait Look {
 
     fn sign(&self, key: &mut Vec<u32>);
     fn change(&self, below: Texels, place: &Place) -> Texels;
+
+    fn stamp(&self, _: &[[u8; 4]], _: &Place, _: &mut Stencils) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 fn padded(texels: &[[f32; 4]], [width, height]: [usize; 2], pad: usize) -> Vec<u8> {
@@ -46,15 +50,15 @@ fn padded(texels: &[[f32; 4]], [width, height]: [usize; 2], pad: usize) -> Vec<u
         .into_flattened()
 }
 
-fn texels(map: &Pixmap) -> Texels {
-    map.data().as_chunks::<4>().0.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)).collect()
+fn texels(pixels: &[[u8; 4]]) -> Texels {
+    pixels.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)).collect()
 }
 
 fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Option<Arc<RenderImage>> {
     let first = s.layering.fades.last().copied().unwrap_or(0);
     let items = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)))?;
     let mut group = Group::collect(&area, items, first, &s.frame.stops, &s.layers.drawn, true)?;
-    s.layers.is_moving |= group.lacks_steps && !s.layers.read_areas[1].iter().any(|read| area.intersect(read) == area);
+    s.layers.is_moving |= group.lacks_steps && !s.layers.read_areas[1].iter().any(|(_, read)| area.intersect(read) == area);
     (group.bounds, group.fit_pixels, group.is_sharp) = (area, true, step == 1.);
     if group.is_sharp {
         group.step_letters(s.scale);
@@ -80,7 +84,9 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
             let (cells, pad) = (size.map(|side| side as usize), usize::from(step > 1.));
             let [width, height] = size.map(|side| side + 2 * pad as u32);
             let texel = [f32::from(area.size.width) / size[0] as f32, f32::from(area.size.height) / size[1] as f32];
-            bitmap(width, height, padded(&look.change(texels(&map), &Place { size: cells, start, texel }), cells, pad))
+            let (below, place) = (map.data().as_chunks::<4>().0, Place { size: cells, start, texel });
+            let stamped = look.stamp(below, &place, &mut s.layers.stencils);
+            bitmap(width, height, stamped.unwrap_or_else(|| padded(&look.change(texels(below), &place), cells, pad)))
         });
         if let Some(image) = &image {
             s.layers.held.insert(key.clone(), Held { image: Arc::clone(image), painted: true });
@@ -104,6 +110,13 @@ fn cut_shadow(s: &mut Stage, look: &impl Look) {
     s.frame.items.extend(strips.into_iter().map(|clip| Item { clip, shape: Shape::Shadow(bounds, radii, shadow.clone()), curve }));
 }
 
+fn strips(area: Bounds<Pixels>, count: usize, scale: f32) -> impl Iterator<Item = Bounds<Pixels>> {
+    let [left, top, right, bottom] = edges(&area);
+    let rows = ((bottom - top) * scale).round() as usize;
+    let edge = move |index: usize| if index == count { bottom } else { top + (rows * index / count) as f32 / scale };
+    (0..count).map(move |index| Bounds::from_corners(gpui::point(px(left), px(edge(index))), gpui::point(px(right), px(edge(index + 1)))))
+}
+
 pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) -> bool {
     let bounds = look.bounds();
     if s.layers.is_open() {
@@ -120,24 +133,36 @@ pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) ->
     while look.step(s.scale).is_some() && pixels / (step * step) > MOST_TEXELS {
         step *= 2.;
     }
-    if pixels / (step * step) > STILL_AREA {
+    let count = (pixels / (step * step) / STILL_AREA).ceil().max(1.);
+    let radii = look.radii();
+    if count > MOST_STRIPS || count > 1. && radii.max() * count > area.size.height {
         return false;
     }
     s.replay.lose();
-    s.layers.read_areas[0].push(area);
-    let Some(data) = read(s, area, step, look) else { return false };
+    let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
+    s.layers.read_areas[0].push((end, area));
+    let Some(pictures) = strips(area, count as usize, s.scale).map(|strip| Some((strip, read(s, strip, step, look)?))).collect::<Option<Vec<_>>>() else { return false };
     if look.opacity() < 1. && casts_shadow(s, look) {
         cut_shadow(s, look);
     }
-    let [left, top, right, bottom] = edges(&area);
-    let image = if step > 1. {
-        let size = data.size(0);
-        let [across, down] = [(right - left) / (size.width.0 - 2) as f32, (bottom - top) / (size.height.0 - 2) as f32];
-        Bounds::from_corners(gpui::point(px(left - across), px(top - down)), gpui::point(px(right + across), px(bottom + down)))
-    } else {
-        area
-    };
-    s.push(Some(area), Shape::Image(media::Draw { bounds: area, image, radii: look.radii(), opacity: look.opacity(), data }));
+    for (strip, data) in pictures {
+        let [left, top, right, bottom] = edges(&strip);
+        let image = if step > 1. {
+            let size = data.size(0);
+            let [across, down] = [(right - left) / (size.width.0 - 2) as f32, (bottom - top) / (size.height.0 - 2) as f32];
+            Bounds::from_corners(gpui::point(px(left - across), px(top - down)), gpui::point(px(right + across), px(bottom + down)))
+        } else {
+            strip
+        };
+        let mut corners = radii;
+        if strip.top() > area.top() {
+            (corners.top_left, corners.top_right) = (px(0.), px(0.));
+        }
+        if strip.bottom() < area.bottom() {
+            (corners.bottom_left, corners.bottom_right) = (px(0.), px(0.));
+        }
+        s.push(Some(strip), Shape::Image(media::Draw { bounds: strip, image, radii: corners, opacity: look.opacity(), data }));
+    }
     true
 }
 
@@ -156,19 +181,24 @@ pub(in crate::desktop::stage) fn mix_below(s: &mut Stage, start: usize, bounds: 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::sides, *};
     use crate::desktop::{
         backdrop::{LoomBackdrop, loom_backdrop},
+        blend::Pattern,
         glass::set_window_effects,
         media::tests::exclusive,
         stage::{
-            STAGE, begin, end, expect_single_frame,
+            STAGE, begin, end, expect_single_frame, pattern,
             layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end},
-            loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_name, loom_quad, loom_shadow, rect,
+            loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_again, loom_path_begin, loom_path_close, loom_path_cycle, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_name, loom_path_stroke, loom_quad, loom_shadow, rect,
+            part::{loom_part_begin, loom_part_end},
             replay::{LoomStretch, loom_record_begin, loom_record_end, loom_replay, loom_replay_number},
             reset,
         },
+        window::staged_at,
     };
+    use gpui::{EffectContents, EffectFormat, EffectImage, EffectTexture};
+    use std::rc::Rc;
 
     fn start() {
         reset();
@@ -249,6 +279,66 @@ mod tests {
     }
 
     #[test]
+    fn a_pattern_is_kept_only_while_what_is_below_it_changes() {
+        let _guard = exclusive();
+        start();
+        let pixels = (0..64_u8).flat_map(|i| [0, 0, 0, i * 4]).collect();
+        let texture = EffectTexture { size: [8, 8], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+        let picture = Rc::new(EffectImage { texture, contents: EffectContents::Pixels(pixels) });
+        let area = rect(0., 0., 200., 200.);
+        let paint = |color: u32| {
+            quad(0., 0., 200., 200., color);
+            let picture = Rc::clone(&picture);
+            assert!(pattern(Pattern { blend: Blend::new(8, false).unwrap(), bounds: area, radii: Corners::default(), tile: area, columns: 1, opacity: 1., id: 1, picture }));
+            let pixel = at(&last(), 199., 199.);
+            let kept = STAGE.with_borrow_mut(|s| {
+                s.layers.sweep(|_| {});
+                s.layers.stencils.len()
+            });
+            frame();
+            (pixel, kept)
+        };
+        assert_eq!(paint(0x808080ff), ([0x41, 0x41, 0x41, 255], 1));
+        assert_eq!(paint(0xff8000ff), ([255, 0x41, 0, 255], 1));
+        assert_eq!(paint(0xff8000ff), ([255, 0x41, 0, 255], 0));
+    }
+
+    #[test]
+    fn a_pattern_larger_than_one_picture_is_drawn_in_strips() {
+        let _guard = exclusive();
+        let texture = EffectTexture { size: [4, 4], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+        let picture = Rc::new(EffectImage { texture, contents: EffectContents::Pixels([0, 0, 0, 255].repeat(16)) });
+        let paint = |width: f32, height: f32, radius: f32| {
+            reset();
+            set_window_effects(false);
+            begin(rect(0., 0., width, height), 1.);
+            quad(0., 0., width, height, 0x808080ff);
+            quad(0., height - 10., width, 10., 0xff8000ff);
+            let (area, picture) = (rect(0., 0., width, height), Rc::clone(&picture));
+            let radii = Corners { top_left: px(radius), top_right: px(radius), bottom_right: px(radius), bottom_left: px(radius) };
+            let is_drawn = pattern(Pattern { blend: Blend::new(8, false).unwrap(), bounds: area, radii, tile: area, columns: 1, opacity: 1., id: 1, picture });
+            let strips = STAGE.with_borrow(|s| {
+                s.frame.items.iter().filter_map(|item| match &item.shape {
+                    Shape::Image(draw) => Some(media::Draw { data: draw.data(), ..*draw }),
+                    _ => None,
+                }).collect::<Vec<_>>()
+            });
+            (is_drawn, strips)
+        };
+        let (is_drawn, strips) = paint(3000., 1401., 20.);
+        assert!(is_drawn);
+        assert_eq!(strips.iter().map(|strip| edges(&strip.bounds)).collect::<Vec<_>>(), [[0., 0., 3000., 700.], [0., 700., 3000., 1401.]]);
+        assert_eq!(strips.iter().map(|strip| sides(&strip.radii)).collect::<Vec<_>>(), [[20., 20., 0., 0.], [0., 0., 20., 20.]]);
+        for (strip, y, color) in [(0, 0.5, [0x40; 3]), (0, 699.5, [0x40; 3]), (1, 700.5, [0x40; 3]), (1, 1400.5, [255, 0x40, 0])] {
+            assert_eq!(at(&strips[strip], 2999.5, y), [color[0], color[1], color[2], 255], "row {y}");
+        }
+        assert_eq!(paint(2000., 2000., 0.).1.len(), 1);
+        assert!(!paint(3000., 1401., 800.).0);
+        assert!(!paint(8192., 4097., 0.).0);
+        reset();
+    }
+
+    #[test]
     fn a_path_below_appears_with_the_next_frame() {
         let _guard = exclusive();
         start();
@@ -265,6 +355,79 @@ mod tests {
         assert!(greens[1].0 < 40 && !greens[1].1);
         assert_eq!(greens[1], greens[2]);
         assert_eq!(STAGE.with_borrow(|s| [rect(0., 0., 60., 60.), rect(110., 0., 90., 90.)].map(|area| s.layers.reads(&area))), [true, false]);
+    }
+
+    #[test]
+    fn a_wheel_turns_by_itself_only_above_every_backdrop() {
+        let _guard = exclusive();
+        let wheel = || {
+            loom_path_begin();
+            loom_path_move(10., 10.);
+            loom_path_line(30., 30.);
+            assert!(loom_path_cycle([0xff0000ff; 2].as_slice().into(), staged_at(), 0.04));
+            loom_path_stroke(0xff0000ff, 3., 1, 1);
+        };
+        let in_round = || {
+            loom_round_begin();
+            wheel();
+            loom_round_end(-20., -20., 240., 240., 4., 4., 4., 4., false);
+        };
+        let in_fade = || {
+            loom_fade_begin();
+            wheel();
+            loom_fade_end(0.5);
+        };
+        let views: [(&dyn Fn(), [bool; 3]); 3] = [(&wheel, [true, true, false]), (&in_round, [true, true, false]), (&in_fade, [true; 3])];
+        for (view, (show, held)) in views.into_iter().enumerate() {
+            for (place, is_held) in held.into_iter().enumerate() {
+                start();
+                for step in 0..3 {
+                    if step > 0 {
+                        assert!(drop(0., 0., 60., 60.));
+                    }
+                    if step == place {
+                        show();
+                    }
+                }
+                assert_eq!(STAGE.with_borrow_mut(|s| s.end_cycles()).is_some(), is_held, "view {view} at {place}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_plays_by_itself_only_above_every_backdrop() {
+        let _guard = exclusive();
+        extern "C" fn square(_: u32, _: f64) -> f64 {
+            quad(10., 10., 20., 20., 0xff0000ff);
+            1.
+        }
+        let part = |show: &dyn Fn()| {
+            loom_part_begin();
+            show();
+            assert!(loom_part_end(1., square) > 0);
+        };
+        let full = || quad(10., 10., 20., 20., 0xff0000ff);
+        let reading = || {
+            full();
+            assert!(drop(0., 0., 60., 60.));
+        };
+        let shows: [(&dyn Fn(), [bool; 3]); 3] = [(&full, [false, false, true]), (&|| (), [false, false, true]), (&reading, [false; 3])];
+        for (show, (draw, played)) in shows.into_iter().enumerate() {
+            for (place, plays) in played.into_iter().enumerate() {
+                start();
+                for step in 0..3 {
+                    if step > 0 {
+                        assert!(drop(0., 0., 60., 60.));
+                    }
+                    if step == place {
+                        part(draw);
+                    }
+                }
+                let scene = end();
+                let stepped = scene.has_parts() && scene.step(staged_at() + 2.).is_some();
+                assert_eq!(stepped, plays, "show {show} at {place}");
+            }
+        }
     }
 
     #[test]

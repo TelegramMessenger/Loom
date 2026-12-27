@@ -1,7 +1,4 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCompiler
-import LoomCore
 import XCTest
 
 final class PrimarySelectionTests: DesktopTextTestCase {
@@ -23,7 +20,7 @@ final class PrimarySelectionTests: DesktopTextTestCase {
         super.tearDown()
     }
 
-    private func open(_ body: String) throws -> Screen {
+    private func open(_ body: String = "Text(shown).selectable().frame(width: 300, height: 40, alignment: .leading).id(\"text\")") throws -> Screen {
         try super.open("state shown = \"alpha beta\"\nZStack(alignment: .topLeading) { \(body) }")
     }
 
@@ -47,13 +44,41 @@ final class PrimarySelectionTests: DesktopTextTestCase {
         XCTAssertEqual(offered, ["alpha beta", "alpha", "alpha beta"])
         press(screen, left)
         screen.key("a", modifiers: 0)
-        XCTAssertEqual(offered.count, 3)
+        XCTAssertEqual(offered.dropFirst(3), ["alpha beta"])
         XCTAssertEqual(copied, [])
     }
 
+    func testAKeyboardSelectionInAFieldIsOffered() throws {
+        let screen = try open(field)
+        press(screen, right)
+        XCTAssertEqual(offered, [])
+        screen.key("home", modifiers: 1)
+        XCTAssertEqual(offered, ["alpha beta"])
+        screen.key("left", modifiers: 0)
+        screen.key("c", modifiers: 16)
+        XCTAssertEqual(offered, ["alpha beta"])
+        screen.key("a", modifiers: 16)
+        XCTAssertEqual(offered, ["alpha beta", "alpha beta"])
+        screen.key("right", modifiers: 0)
+        screen.key("left", modifiers: 1)
+        XCTAssertEqual(offered.last, "a")
+        XCTAssertEqual(copied, [])
+    }
+
+    func testAFieldThatTakesTheFocusByTabOffersNothing() throws {
+        let screen = try open("VStack(spacing: 0) { \(field); TextField(\"Other\", text: $shown).id(\"other\").frame(width: 300, height: 40) }")
+        press(screen, right)
+        screen.key("tab", modifiers: 0)
+        screen.key("tab", modifiers: 1)
+        XCTAssertEqual(offered, [])
+        screen.key("right", modifiers: 0)
+        screen.key("home", modifiers: 1)
+        XCTAssertEqual(offered, ["alpha beta"])
+    }
+
     func testAMouseSelectionInTextIsOffered() throws {
-        let screen = try open("Text(shown).selectable().frame(width: 300, height: 40, alignment: .leading).id(\"text\")")
-        let end = try XCTUnwrap(screen.type.placed(XCTUnwrap(LoomInputLookup.element(id: "text", in: screen.runtime.root))).rects(0..<10).first).maxX
+        let screen = try open()
+        let end = try XCTUnwrap(screen.type.placed(element(screen, "text")).rects(0..<10).first).maxX
         press(screen, CGPoint(x: 3, y: 20))
         XCTAssertEqual(offered, [])
         press(screen, CGPoint(x: 3, y: 20), clicks: 2)
@@ -64,6 +89,25 @@ final class PrimarySelectionTests: DesktopTextTestCase {
         XCTAssertEqual(offered.last, "alpha beta")
         XCTAssertEqual(offered.count, 4)
         XCTAssertEqual(copied, [])
+    }
+
+    func testDraggingBackToThePressOffersOnlyWhatIsStillSelected() throws {
+        let screen = try open()
+        let first = try XCTUnwrap(screen.type.placed(element(screen, "text")).rects(0..<1).first)
+        let start = CGPoint(x: first.midX - 0.75, y: first.midY), near = CGPoint(x: first.midX + 0.75, y: first.midY)
+        for clicks in 1...2 {
+            screen.down(start, button: 0, clicks: clicks, modifiers: 0)
+            screen.move(near, held: true)
+            XCTAssertEqual(screen.selectedText, clicks == 1 ? nil : "alpha")
+            screen.move(right, held: true)
+            XCTAssertEqual(screen.selectedText, "alpha beta")
+            screen.move(near, held: true)
+            XCTAssertEqual(screen.selectedText, clicks == 1 ? "a" : "alpha")
+            screen.move(start, held: true)
+            screen.up(start, button: 0, clicks: clicks, modifiers: 0)
+            XCTAssertEqual(screen.selectedText, clicks == 1 ? nil : "alpha")
+        }
+        XCTAssertEqual(offered, ["alpha"])
     }
 
     func testSecretTextIsNeverOffered() throws {
@@ -77,6 +121,9 @@ final class PrimarySelectionTests: DesktopTextTestCase {
             screen.type("hidden")
             for clicks in 1...3 { press(screen, left, to: right, clicks: clicks) }
             press(screen, left, clicks: 2)
+            press(screen, right)
+            screen.key("home", modifiers: 1)
+            screen.key("a", modifiers: 16)
         }
         XCTAssertEqual(offered, [])
     }
@@ -98,7 +145,7 @@ final class PrimarySelectionTests: DesktopTextTestCase {
     }
 
     func testAMiddleClickNeedsAFieldThatTakesText() throws {
-        for body in [field + ".disabled(true)", field + ".busy(true)", "Rect().frame(width: 300, height: 40).onTap { emit(\"tap\") }", "Text(shown).selectable()"] {
+        for body in [field + ".disabled(true)", field + ".busy(true)", field + ".takesFocus(false)", "Rect().frame(width: 300, height: 40).onTap { emit(\"tap\") }", "Text(shown).selectable()"] {
             let screen = try open(body)
             press(screen, left, button: 2)
             XCTAssertFalse(screen.editing)
@@ -121,12 +168,5 @@ final class PrimarySelectionTests: DesktopTextTestCase {
         press(screen, CGPoint(x: 286, y: 20))
         XCTAssertEqual(events, ["search "])
         XCTAssertEqual(offered, ["alpha beta"])
-    }
-
-    func testAMiddleClickLeavesAFieldThatDeclinesTheFocus() throws {
-        let screen = try open("TextField(\"Name\", text: $shown).frame(width: 300, height: 40).takesFocus(false)")
-        press(screen, left, button: 2)
-        XCTAssertFalse(screen.editing)
-        XCTAssertEqual(pastes, 0)
     }
 }

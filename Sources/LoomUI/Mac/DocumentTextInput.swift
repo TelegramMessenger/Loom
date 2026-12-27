@@ -294,7 +294,7 @@ extension LoomView {
 
     var respondingInputElement: Element? {
         guard let first = window?.firstResponder else { return nil }
-        if let field = (first as? LoomKeyFieldResponder)?.field, field.view === self, let e = field.owner { return e }
+        if let e = focusedKeyField?.owner { return e }
         let firstView = first as? NSView
         for (id, n) in natives {
             guard let input = n as? LoomNativeTextInput, let e = renderer.controls[id], e.kind == .textField || e.kind.isFieldInput else { continue }
@@ -373,7 +373,7 @@ extension LoomView: LoomGestureHost {
         if LoomDocumentEventBindingPolicy.shouldSettleOffscreenRows(isLiveResizing: isLiveResizing) { settleOffscreenRows() }
     }
 
-    package func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor {
+    package func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor? {
         LoomView.input.monitor([.magnify, .rotate]) { [weak self] event in
             guard let self, let window = self.window, event.eventWindow === window else { return false }
             let kind = LoomDocumentEventBindingPolicy.gestureKind(for: event.eventKind)

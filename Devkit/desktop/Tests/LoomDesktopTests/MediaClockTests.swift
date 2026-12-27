@@ -4,12 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class MediaClockTests: XCTestCase {
-    private let size = CGSize(width: 320, height: 160)
+final class MediaClockTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 320, height: 160) }
     private var uptime = 5000.0
 
     private func open(_ body: String, _ state: String = "") throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile("""
+        let screen = try make("""
         import time
         state startedAt = 0.0
         state closed = false
@@ -17,7 +17,7 @@ final class MediaClockTests: XCTestCase {
         ZStack(alignment: .topLeading) { \(body) }.fillWidth().fillHeight()
         on play() { startedAt = time.media() }
         on wait() { after(5) { closed = true } }
-        """), title: "", size: size, state: [:])
+        """)
         screen.clock.uptime = { [unowned self] in uptime }
         return screen
     }
@@ -29,9 +29,7 @@ final class MediaClockTests: XCTestCase {
     private func x(_ screen: Screen, at time: Double) throws -> Double {
         uptime = 5000 + time
         screen.frame(size, scale: 1, time: time)
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == "box" { found = $0 } }
-        return screen.painter.shown(try XCTUnwrap(found)).look.turn.x
+        return screen.painter.shown(try XCTUnwrap(screen.element(withId: "box"))).look.turn.x
     }
 
     func testKeyframesPlayFromTheCallAfterAnIdlePeriod() throws {

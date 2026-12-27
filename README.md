@@ -1,6 +1,13 @@
 # Loom
 
-Declarative UI engine for macOS: a SwiftUI-like language compiled to a validated binary document and rendered with Core Animation layers.
+Cross-platform declarative UI engine for macOS, Linux and Windows: a SwiftUI-like language compiled to a validated binary document and rendered natively on each system. It draws the screens of [Telegram for macOS, Linux and Windows](https://github.com/TelegramMessenger/telegram-macos/tree/loom).
+
+| System | Renderer | Try it |
+|---|---|---|
+| macOS 10.13 or newer | `LoomUI` with Core Animation layers | `loomc`, the editor and the gallery |
+| Linux, Windows | `LoomRenderer` through GPUI | [LoomDesktop](Devkit/desktop/README.md), `loomc` |
+
+The language, runtime, layout and rules of the controls are the same code on every system. [The LoomDesktop README](Devkit/desktop/README.md) describes what works on Linux and Windows and how to build it.
 
 ```sh
 swift build
@@ -11,9 +18,9 @@ swift build -c release --product loomc
 ## What it does
 
 - **Language.** State slots and `$` bindings, components with slots, document modules, typed records and enums, lambdas, handlers, timers and `async`/`await` actions. Documents reach the outside world only through library functions the host declares, each with an access level checked against the document's trust (`untrusted`, `user`, `app`).
-- **Layout and views.** Stacks, grids, `ViewThatFits`, `geometry` bindings, lazy lists and grids with keys, sections, sticky headers, paging, swipe actions and reordering; scroll views with a bound offset and `scroll.to`; text with markdown, spans and inline images; native text fields and controls.
-- **Interaction.** Taps and menus with the pointer position, gestures, hover, key handlers, focus, drag and drop; VoiceOver labels, values, roles and actions.
-- **Motion and surfaces.** Animated changes, transitions, shared elements, keyframe timelines, gesture- and scroll-driven motion; corners, shadows, gradients, blur, glass, particles and Metal shaders.
+- **Layout and views.** Stacks, grids, `ViewThatFits`, `geometry` bindings, lazy lists and grids with keys, sections, sticky headers, paging, swipe actions and reordering; scroll views with a bound offset and `scroll.to`; text with markdown, spans and inline images; text fields and controls.
+- **Interaction.** Taps and menus with the pointer position, gestures, hover, key handlers, focus, drag and drop; screen reader labels, values, roles and actions.
+- **Motion and surfaces.** Animated changes, transitions, shared elements, keyframe timelines, gesture- and scroll-driven motion; corners, shadows, gradients, blur, glass, particles and shaders.
 - **Plugins.** 2D and 3D physics, Metal 3D scenes with glTF models and terrain, a game core (fixed-step loop, tilemaps, sprites, pathfinding) and audio, each installed by the host.
 - **Tools.** `loomc` checks, tests, renders, inspects and profiles documents headless; an editor with live preview and inspection; the documentation is embedded in the binary.
 - **Safety.** External input is source only, compiled by the host; the decoder validates every index and size; the runtime bounds the work, memory and elements of less trusted documents; untrusted archives, metadata and signatures are parsed in a sandboxed helper.
@@ -26,7 +33,8 @@ swift build -c release --product loomc
 | `LoomCompiler` | The language; the prelude, libraries and tooling come from the host profile; embedded docs in `Sources/LoomCompiler/Docs` |
 | [`LoomCoreAnimation`](docs/engine/core-animation.md) | Portable Swift layer values, explicit animation tracks and sampling |
 | `LoomCoreAnimationCA` | Core Animation bindings for macOS and iOS |
-| `LoomUI` | `LoomView`, the renderer, text and native controls |
+| `LoomUI` | `LoomView`, the renderer of macOS, text and controls |
+| `LoomRenderer` | Draws the same documents and views on Linux and Windows |
 | `LoomNavigation` | A generic navigation stack of screens |
 | `LoomTools` | Editor, gallery, developer commands, agent tools |
 | `Loom2D`, `Loom3D`, `Loom3DPhysics`, `LoomGame`, `LoomGLTF`, `LoomAudio` | Physics, 3D, games, glTF import and audio plugins |
@@ -37,7 +45,7 @@ swift build -c release --product loomc
 
 ## Demos
 
-Demo documents live in a separate repository, [TelegramMessenger/Loom-demo](https://github.com/TelegramMessenger/Loom-demo): basics, developer tools, games, 2D and 3D physics, native views and audio. The editor's Demo browser downloads them from there after asking, and keeps them on the Mac; set `LOOM_DEMOS_DIR` to a local checkout to use it instead.
+Demo documents live in a separate repository, [TelegramMessenger/Loom-demo](https://github.com/TelegramMessenger/Loom-demo): basics, developer tools, games, 2D and 3D physics, native views and audio. The editor's Demo browser downloads them from there after asking, and keeps them on the computer; set `LOOM_DEMOS_DIR` to a local checkout to use it instead.
 
 ## Documentation
 

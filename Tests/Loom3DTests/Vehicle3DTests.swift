@@ -20,16 +20,7 @@ final class Vehicle3DTests: Headless3DTestCase {
     }.frame(height: 300)
     """
 
-    func make() throws -> LoomScenePlugin {
-        let v = try loomView(Vehicle3DTests.car, width: 400, height: 300, trust: .user)
-        v.startSources()
-        v.updateNow()
-        return try XCTUnwrap(v.plugin(LoomScenePlugin.self))
-    }
-
-    func run(_ p: LoomScenePlugin, _ seconds: Double) {
-        for _ in 0..<Int(seconds * 120) { p.tick(1 / 120) }
-    }
+    func make() throws -> LoomScenePlugin { try loadScene(Vehicle3DTests.car, trust: .user).1 }
 
     func testVehicleRestsOnSuspensionDrivesSteersAndBrakes() throws {
         let p = try make()

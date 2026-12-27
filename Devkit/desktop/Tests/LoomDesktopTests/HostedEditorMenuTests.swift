@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -76,4 +75,3 @@ final class HostedEditorMenuTests: HostedEditorTestCase {
         XCTAssertFalse(stage.openFocusedMenu())
     }
 }
-#endif

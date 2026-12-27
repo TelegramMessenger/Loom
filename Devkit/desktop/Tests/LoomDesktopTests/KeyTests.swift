@@ -7,18 +7,13 @@ import XCTest
 final class KeyTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
 
-    override func tearDown() { (Desktop.screen, Desktop.back) = (nil, nil) }
+    override func tearDown() { (Desktop.screen, Desktop.leave) = (nil, nil) }
 
     private func show(_ screen: Screen) -> Screen {
         screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         Desktop.screen = screen
         return screen
-    }
-
-    private func element(_ id: String, in screen: Screen) -> Element? {
-        func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
-        return find(screen.runtime.root)
     }
 
     private func open(_ source: String) throws -> Screen {
@@ -217,35 +212,31 @@ final class KeyTests: ScreenTestCase {
         state page = 1
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 20)
-            Pager(selection: $page) { \(list).id("other"); \(list).id("shown") }.frame(width: 200, height: 80)
+            Pager(selection: $page) { \(list).id("other"); ViewThatFits { \(list).frame(minWidth: 400).id("wide"); \(list).id("shown") }.frame(width: 200, height: 80) }.frame(width: 200, height: 80)
         }
         """)
-        let shown = try XCTUnwrap(element("shown", in: screen)), other = try XCTUnwrap(element("other", in: screen))
+        let shown = try XCTUnwrap(screen.element(withId: "shown")), other = try XCTUnwrap(screen.element(withId: "other"))
         screen.move(CGPoint(x: 100, y: 10), held: false)
         for (key, offset) in [("pagedown", 56), ("pagedown", 112), ("pageup", 56), ("space", 112), ("home", 0), ("end", 920)] as [(String, CGFloat)] {
             _ = try press(key)
             settle(screen)
             XCTAssertEqual(shown.scrollOffset.y, offset, key)
+            XCTAssertEqual([other.scrollOffset.y, try XCTUnwrap(element(screen, "wide")).scrollOffset.y], [0, 0], key)
         }
-        XCTAssertEqual(other.scrollOffset.y, 0)
     }
 
     func testAPageLeavesOutTheContentInsets() throws {
-        let screen = try open("""
-        VStack { ScrollView { List(spacing: 0) { for row in range(100) key row { Rect().frame(width: 200, height: 10) } } }.contentInsets(top: 20, bottom: 10).id("list").frame(width: 200, height: 100) }
-        """)
-        let list = try XCTUnwrap(element("list", in: screen)), start = list.scrollOffset.y
+        let screen = try open(#"VStack { ScrollView { List(spacing: 0) { for row in range(100) key row { Rect().frame(width: 200, height: 10) } } }.contentInsets(top: 20, bottom: 10).id("list").frame(width: 200, height: 100) }"#)
+        let list = try XCTUnwrap(screen.element(withId: "list")), start = list.scrollOffset.y
         _ = try press("pagedown")
         settle(screen)
         XCTAssertEqual(list.scrollOffset.y - start, 46)
     }
 
     private func longList() throws -> (Screen, Element) {
-        let screen = try open("""
-        VStack { ScrollView { List(spacing: 0) { for row in range(100) key row { Rect().frame(width: 200, height: 50).onTap { emit("row", row) } } } }.id("list").frame(width: 200, height: 100) }
-        """)
+        let screen = try open(#"VStack { ScrollView { List(spacing: 0) { for row in range(100) key row { Rect().frame(width: 200, height: 50).onTap { emit("row", row) } } } }.id("list").frame(width: 200, height: 100) }"#)
         frame(screen, after: 1)
-        return (screen, try XCTUnwrap(element("list", in: screen)))
+        return (screen, try XCTUnwrap(screen.element(withId: "list")))
     }
 
     func testPageKeysGlideAndASecondOneGoesOnFromTheGoal() throws {
@@ -294,15 +285,15 @@ final class KeyTests: ScreenTestCase {
         XCTAssertEqual(list.scrollOffset.y, caught, accuracy: 0.01)
     }
 
-    func testEscapeReachesTheDocumentBeforeTheHost() throws {
+    func testEscapeReachesTheDocumentThenTheHostAndLeavesTheAppWhenNothingTakesIt() throws {
         _ = try openWithPass("""
         state open = true
         on key(name) { if name == "escape" && open { open = false; emit("closed") } else { ui.pass() } }
         Rect().frame(width: 200, height: 100)
         """)
-        Desktop.back = { self.events.append("back"); return true }
+        Desktop.leave = { self.events.append("leave") }
         XCTAssertEqual(try press("escape"), ["closed"])
-        XCTAssertEqual(try press("escape"), ["back"])
+        XCTAssertEqual(try press("left") + press("escape"), ["leave"])
     }
 
     func testAFocusedFieldKeepsItsKeys() throws {
@@ -316,9 +307,7 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testShiftAndAltEnterAddALineBeforeTheHostSubmits() throws {
-        let screen = try open("""
-        VStack { TextField("Draft").id("draft").lineLimit(4).onTap { emit("send") } }
-        """)
+        let screen = try open(#"VStack { TextField("Draft").id("draft").lineLimit(4).onTap { emit("send") } }"#)
         var keys: [String] = []
         screen.pressed = { [weak screen] id, name, _ in
             keys.append(name)

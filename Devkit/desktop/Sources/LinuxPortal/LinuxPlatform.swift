@@ -95,15 +95,11 @@ public final class LinuxPlatform: HostServices {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: camera)
     }
 
-    private var recording: CameraRecording {
-        CameraRecording(base: base, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession)
-    }
-
     private var openFilm: PlatformMovieOpener? {
         Self.filmEncoders.map { encoders in { PortableMovieWriter($0, $1, encoders) } }
     }
 
-    public func makeStoryCamera() -> PlatformStoryCamera? { recording.storyCamera() ?? base.makeStoryCamera() }
+    public func makeStoryCamera() -> PlatformStoryCamera? { storyCamera() }
 
     public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
         openFilm.map { PortableCameraRecorder(queue: queue, makeWriter: $0) } ?? base.cameraVideoRecorder(queue: queue)
@@ -111,7 +107,7 @@ public final class LinuxPlatform: HostServices {
 
     public var videoMessageMovies: PlatformVideoMessageMovies? {
         guard let editing = base.mediaEditing, let openFilm else { return base.videoMessageMovies }
-        return recording.roundMessages(makeWriter: openFilm) { HostFilmJoin.start(editing, $0, range: $1, to: $2, completion: $3) }
+        return roundMessages(makeWriter: openFilm) { HostFilmJoin.start(editing, $0, range: $1, to: $2, completion: $3) }
     }
 
     public static func copyThroughPasteboard() -> ((String) -> Bool)? {
@@ -148,7 +144,7 @@ public final class LinuxPlatform: HostServices {
         portal.map { PortalCapturePermissions(bus: $0) } ?? CapturePermissionsWithoutPortal(camera: base)
     }
 
-    @discardableResult public static func install(searchProvider: (busName: String, objectPath: String)? = nil) -> Bool {
+    @discardableResult public static func install(app: String? = nil, searchProvider: (busName: String, objectPath: String)? = nil) -> Bool {
         if let platform = Platform.current as? LinuxPlatform, platform.reconfigureSearch(searchProvider) { return true }
         let portal = HostPortalBus.connect()
         let notifications = HostNotificationBus.connect()
@@ -165,7 +161,7 @@ public final class LinuxPlatform: HostServices {
         loom_host_identify(HostLauncher.applicationID())
         LinuxPlatform.idle = idle
         loom_input_observe { LinuxPlatform.idle?.inputReceived() }
-        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer, clipboard: clipboard, fprint: fprint, session: LinuxSessionBus(host: HostSessionBus.shared), web: HostWebViews.installed(), shortcuts: globalShortcuts(),
+        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer, clipboard: clipboard, fprint: fprint, session: LinuxSessionBus(host: HostSessionBus.shared), web: HostWebViews.installed(app: app), shortcuts: globalShortcuts(),
                                      assistive: HostAssistive(announce: { _, text in HostMainQueue.async { speak(text) } }), screenCast: portal,
                                      permissions: capturePermissions(portal: portal, base: Platform.current.capturePermissions))
         platform.search = HostSearchBus.install(searchProvider)

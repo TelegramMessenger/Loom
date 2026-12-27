@@ -2,7 +2,7 @@ import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
 import LoomRenderer
-#if !os(Android)
+#if !LOOM_ANDROID_DEMO
 import protocol LoomUI.LoomModelAssetSource
 #endif
 
@@ -16,6 +16,7 @@ struct Options {
     #if LOOM_CAPTURE && LOOM_PORTABLE
     static let testUsage = """
 
+           LoomDesktop screen.loom --drive [--scenario name] [--prelude prelude.loom] [--strings file.strings] [--scale n]
            LoomDesktop --test screen.loom|name.test.loom|folder [--filter substring] [--scenario name] [--prelude prelude.loom] [--strings file.strings]
            LoomDesktop screen.loom --inspect [--element id] [--question why] [--scenario name] [--prelude prelude.loom] [--width n] [--tokens n]
            LoomDesktop screen.loom --query "kind=text and truncated" [--scenario name] [--prelude prelude.loom] [--width n] [--tokens n]
@@ -32,7 +33,7 @@ struct Options {
     static let testUsage = ""
     #endif
 
-    #if os(Android)
+    #if LOOM_ANDROID_DEMO
     private static let modelsUsage = ""
     #else
     private static let modelsUsage = " [--models file.json]"
@@ -68,41 +69,22 @@ struct Options {
     let screen: URL?
     var tests: URL?
     var filter: String?
-    var inspect = false
-    var question: String?
-    var query: String?
-    var validate = false
-    var check = false
-    var checkData: [String]?
-    var checkSteps: [String]?
-    var checkKinds: [String]?
-    var checkPictures: URL?
-    var journal: URL?
-    var profile = false
-    var top: Int?
-    var budget = false
-    var contractTest: URL?
-    var component: String?
-    var reference: URL?
-    var record = false
+    var drive = false, inspect = false, validate = false, check = false
+    var question: String?, query: String?
+    var checkData: [String]?, checkSteps: [String]?, checkKinds: [String]?
+    var checkPictures: URL?, journal: URL?
+    var profile = false, budget = false
+    var top: Int?, tokens: Int?
+    var component: String?, previews: String?
+    var contractTest: URL?, reference: URL?, contracts: URL?, out: URL?
+    var record = false, anonymize = false
     var step: Int?
-    var anonymize = false
-    var previews: String?
-    var contracts: URL?
-    var out: URL?
-    var width: Double?
-    var inset: Double?
-    var tokens: Int?
-    var mock: URL?
-    var prelude: URL?
+    var width: Double?, inset: Double?
+    var mock: URL?, prelude: URL?, theme: URL?
     var scenario: String?
-    var theme: URL?
-    private var screenThemeName: String?
-    private var explicitThemeName: String?
-    var icons: URL?
-    var strings: URL?
-    var media: URL?
-    #if !os(Android)
+    private var screenThemeName: String?, explicitThemeName: String?
+    var icons: URL?, strings: URL?, media: URL?
+    #if !LOOM_ANDROID_DEMO
     var models: LoomModelAssetSource?
     #endif
     #if LOOM_PORTABLE
@@ -110,6 +92,7 @@ struct Options {
     var overrides: URL?
     #endif
     var size: CGSize?
+    private(set) var hasExplicitSize = false
     var minimumSize: CGSize?
     var place: URL?
     var scale = 2.0
@@ -117,16 +100,13 @@ struct Options {
     var element: String?
     var tree: URL?
     var steps: [Step] = []
-    var verbose = false
-    var isFixture = false
-    var watch = false
+    var verbose = false, isFixture = false, watch = false
     var bench: String?
     var spell: String?
     var glass: GlassBackend?
     var report: URL?
     var frames = 240
-    var background: String?
-    var title: String?
+    var background: String?, title: String?
     let home: Bool
 
     private static func start() -> URL? {
@@ -148,16 +128,11 @@ struct Options {
         explicitThemeName ?? (mockTheme == "dark" ? "Night" : mockTheme == "light" ? "Day" : screenThemeName ?? (mockTheme == nil && systemIsDark ? "Night" : "Day"))
     }
 
-    var followsSystem: Bool { shot == nil && bench == nil && tests == nil && !inspect && query == nil && !validate && journal == nil && !profile && !budget && contractTest == nil && !record && previews == nil }
+    var followsSystem: Bool { shot == nil && bench == nil && tests == nil && !drive && !inspect && query == nil && !validate && journal == nil && !profile && !budget && contractTest == nil && !record && previews == nil }
 
     struct Defaults: Decodable {
-        let title: String?
-        let mock: String?
-        let scenario: String?
-        let theme: String?
-        let background: String?
-        let width: Double?
-        let height: Double?
+        let title: String?, mock: String?, scenario: String?, theme: String?, background: String?
+        let width: Double?, height: Double?
     }
 
     init(_ arguments: [String], opensScreen: Bool = true) throws {
@@ -173,6 +148,10 @@ struct Options {
                 return value
             }
         }
+        func once<T>(_ old: T?, _ value: T, _ argument: String, _ noun: String) throws -> T {
+            guard old == nil else { throw Failure("\(argument) takes one \(noun)") }
+            return value
+        }
         while let argument = rest.popFirst() {
             guard argument.hasPrefix("--") else {
                 guard screen == nil else { throw Failure("one screen only\n" + Self.usage) }
@@ -184,98 +163,47 @@ struct Options {
                 verbose = true
                 continue
             }
-            if argument == "--fixture" {
-                seenOptions.append(argument)
-                isFixture = true
-                continue
-            }
-            if argument == "--check" {
-                seenOptions.append(argument)
-                check = true
-                continue
-            }
-            if argument == "--watch" {
-                #if LOOM_PORTABLE
-                seenOptions.append(argument)
-                watch = true
-                continue
-                #else
-                throw Failure("--watch is only available on Linux and Windows")
-                #endif
-            }
-            #if LOOM_CAPTURE && LOOM_PORTABLE
-            if argument == "--inspect" {
-                seenOptions.append(argument)
-                inspect = true
-                continue
-            }
-            if argument == "--validate" {
-                seenOptions.append(argument)
-                validate = true
-                continue
-            }
-            if argument == "--profile" {
-                seenOptions.append(argument)
-                profile = true
-                continue
-            }
-            if argument == "--budget" {
-                seenOptions.append(argument)
-                budget = true
-                continue
-            }
-            if argument == "--record" {
-                seenOptions.append(argument)
-                record = true
-                continue
-            }
-            if argument == "--anonymize" {
-                seenOptions.append(argument)
-                anonymize = true
-                continue
-            }
-            #endif
-            guard let value = rest.popFirst() else { throw Failure("\(argument) needs a value\n" + Self.usage) }
             seenOptions.append(argument)
             switch argument {
+            case "--fixture": isFixture = true; continue
+            case "--check": check = true; continue
+            #if LOOM_PORTABLE
+            case "--watch": watch = true; continue
+            #else
+            case "--watch": throw Failure("--watch is only available on Linux and Windows")
+            #endif
             #if LOOM_CAPTURE && LOOM_PORTABLE
-            case "--test":
-                guard tests == nil else { throw Failure("--test takes one path") }
-                tests = URL(fileURLWithPath: value)
+            case "--drive": drive = true; continue
+            case "--inspect": inspect = true; continue
+            case "--validate": validate = true; continue
+            case "--profile": profile = true; continue
+            case "--budget": budget = true; continue
+            case "--record": record = true; continue
+            case "--anonymize": anonymize = true; continue
+            #endif
+            default: break
+            }
+
+            guard let value = rest.popFirst() else { throw Failure("\(argument) needs a value\n" + Self.usage) }
+            switch argument {
+            #if LOOM_CAPTURE && LOOM_PORTABLE
+            case "--test": tests = try once(tests, URL(fileURLWithPath: value), argument, "path")
             case "--filter": filter = value
-            case "--question":
-                guard question == nil else { throw Failure("--question takes one value") }
-                question = value
-            case "--query":
-                guard query == nil else { throw Failure("--query takes one predicate") }
-                query = value
-            case "--journal":
-                guard journal == nil else { throw Failure("--journal takes one path") }
-                journal = URL(fileURLWithPath: value)
+            case "--question": question = try once(question, value, argument, "value")
+            case "--query": query = try once(query, value, argument, "predicate")
+            case "--journal": journal = try once(journal, URL(fileURLWithPath: value), argument, "path")
             case "--top":
                 guard let count = Int(value), count > 0 else { throw Failure("--top needs a positive integer") }
                 top = count
-            case "--contract-test":
-                guard contractTest == nil else { throw Failure("--contract-test takes one path") }
-                contractTest = URL(fileURLWithPath: value)
-            case "--component":
-                guard component == nil else { throw Failure("--component takes one name") }
-                component = value
-            case "--reference":
-                guard reference == nil else { throw Failure("--reference takes one path") }
-                reference = URL(fileURLWithPath: value)
+            case "--contract-test": contractTest = try once(contractTest, URL(fileURLWithPath: value), argument, "path")
+            case "--component": component = try once(component, value, argument, "name")
+            case "--reference": reference = try once(reference, URL(fileURLWithPath: value), argument, "path")
             case "--step":
                 guard let index = Int(value) else { throw Failure("--step needs an integer") }
                 step = index
-            case "--previews":
-                guard previews == nil else { throw Failure("--previews takes one JSON value or path") }
-                previews = value
-            case "--contracts":
-                guard contracts == nil else { throw Failure("--contracts takes one path") }
-                contracts = URL(fileURLWithPath: value)
-            case "--out":
-                guard out == nil else { throw Failure("--out takes one path") }
-                out = URL(fileURLWithPath: value)
+            case "--previews": previews = try once(previews, value, argument, "JSON value or path")
+            case "--contracts": contracts = try once(contracts, URL(fileURLWithPath: value), argument, "path")
+            case "--out": out = try once(out, URL(fileURLWithPath: value), argument, "path")
             case "--width":
                 let value = try numbers(value, 1, argument)[0]
                 guard (1...4096).contains(value) else { throw Failure("--width must be 1...4096") }
@@ -307,7 +235,7 @@ struct Options {
             case "--icons": icons = URL(fileURLWithPath: value)
             case "--strings": strings = URL(fileURLWithPath: value)
             case "--media": media = URL(fileURLWithPath: value)
-            #if !os(Android)
+            #if !LOOM_ANDROID_DEMO
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
             #endif
             #if LOOM_PORTABLE
@@ -318,6 +246,7 @@ struct Options {
                 overrides = URL(fileURLWithPath: value)
             #endif
             case "--size":
+                hasExplicitSize = true
                 let v = try numbers(value, 2, argument)
                 size = CGSize(width: v[0], height: v[1])
             case "--min-size":
@@ -409,8 +338,8 @@ struct Options {
         }
         guard component == nil else { throw Failure("--component requires --contract-test or --previews") }
         guard contracts == nil else { throw Failure("--contracts requires --previews") }
-        guard out == nil || previews != nil else { throw Failure("--out requires --previews") }
-        let toolMode = inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
+        guard out == nil || previews != nil || drive else { throw Failure("--out requires --previews") }
+        let toolMode = drive || inspect || query != nil || validate || journal != nil || profile || budget || record || previews != nil
         if check {
             let allowed = ["--check", "--data", "--steps", "--find", "--pictures", "--json", "--prelude", "--scenario", "--mock", "--size", "--scale", "--theme", "--strings", "--media", "--icons"]
             if let otherOption = seenOptions.first(where: { !allowed.contains($0) }) { throw Failure("--check cannot be combined with \(otherOption)") }
@@ -430,43 +359,23 @@ struct Options {
                 guard path != folder, !path.hasPrefix(folder + "/") else { throw Failure("--json must be outside the new picture directory") }
                 guard !FileManager.default.fileExists(atPath: report.path) else { throw Failure("--pictures requires a new --json file") }
             }
-        } else if checkData != nil || checkSteps != nil || checkKinds != nil || checkPictures != nil {
+        } else if checkData != nil && !drive || checkSteps != nil || checkKinds != nil || checkPictures != nil {
             throw Failure("--data, --steps, --find and --pictures require --check")
-        } else if inspect {
-            if let otherOption = seenOptions.first(where: { !["--inspect", "--element", "--question", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
-                throw Failure("--inspect cannot be combined with \(otherOption)")
+        } else if toolMode, previews == nil {
+            let modes: [(String, [String])] = [
+                ("--drive", ["--data", "--out", "--strings", "--scale", "--theme", "--icons", "--media"]),
+                ("--inspect", ["--element", "--question", "--width", "--tokens"]),
+                ("--query", ["--width", "--tokens"]), ("--validate", ["--width", "--inset"]),
+                ("--journal", []), ("--profile", ["--top"]), ("--budget", []),
+                ("--record", ["--width", "--step", "--element", "--anonymize"])
+            ]
+            for (mode, flags) in modes where seenOptions.contains(mode) {
+                if let other = seenOptions.first(where: { !([mode, "--prelude", "--scenario"] + flags).contains($0) }) {
+                    throw Failure("\(mode) cannot be combined with \(other)")
+                }
+                guard screen != nil else { throw Failure("\(mode) requires a screen") }
             }
-            guard screen != nil else { throw Failure("--inspect requires a screen") }
-        } else if query != nil {
-            if let otherOption = seenOptions.first(where: { !["--query", "--prelude", "--scenario", "--width", "--tokens"].contains($0) }) {
-                throw Failure("--query cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--query requires a screen") }
-        } else if validate {
-            if let otherOption = seenOptions.first(where: { !["--validate", "--prelude", "--scenario", "--width", "--inset"].contains($0) }) {
-                throw Failure("--validate cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--validate requires a screen") }
-        } else if journal != nil {
-            if let otherOption = seenOptions.first(where: { !["--journal", "--prelude", "--scenario"].contains($0) }) {
-                throw Failure("--journal cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--journal requires a screen") }
-        } else if profile {
-            if let otherOption = seenOptions.first(where: { !["--profile", "--prelude", "--scenario", "--top"].contains($0) }) {
-                throw Failure("--profile cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--profile requires a screen") }
-        } else if budget {
-            if let otherOption = seenOptions.first(where: { !["--budget", "--prelude", "--scenario"].contains($0) }) {
-                throw Failure("--budget cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--budget requires a screen") }
-        } else if record {
-            if let otherOption = seenOptions.first(where: { !["--record", "--prelude", "--scenario", "--width", "--step", "--element", "--anonymize"].contains($0) }) {
-                throw Failure("--record cannot be combined with \(otherOption)")
-            }
-            guard screen != nil else { throw Failure("--record requires a screen") }
+            if drive, !(0.5...4).contains(scale) { throw Failure("--scale must be 0.5...4") }
         } else if previews != nil {
         } else {
             guard question == nil else { throw Failure("--question requires --inspect") }
@@ -545,7 +454,7 @@ struct Options {
         var next = try Options([file.path])
         (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
         (next.icons, next.strings, next.media, next.watch) = (icons, strings, media, watch)
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         next.models = models
         #endif
         #if LOOM_PORTABLE

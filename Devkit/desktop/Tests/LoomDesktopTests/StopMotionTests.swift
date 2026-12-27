@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -116,4 +115,3 @@ final class StopMotionTests: XCTestCase {
         XCTAssertEqual(try shown("glass").turn.x, 50, accuracy: 0.01)
     }
 }
-#endif

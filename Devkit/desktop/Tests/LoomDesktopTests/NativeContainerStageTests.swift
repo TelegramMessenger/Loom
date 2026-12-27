@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class NativeContainerStageTests: XCTestCase {
+final class NativeContainerStageTests: LayerWindowTestCase {
     private final class Library: LoomHostProvider {
         let nativeHost: LoomHost
         let hitPolicy = LoomNativeHitPolicy.none
@@ -21,21 +20,15 @@ final class NativeContainerStageTests: XCTestCase {
         }
     }
 
-    private let size = CGSize(width: 400, height: 300)
-    private var stage: DesktopStage!
-
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
         HeldClock.catchUp()
     }
 
     override func tearDown() {
-        Desktop.leaveStage()
+        super.tearDown()
         HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
-        stage = nil
-        super.tearDown()
     }
 
     private func show(_ layer: SimpleLayer, _ media: String) throws -> LoomView {
@@ -118,4 +111,3 @@ final class NativeContainerStageTests: XCTestCase {
         XCTAssertEqual(clip(), [230, 55, 60, 60, 0, 12, 0, 0])
     }
 }
-#endif

@@ -100,11 +100,6 @@ final class HostedAndControlSlotsTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "seen"), .string("ended"))
         LoomHostedLayersPlan.dispatchPlaybackEvent(.string("ignored"), on: row, in: runtime)
         XCTAssertEqual(runtime.value(of: "seen"), .string("ended"))
-
-        XCTAssertTrue(LoomHostedPlayback.allowsWindow(playsInBackground: false, isInactive: false, hasVisibleAncestor: false))
-        XCTAssertFalse(LoomHostedPlayback.allowsWindow(playsInBackground: false, isInactive: true, hasVisibleAncestor: false))
-        XCTAssertTrue(LoomHostedPlayback.allowsWindow(playsInBackground: true, isInactive: true, hasVisibleAncestor: false))
-        XCTAssertTrue(LoomHostedPlayback.allowsWindow(playsInBackground: false, isInactive: true, hasVisibleAncestor: true))
     }
 
     func testHostedPaceTracksVelocityOutrunsAndHoldExpiry() {
@@ -113,7 +108,7 @@ final class HostedAndControlSlotsTests: XCTestCase {
         XCTAssertEqual(pace.starts(in: viewport, at: 10).dwell, 0)
         XCTAssertEqual(pace.starts(in: viewport, at: 10).budget, .max)
 
-        pace.follower = 1
+        pace.isOn = true
         pace.note(.zero, at: 10)
         pace.note(CGPoint(x: 0, y: 2), at: 10.05)
         let slow = pace.starts(in: viewport, at: 10.06)

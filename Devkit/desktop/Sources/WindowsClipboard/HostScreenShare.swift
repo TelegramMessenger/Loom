@@ -36,12 +36,5 @@ final class HostScreenShare: WindowsShareHost {
         }
         return observation
     }
-
-    static func repeating(_ read: @escaping () -> Void) -> PlatformObservation {
-        PlatformBlockObservation.repeating(every: 2) {
-            read()
-            loom_host_signal()
-        }
-    }
 }
 #endif

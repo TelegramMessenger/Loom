@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && LOOM_PORTABLE
+#if LOOM_CAPTURE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler

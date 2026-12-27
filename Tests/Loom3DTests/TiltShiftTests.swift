@@ -68,7 +68,7 @@ final class TiltShiftTests: Loom3DTestCase {
     """
 
     private struct ShiftScene {
-        let window: SnapshotWindow
+        let window: NSWindow
         let view: LoomView
         let plugin: LoomScenePlugin
         let renderer: SceneRenderer
@@ -78,25 +78,15 @@ final class TiltShiftTests: Loom3DTestCase {
             view.runtime.set("shift", shift)
             view.updateNow()
             plugin.render(dt: 0, snapshot: target)
-            plugin.render(dt: 0, snapshot: target)
-            var pixels = [UInt8](repeating: 0, count: target.width * target.height * 4)
-            target.getBytes(&pixels, bytesPerRow: target.width * 4, from: MTLRegionMake2D(0, 0, target.width, target.height), mipmapLevel: 0)
-            return pixels
+            return plugin.snapshotPixels(from: target)
         }
     }
 
     private func scene(_ modifiers: String = "", width: Int = 240, height: Int = 180) throws -> ShiftScene {
-        let doc = try LoomCompiler.compile(Self.source + modifiers + ".frame(width: \(width), height: \(height))")
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: width, height: height), trust: .app)
-        let window = SnapshotWindow(hosting: view)
-        view.startSources()
-        view.updateNow()
-        guard let plugin = view.plugin(LoomScenePlugin.self), let renderer = plugin.renderer else { throw XCTSkip("Metal unavailable") }
+        let (view, window, plugin) = try hosted(Self.source + modifiers + ".frame(width: \(width), height: \(height))", size: CGSize(width: width, height: height))
+        guard let renderer = plugin.renderer else { throw XCTSkip("Metal unavailable") }
         _ = renderer.metal.glyphResources(wait: true)
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width * 2, height: height * 2, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .shared
-        return ShiftScene(window: window, view: view, plugin: plugin, renderer: renderer, target: try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: d)))
+        return ShiftScene(window: window, view: view, plugin: plugin, renderer: renderer, target: try XCTUnwrap(plugin.snapshotTarget(width: width * 2, height: height * 2)))
     }
 
     private static func detail(_ p: [UInt8], width: Int, rows: Range<Int>) -> Double {

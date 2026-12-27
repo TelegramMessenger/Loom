@@ -2,6 +2,7 @@ import Foundation
 
 public struct LoomSwipeSamples {
     static let window: TimeInterval = 0.1
+    private static let reportShape = LoomShape.of(sorted: ["phase", "progress", "translation", "velocity"])
 
     private var samples: [(time: TimeInterval, translation: CGFloat)] = []
 
@@ -28,11 +29,43 @@ public struct LoomSwipeSamples {
     public static func report(phase: String, translation: CGFloat, velocity: CGFloat, width: CGFloat, rightToLeft: Bool) -> Value {
         let sign: CGFloat = rightToLeft ? -1 : 1
         let progress = width > 0 ? min(1, max(-1, translation * sign / width)) : 0
-        return .record(LoomRecord([
-            "phase": .string(phase),
-            "progress": .double(Double(progress)),
-            "translation": .double(Double(translation * sign)),
-            "velocity": .double(Double(velocity * sign)),
+        return .record(LoomRecord(shape: reportShape, values: [
+            .string(phase),
+            .double(Double(progress)),
+            .double(Double(translation * sign)),
+            .double(Double(velocity * sign)),
         ]))
+    }
+}
+
+package final class LoomSwipeDragSession {
+    package typealias Perform = (Int32, Element, [Value]) -> Void
+    private let width: CGFloat
+    private let element: () -> Element?
+    private var samples = LoomSwipeSamples()
+
+    package init(width: CGFloat, element: @escaping () -> Element?) {
+        self.width = width
+        self.element = element
+    }
+
+    package func begin(at time: TimeInterval, perform: Perform) {
+        samples.add(0, at: time)
+        emit("began", 0, 0, perform)
+    }
+
+    package func move(_ distance: CGFloat, relative: Bool = false, velocity: CGFloat? = nil, at time: TimeInterval, perform: Perform) {
+        samples.add(relative ? samples.translation + distance : distance, at: time)
+        emit("changed", samples.translation, velocity ?? samples.velocity(at: time), perform)
+    }
+
+    package func finish(translation: CGFloat? = nil, velocity: CGFloat? = nil, cancelled: Bool, at time: TimeInterval, perform: Perform) {
+        emit(cancelled ? "cancelled" : "ended", translation ?? samples.translation, velocity ?? samples.velocity(at: time), perform)
+    }
+
+    private func emit(_ phase: String, _ translation: CGFloat, _ velocity: CGFloat, _ perform: Perform) {
+        guard let e = element(), let action = e.style.onReveal else { return }
+        let report = LoomSwipeSamples.report(phase: phase, translation: translation, velocity: velocity, width: width, rightToLeft: e.rightToLeft)
+        perform(action, e, [report])
     }
 }

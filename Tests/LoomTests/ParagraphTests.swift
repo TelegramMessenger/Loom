@@ -6,16 +6,24 @@ import XCTest
 @testable import LoomCore
 
 final class ParagraphTests: XCTestCase {
+    private static func readingParts(of text: String) -> [LoomReadingPart] {
+        let known = ["שלו 12 אב": "111122111", "ab שלו 12 אב": "000111122111", "12 שלו": "221111", "שלו 12 ab": "111122122", "שלו 1.5 25%": "11112221222",
+                     "שלו ab 12": "111122222", "\u{05D0}\u{05D1} \u{05D2}. ": "111111", "ab \u{5D0} \t \u{5D1}": "00011111"]
+        guard let levels = known[text] else { return LoomEstimatedTextShaper().readingParts(of: text) }
+        return levels.enumerated().map { LoomReadingPart(end: $0.offset + 1, level: $0.element.wholeNumberValue ?? 0, paragraph: levels.contains("0") ? 0 : 1) }
+    }
+
     private final class FixedShaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
             var location = 0
             return text.map { character in
                 let length = character.utf16.count
                 defer { location += length }
-                let isRightToLeft = character.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
-                return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: 10 + style.kern, rightToLeft: isRightToLeft)
+                return LoomGlyphCluster(range: NSRange(location: location, length: length), advance: 10 + style.kern)
             }
         }
+
+        func readingParts(of text: String) -> [LoomReadingPart] { ParagraphTests.readingParts(of: text) }
     }
 
     private final class RecordingShaper: LoomTextShaper {
@@ -284,8 +292,8 @@ final class ParagraphTests: XCTestCase {
 
     func testOnlyALineOfMixedDirectionsIsOrderedToMeasureIt() {
         for (text, ordered) in [("plain words, 12 ", false), ("\u{05D0}\u{05D1} \u{05D2}. ", false), ("one \u{05D0}", true), ("\u{05D0} 12", true), ("\u{05D0} one", true)] {
-            let line = content(text).breaker().rest(at: 0), isRightToLeft = LoomClusterLine.isRightToLeft(line.clusters)
-            let measure = LoomClusterLine.Measure(line.clusters[...], styles: [LoomClusterStyle(font: font)], isRightToLeft: isRightToLeft)
+            let line = content(text).breaker().rest(at: 0)
+            let measure = LoomClusterLine.Measure(line.clusters[...], styles: [LoomClusterStyle(font: font)], isRightToLeft: line.readsRightToLeft, levels: line.levels)
             XCTAssertEqual(measure.levels.count, ordered ? text.utf16.count : 0, text)
             XCTAssertEqual(measure.order.count, ordered ? text.utf16.count : 0, text)
             XCTAssertEqual(measure.metrics, line.metrics, text)
@@ -420,18 +428,9 @@ final class ParagraphTests: XCTestCase {
         }
     }
 
-    func testLettersAreToldFromOtherCharactersByTheirProperties() {
+    func testSpacesAreToldFromOtherCharactersByTheirProperties() {
         for unit in UInt16.min ... .max {
-            guard let scalar = Unicode.Scalar(unit), scalar.properties.isAlphabetic else { continue }
-            for isRightToLeft in [false, true] {
-                let kind = LoomClusterText.kind([0x20, unit], 1 ..< 2, isRightToLeft: isRightToLeft)
-                XCTAssertEqual(kind.direction, isRightToLeft ? .rightToLeft : .leftToRight, String(unit, radix: 16))
-                XCTAssertEqual(kind.isWhitespace, scalar.properties.isWhitespace, String(unit, radix: 16))
-            }
-        }
-        for unit in UInt16.min ... .max {
-            guard let scalar = Unicode.Scalar(unit), !scalar.properties.isAlphabetic else { continue }
-            XCTAssertFalse(LoomClusterText.kind([unit], 0 ..< 1, isRightToLeft: false).direction.isStrong, String(unit, radix: 16))
+            XCTAssertEqual(LoomClusterText.isWhitespace(unit), Unicode.Scalar(unit)?.properties.isWhitespace ?? false, String(unit, radix: 16))
         }
     }
 
@@ -441,6 +440,9 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(line.glyphs.map(\.range.location), [9, 8, 7, 6, 4, 5])
         let cut = line.truncated(maxWidth: 50, reserve: 0, truncation: .end) { content("…").breaker().rest(at: 0) }.line
         XCTAssertEqual(cut.glyphs.map { $0.isToken ? -1 : $0.range.location }, [-1, 7, 6, 4, 5])
+        let moved = line.moved(by: 3).truncated(maxWidth: 50, reserve: 0, truncation: .end) { content("…").breaker().rest(at: 0) }.line
+        XCTAssertEqual(moved.glyphs.map(\.isRightToLeft), cut.glyphs.map(\.isRightToLeft))
+        XCTAssertEqual(content("שלו\nab ").breaker().line(at: 4, count: 3).glyphs.map(\.x), [0, 10, 20])
     }
 
     func testTabsReachTheStopsOfTheirLine() {
@@ -474,10 +476,11 @@ final class ParagraphTests: XCTestCase {
             (0..<text.utf16.count).map { index in
                 let range = NSRange(location: index, length: 1), letter = (text as NSString).substring(with: range)
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: letter, attributes: [.init(kCTFontAttributeName as String): font]))
-                let isRightToLeft = letter.unicodeScalars.contains { (0x0590...0x05FF).contains($0.value) }
-                return LoomGlyphCluster(range: range, advance: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), rightToLeft: isRightToLeft)
+                return LoomGlyphCluster(range: range, advance: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
             }
         }
+
+        func readingParts(of text: String) -> [LoomReadingPart] { ParagraphTests.readingParts(of: text) }
     }
 
     func testTabsMatchCoreText() {
@@ -529,6 +532,25 @@ final class ParagraphTests: XCTestCase {
     }
 
     #if !(canImport(AppKit) && canImport(CoreText))
+    func testACoverLiesOnTheHiddenGlyphsAndOnNoOther() {
+        let rows: [(text: String, hidden: String, flush: CGFloat, quoted: Bool)] = [
+            ("הקוד הוא 48213 תודה", "48213", 0, false), ("رمز هو 48213 شكرا", "48213", 0, false), ("رمز sunflower است", "sunflower", 0, false), ("טלפון +972-50 שלי", "+972-50", 0, false),
+            ("I met דניאל today", "דניאל", 0, false), ("48213 הוא הקוד", "48213", 0, false), ("הקוד לדלת הזאת הוא 48213 תודה", "הוא 48213", 0, false), ("הקוד הוא סוד גדול", "סוד", 0, true),
+            ("סוד גדול\nשורה ארוכה יותר", "סוד", 1, false), ("The secret\nand a longer line", "secret", 0.5, false), ("cafe\u{301}", "e", 0, false), ("See you\nThe door code is 48213, come in", "The door code is 48213, come in", 0.5, false)]
+        for (text, hidden, flush, quoted) in rows {
+            let content = content(text), hidden = (text as NSString).range(of: hidden, options: .literal)
+            var options = LoomParagraphOptions()
+            (options.penFlush, options.lineLimit) = (flush, 2)
+            let shape = LoomParagraph(content, shaped: content, blocks: quoted ? [block(0, content.length)] : []).shape(width: 200, options: options)
+            for (line, origin) in zip(shape.lines, shape.glyphOrigins()) {
+                for glyph in line.line.glyphs where !glyph.isToken {
+                    let middle = CGPoint(x: origin.x + glyph.x + glyph.advance / 2, y: line.frame.minY - 4)
+                    XCTAssertEqual(shape.coverRects(for: hidden).contains { $0.rect.contains(middle) }, NSLocationInRange(glyph.range.location, hidden), "\(text) \(glyph.range)")
+                }
+            }
+        }
+    }
+
     func testPortableParagraphMatchesReferenceFontCapCentres() {
         let text = content("one two three")
         let paragraph = LoomParagraph(text, shaped: text)

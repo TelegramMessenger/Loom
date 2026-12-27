@@ -15,23 +15,7 @@ public enum ChartLegendLayout {
     }
 
     public static func titles(from series: Value) -> [String] {
-        guard case let .list(items) = series else { return [] }
-        var out: [String] = []
-        let plotted = items.prefix(ChartData.seriesLimit)
-        out.reserveCapacity(plotted.count)
-        for (i, item) in plotted.enumerated() {
-            guard case let .record(r) = item else { continue }
-            out.append(r["name"]?.asString ?? r["title"]?.asString ?? r["id"]?.asString ?? "y\(i)")
-        }
-        return out
-    }
-
-    public static func fittedTitle(
-        _ title: String,
-        width: CGFloat,
-        measureTextWidth: (String) -> CGFloat = ChartLegendLayout.approxTextWidth
-    ) -> String {
-        measuredTitle(title, width: width, measureTextWidth: measureTextWidth).text
+        ChartData.parse(x: .null, series: series, includeValues: false).series.map(\.name)
     }
 
     private static func measuredTitle(

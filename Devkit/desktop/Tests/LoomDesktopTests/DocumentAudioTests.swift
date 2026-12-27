@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 @testable import Loom2D
@@ -321,4 +320,3 @@ final class DocumentAudioTests: ScreenTestCase {
         XCTAssertNil(try show("Text(\"Quiet\")").sound)
     }
 }
-#endif

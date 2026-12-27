@@ -16,9 +16,9 @@ final class SurfaceValuesPolicyTests: XCTestCase {
         XCTAssertEqual(filters.minify, .trilinear)
         XCTAssertEqual(filters.magnify, .linear)
         XCTAssertEqual(LoomSurfaceStyle.samplingFilters("nearest").magnify, .nearest)
-        XCTAssertEqual(LoomSurfaceStyle.blendFilter("multiplyBlendMode"), .named("multiplyBlendMode"))
-        XCTAssertEqual(LoomSurfaceStyle.blendFilter("multiply"), .filter("CIMultiplyBlendMode"))
-        XCTAssertEqual(LoomSurfaceStyle.blendFilter("sourceIn"), .filter("CISourceInCompositing"))
-        XCTAssertNil(LoomSurfaceStyle.blendFilter("unknown"))
+        XCTAssertEqual(LoomBlendMode.filter("multiplyBlendMode"), .named("multiplyBlendMode"))
+        XCTAssertEqual(LoomBlendMode.filter("multiply"), .filter("CIMultiplyBlendMode"))
+        XCTAssertEqual(LoomBlendMode.filter("sourceIn"), .filter("CISourceInCompositing"))
+        XCTAssertNil(LoomBlendMode.filter("unknown"))
     }
 }

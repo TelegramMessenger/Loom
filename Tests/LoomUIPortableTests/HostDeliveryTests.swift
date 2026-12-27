@@ -14,16 +14,6 @@ final class HostDeliveryTests: XCTestCase {
         override func magnify(with event: LoomInputEvent) { kinds.append(.magnify) }
     }
 
-    private final class System: LoomWindowSystem {
-        var rects: [CGRect?] = [], titles: [String] = [], fills: Bool?, covers = false
-        func isFullScreen(_: LoomViewWindow) -> Bool? { fills }
-        func titleChanged(of window: LoomViewWindow) { titles.append(window.title) }
-        func hasSheetOrMenu(_: LoomViewWindow) -> Bool { covers }
-        func isOccluded(_: LoomViewWindow) -> Bool? { false }
-        func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { CGRect(x: 0, y: 25, width: 800, height: 575) }
-        func setCaptureExclusion(_ rect: CGRect?, of _: LoomViewWindow) -> Bool { rects.append(rect); return true }
-    }
-
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private let parent = Catcher(frame: CGRect(x: 10, y: 20, width: 180, height: 180))
 
@@ -105,7 +95,7 @@ final class HostDeliveryTests: XCTestCase {
         XCTAssertNil(window.visibleScreenFrame)
         XCTAssertFalse(window.setCaptureExclusion(CGRect(x: 0, y: 0, width: 10, height: 10)))
         XCTAssertTrue(window.setCaptureExclusion(nil))
-        let system = System()
+        let system = TestWindowSystem(occluded: false, visibleFrame: CGRect(x: 0, y: 25, width: 800, height: 575))
         window.system = system
         XCTAssertEqual(window.isOccluded, false)
         XCTAssertEqual(window.visibleScreenFrame, CGRect(x: 0, y: 25, width: 800, height: 575))
@@ -117,7 +107,7 @@ final class HostDeliveryTests: XCTestCase {
 
     func testAMenuOrSheetOfTheSystemCoversTheWindow() {
         XCTAssertFalse(window.isCoveredBySheetOrMenu)
-        let system = System()
+        let system = TestWindowSystem()
         window.system = system
         XCTAssertFalse(window.isCoveredBySheetOrMenu)
         system.covers = true
@@ -125,7 +115,7 @@ final class HostDeliveryTests: XCTestCase {
     }
 
     func testAWindowTellsItsSystemItsTitleAndAsksWhetherItFillsTheScreen() {
-        let shown = LoomPresentedWindow(size: CGSize(width: 50, height: 50)), system = System()
+        let shown = LoomPresentedWindow(size: CGSize(width: 50, height: 50)), system = TestWindowSystem()
         XCTAssertNil(window.isFullScreen)
         for window in [window, shown] {
             window.system = system
@@ -135,7 +125,7 @@ final class HostDeliveryTests: XCTestCase {
         XCTAssertEqual(system.titles, ["Chat", "Chat"])
         shown.toggleFullScreen(nil)
         XCTAssertEqual(shown.isFullScreen, true)
-        system.fills = false
+        system.fullScreen = false
         XCTAssertEqual(shown.isFullScreen, false)
         XCTAssertEqual(window.isFullScreen, false)
     }

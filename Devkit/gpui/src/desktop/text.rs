@@ -11,14 +11,14 @@ use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     ops::Range,
     rc::Rc,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError},
 };
-use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, ParagraphBidiInfo, ParagraphInfo, bidi_class};
+use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, ParagraphBidiInfo, ParagraphInfo, bidi_class, data_source::BidiMatchedOpeningBracket};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -140,6 +140,19 @@ pub struct LoomTextGlyph {
     emoji: bool,
 }
 
+struct QuickClasses;
+
+impl BidiDataSource for QuickClasses {
+    fn bidi_class(&self, c: char) -> BidiClass {
+        static NEAR: LazyLock<Vec<BidiClass>> = LazyLock::new(|| ('\0'..'\u{700}').map(bidi_class).collect());
+        NEAR.get(c as usize).copied().unwrap_or_else(|| bidi_class(c))
+    }
+
+    fn bidi_matched_opening_bracket(&self, c: char) -> Option<BidiMatchedOpeningBracket> {
+        if c < '\u{700}' && !matches!(c, '(' | ')' | '[' | ']' | '{' | '}') { None } else { HardcodedBidiData.bidi_matched_opening_bracket(c) }
+    }
+}
+
 struct ReadingOrder {
     classes: Vec<BidiClass>,
     levels: Vec<Level>,
@@ -147,18 +160,34 @@ struct ReadingOrder {
 }
 
 impl ReadingOrder {
+    fn of(text: &str) -> Option<Rc<Self>> {
+        right_to_left(text).then(|| {
+            let order = || Rc::new(Self::new(text));
+            STATE.with_borrow_mut(|s| if s.broken == text { s.order.get_or_insert_with(order).clone() } else { order() })
+        })
+    }
+
     fn new(text: &str) -> Self {
         let mut classes = vec![BidiClass::L; text.len()];
         let mut levels = vec![Level::ltr(); text.len()];
         let mut paragraphs = Vec::new();
         let mut start = 0;
-        for paragraph in text.split_inclusive(|c| matches!(c, '\n' | '\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2029}')) {
+        for paragraph in text.split_inclusive(|c| matches!(c, '\n' | '\u{c}' | '\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}')) {
             let end = start + paragraph.len();
+            if reads_only_right_to_left(paragraph) {
+                for (i, c) in paragraph.char_indices() {
+                    classes[start + i..start + i + c.len_utf8()].fill(QuickClasses.bidi_class(c));
+                }
+                levels[start..end].fill(Level::rtl());
+                paragraphs.push(ParagraphInfo { range: start..end, level: Level::rtl() });
+                start = end;
+                continue;
+            }
             let parts = turning_parts(paragraph);
             let level = parts.is_some().then(Level::ltr);
             let parts = parts.unwrap_or_else(|| std::iter::once(0..paragraph.len()).collect());
             let turning: String = parts.iter().map(|part| &paragraph[part.clone()]).collect();
-            let order = ParagraphBidiInfo::new(&turning, level);
+            let order = ParagraphBidiInfo::new_with_data_source(&QuickClasses, &turning, level);
             let mut from = 0;
             for part in parts {
                 let to = from + part.len();
@@ -171,6 +200,33 @@ impl ReadingOrder {
         }
         Self { classes, levels, paragraphs }
     }
+
+    fn parts(&self, text: &str) -> Vec<LoomTextLevel> {
+        let mut parts: Vec<LoomTextLevel> = Vec::new();
+        let mut end = 0;
+        for paragraph in &self.paragraphs {
+            for (i, c) in text[paragraph.range.clone()].char_indices() {
+                end += c.len_utf16() as u32;
+                let part = LoomTextLevel { end, level: self.levels[paragraph.range.start + i].number(), paragraph: paragraph.level.number() };
+                match parts.last_mut() {
+                    Some(last) if (last.level, last.paragraph) == (part.level, part.paragraph) => last.end = end,
+                    _ => parts.push(part),
+                }
+            }
+        }
+        parts
+    }
+}
+
+fn reads_only_right_to_left(paragraph: &str) -> bool {
+    use BidiClass::*;
+    let mut has_letter = false;
+    let keeps_direction = paragraph.chars().all(|c| {
+        let class = QuickClasses.bidi_class(c);
+        has_letter |= matches!(class, R | AL);
+        matches!(class, R | AL | NSM | ON | WS | CS | ES | ET | S | B | BN)
+    });
+    keeps_direction && has_letter
 }
 
 fn turning_parts(paragraph: &str) -> Option<Vec<Range<usize>>> {
@@ -209,6 +265,7 @@ struct Source {
     text: String,
     spans: Vec<Span>,
     base: Style,
+    is_outdated: Cell<bool>,
 }
 
 enum Storage {
@@ -279,7 +336,9 @@ struct State {
     base: Option<Style>,
     rows: Vec<Row>,
     clusters: Vec<LoomTextCluster>,
+    parts: Vec<LoomTextLevel>,
     broken: String,
+    order: Option<Rc<ReadingOrder>>,
     breaks: Vec<(usize, u32)>,
     features: HashMap<u32, Vec<String>>,
     blocks: HashMap<u32, Rc<Block>>,
@@ -294,6 +353,9 @@ thread_local! {
 
 static SHARED: Mutex<Option<Arc<dyn PlatformTextSystem>>> = Mutex::new(None);
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod registered;
+
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| s.system = Some(system));
 }
@@ -303,7 +365,13 @@ pub fn system() -> Option<Rc<WindowTextSystem>> {
 }
 
 pub fn install_platform(system: Arc<dyn PlatformTextSystem>) {
-    *SHARED.lock().unwrap_or_else(PoisonError::into_inner) = Some(system.clone());
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    if shared.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &system)) {
+        registered::install(&system);
+    }
+    *shared = Some(system.clone());
+    drop(shared);
     STATE.with_borrow_mut(|s| s.platform = Some(system));
 }
 
@@ -312,6 +380,8 @@ fn shared() -> Arc<dyn PlatformTextSystem> {
     shared
         .get_or_insert_with(|| {
             let system = gpui_platform::current_text_system();
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            registered::install(&system);
             let fonts = super::window::bundled_fonts();
             if let Err(e) = if fonts.is_empty() { Ok(()) } else { system.add_fonts(fonts) } {
                 eprintln!("Loom fonts: {e}");
@@ -347,6 +417,26 @@ pub fn loom_ink_end() {
 
 pub fn platform() -> Option<Arc<dyn PlatformTextSystem>> {
     STATE.with_borrow(|s| s.platform.clone())
+}
+
+pub struct FrozenLine(pub u32);
+
+impl FrozenLine {
+    pub fn new(id: u32) -> Option<Self> {
+        STATE.with_borrow_mut(|s| {
+            let block = s.blocks.get(&id)?.clone();
+            let key = s.next.checked_add(1)?;
+            s.next = key;
+            s.blocks.insert(key, block);
+            Some(Self(key))
+        })
+    }
+}
+
+impl Drop for FrozenLine {
+    fn drop(&mut self) {
+        let _ = STATE.try_with(|state| state.borrow_mut().blocks.remove(&self.0));
+    }
 }
 
 pub fn block(id: u32) -> Option<Rc<Block>> {
@@ -387,6 +477,22 @@ fn text_key(text: &str, spans: &[Span], base: &Style) -> u64 {
         (end, [style.size, style.font.weight.0, h, s, l, a].map(f32_key)).hash(&mut hasher);
     }
     hasher.finish()
+}
+
+#[cfg(any(test, target_os = "android"))]
+pub fn outdate(letters: &[String]) {
+    STATE.with_borrow(|s| {
+        for source in s.blocks.values().filter_map(|block| block.source.as_ref()) {
+            if letters.iter().any(|letter| source.text.contains(letter)) {
+                source.is_outdated.set(true);
+            }
+        }
+    });
+}
+
+#[ffi_export]
+pub fn loom_text_is_outdated(id: u32) -> bool {
+    STATE.with_borrow(|s| s.blocks.get(&id).and_then(|block| block.source.as_ref()).is_some_and(|source| source.is_outdated.get()))
 }
 
 fn remove_source(s: &mut State, id: u32, block: &Block) {
@@ -1024,7 +1130,7 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> 
             let alone = never_joins(&text[..index]) || never_joins(&text[..to]);
             match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
                 Some(last) => last.length += 1,
-                None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false, color: false }),
+                None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, color: false }),
             }
         }
         return;
@@ -1045,7 +1151,7 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> 
         let alone = never_joins(&text[..from]) || never_joins(piece);
         match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
             Some(last) => last.length += length,
-            None => clusters.push(LoomTextCluster { start: units, length, advance, rtl: right_to_left(piece), color: colored.iter().any(|at| (from..to).contains(at)) }),
+            None => clusters.push(LoomTextCluster { start: units, length, advance, color: colored.iter().any(|at| (from..to).contains(at)) }),
         }
         units += length;
     }
@@ -2017,9 +2123,29 @@ fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color
     }
 }
 
+#[cfg(target_os = "linux")]
+fn installed(family: SharedString) -> SharedString {
+    static MONOSPACED: OnceLock<SharedString> = OnceLock::new();
+    if family.as_ref() != "DejaVu Sans Mono" {
+        return family;
+    }
+    let choose = || {
+        let system = shared();
+        match system.font_id(&font(family.clone())) {
+            Ok(_) => family,
+            Err(_) => system.generic_font_family(gpui::GenericFontFamily::Monospace).unwrap_or(family),
+        }
+    };
+    MONOSPACED.get_or_init(choose).clone()
+}
+
 pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
+    #[cfg(target_os = "linux")]
+    let family = installed(family);
     let mut face: Font = font(family);
     face.weight = FontWeight(finite(weight).clamp(100., 900.));
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    registered::select(&mut face);
     if flags & 1 != 0 {
         face.style = FontStyle::Italic;
     }
@@ -2096,7 +2222,7 @@ pub fn loom_text_end() -> u32 {
         let key = text_key(&s.text, &s.spans, &base);
         let newest = s.texts.get(&key).and_then(|id| s.blocks.get(id));
         let same = newest.and_then(|block| match &block.source {
-            Storage::Saved(source) if source.text == s.text && source.spans == s.spans && source.base == base => Some((block.clone(), source.clone())),
+            Storage::Saved(source) if !source.is_outdated.get() && source.text == s.text && source.spans == s.spans && source.base == base => Some((block.clone(), source.clone())),
             _ => None,
         });
         if let Some((known, source)) = same {
@@ -2117,7 +2243,7 @@ pub fn loom_text_end() -> u32 {
             for id in ids.iter().rev() {
                 let Some(candidate) = s.blocks.get(id) else { continue };
                 let Some(source) = candidate.source.as_ref() else { continue };
-                if source.base != base || source.text.len() <= first_end {
+                if source.is_outdated.get() || source.base != base || source.text.len() <= first_end {
                     continue;
                 }
                 let unchanged = shaper.unchanged(source);
@@ -2138,6 +2264,7 @@ pub fn loom_text_end() -> u32 {
             text: std::mem::take(&mut s.text),
             spans: std::mem::take(&mut s.spans),
             base,
+            is_outdated: Cell::default(),
         }));
         store(s, Rc::new(block))
     })
@@ -2215,7 +2342,6 @@ pub struct LoomTextCluster {
     pub start: u32,
     pub length: u32,
     pub advance: f32,
-    pub rtl: bool,
     pub color: bool,
 }
 
@@ -2249,7 +2375,7 @@ pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32
     let mut style = text_style(family, size, weight, flags, 0, 0., kern);
     add_fallbacks(&mut style.font, text);
     let spans = [Span { range: 0..text.len(), style }];
-    let shaper = Shaper::new(&system, text, &spans);
+    let shaper = Shaper { system: &system, text, spans: &spans, order: ReadingOrder::of(text), has_tabs: text.contains('\t') };
     STATE.with_borrow_mut(|s| {
         shaper.clusters(&mut s.clusters);
         s.clusters.len() as u32
@@ -2274,8 +2400,11 @@ pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
         }
         let (start, counted) = s.breaks.last().copied().unwrap_or_default();
         line_breaks(text, start, |end, units| s.breaks.push((end, counted + units)));
-        s.broken.clear();
-        s.broken.push_str(text);
+        if s.broken != text {
+            s.order = None;
+            s.broken.clear();
+            s.broken.push_str(text);
+        }
         s.breaks.len() as u32
     })
 }
@@ -2283,6 +2412,31 @@ pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
 #[ffi_export]
 pub fn loom_text_break(index: u32) -> u32 {
     STATE.with_borrow(|s| s.breaks.get(index as usize).map_or(0, |(_, units)| *units))
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct LoomTextLevel {
+    pub end: u32,
+    pub level: u8,
+    pub paragraph: u8,
+}
+
+#[ffi_export]
+pub fn loom_text_levels(text: char_p::Ref<'_>) -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
+    let text = text.to_str();
+    let parts = ReadingOrder::of(text).map_or_else(Vec::new, |order| order.parts(text));
+    STATE.with_borrow_mut(|s| {
+        s.parts = parts;
+        s.parts.len() as u32
+    })
+}
+
+#[ffi_export]
+pub fn loom_text_level(index: u32) -> LoomTextLevel {
+    STATE.with_borrow(|s| s.parts.get(index as usize).copied().unwrap_or_default())
 }
 
 #[ffi_export]
@@ -2682,9 +2836,45 @@ pub mod tests {
     }
 
     #[test]
+    fn a_line_after_a_line_separator_takes_its_own_direction() {
+        for separator in ['\u{c}', '\u{2028}'] {
+            let text = format!("\u{5d0}{separator}b!");
+            let order = ReadingOrder::new(&text);
+            assert_eq!(order.paragraphs.iter().map(|p| p.level.number()).collect::<Vec<_>>(), [1, 0], "{text:?}");
+            assert!(order.levels[text.len() - 2..].iter().all(|level| level.is_ltr()), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn levels_are_counted_in_the_units_of_the_caller() {
+        let parts = |text: &str| {
+            let count = loom_text_levels(std::ffi::CString::new(text).unwrap().as_ref().into());
+            (0..count).map(|i| loom_text_level(i)).map(|part| (part.end, part.level, part.paragraph)).collect::<Vec<_>>()
+        };
+        assert!(parts("one 🙂 2").is_empty());
+        assert_eq!(parts("🙂 שלום 12\nab"), [(8, 1, 1), (10, 2, 1), (11, 1, 1), (13, 0, 0)]);
+        assert!(parts("ab").is_empty());
+    }
+
+    #[test]
+    fn the_order_of_a_text_is_kept_only_until_the_next_text() {
+        let text = c"שלום 12";
+        let kept = || STATE.with_borrow(|s| s.order.clone());
+        loom_text_breaks(text.into());
+        loom_text_levels(text.into());
+        let order = kept().unwrap();
+        assert!(Rc::ptr_eq(&order, &ReadingOrder::of("שלום 12").unwrap()));
+        assert_eq!(ReadingOrder::of("12 שלום").unwrap().paragraphs[0].level, Level::rtl());
+        loom_text_levels(c"abc שלום".into());
+        assert!(Rc::ptr_eq(&order, &kept().unwrap()));
+        loom_text_breaks(c"".into());
+        assert!(kept().is_none());
+    }
+
+    #[test]
     fn the_reading_order_of_random_texts_matches_the_whole_algorithm() {
         let system = system();
-        let plain = "aZ\u{439}\u{65e5}  \u{5d0}\u{5e9}\u{645}\u{663}12+$%,:!\t\n\r\u{1c}\u{85}\u{2029}\u{301}\u{64b}\u{200d}\u{200e}\u{200f}\u{61c}";
+        let plain = "aZ\u{439}\u{65e5}  \0\u{5d0}\u{5e9}\u{645}\u{663}\u{66a}\u{60c}12+$%,:!\t\n\u{c}\r\u{1c}\u{85}\u{2028}\u{2029}\u{301}\u{64b}\u{200d}\u{200e}\u{200f}\u{61c}";
         let brackets = "([)]\u{2329}\u{3009}";
         let controls = "\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
         let letters = [plain.to_owned(), format!("{plain}{brackets}"), format!("{plain}{brackets}{controls}")].map(|set| set.chars().collect::<Vec<_>>());
@@ -2699,29 +2889,42 @@ pub mod tests {
         };
         let mut texts: Vec<String> = (0..6000).map(random).collect();
         texts.extend(('\u{590}'..='\u{8ff}').map(|c| format!("x \u{5d0}{c}1 x")));
-        let mut turned = 0;
+        texts.extend(('\0'..='\u{ffff}').map(|c| format!("({c}\u{5d0}{c}) {c}")));
+        let quiet: Vec<_> = "\u{5d0}\u{5e9}\u{645}\u{60c}\u{66a} +$,:!()[]\0\t\n\u{2029}\u{301}\u{64b}\u{200d}\u{200f}\u{61c}".chars().collect();
+        let others: Vec<_> = letters.concat();
+        texts.extend((0..6000).map(|_| (0..1 + next(30)).map(|_| if next(30) == 0 { others[next(others.len())] } else { quiet[next(quiet.len())] }).collect()));
+        let (mut turned, mut quick) = (0, 0);
         for text in texts {
+            quick += usize::from(reads_only_right_to_left(&text));
             let shaper = Shaper::new(&system, &text, &[]);
             let Some(order) = &shaper.order else { continue };
-            let whole = BidiInfo::new(&text, None);
-            assert_eq!(order.levels, whole.levels, "{text:?}");
-            assert_eq!(order.paragraphs, whole.paragraphs, "{text:?}");
-            for paragraph in &whole.paragraphs {
-                let mut places: Vec<_> = text.char_indices().map(|(i, _)| i).filter(|i| paragraph.range.contains(i)).collect();
-                places.push(paragraph.range.end);
-                let (a, b) = (places[next(places.len())], places[next(places.len())]);
-                let line = a.min(b)..a.max(b);
-                if line.is_empty() {
-                    continue;
+            let (mut start, mut paragraphs) = (0, 0);
+            for part in text.split_inclusive(['\u{c}', '\u{2028}']) {
+                let whole = BidiInfo::new(part, None);
+                assert_eq!(order.levels[start..start + part.len()], whole.levels, "{text:?}");
+                paragraphs += whole.paragraphs.len();
+                for paragraph in &whole.paragraphs {
+                    let shifted = |range: &Range<usize>| start + range.start..start + range.end;
+                    assert!(order.paragraphs.contains(&ParagraphInfo { range: shifted(&paragraph.range), level: paragraph.level }), "{text:?}");
+                    let mut places: Vec<_> = part.char_indices().map(|(i, _)| i).filter(|i| paragraph.range.contains(i)).collect();
+                    places.push(paragraph.range.end);
+                    let (a, b) = (places[next(places.len())], places[next(places.len())]);
+                    let line = a.min(b)..a.max(b);
+                    if line.is_empty() {
+                        continue;
+                    }
+                    let along = |(run, rtl): (Range<usize>, bool)| if rtl { run.rev().collect::<Vec<_>>() } else { run.collect() };
+                    let (levels, runs) = whole.visual_runs(paragraph, line.clone());
+                    let expected: Vec<_> = runs.into_iter().flat_map(|run| along((shifted(&run), levels[run.start].is_rtl()))).collect();
+                    assert_eq!(shaper.visual_runs(&shifted(&line)).into_iter().flat_map(along).collect::<Vec<_>>(), expected, "{text:?} {line:?}");
+                    turned += usize::from(paragraph.level.is_ltr() && whole.levels[line].iter().any(|level| level.is_rtl()));
                 }
-                let along = |(run, rtl): (Range<usize>, bool)| if rtl { run.rev().collect::<Vec<_>>() } else { run.collect() };
-                let (levels, runs) = whole.visual_runs(paragraph, line.clone());
-                let expected: Vec<_> = runs.into_iter().flat_map(|run| along((run.clone(), levels[run.start].is_rtl()))).collect();
-                assert_eq!(shaper.visual_runs(&line).into_iter().flat_map(along).collect::<Vec<_>>(), expected, "{text:?} {line:?}");
-                turned += usize::from(paragraph.level.is_ltr() && whole.levels[line].iter().any(|level| level.is_rtl()));
+                start += part.len();
             }
+            assert_eq!(order.paragraphs.len(), paragraphs, "{text:?}");
         }
-        assert!(turned > 1000, "{turned}");
+        assert!(turned > 1000 && quick > 3000, "{turned} {quick}");
+        assert!(!reads_only_right_to_left(""));
     }
 
     #[test]
@@ -2739,7 +2942,7 @@ pub mod tests {
             let spans = sized(&text, &[(text.len(), 13.)]);
             let shaper = Shaper::new(&system, &text, &spans);
             let mut block = shaper.block(&rows, &base, known);
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text, spans, base: base.clone(), is_outdated: Cell::default() }));
             block
         };
         let old = layout("call", None);
@@ -3201,7 +3404,7 @@ pub mod tests {
             let mut block = shaper.block(&rows, &base, known.as_ref());
             assert_eq!(shown(&block), shown(&shaper.block(&rows, &base, None)), "{text}");
             kept += known.as_ref().map_or(0, |b| b.lines.iter().zip(&block.lines).filter(|(a, b)| Rc::ptr_eq(a, b)).count());
-            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone() }));
+            block.source = Storage::Saved(Rc::new(Source { key: 0, order: shaper.order, text: text.clone(), spans: spans.into(), base: base.clone(), is_outdated: Cell::default() }));
             known = Some(block);
         }
         assert!(kept > 1000, "{kept}");
@@ -3734,6 +3937,24 @@ pub mod tests {
         .unwrap();
         install(bundled());
         assert!(!loom_ink_begin());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn code_has_one_width_for_every_letter() {
+        std::thread::spawn(|| {
+            assert!(loom_ink_begin());
+            if super::shared().generic_font_family(gpui::GenericFontFamily::Monospace).is_none() {
+                return;
+            }
+            let [narrow, wide] = [c"iiii", c"mmmm"].map(|text| {
+                let count = loom_text_shape(text.into(), c"DejaVu Sans Mono".into(), 20., 400., 0, 0.);
+                (0..count).map(|index| loom_text_cluster(index).advance).sum::<f32>()
+            });
+            assert!(narrow > 0. && (narrow - wide).abs() < 0.01, "{narrow} {wide}");
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

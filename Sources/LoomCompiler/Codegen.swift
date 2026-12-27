@@ -127,8 +127,8 @@ public enum LoomCompiler {
         }
     }
 
-    public static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
+    public static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
+        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, theme: theme, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: false).document
     }
 
     static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, moduleParseCache: ModuleParseCache? = nil, usedFamilies: ([String]) -> Void, spent: (Int) -> Void = { _ in }) throws -> Document {
@@ -141,9 +141,9 @@ public enum LoomCompiler {
                             includesSourceMap: false, localizationReferences: localizationReferences).document
     }
 
-    public static func compileWithSourceMap(_ source: String, prelude: String? = nil, preludeCache: PreludeCache? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    public static func compileWithSourceMap(_ source: String, prelude: String? = nil, preludeCache: PreludeCache? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         try compileDocument(source, preparePrelude: { try prelude.map { try preludeCache?.prepare($0) ?? PreparedPrelude($0) } }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, warnings: warnings, includesSourceMap: true)
+                            resources: resources, modules: modules, sourceID: sourceID, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: true)
     }
 
     package static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver?, sourceID: String?, moduleParseCache: ModuleParseCache?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
@@ -237,6 +237,7 @@ public enum LoomCompiler {
         gen.sourceID = sourceID
         gen.collectsWarnings = warnings != nil
         gen.checksTimelines = performanceChecks && warnings != nil
+        gen.repair = ownFile.map { _ in SourceRepair(source) }
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.themeVocabulary = theme
         if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
@@ -263,7 +264,7 @@ public enum LoomCompiler {
             parser.warnings.forEach(warnings)
             gen.warnings.forEach(warnings)
             if let ownFile {
-                let found = RepeatedScans(file: ownFile, work: gen.work).warnings
+                let found = RepeatedScans(file: ownFile, work: gen.work, repair: gen.repair).warnings
                 if !found.isEmpty, !source.utf8.contains(1) { found.forEach(warnings) }
             }
         }
@@ -571,6 +572,8 @@ struct Codegen {
     var lintedPadding: Set<String> = []
     var lintedTransparent: Set<String> = []
     var checksTimelines = false
+    var growingLoops: Set<String>?
+    var repair: SourceRepair?
     var timelines: [TimelinePlace] = []
     var opaquePreludeScreens: Set<String> = []
     var preludeComponents: [String: ComponentAST] = [:]
@@ -768,6 +771,10 @@ struct Codegen {
             for (i, p) in h.params.enumerated() { scope.locals[p] = Int32(i) }
             scope.localCount = Int32(h.params.count)
             handlers.append(Handler(name: h.name, parameters: h.params.count, action: try action(h.body, scope, exclusive: h.exclusive)))
+        }
+        if case let .list(words)? = moduleValues[GrowingLists.constant] {
+            let isNeeded = performanceChecks && !dynamicRepeatWarnings.isEmpty
+            growingLoops = isNeeded ? GrowingLists(file, modules: modules, words: Set(words.map(\.text))).loops : []
         }
         if performanceChecks {
             warnAboutCheckedRows(root, written: dynamicRepeatWarnings.isEmpty ? [] : Codegen.writtenSlots(actions), state: state, sources: sources)

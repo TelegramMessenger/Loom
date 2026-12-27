@@ -102,20 +102,11 @@ extension LoomScreenResolver {
         let compile = { (modules: LoomModuleResolver?) in
             try LoomCompilation.document(served.text, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: served.url.path)
         }
-        do {
-            let candidate = try cache.map {
+        return checked(url, against: bundled) {
+            try cache.map {
                 try $0.document(id: "modules:" + id, source: Data(served.text.utf8), prelude: prelude, trust: trust, refusesSensitive: refusesSensitive,
                                 libraries: libraries.libraries, sourceID: served.url.path, modules: modules, compile: compile)
             } ?? compile(modules)
-            if let problem = libraries.violation(candidate, trust: trust) {
-                return (bundled, .rejectedOverride(url, problem))
-            }
-            if let problem = LoomScreenResolver.contractViolation(candidate, against: bundled) {
-                return (bundled, .rejectedOverride(url, problem))
-            }
-            return (candidate, .override(url))
-        } catch {
-            return (bundled, .rejectedOverride(url, "\(error)"))
         }
     }
 

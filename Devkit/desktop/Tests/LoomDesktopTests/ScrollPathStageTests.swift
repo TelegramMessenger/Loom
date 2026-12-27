@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -23,9 +22,8 @@ private final class Pattern: LoomHostedArtwork, LoomScrollPathContent {
     }
 }
 
-final class ScrollPathStageTests: DesktopStageTestCase {
+final class ScrollPathStageTests: OpenStageTestCase {
     private let size = CGSize(width: 80, height: 160)
-    private var stage: DesktopStage!
     private var view: LoomView!
     private var start = 0.0
     private var hostStart = 0.0
@@ -35,12 +33,11 @@ final class ScrollPathStageTests: DesktopStageTestCase {
     private let hosted = LoomHostView(frame: .zero)
 
     override func tearDown() {
-        Desktop.leaveStage()
+        super.tearDown()
         Desktop.draw = nil
         Desktop.ahead += 2
-        (view, stage) = (nil, nil)
+        view = nil
         documents = []
-        super.tearDown()
     }
 
     private static func artwork() -> LoomHostedArtwork {
@@ -88,8 +85,7 @@ final class ScrollPathStageTests: DesktopStageTestCase {
         time += 0.02
         let hostTime = hostStart + time
         LoomHostMotion.now = { hostTime }
-        stage.arrange(in: size, scale: 1, time: start + time)
-        stage.screen.frame(size, scale: 1, time: start + time)
+        stage.draw(in: size, at: start + time)
     }
 
     private func turnWheel(to offset: CGFloat) throws {
@@ -210,4 +206,3 @@ final class ScrollPathStageTests: DesktopStageTestCase {
         }
     }
 }
-#endif

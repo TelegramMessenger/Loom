@@ -3,7 +3,7 @@ import Foundation
 import LoomCore
 
 private extension Ink {
-    public init(_ tint: ChartTint) { self.init(rgb: tint.rgb, tint.alpha) }
+    init(_ tint: ChartTint) { self.init(rgb: tint.rgb, tint.alpha) }
 }
 
 private extension TextBlock {
@@ -29,7 +29,7 @@ extension Painter {
         put(block, c, x: frame.minX + block.label.textX, y: frame.minY + 0.5)
     }
 
-    private func paint(_ shapes: [ChartShape], _ plane: ChartPlane, _ outlines: ChartOutlines, _ c: Canvas, highlighting: Bool = false) {
+    private func paint(_ shapes: [ChartShape], _ plane: ChartPlotInput, _ outlines: ChartOutlines, _ c: Canvas, highlighting: Bool = false) {
         let paints = shapes.map { ChartSeriesPaint(type: plane.type, weight: plane.weights[$0.seriesIndex], highlighting: highlighting) }
         func shade(_ shape: ChartShape) -> Ink { ink(plane.data.series[shape.seriesIndex], shape.seriesIndex).faded(c.alpha) }
         for (shape, paint) in zip(shapes, paints).reversed() {
@@ -46,7 +46,7 @@ extension Painter {
             let color = shade(shape).faded(paint.opacity).packed
             outlines.outline(shape.seriesIndex * 2, shape.path, plane.type, at: c.t).draw(color) {
                 if case .line = shape.path {
-                    let width = plane.isPreview ? ChartSeriesPaint.previewLineWidth(plane.type) : ChartSeriesPaint.lineWidth
+                    let width = plane.preview ? ChartSeriesPaint.previewLineWidth(plane.type) : ChartSeriesPaint.lineWidth
                     loom_path_stroke(color, Float(Double(width) * c.t.magnitude), paint.isMitered ? 0 : 1, paint.isMitered ? 0 : 1)
                 } else {
                     loom_path_fill(color, false)
@@ -62,7 +62,7 @@ extension Painter {
     }
 
     func chart(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
-        let state = ChartState.of(e)
+        let state = ChartState.of(e, reducesMotion: reducesMotion)
         guard bounds.width > 1, bounds.height > 1 else { return }
         guard let fading = state.fading(at: time, still: reducesMotion || PressFades.areInstant) else { return chart(e, state, hovered: hoveredChart, c, bounds) }
         var old = c, new = c
@@ -83,7 +83,6 @@ extension Painter {
             return put(text, c, in: ChartErrorLayout.labelFrame(in: bounds, size: text.label.size))
         }
         if options.stage == .skeleton { return skeleton(options, c, bounds) }
-        state.reducesMotion = reducesMotion
         state.scale = max(1, scale)
         let plot = state.frame(bounds.size, at: time), area = plot.area
         let overlay = state.follow(pointer, in: area)
@@ -91,7 +90,7 @@ extension Painter {
         c.clipping(ChartHoverState.plotClip(area), Radii()) { c in
             var c = c
             c.t = Affine.translation(Double(area.minX), Double(area.minY)).then(c.t)
-            let highlighting = overlay?.tooltip != nil && (plot.plane.type == .bars || plot.plane.type == .stackedBars)
+            let highlighting = overlay?.tooltip != nil && plot.plane.type.isBar
             paint(plot.shapes(hovered: overlay?.tooltip?.index), plot.plane, state.outlines, c, highlighting: highlighting)
             if plot.plane.type == .pie { self.pie(plot, state, c) }
         }
@@ -105,14 +104,10 @@ extension Painter {
     private func pie(_ plot: ChartPlot, _ state: ChartState, _ c: Canvas) {
         for slice in ChartPiePlot.pieces(plot.slices, size: plot.area.size, pops: state.motion.piePop) {
             let x = Double(slice.center.x), y = Double(slice.center.y), reach = Double(slice.radius)
-            let count = max(1, Int(((slice.endAngle - slice.startAngle) / (.pi / 4)).rounded(.up))), turn = (slice.endAngle - slice.startAngle) / Double(count), k = 4 / 3 * tan(turn / 4) * reach
             loom_path_begin()
             c.move(x, y)
             c.line(x + cos(slice.startAngle) * reach, y + sin(slice.startAngle) * reach)
-            for part in 0..<count {
-                let a = slice.startAngle + Double(part) * turn, b = a + turn
-                c.cubic(x + cos(a) * reach - sin(a) * k, y + sin(a) * reach + cos(a) * k, x + cos(b) * reach + sin(b) * k, y + sin(b) * reach - cos(b) * k, x + cos(b) * reach, y + sin(b) * reach)
-            }
+            c.sweep(x, y, reach, slice.startAngle, slice.endAngle)
             loom_path_close()
             loom_path_fill(ink(state.data.series[slice.seriesIndex], slice.seriesIndex).faded(c.alpha).packed, false)
             guard let place = slice.label else { continue }
@@ -139,10 +134,9 @@ extension Painter {
             }
         }
         for tick in plot.xTicks {
-            let text = label(tick.label, 11, "regular", gray), layout = ChartAxisLabelLayout(textSize: text.size, hasIcon: false)
-            let frame = ChartAxisLayout.xTickLabelFrame(value: tick.x, plotXMin: plane.data.xMin - plane.data.leadingInterval(for: plane.type), xMax: plane.data.xMax,
-                                                        visibleRange: plane.range, plotRect: area, labelSize: layout.size)
-            put(text, c, x: frame.minX + layout.textX, y: frame.minY + 0.5)
+            let text = label(tick.label, 11, "regular", gray)
+            put(text, c, in: ChartAxisLayout.xTickLabelFrame(value: tick.x, plotXMin: plane.data.plotXMin(for: plane.type), xMax: plane.data.xMax,
+                                                             visibleRange: plane.range, plotRect: area, labelSize: text.label.size))
         }
     }
 
@@ -174,12 +168,7 @@ extension Painter {
                                                           zoomed: state.isZoomed, index: target.index, pieSum: target.pieSum) else { return }
         func write(_ text: String, _ bold: Bool, _ ink: Ink) -> TextBlock { label(text, 12, bold ? "bold" : "regular", ink, tabular: bold && glass) }
         func ink(_ role: ChartTooltipDrawing.Ink) -> Ink {
-            switch role {
-            case .text: palette.ink(nil, "text")
-            case .softText: palette.ink(nil, "text").faded(0.75)
-            case .secondary: palette.ink(nil, "secondary")
-            case let .series(i): self.ink(series[i], i)
-            }
+            role.color(text: palette.ink(nil, "text"), secondary: palette.ink(nil, "secondary"), faded: { $0.faded($1) }, series: { self.ink(series[$0], $0) })
         }
         let drawing = ChartTooltipDrawing(content, glass: glass) { $0.isEmpty ? 0 : write($0, $1, ink(.text)).size.width }
         let layout = drawing.layout

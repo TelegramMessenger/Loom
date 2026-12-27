@@ -2,6 +2,9 @@
 
 mod pictures;
 pub mod assistive;
+pub mod fault;
+#[cfg(feature = "device-loss")]
+pub mod graphics;
 pub mod hello;
 pub mod passkey_creation;
 pub mod preview;
@@ -11,7 +14,6 @@ pub mod screen_share;
 pub mod session;
 pub mod speech;
 pub mod spelling;
-pub mod text;
 pub mod web;
 pub mod webcam;
 

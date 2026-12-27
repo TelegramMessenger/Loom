@@ -15,7 +15,7 @@ private final class PortableCubePage: LoomHostFramedControl {
     func slotChanged(_ frame: CGRect) { view.frame = frame }
 }
 
-final class NativeCubeFollowTests: XCTestCase {
+final class NativeCubeFollowTests: HeldMotionTestCase {
     private static let box = CGRect(x: 270, y: 20, width: 360, height: 640)
     private static let pageFrame = CGRect(x: 0, y: 0, width: 900, height: 700)
     private static let source = """
@@ -35,15 +35,10 @@ final class NativeCubeFollowTests: XCTestCase {
     }.frame(width: 900, height: 700)
     """
 
-    private var clock = 0.0
-    private var savedNow: (() -> TimeInterval)?
     private var windows: [LoomViewWindow] = []
 
     override func setUp() {
         super.setUp()
-        savedNow = LoomHostMotion.now
-        clock = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in self.clock }
         advance(2)
     }
 
@@ -54,14 +49,10 @@ final class NativeCubeFollowTests: XCTestCase {
         }
         windows = []
         advance(2)
-        if let savedNow { LoomHostMotion.now = savedNow }
         super.tearDown()
     }
 
-    private func advance(_ seconds: Double) {
-        clock += seconds
-        LoomHostMotion.advance(to: clock)
-    }
+    private func advance(_ seconds: Double) { pass(seconds) }
 
     private func host() throws -> (LoomView, [String: LoomHostView]) {
         let document = try Document(data: LoomCompiler.compile(Self.source).encoded())

@@ -2,9 +2,7 @@
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
-#if LOOM_PORTABLE
 import LoomUI
-#endif
 import XCTest
 
 final class SwipeTests: ScreenTestCase {
@@ -126,7 +124,6 @@ final class SwipeTests: ScreenTestCase {
         XCTAssertEqual(heard, Array(repeating: -16, count: 10))
     }
 
-    #if LOOM_PORTABLE
     func testAHostSeesClosesAndForbidsAnOpenRow() throws {
         let screen = try list()
         XCTAssertFalse(screen.holdsSwipedRow)
@@ -174,7 +171,6 @@ final class SwipeTests: ScreenTestCase {
         XCTAssertEqual(shown, ["row0", nil])
         XCTAssertEqual(playing, ["pin true", "pin false"])
     }
-    #endif
 
     func testTheWheelFindsTheScrollViewUncoveredWhenASwipeClosesImmediately() throws {
         let screen = try open("""
@@ -658,19 +654,23 @@ final class SwipeTests: ScreenTestCase {
     }
 
     func testOnSwipeDragReportsItsPhases() throws {
-        let screen = try open("""
-        Rect().frame(width: 300, height: 200).onSwipeDrag(leading: true) { emit("drag", phase, progress, translation) }
-        """)
-        let p = CGPoint(x: 150, y: 25)
-        screen.scroll(p, dx: -30, dy: 0, precise: true)
-        XCTAssertFalse(screen.lift())
-        now += 1
-        screen.scroll(p, dx: 30, dy: 0, precise: true)
-        screen.scroll(p, dx: 45, dy: 0, precise: true)
-        XCTAssertTrue(screen.lift())
-        screen.scroll(p, dx: 30, dy: 0, precise: true)
-        screen.exit()
-        XCTAssertEqual(events, ["drag began 0 0", "drag changed 0.1 30", "drag changed 0.25 75", "drag ended 0.25 75", "drag began 0 0", "drag changed 0.1 30", "drag cancelled 0.1 30"])
+        for (width, progress) in [(CGFloat(300), "0.1"), (150, "0.2")] {
+            let screen = try open("""
+            Rect().fillWidth().frame(height: 200).onSwipeDrag(leading: true) { emit("drag", phase, progress, translation) }
+            """)
+            let p = CGPoint(x: 50, y: 25)
+            screen.scroll(p, dx: -30, dy: 0, precise: true)
+            XCTAssertFalse(screen.lift())
+            now += 1
+            screen.scroll(p, dx: 30, dy: 0, precise: true)
+            screen.frame(CGSize(width: width, height: 200), scale: 1, time: now)
+            XCTAssertEqual(screen.runtime.root.frame.width, width)
+            screen.scroll(p, dx: 45, dy: 0, precise: true)
+            XCTAssertTrue(screen.lift())
+            screen.scroll(p, dx: 30, dy: 0, precise: true)
+            screen.exit()
+            XCTAssertEqual(events, ["drag began 0 0", "drag changed 0.1 30", "drag changed 0.25 75", "drag ended 0.25 75", "drag began 0 0", "drag changed \(progress) 30", "drag cancelled \(progress) 30"])
+        }
     }
 
     func testAssistiveClientsGetTheOptionsAsActions() throws {
@@ -722,5 +722,15 @@ final class SwipeTests: ScreenTestCase {
         for index in nodes[1].names.indices { screen.perform(nodes[1], .named, value: Double(index), text: "") }
         screen.perform(nodes[2], .named, value: 0, text: "")
         XCTAssertEqual(events, ["swipe pin", "swipe read", "swipe archive", "own 0", "swipe read"])
+    }
+
+    func testADisabledViewLeavesTheSwipeToItsContainer() throws {
+        let screen = try open("""
+        VStack {
+            Rect().frame(width: 200, height: 100).disabled(true).onSwipe { emit("child", direction) }
+        }.frame(width: 300, height: 200).onSwipe { emit("parent", direction) }
+        """)
+        swipe(screen, 50, x: 100, by: -80)
+        XCTAssertEqual(events, ["parent 1"])
     }
 }

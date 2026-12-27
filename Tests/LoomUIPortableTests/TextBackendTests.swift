@@ -13,7 +13,7 @@ final class TextBackendTests: XCTestCase {
             }
             let first = sample.text.distance(from: sample.text.startIndex, to: found.lowerBound)
             return zip(estimated.clusters(of: text, style: style), sample.advances.dropFirst(first)).map { cluster, advance in
-                LoomGlyphCluster(range: cluster.range, advance: advance, rightToLeft: cluster.rightToLeft)
+                LoomGlyphCluster(range: cluster.range, advance: advance)
             }
         }
     }

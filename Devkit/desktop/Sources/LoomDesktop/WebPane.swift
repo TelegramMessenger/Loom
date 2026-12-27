@@ -15,14 +15,19 @@ import WindowsClipboard
 import LoomSignalBridge
 #endif
 
-final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
+final class WebPane: LoomHostView, HostWebPane, NativePane, LoomFocusObserver {
     weak var page: HostWebPage?
     private var windowID: UInt32 = 0
     private weak var list: DocumentMenu?
 
-    func place(_ frame: CGRect, clip: CGRect, under covers: [CGRect], isReachable: Bool, in window: UInt32) {
+    var coverage = (areas: [CGRect](), isReachable: true)
+    func place(_ frame: CGRect, clip: CGRect, in window: UInt32) {
         windowID = window
-        page?.show(in: window, area: frame, clip: clip, under: covers, isReachable: isReachable)
+        #if os(Windows)
+        page?.show(in: window, area: frame, clip: clip, under: coverage.areas, isReachable: coverage.isReachable)
+        #else
+        page?.show(in: window, area: frame, clip: clip)
+        #endif
     }
     func unplace() { page?.hide() }
     #if os(Windows)
@@ -67,7 +72,6 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     var hostWindow: PlatformWindow? { window as? PlatformWindow }
     var parentHost: PlatformHost? { superview as? PlatformHost }
     var subhosts: [PlatformHost] { subviews.compactMap { $0 as? PlatformHost } }
-    var compositingSurface: PlatformSurface? { nil }
     func isWithin(_ ancestor: PlatformHost) -> Bool { view(ancestor).map { isDescendant(of: $0) } ?? false }
     func point(_ point: CGPoint, toHost target: PlatformHost?) -> CGPoint { convert(point, to: view(target)) }
     func point(_ point: CGPoint, fromHost source: PlatformHost?) -> CGPoint { convert(point, from: view(source)) }
@@ -87,12 +91,16 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
 
 #if os(Linux)
 extension WebPane {
-    func offer(_ options: [HostWebOption], over area: CGRect, chosen: @escaping (Int?) -> Void) {
+    private var opener: Screen? { Desktop.windows[windowID]?.stage.map { $0.embeddedScreens.first ?? $0.screen } }
+    var pasteTitle: String { LoomEditCommand.paste.title { opener?.localized($0) } }
+
+    func offer(_ options: [HostWebOption], over area: CGRect?, chosen: @escaping (Int?) -> Void) {
         let rows = options.enumerated().map { index, option in
             Value.record(["id": .int(index), "title": .string(option.title), "enabled": .bool(option.isEnabled), "header": .bool(option.isHeader), "checked": .bool(option.isChecked)])
         }
-        list = Desktop.windows[windowID]?.documents.flatMap { documents in
-            window.flatMap { _ in DocumentMenu.show(rows, from: documents.stage.screen, over: self, at: DocumentMenu.Place(covering: convert(area, to: nil)), DocumentMenu.Answers(picked: { chosen($0?.asInt) })) }
+        list = window.flatMap { window in
+            let area = area.map { convert($0, to: nil) } ?? CGRect(origin: window.mouseLocationOutsideOfEventStream, size: .zero)
+            return opener.flatMap { opener in Desktop.windows[windowID]?.perform { DocumentMenu.show(rows, from: opener, over: self, at: DocumentMenu.Place(covering: area), DocumentMenu.Answers(picked: { chosen($0?.asInt) })) } }
         }
         if list == nil { chosen(nil) }
     }
@@ -109,14 +117,14 @@ extension WebPane: PaintedPane {
     func edit(_ change: PaneEdit) {
         switch change {
         case let .insert(text): page?.commit(text)
-        case let .paste(text): page?.insert(text)
+        case let .paste(text): page?.commit(text, as: "insert")
         case let .compose(text): page?.compose(text)
         }
     }
     var picture: UInt32? { page?.picture }
     var cursor: UInt32 { page?.cursor ?? 0 }
     func mouse(_ kind: UInt32, at point: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) { page?.mouse(kind, at: point, button: button, clicks: clicks, modifiers: modifiers) }
-    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) { page?.scroll(at: point, dx: dx, dy: dy, modifiers: modifiers) }
+    func scroll(at point: CGPoint, dx: Double, dy: Double, modifiers: UInt32) -> Bool { page?.scroll(at: point, dx: dx, dy: dy, modifiers: modifiers) == true }
 }
 #endif
 #endif

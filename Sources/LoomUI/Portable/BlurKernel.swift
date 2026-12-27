@@ -1,5 +1,4 @@
 import Foundation
-import LoomCore
 
 enum LoomBlurKernel {
     static func taps(sigma: Float) -> [Float] {
@@ -24,11 +23,5 @@ enum LoomBlurKernel {
             k += 2
         }
         return taps
-    }
-}
-
-extension LoomShaderPass {
-    static func blurTaps(sigma: Float) -> [Float] {
-        LoomBlurKernel.taps(sigma: sigma)
     }
 }

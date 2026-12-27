@@ -3,22 +3,15 @@ import LoomCore
 
 extension LoomView {
     func textMenuKind(_ e: Element) -> LoomTextMenuKind? {
-        guard e.kind == .text, !e.style.hidden else { return nil }
-        if e.style.onLink != nil { return .anywhere }
-        if TextSystem.hasMarkup(e), let box = e.textLayout as? TextBox, !box.links.isEmpty || box.quotes.contains(where: { $0.link != nil }) {
-            var p = e.parent
-            while let x = p {
-                if x.style.onLink != nil { return .anywhere }
-                p = x.parent
-            }
+        LoomTextMenuKind.of(e) {
+            TextSystem.hasMarkup(e) && (e.textLayout as? TextBox).map { !$0.links.isEmpty || $0.quotes.contains { $0.link != nil } } == true
         }
-        return e.style.selectable ? .linksOrSelection : nil
     }
 
     func contextMenuElement(at point: CGPoint) -> Element? {
-        guard let found = hitTextInteraction(at: point, matching: { self.opensMenu($0) || (self.textMenu != nil && self.textMenuKind($0) != nil) },
-                                             whenOccluded: opensMenu)?.0 else { return nil }
-        if opensMenu(found), found.style.yieldsToControls, controlAbove(found, at: point, scrollOnly: false) { return nil }
+        guard let found = hitTextInteraction(at: point, matching: { $0.opensMenu || (self.textMenu != nil && self.textMenuKind($0) != nil) },
+                                             whenOccluded: \.opensMenu)?.0 else { return nil }
+        if found.opensMenu, found.style.yieldsToControls, controlAbove(found, at: point, scrollOnly: false) { return nil }
         return found
     }
 

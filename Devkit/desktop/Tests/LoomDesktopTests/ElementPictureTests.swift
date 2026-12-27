@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,7 +6,7 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class ElementPictureTests: XCTestCase {
+final class ElementPictureTests: LayerWindowTestCase {
     private static let button = """
     ZStack(alignment: .topLeading) {
         Rect().fill("#ffff00").frame(width: 60, height: 60)
@@ -16,14 +15,6 @@ final class ElementPictureTests: XCTestCase {
         Rect().fill("#00ff00").frame(width: 10, height: 10).margin(leading: 45, top: 45).id("lock")
     }.frame(width: 60, height: 60, alignment: .topLeading)
     """
-    private var stage: DesktopStage?
-
-    override func setUp() { DesktopStage.install() }
-
-    override func tearDown() {
-        Desktop.leaveStage()
-        stage = nil
-    }
 
     private func show(_ source: String, images: Set<String> = []) throws -> LoomView {
         let window = LoomViewWindow(size: CGSize(width: 60, height: 60))
@@ -31,9 +22,7 @@ final class ElementPictureTests: XCTestCase {
         var theme = LoomTheme.light
         theme.images = { images.contains($0) ? white : nil }
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: theme, localize: { $0 }), frame: window.root.bounds, trust: .app)
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Picture")
-        stage?.show()
+        try openWindow("Picture", with: view, in: window)
         draw()
         return view
     }
@@ -104,4 +93,3 @@ final class ElementPictureTests: XCTestCase {
         XCTAssertEqual(try colors(view.snapshotImage(scale: 1), [(12, 12), (30, 30)]), ["blue", "red"])
     }
 }
-#endif

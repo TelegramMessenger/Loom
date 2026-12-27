@@ -10,16 +10,11 @@ final class RowMoves {
         let curve: LoomTimingCurve
 
         func value(to end: CGFloat, at time: Double) -> CGFloat? {
-            time - start < duration ? end + (from - end) * CGFloat(1 - curve.value(at: max(0, time - start) / duration)) : nil
+            duration > 0 && time - start < duration ? end + (from - end) * CGFloat(1 - curve.value(at: max(0, time - start) / duration)) : nil
         }
     }
 
-    private struct Move {
-        let link: ElementLink
-        let slide: (offset: CGPoint, run: Run)?
-        let fade: Run?
-        let clip: Run?
-    }
+    private typealias Move = (link: ElementLink, slide: (offset: CGPoint, run: Run)?, fade: Run?, clip: Run?)
 
     private struct Ghost {
         let picture: FlightPicture
@@ -31,18 +26,15 @@ final class RowMoves {
 
         func opacity(at time: Double) -> Double {
             let passed = max(0, time - start)
-            return 1 - min(1, max(0, curve?.progress(at: passed) ?? RowMoves.fade.value(at: passed / duration)))
+            if let curve { return 1 - min(1, max(0, curve.progress(at: passed))) }
+            guard duration > 0 else { return 0 }
+            return 1 - min(1, max(0, RowMoves.fade.value(at: passed / duration)))
         }
-    }
-
-    private struct Lift {
-        let link: ElementLink
-        let until: Double
     }
 
     private var moves: [ObjectIdentifier: Move] = [:] { didSet { settle() } }
     private var ghosts: [AnyHashable: Ghost] = [:] { didSet { settle() } }
-    private var lifts: [ObjectIdentifier: Lift] = [:] { didSet { settle() } }
+    private var lifts: [ObjectIdentifier: (link: ElementLink, until: Double)] = [:] { didSet { settle() } }
     private var queued: [(Double) -> Void] = [] { didSet { settle() } }
     private var cancelled: Set<ObjectIdentifier> = []
     private(set) var isEmpty = true
@@ -73,7 +65,7 @@ final class RowMoves {
 
     func lift(_ parts: [Element], duration: Double) {
         queued.append { [unowned self] time in
-            for e in parts { lifts[ObjectIdentifier(e)] = Lift(link: e.link, until: time + duration) }
+            for e in parts { lifts[ObjectIdentifier(e)] = (link: e.link, until: time + duration) }
         }
     }
 
@@ -84,10 +76,11 @@ final class RowMoves {
         if let offset { slide = max(abs(offset.x), abs(offset.y)) > 0.25 ? (offset, run(from: 1, timing)) : nil }
         if fades { fade = run(from: 0, Self.fade) }
         if let height { clip = run(from: height, timing) }
-        moves[id] = slide == nil && fade == nil && clip == nil ? nil : Move(link: e.link, slide: slide, fade: fade, clip: clip)
+        moves[id] = slide == nil && fade == nil && clip == nil ? nil : (link: e.link, slide: slide, fade: fade, clip: clip)
     }
 
     func add(_ picture: FlightPicture, as id: AnyHashable, in frame: CGRect, duration: Double, at time: Double) { ghosts[id] = Ghost(picture: picture, frame: frame, start: time, duration: duration) }
+    func ghostOpacity(for id: AnyHashable, at time: Double) -> Double? { ghosts[id]?.opacity(at: time) }
     public func removeGhosts(_ ids: Set<AnyHashable>) {
         if !ghosts.isEmpty { ghosts = ghosts.filter { !ids.contains($0.key) } }
     }
@@ -136,6 +129,7 @@ extension Painter {
         carriedRow = e
         defer { carriedRow = outer }
         again(1.0 / 60)
+        if pose.opacity < 1, rowMoves.isLifted(e) { canvas.fill(e.frame.offsetBy(dx: pose.shift.x, dy: pose.shift.y), moveBackdrop) }
         let moved = canvas.moved(Double(pose.shift.x), Double(pose.shift.y), opacity: pose.opacity)
         if let height = pose.height { moved.clipping(CGRect(x: e.frame.minX - e.frame.width, y: e.frame.minY, width: e.frame.width * 3, height: height), Radii(), draw) } else { draw(moved) }
         return true
@@ -159,12 +153,9 @@ extension Screen {
     public func movesItself(_ element: Element) -> Bool { painter.animations.displaces(element) }
 
     public func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String) {
+        if offset != nil, let scroll = sequence(first: row, next: \.parent).first(where: { $0.kind.isScroll }) { painter.animations.shifts[ObjectIdentifier(scroll)]?.slid = .zero }
         painter.rowMoves.add(row, offset: offset, fades: fades, height: height, duration: duration, curve: curve, at: clock.now)
         if !painter.rowMoves.isEmpty { loom_host_redraw() }
-    }
-
-    func pictureMovingRows(_ rows: [Element]) {
-        for row in rows { painter.rowMoves.pictures[ObjectIdentifier(row)] = FlightPicture.taken(of: row, in: self) }
     }
 
     public func ghost(of row: Element) -> AnyObject? { FlightPicture.taken(of: row, in: self) }

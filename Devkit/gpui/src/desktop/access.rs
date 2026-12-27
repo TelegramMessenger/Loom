@@ -33,6 +33,7 @@ const HORIZONTAL: u32 = 1 << 16;
 
 const VALUES_ARE_LOST: bool = cfg!(all(unix, not(target_os = "macos")));
 const ACTIONS_ARE_LOST: bool = cfg!(not(target_os = "macos"));
+const SELECTION_IS_LOST: bool = cfg!(target_os = "windows");
 
 const SHRINK_BYTES: usize = 16 * 1024;
 const SHRINK_LOW_FRAMES: u8 = 64;
@@ -41,6 +42,10 @@ const MIN_SHRUNK_ACTIONS: usize = 16;
 const MIN_SHRUNK_TEXT: usize = 512;
 
 const SCROLL_BAR_ROLE: u32 = 20;
+const LABEL_ROLE: u32 = 4;
+const FIELD_ROLE: u32 = 10;
+const SEARCH_ROLE: u32 = 12;
+const DIALOG_ROLE: u32 = 21;
 
 const WINDOW: NodeId = NodeId(0);
 
@@ -56,7 +61,7 @@ const ACTIONS: [(u32, AccessibleAction); 9] = [
     (SELECT, AccessibleAction::SetTextSelection),
 ];
 
-const ROLES: [Role; 21] = [
+const ROLES: [Role; 22] = [
     Role::Group,
     Role::Button,
     Role::CheckBox,
@@ -78,6 +83,7 @@ const ROLES: [Role; 21] = [
     Role::Tab,
     Role::Switch,
     Role::ScrollBar,
+    Role::Dialog,
 ];
 
 #[derive_ReprC]
@@ -115,6 +121,7 @@ struct Entry {
     label: Span,
     value: Span,
     help: Span,
+    selected_word: Span,
     actions: Span,
 }
 
@@ -187,12 +194,20 @@ impl Snapshot {
                 label,
                 value,
                 help,
+                selected_word: Span::default(),
                 actions,
             })
         })();
         match pushed {
             Some(entry) => self.nodes.push(entry),
             None => self.text.truncate(origin),
+        }
+    }
+
+    fn push_selected_word(&mut self, word: &str) {
+        let span = self.push_text(word).unwrap_or_default();
+        if let Some(last) = self.nodes.last_mut() {
+            last.selected_word = span;
         }
     }
 
@@ -516,6 +531,27 @@ fn stand_in_node(name: &str, row: &LoomAccessNode, scale: f64) -> Node {
     node
 }
 
+fn joined<'a>(name: &'a str, detail: &'a str) -> Cow<'a, str> {
+    if name.is_empty() {
+        Cow::Borrowed(detail)
+    } else if detail.is_empty() {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(format!("{name}, {detail}"))
+    }
+}
+
+fn told_selection<'a>(role: Role, flags: u32, name: &'a str, word: &'a str, selection_is_lost: bool) -> (u32, Cow<'a, str>) {
+    if !selection_is_lost || flags & SELECTABLE == 0 || flags & CHECKABLE != 0 || role == Role::Tab {
+        return (flags, Cow::Borrowed(name));
+    }
+    let rest = flags & !(SELECTABLE | SELECTED);
+    if role == Role::MenuItem {
+        return (rest | CHECKABLE | if flags & SELECTED != 0 { CHECKED } else { 0 }, Cow::Borrowed(name));
+    }
+    (rest, joined(name, word))
+}
+
 fn name_and_value<'a>(role: u32, label: &'a str, value: &'a str, values_are_lost: bool) -> (Cow<'a, str>, &'a str) {
     let is_field = matches!(
         ROLES.get(role as usize),
@@ -523,21 +559,21 @@ fn name_and_value<'a>(role: u32, label: &'a str, value: &'a str, values_are_lost
     );
     if !values_are_lost || is_field || value.is_empty() {
         (Cow::Borrowed(label), value)
-    } else if label.is_empty() {
-        (Cow::Borrowed(value), "")
     } else {
-        (Cow::Owned(format!("{label}, {value}")), "")
+        (joined(label, value), "")
     }
 }
 
 fn node(snapshot: &Snapshot, entry: &Entry, scale: f64) -> Node {
-    platform_node(snapshot, entry, scale, VALUES_ARE_LOST)
+    platform_node(snapshot, entry, scale, VALUES_ARE_LOST, SELECTION_IS_LOST)
 }
 
-fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost: bool) -> Node {
+fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost: bool, selection_is_lost: bool) -> Node {
     let info = entry.info;
-    let has = |flag: u32| info.flags & flag != 0;
-    let mut node = Node::new(ROLES.get(info.role as usize).copied().unwrap_or(Role::Group));
+    let role = ROLES.get(info.role as usize).copied().unwrap_or(Role::Group);
+    let (flags, label) = told_selection(role, info.flags, snapshot.str(entry.label), snapshot.str(entry.selected_word), selection_is_lost);
+    let has = |flag: u32| flags & flag != 0;
+    let mut node = Node::new(role);
     let (x, y) = (f64::from(info.x), f64::from(info.y));
     node.set_bounds(Rect::new(
         x * scale,
@@ -545,14 +581,13 @@ fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost
         (x + f64::from(info.w)) * scale,
         (y + f64::from(info.h)) * scale,
     ));
-    let label = snapshot.str(entry.label);
     let value = snapshot.str(entry.value);
     let help = snapshot.str(entry.help);
-    if info.role == 4 {
-        node.set_value(label);
+    if info.role == LABEL_ROLE {
+        node.set_value(label.as_ref());
     } else {
         let joins = values_are_lost && !has(SECRET);
-        let (name, value) = name_and_value(info.role, label, value, joins);
+        let (name, value) = name_and_value(info.role, &label, value, joins);
         if !name.is_empty() {
             node.set_label(name.as_ref());
         }
@@ -614,6 +649,16 @@ fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost
     node
 }
 
+fn dialog_title(snapshot: &Snapshot) -> Option<String> {
+    let texts = snapshot
+        .nodes
+        .iter()
+        .filter(|entry| matches!(entry.info.role, LABEL_ROLE | FIELD_ROLE | SEARCH_ROLE))
+        .map(|entry| snapshot.str(entry.label))
+        .filter(|label| !label.is_empty());
+    Some(texts.take(3).collect::<Vec<_>>().join(". ")).filter(|title| !title.is_empty())
+}
+
 fn describe(builder: &mut A11ySubtreeBuilder) {
     TREE.with_borrow_mut(|tree| {
         tree.ids.clear();
@@ -621,6 +666,9 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
         tree.stand_ins.clear();
         builder.parent_node().set_active_descendant(WINDOW);
         let mut runs = vec![];
+        let (mut dialog, mut inside, mut focused) = (None, vec![], false);
+        let title = dialog_title(&tree.current);
+        let before = builder.parent_node().children().len();
         for (index, entry) in tree.current.nodes.iter().enumerate() {
             let id = builder.synthetic_node_id(entry.key);
             let mut made = node(&tree.current, entry, tree.scale);
@@ -641,7 +689,20 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
                     value,
                 });
             }
-            if builder.push_child(id, made) {
+            let is_dialog = index == 0 && entry.info.role == DIALOG_ROLE;
+            if is_dialog {
+                made.set_modal();
+                if let Some(title) = title.as_deref() {
+                    made.set_label(title);
+                }
+                dialog = Some((id, made));
+                runs.extend(buttons);
+                let ids = lines.iter().enumerate();
+                tree.run_ids
+                    .extend(ids.map(|(run, &(id, _))| text::RunId { id, node: index, run }));
+                runs.extend(lines);
+            } else if builder.push_child(id, made) {
+                inside.push(id);
                 runs.extend(buttons);
                 let ids = lines.iter().enumerate();
                 tree.run_ids
@@ -650,6 +711,7 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
             }
             if entry.info.flags & FOCUSED != 0 {
                 builder.parent_node().set_active_descendant(id);
+                focused = true;
             }
             tree.ids.push(id);
         }
@@ -659,6 +721,17 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
                 builder.push_child(id, run);
             }
             builder.parent_node().set_children(children);
+        }
+        if let Some((id, mut made)) = dialog {
+            made.set_children(inside);
+            if builder.push_child(id, made) {
+                let mut children = builder.parent_node().children()[..before].to_vec();
+                children.push(id);
+                builder.parent_node().set_children(children);
+                if !focused {
+                    builder.parent_node().set_active_descendant(id);
+                }
+            }
         }
         tree.shown.copy_from(&tree.current);
         if tree.frame_open {
@@ -821,6 +894,11 @@ pub fn loom_access_node(
 }
 
 #[ffi_export]
+pub fn loom_access_selected_word(word: char_p::Ref<'_>) {
+    TREE.with_borrow_mut(|tree| tree.current.push_selected_word(word.to_str()));
+}
+
+#[ffi_export]
 pub fn loom_access_action(name: char_p::Ref<'_>) {
     TREE.with_borrow_mut(|tree| tree.current.push_action(name.to_str()));
 }
@@ -914,6 +992,22 @@ mod tests {
         assert_eq!(button.bounds(), Some(Rect::new(20., 40., 20., 40.)));
         assert!(button.supports_action(AccessibleAction::Click));
         assert!(!button.supports_action(AccessibleAction::Focus));
+    }
+
+    #[test]
+    fn a_dialog_is_named_by_its_first_three_texts() {
+        let mut snapshot = single_snapshot((7, u32::MAX), sample_info(DIALOG_ROLE, 0), "", "", "", &[]);
+        assert_eq!(node(&snapshot, &snapshot.nodes[0], 1.).role(), Role::Dialog);
+        assert_eq!(dialog_title(&snapshot), None);
+        snapshot.push_node((8, 0), sample_info(1, PRESS), "Cancel", "", "");
+        snapshot.push_node((9, 0), sample_info(LABEL_ROLE, 0), "Delete selected message?", "", "");
+        snapshot.push_node((10, 0), sample_info(LABEL_ROLE, 0), "Are you sure?", "", "");
+        snapshot.push_node((11, 0), sample_info(SEARCH_ROLE, 0), "Search", "", "");
+        snapshot.push_node((12, 0), sample_info(LABEL_ROLE, 0), "Fourth", "", "");
+        assert_eq!(
+            dialog_title(&snapshot).as_deref(),
+            Some("Delete selected message?. Are you sure?. Search")
+        );
     }
 
     #[test]
@@ -1015,7 +1109,7 @@ mod tests {
         ] {
             let snapshot = single_snapshot((7, 0), sample_info(role, RANGE), label, value, "", &[]);
             let heard = |lost| {
-                let node = platform_node(&snapshot, &snapshot.nodes[0], 1., lost);
+                let node = platform_node(&snapshot, &snapshot.nodes[0], 1., lost, false);
                 assert_eq!(node.numeric_value(), Some(42.));
                 (node.label().map(str::to_owned), node.value().map(str::to_owned))
             };
@@ -1030,9 +1124,40 @@ mod tests {
         let group = 0;
         for (flags, name) in [(SECRET, "Name"), (0, "Name, value")] {
             let snapshot = single_snapshot((7, 0), sample_info(group, flags), "Name", "value", "", &[]);
-            let node = platform_node(&snapshot, &snapshot.nodes[0], 1., true);
+            let node = platform_node(&snapshot, &snapshot.nodes[0], 1., true, false);
             assert_eq!(node.label(), Some(name));
         }
+    }
+
+    #[test]
+    fn a_selected_view_says_so_and_can_be_pressed_where_only_tabs_have_the_state() {
+        let made = |role: usize, flags: u32, name: &str, word: &str, lost: bool| {
+            let mut snapshot = single_snapshot((7, 0), sample_info(role as u32, PRESS | flags), name, "3", "", &[]);
+            snapshot.push_selected_word(word);
+            let node = platform_node(&snapshot, &snapshot.nodes[0], 1., false, lost);
+            assert!(node.supports_action(AccessibleAction::Click));
+            let name = if node.role() == Role::Label { node.value() } else { node.label() };
+            (name.unwrap_or_default().to_owned(), node.is_selected(), node.toggled())
+        };
+        let (off, on) = (SELECTABLE, SELECTABLE | SELECTED);
+        let name = |name: &str| name.to_owned();
+        for (at, role) in ROLES.into_iter().enumerate() {
+            for lost in [false, true] {
+                assert_eq!(made(at, 0, "Photos", "", lost), (name("Photos"), None, None), "{role:?}");
+                assert_eq!(made(at, CHECKABLE | on, "Photos", "Chosen", lost), (name("Photos"), Some(true), Some(Toggled::False)), "{role:?}");
+            }
+            assert_eq!(made(at, off, "Photos", "", false), (name("Photos"), Some(false), None), "{role:?}");
+            assert_eq!(made(at, on, "Photos", "Chosen", false), (name("Photos"), Some(true), None), "{role:?}");
+            let [left, chosen] = match role {
+                Role::Tab => [("Photos", Some(false), None), ("Photos", Some(true), None)],
+                Role::MenuItem => [("Photos", None, Some(Toggled::False)), ("Photos", None, Some(Toggled::True))],
+                _ => [("Photos", None, None), ("Photos, Chosen", None, None)],
+            };
+            assert_eq!(made(at, off, "Photos", "", true), (name(left.0), left.1, left.2), "{role:?}");
+            assert_eq!(made(at, on, "Photos", "Chosen", true), (name(chosen.0), chosen.1, chosen.2), "{role:?}");
+        }
+        assert_eq!(made(1, on, "", "Chosen", true).0, "Chosen");
+        assert_eq!(made(1, on, "Photos", "", true).0, "Photos");
     }
 
     #[test]
@@ -1049,9 +1174,11 @@ mod tests {
             c"3 chats".into(),
             c"Archive selected conversations".into(),
         );
+        loom_access_selected_word(c"Selected".into());
         loom_access_action(c"Pin".into());
         loom_access_action(c"Mute".into());
-        loom_access_node(2, 1, sample_info(4, 0), c"Header caption".into(), c"Ignored".into(), c"".into());
+        loom_access_node(2, 1, sample_info(4, SELECTABLE | SELECTED), c"Header caption".into(), c"Ignored".into(), c"".into());
+        loom_access_selected_word(c"Chosen".into());
         assert!(changed());
         sync_for_test();
         assert!(!changed());
@@ -1075,7 +1202,8 @@ mod tests {
             let second = node(&tree.shown, &tree.shown.nodes[1], tree.scale);
             assert_eq!(second.role(), Role::Label);
             assert_eq!(second.label(), None);
-            assert_eq!(second.value(), Some("Header caption"));
+            assert_eq!(second.value(), Some(if SELECTION_IS_LOST { "Header caption, Chosen" } else { "Header caption" }));
+            assert_eq!(second.is_selected(), (!SELECTION_IS_LOST).then_some(true));
         });
 
         let baseline = |a_label: &str, a_val: &str, a_act: Option<&str>, b_act: Option<&str>, flags: u32| {

@@ -31,14 +31,6 @@ final class SeveralScenesTests: Loom3DTestCase {
     }.frame(width: 400, height: 300)
     """
 
-    func hosted(_ source: String) throws -> (LoomView, NSWindow, LoomScenePlugin) {
-        let view = try loomView(source, width: 400, height: 300)
-        let window = SnapshotWindow(hosting: view)
-        view.startSources()
-        view.updateNow()
-        return (view, window, try XCTUnwrap(view.plugin(LoomScenePlugin.self)))
-    }
-
     func testTheScenesOfAViewAskTheLoaderOnceAndShowTheModelWhenItArrives() throws {
         var asked: [String] = [], answer: ((Data?) -> Void)?
         Loom3D.modelLoader = { asked.append($0); answer = $1 }
@@ -59,17 +51,9 @@ final class SeveralScenesTests: Loom3DTestCase {
     }
 
     func pixels(_ plugin: LoomScenePlugin, _ size: CGSize) throws -> (pixels: [UInt8], width: Int, height: Int)? {
-        guard let renderer = plugin.renderer else { return nil }
         let width = Int(size.width * 2), height = Int(size.height * 2)
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        descriptor.usage = [.renderTarget, .shaderRead]
-        descriptor.storageMode = .shared
-        let texture = try XCTUnwrap(renderer.metal.device.makeTexture(descriptor: descriptor))
-        plugin.render(dt: 0, snapshot: texture)
-        renderer.waitIdle()
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        return (bytes, width, height)
+        guard let texture = plugin.snapshotTarget(width: width, height: height) else { return nil }
+        return (plugin.snapshotPixels(from: texture), width, height)
     }
 
     func pixel(_ image: (pixels: [UInt8], width: Int, height: Int), _ x: Int, _ y: Int) -> SIMD4<Int> {
@@ -140,28 +124,17 @@ final class SeveralScenesTests: Loom3DTestCase {
         let tool = try XCTUnwrap(farm.extras.first)
         farm.render(dt: 0)
         tool.render(dt: 0)
-        func click(_ point: CGPoint) {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-            }
-            view.updateNow()
-        }
-        func move(_ point: CGPoint) {
-            let event = NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
-            view.mouseMoved(with: event)
-            view.updateNow()
-        }
         let toolCentre = CGPoint(x: 320, y: 220), toolCorner = CGPoint(x: 266, y: 166), barn = CGPoint(x: 200, y: 150)
-        click(toolCentre)
+        click(toolCentre, in: view, window: window)
         XCTAssertEqual(view.runtime.value(of: "taps")?.asString, "[tool]", "a click on the small scene picks in that scene")
-        click(barn)
+        click(barn, in: view, window: window)
         XCTAssertEqual(view.runtime.value(of: "taps")?.asString, "[tool][barn]")
-        click(toolCorner)
+        click(toolCorner, in: view, window: window)
         XCTAssertEqual(view.runtime.value(of: "taps")?.asString, "[tool][barn]", "an empty spot of the top scene never picks the scene behind it")
-        move(toolCentre)
-        move(barn)
-        move(toolCentre)
+        for point in [toolCentre, barn, toolCentre] {
+            sendMouse(.mouseMoved, at: point, in: view, window: window)
+            view.updateNow()
+        }
         XCTAssertEqual(view.runtime.value(of: "seen")?.asString, "[tool][][barn][][tool]", "the scene the pointer leaves clears first, so the last hover is the one under the pointer")
         XCTAssertEqual(farm.query("g3d.position", [.string("tool")]), .list([.double(0), .double(0), .double(0)]), "g3d calls go through the first scene and reach the scene that holds the node")
         XCTAssertEqual(farm.query("g3d.position", [.string("barn")]), .list([.double(0), .double(0), .double(0)]))

@@ -69,12 +69,6 @@ extension LoomView {
         captureHintPill?.hide()
     }
 
-    func lookTarget(at p: CGPoint) -> Element? {
-        guard runtime.lookHandlers, let e = hit(runtime.root, p, { $0.style.onLook != nil && !$0.style.disabled })?.0 else { return nil }
-        if controlAbove(e, at: p, scrollOnly: false) { return nil }
-        return e
-    }
-
     func pointerLockMouseDown(_ event: LoomInputEvent, at p: CGPoint) {
         guard let window,
               LoomPointerLockPolicy.canBeginLock(

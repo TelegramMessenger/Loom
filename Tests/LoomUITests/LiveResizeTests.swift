@@ -742,12 +742,12 @@ final class LiveResizeTests: LoomUITestCase {
         XCTAssertLessThan(measuresDuring, Double(realizedBefore) * 2.0, "off-screen kept rows should be deferred during live resize")
         XCTAssertTrue(view.layoutEngine.hasDeferredResize)
 
-        let midY = try XCTUnwrap(view.verticalListTop(restFE)).top + restFE.rowOffsets[anchorIndex] - scroll.scrollOffset.y
+        let midY = try XCTUnwrap(restFE.verticalListPlace).top + restFE.rowOffsets[anchorIndex] - scroll.scrollOffset.y
         XCTAssertEqual(midY, anchorScreenY0, accuracy: 0.5)
 
         view.viewDidEndLiveResize()
         XCTAssertFalse(view.layoutEngine.hasDeferredResize)
-        let endY = try XCTUnwrap(view.verticalListTop(restFE)).top + restFE.rowOffsets[anchorIndex] - scroll.scrollOffset.y
+        let endY = try XCTUnwrap(restFE.verticalListPlace).top + restFE.rowOffsets[anchorIndex] - scroll.scrollOffset.y
         XCTAssertEqual(endY, anchorScreenY0, accuracy: 0.5, "E-138 anchor must hold when deferred rows settle on live-resize end")
 
         let settledOffsets = restFE.rowOffsets
@@ -976,12 +976,6 @@ final class LiveResizeTests: LoomUITestCase {
 
     #if DEBUG || LOOM_TEST_CLOCK
     @MainActor func testAnimatedChipAndItsHostedMediaStayTogetherThroughALiveResize() throws {
-        final class FollowingMedia: LoomNativeControl {
-            let view: NSView = layerBackedView()
-            var followsAncestorOpacity: Bool { true }
-            var followsAncestorMotion: Bool { true }
-            func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-        }
         let source = """
         state video = 180.0
         component Chip(c) {
@@ -1013,7 +1007,7 @@ final class LiveResizeTests: LoomUITestCase {
         }.fillWidth().fillHeight()
         """
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 480), media: { _, _ in FollowingMedia() }, rendersInitially: false)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 480), media: { _, _ in EmptyControl(layerBacked: true, followsOpacity: true, followsMotion: true) }, rendersInitially: false)
         view.hostedViewsFollowScroll = true
         let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
         view.adoptBacking(of: window)

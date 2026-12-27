@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,11 +6,12 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class NativeControlStageTests: XCTestCase {
-    private final class Input: LoomNativeTextInput, LoomHostProvider, LoomFocusProvider {
+final class NativeControlStageTests: OpenStageTestCase {
+    final class Input: LoomNativeTextInput, LoomHostProvider, LoomFocusProvider {
         let field = LoomHostView(frame: .zero)
         var nativeHost: LoomHost { field }
-        var focusTarget: LoomFocusTarget? { field }
+        weak var focusTarget: LoomFocusTarget?
+        init() { focusTarget = field }
         var onSubmit: ((String) -> Void)?
         var shakes = 0
         func update(_ element: Element, theme: LoomTheme, animated: Bool) { field.backgroundColor = theme.isDark ? .white : .black }
@@ -27,21 +27,10 @@ final class NativeControlStageTests: XCTestCase {
         SearchField("City", text: $city).frame(width: 200, height: 40).accessibilityLabel("City").id("city")
     }
     """
-    private var stage: DesktopStage!
-    private var drew = false
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
-        prepareDesktopText()
-        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
-    }
-
-    override func tearDown() {
-        Desktop.leaveStage()
-        Desktop.drawsFrames = drew
-        stage = nil
-        super.tearDown()
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
     }
 
     private func context(_ theme: LoomTheme = .light, hosted input: Input?) -> LoomUIContext {
@@ -94,6 +83,29 @@ final class NativeControlStageTests: XCTestCase {
         XCTAssertEqual(view.element(id: "tall")?.frame.height, 28)
     }
 
+    func testTheTextOfAFieldOfTheAppStartsAtItsEdgeAsOnTheMac() throws {
+        let words = "one two three four five six seven eight nine"
+        let source = """
+        state text = "\(words)"
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("Name", text: $text).frame(width: 200, height: 40).id("line")
+            TextField("Bio", text: $text).lineLimit(4).frame(width: 200).id("lines")
+            TextField("Bio", text: $text).lineLimit(4).padding(leading: 30).frame(width: 200).id("padded")
+        }
+        """
+        for isOfTheApp in [true, false] {
+            DesktopStage.install()
+            let make: LoomNativeControlFactory? = isOfTheApp ? { _, _ in nil } : nil
+            let (view, screen) = try show(source, LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: make, measureNativeControl: { _, _ in nil }))
+            let places = try ["line", "lines", "padded"].map { id -> [CGFloat] in
+                let e = try XCTUnwrap(view.element(id: id)), layout = FieldLayout(e, screen.type, field: nil, texts: screen.painter.texts)
+                return [layout.caret(0).minX, layout.area.minX, layout.area.maxX]
+            }
+            XCTAssertEqual(places, isOfTheApp ? [[0, 0, 192], [0, 0, 192], [30, 30, 192]] : [[10, 10, 190], [10, 10, 190], [30, 30, 190]])
+            Desktop.leaveStage()
+        }
+    }
+
     func testFocusGoesToTheControlAndNotToAHiddenField() throws {
         let input = Input()
         let (view, screen) = try show(source, context(hosted: input))
@@ -106,6 +118,41 @@ final class NativeControlStageTests: XCTestCase {
         XCTAssertTrue(screen.focus(on: "city"))
         XCTAssertFalse(view.window?.focusTarget === input.field)
         XCTAssertEqual(view.focusedFieldId, "city")
+    }
+
+    func testAPageInASlotKeepsTheCaretWhenThePageAroundItChanges() throws {
+        let slot = #"Media("editor").fillWidth().fillHeight()"#
+        let (page, _) = try show("state row = false\nif row { HStack { \(slot) } } else { \(slot) }", context(hosted: nil))
+        let editor = LoomView(document: try LoomCompiler.compile(source), frame: page.bounds, trust: .app)
+        page.media = { _, _ in LoomHostedControl(editor) }
+        XCTAssertTrue(editor.focusField(id: "name"))
+        let target = try XCTUnwrap(page.window?.focusTarget)
+        page.runtime.set("row", .bool(true))
+        page.updateNow()
+        XCTAssertEqual(editor.focusedFieldId, "name")
+        XCTAssertTrue(page.window?.focusTarget === target)
+        page.update(context: page.context, document: try LoomCompiler.compile(slot))
+        XCTAssertEqual(editor.focusedFieldId, "name")
+        XCTAssertTrue(page.window?.focusTarget === target)
+    }
+
+    func testAViewMayUpdateWhileTheFieldOfItsFormerDocumentLosesTheFocus() throws {
+        let input = Input(), (view, screen) = try show(source, context(hosted: input))
+        XCTAssertTrue(screen.focus(on: "name"))
+        var updates = 0
+        let observer = NotificationCenter.default.addObserver(forName: LoomViewWindow.didChangeFocusNotification, object: view.window, queue: nil) { _ in
+            updates += 1
+            view.update(context: self.context(.dark, hosted: input))
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        view.update(context: context(hosted: input), document: try LoomCompiler.compile(source.replacingOccurrences(of: "City", with: "Town")))
+        XCTAssertEqual(updates, 0)
+        XCTAssertTrue(input.field.superview === view)
+        XCTAssertTrue(view.window?.focusTarget === input.field)
+        view.update(context: context(hosted: input), document: try LoomCompiler.compile("Rect()"))
+        XCTAssertEqual(updates, 1)
+        XCTAssertNil(view.window?.focusTarget)
+        XCTAssertNil(input.field.superview)
     }
 
     func testAClickReachesAViewAboveNativesAndNotTheHostedControlUnderIt() throws {
@@ -148,10 +195,8 @@ final class NativeControlStageTests: XCTestCase {
 
     func testShakeWholeMovesContainerAndHostedControlTogetherAndBeepsOnce() throws {
         let inside = Input(), outside = Input()
-        let beep = Screen.beep
         var beeps = 0
-        Screen.beep = { beeps += 1 }
-        defer { Screen.beep = beep }
+        hold(Screen.beep, { beeps += 1 }) { Screen.beep = $0 }
         let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in
             guard element.kind == .textField else { return nil }
             return element.style.id == "inside" ? inside : outside
@@ -178,4 +223,3 @@ final class NativeControlStageTests: XCTestCase {
         XCTAssertFalse(view.window?.focusTarget === inside.field)
     }
 }
-#endif

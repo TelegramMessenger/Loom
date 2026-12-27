@@ -11,6 +11,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
 
     var onEdit: ((_ range: NSRange, _ delta: Int, _ characters: Bool, _ attributes: Bool) -> Void)?
     private(set) var underlines = TextEditorMarks<TextEditorUnderline>()
+    var system = LoomSystem.current
     let storage: NSMutableAttributedString
     private var changesItself = false
     private var spelling = TextEditorMarks<LoomTextCheckingSession.Mark>()
@@ -254,6 +255,12 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         return segments
     }
 
+    func boxes(of range: NSRange) -> [CGRect]? {
+        guard let (line, _, start, top) = place(at: range.location), line.containsRightToLeft else { return nil }
+        let used = line.frame.used.offsetBy(dx: 0, dy: top), part = range.moved(-start)
+        return line.cells.filter { NSIntersectionRange($0.range, part).length > 0 }.map { CGRect(x: $0.minX, y: used.minY, width: $0.maxX - $0.minX, height: used.height) }
+    }
+
     func glyphOrigin(at character: Int) -> CGPoint {
         guard let (line, window, start, _) = place(at: character), let cell = line.cell(at: character - start) else { return .zero }
         let x = cell.range.location == character - start ? cell.minX : cell.end
@@ -280,7 +287,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     }
 
     func bidiLine(_ range: NSRange, in line: TextEditorLine) -> LoomBidiLine? {
-        guard range.length > 0, characters.substring(with: range).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript),
+        guard range.length > 0, range.location == line.range.location && isRightToLeft(at: range.location) || characters.substring(with: range).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript),
               let (typeset, _, start, _) = place(at: range.location) else { return nil }
         let runs = typeset.rightToLeftRuns.map { NSIntersectionRange($0.moved(start), range) }.filter { $0.length > 0 }
         return LoomBidiLine(range: range, full: line.range, rightToLeftBase: isRightToLeft(at: range.location), rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }
@@ -317,8 +324,8 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         while entries.indices.contains(paragraph) {
             let before = forward || paragraph == 0 ? 0 : 1
             let start = starts[paragraph] - before, end = starts[paragraph + 1]
-            let found = start + edit(start, end - start).dictionaryWord(from: index - start, forward: forward)
-            if forward ? found < end : found > start { return found }
+            let found = start + edit(start, end - start).dictionaryWord(from: index - start, forward: forward, on: system)
+            if forward ? found < end || system == .windows : found > start { return found }
             index = forward ? end : starts[paragraph]
             paragraph += forward ? 1 : -1
         }

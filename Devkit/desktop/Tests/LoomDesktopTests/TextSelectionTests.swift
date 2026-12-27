@@ -1,10 +1,11 @@
+import CLoomHost
 @testable import LoomDesktop
 @testable import LoomRenderer
+@testable import LoomUI
 import LoomCore
-import LoomCompiler
 import XCTest
 
-final class TextSelectionTests: XCTestCase {
+final class TextSelectionTests: DesktopTextTestCase {
     private func piece(_ text: String, _ offset: Int, _ unit: TextSelection.Unit) -> String {
         String(decoding: Array(text.utf8)[TextSelection.span(text, offset, unit)], as: UTF8.self)
     }
@@ -34,15 +35,11 @@ final class TextSelectionTests: XCTestCase {
     }
 
     func testADoubleClickSelectsTheWordUnderThePointerInBothDirections() throws {
-        prepareDesktopText()
-        let size = CGSize(width: 400, height: 100)
-        func open(_ text: String) throws -> Screen {
-            let screen = try Screen(document: LoomCompiler.compile("Text(\"\(text)\").selectable().frame(width: 400, height: 100)"), title: "", size: size, state: [:])
-            screen.frame(size, scale: 1, time: 0)
-            return screen
+        func selectable(_ text: String) throws -> Screen {
+            try open("Text(\"\(text)\").selectable().frame(width: 400, height: 100)", size: CGSize(width: 400, height: 100))
         }
         for words in [["one", "two", "three"], ["שלום", "עולם", "טוב"], ["שלום", "abc", "עולם"], ["one", "שלום", "two"]] {
-            let screen = try open(words.joined(separator: " "))
+            let screen = try selectable(words.joined(separator: " "))
             let placed = screen.type.placed(screen.runtime.root)
             var byte = 0
             for word in words {
@@ -59,7 +56,7 @@ final class TextSelectionTests: XCTestCase {
             }
         }
         for (line, away) in [("one two", 40.0), ("שלום עולם", -40.0)] {
-            let screen = try open(line + "\\nthree")
+            let screen = try selectable(line + "\\nthree")
             let placed = screen.type.placed(screen.runtime.root), whole = try XCTUnwrap(placed.rects(0..<line.utf8.count).first)
             let start = CGPoint(x: away > 0 ? whole.minX + 4 : whole.maxX - 4, y: whole.midY), end = CGPoint(x: (away > 0 ? whole.maxX : whole.minX) + away, y: whole.midY)
             screen.down(start, button: 0, clicks: 2, modifiers: 0)
@@ -70,24 +67,20 @@ final class TextSelectionTests: XCTestCase {
     }
 
     func testAShiftPressNeverLosesTheSelection() throws {
-        prepareDesktopText()
         let size = CGSize(width: 300, height: 160)
-        let screen = try Screen(document: LoomCompiler.compile("""
+        let screen = try open("""
         VStack(alignment: .leading, spacing: 0) {
             Text("one two three\\nfour").selectable().id("first").frame(height: 60)
             Text("a rather long second line").selectable().id("second").frame(height: 40)
             Rect().frame(width: 300, height: 60).onTap { emit("tap") }
         }.frame(width: 300, height: 160, alignment: .topLeading)
-        """), title: "", size: size, state: [:])
-        var taps = 0
-        screen.hear { name, _ in taps += name == "tap" ? 1 : 0 }
-        screen.frame(size, scale: 1, time: 0)
+        """, size: size)
         func press(_ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) {
             screen.click(p, clicks: clicks, modifiers: modifiers)
             screen.frame(size, scale: 1, time: 0)
         }
         func place(_ id: String, _ range: Range<Int>) throws -> CGRect {
-            let e = try XCTUnwrap(LoomInputLookup.element(id: id, in: screen.runtime.root))
+            let e = try element(screen, id)
             return screen.window(e).bounds(try XCTUnwrap(screen.type.placed(e).rects(range).first))
         }
         let word = try place("first", 0..<3), later = try place("first", 8..<13), short = try place("first", 14..<18), other = try place("second", 0..<25)
@@ -100,7 +93,7 @@ final class TextSelectionTests: XCTestCase {
             press(clear, modifiers: 1)
             XCTAssertEqual(screen.selectedText, "one", "\(clear)")
         }
-        XCTAssertEqual(taps, 1)
+        XCTAssertEqual(events, ["tap"])
         select()
         press(CGPoint(x: later.maxX - 1, y: later.midY), modifiers: 1)
         XCTAssertEqual(screen.selectedText, "one two three")
@@ -112,20 +105,24 @@ final class TextSelectionTests: XCTestCase {
         }
     }
 
-    private func shot(_ colors: String, active: Bool = true, dark: Bool = false) throws -> Data {
+    private func renderSelection(_ source: String, size: String, selection: String, colors: String, active: Bool = true, dark: Bool = false) throws -> (Screen, Data) {
         let folder = try temporaryFolder()
         let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
         try Data("{\"Mine\": {\"isDark\": \(dark), \"fonts\": {}, \"colors\": {\(colors)}}}".utf8).write(to: theme)
-        try Data("Text(\"one two three\").selectable().frame(width: 200, height: 40)".utf8).write(to: page)
-        let options = try Options([page.path, "--theme", theme.path + ":Mine", "--size", "200x40", "--scale", "1", "--select", "10,20,10,20,2", "--shot", image.path])
+        try Data(source.utf8).write(to: page)
+        let options = try Options([page.path, "--theme", theme.path + ":Mine", "--size", size, "--scale", "1", "--select", selection, "--shot", image.path])
         let screen = try Screen(options)
         if !active { screen.painter.glass.keyWindow = { false } }
         XCTAssertTrue(try Desktop.run(screen, options))
-        XCTAssertEqual(screen.selectedText, "one")
-        return try Data(contentsOf: image)
+        return (screen, try Data(contentsOf: image))
     }
 
     func testTheSelectionTakesTheColourOfTheThemeAndTurnsGreyInAnInactiveWindow() throws {
+        func shot(_ colors: String, active: Bool = true, dark: Bool = false) throws -> Data {
+            let (screen, image) = try renderSelection(#"Text("one two three").selectable().frame(width: 200, height: 40)"#, size: "200x40", selection: "10,20,10,20,2", colors: colors, active: active, dark: dark)
+            XCTAssertEqual(screen.selectedText, "one")
+            return image
+        }
         let accent = "\"accent\": \"#0000ff\""
         for dark in [false, true] {
             XCTAssertEqual(try shot(accent, dark: dark), try shot(accent + ", \"selection\": \"#0000ff4d\"", dark: dark))
@@ -161,17 +158,12 @@ final class TextSelectionTests: XCTestCase {
     }
 
     func testMultiLineSelectedTextFillsOneRoundedShapeAcrossLineGap() throws {
-        let folder = try temporaryFolder()
-        let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
-        try Data(##"{"Mine": {"isDark": false, "fonts": {}, "colors": {"text": "#000000", "selection": "#ff0000"}}}"##.utf8).write(to: theme)
-        try Data(##"Text("First line of text\nSecond").fontSize(20).lineHeight(1.6).selectable().frame(width: 240, height: 80).background("#ffffff")"##.utf8).write(to: page)
-        let options = try Options([page.path, "--theme", theme.path + ":Mine", "--size", "240x80", "--scale", "1", "--select", "4,16,100,60,1", "--shot", image.path])
-        let screen = try Screen(options)
-        XCTAssertTrue(try Desktop.run(screen, options))
+        let source = ##"Text("First line of text\nSecond").fontSize(20).lineHeight(1.6).selectable().frame(width: 240, height: 80).background("#ffffff")"##
+        let (screen, image) = try renderSelection(source, size: "240x80", selection: "4,16,100,60,1", colors: ##""text": "#000000", "selection": "#ff0000""##)
         let rects = screen.type.placed(screen.runtime.root).rects(try XCTUnwrap(screen.painter.selection).range)
         guard rects.count == 2 else { return XCTFail("expected 2 selection rects, got \(rects.count): \(rects), text=\(screen.selectedText ?? "nil")") }
         XCTAssertGreaterThan(rects[1].minY - rects[0].maxY, 2)
-        let decoded = try XCTUnwrap(TestPNG.decode(try Data(contentsOf: image)))
+        let decoded = try XCTUnwrap(TestPNG.decode(image))
         let gapY = Int(((rects[0].maxY + rects[1].minY) / 2).rounded())
         let gapX = Int((rects[0].minX + 10).rounded())
         let gap = decoded.rgb(gapX, gapY)
@@ -185,22 +177,54 @@ final class TextSelectionTests: XCTestCase {
     }
 
     func testASelectedBlankLineJoinsTheLinesAroundIt() throws {
-        let folder = try temporaryFolder()
-        let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
-        try Data(##"{"Mine": {"isDark": false, "fonts": {}, "colors": {"selection": "#ff0000"}}}"##.utf8).write(to: theme)
-        try Data(##"Text("some words here\n\nand more").font(size: 16).selectable().frame(width: 240, height: 80).background("#ffffff")"##.utf8).write(to: page)
-        let options = try Options([page.path, "--theme", theme.path + ":Mine", "--size", "240x80", "--scale", "1", "--select", "1,10,200,70,1", "--shot", image.path])
-        let screen = try Screen(options)
-        XCTAssertTrue(try Desktop.run(screen, options))
+        let source = ##"Text("some words here\n\nand more").font(size: 16).selectable().frame(width: 240, height: 80).background("#ffffff")"##
+        let (screen, image) = try renderSelection(source, size: "240x80", selection: "1,10,200,70,1", colors: ##""selection": "#ff0000""##)
         XCTAssertEqual(screen.selectedText, "some words here\n\nand more")
         let rects = screen.type.placed(screen.runtime.root).rects(0..<25), first = try XCTUnwrap(rects.first), last = try XCTUnwrap(rects.last)
-        let band = try XCTUnwrap(TestPNG.decode(try Data(contentsOf: image))).rgb(Int(first.minX.rounded()), Int((first.maxY + last.minY) / 2))
+        let band = try XCTUnwrap(TestPNG.decode(image)).rgb(Int(first.minX.rounded()), Int((first.maxY + last.minY) / 2))
         XCTAssertEqual([band.r, band.g, band.b], [255, 0, 0])
+    }
+
+    private let middle = CGPoint(x: 100, y: 20), cover = "Rect().fill(.clear).frame(width: 200, height: 40).onTap { emit(\"cover\") }.onLongPress { emit(\"held\") }.id(\"cover\")"
+
+    private func page(_ text: String, under top: String, trust: LoomTrust = .app) throws -> Screen {
+        try open("meta textInteractionOccluder = \"cover\"\nstate text = nil\nZStack { \(text).font(size: 20).textAlign(.center).frame(width: 200, height: 40).id(\"text\"); \(top) }", size: CGSize(width: 200, height: 40), trust: trust, held: true)
+    }
+
+    private func answer(_ screen: Screen) -> [String] {
+        events = []
+        screen.move(middle, held: false)
+        screen.frame(CGSize(width: 200, height: 40), scale: 1, time: 0)
+        screen.click(middle)
+        return events + (screen.shownCursor == .some(UInt32(LOOM_CURSOR_POINTING_HAND)) ? ["hand"] : [])
+    }
+
+    func testTheTextWithTheLinkAnswersUnlessTheOccluderCoversIt() throws {
+        let plain = "Text(\"8:45\").frame(width: 200, height: 40)", link = "Text(\"[Terms](terms)\").markdown().onLink { emit(\"link\") }", hidden = "Text { Span(\"MMMM\").spoiler() }.onTextAction { emit(\"act\", phase) }"
+        for (text, heard) in [(link, "link"), (hidden, "act reveal")] {
+            for top in [plain, cover.replacingOccurrences(of: ".id(\"cover\")", with: "")] { XCTAssertEqual(answer(try page(text, under: top)), [heard, "hand"], top) }
+            XCTAssertEqual(answer(try page(text, under: cover)), ["cover"])
+            XCTAssertEqual(answer(try page(text, under: cover, trust: .untrusted)), [heard, "hand"])
+        }
+        XCTAssertNotNil(try page(link, under: cover).holdDelay(middle))
+        XCTAssertNil(try page(link, under: cover, trust: .untrusted).holdDelay(middle))
+        let screen = try page("Text(\"wonderful\").selectable()", under: plain)
+        screen.click(middle, clicks: 2)
+        XCTAssertEqual(screen.selectedText, "wonderful")
+    }
+
+    func testTheTextWithTheActionAnswersUnlessTheOccluderCoversIt() throws {
+        let label = LoomCoreTextBackend.Label("wonderful", font: .systemFont(ofSize: 20), color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 200)).withActions([LoomHostTextAction(range: NSRange(location: 0, length: 9), id: "act")]).withFixedColors()
+        for (top, heard) in [("Text(\"8:45\").frame(width: 200, height: 40)", ["act enter", "act tap", "hand"]), (cover, ["cover"])] {
+            let screen = try page("Text(spans: [[\"text\": \"wonderful\"]]).onTextAction { emit(\"act\", phase) }", under: top), hosted = HostedText(layout, generation: 1, palette: screen.painter.palette)
+            screen.type.hostedText = { _ in hosted }
+            XCTAssertEqual(answer(screen), heard)
+        }
     }
 
     #if os(Linux)
     func testASelectionIsAsHighAsInLoomUI() throws {
-        prepareDesktopText()
         let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
         for (size, lineHeight, top, height) in [(13, nil, -14.08, 20), (14, nil, -15.84, 22), (16, nil, -17.6, 25), (28, nil, -31.68, 44), (14, 30, -26.4, 34)] as [(Double, Double?, CGFloat, CGFloat)] {
             let spans = [Span(text: "some words here\n\nand more", face: Face(family: "IBM Plex Sans", size: size, weight: 400))]

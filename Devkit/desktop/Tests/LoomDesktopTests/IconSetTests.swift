@@ -8,13 +8,10 @@ final class IconSetTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        folder = try temporaryFolder()
         let square = try LoomSVG.compile(##"<svg width="20" height="10"><rect width="20" height="10" fill="#ff0000"/></svg>"##).vector
         try Data(LoomVectorTable.encode([("card", square)])).write(to: folder.appendingPathComponent("icons.lvt"))
     }
-
-    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
     private func shot(_ body: String, _ arguments: [String] = []) throws -> Data {
         let page = folder.appendingPathComponent("page.loom"), file = folder.appendingPathComponent("shot.png")

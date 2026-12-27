@@ -31,8 +31,12 @@ public enum ChartType: String, CaseIterable, Hashable {
         }
     }
 
+    public var isBar: Bool {
+        self == .bars || self == .stackedBars
+    }
+
     public var usesTrailingBuckets: Bool {
-        self == .bars || self == .stackedBars || self == .step
+        isBar || self == .step
     }
 
     public func leadingInterval(step: Double) -> Double { usesTrailingBuckets ? step : 0 }
@@ -269,7 +273,6 @@ public struct ChartHitResult: Equatable {
     public var index: Int
     public var x: Double
     public var normalizedX: Double
-    public var pieSeriesIndex: Int?
 }
 
 public struct ChartPieSlice: Equatable {

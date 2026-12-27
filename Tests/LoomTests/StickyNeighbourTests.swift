@@ -31,6 +31,11 @@ final class StickyNeighbourTests: XCTestCase {
         return (rt, engine)
     }
 
+    private func layout(_ rt: LoomRuntime, _ engine: LayoutEngine) {
+        _ = rt.flush()
+        engine.layout(rt.root, in: CGSize(width: 320, height: 480))
+    }
+
     private func forEach(_ rt: LoomRuntime) throws -> Element { try XCTUnwrap(rt.lazyForEaches.first) }
 
     private func rebuild(_ source: String, items: [Value], extra: [String: Value] = [:]) throws -> Element {
@@ -117,13 +122,9 @@ final class StickyNeighbourTests: XCTestCase {
             let document = source(condition)
             var items = (0..<80).map { cell($0, head: $0 % 9 == 0) }
             let (rt, engine) = try runtime(document, items: items)
-            func layout() {
-                _ = rt.flush()
-                engine.layout(rt.root, in: CGSize(width: 320, height: 480))
-            }
             func apply(_ ops: [LoomListOp]) throws {
                 XCTAssertTrue(rt.applyListOps("items", ops), condition)
-                layout()
+                layout(rt, engine)
                 XCTAssertEqual(rt.value(of: "items"), .list(items), condition)
                 try assertMatchesRebuild(rt, source: document, items: items)
             }
@@ -151,18 +152,18 @@ final class StickyNeighbourTests: XCTestCase {
             try apply([.update(key: .int(20), record: items[updated], at: updated)])
             items.append(cell(90, day: "tail"))
             rt.set("items", .list(items))
-            layout()
+            layout(rt, engine)
             try assertMatchesRebuild(rt, source: document, items: items)
             items.insert(cell(91, day: "replace-mid"), at: 12)
             items[13] = cell(id(of: items[13]), day: "shifted")
             rt.set("items", .list(items))
-            layout()
+            layout(rt, engine)
             try assertMatchesRebuild(rt, source: document, items: items)
             rt.set("flag", .bool(true))
-            layout()
+            layout(rt, engine)
             try assertMatchesRebuild(rt, source: document, items: items, extra: ["flag": .bool(true), "show": .bool(true)])
             rt.set("show", .bool(false))
-            layout()
+            layout(rt, engine)
             try assertMatchesRebuild(rt, source: document, items: items, extra: ["flag": .bool(true), "show": .bool(false)])
         }
     }
@@ -171,24 +172,20 @@ final class StickyNeighbourTests: XCTestCase {
         let document = source("i % 3 == 0 && item.h % 2 == 0")
         var items = (0..<40).map { cell($0) }
         let (rt, engine) = try runtime(document, items: items)
-        func layout() {
-            _ = rt.flush()
-            engine.layout(rt.root, in: CGSize(width: 320, height: 480))
-        }
         items.insert(cell(40), at: 0)
         XCTAssertTrue(rt.applyListOps("items", [.insert(at: 0, record: items[0])]))
-        layout()
+        layout(rt, engine)
         try assertMatchesRebuild(rt, source: document, items: items)
         let removed = index(of: 10, in: items)
         items.remove(at: removed)
         XCTAssertTrue(rt.applyListOps("items", [.remove(key: .int(10), at: removed)]))
-        layout()
+        layout(rt, engine)
         try assertMatchesRebuild(rt, source: document, items: items)
         let from = index(of: 5, in: items)
         let moved = items.remove(at: from)
         items.insert(moved, at: 20)
         rt.set("items", .list(items))
-        layout()
+        layout(rt, engine)
         try assertMatchesRebuild(rt, source: document, items: items)
     }
 
@@ -222,35 +219,31 @@ final class StickyNeighbourTests: XCTestCase {
         let document = source("i == 0 || item.day != items[i - 1].day")
         var items = (0..<10_000).map { cell($0) }
         let (rt, engine) = try runtime(document, items: items)
-        func layout() {
-            _ = rt.flush()
-            engine.layout(rt.root, in: CGSize(width: 320, height: 480))
-        }
         var before = rt.stats.evaluations
         items.append(cell(10_000))
         XCTAssertTrue(rt.applyListOps("items", [.insert(at: 10_000, record: items[10_000])]))
-        layout()
+        layout(rt, engine)
         XCTAssertLessThan(rt.stats.evaluations - before, 40)
         try assertMatchesRebuild(rt, source: document, items: items)
 
         before = rt.stats.evaluations
         items.insert(cell(10_001, day: "head"), at: 0)
         XCTAssertTrue(rt.applyListOps("items", [.insert(at: 0, record: items[0])]))
-        layout()
+        layout(rt, engine)
         XCTAssertLessThan(rt.stats.evaluations - before, 40)
         try assertMatchesRebuild(rt, source: document, items: items)
 
         before = rt.stats.evaluations
         items.insert(cell(10_002, day: "mid"), at: 4_000)
         rt.set("items", .list(items))
-        layout()
+        layout(rt, engine)
         XCTAssertLessThan(rt.stats.evaluations - before, 80)
         try assertMatchesRebuild(rt, source: document, items: items)
 
         before = rt.stats.evaluations
         items.remove(at: 4_000)
         rt.set("items", .list(items))
-        layout()
+        layout(rt, engine)
         XCTAssertLessThan(rt.stats.evaluations - before, 80)
         try assertMatchesRebuild(rt, source: document, items: items)
     }
@@ -259,20 +252,16 @@ final class StickyNeighbourTests: XCTestCase {
         let document = source("items[i - 4].head || items[i + 3].day == item.day || flag")
         var items = (0..<60).map { cell($0, head: $0 % 11 == 0) }
         let (rt, engine) = try runtime(document, items: items)
-        func layout() {
-            _ = rt.flush()
-            engine.layout(rt.root, in: CGSize(width: 320, height: 480))
-        }
         items.insert(cell(60, day: "d1", head: true), at: 8)
         XCTAssertTrue(rt.applyListOps("items", [.insert(at: 8, record: items[8])]))
-        layout()
+        layout(rt, engine)
         try assertMatchesRebuild(rt, source: document, items: items)
         rt.set("flag", .bool(true))
-        layout()
+        layout(rt, engine)
         try assertMatchesRebuild(rt, source: document, items: items, extra: ["flag": .bool(true)])
         items[2] = cell(2, day: "zz", head: true)
         rt.set("items", .list(items))
-        layout()
+        layout(rt, engine)
         try assertMatchesRebuild(rt, source: document, items: items, extra: ["flag": .bool(true)])
     }
 }

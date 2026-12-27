@@ -92,7 +92,7 @@ struct VectorStroke {
 extension Canvas {
     @discardableResult
     func trace(_ c: VectorContent, _ n: VectorNode, stroke: StrokeTrim? = nil, dash: StrokeDash? = nil) -> Bool {
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         if dash == nil, stroke.map({ $0.start == 0 && $0.end == 1 }) ?? true {
             let verb = Int(n.verbStart), point = Int(n.pointStart), count = min(Int(n.verbCount), c.verbs.count - verb)
             guard count > 0, point <= c.points.count else { return true }

@@ -44,11 +44,7 @@ enum SpellingEncoding {
             }
             let value = bytes[at ..< at + count].reduce(UInt32(byte) & (0x3F >> UInt32(count))) { $0 << 6 | UInt32($1 & 0x3F) }
             at += count
-            guard let scalar = Unicode.Scalar(value) else {
-                letters.append(0xFFFD)
-                continue
-            }
-            letters.append(contentsOf: UTF16.encode(scalar) ?? .init())
+            letters.append(contentsOf: UTF16.encode(Unicode.Scalar(value) ?? "\u{FFFD}") ?? .init())
         }
     }
 

@@ -1,15 +1,10 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import XCTest
 
 final class DoubleClickTests: XCTestCase {
-    private static var screen: Screen?
-    private static var copied: [String] = []
-
-    private static func selectBothHalves(of offsets: [Int]) {
-        guard let screen else { return }
+    private func selectBothHalves(of offsets: [Int], in screen: Screen) {
         var session: UInt32?
         screen.onFieldSync = { field, _ in session = field?.session }
         screen.click(CGPoint(x: 100, y: 50))
@@ -30,22 +25,14 @@ final class DoubleClickTests: XCTestCase {
         VStack { TextField("Note", text: $note).fillWidth() }
         """)
         let size = CGSize(width: 300, height: 100), copy = Screen.copy
-        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        DoubleClickTests.screen = try Screen(document: document, title: "", size: size, state: [:])
-        DoubleClickTests.copied = []
-        Screen.copy = { DoubleClickTests.copied.append($0); return true }
-        defer {
-            Screen.copy = copy
-            DoubleClickTests.screen = nil
-            try? FileManager.default.removeItem(at: image)
-        }
-        let captured = loom_host_capture(image.path, Float(size.width), Float(size.height), 1, { width, height, scale, time in
-            DoubleClickTests.screen?.frame(CGSize(width: Double(width), height: Double(height)), scale: Double(scale), time: time)
-        }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in
-            DoubleClickTests.selectBothHalves(of: [0, 2, 3, 4, 6, 9])
+        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        var copied: [String] = []
+        Screen.copy = { copied.append($0); return true }
+        defer { Screen.copy = copy }
+        _ = try captureData(size, frame: { screen.frame(size, scale: $0, time: 0) }, step: { _ in
+            self.selectBothHalves(of: [0, 2, 3, 4, 6, 9], in: screen)
             return false
         })
-        XCTAssertTrue(captured)
-        XCTAssertEqual(DoubleClickTests.copied, ["one", "one", "one", "one", " ", " ", "two", "two", "two", "two", "three", "three"])
+        XCTAssertEqual(copied, ["one", "one", "one", "one", " ", " ", "two", "two", "two", "two", "three", "three"])
     }
 }

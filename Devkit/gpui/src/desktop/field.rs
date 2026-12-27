@@ -80,6 +80,7 @@ struct Native {
     focus: Option<FocusHandle>,
     seen: Field,
     placed: Bounds<Pixels>,
+    painted: u32,
 }
 
 thread_local! {
@@ -186,7 +187,10 @@ pub fn paste(text: &str) {
     edit(4, FIELD.with_borrow(|f| f.session), None, text, None);
 }
 
-pub fn type_without_field(text: &str, is_held: bool) {
+pub fn type_before_paint(text: &str, is_held: bool) {
+    if active() {
+        return edit(0, FIELD.with_borrow(|f| f.session), None, text, None);
+    }
     if let (Some(hooks), Some(text)) = (HOOKS.get(), sanitized_c_box(text)) {
         let kind = if is_held { REPEATED_TEXT } else { 0 };
         (hooks.edit)(kind, 0, NONE, NONE, text.as_ref().into(), NONE, NONE);
@@ -237,6 +241,10 @@ pub fn active() -> bool {
     FIELD.with_borrow(|f| f.session != 0 && !f.offered)
 }
 
+pub fn takes_text() -> bool {
+    active() && FIELD.with_borrow(|f| NATIVE.with_borrow(|n| n.painted == f.session))
+}
+
 pub fn moved() -> bool {
     FIELD.with_borrow(|f| NATIVE.with_borrow(|n| f.session != n.seen.session || f.session != 0 && f.rect != n.placed))
 }
@@ -245,7 +253,11 @@ pub fn install(window: &mut Window, cx: &mut App) {
     let (session, rect) = FIELD.with_borrow(|f| (f.session, f.rect));
     let Some(focus) = NATIVE.with_borrow(|n| n.focus.clone().filter(|_| session != 0 && n.seen.session == session)) else { return };
     window.handle_input(&focus, Session(session), cx);
-    if NATIVE.with_borrow_mut(|n| std::mem::replace(&mut n.placed, rect)) != rect {
+    if NATIVE.with_borrow_mut(|n| {
+        n.painted = session;
+        std::mem::replace(&mut n.placed, rect)
+    }) != rect
+    {
         window.invalidate_character_coordinates();
     }
 }
@@ -265,6 +277,13 @@ pub(super) struct Session(pub(super) u32);
 impl Session {
     fn read<T>(&self, f: impl FnOnce(&Field) -> T) -> Option<T> {
         FIELD.with_borrow(|field| (field.session == self.0).then(|| f(field)))
+    }
+
+    fn place(&self, range: Option<Range<usize>>, window: &mut Window) -> Option<Bounds<Pixels>> {
+        panes::enter(window);
+        let (start, end) = ends(range);
+        let rect = (HOOKS.get()?.rect)(self.0, start, end);
+        rect.found.then(|| bounds(point(px(rect.x), px(rect.y)), size(px(rect.w), px(rect.h))))
     }
 
     fn apply(&self, kind: u32, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut App) {
@@ -326,11 +345,12 @@ impl InputHandler for Session {
     }
 
     fn bounds_for_range(&mut self, range: Range<usize>, window: &mut Window, _: &mut App) -> Option<Bounds<Pixels>> {
-        panes::enter(window);
-        let hooks = HOOKS.get()?;
-        let (start, end) = ends(Some(range));
-        let rect = (hooks.rect)(self.0, start, end);
-        rect.found.then(|| bounds(point(px(rect.x), px(rect.y)), size(px(rect.w), px(rect.h))))
+        self.place(Some(range), window)
+    }
+
+    #[cfg(target_os = "android")]
+    fn element_bounds(&mut self, window: &mut Window, _: &mut App) -> Option<Bounds<Pixels>> {
+        self.place(None, window)
     }
 
     fn character_index_for_point(&mut self, at: Point<Pixels>, window: &mut Window, _: &mut App) -> Option<usize> {
@@ -444,6 +464,41 @@ mod tests {
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 1);
         assert_eq!(KIND.get(), Some(4));
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn letters_typed_before_a_new_field_is_drawn_reach_it() {
+        use gpui::{AppContext, TestAppContext};
+
+        thread_local! {
+            static TYPED: RefCell<Vec<(u32, u32)>> = RefCell::default();
+        }
+        extern "C" fn edited(kind: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+            TYPED.with_borrow_mut(|typed| typed.push((kind, session)));
+        }
+        extern "C" fn rect(_: u32, _: u32, _: u32) -> LoomHostRect {
+            LoomHostRect { x: 0., y: 0., w: 1., h: 16., found: true }
+        }
+        extern "C" fn index(_: u32, _: f32, _: f32) -> u32 { NONE }
+
+        let _guard = super::super::media::tests::exclusive();
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        loom_host_text_input(edited, rect, index);
+        reset();
+        let window = cx.open_window(size(px(420.), px(560.)), super::super::window::screen_view);
+        cx.run_until_parked();
+        for session in [0, 7, 9] {
+            loom_host_field(session, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 200., 24.);
+            for key in ["a", "b", "c"] {
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.refresh();
+                    window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap().with_simulated_ime(), cx);
+                }).unwrap();
+            }
+            assert_eq!(TYPED.take(), [(0, session); 3]);
+        }
+        reset();
     }
 
     #[cfg(all(feature = "capture", target_os = "linux"))]

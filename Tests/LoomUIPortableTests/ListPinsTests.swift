@@ -40,7 +40,7 @@ final class ListPinsTests: XCTestCase {
         func key(_ row: Element?) -> Int? { row.flatMap { runtime.rowKey(of: $0)?.asInt } }
 
         func pin(_ list: Element, held: Bool = false, shown: CGFloat? = nil, settled: Element? = nil, limit: Int = LoomScrollPin.rowLimit) throws -> LoomScrollPin {
-            let (scroll, top) = try XCTUnwrap(list.verticalListPlace)
+            let (scroll, top) = try XCTUnwrap(list.listPlace)
             var pin = LoomScrollPin(scroll, held: held)
             XCTAssertTrue(LoomScrollPin.hasPlacedRows(list))
             pin.pinRows(of: list, top: top, shownOffset: shown ?? pin.offset, settled: settled, limit: limit)
@@ -331,13 +331,13 @@ final class ListPinsTests: XCTestCase {
             XCTAssertGreaterThan(end, 200)
             func place(_ start: CGFloat) -> CGFloat { rightToLeft ? end - start : start }
             scroll.scrollOffset.x = place(25 + 100)
-            let anchor = try XCTUnwrap(LoomStripAnchor(list))
-            XCTAssertTrue(anchor.scroll === scroll)
-            XCTAssertEqual(anchor.row, 2)
-            XCTAssertEqual(anchor.offset, 86)
-            XCTAssertNil(anchor.target)
+            let pin = try page.pin(list, limit: 1)
+            XCTAssertTrue(pin.scroll === scroll)
+            XCTAssertEqual(pin.rows.map { page.key($0.row) }, [3])
+            XCTAssertEqual(pin.rows.first?.y, rightToLeft ? 111 - end : 111)
+            XCTAssertEqual(page.keep(pin)?.target, scroll.scrollOffset.x)
             page.set("items", [20, 2, 3, 4, 5, 6, 7, 8, 9])
-            let grown = try XCTUnwrap(anchor.target)
+            let grown = try XCTUnwrap(page.keep(pin)).target
             let newEnd = scroll.contentSize.width - scroll.frame.width
             XCTAssertEqual(newEnd - end, 38)
             XCTAssertEqual(rightToLeft ? newEnd - grown : grown, 125 + 38, accuracy: 1e-9)
@@ -346,43 +346,49 @@ final class ListPinsTests: XCTestCase {
 
     func testTheItemAtTheEdgeAndTheFirstOneAreAnchored() throws {
         let page = try strip(rightToLeft: false), list = try page.list(), scroll = page.runtime.root!
-        for (offset, row) in [(0, 0), (25, 0), (66.9, 0), (67, 1), (111, 2), (416.9, 7), (417, 8)] as [(CGFloat, Int)] {
+        for (offset, row) in [(0, 0), (25, 0), (66.4, 0), (66.9, 1), (67, 1), (111, 2), (416.4, 7), (416.9, 8), (417, 8)] as [(CGFloat, Int)] {
             scroll.scrollOffset.x = offset
-            XCTAssertEqual(try XCTUnwrap(LoomStripAnchor(list)).row, row, "\(offset)")
+            XCTAssertEqual(page.key(try page.pin(list, limit: 1).rows.first?.row), row + 1, "\(offset)")
         }
     }
 
     func testAStripStaysInsideItsContent() throws {
         let page = try strip(rightToLeft: false), list = try page.list(), scroll = page.runtime.root!
         scroll.scrollOffset.x = scroll.contentSize.width - scroll.frame.width
-        let last = try XCTUnwrap(LoomStripAnchor(list))
+        let last = try page.pin(list)
+        XCTAssertGreaterThan(try XCTUnwrap(page.key(last.rows.first?.row)), 1)
         page.set("items", [1, 2, 3, 4, 5, 6])
-        XCTAssertGreaterThan(last.row, 0)
-        XCTAssertTrue(last.target.map { $0 <= scroll.contentSize.width - scroll.frame.width } ?? true)
+        XCTAssertEqual(page.keep(last)?.target, scroll.contentSize.width - scroll.frame.width)
         page.set("items", [30, 2, 3, 4, 5, 6, 7, 8, 9])
         scroll.scrollOffset.x = 30
-        let first = try XCTUnwrap(LoomStripAnchor(list))
-        XCTAssertEqual(first.row, 0)
+        XCTAssertEqual(page.key(try page.pin(list, limit: 1).rows.first?.row), 30)
         scroll.scrollOffset.x = 150
-        let second = try XCTUnwrap(LoomStripAnchor(list))
-        XCTAssertEqual(second.row, 1)
+        let second = try page.pin(list, limit: 1)
+        XCTAssertEqual(page.key(second.rows.first?.row), 2)
         page.set("items", [-19, 2, 3, 4, 5, 6, 7, 8, 9])
-        scroll.scrollOffset.x = 20
-        XCTAssertEqual(second.target, 0)
+        XCTAssertEqual(page.keep(second)?.target, 150 - 98)
+        page.set("items", [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        scroll.scrollOffset.x = 40
+        let first = try page.pin(list)
+        page.set("items", [2, 3, 4, 5, 6, 7, 8, 9])
+        XCTAssertEqual(page.keep(first)?.key, 2)
+        XCTAssertEqual(page.keep(first)?.target, 0)
     }
 
     func testOnlyStripsInAHorizontalScrollAreAnchored() throws {
         let vertical = try Page(column())
-        XCTAssertNil(LoomStripAnchor(try vertical.list()))
+        XCTAssertEqual(try vertical.list().listPlace?.scroll.kind, .scroll)
         for source in ["HList { for i in range(0, 3) key i { Rect() } }", "ScrollView(.horizontal) { VStack { List { for i in range(0, 3) key i { Rect() } } } }"] {
             let page = try Page(source)
-            XCTAssertNil(LoomStripAnchor(try page.list()), source)
+            XCTAssertNil(try page.list().listPlace, source)
         }
         let page = try strip(rightToLeft: false), list = try page.list()
-        XCTAssertNotNil(LoomStripAnchor(list))
+        XCTAssertEqual(list.listPlace?.scroll.kind, .hscroll)
+        XCTAssertNil(list.verticalListPlace)
+        XCTAssertTrue(LoomScrollPin.hasPlacedRows(list))
         list.offsetsValid = false
-        XCTAssertNil(LoomStripAnchor(list))
+        XCTAssertFalse(LoomScrollPin.hasPlacedRows(list))
         page.set("items", [])
-        XCTAssertNil(LoomStripAnchor(list))
+        XCTAssertFalse(LoomScrollPin.hasPlacedRows(list))
     }
 }

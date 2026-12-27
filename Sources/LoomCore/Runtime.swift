@@ -399,18 +399,17 @@ public final class Element {
 
     public var realizedSpan: ClosedRange<Int>? {
         guard let s = scroll, s.lazyRows != nil else { return nil }
-        if !s.realizedKnown {
-            var lo = Int.max, hi = -1
-            for r in children {
-                guard let i = r.locals.last?.asInt else { continue }
-                if i < lo { lo = i }
-                if i > hi { hi = i }
-            }
-            s.realizedLo = lo
-            s.realizedHi = hi
-            s.realizedKnown = true
-        }
+        if !s.realizedKnown { spanRealizedRows() }
         return s.realizedLo <= s.realizedHi ? s.realizedLo...s.realizedHi : nil
+    }
+
+    package func spanRealizedRows(in kept: Range<Int> = 0..<Int.max) {
+        let s = scrollState
+        var lo = Int.max, hi = -1
+        for row in children {
+            if let i = row.locals.last?.asInt, i >= kept.lowerBound, i < kept.upperBound { (lo, hi) = (min(lo, i), max(hi, i)) }
+        }
+        (s.realizedLo, s.realizedHi, s.realizedKnown) = (lo, hi, true)
     }
 
     func setLazyRow(_ i: Int, _ row: Element?) {
@@ -431,6 +430,8 @@ public final class Element {
         if row != nil {
             if i < s.realizedLo { s.realizedLo = i }
             if i > s.realizedHi { s.realizedHi = i }
+            while s.realizedLo > 0, s.lazyRows?[s.realizedLo - 1] != nil { s.realizedLo -= 1 }
+            while s.realizedHi + 1 < s.lazyRows?.count ?? 0, s.lazyRows?[s.realizedHi + 1] != nil { s.realizedHi += 1 }
         } else if s.realizedLo <= s.realizedHi, let n = s.lazyRows?.count {
             if i == s.realizedLo {
                 var k = i + 1
@@ -1065,11 +1066,9 @@ public final class Element {
 
     public var isInactiveAlternative: Bool {
         var child = self
-        var p = parent
-        while let q = p {
-            if !q.hostsChosenAlternative(child) { return true }
-            child = q
-            p = q.parent
+        while let next = child.parent {
+            guard next.hostsChosenAlternative(child) else { return true }
+            child = next
         }
         return false
     }
@@ -1294,7 +1293,6 @@ public final class LoomRuntime {
     public private(set) var changeCount = 0
     public private(set) var childGeneration = 0
     public private(set) var hasBeenBusy: Bool
-    public let hasTabOptOuts: Bool
     public let hasAdjustables: Bool
     private var scrollTargetBranches = Set<Int32>()
     package private(set) var hierarchyGeneration = 0
@@ -1641,6 +1639,17 @@ public final class LoomRuntime {
         }
         visit(root)
         pending.needsLayout = true
+    }
+
+    func invalidate(where isOutdated: (Element) -> Bool) {
+        func visit(_ e: Element) {
+            if isOutdated(e) {
+                e.textLayout = nil
+                mark(e, [.paint, .layout])
+            }
+            e.children.forEach(visit)
+        }
+        visit(root)
     }
 
     public func refreshEnvironment() {
@@ -3188,7 +3197,6 @@ public final class LoomRuntime {
         self.hasBeenBusy = scan.hasConstantBusy
         self.hasTransitions = scan.hasTransitions
         self.hasOpacity = scan.hasOpacity
-        self.hasTabOptOuts = scan.hasTabOptOuts
         self.hasAdjustables = scan.hasAdjustables
         self.environment = environment
         self.imageSizes = imageSizes
@@ -3522,21 +3530,12 @@ public final class LoomRuntime {
             let drop = pendingListOps.keys.filter { $0.matches(slot: slot, fields: fields) }
             for t in drop {
                 pendingListOps.removeValue(forKey: t)
-                clearBoundListValues(for: t)
+                setBoundListValues(for: t, to: .null)
             }
         }
         if !keyIndices.isEmpty {
             let drop = keyIndices.keys.filter { $0.matches(slot: slot, fields: fields) }
             for t in drop { keyIndices.removeValue(forKey: t) }
-        }
-    }
-
-    private func clearBoundListValues(for target: ListTarget) {
-        guard let bound = boundLists[target] else { return }
-        for fe in bound.values {
-            if let binding = forEachBinding(fe.node), binding.itemsValueIndex < fe.values.count {
-                fe.setValue(binding.itemsValueIndex, .null)
-            }
         }
     }
 
@@ -3616,7 +3615,7 @@ public final class LoomRuntime {
         #if DEBUG || LOOM_DIAGNOSTICS
         let previousSlot = needsFullReconcile && diagnostics != nil ? slots[slot] : .null
         #endif
-        if !needsFullReconcile { clearBoundListValues(for: target) }
+        if !needsFullReconcile { setBoundListValues(for: target, to: .null) }
         var slotVal = Value.null
         swap(&slotVal, &slots[slot])
         var recHolder: LoomRecord?
@@ -5026,6 +5025,30 @@ public final class LoomRuntime {
         guard let slot = element.storedStyle.binding else { return }
         set(slot: Int(slot), value)
         if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [newValue ?? value]) }
+    }
+
+    @discardableResult
+    public func writeToggle(_ element: Element, to on: Bool, allowsChange: Bool = true, directInput: Bool = false) -> Bool {
+        switch LoomToggleDrag.write(to: element, side: on, allowsChange: allowsChange) {
+        case let .binding(value): writeBinding(element, .bool(value)); return true
+        case let .change(value):
+            if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [.bool(value)], directInput: directInput) }
+            return false
+        case .tap: return true
+        }
+    }
+
+    @discardableResult
+    public func openLink(_ target: String, from element: Element, directInput: Bool = false) -> Bool {
+        var current: Element? = element
+        while let node = current {
+            if let action = node.style.onLink {
+                perform(action: action, on: node, arguments: [.string(target)], directInput: directInput)
+                return true
+            }
+            current = node.parent
+        }
+        return handle("link", [.string(target)])
     }
 
     public func writeChartRange(_ element: Element, _ range: ClosedRange<Double>) {
@@ -7877,11 +7900,10 @@ public final class LoomRuntime {
     }
 
     private enum RevealPlan {
-        case view(PropValue?, [RevealPlan])
-        case conditional(PropValue?, [RevealPlan])
-        case bind(Int32, [Int], [RevealPlan])
-        case loop(Int32, PropValue?, [Expr], [RevealPlan])
-        case none
+        case view(PropValue?, [RevealPlan?])
+        case conditional(PropValue?, [RevealPlan?])
+        case bind(Int32, [Int], [RevealPlan?])
+        case loop(Int32, PropValue?, [Expr], [RevealPlan?])
     }
 
     private func canBegin(_ id: String, with start: Expr, _ locals: [Value]) -> Bool {
@@ -7918,8 +7940,7 @@ public final class LoomRuntime {
             }
             return starts
         }
-        func plan(_ i: Int32, depth: Int, lets: [Int32?]) -> RevealPlan {
-            guard depth < 32 else { return .none }
+        func plan(_ i: Int32, lets: [Int32?]) -> RevealPlan? {
             let node = nodes[Int(i)]
             let first = expressions.count, firstID = ids.count
             var lets = lets
@@ -7927,45 +7948,38 @@ public final class LoomRuntime {
                 lets = (0..<Int(node.locals)).map { $0 < lets.count ? lets[$0] : nil }
                 for prop in node.props { lets.append(origin(prop.value, lets)) }
             }
-            let children = node.children.map { plan($0, depth: depth + 1, lets: lets) }
-            let hasIDs = children.contains {
-                if case .none = $0 { return false }
-                return true
-            }
+            let children = node.children.map { plan($0, lets: lets) }
+            let hasIDs = children.contains { $0 != nil }
             switch node.kind {
             case .conditional:
-                guard hasIDs else { return .none }
+                guard hasIDs else { return nil }
                 let condition = node.prop(.condition)
                 note(condition)
                 return .conditional(condition, children)
             case .forEach:
-                guard hasIDs else { return .none }
+                guard hasIDs else { return nil }
                 let items = node.prop(.items)
                 note(items)
                 return .loop(i, items, starts(from: firstID, before: Int(node.locals)), children)
             case .bind:
-                guard hasIDs else { return .none }
+                guard hasIDs else { return nil }
                 guard resolveBindings else { return .view(nil, children) }
                 let required = requiredBindings(node, expressions: &expressions, from: first)
                 if required.isEmpty && children.count == 1 { return children[0] }
                 return .bind(i, required, children)
             default:
                 let id = possible(node.prop(.id), lets)
-                guard id != nil || hasIDs else { return .none }
+                guard id != nil || hasIDs else { return nil }
                 note(id)
                 return .view(id, children)
             }
         }
-        return list.children.compactMap { child in
-            let result = plan(child, depth: 0, lets: [])
-            if case .none = result { return nil }
-            return result
-        }
+        return list.children.compactMap { plan($0, lets: []) }
     }
 
     public func realizeRow(withId id: String, in only: Element? = nil) -> Element? {
         guard !isPreparingLazyRowResource else { return nil }
-        func carries(_ plan: RevealPlan, _ locals: inout [Value]) -> Bool {
+        func carries(_ plan: RevealPlan?, _ locals: inout [Value]) -> Bool {
             switch plan {
             case let .conditional(condition, children):
                 let cond: Value

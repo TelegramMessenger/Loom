@@ -11,15 +11,7 @@ final class LanguageFeaturesTests: XCTestCase {
         return decoded
     }
 
-    private func text(_ runtime: LoomRuntime) -> [String] {
-        var result: [String] = []
-        func collect(_ element: Element) {
-            if element.kind == .text { result.append(element.style.text) }
-            element.children.forEach(collect)
-        }
-        collect(runtime.root)
-        return result
-    }
+    private func text(_ runtime: LoomRuntime) -> [String] { texts(runtime.root) }
 
     func testSubstringUsesGraphemeOffsetsAndClampsBounds() throws {
         let document = try compile("""

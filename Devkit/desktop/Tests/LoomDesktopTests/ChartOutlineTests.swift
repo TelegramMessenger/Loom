@@ -36,13 +36,8 @@ final class ChartOutlineTests: XCTestCase {
         return stage
     }
 
-    private func find(_ id: String, _ stage: PaintStage) throws -> Element {
-        func search(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(search).first }
-        return try XCTUnwrap(stage.session.runtime.root.flatMap(search))
-    }
-
     private func outlines(_ stage: PaintStage) throws -> [ChartOutline] {
-        try [ChartState.of(find("chart", stage)).outlines, ChartPreview.of(find("preview", stage)).outlines]
+        try [ChartState.of(stage.element("chart")).outlines, ChartPreview.of(stage.element("preview")).outlines]
             .flatMap { $0.known.sorted { $0.key < $1.key }.map(\.value) }
     }
 
@@ -98,7 +93,7 @@ final class ChartOutlineTests: XCTestCase {
     func testHidingASeriesLeavesTheOutlineOfTheOther() throws {
         let moving = try stage("line", ["moves": .bool(true)])
         try picture(moving, {
-            guard let chart = try? self.find("chart", moving) else { return XCTFail() }
+            guard let chart = try? moving.element("chart") else { return XCTFail() }
             _ = moving.frame(0)
             let kept = ChartState.of(chart).outlines.known[0]?.kept
             XCTAssertGreaterThan(kept ?? 0, 0)
@@ -139,7 +134,7 @@ final class ChartOutlineTests: XCTestCase {
         for type in ["line", "bars", "stackedBars"] {
             let changes: [(String, (PaintStage) -> Void)] = [
                 ("pointer", { stage in
-                    stage.painter.hoveredChart = try? self.find("chart", stage)
+                    stage.painter.hoveredChart = try? stage.element("chart")
                     stage.painter.chartPointer = CGPoint(x: 150, y: 90)
                 }),
                 ("scale", { $0.painter.scale = 2 }),
@@ -169,20 +164,20 @@ final class ChartOutlineTests: XCTestCase {
         let hidden = ["visible": Value.list([.bool(false), .bool(false)])], pointed = try stage("line", hidden)
         let shot = try picture(pointed, {
             _ = pointed.frame(0)
-            pointed.painter.hoveredChart = try? self.find("chart", pointed)
+            pointed.painter.hoveredChart = try? pointed.element("chart")
             pointed.painter.chartPointer = CGPoint(x: 150, y: 90)
         }, last: 1)
-        XCTAssertNil(ChartState.of(try find("chart", pointed)).tooltip)
+        XCTAssertNil(ChartState.of(try pointed.element("chart")).tooltip)
         XCTAssertNotEqual(shot, try picture(stage("line", hidden), last: 1))
     }
 
     func testARangeChosenUnderARestingPointerKeepsTheTooltipOfTheDayThatLiesThere() throws {
         let pointed = try stage("line", [:])
         var tooltips: [CGRect?] = []
-        func state() -> ChartState? { (try? self.find("chart", pointed)).map(ChartState.of) }
+        func state() -> ChartState? { (try? pointed.element("chart")).map(ChartState.of) }
         try picture(pointed, {
             _ = pointed.frame(0)
-            pointed.painter.hoveredChart = try? self.find("chart", pointed)
+            pointed.painter.hoveredChart = try? pointed.element("chart")
             pointed.painter.chartPointer = CGPoint(x: 150, y: 90)
             _ = pointed.frame(0.1)
             tooltips.append(state()?.tooltip)

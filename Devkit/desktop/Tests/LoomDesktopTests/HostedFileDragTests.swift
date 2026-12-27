@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -25,7 +24,6 @@ final class HostedFileDragTests: DesktopStageTextTestCase {
 
     override func tearDown() {
         (FileDrag.add, FileDrag.show, Desktop.drawsFrames) = system
-        Desktop.leaveStage()
         super.tearDown()
     }
 
@@ -133,4 +131,3 @@ final class HostedFileDragTests: DesktopStageTextTestCase {
         XCTAssertEqual(shown.count, 2)
     }
 }
-#endif

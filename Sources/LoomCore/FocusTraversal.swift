@@ -7,7 +7,7 @@ public enum LoomFocusTraversal {
     public static func order(in runtime: LoomRuntime, keeping kept: Element?, isInteractive: (Element) -> Bool) -> [Element] {
         var out: [Element] = []
         func visit(_ e: Element, silent: Bool) {
-            if e.style.hidden { return }
+            if e.style.hidden || e.style.skipsTab { return }
             let field = e.kind == .textField || e.kind.isFieldInput
             let silent = silent || e.style.accessibilityRole == "none"
             if e === kept || !e.style.disabled && (field || !silent && isInteractive(e)) {
@@ -23,19 +23,15 @@ public enum LoomFocusTraversal {
             }
         }
         visit(runtime.root, silent: false)
-        return runtime.hasTabOptOuts ? out.filter { !skipsTab($0) } : out
+        return out
+    }
+
+    public static func fields(after control: Element?, in runtime: LoomRuntime) -> ArraySlice<Element> {
+        guard let control, !LoomInputLookup.isInput(control) else { return [] }
+        return order(in: runtime, keeping: control) { _ in false }.drop { $0 !== control }.dropFirst()
     }
 
     private static func rowIndex(_ row: Element) -> Int { row.locals.last?.asInt ?? 0 }
-
-    private static func skipsTab(_ e: Element) -> Bool {
-        var current: Element? = e
-        while let x = current {
-            if x.style.skipsTab { return true }
-            current = x.parent
-        }
-        return false
-    }
 
     private static func selectedChild(of element: Element) -> Element? {
         if element.kind == .fits { return element.chosenAlternative }
@@ -102,6 +98,17 @@ public enum LoomFocusTraversal {
         guard !items.isEmpty else { return nil }
         guard let index = items.firstIndex(where: { $0 === focused }) else { return forward ? items.first : items.last }
         return items[(index + (forward ? 1 : -1) + items.count) % items.count]
+    }
+
+    public static func firstScroll(in root: Element, isVisible: (Element) -> Bool = { !$0.style.hidden },
+                                   matches: (Element) -> Bool = { $0.kind == .scroll && $0.maxScrollOffset > 0 }) -> Element? {
+        guard isVisible(root) else { return nil }
+        if matches(root) { return root }
+        if root.kind == .fits || root.isPager { return selectedChild(of: root).flatMap { firstScroll(in: $0, isVisible: isVisible, matches: matches) } }
+        for child in root.children {
+            if let found = firstScroll(in: child, isVisible: isVisible, matches: matches) { return found }
+        }
+        return nil
     }
 
     public static func absoluteFrame(_ e: Element) -> CGRect { e.layoutFrameInRoot }

@@ -69,6 +69,17 @@ extension LoomUITestCase {
     }
 }
 
+class StepSliderTestCase: LoomUITestCase {
+    var reducesMotion: Bool { false }
+
+    override func setUp() {
+        super.setUp()
+        let (lens, motion, reduces) = (LoomControlLens.enabled, LoomStepSliderMotion.reduceMotion, reducesMotion)
+        (LoomControlLens.enabled, LoomStepSliderMotion.reduceMotion) = ({ false }, { reduces })
+        addTeardownBlock { (LoomControlLens.enabled, LoomStepSliderMotion.reduceMotion) = (lens, motion) }
+    }
+}
+
 class OneWindowTestCase: LoomUITestCase {
     var window: NSWindow?
 
@@ -302,17 +313,9 @@ func settle() {
     for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
 }
 
-func element(_ view: LoomView, id: String) -> Element {
-    var found: Element?
-    view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-    return found!
-}
+func element(_ view: LoomView, id: String) -> Element { view.runtime.root.descendant(id: id)! }
 
-func layer(_ view: LoomView, id: String) throws -> LoomLayer {
-    var found: Element? = view.runtime.root.style.id == id ? view.runtime.root : nil
-    view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-    return try XCTUnwrap(found?.renderObject as? LoomLayer)
-}
+func layer(_ view: LoomView, id: String) throws -> LoomLayer { try XCTUnwrap((view.runtime.root.style.id == id ? view.runtime.root : view.runtime.root.descendant(id: id))?.renderObject as? LoomLayer) }
 
 func text(_ view: LoomView) -> Element? {
     var out: Element?
@@ -384,7 +387,23 @@ func layerBackedView() -> NSView {
 
 class EmptyControl: LoomNativeControl {
     let view = NSView()
+    let followsAncestorOpacity: Bool
+    let followsAncestorMotion: Bool
+    let followsAncestorTransforms: Bool
+
+    init(layerBacked: Bool = false, followsOpacity: Bool = false, followsMotion: Bool = false, followsTransforms: Bool = false) {
+        followsAncestorOpacity = followsOpacity
+        followsAncestorMotion = followsMotion
+        followsAncestorTransforms = followsTransforms
+        if layerBacked { view.wantsLayer = true }
+    }
+
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+}
+
+final class ThemeRecordingControl: EmptyControl {
+    var themes: [Bool] = []
+    override func update(_ element: Element, theme: LoomTheme, animated: Bool) { themes.append(theme.isDark) }
 }
 
 class HostTextTestCase: XCTestCase {

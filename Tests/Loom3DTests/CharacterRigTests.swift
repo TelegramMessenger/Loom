@@ -7,23 +7,19 @@ import simd
 import LoomCompiler
 import LoomCore
 
-final class CharacterRigTests: XCTestCase {
+final class CharacterRigTests: Loom3DTestCase {
     override func setUp() {
-        Loom3D.install()
+        super.setUp()
         DemoRig3D.register(named: "rig.glb")
     }
 
     func view(_ body: String, states: String = "") throws -> (LoomView, LoomScenePlugin) {
-        let source = """
+        let (v, p) = try loadScene("""
         \(states)
         Scene3D(camera: .perspective(fov: 40, position: [0, 2, 6], target: [0, 1, 0]), shadows: false) {
         \(body)
         }.frame(width: 400, height: 300)
-        """
-        let v = try loomView(source, width: 400, height: 300)
-        v.startSources()
-        v.updateNow()
-        let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
+        """)
         p.scene.update()
         return (v, p)
     }

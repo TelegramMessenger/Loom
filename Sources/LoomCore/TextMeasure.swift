@@ -246,6 +246,7 @@ public enum LoomTextMeasure {
     public typealias HostFont = (_ size: CGFloat, _ weight: LoomFontWeight) -> LoomFont
     static let lock = NSLock()
     static var fonts: [FontKey: LoomFont] = [:]
+    private static var specFonts: [FontSpec: LoomFont] = [:]
     static var frames: [MeasureKey: Value] = [:]
     static var containers: [MeasureKey: Value] = [:]
     package struct MeasureCache<Key: Hashable, Measurement> {
@@ -278,19 +279,29 @@ public enum LoomTextMeasure {
     static var hostDigitFont: HostFont?
     static var revision = 0
 
+    package static var fontsRevision: Int { lock.withLock { revision } }
+    package static func hostFont(size: CGFloat, weight: LoomFontWeight) -> LoomFont? { lock.withLock { hostFont }?(size, weight) }
+
     public static func setHostFont(_ provider: HostFont?, digits: HostFont? = nil) {
+        resetFonts {
+            hostFont = provider
+            hostDigitFont = digits
+        }
+    }
+
+    static func resetFonts(_ update: () -> Void = {}) {
         lock.lock()
-        hostFont = provider
-        hostDigitFont = digits
+        defer { lock.unlock() }
+        update()
         revision += 1
         fonts.removeAll()
+        specFonts.removeAll(keepingCapacity: true)
         frames.removeAll(keepingCapacity: true)
         containers.removeAll(keepingCapacity: true)
         sizes = MeasureCache(limit: cacheLimit)
         #if canImport(AppKit) && canImport(CoreText)
         details = TextDetails()
         #endif
-        lock.unlock()
     }
     static let cacheLimit = 512
 
@@ -350,18 +361,24 @@ public enum LoomTextMeasure {
         }
     }
 
+    package static func font(_ spec: FontSpec, size: CGFloat, fallback: () -> LoomFont) -> LoomFont {
+        let (known, provider, version) = lock.withLock { (specFonts[spec], spec.digits == true ? hostDigitFont : hostFont, revision) }
+        if let known { return known }
+        let plain = spec.monospaced != true && (spec.designName == nil || spec.designName == "app") && spec.featureSet == 0
+        let made = plain ? provider?(size, fontWeight(spec.weight ?? "regular")) : nil
+        return kept(made ?? fallback(), since: version) {
+            if specFonts.count >= 64 { specFonts.removeAll(keepingCapacity: true) }
+            specFonts[spec] = $0
+        }
+    }
+
     public static func font(_ key: FontKey) -> LoomFont {
-        lock.lock()
-        let known = fonts[key]
-        let provider = hostFont
-        let digitsProvider = hostDigitFont
-        let resolvedRevision = revision
-        lock.unlock()
+        let (known, provider, resolvedRevision) = lock.withLock { (fonts[key], key.digits ? hostDigitFont : hostFont, revision) }
         if let known { return known }
         let weight = fontWeight(key.weight)
         var made: LoomFont
         if key.digits {
-            made = digitsProvider?(key.size, weight) ?? LoomFont.monospacedDigitSystemFont(ofSize: key.size, weight: weight)
+            made = provider?(key.size, weight) ?? LoomFont.monospacedDigitSystemFont(ofSize: key.size, weight: weight)
         } else if key.monospaced {
             made = LoomFont.monospacedSystemFont(ofSize: key.size, weight: weight)
         } else if !key.name.isEmpty, let named = LoomFont.named(key.name, size: key.size) {

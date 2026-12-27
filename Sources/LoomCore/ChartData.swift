@@ -99,6 +99,7 @@ public struct ChartData: Equatable {
     public var isEmpty: Bool { x.isEmpty || series.isEmpty }
 
     public func leadingInterval(for type: ChartType) -> Double { type.leadingInterval(step: stepInterval) }
+    public func plotXMin(for type: ChartType) -> Double { xMin - leadingInterval(for: type) }
 
     public init(x: [Double], series: [ChartSeries], isSyntheticX: Bool = false) {
         self.x = x

@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import LoomCore
 import LoomUI
 import XCTest
@@ -25,4 +24,3 @@ final class HostFontTests: XCTestCase {
         XCTAssertEqual(LoomBitmap.packedRows(image), pixels)
     }
 }
-#endif

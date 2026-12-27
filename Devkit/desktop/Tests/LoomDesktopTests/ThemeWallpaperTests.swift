@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,15 +6,10 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ThemeWallpaperTests: DesktopStageTestCase {
+final class ThemeWallpaperTests: OpenStageTestCase {
     private let size = CGSize(width: 120, height: 100)
     private let names = ["#7FA381", "#FFF5C5", "#336F55", "#FBE37D"]
     private let colors = [0x7FA381, 0xFFF5C5, 0x336F55, 0xFBE37D].map { LoomTheme.rgb($0) }
-
-    override func tearDown() {
-        Desktop.leaveStage()
-        super.tearDown()
-    }
 
     private func theme(_ wallpaper: LoomWallpaperMode?, phase: Int = 0, over base: LoomTheme = .light) -> LoomTheme {
         var theme = base
@@ -33,10 +27,8 @@ final class ThemeWallpaperTests: DesktopStageTestCase {
         window.root.addSubview(view)
         let stage = try DesktopStage(window, title: "Wallpaper")
         stage.show()
-        let file = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(stage.screen, Options(["wallpaper.loom", "--scale", "1", "--shot", file.path])))
-        view.removeFromSuperview()
-        return try Data(contentsOf: file)
+        defer { view.removeFromSuperview() }
+        return try pictureData(stage.screen, ["--scale", "1"])
     }
 
     private func list(_ count: Int) -> String { "[" + names.prefix(count).map { "\"\($0)\"" }.joined(separator: ", ") + "]" }
@@ -115,8 +107,8 @@ final class ThemeWallpaperTests: DesktopStageTestCase {
             painter.presentedElements = { way == "in another host" ? [paper] : [] }
             _ = painter.paint(root, size: size, background: .clear)
             XCTAssertNil(painter.themePattern, way)
-            painter.paintLifted(in: area, Radii(), on: Canvas())
-            painter.paintRaised(in: area, Radii(), on: Canvas())
+            painter.paintLifted(on: Canvas())
+            painter.paintRaised(on: Canvas())
             if painter.isPresented(paper) {
                 let presented = RaisedLayer.Presented(element: paper, origin: .zero, isForeground: false, parts: Painter.RaisedParts(), takes: { _ in false })
                 _ = painter.paint(presented, in: area, Radii(), on: Canvas())
@@ -134,4 +126,3 @@ final class ThemeWallpaperTests: DesktopStageTestCase {
         XCTAssertEqual(try shot(split.view), try shot(view(.light, ", colors: \(list(4)), phase: 3")))
     }
 }
-#endif

@@ -6,10 +6,8 @@ import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 import XCTest
 
-final class PortableLoomViewTests: XCTestCase {
-    private final class Surface: LoomViewSurface {
-        let session: LoomLayoutSession
-        var inputCaptureHint: String?
+final class PortableLoomViewTests: HeldMotionTestCase {
+    private final class Surface: TestSurface, LoomViewSurface {
         var textFieldInset: CGFloat = 8
         var alignsTextFieldsByWritingDirection = false
         var dragThreshold: CGFloat = 3
@@ -17,12 +15,6 @@ final class PortableLoomViewTests: XCTestCase {
         var takesPinch = false
         var secretTexts: [String: String] = [:]
 
-        init(_ request: LoomViewSurfaceRequest, visibleRowsOnly: Bool = false) {
-            session = LoomLayoutSession(document: request.document, state: request.state, measurer: ZeroTextMeasurer(), environment: request.environment,
-                                        libraries: request.context.libraries, trust: request.trust, visibleRowsOnly: visibleRowsOnly)
-        }
-
-        func wear(_ theme: LoomTheme) {}
         func setSecretText(_ text: String?, for name: String) { secretTexts[name] = text; events.append("secret \(name)") }
         func focusInput(_ element: Element, selectAll: Bool) -> Bool { events.append("\(selectAll ? "select" : "focus") \(element.style.id)"); return true }
         func leaveInput(_ element: Element) { events.append("leave \(element.style.id)") }
@@ -67,16 +59,14 @@ final class PortableLoomViewTests: XCTestCase {
 
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private var view: LoomView!
-    private var scrollTime = 0.0
     private var surface: Surface { view.surface as! Surface }
 
     override func setUpWithError() throws {
         LoomView.makeSurface = { Surface($0) }
-        view = LoomView(document: try LoomCompiler.compile(Self.source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 10, y: 10, width: 100, height: 60), trust: .app)
-        window.root.addSubview(view)
+        view = try shown(Self.source, frame: CGRect(x: 10, y: 10, width: 100, height: 60))
     }
 
-    override func tearDown() { LoomView.makeSurface = nil }
+    override func tearDown() { LoomView.makeSurface = nil; super.tearDown() }
 
     private func hit(_ x: CGFloat, _ y: CGFloat) -> LoomHostView? { window.root.hitTest(CGPoint(x: x + 10, y: y + 10)) }
 
@@ -108,8 +98,8 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(heard.count, 3)
     }
 
-    private func shown(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 60), trust: .app)
+    private func shown(_ source: String, frame: CGRect = CGRect(x: 0, y: 0, width: 100, height: 60)) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, trust: .app)
         window.root.addSubview(view)
         return view
     }
@@ -584,9 +574,6 @@ final class PortableLoomViewTests: XCTestCase {
     }
 
     private func makeScroll() throws -> Element {
-        let now = LoomHostMotion.now
-        LoomHostMotion.now = { self.scrollTime }
-        addTeardownBlock { LoomHostMotion.now = now }
         view.update(context: view.context, document: try LoomCompiler.compile("""
         state height = 560
         ScrollView { Rect().frame(width: 100, height: height) }.fillWidth().fillHeight()
@@ -595,7 +582,7 @@ final class PortableLoomViewTests: XCTestCase {
     }
 
     private func advanceScroll(by interval: Double) {
-        scrollTime += interval
+        now += interval
         view.advanceScrolling()
     }
 
@@ -755,23 +742,17 @@ final class PortableLoomViewTests: XCTestCase {
         on play { plays = true }
         Rect().frame(width: 1, height: 1).id("carrier").keyframes(opacity: plays ? [0, 1] : [], x: plays ? [10, 0] : [], scale: plays ? [1, 2] : [], duration: 1, curve: "linear")
         """
-        var time = 10.0
-        let now = LoomHostMotion.now
-        LoomHostMotion.now = { time }
-        defer { LoomHostMotion.now = now }
         let player = LoomKeyframePlayer(document: try LoomCompiler.compile(source)), layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10)), held = SimpleLayer(frame: layer.frame)
         var ended = 0
         XCTAssertTrue(player.play("play", [], [.play("carrier", on: layer), .hold("carrier", on: held)]) { ended += 1 })
         XCTAssertEqual(layer.shownOpacity, 0)
         XCTAssertEqual(layer.shownFrame, CGRect(x: 10, y: 0, width: 10, height: 10))
         XCTAssertTrue(LoomHostMotion.isRunning)
-        time += 0.5
-        LoomHostMotion.advance(to: time)
+        pass(0.5)
         XCTAssertEqual(layer.shownOpacity, 0.5, accuracy: 0.001)
         XCTAssertEqual(layer.shownFrame, CGRect(x: 2.5, y: -2.5, width: 15, height: 15))
         XCTAssertEqual(ended, 0)
-        time += 0.6
-        LoomHostMotion.advance(to: time)
+        pass(0.6)
         XCTAssertEqual(ended, 1)
         XCTAssertEqual(layer.shownFrame, layer.frame)
         XCTAssertEqual(held.shownFrame, CGRect(x: -5, y: -5, width: 20, height: 20))
@@ -788,10 +769,15 @@ final class PortableLoomViewTests: XCTestCase {
         let start = LoomHostMotion.now() + 1
         for step in 0 ..< 5 { LoomHostMotion.advance(to: start + Double(step) * 0.05) }
         XCTAssertEqual(ticks.count, 3)
+        XCTAssertTrue(LoomHostMotion.isRunning)
         view.isHidden = true
         LoomHostMotion.advance(to: start + 1)
         XCTAssertEqual(ticks.count, 3)
+        XCTAssertFalse(LoomHostMotion.isRunning)
+        view.isHidden = false
         XCTAssertTrue(LoomHostMotion.isRunning)
+        LoomHostMotion.advance(to: start + 1.1)
+        XCTAssertEqual(ticks.count, 4)
         stop()
         XCTAssertFalse(LoomHostMotion.isRunning)
     }
@@ -1044,7 +1030,7 @@ final class PortableLoomViewTests: XCTestCase {
     }
 
     func testAViewThatLetsUnpaintedPointsThroughKeepsWhatItShows() throws {
-        let page = LoomView(document: try LoomCompiler.compile("""
+        let page = try shown("""
         state name = ""
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 20, height: 20).id("painted")
@@ -1057,8 +1043,7 @@ final class PortableLoomViewTests: XCTestCase {
             Rect().frame(width: 20, height: 20).margin(leading: 40, top: 20).hitThrough()
             Media("photo").frame(width: 20, height: 20).margin(leading: 60, top: 20)
         }.frame(width: 100, height: 60)
-        """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 10, y: 10, width: 100, height: 60), trust: .app)
-        window.root.addSubview(page)
+        """, frame: CGRect(x: 10, y: 10, width: 100, height: 60))
         page.passesThroughUnpainted = true
         XCTAssertIdentical(hit(90, 50), page)
         page.backgroundToken = "clear"
@@ -1093,22 +1078,25 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(taps, [.int(0)])
     }
 
+    @discardableResult private func replaceSurface(_ source: String = "Rect()", context: LoomUIContext? = nil) throws -> Surface {
+        let first = surface
+        view.update(context: context ?? LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile(source))
+        XCTAssertFalse(surface === first)
+        return first
+    }
+
     func testTheInsetOfTextFieldsReachesEverySurface() throws {
         XCTAssertEqual(view.textFieldInset, 8)
         view.textFieldInset = 0
         XCTAssertEqual(surface.textFieldInset, 0)
-        let first = surface
-        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
-        XCTAssertFalse(surface === first)
+        try replaceSurface()
         XCTAssertEqual(surface.textFieldInset, 0)
     }
 
     func testTheAlignmentOfTextFieldsReachesEverySurface() throws {
         view.alignsTextFieldsByWritingDirection = true
         XCTAssertTrue(surface.alignsTextFieldsByWritingDirection)
-        let first = surface
-        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
-        XCTAssertFalse(surface === first)
+        try replaceSurface()
         XCTAssertTrue(surface.alignsTextFieldsByWritingDirection)
     }
 
@@ -1116,9 +1104,7 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(view.dragThreshold, 3)
         view.dragThreshold = 0
         XCTAssertEqual(surface.dragThreshold, 0)
-        let first = surface
-        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
-        XCTAssertFalse(surface === first)
+        try replaceSurface()
         XCTAssertEqual(surface.dragThreshold, 0)
     }
 
@@ -1129,9 +1115,7 @@ final class PortableLoomViewTests: XCTestCase {
         view.setSecretText("lost", for: "")
         XCTAssertEqual(surface.events, ["secret phrase.0"])
         XCTAssertTrue(view.hasPendingUpdate)
-        let first = surface
-        view.update(context: view.context, document: try LoomCompiler.compile("state word = \"\"\nText(word).secretText(\"phrase.0\")"))
-        XCTAssertFalse(surface === first)
+        let first = try replaceSurface("state word = \"\"\nText(word).secretText(\"phrase.0\")", context: view.context)
         XCTAssertEqual(first.secretTexts, [:])
         XCTAssertEqual(surface.secretTexts, ["phrase.0": "abandon"])
         XCTAssertEqual(view.runtime.value(of: "word"), "")

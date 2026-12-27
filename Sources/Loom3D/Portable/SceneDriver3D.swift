@@ -12,7 +12,7 @@ public final class SceneDriver3D {
 
     public typealias GlyphProvider = (_ text: String, _ width: Int, _ height: Int, _ style: GlyphStyle) -> [UInt8]?
 
-    public static let maxScenes = 4
+    public static var maxScenes: Int { SceneRuntime3D.maxScenes }
     static let longestStep = 0.1
 
     let core = SceneRuntime3D()
@@ -42,15 +42,11 @@ public final class SceneDriver3D {
     private var imageMaterials: [Node3D] = []
     private let tick: ((Double) -> Void)?
     private var primary = true
-    private var animationEventParameters: Int?
     private var handle: (String, [Value]) -> Void = { _, _ in }
     var physics: ScenePhysics? { core.physics }
     var game: Scene3DGame { core.game }
-    private weak var container: Element?
-    var spatialContainer: Element? { container }
     var camera: SceneCamera3D { core.config.camera }
     private(set) var view = SceneView3D()
-    var paused: Bool { core.config.paused }
     private(set) var looked: (eye: F3, target: F3)?
     private var stirred = false
     private var unseen = 0.0
@@ -64,15 +60,13 @@ public final class SceneDriver3D {
     public init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], models: LoomModelAssetSource? = nil, tick: ((Double) -> Void)? = nil) {
         self.tick = tick
         scene.settlesPanels = true
-        scene.trust = trust
         scene.portableMaterials = materials
-        scene.limits = SceneLimits.forTrust(trust)
+        core.configure(trust: trust, allowsPhysics: trust == .app || models == nil)
         if let models {
-            scene.allowsPhysics = trust == .app
             scene.modelResolver = { ModelLibrary.asset(named: $0, from: models, trust: $1) }
         } else {
             let requests = ModelRequests3D { [weak self] in
-                guard let self, let container, scene.refreshPendingModels() else { return }
+                guard let self, let container = core.container, scene.refreshPendingModels() else { return }
                 sync(container, primary: primary)
                 modelsArrived?()
             }
@@ -83,8 +77,7 @@ public final class SceneDriver3D {
     public convenience init(trust: LoomTrust, materials: [String: LoomShaderProgram] = [:], models: LoomModelAssetSource? = nil,
                             handlers: Set<String>, animationEventParameters: Int = 1, handle: @escaping (String, [Value]) -> Void) {
         self.init(trust: trust, materials: materials, models: models, tick: handlers.contains("tick") ? { handle("tick", [.double($0)]) } : nil)
-        core.handlers = handlers
-        self.animationEventParameters = handlers.contains("animationEvent") ? animationEventParameters : nil
+        core.configureHandlers(handlers, animationEventParameters: animationEventParameters)
         self.handle = handle
     }
 
@@ -120,13 +113,9 @@ public final class SceneDriver3D {
         return out
     }
 
-    public static func applies(to document: Document) -> Bool {
-        document.uses(.scene3d)
-    }
-
-    public static func holdsPanels(_ document: Document) -> Bool {
-        document.nodes.contains { node in node.props.contains { $0.key == .panel3d } }
-    }
+    public static func applies(to document: Document) -> Bool { document.uses(.scene3d) }
+    public static func containers(in root: Element, keeping primary: Element? = nil, limit: Int = maxScenes) -> [Element] { SceneRuntime3D.containers(in: root, keeping: primary, limit: limit) }
+    public static func holdsPanels(_ document: Document) -> Bool { SceneRuntime3D.holdsPanels(document) }
 
     public var wantsClock: Bool { scene.hasTerrainWork || raster.isRough || runs }
 
@@ -135,15 +124,10 @@ public final class SceneDriver3D {
     }
 
     private var isLively: Bool {
-        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !game.followSettled || animatingSprites || raster.animatesGrass || raster.animatesClouds || asciiAnimating || liveGlyphs || drawsParticles
+        core.isSceneLively || stirred || animatingSprites || raster.animatesGrass || raster.animatesClouds || (glyphProvider != nil && core.isAsciiAnimating) || liveGlyphs || drawsParticles
     }
 
     private var drawsParticles: Bool { glyphProvider != nil && !view.linear && scene.particlesActive }
-
-    private var asciiAnimating: Bool {
-        guard glyphProvider != nil, let ascii = core.config.effectiveAscii, ascii.animate else { return false }
-        return ascii.animatesWithoutNodes || scene.hasAnimatedAsciiNodes
-    }
 
     private var animatingSprites: Bool {
         !sprites.isEmpty && scene.emitterNodes.contains { node in
@@ -182,26 +166,12 @@ public final class SceneDriver3D {
             core.lastTick = scene.time
             if let physics { applyTiming(physics) }
         }
-        if container !== element {
-            container = element
-            scene.structureDirty = true
-            needsDraw = true
-        }
-        var changed = element.style.scene3d != core.configValue
-        if changed { configure(element.style.scene3d) }
-        if scene.sync(element) {
-            (needsUpdate, needsDraw, changed) = (true, true, true)
-            scene.dropEventsOfReplacedModels()
-        }
-        if scene.hasPendingModels, scene.refreshPendingModels() { (needsUpdate, needsDraw, changed) = (true, true, true) }
-        syncPhysics()
+        let step = core.sync(element, configure: configure, syncPhysics: syncPhysics)
+        if step.synced { needsUpdate = true }
+        if step.needsDraw { needsDraw = true }
         if scene.batchesDirty { scene.rebuildBatches() }
-        if changed, !scene.swayNodes.isEmpty { stirred = true }
-        if element.frame.size != core.size {
-            core.size = element.frame.size
-            needsDraw = true
-        }
-        scene.dispatchModelEvents(parameters: animationEventParameters, to: handle)
+        if step.changed, !scene.swayNodes.isEmpty { stirred = true }
+        core.dispatchModelEvents(handle)
     }
 
     private func configure(_ value: Value) {
@@ -284,7 +254,7 @@ public final class SceneDriver3D {
         commandsPending = false
         needsDraw = needsDraw || isLively
         defer {
-            scene.dispatchModelEvents(parameters: animationEventParameters, to: handle)
+            core.dispatchModelEvents(handle)
             core.dispatchPhysicsEvents(handle)
         }
         guard primary, core.config.ticks, let tick, let passed = core.nextTickElapsed() else { return }
@@ -372,7 +342,7 @@ public final class SceneDriver3D {
         guard core.size.width >= 1, core.size.height >= 1, allowed.contains(width), allowed.contains(height) else { return false }
         let start = DispatchTime.now().uptimeNanoseconds
         scene.scale = min(Float(width) / Float(core.size.width), Float(height) / Float(core.size.height))
-        defer { scene.dispatchModelEvents(parameters: animationEventParameters, to: handle) }
+        defer { core.dispatchModelEvents(handle) }
         updateWorld()
         if core.config.effectiveAscii != nil && glyphProvider != nil { releaseTextures() } else { updateSprites(sprite, element: element) }
         if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw, !raster.isRough { return false }
@@ -426,4 +396,25 @@ public final class SceneDriver3D {
     public static let nothingHovered = SceneRuntime3D.nothingHovered
 
     public func hoverArguments(at point: CGPoint) -> [Value] { core.hoverArguments(at: point, viewProj: view.viewProj) }
+
+    public func press(at point: CGPoint, local: CGPoint, canTap: Bool) -> Bool {
+        let result = core.press(at: point, local: local, viewProj: view.viewProj, canTap: canTap)
+        if result == .grabbed { needsDraw = true }
+        return result != .ignored
+    }
+
+    @discardableResult
+    public func drag(to point: CGPoint, local: CGPoint?) -> Bool {
+        guard core.drag(to: point, local: local, viewProj: view.viewProj) else { return false }
+        needsDraw = true
+        return true
+    }
+
+    public func release(at point: CGPoint?, tapLocal: (CGPoint) -> CGPoint? = { _ in nil }) -> (tap: [Value]?, endedGrab: Bool) {
+        let result = core.release(at: point, viewProj: view.viewProj, tapLocal: tapLocal)
+        if result.endedGrab { needsDraw = true }
+        return (result.tap, result.endedGrab)
+    }
+
+    public func updateHover(blocked: Bool, local: () -> CGPoint?) -> [Value]? { core.updateHover(viewProj: view.viewProj, blocked: blocked, local: local) }
 }

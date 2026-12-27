@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 
 public struct SearchLayout {
     static let textPadding: CGFloat = 5
@@ -57,6 +58,7 @@ final class SearchSlide {
     private var focused = false
     private var from = 0.0
     private var start = 0.0
+    var pause = LoomPausedLoop()
 
     static func of(_ e: Element) -> SearchSlide { e.drawn(by: SearchSlide()) }
 
@@ -100,7 +102,7 @@ extension Painter {
     }
 
     public func search(_ e: Element, _ search: SearchLayout, _ block: TextBlock, _ c: Canvas) -> Double {
-        if let spinner = search.spinner { spinnerFins(c, spinner, palette.ink(e.effectiveForeground, "text")) }
+        if let spinner = search.spinner { spinnerFins(e, &SearchSlide.of(e).pause, c, spinner, palette.ink(e.effectiveForeground, "text")) }
         guard let frame = search.icon else { return 0 }
         let icons = LoomSearchFieldIcons(tint: palette.ink(e.style.tint), gray: palette.colors["grayIcon"], placeholder: palette.ink(nil, "secondary"),
                                          themeImage: searchImage, recolor: { $0.tinted($1) }, glyph: SearchIcon.glyph)

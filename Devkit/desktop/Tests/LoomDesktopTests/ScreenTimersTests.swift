@@ -5,17 +5,12 @@ import XCTest
 @testable import LoomNavigation
 @testable import LoomRenderer
 
-final class ScreenTimersTests: XCTestCase {
-    private var folder = URL(fileURLWithPath: "/")
-    private var time = 0.0
-    private var capturing = false
-
+final class ScreenTimersTests: DocumentsCase {
     override func setUpWithError() throws {
-        time = HeldClock.start
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try super.setUpWithError()
+        size = CGSize(width: 400, height: 300)
         LoomStandardLibrary.reduceMotionOverride = true
-        (capturing, GlassHost.capturing) = (GlassHost.capturing, false)
+        hold(GlassHost.capturing, false) { GlassHost.capturing = $0 }
         try write("next", #"title "Next" Text("Next")"#)
         try write("card", """
         meta presentation = "modal"
@@ -26,23 +21,6 @@ final class ScreenTimersTests: XCTestCase {
         Text("Popover").frame(width: 100, height: 40)
         """)
     }
-
-    override func tearDown() {
-        for (id, window) in Desktop.windows where id != 0 {
-            window.perform { Desktop.endDocuments() }
-            Desktop.windows[id] = nil
-        }
-        Desktop.window = Desktop.main
-        Desktop.endDocuments()
-        HeldClock.letGo()
-        LoomStandardLibrary.reduceMotionOverride = nil
-        GlassHost.capturing = capturing
-        try? FileManager.default.removeItem(at: folder)
-    }
-
-    private func path(_ name: String) -> String { folder.appendingPathComponent(name + ".loom").path }
-
-    private func write(_ name: String, _ source: String) throws { try source.write(toFile: path(name), atomically: true, encoding: .utf8) }
 
     private func timed(keeps: Bool, every interval: Double = 0.02) throws -> Screen {
         try write("page", """
@@ -70,10 +48,9 @@ final class ScreenTimersTests: XCTestCase {
         return page
     }
 
-    private func draw(after seconds: Double = 0.01) {
-        time += seconds
+    override func draw(after seconds: Double = 0.01) {
         LoomHostMotion.now = { [unowned self] in time }
-        frame(400, 300, 1, time)
+        super.draw(after: seconds)
     }
 
     private func spin(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }

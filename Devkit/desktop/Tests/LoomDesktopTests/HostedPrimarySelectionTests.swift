@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -9,6 +8,12 @@ import XCTest
 
 final class HostedPrimarySelectionTests: HostedEditorTestCase {
     private let offer = Screen.offerSelection, paste = Screen.pasteSelection
+    private final class SelectingWindow: LoomViewWindow {
+        var selection: String?
+        override var selectedText: String? { selection }
+    }
+
+    private lazy var shown = SelectingWindow(size: size)
     private var page: LoomView!
     private var offered: [String] = []
     private var pastes = 0
@@ -19,7 +24,7 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         Screen.pasteSelection = { [unowned self] in pastes += 1 }
         let source = "state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"
         page = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 20, y: 10, width: 200, height: 40), trust: .app)
-        try mountEditor(frame: CGRect(x: 20, y: 100, width: 300, height: 160), extra: [page])
+        try mountEditor(frame: CGRect(x: 20, y: 100, width: 300, height: 160), extra: [page], in: shown)
         editor.setAttributedText(NSAttributedString(string: "one two\nthree four", attributes: editor.typingAttributes))
         settle()
     }
@@ -35,10 +40,12 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         return CGPoint(x: caret.minX, y: caret.midY)
     }
 
-    private func press(_ start: CGPoint, to end: CGPoint? = nil, button: UInt32 = 0, clicks: UInt32 = 1, modifiers: UInt32 = 0) {
+    private func press(_ start: CGPoint, to end: CGPoint? = nil, button: UInt32 = 0, clicks: UInt32 = 1, modifiers: UInt32 = 0, hover: (() -> Void)? = nil) {
         let end = end ?? start
         mouse(1, Float(start.x), Float(start.y), button, clicks, modifiers)
+        if hover != nil { mouse(0, Float(start.x + 10), Float(start.y), button + 1, 1, modifiers) }
         if end != start { mouse(0, Float(end.x), Float(end.y), button + 1, 1, modifiers) }
+        hover?()
         mouse(2, Float(end.x), Float(end.y), button, clicks, modifiers)
         settle()
     }
@@ -60,6 +67,51 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         editor.select(NSRange(location: 0, length: 7))
         settle()
         XCTAssertEqual(offered.count, 4)
+    }
+
+    func testASelectionOfTheAppIsOfferedWhenAPressOrAKeyChangesIt() {
+        var kept: String?, released: String? = "from a message"
+        for kind in [LoomEventKind.primaryDown, .primaryUp] {
+            window.router.setPointer(kind, with: self, priority: .low) { [unowned self] _ in
+                shown.selection = kind == .primaryDown ? kept : released
+                return .invoked
+            }
+        }
+        let start = CGPoint(x: 5, y: 5)
+        press(start, clicks: 2)
+        press(start, to: CGPoint(x: 390, y: 290))
+        XCTAssertEqual(offered, ["from a message", "from a message"])
+        kept = released
+        press(start)
+        released = nil
+        press(start)
+        XCTAssertEqual(offered.count, 2)
+        window.router.setKey(124, with: self, priority: .low) { [unowned self] _ in
+            shown.selection = "from two messages"
+            return .invoked
+        }
+        for _ in 0..<2 { _ = stage.takesKey("right", modifiers: 1) }
+        XCTAssertEqual(offered.dropFirst(2), ["from two messages"])
+    }
+
+    func testAKeyboardSelectionInAnEditorIsOffered() {
+        press(point(7))
+        XCTAssertEqual(offered, [])
+        XCTAssertTrue(stage.takesKey("home", modifiers: 1))
+        XCTAssertEqual(offered, ["one two"])
+        XCTAssertTrue(stage.takesKey("left", modifiers: 0))
+        XCTAssertTrue(stage.takesKey("c", modifiers: 16))
+        XCTAssertEqual(offered, ["one two"])
+        XCTAssertTrue(stage.takesKey("a", modifiers: 16))
+        XCTAssertEqual(offered, ["one two", "one two\nthree four"])
+    }
+
+    func testASecureEditorOffersNothingByMouseOrKey() {
+        view.setAccessibilitySubrole(.secureTextField)
+        press(point(4), to: point(7))
+        XCTAssertTrue(stage.takesKey("home", modifiers: 1))
+        XCTAssertTrue(stage.takesKey("a", modifiers: 16))
+        XCTAssertEqual(offered, [])
     }
 
     func testAnEditorOffersWhatIsSelectedWhenThePointerLeavesIt() {
@@ -198,5 +250,56 @@ final class HostedPrimarySelectionTests: HostedEditorTestCase {
         XCTAssertEqual(editor.string, "one two\nthree four")
         XCTAssertEqual(page.runtime.value(of: "name"), .string("hello"))
     }
+
+    func testRegisteredEditorAndTokenFieldCopySelectionsAndCancelOnReadOnly() throws {
+        let comment = NativeControlStageTests.Input()
+        page.removeFromSuperview()
+        view.removeFromSuperview()
+        view.frame.origin = .zero
+        comment.field.addSubview(view)
+        comment.focusTarget = view
+        let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField],
+                                    makeNativeControl: { element, _ in element.kind == .textField ? comment : nil })
+        let form = try LoomCompiler.compile("""
+        state name = "[]"
+        VStack(spacing: 0) {
+            TokenField("To", text: $name, tokens: []).frame(width: 300, height: 40).id("field")
+            TextField("Comment").frame(width: 300, height: 160).id("comment")
+        }
+        """)
+        page = LoomView(document: form, context: context, frame: CGRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        window.root.addSubview(page)
+        settle()
+        XCTAssertTrue(page.focusField(id: "field", selectAll: true))
+        settle()
+        let screen = try XCTUnwrap(page.surface as? Screen)
+        let box = try XCTUnwrap(screen.painter.field.flatMap { screen.caret($0.session, 1..<1) })
+        let token = CGPoint(x: box.minX, y: box.midY)
+        hold(Screen.copy, { _ in XCTFail("Local drag tried to copy text"); return false }) { Screen.copy = $0 }
+        hold(Screen.dragBoard, ("drag", { _, _ in XCTFail("Local drag tried to write the drag board") })) { Screen.dragBoard = $0 }
+        press(token, to: point(4)) { XCTAssertEqual(self.editor.dropCaretIndex, 4) }
+        XCTAssertNil(editor.dropCaretIndex)
+        XCTAssertTrue(window.focusTarget === view)
+        XCTAssertEqual(editor.string, "one []two\nthree four")
+        XCTAssertEqual(page.runtime.value(of: "name"), .string("[]"))
+        XCTAssertTrue(editor.performCommand("undo:"))
+        XCTAssertEqual(editor.string, "one two\nthree four")
+        for cancel in [true, false] {
+            press(point(0))
+            press(point(4), to: point(7))
+            press(point(5), to: token) {
+                XCTAssertNotNil(screen.painter.fieldDrop)
+                guard cancel else { return }
+                self.editor.isEditable = false
+                XCTAssertNil(self.editor.draggedRange)
+                XCTAssertNil(screen.painter.fieldDrop)
+                self.editor.isEditable = true
+            }
+            XCTAssertEqual(page.runtime.value(of: "name"), .string(cancel ? "[]" : "[two]"))
+            XCTAssertEqual(editor.string, "one two\nthree four")
+        }
+        XCTAssertEqual(page.focusedFieldId, "field")
+        screen.key("z", modifiers: 18)
+        XCTAssertEqual(page.runtime.value(of: "name"), .string("[]"))
+    }
 }
-#endif

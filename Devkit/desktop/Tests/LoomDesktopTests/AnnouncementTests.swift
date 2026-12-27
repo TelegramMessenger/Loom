@@ -4,10 +4,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class AnnouncementTests: XCTestCase {
-    private func screen() throws -> Screen {
-        try Screen(document: LoomCompiler.compile("Text(\"Chat\")"), title: "", size: CGSize(width: 100, height: 60), state: [:])
-    }
+final class AnnouncementTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 100, height: 60) }
+
+    private func screen() throws -> Screen { try make("Text(\"Chat\")") }
 
     func testEachAnnouncementIsALiveTextOfItsOwnForTwoSeconds() throws {
         let screen = try screen()
@@ -36,6 +36,14 @@ final class AnnouncementTests: XCTestCase {
         XCTAssertEqual(announcements.nodes(at: 0, on: screen).nodes.map(\.label), (12..<20).map { "\($0)" })
         announcements.clear()
         XCTAssertEqual(announcements.nodes(at: 0, on: screen).nodes.count, 0)
+    }
+
+    func testAFrameWithoutATreeUpdateKeepsAnnouncementsForAScreenReader() throws {
+        let screen = try screen(), host = TestRenderWindow()
+        for (screenReader, kept) in [(true, ["Kept"]), (false, [])] {
+            host.perform { host.announcements.add("Kept"); XCTAssertNil(screen.describe(at: 0, screenReader: screenReader)) }
+            XCTAssertEqual(host.announcements.nodes(at: 0, on: screen).nodes.map(\.label), kept)
+        }
     }
 
     func testAnAnnouncementGoesToTheActiveWindow() throws {

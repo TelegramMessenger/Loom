@@ -12,12 +12,6 @@ final class SVGFilterTests: XCTestCase {
         return vector.content
     }
 
-    private func shadow(_ dx: Float, _ dy: Float, _ blur: Float, _ color: UInt32, inner: Bool = false, solid: Bool = false, cutOut: Bool = false) -> VectorShadow {
-        var shadow = VectorShadow()
-        (shadow.dx, shadow.dy, shadow.blur, shadow.color, shadow.isInner, shadow.isSolid, shadow.isCutOut) = (dx, dy, blur, color, inner, solid, cutOut)
-        return shadow
-    }
-
     private func effect(_ steps: String, filter: String = "color-interpolation-filters='sRGB'", warnings: [String] = []) throws -> VectorEffect? {
         try compile("<filter id='f' filterUnits='userSpaceOnUse' x='-50' y='-50' width='200' height='200' \(filter)>\(steps)</filter><rect width='40' height='40' fill='red' filter='url(#f)'/>", warnings: warnings).effects.first
     }

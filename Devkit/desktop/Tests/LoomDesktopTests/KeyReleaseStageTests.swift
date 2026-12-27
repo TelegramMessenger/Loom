@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCore
@@ -6,22 +5,13 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class KeyReleaseStageTests: DesktopStageTestCase {
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
+final class KeyReleaseStageTests: WindowStageTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 200) }
+    override var title: String { "Story" }
     private var heard: [String] = []
-
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        window = LoomViewWindow(size: CGSize(width: 200, height: 200))
-        stage = try DesktopStage(window, title: "Story")
-        stage.show()
-    }
 
     override func tearDown() {
         key(1, 0, 0)
-        Desktop.leaveStage()
-        (window, stage) = (nil, nil)
         super.tearDown()
     }
 
@@ -58,4 +48,3 @@ final class KeyReleaseStageTests: DesktopStageTestCase {
         XCTAssertEqual(heard, ["with Shift", "alone"])
     }
 }
-#endif

@@ -4,6 +4,12 @@ import XCTest
 import LoomCore
 
 final class FileModuleCacheTests: XCTestCase {
+    private func compiled(_ source: URL, _ output: URL, _ cache: URL, _ prelude: LoomCompiler.PreparedPrelude) -> [String] {
+        let result = LoomScreenBuild.buildFolder(source: source, output: output, cache: cache, identity: "test", prelude: { prelude }, libraries: { .standard }, log: { XCTFail($0) })
+        XCTAssertTrue(result.ok)
+        return result.compiled
+    }
+
 
     func testScreenBuildChecksModuleDeclarationsWithoutCountingThePrelude() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).loom")
@@ -179,11 +185,7 @@ final class FileModuleCacheTests: XCTestCase {
             try screen.write(to: source.appendingPathComponent(name + ".loom"), atomically: true, encoding: .utf8)
         }
         let prelude = try LoomCompiler.PreparedPrelude("")
-        func build() -> [String] {
-            let result = LoomScreenBuild.buildFolder(source: source, output: output, cache: cache, identity: "test", prelude: { prelude }, libraries: { .standard }, log: { XCTFail($0) })
-            XCTAssertTrue(result.ok)
-            return result.compiled
-        }
+        func build() -> [String] { compiled(source, output, cache, prelude) }
         for caption in ["One", "Two"] {
             try "func caption() = \"\(caption)\"".write(to: leaf, atomically: true, encoding: .utf8)
             XCTAssertEqual(build(), ["a.loom", "b.loom"])
@@ -214,11 +216,7 @@ final class FileModuleCacheTests: XCTestCase {
         let binary = name + ".loomb"
         try #"Text("Current")"#.write(to: source.appendingPathComponent(entry), atomically: true, encoding: .utf8)
         let prelude = try LoomCompiler.PreparedPrelude("")
-        func build() -> [String] {
-            let result = LoomScreenBuild.buildFolder(source: source, output: output, cache: cache, identity: "test", prelude: { prelude }, libraries: { .standard }, log: { XCTFail($0) })
-            XCTAssertTrue(result.ok)
-            return result.compiled
-        }
+        func build() -> [String] { compiled(source, output, cache, prelude) }
         XCTAssertEqual(build(), [entry])
         let expected = try Data(contentsOf: output.appendingPathComponent(binary))
         for file in [binary, name + ".inputs", "identity"] {

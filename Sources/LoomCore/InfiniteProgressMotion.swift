@@ -100,6 +100,8 @@ public struct InfiniteProgressMotion {
         return sweep
     }
 
+    public mutating func land() { sweep = sweep.map { Sweep(from: $0.to, to: $0.to, begin: $0.begin) } }
+
     public func arc(at time: Double) -> InfiniteProgressArc {
         func passed(since begin: Double?, of duration: Double) -> Double {
             max(0, time - (begin ?? time)).truncatingRemainder(dividingBy: duration)

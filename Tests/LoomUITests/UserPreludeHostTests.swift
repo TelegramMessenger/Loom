@@ -12,15 +12,9 @@ final class UserPreludeHostTests: XCTestCase {
     component Inset() { VStack(spacing: 0) { content }.padding(h: pageInset) }
     """
     var sources: [String: String] = [:]
-    var servedSources: [String: String] = [:]
-    var served: [String: String] = [:]
-    var unavailable = false
-    var providerCalls = 0
     var directory: URL!
     var cacheDirectory: URL!
-    var savedCompile: ((String, String?, LoomLibraries?, LoomTrust) throws -> (document: Document, sourceMap: [Int32: Range<Int>]))!
-    var savedCompileWithModules: ((String, String?, LoomLibraries?, LoomTrust, LoomModuleResolver?, String?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]))?
-    let counter = Counter()
+    let compilers = (LoomCompilation.compile, LoomCompilation.compileWithModules)
 
     override func setUp() {
         super.setUp()
@@ -31,39 +25,24 @@ final class UserPreludeHostTests: XCTestCase {
             "pay.sheet": "meta sensitive = true\nText(pageInset)",
             "player": "import host\nstate on = false\nText(pageInset).onTap { host.logout() }",
         ]
-        servedSources = sources
-        served = [:]
-        unavailable = false
-        providerCalls = 0
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("loom-user-prelude-\(UUID().uuidString)")
         directory = root.appendingPathComponent("overrides")
         cacheDirectory = root.appendingPathComponent("cache")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        savedCompile = LoomCompilation.compile
-        savedCompileWithModules = LoomCompilation.compileWithModules
-        let counter = self.counter
-        LoomCompilation.compile = { source, prelude, libraries, trust in
-            counter.record()
-            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust)
-        }
-        LoomCompilation.compileWithModules = { source, prelude, libraries, trust, modules, sourceID in
-            counter.record()
-            return try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID)
-        }
+        LoomCompilation.useInProcessCompiler()
         LoomScreenResolver.lockedScreen = { $0 == "settings.locked" }
     }
 
     override func tearDown() {
         LoomOverrideWatcher.shared(directory).stop()
-        LoomCompilation.compile = savedCompile
-        LoomCompilation.compileWithModules = savedCompileWithModules
+        (LoomCompilation.compile, LoomCompilation.compileWithModules) = compilers
         LoomScreenResolver.lockedScreen = nil
         try? FileManager.default.removeItem(at: directory.deletingLastPathComponent())
         super.tearDown()
     }
 
     func resolver(_ store: LoomUserPrelude? = nil) -> LoomScreenResolver {
-        var resolver = LoomScreenResolver(directory: directory, prelude: prelude, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
+        var resolver = LoomScreenResolver(directory: directory, prelude: self.prelude, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
         resolver.libraries = OverrideAccessTests.libraries()
         resolver.grantsAppAccess = true
         resolver.userPrelude = store
@@ -71,21 +50,15 @@ final class UserPreludeHostTests: XCTestCase {
     }
 
     func bundled(_ id: String) throws -> Document {
-        try LoomCompiler.compile(servedSources[id] ?? "Text(\"missing\")", prelude: prelude, libraries: OverrideAccessTests.libraries(), trust: .app)
+        try LoomCompiler.compile(sources[id] ?? "Text(\"missing\")", prelude: prelude, libraries: OverrideAccessTests.libraries(), trust: .app)
     }
 
-    func screens() -> [LoomUserPrelude.Screen]? {
-        providerCalls += 1
-        guard !unavailable else { return nil }
-        return sources.keys.sorted().map { id in
-            LoomUserPrelude.Screen(id: id, servedKey: served[id] ?? "", source: { [weak self] in self?.sources[id].map { Data($0.utf8) } })
+    func install(_ store: LoomUserPrelude) -> LoomScreenResolver {
+        let resolver = resolver(store), folder = cacheDirectory
+        let screens = sources.keys.sorted().map { id in
+            LoomUserPrelude.Screen(id: id, servedKey: "", source: { [weak self] in self?.sources[id].map { Data($0.utf8) } })
         }
-    }
-
-    func install(_ store: LoomUserPrelude, abi: String = "abi-1", cache: Bool = true) -> LoomScreenResolver {
-        let resolver = resolver(store)
-        let folder: URL? = cache ? cacheDirectory : nil
-        store.install(resolver: resolver, abi: abi, cacheDirectory: folder, servedKey: { [weak self] in self?.served[$0] ?? "" }, screens: { [weak self] completion in completion(self?.screens()) })
+        store.install(resolver: resolver, abi: "abi-1", cacheDirectory: folder, servedKey: { _ in "" }, screens: { $0(screens) })
         XCTAssertTrue(store.waitUntilIdle())
         return resolver
     }

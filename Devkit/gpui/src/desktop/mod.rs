@@ -33,6 +33,7 @@ mod blur;
 #[cfg(target_os = "linux")]
 mod bus;
 mod field;
+mod fonts;
 mod frame;
 #[cfg(any(target_os = "windows", test))]
 mod file_name;
@@ -140,8 +141,6 @@ mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod text;
-#[cfg(target_os = "windows")]
-mod text_reader;
 #[cfg(target_os = "linux")]
 mod thumbnails;
 #[cfg(target_os = "windows")]

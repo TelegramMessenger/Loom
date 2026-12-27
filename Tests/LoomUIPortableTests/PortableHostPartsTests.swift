@@ -6,7 +6,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableHostPartsTests: XCTestCase {
+final class PortableHostPartsTests: HeldMotionTestCase {
     private static let editorPage = "state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")"
 
     private class Control: LoomNativeControl {
@@ -113,21 +113,17 @@ final class PortableHostPartsTests: XCTestCase {
     }
 
     func testKeyframesOfAHostedViewDriveItsParametersUntilItLeaves() throws {
-        let now = LoomHostMotion.now
-        defer { LoomHostMotion.now = now }
-        var time = 100.0
-        LoomHostMotion.now = { time }
         let view = try view("state shown = true\nVStack { if shown { Media(\"dial\").frame(width: 20, height: 20).keyframes(duration: 1, params: [\"level\": [0, 10]]) } }"), dial = Dial()
         view.media = { _, _ in dial }
         show(view)
         XCTAssertEqual(dial.levels, [0])
-        time += 0.5
+        now += 0.5
         view.tickControlTimelines()
         XCTAssertEqual(try XCTUnwrap(dial.levels.last), 5, accuracy: 0.01)
         view.runtime.set("shown", .bool(false))
         view.updateNow()
         XCTAssertTrue(view.controlTimelines.isEmpty)
-        time += 0.5
+        now += 0.5
         view.tickControlTimelines()
         XCTAssertEqual(try XCTUnwrap(dial.levels.last), 5, accuracy: 0.01)
     }
@@ -349,6 +345,63 @@ final class PortableHostPartsTests: XCTestCase {
         try Data("Rect()".utf8).write(to: directory.appendingPathComponent("sample.screen.loom"))
         wait(for: [changed], timeout: 10)
         withExtendedLifetime(subscription) {}
+    }
+
+    #if !canImport(Darwin)
+    func testAHostThatObservesFoldersReplacesThePollUntilTheFolderIsGone() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("loom-overrides-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var report: ((Bool) -> Void)?, stops = 0
+        LoomOverrideWatcher.observeDirectory = { path, queue, changed in
+            XCTAssertEqual(path, directory.path)
+            report = { isGone in queue.async { changed(isGone) } }
+            return { stops += 1 }
+        }
+        defer { LoomOverrideWatcher.observeDirectory = nil }
+        let watcher = LoomOverrideWatcher(directory: directory), changed = expectation(description: "changed"), polled = expectation(description: "polled")
+        let subscriptions = [watcher.subscribe(id: "sample.screen") { changed.fulfill() }, watcher.subscribe(id: "sample.other") { polled.fulfill() }]
+        watcher.coalescing = 0.01
+        watcher.start { _ in }
+        XCTAssertEqual(watcher.scans, 1)
+        try Data("Rect()".utf8).write(to: directory.appendingPathComponent("sample.screen.loom"))
+        try XCTUnwrap(report)(false)
+        wait(for: [changed], timeout: 10)
+        XCTAssertEqual(watcher.scans, 2)
+        XCTAssertEqual(stops, 0)
+        try XCTUnwrap(report)(true)
+        XCTAssertGreaterThanOrEqual(watcher.scans, 2)
+        XCTAssertEqual(stops, 1)
+        try Data("Rect()".utf8).write(to: directory.appendingPathComponent("sample.other.loom"))
+        wait(for: [polled], timeout: 10)
+        watcher.stop()
+        XCTAssertEqual(stops, 1)
+        withExtendedLifetime(subscriptions) {}
+    }
+    #endif
+
+    func testAViewKeepsTheHandlersOfItsSlot() {
+        final class Content {}
+        var sizes = [CGSize](), windows = [Bool]()
+        weak var content: Content?
+        func made() -> LoomHostView {
+            let slot = LoomLayerSlot(), owned = Content()
+            content = owned
+            slot.onResize = { withExtendedLifetime(owned) {}; sizes.append($0) }
+            slot.onMove = { windows.append($0) }
+            return slot.view
+        }
+        autoreleasepool {
+            let view = made()
+            view.frame.size = CGSize(width: 20, height: 10)
+            view.frame.origin.x = 5
+            window.contentView?.addSubview(view)
+            XCTAssertNotNil(content)
+            view.removeFromSuperview()
+        }
+        XCTAssertEqual(sizes, [CGSize(width: 20, height: 10)])
+        XCTAssertEqual(windows, [true, true])
+        XCTAssertNil(content)
     }
 }
 #endif

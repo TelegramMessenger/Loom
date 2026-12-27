@@ -244,7 +244,8 @@ public struct LoomRowPinPlan {
         items = specs.indices.map { index in
             guard let pin = pins[index] else { return nil }
             let level = specs[index].spec.level
-            let leaders = level == 0 ? [] : specs.indices.filter { specs[$0].spec.level < level && pins[$0] != nil }
+            let edge = specs[index].spec.edge
+            let leaders = level == 0 ? [] : specs.indices.filter { specs[$0].spec.level < level && specs[$0].spec.edge == edge && pins[$0] != nil }
             return Item(spec: specs[index].spec, pin: pin, leading: leaders.compactMap { pins[$0] }, leaders: leaders)
         }
         self.viewport = viewport
@@ -455,16 +456,22 @@ extension Element {
         return nil
     }
 
-    public var verticalListPlace: (scroll: Element, top: CGFloat)? {
-        guard let list = layoutParent, list.kind != .hlist else { return nil }
-        var y = list.style.padding.top
-        var node = list
+    public var verticalListPlace: (scroll: Element, top: CGFloat)? { layoutParent?.kind == .hlist ? nil : listPlace }
+
+    package var listPlace: (scroll: Element, top: CGFloat)? {
+        guard let list = layoutParent else { return nil }
+        let across = list.kind == .hlist, leading = across ? list.style.logicalPadding.leading : list.style.padding.top
+        var place = leading, node = list
         while true {
-            y += node.frame.minY
+            place += across ? node.frame.minX : node.frame.minY
             guard let parent = node.layoutParent else { return nil }
-            if parent.kind == .scroll { return (parent, y) }
-            if parent.kind == .hscroll { return nil }
+            if parent.kind.isScroll {
+                guard (parent.kind == .hscroll) == across, !parent.isPager, !across || parent.rightToLeft == list.rightToLeft else { return nil }
+                return (parent, parent.startsAtRight ? parent.frame.width + 2 * leading - list.frame.width - place : place)
+            }
             node = parent
         }
     }
+
+    package var startsAtRight: Bool { kind == .hscroll && rightToLeft }
 }

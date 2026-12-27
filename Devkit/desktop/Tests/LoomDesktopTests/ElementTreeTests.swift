@@ -4,12 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ElementTreeTests: XCTestCase {
+final class ElementTreeTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+
     private func tree(_ source: String, _ arguments: [String] = []) throws -> [[String: Any]] {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 200, height: 100), state: [:])
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let shot = base.appendingPathExtension("png"), file = base.appendingPathExtension("json")
-        defer { for url in [shot, file] { try? FileManager.default.removeItem(at: url) } }
+        let screen = try make(source), folder = try temporaryFolder()
+        let shot = folder.appendingPathComponent("tree.png"), file = folder.appendingPathComponent("tree.json")
         XCTAssertTrue(try Desktop.run(screen, Options(["tree.loom"] + arguments + ["--shot", shot.path, "--tree", file.path])))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
     }

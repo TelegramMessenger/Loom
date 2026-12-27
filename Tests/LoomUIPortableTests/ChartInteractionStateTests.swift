@@ -358,4 +358,14 @@ final class ChartInteractionStateTests: XCTestCase {
         XCTAssertEqual(state.cutPie().count, count)
         XCTAssertEqual(state.motion.piePop, [0, 0])
     }
+
+    func testMatchesTracksEveryConfiguredInput() {
+        var state = ChartInteractionState(), preview = ChartPreviewState()
+        let sample = data(), opts = ChartOptions(), range: Value = [0.2, 0.8], visible: Value = .list(["a"])
+        show(&state, sample, .line, opts, range: range, visible: visible)
+        _ = preview.configure(data: sample, type: .line, options: opts, range: range, visible: visible)
+        XCTAssertTrue(state.matches(data: sample, type: .line, options: opts, range: range, visible: visible) && preview.matches(data: sample, type: .line, options: opts, range: range, visible: visible))
+        XCTAssertFalse(state.matches(data: sample, type: .line, options: opts, range: range, visible: .null))
+        XCTAssertFalse(preview.matches(data: sample, type: .line, options: opts, range: .null, visible: visible))
+    }
 }

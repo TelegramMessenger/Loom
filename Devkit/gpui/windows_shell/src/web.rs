@@ -10,11 +10,12 @@ use windows::{
         Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
-            Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+            HiDpi::GetDpiForWindow,
+            Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus},
             Shell::{DefSubclassProc, SHCreateMemStream, SetWindowSubclass},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetParent,
-                SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WS_CHILD, WS_CLIPCHILDREN,
+                CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SetParent, SetWindowPos, ShowWindow, USER_DEFAULT_SCREEN_DPI, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WS_CHILD, WS_CLIPCHILDREN,
             },
         },
     },
@@ -99,7 +100,7 @@ pub struct Page {
     controller: RefCell<Option<ICoreWebView2Controller>>,
     waiting: RefCell<VecDeque<Work>>,
     scripts: Cell<usize>,
-    focused: Cell<bool>,
+    wanted: Cell<Option<i32>>,
     shown: Cell<bool>,
     opened: Cell<bool>,
     ended: Cell<bool>,
@@ -163,7 +164,7 @@ impl Page {
                 controller: RefCell::default(),
                 waiting: RefCell::default(),
                 scripts: Cell::default(),
-                focused: Cell::default(),
+                wanted: Cell::default(),
                 shown: Cell::default(),
                 opened: Cell::default(),
                 ended: Cell::default(),
@@ -256,7 +257,6 @@ impl Page {
                 let page = Rc::downgrade(self);
                 let changed = FocusChangedEventHandler::create(Box::new(move |_, _| {
                     if let Some(page) = live(&page) {
-                        page.focused.set(focused);
                         page.client.receive(Event::Focused(focused));
                     }
                     Ok(())
@@ -300,7 +300,9 @@ impl Page {
             settings.cast::<ICoreWebView2Settings3>()?.SetAreBrowserAcceleratorKeysEnabled(self.options.inspectable)?;
             let forms: ICoreWebView2Settings4 = settings.cast()?;
             forms.SetIsPasswordAutosaveEnabled(false)?;
-            forms.SetIsGeneralAutofillEnabled(false)
+            forms.SetIsGeneralAutofillEnabled(false)?;
+            settings.cast::<ICoreWebView2Settings5>()?.SetIsPinchZoomEnabled(false)?;
+            settings.cast::<ICoreWebView2Settings6>()?.SetIsSwipeNavigationEnabled(false)
         }
     }
 
@@ -484,6 +486,9 @@ impl Page {
                     args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
                     let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
                     args.PermissionKind(&mut kind)?;
+                    if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+                        return args.SetState(COREWEBVIEW2_PERMISSION_STATE_DEFAULT);
+                    }
                     let wait = args.GetDeferral()?;
                     let reply = Box::new(move |answer: Option<bool>| {
                         let _ = args.SetState(match answer {
@@ -611,24 +616,32 @@ impl Page {
         }
     }
 
-    pub fn place(&self, window: u64, area: Area, clip: Area, covers: &[Area], reachable: bool) {
+    pub fn place(&self, window: u64, area: Area, clip: Area, scale: f64, covers: &[Area], reachable: bool) {
         if self.closed.get() {
             return;
         }
         if !unsafe { IsWindow(Some(self.pane)) }.as_bool() {
             return self.fail();
         }
-        unsafe {
-            let _ = SetParent(self.pane, Some(HWND(window as _)));
+        let window = HWND(window as _);
+        let (dpi, was_disabled) = unsafe {
+            let _ = SetParent(self.pane, Some(window));
             let _ = MoveWindow(self.pane, clip.x, clip.y, clip.width, clip.height, false);
-            let _ = SetWindowRgn(self.pane, uncovered(clip, covers), true);
-            let _ = EnableWindow(self.pane, reachable);
+            set_region(self.pane, uncovered(clip, covers));
+            let was_disabled = EnableWindow(self.pane, reachable).as_bool();
+            if !reachable && self.has_keys() {
+                let _ = SetFocus(Some(window));
+            }
             let _ = SetWindowPos(self.pane, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             let _ = ShowWindow(self.pane, SW_SHOWNA);
-        }
-        self.shown.set(true);
+            (GetDpiForWindow(window), was_disabled)
+        };
         let (left, top) = (area.x - clip.x, area.y - clip.y);
-        self.show(true, Some(RECT { left, top, right: left + area.width, bottom: top + area.height }));
+        let bounds = RECT { left, top, right: left + area.width, bottom: top + area.height };
+        self.show(true, Some((bounds, zoom(scale, dpi))));
+        if !self.shown.replace(true) || was_disabled && reachable {
+            self.ask_for_keys();
+        }
     }
 
     pub fn moved(&self) {
@@ -637,25 +650,40 @@ impl Page {
         }
     }
 
+    fn window(&self) -> HWND {
+        unsafe { GetParent(self.pane).unwrap_or_default() }
+    }
+
+    fn has_keys(&self) -> bool {
+        unsafe { IsChild(self.pane, GetFocus()).as_bool() }
+    }
+
     pub fn focus(&self, step: i32) {
-        self.enqueue(move |page, _| {
-            if let Some(controller) = &*page.controller.borrow() {
+        self.wanted.set(Some(step));
+        self.ask_for_keys();
+    }
+
+    fn ask_for_keys(&self) {
+        self.enqueue(|page, _| {
+            let is_active = unsafe { page.window() == GetActiveWindow() && IsWindowEnabled(page.pane).as_bool() };
+            if let Some(step) = page.wanted.get().filter(|step| is_active && (*step != 0 || !page.has_keys()))
+                && let Some(controller) = &*page.controller.borrow()
+            {
+                page.wanted.set(Some(0));
                 let reason = match step {
                     1 => COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
                     -1 => COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
                     _ => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
                 };
-                unsafe {
-                    let _ = EnableWindow(page.pane, true);
-                    let _ = controller.MoveFocus(reason);
-                }
+                let _ = unsafe { controller.MoveFocus(reason) };
             }
         });
     }
 
     pub fn unfocus(&self) {
-        if self.focused.replace(false) {
-            let _ = unsafe { GetParent(self.pane).and_then(|window| SetFocus(Some(window))) };
+        self.wanted.set(None);
+        if self.has_keys() {
+            let _ = unsafe { SetFocus(Some(self.window())) };
         }
     }
 
@@ -671,12 +699,12 @@ impl Page {
         }
     }
 
-    fn show(&self, visible: bool, bounds: Option<RECT>) {
+    fn show(&self, visible: bool, place: Option<(RECT, f64)>) {
         self.enqueue(move |page, _| {
             if let Some(controller) = &*page.controller.borrow() {
                 unsafe {
-                    if let Some(bounds) = bounds {
-                        let _ = controller.SetBounds(bounds);
+                    if let Some((bounds, zoom)) = place {
+                        let _ = controller.SetBoundsAndZoomFactor(bounds, zoom);
                     }
                     let _ = controller.SetIsVisible(visible);
                     let _ = controller.NotifyParentWindowPositionChanged();
@@ -723,6 +751,16 @@ impl Drop for Page {
     }
 }
 
+fn set_region(pane: HWND, region: Option<HRGN>) -> bool {
+    if unsafe { SetWindowRgn(pane, region, true) } != 0 {
+        return true;
+    }
+    if let Some(region) = region {
+        let _ = unsafe { DeleteObject(region.into()) };
+    }
+    false
+}
+
 fn uncovered(clip: Area, covers: &[Area]) -> Option<HRGN> {
     if covers.is_empty() {
         return None;
@@ -755,6 +793,10 @@ unsafe extern "system" fn notice(pane: HWND, message: u32, first: WPARAM, second
     unsafe { DefSubclassProc(pane, message, first, second) }
 }
 
+fn zoom(scale: f64, dpi: u32) -> f64 {
+    scale * f64::from(USER_DEFAULT_SCREEN_DPI) / f64::from(dpi)
+}
+
 fn live(page: &Weak<Page>) -> Option<Rc<Page>> {
     page.upgrade().filter(|page| !page.closed.get())
 }
@@ -782,8 +824,11 @@ mod tests {
     use windows::Win32::{
         Foundation::POINT,
         Graphics::Gdi::PtInRegion,
-        UI::WindowsAndMessaging::{
-            CWP_SKIPDISABLED, ChildWindowFromPointEx, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+        UI::{
+            Input::KeyboardAndMouse::SetActiveWindow,
+            WindowsAndMessaging::{
+                CWP_SKIPDISABLED, ChildWindowFromPointEx, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+            },
         },
     };
 
@@ -829,7 +874,13 @@ mod tests {
             let shown = unsafe { PtInRegion(region, x - clip.x, y - clip.y) }.as_bool();
             assert_eq!(shown, within(&clip) && !covers.iter().any(within), "{x} {y}");
         }
-        assert!(unsafe { DeleteObject(region.into()) }.as_bool());
+        assert!(!set_region(HWND::default(), Some(region)));
+    }
+
+    #[test]
+    fn a_page_grows_with_the_interface_and_not_twice_with_the_monitor() {
+        let zooms = [(1., 96), (1.5, 96), (1.5, 144), (2.25, 144), (3., 192)].map(|(scale, dpi)| zoom(scale, dpi));
+        assert_eq!(zooms, [1., 1.5, 1., 1.5, 1.5]);
     }
 
     #[test]
@@ -845,15 +896,24 @@ mod tests {
         let window = unsafe { CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), PCWSTR::null(), style, -4000, -4000, 400, 300, None, None, None, None) }.unwrap();
         let (area, question) = (Area { x: 10, y: 20, width: 300, height: 200 }, Area { x: 100, y: 80, width: 120, height: 60 });
         let place = |covers: &[Area], reachable| {
-            page.place(window.0 as u64, area, area, covers, reachable);
+            page.place(window.0 as u64, area, area, 1., covers, reachable);
             [(160, 110), (20, 30)].map(|(x, y)| unsafe { ChildWindowFromPointEx(window, POINT { x, y }, CWP_SKIPDISABLED) } == page.pane)
         };
         assert_eq!(place(&[], true), [true, true]);
         assert_eq!(place(&[question], true), [false, true]);
         assert_eq!(place(&[question], false), [false, false]);
+        let _ = unsafe { SetActiveWindow(window) };
+        assert!(wait(|| page.controller.borrow().is_some()));
         page.focus(0);
-        assert!(wait(|| focused.get()));
+        assert!(!unsafe { IsWindowEnabled(page.pane) }.as_bool());
         assert_eq!(place(&[], true), [true, true]);
+        assert!(wait(|| focused.get()));
+        assert!(page.has_keys());
+        assert_eq!(place(&[question], false), [false, false]);
+        assert!(!page.has_keys());
+        assert!(wait(|| !focused.get()));
+        assert_eq!(place(&[], true), [true, true]);
+        assert!(wait(|| focused.get() && page.has_keys()));
         page.close();
         let _ = unsafe { DestroyWindow(window) };
         wait(|| fs::remove_dir_all(&folder).is_ok());

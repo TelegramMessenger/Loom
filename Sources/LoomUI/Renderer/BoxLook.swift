@@ -69,7 +69,7 @@ final class BoxLook {
 
     init?(_ e: Element, _ ink: Ink?, _ shadow: BoxShadow?, _ palette: Palette) {
         let s = e.style
-        #if os(Android)
+        #if LOOM_ANDROID_DEMO
         guard s.gradient.isNull else { return nil }
         #else
         let type = s.gradient.fields?["type"]?.text

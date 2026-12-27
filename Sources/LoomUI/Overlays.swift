@@ -4,7 +4,7 @@ import LoomCore
 public final class LoomOverlayWindow: LoomOverlayPanel {
     public let view: LoomView
 
-    public static func spanning(_ rects: [CGRect]) -> CGRect { OverlayFrame.span(rects).integral }
+    public static func spanning(_ rects: [CGRect]) -> CGRect { LoomOverlayFrame.span(rects).integral }
 
     public static var reducesMotion: () -> Bool {
         get { LoomWindowPop.reducesMotion }
@@ -12,7 +12,7 @@ public final class LoomOverlayWindow: LoomOverlayPanel {
     }
 
     public static func screenFrame(spanning rects: [CGRect], margin: CGFloat = 0, screens: [CGRect]? = nil) -> CGRect? {
-        OverlayFrame.onScreen(spanning: rects, margin: margin, screens: screens ?? LoomScreens.frames)
+        LoomOverlayFrame.onScreen(spanning: rects, margin: margin, screens: screens ?? LoomScreens.frames)
     }
 
     public static func beforeNextWait(_ body: @escaping () -> Void) {
@@ -118,22 +118,11 @@ extension LoomParabola {
                 begin: container.convertTime(CACurrentMediaTime(), from: nil), removeOnCompletion: false)
     }
 
-    @discardableResult
-    public static func animate(_ layer: CALayer, fromPoint: CGPoint, toPoint: CGPoint, in window: LoomHostWindow, completion: ((Bool) -> Void)? = nil, duration: Double = 0.2) -> LoomPresentationHost {
-        let overlay = LoomPresentationHost(frame: CGRect(origin: .zero, size: window.frame.size))
-        window.cover(with: overlay)
-        let from = overlay.convert(fromPoint, from: nil)
-        let to = overlay.convert(toPoint, from: nil)
-        layer.removeFromSuperlayer()
-        layer.frame.origin = CGPoint(x: to.x - layer.frame.width / 2, y: to.y - layer.frame.height / 2)
-        overlay.layer?.addSublayer(layer)
-        animate(layer, from: from, to: to, duration: duration) { [weak overlay] completed in
-            CATransaction.begin()
-            completion?(completed)
-            CATransaction.commit()
-            DispatchQueue.main.async { overlay?.removeFromSuperview() }
-        }
-        return overlay
+    static func finishOverlay(_ overlay: LoomPresentationHost?, completed: Bool, completion: ((Bool) -> Void)?) {
+        CATransaction.begin()
+        completion?(completed)
+        CATransaction.commit()
+        DispatchQueue.main.async { overlay?.removeFromSuperview() }
     }
 
     public static func animate(_ flying: CALayer, from: CGPoint, to: CGPoint, duration: Double, elevation: CGFloat = 50,

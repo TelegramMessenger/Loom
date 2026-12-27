@@ -1,7 +1,7 @@
 import Foundation
 import LoomCompiler
 import LoomCore
-#if !os(Android)
+#if !LOOM_ANDROID_DEMO
 import LoomUI
 #endif
 
@@ -37,7 +37,7 @@ extension Screen {
         public var nativeControls: Set<NodeKind> = []
         public var isFixture = false
         public var probe: Probe?
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         public var models: LoomModelAssetSource?
         public var sounds: LoomAudioAssetSource?
         #endif

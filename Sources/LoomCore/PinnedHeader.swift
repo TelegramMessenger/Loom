@@ -55,9 +55,9 @@ extension Element {
     var headerPin: (index: Int, dy: CGFloat)? {
         guard let headers = stickyRows, !headers.isEmpty, !isConcealed, let list = layoutParent,
               let window = RowWindow(self, in: .zero), window.scroll != nil, !window.horizontal, window.length.isFinite else { return nil }
-        let loopEnd = window.start(of: rowCount), end = stickyFixed ? max(loopEnd, list.frame.height - list.style.padding.vertical) : loopEnd
+        let loopEnd = totalHeight, end = stickyFixed ? max(loopEnd, list.frame.height - list.style.padding.vertical) : loopEnd
         guard window.top < end, let (index, y) = stickyHeader(top: window.top + stickyTopInset) else { return nil }
-        return (index, max(0, min(y, end - headerSpan(at: index).end) - window.start(of: index)))
+        return (index, max(0, min(y, end - headerSpan(at: index).end) - rowOffsets[index]))
     }
 
     public func stickyViews(in row: Element) -> [Element] {
@@ -105,10 +105,4 @@ extension Element {
     public func pinnedShift(of child: Element) -> CGFloat? { shift(of: child) { $0.pinnedRow } }
 
     public func headerShift(of child: Element) -> CGFloat? { shift(of: child) { $0.pinnedHeader } }
-
-    func isStickyRow(_ index: Int) -> Bool {
-        guard let headers = stickyRows else { return false }
-        let low = headers.prefixEnd { $0 < index }
-        return low < headers.count && headers[low] == index
-    }
 }

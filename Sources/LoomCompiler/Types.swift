@@ -279,30 +279,15 @@ extension Codegen {
             case let (.record(fields), .record(values)):
                 work.add(fields.count)
                 var found = Set<String>()
-                for (name, expr) in values {
-                    guard found.insert(name).inserted else { throw error("duplicate field \(name) on \(expected)", loc) }
-                    guard let type = fields[name] else { throw error("unknown field \(name) on \(expected)", loc) }
-                    try requireType(expr, type, scope: scope, loc: loc, depth: depth + 1)
-                }
-                if found.count != fields.count {
-                    let missing = fields.lazy.filter { name, fieldType in
-                        if case .optional = fieldType { return false }
-                        return !found.contains(name)
-                    }.map(\.key).min()
-                    if let missing { throw error("missing field \(missing) on \(expected)", loc) }
-                }
+                try checkRecordFields(values, fields, expected, scope, loc, depth, &found, rejectDuplicates: true)
+                try checkMissingFields(fields, found, expected, loc)
                 return
             case let (.record(fields), .call(name, arguments, _)) where mergesRecords(name, scope):
-                var found = Set<String>()
-                var allLiterals = true
+                var found = Set<String>(), allLiterals = true
                 work.add(fields.count)
                 for argument in arguments {
                     if case let .record(values) = argument {
-                        for (name, expr) in values {
-                            found.insert(name)
-                            guard let type = fields[name] else { throw error("unknown field \(name) on \(expected)", loc) }
-                            try requireType(expr, type, scope: scope, loc: loc, depth: depth + 1)
-                        }
+                        try checkRecordFields(values, fields, expected, scope, loc, depth, &found, rejectDuplicates: false)
                     } else {
                         allLiterals = false
                         let baseType = typeOf(argument, scope, depth: depth + 1)
@@ -311,13 +296,7 @@ extension Codegen {
                         }
                     }
                 }
-                if allLiterals && found.count != fields.count {
-                    let missing = fields.lazy.filter { name, fieldType in
-                        if case .optional = fieldType { return false }
-                        return !found.contains(name)
-                    }.map(\.key).min()
-                    if let missing { throw error("missing field \(missing) on \(expected)", loc) }
-                }
+                if allLiterals { try checkMissingFields(fields, found, expected, loc) }
                 return
             case let (.enumeration(cases), .enumCase(name, _)):
                 if name == TypeCompletion.marker, case let .named(type) = expected, let declared = file.types[type] {
@@ -331,6 +310,20 @@ extension Codegen {
         }
         let actual = typeOf(expression, scope)
         guard passes(actual, as: expected) else { throw error("expected \(expected), got \(actual.description(beside: expected))", loc) }
+    }
+
+    private func checkRecordFields(_ values: [(String, ExprAST)], _ fields: [String: LoomType], _ expected: LoomType, _ scope: Scope, _ loc: Location?, _ depth: Int, _ found: inout Set<String>, rejectDuplicates: Bool) throws {
+        for (name, expr) in values {
+            guard found.insert(name).inserted || !rejectDuplicates else { throw error("duplicate field \(name) on \(expected)", loc) }
+            guard let type = fields[name] else { throw error("unknown field \(name) on \(expected)", loc) }
+            try requireType(expr, type, scope: scope, loc: loc, depth: depth + 1)
+        }
+    }
+
+    private func checkMissingFields(_ fields: [String: LoomType], _ found: Set<String>, _ expected: LoomType, _ loc: Location?) throws {
+        if found.count != fields.count, let missing = fields.lazy.filter({ if case .optional = $1 { return false }; return !found.contains($0) }).map(\.key).min() {
+            throw error("missing field \(missing) on \(expected)", loc)
+        }
     }
 
     private func mergesRecords(_ name: String, _ scope: Scope) -> Bool {

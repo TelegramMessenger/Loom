@@ -150,4 +150,14 @@ public enum LoomLayerSnapshot {
         return layer.picture ?? layer.sublayers?.lazy.compactMap { image(of: $0, native: native) }.first
     }
 }
+
+extension LoomFlights {
+    static func defaultHost(_ window: LoomHostWindow) -> LoomFlightHost? { nil }
+}
+
+extension LoomView {
+    func flightSnapshot(of source: Element, local _: CGRect) -> LoomPixelImage? {
+        window.flatMap { surface.picture(of: source, scale: max(1, $0.backingScaleFactor)) }
+    }
+}
 #endif

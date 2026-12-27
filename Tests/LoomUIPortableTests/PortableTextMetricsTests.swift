@@ -8,7 +8,7 @@ final class PortableTextMetricsTests: XCTestCase {
     private final class WideShaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
             LoomEstimatedTextShaper().clusters(of: text, style: style).map {
-                LoomGlyphCluster(range: $0.range, advance: $0.advance * 2, rightToLeft: $0.rightToLeft)
+                LoomGlyphCluster(range: $0.range, advance: $0.advance * 2)
             }
         }
     }

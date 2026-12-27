@@ -7,18 +7,10 @@ import LoomCore
 import XCTest
 
 final class ControlImageTests: XCTestCase {
-    private final class Surface: LoomViewSurface {
-        let session: LoomLayoutSession
-        var inputCaptureHint: String?
+    private final class Surface: TestSurface, LoomViewSurface {
         var textFieldInset: CGFloat = 8
         var asked: [CGRect] = [], dragged: [(paths: [String], width: Int?, frame: CGRect?)] = []
 
-        init(_ request: LoomViewSurfaceRequest) {
-            session = LoomLayoutSession(document: request.document, state: request.state, measurer: ZeroTextMeasurer(), environment: request.environment,
-                                        libraries: request.context.libraries, trust: request.trust)
-        }
-
-        func wear(_ theme: LoomTheme) {}
         func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? {
             asked.append(area)
             return ControlImageTests.image(Int(area.width * scale), Int(area.height * scale), [0, 0, 200, 255])
@@ -69,6 +61,7 @@ final class ControlImageTests: XCTestCase {
             window.backingScaleFactor = scale
             let part = try XCTUnwrap(LoomModalMorph.controlImage(view, rect: CGRect(x: 40, y: 20, width: 60, height: 40)))
             XCTAssertEqual([part.width, part.height], [Int(60 * scale), Int(40 * scale)])
+            XCTAssertEqual(LoomModalMorph.controlImage(view, rect: CGRect(x: 40, y: 20, width: 60, height: 40), scale: 1)?.width, 60)
             XCTAssertEqual(try pixel(part, part.width - 1, part.height - 1), red)
         }
     }

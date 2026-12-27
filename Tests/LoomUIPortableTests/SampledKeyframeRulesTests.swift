@@ -21,9 +21,9 @@ final class SampledKeyframeRulesTests: XCTestCase {
 
     func testLimitsCutDurationDelayAndRepeats() {
         let k = keyframes { ($0.duration, $0.delay, $0.repeatCount) = (30, 20, .infinity) }
-        let cut = k.limited(duration: 10, repeats: 100)
+        let cut = LoomMotionLimits(duration: 10, repeats: 100).limited(k)
         XCTAssertEqual([cut.duration, cut.delay, Double(cut.repeatCount)], [10, 10, 100])
-        XCTAssertEqual(k.limited(duration: 600, repeats: .infinity), k)
+        XCTAssertEqual(LoomMotionLimits(duration: 600, repeats: .infinity).limited(k), k)
     }
 
     func testStepsFollowTheirTimesOrShareTheDuration() {

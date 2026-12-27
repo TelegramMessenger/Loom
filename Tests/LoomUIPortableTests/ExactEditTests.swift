@@ -2,15 +2,6 @@ import XCTest
 @testable import LoomCore
 
 final class ExactEditTests: XCTestCase {
-    private struct Random: RandomNumberGenerator {
-        var state: UInt64
-
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ (state >> 29)
-        }
-    }
-
     private struct Model: Equatable {
         var units: [UInt16]
         var marks: [Int]
@@ -103,7 +94,7 @@ final class ExactEditTests: XCTestCase {
         let words = ["The", "👍🏽", "👨‍👩‍👧", "🇫🇷", "🇫", "❤️", "مرحبا", "e\u{301}te\u{301}", "\u{301}", "\u{200D}", "\u{FE0F}", "🏽", "한국어", "\u{1112}\u{1161}\u{11AB}", "नमस्ते", "a\r\n", "\n", ""]
         for whole in [false, true] {
             for seed in 1...40 {
-                var random = Random(state: UInt64(seed) &* 7919)
+                var random = TextEditorSample.Random(state: UInt64(seed) &* 7919)
                 let start = words.shuffled(using: &random).joined(), text = NSMutableString(string: start), styled = marked(start, 0)
                 var model = Model(start, 0)
                 for step in 1...60 {

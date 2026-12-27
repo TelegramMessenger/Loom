@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -11,7 +10,7 @@ import XCTest
 final class PresentedWindowsTests: XCTestCase {
     private final class Pane: LoomHostView, PlacedPane {
         var placed: () -> Void = {}
-        func place(_ frame: CGRect, clip: CGRect, under covers: [CGRect], isReachable: Bool, in window: UInt32) { placed() }
+        func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { placed() }
         func unplace() {}
         func takeFocus(step: Int32) {}
     }
@@ -25,9 +24,9 @@ final class PresentedWindowsTests: XCTestCase {
 
     private let main = Window(size: CGSize(width: 300, height: 200))
     private var asked: [(UInt32, Bool?)] = []
-    private let turn = Desktop.turnFullScreen, retitle = Desktop.retitle, shield = Desktop.shield, signal = Desktop.signal, isWindowActive = Screen.isWindowActive
+    private let turn = Desktop.turnFullScreen, place = Desktop.placeWindow, retitle = Desktop.retitle, shield = Desktop.shield, signal = Desktop.signal, isWindowActive = Screen.isWindowActive
     private let presenter = PresentedWindows.shared
-    private let hooks = (Desktop.stayOnTop, Desktop.limit, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset)
+    private let hooks = (Desktop.stayOnTop, Desktop.limit, Desktop.reframeWindow, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset)
 
     override func setUpWithError() throws {
         DesktopStage.install(presenter: PresentedWindows.shared)
@@ -47,9 +46,9 @@ final class PresentedWindowsTests: XCTestCase {
         for id in Desktop.windows.keys where id != 0 { Desktop.windows[id] = nil }
         Desktop.window = Desktop.main
         Desktop.endDocuments()
-        Desktop.main.place = nil
-        (Desktop.turnFullScreen, Desktop.retitle, Desktop.shield, Desktop.signal, Screen.isWindowActive, LoomPresentedWindow.presenter) = (turn, retitle, shield, signal, isWindowActive, nil)
-        (Desktop.stayOnTop, Desktop.limit, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset) = hooks
+        (Desktop.main.place, Desktop.main.workArea) = (nil, .zero)
+        (Desktop.turnFullScreen, Desktop.placeWindow, Desktop.retitle, Desktop.shield, Desktop.signal, Screen.isWindowActive, LoomPresentedWindow.presenter) = (turn, place, retitle, shield, signal, isWindowActive, nil)
+        (Desktop.stayOnTop, Desktop.limit, Desktop.reframeWindow, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset) = hooks
     }
 
     private func window(_ source: String = #"Button("Add") { emit("add") }.id("add").frame(width: 100, height: 40)"#, onAdd: @escaping () -> Void = {}) throws -> Window {
@@ -58,6 +57,11 @@ final class PresentedWindowsTests: XCTestCase {
         view.onEmit = { _, _ in onAdd() }
         window.fill(with: view)
         return window
+    }
+
+    private func show(_ window: Window) throws -> HostWindow {
+        window.makeKeyAndOrderFront(nil)
+        return try XCTUnwrap(presenter.host(of: window))
     }
 
     private func draw(_ host: HostWindow, _ width: Float = 100, _ height: Float = 40) { host.perform { frame(width, height, 1, 1) } }
@@ -80,8 +84,7 @@ final class PresentedWindowsTests: XCTestCase {
                 }
             }
         }
-        window.makeKeyAndOrderFront(nil)
-        draw(try XCTUnwrap(presenter.host(of: window)))
+        draw(try show(window))
         window.makeFirstResponder(pane)
         XCTAssertTrue(pane.pageOffersKey("escape", modifiers: 32))
         XCTAssertTrue(pane.pageOffersKey("g", modifiers: 18))
@@ -98,8 +101,7 @@ final class PresentedWindowsTests: XCTestCase {
         var added = 0
         let window = try window { added += 1 }
         XCTAssertNil(presenter.host(of: window))
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         XCTAssertNotEqual(host.id, 0)
         XCTAssertTrue(Desktop.windows[host.id] === host)
         draw(host)
@@ -122,14 +124,12 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAHiddenWindowLeavesAndComesBack() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let first = try XCTUnwrap(presenter.host(of: window))
+        let first = try show(window)
         draw(first)
         window.orderOut(nil)
         XCTAssertNil(presenter.host(of: window))
         XCTAssertNil(first.stage)
-        window.makeKeyAndOrderFront(nil)
-        let second = try XCTUnwrap(presenter.host(of: window))
+        let second = try show(window)
         XCTAssertFalse(second === first)
         XCTAssertEqual(second.presented, window)
     }
@@ -146,8 +146,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testTheUserClosesAWindowOnlyIfItAgrees() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         window.closeInterceptor = { true }
         XCTAssertFalse(presenter.allowsClosing(host))
         XCTAssertNotNil(presenter.host(of: window))
@@ -161,14 +160,14 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAWindowThatAsksTheUserStaysUntilTheAnswer() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         window.closeInterceptor = { true }
         XCTAssertFalse(presenter.allowsClosing(host))
         XCTAssertFalse(presenter.allowsClosing(host))
         XCTAssertEqual(window.seen, ["shown"])
         window.closeInterceptor = nil
-        window.close()
+        XCTAssertFalse(presenter.hidesInTray(main), "there is no icon to come back from")
+        window.closeOrHide()
         XCTAssertEqual(window.seen, ["shown", "closing", "hidden"])
         XCTAssertNil(presenter.host(of: window))
         XCTAssertNil(host.stage)
@@ -179,8 +178,7 @@ final class PresentedWindowsTests: XCTestCase {
         var titles: [(UInt32, String)] = []
         let window = try window()
         window.title = "First"
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         Desktop.retitle = { titles.append((Desktop.window.id, $0)) }
         window.title = "Early"
         titles = []
@@ -194,8 +192,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAWindowThatTheSystemClosesHearsItOnce() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         closeBySystem(host)
         host.wasClosed?()
         XCTAssertEqual(window.seen, ["shown", "closing", "hidden"])
@@ -207,8 +204,7 @@ final class PresentedWindowsTests: XCTestCase {
         var shown: Window?
         let window = try window { shown?.close() }
         shown = window
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         draw(host)
         click(host)
         XCTAssertEqual(window.seen, ["shown", "closing", "hidden"])
@@ -221,8 +217,7 @@ final class PresentedWindowsTests: XCTestCase {
         try {
             let window = try window()
             released = window
-            window.makeKeyAndOrderFront(nil)
-            draw(try XCTUnwrap(presenter.host(of: window)))
+            draw(try show(window))
         }()
         XCTAssertNotNil(released)
         released?.close()
@@ -274,8 +269,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAWindowThatIsNotOpenYetIsProtectedByItsFirstFrameAndNoOtherWindowIs() throws {
         let window = try window(), asked = shields()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         window.setCaptureExclusion(CGRect(x: 0, y: 0, width: 10, height: 10))
         XCTAssertEqual(asked(), [])
         draw(host)
@@ -334,9 +328,10 @@ final class PresentedWindowsTests: XCTestCase {
     #endif
 
     func testAWindowKeepsItsStateWhileItIsHidden() throws {
-        var titles: [String] = []
+        var titles: [String] = [], places: [WindowPlace] = []
         let window = try window(), field = LoomHostView(frame: .zero)
         Desktop.retitle = { titles.append($0) }
+        (Desktop.placeWindow, Desktop.reframeWindow) = ({ places.append(WindowPlace($1)) }, { places.append(WindowPlace($1)) })
         window.makeKeyAndOrderFront(nil)
         weak var first = presenter.host(of: window)?.stage
         window.makeFirstResponder(field)
@@ -345,10 +340,10 @@ final class PresentedWindowsTests: XCTestCase {
         window.title = "Hidden"
         window.toggleFullScreen(nil)
         titles = []
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         draw(host)
         XCTAssertEqual(titles, ["Hidden"])
+        XCTAssertEqual(places, [WindowPlace(frame: .zero), WindowPlace(frame: .zero, state: .fullScreen)])
         host.moved(to: WindowPlace(frame: window.frame))
         XCTAssertTrue(window.isShownFullScreen)
         XCTAssertTrue(window.focusTarget === field)
@@ -361,8 +356,7 @@ final class PresentedWindowsTests: XCTestCase {
         Desktop.main.ended()
         Desktop.main.wasClosed?()
         XCTAssertFalse(main.isVisible)
-        main.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: main))
+        let host = try show(main)
         XCTAssertNotEqual(host.id, 0)
         draw(host, 300, 200)
         XCTAssertTrue(main.isKeyWindow)
@@ -513,8 +507,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testTheUserMovesAWindowAndTurnsItFullScreen() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         draw(host)
         host.moved(to: WindowPlace(frame: CGRect(x: 30, y: 40, width: 100, height: 40)))
         host.moved(to: WindowPlace(frame: CGRect(x: 30, y: 40, width: 100, height: 40), state: .fullScreen))
@@ -525,8 +518,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testThePointerIsFoundFromEveryWindowOnScreensOfDifferentHeight() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         draw(host)
         Desktop.main.stands(at: CGPoint(x: 100, y: 50))
         host.stands(at: CGPoint(x: 1920, y: -400))
@@ -540,8 +532,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAWindowThatFillsItsScreenStandsAtTheCornerItIsSeenAt() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window)), normal = CGRect(x: 230, y: 40, width: 100, height: 40)
+        let host = try show(window), normal = CGRect(x: 230, y: 40, width: 100, height: 40)
         draw(host)
         for state in [WindowPlace.State.maximized, .fullScreen] {
             host.stands(at: CGPoint(x: 230, y: 40))
@@ -554,6 +545,29 @@ final class PresentedWindowsTests: XCTestCase {
             host.stands(at: CGPoint(x: 230, y: 40))
             XCTAssertEqual(window.origin, CGPoint(x: 230, y: 40))
         }
+    }
+
+    func testEveryWindowFollowsTheScaleOfTheApp() throws {
+        let chat = try window(), picker = try window(), film = try window(), windows = [main, chat, picker, film]
+        var placed: [CGRect] = []
+        Desktop.reframeWindow = { placed.append(WindowPlace($1).frame) }
+        defer { LoomWindowScale.shared.setPercent(100) }
+        Desktop.main.workArea = .zero
+        XCTAssertNil(main.visibleScreenFrame)
+        (chat.origin, picker._canBecomeKey, film.isBorderless) = (CGPoint(x: 500, y: 400), false, true)
+        LoomWindowScale.shared.setPercent(200)
+        let screen = CGRect(x: 0, y: 40, width: 1920, height: 1040), half = CGRect(x: 480, y: 300, width: 960, height: 520)
+        Desktop.main.workArea = screen
+        for window in windows.dropFirst() {
+            window.orderFront(nil)
+            draw(try XCTUnwrap(presenter.host(of: window)))
+        }
+        XCTAssertEqual(windows.map { presenter.host(of: $0)?.interfaceScale }, [2, 2, 2, 1])
+        XCTAssertEqual(windows.map(\.visibleScreenFrame), [half, half, half, screen])
+        XCTAssertEqual(placed, [chat, picker, film].map(\.frame))
+        LoomWindowScale.shared.setPercent(0)
+        presenter.host(of: chat)?.workArea.size = CGSize(width: 2560, height: 1400)
+        XCTAssertEqual(windows.map { presenter.host(of: $0)?.interfaceScale }, [1.1, 1.5, 2, 1] as [CGFloat?])
     }
 
     func testTheMainWindowTurnsFullScreenOnce() {
@@ -584,7 +598,6 @@ final class PresentedWindowsTests: XCTestCase {
         func withdraw(_ window: LoomPresentedWindow) {}
         func place(_ window: LoomPresentedWindow, _ frame: CGRect) { frames.append(frame) }
         func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) {}
-        func setTitle(_ window: LoomPresentedWindow, _ title: String) {}
     }
 
     private static let wide = CGSize(width: 16, height: 9)
@@ -769,10 +782,10 @@ final class PresentedWindowsTests: XCTestCase {
     }
 
     func testAWindowWithoutABorderDrawsOnItsOwnAndLeavesWithTheMainOne() throws {
-        let (_, focused, _, _) = try film { $0.isBorderless = true }
+        let focused = try film { $0.isBorderless = true }.1, full = try film { $0.isBorderless = true; $0.toggleFullScreen(nil) }.1
         let (window, host, _, _) = try film { ($0.isBorderless, $0._canBecomeKey) = (true, false) }
         XCTAssertEqual([focused, host].map { $0.screen?.paintsBackground }, [false, false])
-        XCTAssertEqual([Desktop.main, focused, host].map(\.movesByBackground), [false, true, true])
+        XCTAssertEqual([Desktop.main, focused, host, full].map(\.movesByBackground), [false, true, true, false])
         LoomPresentedWindow.presenter = presenter
         Desktop.main.wasClosed?()
         XCTAssertFalse(window.isVisible)
@@ -818,4 +831,3 @@ final class PresentedWindowsTests: XCTestCase {
         }
     }
 }
-#endif

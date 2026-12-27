@@ -374,6 +374,10 @@ open class LoomScreenHost: LoomController {
     var trailingInset: CGFloat?
     public internal(set) weak var navigationBarSurface: LoomView?
     var mountedSlots = NavigationBarSlots()
+    #if LOOM_PORTABLE
+    var pageMotion: LoomFrameMotion? { didSet { oldValue.map(LoomHostMotion.stop); pageMotion.map(LoomHostMotion.play) } }
+    #endif
+    var pageOffset: CGFloat = 0
     var splitSlot: LoomSplitSlot?
     var slotInsets: (leading: CGFloat, trailing: CGFloat) = (0, 0)
     weak var tied: LoomScreenHost?
@@ -531,17 +535,13 @@ public extension LoomScreenHost {
                              absorbsHeaderOverflow: absorbsNavigationHeaderOverflow)
     }
 
-    var navigationBackLabel: String {
-        let back = localizedString("VoiceOver.Common.Back")
-        if let navigationBackTitle { return navigationBackTitle }
-        guard let navigation = navigationController, let index = navigation.stack.firstIndex(of: self), index > 0 else {
-            return back
-        }
-        let previous = navigation.stack[index - 1]
-        guard let title = NavigationBarPlan.backTitle((previous.isLoaded() ? previous.barTitle : nil) ?? previous.defaultBarTitle, identity: previous.className) else {
-            return back
-        }
-        return String(format: localizedString("VoiceOver.Common.BackTo"), title)
+    var navigationBackLabel: String { navigationBackTitle ?? backLabel(localizedString) }
+
+    internal func backLabel(_ text: (String) -> String) -> String {
+        guard let stack = navigationController?.stack, let index = stack.firstIndex(of: self), let previous = stack[..<index].last,
+              let title = NavigationBarPlan.backTitle((previous.isLoaded() ? previous.barTitle : nil) ?? previous.defaultBarTitle, identity: previous.className),
+              let label = VM.fill(text("VoiceOver.Common.BackTo"), [title]) else { return text("VoiceOver.Common.Back") }
+        return label
     }
 }
 

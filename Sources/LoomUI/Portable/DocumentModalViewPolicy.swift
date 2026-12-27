@@ -11,10 +11,6 @@ final class LoomDocumentModalImageStore<Image> {
 }
 
 enum LoomDocumentModalViewPolicy {
-    static func passesThrough(redirectsMouse: Bool, hitsChrome: Bool) -> Bool {
-        redirectsMouse && hitsChrome
-    }
-
     static func blocksScroll(redirectsMouse: Bool) -> Bool {
         !redirectsMouse
     }

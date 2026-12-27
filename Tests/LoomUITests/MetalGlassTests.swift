@@ -57,11 +57,7 @@ final class MetalGlassTests: XCTestCase {
         return (view, window)
     }
 
-    private func layer(_ view: LoomView, id: String) -> LoomLayer? {
-        var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found?.renderObject as? LoomLayer
-    }
+    private func layer(_ view: LoomView, id: String) -> LoomLayer? { view.runtime.root.descendant(id: id)?.renderObject as? LoomLayer }
 
     func testSegmentsThatLoseTheirGlassShowThePillOfTheirValue() throws {
         try requireGPU()
@@ -533,14 +529,7 @@ extension MetalGlassTests {
             LoomMetalGlassPipelines.forceFetchFree = fetchFree
             var now = 100.0
             LoomMetalGlass.clock = { now }
-            let source = """
-            state tab = 0
-            ZStack(alignment: .topLeading) {
-                Rect().fill("#FFFFFF").frame(width: 420, height: 160)
-                Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).id("seg")
-            }.frame(width: 420, height: 160)
-            """
-            let view = try loomView(source, width: 420, height: 160, encoded: true)
+            let view = try loomView(Self.segments, width: 420, height: 160, encoded: true)
             let window = makeWindow(view)
             defer { window.close() }
             view.updateNow()
@@ -559,16 +548,17 @@ extension MetalGlassTests {
         XCTAssertLessThanOrEqual(worst, 1)
     }
 
+    private static let segments = """
+    state tab = 0
+    ZStack(alignment: .topLeading) {
+        Rect().fill("#FFFFFF").frame(width: 420, height: 160)
+        Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).id("seg")
+    }.frame(width: 420, height: 160)
+    """
+
     func testNativeSegmentsDrawTheToolbarControlAndSelectOnRelease() throws {
         try requireGPU()
-        let source = """
-        state tab = 0
-        ZStack(alignment: .topLeading) {
-            Rect().fill("#FFFFFF").frame(width: 420, height: 160)
-            Segments(titles: ["One", "Two", "Three"], binding: $tab, glassSize: "xl").offset(x: 100, y: 40).id("seg")
-        }.frame(width: 420, height: 160)
-        """
-        let view = try loomView(source, width: 420, height: 160, encoded: true)
+        let view = try loomView(Self.segments, width: 420, height: 160, encoded: true)
         let window = makeWindow(view)
         view.updateNow()
         let seg = try XCTUnwrap(layer(view, id: "seg") as? SegmentsLayer)

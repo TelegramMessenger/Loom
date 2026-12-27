@@ -4,11 +4,11 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChartAccessTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 380)
+final class ChartAccessTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 380) }
 
     private func open(type: String = "line", chart: String = "") throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile("""
+        try super.open("""
         state days = [1704067200.0, 1704153600.0, 1704240000.0, 1704326400.0]
         state series = [
             ["id": "y0", "name": "Joined", "color": "#34C759", "values": [10.0, 50.0, 20.0, 30.0]],
@@ -21,9 +21,7 @@ final class ChartAccessTests: XCTestCase {
             ChartPreview(type: .\(type), series: series, x: days, range: $range, visible: $visible).fillWidth().frame(height: 48)
             ChartLegend(series: series, visible: $visible).fillWidth()
         }
-        """), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        """)
     }
 
     private func perform(_ screen: Screen, _ label: String, _ name: String) throws {

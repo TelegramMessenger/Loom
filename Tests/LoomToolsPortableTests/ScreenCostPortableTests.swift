@@ -10,12 +10,6 @@ final class ScreenCostPortableTests: XCTestCase {
         return directory
     }
 
-    private func write(_ name: String, _ text: String, in directory: URL) throws -> URL {
-        let file = directory.appendingPathComponent(name)
-        try Data(text.utf8).write(to: file)
-        return file
-    }
-
     private func badScreen() -> String {
         "List { Text(\"message\").blur(8).shadow(radius: 4) }\n"
     }

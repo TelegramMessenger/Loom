@@ -100,32 +100,34 @@ struct VorbisResidue {
         readMulti(&bits, all, &planes, heard, count, &kinds, &entries)
     }
 
+    @inline(__always)
+    private func decodeClasses(_ bits: inout VorbisBits, _ chooser: VorbisBook, _ kinds: inout [Int], row: Int, part: Int, limit: Int, parts: Int) -> Bool {
+        guard var choice = chooser.decode(&bits), choice < choices else { return false }
+        if classes <= 1 {
+            for place in part..<limit { kinds[row &+ place] = 0 }
+        } else if !classWords.isEmpty {
+            let base = choice &* classStep
+            for offset in 0..<(limit &- part) { kinds[row &+ part &+ offset] = Int(classWords[base &+ offset]) }
+        } else {
+            for place in (part..<(part &+ classStep)).reversed() {
+                if place < parts { kinds[row &+ place] = choice % classes }
+                choice /= classes
+            }
+        }
+        return true
+    }
+
     private func readSingle(_ bits: inout VorbisBits, _ all: [VorbisBook], _ plane: inout [Float], _ count: Int,
                             _ kinds: inout [Int], _ entries: inout [Int]) {
         let start = min(start, count), parts = (min(end, count) - start) / size
         guard parts > 0 else { return }
         let chooser = all[chooser], step = classStep
         if kinds.count < parts { kinds = [Int](repeating: 0, count: parts) }
-        let hasWords = !classWords.isEmpty
         for pass in 0..<passes {
             var part = 0
             while part < parts {
-                if pass == 0 {
-                    guard var choice = chooser.decode(&bits), choice < choices else { return }
-                    let limit = min(part &+ step, parts)
-                    if classes <= 1 {
-                        for place in part..<limit { kinds[place] = 0 }
-                    } else if hasWords {
-                        let base = choice &* step
-                        for offset in 0..<(limit &- part) { kinds[part &+ offset] = Int(classWords[base &+ offset]) }
-                    } else {
-                        for place in (part..<(part &+ step)).reversed() {
-                            if place < parts { kinds[place] = choice % classes }
-                            choice /= classes
-                        }
-                    }
-                }
                 let limit = min(part &+ step, parts)
+                if pass == 0, !decodeClasses(&bits, chooser, &kinds, row: 0, part: part, limit: limit, parts: parts) { return }
                 var p = part
                 while p < limit {
                     let bookIndex = bookTable[kinds[p] &* 8 &+ pass]
@@ -146,26 +148,13 @@ struct VorbisResidue {
         let chooser = all[chooser], step = classStep, chCount = channels.count
         let neededKinds = chCount &* parts
         if kinds.count < neededKinds { kinds = [Int](repeating: 0, count: neededKinds) }
-        let hasWords = !classWords.isEmpty
         for pass in 0..<passes {
             var part = 0
             while part < parts {
                 let limit = min(part &+ step, parts)
                 if pass == 0 {
                     for chIndex in 0..<chCount {
-                        guard var choice = chooser.decode(&bits), choice < choices else { return }
-                        let row = chIndex &* parts
-                        if classes <= 1 {
-                            for place in part..<limit { kinds[row &+ place] = 0 }
-                        } else if hasWords {
-                            let base = choice &* step
-                            for offset in 0..<(limit &- part) { kinds[row &+ part &+ offset] = Int(classWords[base &+ offset]) }
-                        } else {
-                            for place in (part..<(part &+ step)).reversed() {
-                                if place < parts { kinds[row &+ place] = choice % classes }
-                                choice /= classes
-                            }
-                        }
+                        guard decodeClasses(&bits, chooser, &kinds, row: chIndex &* parts, part: part, limit: limit, parts: parts) else { return }
                     }
                 }
                 var p = part

@@ -1,4 +1,4 @@
-#if !os(Android)
+#if !LOOM_ANDROID_DEMO
 import CLoomHost
 import Foundation
 import Loom2D

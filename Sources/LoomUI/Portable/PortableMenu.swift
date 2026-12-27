@@ -45,7 +45,7 @@ public final class LoomMenuPanel: LoomHostView {
         }
         materialView = self.backdrop == .blur ? LoomHostView(frame: .zero) : nil
         super.init(frame: CGRect(origin: .zero, size: content.frame.size))
-        (self.cornerRadius, masksToBounds, coversPanes) = (cornerRadius, false, true)
+        (self.cornerRadius, masksToBounds) = (cornerRadius, false)
         self.fill.backgroundColor = fill
         materialView?.backgroundColor = LoomColor.loomSRGB(red: look.ground, green: look.ground, blue: look.ground, alpha: 1)
         for part in [materialView, self.fill].compactMap({ $0 }) {
@@ -155,7 +155,6 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
     private let overlay = Overlay(frame: .zero)
     private weak var topPanel: LoomHostView?
     private weak var hovered: LoomMenuPanel?
-    private var isLeaving = false
     private static var leaving: [LoomMenuWindow] = []
 
     package init(over parent: LoomHostWindow?, dark: Bool) {
@@ -192,7 +191,6 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
     package func dismiss(over owner: LoomHostWindow?, animated: Bool) {
         overlay.userInteractionEnabled = false
         guard animated else { return finishDismissal() }
-        isLeaving = true
         Self.leaving.append(self)
         overlay.leave(after: LoomMenuPanel.dismissDuration) { [weak self] in self?.finishDismissal() }
     }
@@ -260,7 +258,10 @@ package struct LoomMenuScreen {
 }
 
 extension LoomHostWindow {
-    package var menuFrame: CGRect { LoomMenuScreen.flipped(frame) }
+    package var menuFrame: CGRect {
+        let page = (self as? LoomViewWindow)?.root.frame.origin ?? .zero
+        return LoomMenuScreen.flipped(frame.offsetBy(dx: page.x, dy: page.y))
+    }
     package var menuScreen: LoomMenuScreen? { LoomMenuScreen(visibleFrame: menuFrame, scale: backingScaleFactor) }
     package var fillsScreen: Bool { false }
     package func menuPoint(_ point: CGPoint) -> CGPoint { LoomMenuScreen.flipped(convertPoint(toScreen: point)) }

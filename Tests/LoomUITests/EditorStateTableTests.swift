@@ -6,12 +6,8 @@ import XCTest
 
 final class EditorStateTableTests: XCTestCase {
     private func withState(_ source: String, _ check: (LoomEditorView, LoomView, NSTableView) throws -> Void) throws {
-        let compile = LoomCompilation.compile
-        let compileWithModules = LoomCompilation.compileWithModules
-        defer {
-            LoomCompilation.compile = compile
-            LoomCompilation.compileWithModules = compileWithModules
-        }
+        let compilers = (LoomCompilation.compile, LoomCompilation.compileWithModules)
+        defer { (LoomCompilation.compile, LoomCompilation.compileWithModules) = compilers }
         LoomCompilation.useInProcessCompiler()
         let config = try editorConfiguration("State", source)
         let rect = NSRect(x: 0, y: 0, width: 1200, height: 900)

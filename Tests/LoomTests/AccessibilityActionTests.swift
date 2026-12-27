@@ -3,19 +3,10 @@ import LoomCompiler
 import XCTest
 
 final class AccessibilityActionTests: XCTestCase {
-    private func makeRuntime(_ source: String) throws -> LoomRuntime {
-        try LoomRuntime(document: LoomCompiler.compile(source))
-    }
-
-    private func root(_ source: String) throws -> Element {
-        try makeRuntime(source).root
-    }
+    private func makeRuntime(_ source: String) throws -> LoomRuntime { try loomRuntime(source) }
 
     private func element(_ id: String, in runtime: LoomRuntime) throws -> Element {
-        if runtime.root.style.id == id { return runtime.root }
-        var match: Element?
-        runtime.root.forEachDescendant { if $0.style.id == id { match = $0 } }
-        return try XCTUnwrap(match)
+        try XCTUnwrap(runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id))
     }
 
     func testNamedActionsKeepTheirIndexAndLeaveOutEmptyNames() throws {
@@ -173,6 +164,10 @@ final class AccessibilityActionTests: XCTestCase {
         XCTAssertFalse(try actions("Rect().onAccessibilityPress { }", interactive: false, trust: .untrusted).press)
         XCTAssertFalse(try actions("Rect().onAccessibilityPress { }.disabled(true)", interactive: true).press)
         XCTAssertTrue(try actions("Rect().onTap { }.onAccessibilityPress { }.disabled(true)", trust: .user).press)
+        let action = try root("Rect().onAccessibilityPress { }")
+        XCTAssertNotNil(action.accessibilityPressAction(trust: .app))
+        XCTAssertNil(action.accessibilityPressAction(trust: .user))
+        XCTAssertNil(action.accessibilityPressAction(trust: .untrusted))
         XCTAssertTrue(try actions("Text(\"[Terms](terms)\").markdown()", interactive: false, trust: .user, link: true).press)
         XCTAssertFalse(try actions("Text(\"[Terms](terms)\").markdown()", interactive: false).press)
         XCTAssertFalse(try actions("Text(\"[Terms](terms)\").markdown().disabled(true)", interactive: true, link: true).press)

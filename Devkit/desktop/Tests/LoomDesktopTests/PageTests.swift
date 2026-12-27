@@ -49,15 +49,6 @@ final class PageTests: DocumentsCase {
         return try XCTUnwrap(shown)
     }
 
-    private func pan(_ dx: Float, _ dy: Float = 0, at p: CGPoint = CGPoint(x: 240, y: 400)) {
-        if let clock = Desktop.screen?.clock, clock.uptime() != 0 {
-            clock.uptime = { 0 }
-            draw()
-        }
-        scroll(Float(p.x), Float(p.y), dx, dy, true)
-        draw(after: 0.01)
-    }
-
     private func lift() -> Bool {
         defer { draw() }
         return Desktop.stage?.endScroll(.ended) == true || Desktop.screen?.lift() == true
@@ -170,22 +161,16 @@ final class PageTests: DocumentsCase {
         XCTAssertTrue(isBack)
     }
 
-    private func capture(_ paint: @escaping () -> Void) throws -> URL {
-        let file = folder.appendingPathComponent("frame.png")
-        try paintedData(size) { _ in paint() }.write(to: file)
-        return file
-    }
-
     private func colors(after seconds: Double, at places: [CGFloat]) throws -> [[UInt8]] {
-        var step = seconds, read = false
-        let picture = try loom_image_open(capture {
+        var step = seconds
+        let picture = try paintedData(size) { _ in
             self.draw(after: step)
             step = 0
-        }.path), width = Int(size.width), count = width * Int(size.height) * 4
-        defer { loom_image_close(picture) }
-        var bgra = [UInt8](repeating: 0, count: count)
-        _ = try capture { if !read { read = loom_image_copy(picture, &bgra, count) } }
-        XCTAssertTrue(read)
+        }
+        let width = Int(size.width)
+        let bgra = try capturedPixels(picture, byteCount: width * Int(size.height) * 4) { read in
+            _ = try paintedData(size) { _ in read() }
+        }
         return places.map { Array(bgra[((400 * width + Int($0)) * 4)...].prefix(3)) }
     }
 
@@ -310,7 +295,7 @@ final class PageTests: DocumentsCase {
         """, options: ["--prelude", path("prelude")])
         XCTAssertEqual(page.actions.map { [$0["image"], $0["label"]] }, [[.string("icon.more"), .string("More")]])
         try tap("navigation.action.rightButton")
-        let level = try XCTUnwrap(Desktop.documents?.menu?.presenter.levels.first), panel = level.surface.panel, frame = panel.convert(panel.bounds, to: nil)
+        let level = try XCTUnwrap(Desktop.window.menu?.presenter.levels.first), panel = level.surface.panel, frame = panel.convert(panel.bounds, to: nil)
         let button = try place("navigation.action.rightButton")
         XCTAssertEqual(frame.minY, button.maxY, accuracy: 0.6)
         XCTAssertEqual(frame.maxX, button.maxX, accuracy: 0.6)
@@ -950,7 +935,7 @@ final class PageTests: DocumentsCase {
         let page = try search()
         try toggleSearch()
         XCTAssertTrue(page.isSearching)
-        _ = try capture {
+        _ = try paintedData(size) { _ in
             self.draw()
             guard let text = page.screen.elementFrame("total") else { return }
             for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }
@@ -968,7 +953,7 @@ final class PageTests: DocumentsCase {
         for selects in [false, true] {
             let page = try search("on key(name) { if name == \"search\" { searching = !searching } else { ui.pass() } }", pass: true)
             if selects {
-                _ = try capture {
+                _ = try paintedData(size) { _ in
                     self.draw()
                     guard let text = page.screen.elementFrame("total") else { return }
                     for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }

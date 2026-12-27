@@ -3,10 +3,13 @@ state volume = 40
 state name = "Ann"
 state taps = 0
 state tab = 0
+state sort = "new"
 state link = "none"
 state note = "Zoë 👨‍👩‍👧 says\none two three four five six seven eight nine ten eleven twelve\nשלום world"
 state code = "hunter2"
 state loading = false
+state liked = false
+state muted = false
 
 ScrollView {
     VStack(spacing: 12) {
@@ -19,9 +22,15 @@ ScrollView {
         HStack {
             Button { Text("Load") }.onTap { loading = true; after(1) { loading = false } }.busy(loading)
             Button { Text("Blink") }.onTap { loading = true; after(0.05) { loading = false } }
+            Button { Text("Like") }.accessibility("Like", role: "button", selected: liked).onTap { liked.toggle() }
+            Text("Mute").accessibility("Mute", role: "menuItem", selected: muted).onTap { muted.toggle() }
         }
         Segments(titles: ["Day", "Night"], binding: $tab)
-        Button { Text("Save") }.onTap { taps = taps + 1; emit("saved", taps) }
+        HStack {
+            Button { Text("Save") }.onTap { taps = taps + 1; emit("saved", taps) }
+            Button { Text("Newest") }.accessibility("Newest", role: "radioButton", value: sort == "new" ? "1" : "0").onTap { sort = "new" }
+            Button { Text("Oldest") }.accessibility("Oldest", role: "radioButton", value: sort == "old" ? "1" : "0").onTap { sort = "old" }
+        }
         Text("Read the [rules](https://example.com/rules)").markdown().textAlign(.trailing).fillWidth().onLink { link = url }
         Text("Nothing here").accessibility(role: "none")
         Text("state \(alerts) \(volume) \(taps) \(tab) \(link)")

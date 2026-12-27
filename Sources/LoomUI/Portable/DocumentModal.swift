@@ -202,6 +202,8 @@ public final class LoomDocumentModal: NSObject {
     public let isOverlay: Bool
     public let blocksContentInteraction: Bool
     public private(set) var isClosing = false
+    private var hasAppeared = false
+    private var coversWindow = false { didSet { if coversWindow != oldValue { stage.root.map { Self.refreshPlayback(in: $0) } } } }
     private var previousFocus: LoomFocusReturn?
     private weak var previousOwner: AnyObject?
     public var attachment: AnyObject?
@@ -348,7 +350,22 @@ public final class LoomDocumentModal: NSObject {
         }
     }
 
+    static func covers(_ view: LoomPlatformView) -> Bool {
+        stack.contains { $0.coversWindow && $0.rootView.view.lies(over: view) }
+    }
+
+    private static func refreshPlayback(in host: LoomHost) {
+        for view in host.childHosts { refreshPlayback(in: view) }
+        (host as? LoomView)?.refreshInlinePlayback()
+    }
+
+    private func updateCover() {
+        let inset = Self.host.inset(stage.window)
+        coversWindow = hasAppeared && !isClosing && stage.bounds.map { rootView.hides($0.insetBy(dx: inset, dy: inset)) } == true
+    }
+
     private func chromeUpdated() {
+        updateCover()
         guard let layOut = awaitedLayout else { return }
         if !rootView.loomView.hasPendingUpdate { awaitedLayout = nil }
         layOut()
@@ -493,6 +510,7 @@ public final class LoomDocumentModal: NSObject {
     }
 
     private func unregister(animated: Bool) {
+        coversWindow = false
         Self.syncBackdrops(among: Self.presented, in: stage.window, changing: self, closing: true, animated: animated)
         Self.stack.remove(self)
         if isClosing, activeModal != nil { returnFocus() }
@@ -606,7 +624,13 @@ public final class LoomDocumentModal: NSObject {
             background.play("present", [body, layerMotion.map(Value.double) ?? .null], moving: [.chrome, .box]) { [weak self] in
                 guard let self, LoomDocumentModalCandidatePolicy.shouldDeliverDidAppear(isClosing: self.isClosing) else { return }
                 self.content?.modalDidAppear(true)
+                self.hasAppeared = true
+                self.updateCover()
             }
+        }
+        if !animated {
+            hasAppeared = true
+            updateCover()
         }
         switch LoomDocumentModalCandidatePolicy.postMorphHold(morphStarted: morph != nil, hasSourceView: morphSourceView != nil, hasRegionHold: sourceRegion?.onHold != nil) {
         case .sourceView:

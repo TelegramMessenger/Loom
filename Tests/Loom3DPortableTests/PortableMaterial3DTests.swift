@@ -31,10 +31,7 @@ final class PortableMaterial3DTests: XCTestCase {
         return driver
     }
 
-    private func pixel(_ driver: SceneDriver3D, _ x: Int, _ y: Int) -> SIMD4<UInt8> {
-        let at = (y * driver.width + x) * 4
-        return SIMD4(driver.pixels[at], driver.pixels[at + 1], driver.pixels[at + 2], driver.pixels[at + 3])
-    }
+    private func pixel(_ driver: SceneDriver3D, _ x: Int, _ y: Int) -> SIMD4<UInt8> { driver.pixel(x, y) }
 
     func testLoomShaderMaterialsShadeCustomGeometryOnTheCPUAtEveryTrust() throws {
         for trust in [LoomTrust.untrusted, .user, .app] {

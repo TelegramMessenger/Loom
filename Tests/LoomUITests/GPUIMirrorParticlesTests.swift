@@ -89,14 +89,18 @@ final class GPUIMirrorParticlesTests: XCTestCase {
         return root
     }
 
-    func testTheMirrorRestsOnceAStoppedEmitterIsEmptyAndWakesWhenItStartsAgain() throws {
+    private func speckles(rate: Float = 20, lifetime: Float = 1) throws -> (LoomEmitterLayer, CAEmitterCell, CALayer) {
         let emitter = LoomEmitterLayer()
         let cell = CAEmitterCell()
         cell.contents = try speckle()
-        cell.birthRate = 20
-        cell.lifetime = 1
+        cell.birthRate = rate
+        cell.lifetime = lifetime
         emitter.emitterCells = [cell]
-        let root = flipped(emitter)
+        return (emitter, cell, flipped(emitter))
+    }
+
+    func testTheMirrorRestsOnceAStoppedEmitterIsEmptyAndWakesWhenItStartsAgain() throws {
+        let (emitter, cell, root) = try speckles()
         let mirror = GPUIMirror()
         var time = 0.0
         func frame() -> GPUIMirrorFrame {
@@ -131,13 +135,7 @@ final class GPUIMirrorParticlesTests: XCTestCase {
     }
 
     func testAnEmitterThatStartsWhileHiddenIsDrawnOnceItShows() throws {
-        let emitter = LoomEmitterLayer()
-        let cell = CAEmitterCell()
-        cell.contents = try speckle()
-        cell.birthRate = 20
-        cell.lifetime = 1
-        emitter.emitterCells = [cell]
-        let root = flipped(emitter)
+        let (emitter, cell, root) = try speckles()
         let mirror = GPUIMirror()
         var time = 0.0
         func frame() -> GPUIMirrorFrame {
@@ -159,14 +157,8 @@ final class GPUIMirrorParticlesTests: XCTestCase {
     }
 
     func testEveryBurstIsDrawnWhileTheBirthRateStaysAtZero() throws {
-        let emitter = LoomEmitterLayer()
-        let cell = CAEmitterCell()
-        cell.contents = try speckle()
-        cell.birthRate = 200
-        cell.lifetime = 0.2
+        let (emitter, _, root) = try speckles(rate: 200, lifetime: 0.2)
         emitter.birthRate = 0
-        emitter.emitterCells = [cell]
-        let root = flipped(emitter)
         let window = makeWindow(frame: root.bounds)
         let view = NSView(frame: root.bounds)
         view.wantsLayer = true

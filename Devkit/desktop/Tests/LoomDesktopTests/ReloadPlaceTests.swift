@@ -13,7 +13,6 @@ final class ReloadPlaceTests: XCTestCase {
     private var window: LoomViewWindow!
     private var stage: DesktopStage!
     private var view: LoomView!
-    private var drew = false
 
     private static func source(title: String = "Name", field: Bool = true, rows: String = "range(200) key i") -> String {
         let key = rows.components(separatedBy: " key ").last ?? "i"
@@ -32,14 +31,13 @@ final class ReloadPlaceTests: XCTestCase {
         super.setUp()
         prepareDesktopText()
         DesktopStage.install()
-        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         Screen.isWindowActive = { true }
     }
 
     override func tearDown() {
         (window, stage, view) = (nil, nil, nil)
         Desktop.leaveStage()
-        Desktop.drawsFrames = drew
         LoomHostMotion.now = { LoomHostClock.now }
         LoomHostMotion.onNeedsFrame = nil
         Screen.isWindowActive = loom_host_active
@@ -56,8 +54,7 @@ final class ReloadPlaceTests: XCTestCase {
 
     private func draw() {
         for _ in 0..<3 {
-            stage.arrange(in: size, scale: 1, time: 0)
-            stage.screen.frame(size, scale: 1, time: 0)
+            stage.draw(in: size)
         }
     }
 

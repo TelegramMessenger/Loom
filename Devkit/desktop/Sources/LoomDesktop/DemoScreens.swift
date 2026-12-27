@@ -5,7 +5,7 @@ import LoomRenderer
 enum DemoScreens {
     static func list(_ base: URL) throws -> [(title: String, file: URL)] {
         var screens: [(title: String, file: URL)] = [("Welcome", base.appendingPathComponent("demo/welcome.loom")), ("Text input", base.appendingPathComponent("demo/input.loom")), ("Liquid Glass", base.appendingPathComponent("demo/glass.loom"))]
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         screens += [("Modals and popovers", base.appendingPathComponent("demo/cards.loom")), ("Pages", base.appendingPathComponent("demo/pages.loom")), ("Sections", base.appendingPathComponent("demo/sections.loom"))]
         #endif
         if FileManager.default.fileExists(atPath: base.appendingPathComponent("assets/prelude/prelude.loom").path) {

@@ -48,10 +48,8 @@ final class KLoopRun {
     let limit: Int
     let start: Int
 
-    var undo: [KUndo] { log.undo }
     var dirty: [Int32] { log.dirty }
     var changed: Bool { log.changed }
-    var started: Bool { log.started }
 
     init(limit: Int, start: Int) {
         self.limit = limit
@@ -323,70 +321,6 @@ enum KLoopStore {
         return true
     }
 
-    @available(macOS 10.14.4, *)
-    @inline(never)
-    static func recordInto(_ target: inout Value, _ shape: LoomShape, _ n: Int, _ start: Int, _ operands: [Int32], _ s: borrowing KRegisterBuffer<KS>, _ v: borrowing KRegisterBuffer<Value>, _ k: Int, _ log: inout KLog, slot: Int32 = -1) -> Bool {
-        var old = Value.null
-        swap(&old, &target)
-        guard case var .record(rec) = old else {
-            target = old
-            return false
-        }
-        old = .null
-        guard rec.shape === shape || (rec.shape.id != UInt32.max && rec.shape.id == shape.id), rec.count == n, rec.values.count == n, start >= 0, start + n <= operands.count else {
-            target = .record(rec)
-            return false
-        }
-        var changed = false
-        var j = 0
-        while j < n {
-            let o = operands[start + j]
-            if o < 0 {
-                let x = s[Int(-1 - o)]
-                if !KLoopStore.same(rec.values[j], x) {
-                    log.undo.append(KUndo(slot: slot, index: k, field: j, old: rec.values[j]))
-                    rec.putValue(x.value, at: j)
-                    changed = true
-                }
-            } else {
-                let x = v[Int(o)]
-                if rec.values[j] != x {
-                    log.undo.append(KUndo(slot: slot, index: k, field: j, old: rec.values[j]))
-                    rec.putValue(x, at: j)
-                    changed = true
-                }
-            }
-            j += 1
-        }
-        if changed {
-            if slot < 0 { log.changed = true } else { log.touch(slot) }
-        }
-        target = .record(rec)
-        return true
-    }
-
-    @available(macOS 10.14.4, *)
-    @inline(never)
-    static func storeRecord(_ slots: inout [Value], _ slot: Int32, _ key: Value, _ shape: LoomShape, _ n: Int, _ start: Int, _ operands: [Int32], _ s: borrowing KRegisterBuffer<KS>, _ v: borrowing KRegisterBuffer<Value>, _ log: inout KLog) -> Bool? {
-        let p = Int(slot)
-        guard p >= 0, p < slots.count, case .list = slots[p] else { return false }
-        guard let k = key.asInt else { return true }
-        var whole = Value.null
-        swap(&whole, &slots[p])
-        guard case var .list(l) = whole else {
-            slots[p] = whole
-            return false
-        }
-        whole = .null
-        guard k >= 0, k < l.count else {
-            slots[p] = .list(l)
-            return true
-        }
-        let done = KLoopStore.recordInto(&l[k], shape, n, start, operands, s, v, k, &log, slot: slot)
-        slots[p] = .list(l)
-        return done ? true : nil
-    }
-
     @inline(__always)
     static func same(_ v: Value, _ x: KS) -> Bool {
         switch x.tag {
@@ -456,31 +390,19 @@ extension Kernel {
         let completed = execute(&regs, &f, &st)
         f.locals = .empty
         swap(&f.slots, &slots)
-        if completed {
-            for h in loop.homes {
-                let at = Int(h.local)
-                guard at >= 0, at < locals.count, h.reg >= 0, Int(h.reg) < (h.scalar ? regs.s.count : regs.v.count) else { continue }
-                if h.scalar {
-                    locals[at] = regs.s[Int(h.reg)].value
-                } else {
-                    var x = Value.null
-                    swap(&x, &regs.v[Int(h.reg)])
-                    locals[at] = x
-                }
-            }
-        } else if f.log.started {
+        if !completed, f.log.started {
             for u in f.log.undo.reversed() { KLoopStore.revert(&slots, u) }
             f.log.undo.removeAll()
-            for h in loop.homes where h.live {
-                let at = Int(h.local)
-                guard at >= 0, at < locals.count, h.shadow >= 0, Int(h.shadow) < (h.scalar ? regs.s.count : regs.v.count) else { continue }
-                if h.scalar {
-                    locals[at] = regs.s[Int(h.shadow)].value
-                } else {
-                    var x = Value.null
-                    swap(&x, &regs.v[Int(h.shadow)])
-                    locals[at] = x
-                }
+        }
+        for h in loop.homes where completed || f.log.started && h.live {
+            let at = Int(h.local), reg = Int(completed ? h.reg : h.shadow)
+            guard at >= 0, at < locals.count, reg >= 0, reg < (h.scalar ? regs.s.count : regs.v.count) else { continue }
+            if h.scalar {
+                locals[at] = regs.s[reg].value
+            } else {
+                var x = Value.null
+                swap(&x, &regs.v[reg])
+                locals[at] = x
             }
         }
         swap(&f.log, &r.log)

@@ -98,4 +98,19 @@ final class ScrollIndicatorsTests: VisibleWindowTestCase {
         view.updateNow()
         XCTAssertTrue(layer.showsIndicator)
     }
+
+    func testHitZoneRespectsScrollerInsetsAndWideSkin() throws {
+        let saved = LoomScrollIndicator.style
+        defer { LoomScrollIndicator.style = saved }
+        LoomScrollIndicator.style = .init(width: 14, radius: 2, inset: 4, day: nil, night: nil, hoverWidth: 16)
+        let (view, window) = try make("")
+        defer { window.close() }
+        view.scrollerInsets = NSEdgeInsets(top: 40, left: 0, bottom: 50, right: 0)
+        view.updateNow()
+        let layer = try XCTUnwrap(view.firstScroll()?.renderObject as? ScrollLayer)
+        view.layerScrollMotion.hover(at: CGPoint(x: 295, y: 15))
+        XCTAssertTrue(!layer.indicatorExpanded && !view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 295, y: 370)))
+        view.layerScrollMotion.hover(at: CGPoint(x: 282, y: 100))
+        XCTAssertTrue(layer.indicatorExpanded && view.layerScrollMotion.scrollerMouseDown(at: CGPoint(x: 282, y: 100)))
+    }
 }

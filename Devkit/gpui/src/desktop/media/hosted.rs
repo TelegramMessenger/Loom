@@ -53,12 +53,20 @@ pub fn show_page(id: u32, (width, height): (u32, u32), bgra: Vec<u8>) -> bool {
     show(id, width, height, bgra)
 }
 
+pub fn show_snapshot(id: u32, width: u32, height: u32, rgba: Vec<u8>) -> bool {
+    width <= MAX_SIDE && height <= MAX_SIDE && Pixmap::from_rgba(width, height, rgba).is_some_and(|pixels| install(id, pixels))
+}
+
 fn show(id: u32, width: u32, height: u32, bgra: Vec<u8>) -> bool {
+    Pixmap::from_bgra(width, height, bgra).is_some_and(|pixels| install(id, pixels))
+}
+
+fn install(id: u32, pixels: Pixmap) -> bool {
+    let (width, height) = (pixels.width, pixels.height);
     STORE.with_borrow_mut(|s| {
         let Some(media) = hosted(&mut s.items, id) else { return false };
         let Some(ticket) = s.last_ticket.checked_add(1) else { return false };
-        let shares = media.tick == 0 && bgra.len() > SHARED_MIN_BYTES;
-        let Some(pixels) = Pixmap::from_bgra(width, height, bgra) else { return false };
+        let shares = media.tick == 0 && pixels.bytes().len() > SHARED_MIN_BYTES;
         s.last_ticket = ticket;
         media.host_ticket = ticket;
         media.size = (width, height);

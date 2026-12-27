@@ -215,12 +215,13 @@ extension AsciiPipelines {
     static float3 shiftHue(float3 lab, float k) {
         if (k <= 0.0) { return lab; }
         float t = clamp((lab.x - 0.5) * 2.4, -1.0, 1.0);
-        float c = length(lab.yz) + abs(t) * k * 0.025;
+        float own = length(lab.yz), gray = max(0.0, 1.0 - own * 500.0);
+        float c = own + abs(t) * k * 0.025;
         float h = atan2(lab.z, lab.y);
         float target = t > 0.0 ? 1.4835 : 4.6251;
         float d = target - h;
         d -= 6.2831853 * floor((d + 3.1415927) / 6.2831853);
-        h += d * abs(t) * k * 0.55;
+        h += d * max(gray, abs(t) * k * 0.55);
         return float3(lab.x, c * cos(h), c * sin(h));
     }
 
