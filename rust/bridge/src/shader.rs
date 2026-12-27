@@ -339,14 +339,14 @@ pub(crate) fn layer(width: usize, height: usize) -> LoomBridgeAnswer {
     keep(|_| 0, || PlacedLayer::new(width, height).map(Mutex::new))
 }
 
-pub(crate) fn tiles(id: u64, visit: impl FnMut(usize, usize, &[[f32; 4]])) -> bool {
+pub(crate) fn tiles(id: u64, visit: impl FnMut(usize, [f32; 4])) -> bool {
     let Some(layer) = find::<Layer>(id) else {
         return false;
     };
     let Ok(layer) = layer.try_lock() else {
         return false;
     };
-    layer.for_each_tile(visit);
+    layer.for_each_pixel(visit);
     true
 }
 

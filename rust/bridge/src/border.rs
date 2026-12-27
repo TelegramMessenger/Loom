@@ -1266,28 +1266,28 @@ extern "C" fn loom_radial_frames(
     })
 }
 
-type Sample = unsafe extern "C" fn(*mut std::ffi::c_void, u32, f32, f32, bool, f32, *mut f32);
+#[repr(C)]
+struct ShaderColor(f32, f32, f32, f32);
+
+type Sample = extern "C" fn(u64, u32, f32, f32, bool, f32) -> ShaderColor;
 
 fn sampler(
     sample: Option<Sample>,
-    context: *mut std::ffi::c_void,
+    context: u64,
 ) -> impl FnMut(loom_shader_program::Image, [f32; 2], Option<f32>) -> [f32; 4] {
     move |image, uv, level| {
-        let mut pixel = [0.; 4];
-        if let Some(sample) = sample.filter(|_| !context.is_null()) {
-            unsafe {
-                sample(
-                    context,
-                    image as u32,
-                    uv[0],
-                    uv[1],
-                    level.is_some(),
-                    level.unwrap_or_default(),
-                    pixel.as_mut_ptr(),
-                )
-            }
-        }
-        pixel
+        let Some(sample) = sample else {
+            return [0.; 4];
+        };
+        let ShaderColor(r, g, b, a) = sample(
+            context,
+            image as u32,
+            uv[0],
+            uv[1],
+            level.is_some(),
+            level.unwrap_or_default(),
+        );
+        [r, g, b, a]
     }
 }
 
@@ -1354,7 +1354,7 @@ extern "C" fn loom_shader_run(
     out: *mut f32,
     length: usize,
     sample: Option<Sample>,
-    context: *mut std::ffi::c_void,
+    context: u64,
 ) -> u32 {
     guard(FAILED, || {
         if length != 16 {
@@ -1377,7 +1377,7 @@ extern "C" fn loom_shader_draw(
     length: usize,
     budget: f64,
     sample: Option<Sample>,
-    context: *mut std::ffi::c_void,
+    context: u64,
 ) -> u32 {
     guard(FAILED, || {
         if length > 4 * shader::MAX_PIXELS {
@@ -1407,20 +1407,14 @@ extern "C" fn loom_shader_allocated(id: u64) -> usize {
     guard(0, || shader::allocated(id).unwrap_or_default())
 }
 
-type Tile = unsafe extern "C" fn(*mut std::ffi::c_void, usize, usize, *const f32, usize);
+type Visit = extern "C" fn(u64, usize, ShaderColor);
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_shader_tiles(
-    id: u64,
-    visit: Option<Tile>,
-    context: *mut std::ffi::c_void,
-) -> bool {
+extern "C" fn loom_shader_tiles(id: u64, visit: Option<Visit>, context: u64) -> bool {
     guard(false, || {
-        let Some(visit) = visit.filter(|_| !context.is_null()) else {
-            return false;
-        };
-        shader::tiles(id, |start, width, data| unsafe {
-            visit(context, start, width, data.as_ptr().cast(), data.len())
+        let Some(visit) = visit else { return false };
+        shader::tiles(id, |at, [r, g, b, a]| {
+            visit(context, at, ShaderColor(r, g, b, a))
         })
     })
 }
@@ -1497,7 +1491,7 @@ extern "C" fn loom_shader_sprites(
     out: *mut f32,
     floats: usize,
     sample: Option<Sample>,
-    context: *mut std::ffi::c_void,
+    context: u64,
 ) -> u32 {
     guard(FAILED, || {
         let job = shader::Sprites {
@@ -1549,7 +1543,7 @@ extern "C" fn loom_shader_records(
     out: *mut f32,
     floats: usize,
     sample: Option<Sample>,
-    context: *mut std::ffi::c_void,
+    context: u64,
 ) -> u32 {
     guard(FAILED, || {
         if count > 33 || length > 20 * 16384 || floats > 4 * shader::MAX_PIXELS {
@@ -1707,7 +1701,7 @@ mod tests {
                 pixels.len(),
                 budget,
                 None,
-                null_mut(),
+                0,
             )
         };
         assert_eq!(draw(0, 1000.), REFUSED);

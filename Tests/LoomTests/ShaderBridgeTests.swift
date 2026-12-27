@@ -3,6 +3,14 @@ import LoomCompiler
 import XCTest
 
 final class ShaderBridgeTests: XCTestCase {
+    func testSamplerMayRunAnotherMachine() throws {
+        let program = try LoomShaderLanguage.compile("LOOM_FILL(s) { return inputs.sample0(position); }", name: "s")
+        let outer = try LoomShaderMachine(program), inner = try LoomShaderMachine(program)
+        inner.sampler = { _, _, _ in SIMD4(1, 2, 3, 4) }
+        outer.sampler = { _, _, _ in inner.run() }
+        XCTAssertEqual(outer.run(), SIMD4(1, 2, 3, 4))
+    }
+
     func testFrameUsesEveryPixelAndRejectsOverBudgetWork() throws {
         let source = "LOOM_FILL(s) { return half4(position, u.time, u.args[0].x); }"
         let program = try LoomShaderLanguage.compile(source, name: "s")
