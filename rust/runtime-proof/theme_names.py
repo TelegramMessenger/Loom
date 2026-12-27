@@ -27,7 +27,7 @@ def names(stream, steps):
     for _ in range(steps):
         packet(stream)
         projection = packet(stream)
-        encoded.update(re.findall(rb"\tpaint\.image\ts([^\n]*)", projection))
+        encoded.update(re.findall(rb"\tpaint\.(?:image|checkmark)\ts([^\n]*)", projection))
     if stream.read(1):
         raise ValueError("unexpected projection after last step")
     for token in encoded:

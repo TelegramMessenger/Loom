@@ -78,6 +78,7 @@ impl RubberBand {
         }
     }
 
+    #[inline]
     pub fn position(&self) -> f64 {
         self.position
     }
@@ -114,6 +115,7 @@ impl RubberBand {
         self.overflow = 0.0;
     }
 
+    #[inline]
     pub fn synchronize(&mut self, origin: f64, geometry: BandGeometry, delta: [f64; 2], velocity: f64) -> bool {
         self.set_position(origin);
         self.geometry = geometry;
@@ -124,6 +126,7 @@ impl RubberBand {
         true
     }
 
+    #[inline]
     pub fn add_delta(&mut self, delta: f64, velocity: f64) {
         let mut moved = delta + 0.0 + self.overflow;
         self.overflow = 0.0;

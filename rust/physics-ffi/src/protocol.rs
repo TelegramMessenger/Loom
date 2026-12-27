@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use loom_physics::Kernels;
@@ -219,6 +220,7 @@ fn decode_handle(handle: u64) -> Option<(u32, usize)> {
 struct WorldSession {
     world: World,
     last_out: Vec<u8>,
+    step_records: Option<Range<usize>>,
 }
 
 struct DeformableSession {
@@ -1313,6 +1315,7 @@ pub fn world_create(input: &[u8], kernels: Kernels) -> Result<u64, i32> {
     world.solver_ws.kernels = kernels;
     let session = WorldSession {
         world,
+        step_records: None,
         last_out: Vec::new(),
     };
     let mut table = worlds().lock().map_err(|_| LOOM_PHYSICS_ERR_PANIC)?;
@@ -1658,11 +1661,41 @@ pub fn world_exec_decoded(
     let Ok(mut session) = session_arc.lock() else {
         return LOOM_PHYSICS_ERR_PANIC;
     };
-    let WorldSession { world, last_out } = &mut *session;
-    last_out.clear();
+    let WorldSession {
+        world,
+        last_out,
+        step_records,
+    } = &mut *session;
+    let previous = step_records.take();
+    let mut overlap_buf = Vec::new();
     let mut w = Writer::new(last_out);
-    w.u32(cmds.len() as u32);
-    let mut overlap_buf: Vec<i32> = Vec::new();
+    let count = cmds.len();
+    if let [edits @ .., WorldCommand::Step {
+        dt,
+        substeps,
+        snapshot_flags: SNAP_ALL,
+    }] = cmds.as_slice()
+        && edits.iter().all(|cmd| edited_body(cmd).is_some())
+    {
+        let (dt, substeps) = (*dt, *substeps);
+        for cmd in cmds.into_iter().take(count - 1) {
+            let body = edited_body(&cmd);
+            execute_world_cmd(world, cmd, &mut overlap_buf, &mut w);
+            if let (Some(range), Some(id)) = (&previous, body)
+                && world.is_valid(id)
+                && !world.is_awake(id)
+            {
+                update_body(world, &mut w.buf[range.clone()], id);
+            }
+        }
+        let before = world.step_count;
+        world.step(dt, substeps);
+        let reusable = previous.filter(|_| world.step_count != before);
+        *step_records = Some(write_step_snapshot(world, reusable, count, &mut w));
+        return emit(last_out);
+    }
+    w.buf.clear();
+    w.u32(count as u32);
     for cmd in cmds {
         execute_world_cmd(world, cmd, &mut overlap_buf, &mut w);
     }
@@ -2333,7 +2366,82 @@ fn apply_heightfield_update(world: &World, shapes: &[i32], update: HeightfieldUp
     }
 }
 
+const USER_DATA_OFFSET: usize = 1 + 37 * 4;
+const BODY_BYTES: usize = USER_DATA_OFFSET + 8;
+
+fn edited_body(cmd: &WorldCommand) -> Option<i32> {
+    use WorldCommand::*;
+    match *cmd {
+        SetMass { body, .. }
+        | SetTransform { body, .. }
+        | SetLinearVelocity { body, .. }
+        | SetAngularVelocity { body, .. }
+        | ApplyLinearImpulse { body, .. }
+        | ApplyAngularImpulse { body, .. }
+        | ApplyForce { body, .. }
+        | ApplyTorque { body, .. }
+        | Wake(body)
+        | Sleep(body) => Some(body),
+        _ => None,
+    }
+}
+
+fn write_step_snapshot(
+    world: &World,
+    previous: Option<Range<usize>>,
+    count: usize,
+    w: &mut Writer<'_>,
+) -> Range<usize> {
+    w.buf.truncate(previous.as_ref().map_or(0, |r| r.end));
+    let end = w.buf.len();
+    w.u32(count as u32);
+    write_snapshot_header(world, SNAP_ALL, w);
+    let start = w.buf.len() - end;
+    w.buf.copy_within(end.., 0);
+    if previous.is_some_and(|r| r.start == start) {
+        w.buf.truncate(end);
+        if !world.awake.is_empty() {
+            update_bodies(world, &mut w.buf[start..]);
+        }
+    } else {
+        w.buf.truncate(start);
+        write_records(world, SNAP_ALL, w);
+    }
+    let records = start..w.buf.len();
+    write_snapshot_tail(world, SNAP_ALL, w);
+    records
+}
+
+fn update_bodies(world: &World, records: &mut [u8]) {
+    let contacts = world.solved_contacts.iter().map(|&id| {
+        let c = &world.contacts[id as usize];
+        [c.body_a, c.body_b]
+    });
+    let joints = world.joint_ws.active_joints.iter().map(|&id| {
+        let j = &world.joints[id as usize];
+        [j.body_a, j.body_b]
+    });
+    let sleeping = contacts.chain(joints).flatten().filter(|&id| {
+        !world.is_awake(id) && world.sims[id as usize].is_dynamic()
+    });
+    for body in world.awake.iter().copied().chain(sleeping) {
+        update_body(world, records, body);
+    }
+}
+
+fn update_body(world: &World, records: &mut [u8], body: i32) {
+    let i = body as usize;
+    let offset = i * BODY_BYTES;
+    records[offset..offset + BODY_BYTES].copy_from_slice(&body_record(world, i));
+}
+
 fn write_world_snapshot(world: &World, flags: u32, w: &mut Writer<'_>) {
+    write_snapshot_header(world, flags, w);
+    write_records(world, flags, w);
+    write_snapshot_tail(world, flags, w);
+}
+
+fn write_snapshot_header(world: &World, flags: u32, w: &mut Writer<'_>) {
     w.u32(flags);
     w.u32(world.sims.len() as u32);
     w.u32(world.body_count as u32);
@@ -2376,49 +2484,63 @@ fn write_world_snapshot(world: &World, flags: u32, w: &mut Writer<'_>) {
         Some(err) => w.str(err),
         None => w.u32(0),
     }
+}
 
+fn body_record(world: &World, i: usize) -> [u8; BODY_BYTES] {
+    let sim = &world.sims[i];
+    let st = &world.states[i];
+    let sf = st.flags();
+    let mut bf: u8 = 0;
+    if (sf & BodyFlags::ALIVE) != 0 {
+        bf |= 1;
+    }
+    if (sf & BodyFlags::AWAKE) != 0 {
+        bf |= 2;
+    }
+    bf |= ((sim.body_type as u8) & 3) << 2;
+    if (sf & BodyFlags::BULLET) != 0 {
+        bf |= 16;
+    }
+    if (sf & BodyFlags::FIXED_ROTATION) != 0 {
+        bf |= 32;
+    }
+    if (sf & BodyFlags::SLEEP_ENABLED) != 0 {
+        bf |= 64;
+    }
+    let origin = sim.origin();
+    let previous = sim.c0 - rotate(sim.q0, sim.local_center);
+    let v = st.v();
+    let omega = st.w();
+    let iw = world_inertia(sim.q, sim.inv_inertia_local);
+    let values = [
+        origin.x, origin.y, origin.z,
+        previous.x, previous.y, previous.z,
+        sim.q.x, sim.q.y, sim.q.z, sim.q.w,
+        sim.q0.x, sim.q0.y, sim.q0.z, sim.q0.w,
+        v.x, v.y, v.z,
+        omega.x, omega.y, omega.z,
+        sim.c.x, sim.c.y, sim.c.z,
+        sim.c0.x, sim.c0.y, sim.c0.z,
+        sim.local_center.x, sim.local_center.y, sim.local_center.z,
+        sim.mass, sim.inv_mass,
+        iw.cols[0].x, iw.cols[0].y, iw.cols[0].z,
+        iw.cols[1].y, iw.cols[1].z, iw.cols[2].z,
+    ];
+    let mut record = [0; BODY_BYTES];
+    record[0] = bf;
+    record[1..USER_DATA_OFFSET].copy_from_slice(values.map(f32::to_le_bytes).as_flattened());
+    record[USER_DATA_OFFSET..].copy_from_slice(&(sim.user_data as i64).to_le_bytes());
+    record
+}
+
+fn write_records(world: &World, flags: u32, w: &mut Writer<'_>) {
     if (flags & SNAP_BODIES) != 0 {
+        let end = w.buf.len() + world.sims.len() * BODY_BYTES;
+        if end > w.buf.capacity() {
+            w.buf.reserve(end.next_power_of_two() - w.buf.len());
+        }
         for i in 0..world.sims.len() {
-            let sim = &world.sims[i];
-            let st = &world.states[i];
-            let sf = st.flags();
-            let mut bf: u8 = 0;
-            if (sf & BodyFlags::ALIVE) != 0 {
-                bf |= 1;
-            }
-            if (sf & BodyFlags::AWAKE) != 0 {
-                bf |= 2;
-            }
-            bf |= ((sim.body_type as u8) & 3) << 2;
-            if (sf & BodyFlags::BULLET) != 0 {
-                bf |= 16;
-            }
-            if (sf & BodyFlags::FIXED_ROTATION) != 0 {
-                bf |= 32;
-            }
-            if (sf & BodyFlags::SLEEP_ENABLED) != 0 {
-                bf |= 64;
-            }
-            w.u8(bf);
-            w.v3(sim.origin());
-            w.v3(sim.c0 - rotate(sim.q0, sim.local_center));
-            w.quat(sim.q);
-            w.quat(sim.q0);
-            w.v3(st.v());
-            w.v3(st.w());
-            w.v3(sim.c);
-            w.v3(sim.c0);
-            w.v3(sim.local_center);
-            w.f32(sim.mass);
-            w.f32(sim.inv_mass);
-            let iw = world_inertia(sim.q, sim.inv_inertia_local);
-            w.f32(iw.cols[0].x);
-            w.f32(iw.cols[0].y);
-            w.f32(iw.cols[0].z);
-            w.f32(iw.cols[1].y);
-            w.f32(iw.cols[1].z);
-            w.f32(iw.cols[2].z);
-            w.u64((sim.user_data as i64) as u64);
+            w.buf.extend_from_slice(&body_record(world, i));
         }
     }
 
@@ -2440,7 +2562,9 @@ fn write_world_snapshot(world: &World, flags: u32, w: &mut Writer<'_>) {
             w.i32(sh.user_data);
         }
     }
+}
 
+fn write_snapshot_tail(world: &World, flags: u32, w: &mut Writer<'_>) {
     if (flags & SNAP_JOINTS) != 0 {
         w.u32(world.joints.len() as u32);
         for (idx, jt) in world.joints.iter().enumerate() {

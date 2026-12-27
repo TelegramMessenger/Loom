@@ -228,6 +228,7 @@ struct Snapshot {
                     ordinal += 1
                 }
                 row(path,"paint.transform",list([e.style.offsetX,e.style.offsetY,e.style.scale,e.style.scaleX,e.style.scaleY,e.style.rotation].map { bits($0) }))
+                if !e.style.checkmark.isEmpty { row(path, "paint.checkmark", value(.string(e.style.checkmark))) }
                 for (key, v) in [("image",Value.string(e.style.image)), ("text",.string(e.style.text)), ("matrix",e.style.transform), ("rotation3d",e.style.rotation3D), ("value",.double(e.style.value)), ("scene",e.style.scene3d), ("game",e.style.game), ("series",e.style.series), ("shader",e.style.shader), ("particles",e.style.particles)] where !v.isNull {
                     row(path,"paint." + key,value(v))
                 }

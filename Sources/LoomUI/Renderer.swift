@@ -25,7 +25,7 @@ final class Renderer {
     var wallpaperColors: (items: [Value], rgb: [[Float]])?
     var themeWallpaperColors: (colors: [CGColor], rgb: [[Float]])?
     var resolvedWallpaper: (mode: LoomWallpaperMode?, phase: Int)?
-    let screenWallpapers = NSHashTable<Element>.weakObjects()
+    private(set) lazy var screenWallpapers = NSHashTable<Element>.weakObjects()
     var gradientColors: (items: [Value], colors: [CGColor])?
     var gradientColorCache: [[Value]: [CGColor]] = [:]
     var materialTint: (value: Value, generation: Int, color: CGColor)?
@@ -76,21 +76,21 @@ final class Renderer {
     var cubes: [ObjectIdentifier: CGFloat] = [:]
     var cubeSettles: [ObjectIdentifier: CGFloat] = [:]
     var glassPool: [LoomGlassKey: [LoomGlass]] = [:]
-    let hostedGlassPool = LoomHostedGlassPool<LoomHostedGlassSlot>()
+    private(set) lazy var hostedGlassPool = LoomHostedGlassPool<LoomHostedGlassSlot>()
     var metalGlass = LoomMetalGlassBoard()
     var glassVisible: CGRect?
     var hostedGlassChecked: CGRect?
     var hostedGlassTravel: CGFloat = 0
     var hostedGlassScrolls: [ObjectIdentifier: CGPoint] = [:]
-    let parkedHostedGlass = NSMapTable<LoomLayer, Element>.weakToWeakObjects()
-    let liveHostedGlass = NSMapTable<LoomLayer, Element>.weakToWeakObjects()
+    private(set) lazy var parkedHostedGlass = NSMapTable<LoomLayer, Element>.weakToWeakObjects()
+    private(set) lazy var liveHostedGlass = NSMapTable<LoomLayer, Element>.weakToWeakObjects()
     var glassFactory: LoomGlassFactory?
     var glassGroupFactory: LoomGlassGroupFactory?
-    let glassTierPool = LoomGlassTierPool<LoomGlassTier>()
+    private(set) lazy var glassTierPool = LoomGlassTierPool<LoomGlassTier>()
     var liveGlassGroups: [ObjectIdentifier: LoomHostedGlassGroupSlot] = [:]
     var blendingGlassGroupCount = 0
     lazy var blendingGlassContexts = NSMapTable<Element, LoomBlendingGlassContext>.weakToStrongObjects()
-    let revivableLayers = NSHashTable<CALayer>.weakObjects()
+    private(set) lazy var revivableLayers = NSHashTable<CALayer>.weakObjects()
     let gradientSpaces = LoomGradientSpaces<LoomGradientLayer>()
 
     func reviveAnimations() {
@@ -101,7 +101,7 @@ final class Renderer {
         }
     }
     var materialPool: [LoomMaterialKey: [LoomMaterial]] = [:]
-    let followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
+    private(set) lazy var followingMaterials = NSHashTable<LoomMaterial>.weakObjects()
     var windowInactive = false
     private(set) var animation: Double = 0
     private(set) var flushCurve: LoomCurve?
@@ -161,7 +161,7 @@ final class Renderer {
     }
     var liftsOverMedia = false
     let followHub = LoomFollowHub()
-    let pausedLayers = NSHashTable<CALayer>.weakObjects()
+    private(set) lazy var pausedLayers = NSHashTable<CALayer>.weakObjects()
     var collectsCreated = false
     var createdSincePause: [LoomLayer] = []
     var inactivePauseMark: UInt32 = 0
@@ -389,22 +389,22 @@ final class Renderer {
     weak var hoverTarget: Element?
     weak var pressTarget: Element?
     weak var hoverBackground: Element?
-    let statefulTargets = NSHashTable<Element>.weakObjects()
-    let spoilerLayers = NSHashTable<TextLayer>.weakObjects()
-    let emojiLayers = NSHashTable<TextLayer>.weakObjects()
-    let inlineMediaLayers = NSHashTable<TextLayer>.weakObjects()
+    private(set) lazy var statefulTargets = NSHashTable<Element>.weakObjects()
+    private(set) lazy var spoilerLayers = NSHashTable<TextLayer>.weakObjects()
+    var emojiLayers: NSHashTable<TextLayer>?
+    private(set) lazy var inlineMediaLayers = NSHashTable<TextLayer>.weakObjects()
     private(set) var playingHosts: [LoomLayer] = []
     private var retiringHosts: [ObjectIdentifier: [LoomLayer]] = [:]
     private var retiringLayers: [ObjectIdentifier: (layer: LoomLayer, masks: RetiringMasks, group: ExitGroup)] = [:]
     private var exitGroups: [ExitGroup: [ObjectIdentifier]] = [:]
-    let dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
-    let activeHosts = NSHashTable<LoomLayer>.weakObjects()
+    private(set) lazy var dataHostedLayers = NSHashTable<LoomLayer>.weakObjects()
+    private(set) lazy var activeHosts = NSHashTable<LoomLayer>.weakObjects()
     var activeSlack: HostedPlaybackSlack?
     var idleSlack: HostedPlaybackSlack?
     var unplacedHosts: [LoomLayer] = []
-    let motionHosts = NSHashTable<LoomLayer>.weakObjects()
+    private(set) lazy var motionHosts = NSHashTable<LoomLayer>.weakObjects()
     var layerHostShown = false
-    let viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
+    private(set) lazy var viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
     var hostedStartDwell: CFTimeInterval = 0
     var hostedStartBudget = Int.max
     var hostedStartScans = 0
@@ -457,7 +457,7 @@ final class Renderer {
             }
         }
     }
-    let pieCharts = NSHashTable<PieChartLayer>.weakObjects()
+    private(set) lazy var pieCharts = NSHashTable<PieChartLayer>.weakObjects()
     lazy var charts = NSHashTable<ChartLayer>.weakObjects()
     lazy var chartPreviews = NSHashTable<ChartPreviewLayer>.weakObjects()
     private weak var recentChartData: ChartDataCache?
@@ -466,8 +466,8 @@ final class Renderer {
         defer { recentChartData = cache }
         return cache.resolve(style, sharing: recentChartData)
     }
-    let glassWaves = NSHashTable<GlassWaveLayer>.weakObjects()
-    let fireTimers = NSHashTable<FireTimerLayer>.weakObjects()
+    private(set) lazy var glassWaves = NSHashTable<GlassWaveLayer>.weakObjects()
+    private(set) lazy var fireTimers = NSHashTable<FireTimerLayer>.weakObjects()
     var fireTimersVisible = false {
         didSet {
             guard fireTimersVisible != oldValue else { return }
@@ -487,14 +487,15 @@ final class Renderer {
         f.view = hostView as? LoomView
         f.visible = fireTimersVisible
     }
-    let mediaDust = NSHashTable<LoomMediaDustLayer>.weakObjects()
-    let particleEmitters = NSHashTable<LoomEmitterLayer>.weakObjects()
+    var mediaDust: NSHashTable<LoomMediaDustLayer>?
+    private var hasMediaDust: Bool { (mediaDust?.count ?? 0) > 0 }
+    private(set) lazy var particleEmitters = NSHashTable<LoomEmitterLayer>.weakObjects()
     var dustFrozen = false {
         didSet {
             guard dustFrozen != oldValue else { return }
             for t in spoilerLayers.allObjects { t.dustFrozen = dustFrozen }
             for p in pieCharts.allObjects { p.particlesFrozen = dustFrozen }
-            for d in mediaDust.allObjects { d.windowFrozen = dustFrozen }
+            for d in mediaDust?.allObjects ?? [] { d.windowFrozen = dustFrozen }
             for emitter in particleEmitters.allObjects { SpoilerDust.freeze(emitter, dustFrozen) }
         }
     }
@@ -517,7 +518,7 @@ final class Renderer {
     }
 
     deinit {
-        for t in emojiLayers.allObjects { t.dropEmoji() }
+        for t in emojiLayers?.allObjects ?? [] { t.dropEmoji() }
         ImageLayer.endRequests(under: root)
         LoomLayerTransaction.begin(animated: false)
         Renderer.dismantle(root)
@@ -1611,7 +1612,7 @@ final class Renderer {
     }
 
     private func endPass() {
-        if mediaDust.count > 0 { cutMediaDust() }
+        if hasMediaDust { cutMediaDust() }
         if !liveGlassGroups.isEmpty || !pendingBlendingGlass.isEmpty { placeGlassGroups() }
         if gradientSpaces.hasBindings { gradientSpaces.resample(in: root) }
         if hasPendingImagePriorities { updateImagePriorities() }
@@ -1627,7 +1628,7 @@ final class Renderer {
     private func coveredLayerOnlyList(_ list: Element, viewport: CGRect, reach: CGRect?, padding: CGFloat, margin: CGFloat, keep lazyKeep: CGFloat) -> Bool? {
         guard !list.children.isEmpty, lifted == nil, !routesRaised, viewportImages.isEmpty, !gradientSpaces.hasBindings,
               liveGlassGroups.isEmpty, pendingBlendingGlass.isEmpty, !hasPendingImagePriorities,
-              mediaDust.count == 0, LoomShaders.live == 0,
+              !hasMediaDust, LoomShaders.live == 0,
               let covered = drawnRows(createMargin).coverage(ofList: list, in: viewport, reach: reach, padding: padding, margin: margin, lazyKeep: lazyKeep,
                                                              skipsGrids: Renderer.skipsCoveredGridWalks) else { return nil }
         prefetchWanted = prefetchWanted || covered.projects
@@ -1732,7 +1733,7 @@ final class Renderer {
     func renderMotion(_ changed: [Element], root element: Element, moved: [Element]? = nil) -> Bool {
         guard !initial, !presentationRoutesChanged, lifted == nil else { return false }
         if changed.isEmpty {
-            return moved == nil && !element.touched && !hasPendingImagePriorities && liveGlassGroups.isEmpty && mediaDust.count == 0
+            return moved == nil && !element.touched && !hasPendingImagePriorities && liveGlassGroups.isEmpty && !hasMediaDust
         }
         let shaded = LoomShaders.live > 0
         var texts: [Element] = []

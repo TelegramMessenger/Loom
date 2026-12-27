@@ -198,6 +198,7 @@ pub struct Effects {
     pub(super) slider: Option<super::slider::Slider>,
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
+    pub(super) has_gradient: bool,
     pub wallpaper: Option<Wallpaper>,
     pub spaced: Option<Spaced>,
     pub shader: Option<Shader>,
@@ -957,6 +958,7 @@ impl Effects {
                     }
                 }
                 key::GRADIENT => {
+                    found.has_gradient = prop.value != Value::Null;
                     let kind = fields.input("type")?;
                     if kind.text() == Some("shimmer") {
                         found.shimmer = Shimmer::read(&fields, theme)?;
@@ -1149,6 +1151,11 @@ impl Effects {
             }
         }
         Ok((found != Self::default()).then_some(found))
+    }
+
+    pub(crate) fn stand_alone(&mut self) {
+        (self.blur, self.mixing, self.one_sided) = (0., None, false);
+        (self.matrix, self.tilt) = (None, None);
     }
 
     pub(crate) fn spread(&self) -> f64 {

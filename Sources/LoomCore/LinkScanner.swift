@@ -3,17 +3,17 @@ import Foundation
 
 enum LoomLinkScanner {
     static func ranges(in units: [UInt16]) -> [NSRange] {
-        guard units.contains(where: { $0 == 46 || $0 == 58 || $0 == 64 }) else { return [] }
-        var room = 4 + units.count / 64
-        while true {
-            var answer = [UInt32](repeating: 0, count: 1 + room * 2)
-            guard loom_text_links(units, units.count, &answer, answer.count) == LOOM_BRIDGE_DONE else { return [] }
-            let count = Int(answer[0])
-            if count <= room {
-                return (0 ..< count).map { NSRange(Int(answer[1 + $0 * 2]) ..< Int(answer[2 + $0 * 2])) }
-            }
-            room = count
+        var small = SIMD32<UInt32>(), ranges: [NSRange] = [], start = 0
+        while start < units.count, units.count >= 32 || (units.count >= 4 && units.contains { $0 == 46 || $0 == 58 }) {
+            let end = loom_text_link_batch(units, units.count, start, &small, small.scalarCount)
+            var extra = [UInt32](repeating: 0, count: small[0] > 15 ? 1 + Int(small[0]) * 2 : 0)
+            guard end > start, extra.isEmpty || loom_text_link_batch(units, end, start, &extra, extra.count) == end else { return [] }
+            func at(_ i: Int) -> Int { Int(extra.isEmpty ? small[i] : extra[i]) }
+            ranges.reserveCapacity(Int(small[0]))
+            for i in 0 ..< Int(small[0]) { ranges.append(NSRange(at(1 + i * 2) ..< at(2 + i * 2))) }
+            start = end
         }
+        return ranges
     }
 
     static func hasCompleteLinkTail(_ units: [UInt16], in range: Range<Int>) -> Bool {

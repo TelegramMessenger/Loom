@@ -121,6 +121,7 @@ impl Momentum {
         self.time_in_band(time).is_some()
     }
 
+    #[inline]
     pub fn position(&self, time: f64) -> f64 {
         if time < self.stop { self.moving_position(time) } else { self.destination }
     }
@@ -141,6 +142,7 @@ impl Momentum {
         if magnitude > SPEED_FLOOR && current.abs() > SPEED_FLOOR { current * velocity / magnitude } else { 0.0 }
     }
 
+    #[inline]
     pub fn moving_position(&self, time: f64) -> f64 {
         if self.displacement <= 0.0 {
             return self.rounded(self.destination);
@@ -266,9 +268,11 @@ impl Momentum {
 }
 
 fn snapped_to_point(value: f64) -> f64 {
-    let nearest = value.round();
-    let snapped = if (value - nearest).abs() < SNAP_DISTANCE { nearest } else { value };
-    if snapped > 0.0 { (snapped - 0.5).ceil() } else { (snapped + 0.5).floor() }
+    if value > 0.0 {
+        if value < SNAP_DISTANCE { 0.0 } else { (value - 0.5).ceil() }
+    } else {
+        (value + 0.5).floor()
+    }
 }
 
 fn elastic(offset: f64, velocity: f64, time: f64) -> f64 {

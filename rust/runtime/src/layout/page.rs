@@ -33,7 +33,8 @@ const LINE_LIMIT: u16 = 27;
 const IMAGE: u16 = 29;
 pub(super) const ELASTIC: u16 = 225;
 pub(super) const BINDING: u16 = 37;
-pub(super) const STEPS: u16 = 65;
+pub(crate) const STEPS: u16 = 65;
+pub(crate) const MARKERS: u16 = 66;
 pub(super) const CONTENT_INSETS: u16 = 245;
 const SERIES: u16 = 207;
 const CHART_OPTIONS: u16 = 211;
@@ -154,6 +155,7 @@ pub struct TextItem<'a> {
 pub trait TextHost {
     fn media_time(&mut self) -> Option<f64> { None }
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
+    fn marker_width(&mut self, _size: f32) -> Option<f64> { None }
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer;
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, _: Values<'_>, _: &[EvaluatedProperty]) -> TextAnswer {
         self.text(item, width)
@@ -170,6 +172,9 @@ pub trait TextHost {
     }
     fn page_control(&mut self, _instance: u32, _width: f64, _: &Session<'_>) -> Option<Size> {
         None
+    }
+    fn text_size_only(&self) -> bool {
+        false
     }
     fn text_broke(&mut self, _: InstanceId) -> Option<bool> {
         None
@@ -953,7 +958,7 @@ impl PageLayout {
         self.keys.get(&list).is_some_and(|(_, keys)| keys.contains(&key))
     }
 
-    pub(crate) fn identity(&self, element: u32) -> InstanceId {
+    pub fn identity(&self, element: u32) -> InstanceId {
         self.bound[element as usize].identity
     }
 
@@ -1084,7 +1089,8 @@ impl PageLayout {
                 continue;
             }
             let mut known = self.facts.remove(&id);
-            let edit = session.row_edit(id)?;
+            let edits = session.row_edits(id)?;
+            let (edit, covering) = edits.unzip();
             if let Some(edit) = edit
                 && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty() || session.animation_ms() > 0)
                 && self.entrances.observes()
@@ -1093,7 +1099,7 @@ impl PageLayout {
             }
             if let Some(known) = &mut known {
                 let steady = session.environment_revision() <= known.revision;
-                let changed = session.follow_facts(id, &mut known.facts, edit.filter(|_| steady))?;
+                let changed = session.follow_facts(id, &mut known.facts, covering.filter(|_| steady))?;
                 known.revision = revision;
                 if changed || !edit.is_none_or(Edit::is_nothing) {
                     self.versions += 1;
@@ -1353,7 +1359,7 @@ impl PageLayout {
                 self.effects.remove(&e);
                 self.text_paths.update(e, None);
             }
-            if has_segment_widths && self.layout.tree.n(e).kind == Kind::Segments {
+            if has_segment_widths {
                 self.segment_widths.remove(&e);
             }
             self.movers.forget(e);
@@ -1965,8 +1971,18 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
                 self.session, instance, props, max_width, tree.style(e).padding, self.host,
             );
         }
-        if tree.n(e).kind != Kind::Segments { return None; }
         let (_, props) = self.properties(e);
+        if tree.n(e).kind == Kind::StepSlider {
+            let sizes = last(props, &[MARKERS]).and_then(|v| crate::controls::step_slider::markers(self.session.values(), v).ok()?);
+            let widths = self.segment_widths.as_mut()?;
+            widths.remove(&e);
+            if let Some(sizes) = sizes {
+                let all = sizes.map(|size| self.host.marker_width(size as f32));
+                widths.insert(e, all.into_iter().collect::<Option<_>>()?);
+            }
+            return None;
+        }
+        if tree.n(e).kind != Kind::Segments { return None; }
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
         let widths = self.segment_widths.as_mut()?.entry(e).or_default();
         widths.clear();
@@ -1990,6 +2006,10 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
                 reusable: false,
             }
         })
+    }
+
+    fn text_size_only(&self) -> bool {
+        self.host.text_size_only()
     }
 
     fn text_broke(&mut self, _: &Tree, e: u32) -> Option<bool> {

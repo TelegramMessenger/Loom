@@ -2,6 +2,7 @@ use super::{
     Point,
     actions::{Actions, Tap},
     batch::{Change, Controls, Scene, Target, TimedInput},
+    choice::ChoiceInput,
     hit::{HitEdge, HitNode, HitTree, ProjectivePose},
     keyboard::{FocusNode, FocusOrder},
     scroll::ScrollPosition,
@@ -45,6 +46,7 @@ pub struct ControlPage {
     revision: u64,
     targets: Vec<Target>,
     sliders: Vec<super::tracking::SliderInput>,
+    pub(crate) choices: Vec<ChoiceInput>,
     pub scale: f64,
     focus: Vec<FocusNode>,
     logical: Vec<u32>,
@@ -228,7 +230,7 @@ impl ControlPage {
         if (self.keeps(session, page) || self.is_untouched(session, page))
             && self.follow_scrolls(&page.layout.tree)
         {
-            self.follow_sliders(session)?;
+            self.follow_values(session)?;
             self.revision = session.revision();
             self.read = Some((self.revision, page.shape()));
             self.ready = true;
@@ -244,6 +246,7 @@ impl ControlPage {
         self.focus.clear();
         self.targets.clear();
         self.sliders.clear();
+        self.choices.clear();
         self.logical.clear();
         self.edges.clear();
         self.z.clear();
@@ -343,6 +346,10 @@ impl ControlPage {
                     n.frame,
                     tree.style(e).padding,
                 )?),
+                Kind::Segments | Kind::StepSlider => {
+                    let choice = ChoiceInput::read(session, page, index as u32, e, props)?;
+                    self.choices.extend(choice);
+                }
                 _ => (),
             }
             self.nodes.push(node);
@@ -459,17 +466,19 @@ impl ControlPage {
     pub(crate) fn written(&self) -> String {
         let tree = (&self.nodes, &self.poses, &self.edges, &self.by_element);
         let focus = (&self.focus, &self.logical, self.order.items());
-        let read = (&self.targets, &self.sliders, &self.z, &self.rows);
+        let read = (&self.targets, &self.sliders, &self.choices, &self.z, &self.rows);
         format!("{:?}", (self.revision, tree, focus, read))
     }
 
-    fn follow_sliders(&mut self, session: &Session<'_>) -> Result<()> {
-        for slider in &mut self.sliders {
-            let props = session.instances()[slider.instance as usize]
+    fn follow_values(&mut self, session: &Session<'_>) -> Result<()> {
+        let sliders = self.sliders.iter_mut().map(|s| (s.instance, &mut s.current));
+        let choices = self.choices.iter_mut().map(|c| (c.instance, &mut c.current));
+        for (instance, current) in sliders.chain(choices) {
+            let props = session.instances()[instance as usize]
                 .properties
                 .slice(session.properties())
                 .ok_or(Error::InvalidReference)?;
-            slider.current = super::tracking::current(session, props);
+            *current = super::tracking::current(session, props);
         }
         Ok(())
     }
@@ -611,6 +620,7 @@ impl ControlPage {
             },
             targets: &mut self.targets,
             sliders: &mut self.sliders,
+            choices: &self.choices,
             scale: self.scale.max(1.),
             focus_order: self.order.items(),
             root: 0,
