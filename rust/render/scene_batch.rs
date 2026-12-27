@@ -1980,7 +1980,7 @@ impl Painter<'_> {
         instance: u32,
         kind: Kind,
         frame: Frame,
-        canvas: Canvas,
+        mut canvas: Canvas,
     ) -> Result<(), Error> {
         if kind == Kind::GlassWave && let Some(wave) = self.scene.wave(instance) {
             return glass_wave::draw(batch, canvas, frame, wave);
@@ -2003,6 +2003,24 @@ impl Painter<'_> {
         if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
             && let Some(fills) = self.frame.resources.step_fills(instance)
         {
+            if kind == Kind::StepSlider
+                && self.layout.is_some_and(|p| p.layout.tree.n(element).has(loom_render::page_text::RTL))
+            {
+                let flip = Affine { a: -1., tx: 2. * frame.x + frame.width, ..Affine::IDENTITY };
+                canvas.t = flip.then(canvas.t);
+                let mirrored = canvas.t.a * canvas.t.d < canvas.t.b * canvas.t.c;
+                let label = |c: &Draw| matches!(c, Draw::Text(_));
+                for commands in fills.commands.chunk_by(|a, b| label(a) == label(b)) {
+                    let mut draw = |batch: &mut Batch<'_>, c: Canvas| {
+                        list(batch, c, DisplayList { commands, ..fills }, c.alpha)
+                    };
+                    if mirrored && label(&commands[0]) && turned([frame.x, frame.y], None, batch, canvas, &mut draw)? {
+                        continue;
+                    }
+                    draw(batch, canvas)?;
+                }
+                return Ok(());
+            }
             return list(batch, canvas, fills, canvas.alpha);
         }
         if kind == Kind::Scene3D

@@ -229,7 +229,7 @@ impl StepFills {
             &marker_widths,
             layout.scale,
         );
-        let rtl = layout.tree.n(element).has(bit::MIRRORED);
+        let rtl = layout.tree.n(element).has(bit::RTL);
         let place = |r: Frame| Frame {
             x: frame.x
                 + if rtl {
