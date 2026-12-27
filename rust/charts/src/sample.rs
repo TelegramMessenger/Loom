@@ -44,21 +44,24 @@ impl Columns {
 
     pub fn runs(&self, data: &ChartData, window: Range<usize>, runs: &mut Vec<usize>) {
         runs.clear();
+        runs.push(window.start);
+        self.visit(data.x(), data.is_ascending(), window, |run| runs.push(run.end));
+    }
+
+    fn visit(&self, x: &[f64], ascending: bool, window: Range<usize>, mut emit: impl FnMut(Range<usize>)) {
         let Range { mut start, end } = window;
-        let x = data.x();
-        runs.push(start);
         let mut length = 1;
         while start < end {
             let column = self.of(x[start]);
             let same = |index: usize| self.of(x[index]) == column;
-            let next = if data.is_ascending() {
+            let next = if ascending {
                 gallop(start + 1, end, start + length, same)
             } else {
                 (start + 1..end).find(|index| !same(*index)).unwrap_or(end)
             };
             length = next - start;
+            emit(start..next);
             start = next;
-            runs.push(start);
         }
     }
 }
@@ -90,31 +93,73 @@ fn gallop(mut low: usize, mut high: usize, guess: usize, holds: impl Fn(usize) -
     prefix_end(low, high, holds)
 }
 
+pub fn column_runs(
+    data: Option<&ChartData>,
+    x: &[f64],
+    window: Range<usize>,
+    lower: f64,
+    upper: f64,
+    columns: usize,
+    emit: impl FnMut(Range<usize>),
+) {
+    let x = data.map_or(x, ChartData::x);
+    if window.end <= x.len()
+        && window.len() > columns
+        && let Some(plan) = Columns::new(lower, upper, columns)
+    {
+        plan.visit(x, data.is_some_and(ChartData::is_ascending), window, emit);
+    }
+}
+
 pub(crate) fn samples<'a>(series: &Series, runs: &[usize], endpoints: bool, room: &'a mut Vec<usize>) -> &'a [usize] {
-    let start = runs[0];
     room.resize(room.len().max(runs.len() * if endpoints { 4 } else { 2 }), 0);
-    room[0] = start;
-    let (mut count, mut last) = (1, start);
+    let count = sample_runs(Some(series), &[], runs.windows(2).map(|p| p[0]..p[1]), endpoints, room);
+    room.truncate(count);
+    room
+}
+
+pub fn sample_runs(
+    series: Option<&Series>,
+    y: &[f64],
+    mut runs: impl ExactSizeIterator<Item = Range<usize>>,
+    endpoints: bool,
+    room: &mut [usize],
+) -> usize {
+    let y = series.map_or(y, Series::values);
+    let needed = runs.len().saturating_mul(if endpoints { 4 } else { 2 }).saturating_add(2);
+    let Some(first) = runs.next() else { return 0 };
+    if room.len() < needed {
+        return 0;
+    }
+    let mut end = first.end;
+    room[0] = first.start;
+    let (mut count, mut last) = (1, first.start);
     let mut push = |index: usize| {
         room[count] = index;
         count += usize::from(index != last);
         last = index;
     };
-    for run in runs.windows(2) {
-        let (start, end) = (run[0], run[1]);
-        let (low, high) = extrema(series, start..end);
-        if endpoints {
-            push(start);
+    for run in std::iter::once(first).chain(runs) {
+        if run.is_empty() || run.end > y.len() {
+            return 0;
         }
+        end = run.end;
+        if run.len() == 1 {
+            push(run.start);
+            continue;
+        }
+        if endpoints {
+            push(run.start);
+        }
+        let (low, high) = extrema(series, y, run);
         push(low.min(high));
         push(low.max(high));
         if endpoints {
             push(end - 1);
         }
     }
-    push(runs[runs.len() - 1] - 1);
-    room.truncate(count);
-    room
+    push(end - 1);
+    count
 }
 
 pub fn column_samples(

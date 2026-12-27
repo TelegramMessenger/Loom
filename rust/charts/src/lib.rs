@@ -22,7 +22,7 @@ pub use pie_model::{
 };
 pub use plot::{PlotInput, PlotLayout, Point, Rect, SeriesPath, Shape, Size};
 pub use plot_state::{PlotKey, PlotPlan, PlotState, StrokeStyle, TooltipKey, quantized_stamp};
-pub use sample::{BarBucket, StackedBands, column_samples, decimate_bars, decimate_stacked};
+pub use sample::{BarBucket, StackedBands, column_runs, column_samples, decimate_bars, decimate_stacked, sample_runs};
 pub use scale::{
     Hit, HitTest, VerticalScale, align_scales, hit_test, lower_bound, page_index, page_range, scale_window,
     upper_bound, vertical_scale, visible_window, y_range,

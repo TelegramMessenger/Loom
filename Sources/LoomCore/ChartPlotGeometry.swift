@@ -79,7 +79,7 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
     }
 
     private var sampleIndices: [Int] = []
-    private var columnRuns: [Range<Int>] = []
+    private var columnRuns: [LoomChartRun] = []
     private var barPlot: BarPlot?
     private var stack: [LoomChartPoint] = []
     private lazy var kept = try? LoomBridgeObject(loom_charts_layout())
@@ -108,21 +108,21 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
             let step = input.type == .step
             let stroke = input.preview || window.count > min(columns, Self.maximumOutlinedSamples)
             if window.count > columns {
-                ChartMath.pixelColumnRuns(x: data.x, window: window, lowerX: lo, upperX: hi, columns: columns, into: &columnRuns)
+                ChartMath.columnRuns(data.kept, window: window, lower: lo, upper: hi, columns: columns, into: &columnRuns)
             }
             for (index, series) in data.series.enumerated() where input.weights[index] > 0.005 {
                 let map = map(index == 1 ? input.right ?? input.left : input.left), interval = step ? data.stepInterval : nil
+                let shown = window.clamped(to: series.values.indices)
                 let points: [CGPoint]
-                if window.count <= columns, series.values.count >= window.upperBound {
-                    points = map.points(window, x: data.x, y: series.values, stepInterval: interval)
+                if shown.count <= columns || columnRuns.isEmpty {
+                    points = map.points(shown, x: data.x, y: series.values, stepInterval: interval)
                 } else {
-                    if !columnRuns.isEmpty, series.values.count >= window.upperBound {
-                        ChartMath.pixelColumnSamples(y: series.values, runs: columnRuns, preserveColumnEndpoints: step, into: &sampleIndices)
-                    } else {
-                        ChartMath.pixelColumnSamples(x: data.x, y: series.values, window: window, lowerX: lo, upperX: hi, columns: columns,
-                                                     preserveColumnEndpoints: step, into: &sampleIndices)
+                    var runs = columnRuns
+                    if shown != window {
+                        ChartMath.columnRuns(data.kept, window: shown, lower: lo, upper: hi, columns: columns, into: &runs)
                     }
-                    points = map.points(sampleIndices, x: data.x, y: series.values, stepInterval: interval)
+                    let count = ChartMath.columnSamples(series.kept, runs: runs, endpoints: step, into: &sampleIndices)
+                    points = map.points(sampleIndices.prefix(count), x: data.x, y: series.values, stepInterval: interval)
                 }
                 guard let first = points.first, let last = points.last, points.count > 1 else { continue }
                 let line = Builder.polyline(points, closed: false)

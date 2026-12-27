@@ -3,11 +3,14 @@
 
 #include "loom_bridge.h"
 
+typedef struct { size_t first, end; } LoomChartRun;
 typedef struct { double x, y; } LoomChartPoint;
 typedef struct { double width, height, scale, lower, upper, bottom, top; } LoomChartFrame;
 
 LoomBridgeAnswer loom_charts_series(const double *_Nonnull values, size_t count);
 LoomBridgeAnswer loom_charts_data(const double *_Nonnull x, size_t count, const uint64_t *_Nonnull series, size_t series_count);
+size_t loom_charts_runs(uint64_t data, const double *_Nonnull x, size_t length, size_t first, size_t end, double lower, double upper, size_t columns, LoomChartRun *_Nonnull runs, size_t capacity);
+size_t loom_charts_samples(uint64_t series, const double *_Nonnull y, size_t length, const LoomChartRun *_Nonnull runs, size_t count, bool endpoints, size_t *_Nonnull samples, size_t capacity);
 uint32_t loom_charts_limits(uint64_t data, uint32_t kind, size_t first, size_t end, bool dual_axis, const double *_Nonnull weights, size_t count, double *_Nonnull limits, size_t length);
 LoomBridgeAnswer loom_charts_layout(void);
 uint32_t loom_charts_stack(uint64_t layout, uint64_t data, bool normalized, LoomChartFrame frame, const double *_Nonnull weights, size_t count, LoomChartPoint *_Nonnull points, size_t length);

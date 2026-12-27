@@ -94,84 +94,55 @@ public enum ChartMath {
             return
         }
 
-        var runs: [Range<Int>] = []
-        pixelColumnRuns(x: x, window: lo..<hi, lowerX: lowerX, upperX: upperX, columns: columns, into: &runs)
-        pixelColumnSamples(y: y, runs: runs, preserveColumnEndpoints: preserveColumnEndpoints, into: &indices)
+        var runs: [LoomChartRun] = []
+        columnRuns(x: x, window: lo..<hi, lower: lowerX, upper: upperX, columns: columns, into: &runs)
+        let count = columnSamples(y: y, runs: runs, endpoints: preserveColumnEndpoints, into: &indices)
+        indices.removeLast(indices.count - count)
     }
 
     package static func pixelColumnRuns(
         x: [Double], window: Range<Int>, lowerX: Double, upperX: Double, columns: Int, into runs: inout [Range<Int>]
     ) {
-        runs.removeAll(keepingCapacity: true)
-        let lo = max(0, window.lowerBound)
-        let hi = min(x.count, window.upperBound)
-        let span = upperX - lowerX
-        guard columns > 0, span > 0, span.isFinite, hi - lo > columns else { return }
-        let scale = Double(columns) / span
-        var start = lo
-        var column = pixelColumn(x[lo], lowerX: lowerX, scale: scale, columns: columns)
-        var (left, right) = pixelColumnEdges(column, columns: columns)
-        for i in (lo + 1)..<hi {
-            let offset = (x[i] - lowerX) * scale
-            if offset >= left, offset < right { continue }
-            let next = pixelColumn(x[i], lowerX: lowerX, scale: scale, columns: columns)
-            if next != column {
-                runs.append(start..<i)
-                start = i
-                column = next
-                (left, right) = pixelColumnEdges(column, columns: columns)
+        var buffer: [LoomChartRun] = []
+        columnRuns(x: x, window: window.clamped(to: x.indices), lower: lowerX, upper: upperX, columns: columns, into: &buffer)
+        runs = buffer.map { $0.first..<$0.end }
+    }
+
+    static func columnRuns(
+        _ data: ChartObject? = nil, x: [Double] = [], window: Range<Int>, lower: Double, upper: Double, columns: Int,
+        into runs: inout [LoomChartRun]
+    ) {
+        guard columns > 0, window.count > columns else { runs.removeAll(keepingCapacity: true); return }
+        var room = min(columns + 2, window.count)
+        while true {
+            if runs.count < room { runs.append(contentsOf: repeatElement(LoomChartRun(), count: room - runs.count)) }
+            let count = withExtendedLifetime(data) {
+                loom_charts_runs(data?.id ?? 0, x, x.count, window.lowerBound, window.upperBound, lower, upper, columns, &runs, runs.count)
             }
+            if count <= runs.count {
+                runs.removeLast(runs.count - count)
+                return
+            }
+            room = count
         }
-        runs.append(start..<hi)
     }
 
     package static func pixelColumnSamples(
         y: [Double], runs: [Range<Int>], preserveColumnEndpoints: Bool = false, into indices: inout [Int]
     ) {
-        indices.removeAll(keepingCapacity: true)
-        guard let first = runs.first?.lowerBound, let last = runs.last?.upperBound, last <= y.count else { return }
-        indices.append(first)
-        for run in runs {
-            guard run.count > 1 else {
-                appendExtrema(run.lowerBound, run.lowerBound, into: &indices)
-                continue
-            }
-            if preserveColumnEndpoints, indices.last != run.lowerBound { indices.append(run.lowerBound) }
-            var minIndex = run.lowerBound
-            var maxIndex = run.lowerBound
-            var minimum = y[run.lowerBound]
-            var maximum = minimum
-            for i in (run.lowerBound + 1)..<run.upperBound {
-                let value = y[i]
-                if value < minimum {
-                    minIndex = i
-                    minimum = value
-                } else if value > maximum {
-                    maxIndex = i
-                    maximum = value
-                }
-            }
-            appendExtrema(minIndex, maxIndex, into: &indices)
-            if preserveColumnEndpoints, indices.last != run.upperBound - 1 { indices.append(run.upperBound - 1) }
+        let buffer = runs.map { LoomChartRun(first: $0.lowerBound, end: $0.upperBound) }
+        let count = columnSamples(y: y, runs: buffer, endpoints: preserveColumnEndpoints, into: &indices)
+        indices.removeLast(indices.count - count)
+    }
+
+    static func columnSamples(
+        _ series: ChartObject? = nil, y: [Double] = [], runs: [LoomChartRun], endpoints: Bool, into indices: inout [Int]
+    ) -> Int {
+        let room = runs.count * (endpoints ? 4 : 2) + 2
+        if indices.count < room { indices = [Int](repeating: 0, count: room) }
+        return withExtendedLifetime(series) {
+            loom_charts_samples(series?.id ?? 0, y, y.count, runs, runs.count, endpoints, &indices, indices.count)
         }
-        if indices.last != last - 1 { indices.append(last - 1) }
-    }
-
-    @inline(__always) private static func pixelColumn(_ x: Double, lowerX: Double, scale: Double, columns: Int) -> Int {
-        let offset = (x - lowerX) * scale
-        guard !offset.isNaN else { return -1 }
-        return offset < 0 ? -1 : (offset >= Double(columns) ? columns : Int(offset))
-    }
-
-    @inline(__always) private static func pixelColumnEdges(_ column: Int, columns: Int) -> (left: Double, right: Double) {
-        column < 0 ? (-.infinity, 0) : (Double(column), column < columns ? Double(column + 1) : .infinity)
-    }
-
-    @inline(__always) private static func appendExtrema(_ a: Int, _ b: Int, into indices: inout [Int]) {
-        let first = min(a, b)
-        let last = max(a, b)
-        if indices.last != first { indices.append(first) }
-        if last != first { indices.append(last) }
     }
 
     public static func decimateBars(

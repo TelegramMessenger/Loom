@@ -68,6 +68,53 @@ pub(crate) fn data(x: Option<&[f64]>, series: Option<&[u64]>) -> LoomBridgeAnswe
     )
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct LoomChartRun {
+    first: usize,
+    end: usize,
+}
+
+pub(crate) fn runs(
+    data: u64,
+    x: &[f64],
+    window: std::ops::Range<usize>,
+    lower: f64,
+    upper: f64,
+    columns: usize,
+    output: &mut [LoomChartRun],
+) -> usize {
+    let data = find::<ChartData>(data);
+    let mut count = 0;
+    loom_charts::column_runs(data.as_deref(), x, window, lower, upper, columns, |run| {
+        if let Some(out) = output.get_mut(count) {
+            *out = LoomChartRun {
+                first: run.start,
+                end: run.end,
+            };
+        }
+        count += 1;
+    });
+    count
+}
+
+pub(crate) fn samples(
+    series: u64,
+    y: &[f64],
+    runs: &[LoomChartRun],
+    endpoints: bool,
+    output: &mut [usize],
+) -> usize {
+    let series = find::<Series>(series);
+    loom_charts::sample_runs(
+        series.as_deref(),
+        y,
+        runs.iter().map(|run| run.first..run.end),
+        endpoints,
+        output,
+    )
+}
+
 pub(crate) fn limits(
     data: u64,
     number: u32,

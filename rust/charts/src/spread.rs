@@ -204,10 +204,14 @@ impl Block {
 }
 
 #[inline]
-pub(crate) fn extrema(series: &Series, range: Range<usize>) -> (usize, usize) {
-    let run = &series.values()[range.clone()];
+pub(crate) fn extrema(series: Option<&Series>, values: &[f64], range: Range<usize>) -> (usize, usize) {
+    let run = &values[range.clone()];
     if run.len() >= SHORT && !run[0].is_nan() {
-        return extrema_of_blocks(series, range);
+        if let Some(series) = series {
+            return extrema_of_blocks(series, range);
+        }
+        let found = scan(run, range.start);
+        return (found.low_at, found.high_at);
     }
     let (mut low, mut high) = (run[0], run[0]);
     let (mut low_at, mut high_at) = (0, 0);
