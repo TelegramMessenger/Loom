@@ -8,8 +8,9 @@ use crate::{
     charts, clock, find, free, glass, gltf,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    physics_2d, pixels, radial, raster, read, regex, shader, signatures, spelling, svg, text_tools,
-    tile_gids, tiled, wire_bytes,
+    physics_2d::{self, LoomPhysicsBody},
+    pixels, radial, raster, read, regex, shader, signatures, spelling, svg, text_tools, tile_gids,
+    tiled, wire_bytes,
 };
 use loom_physics_2d::Kernels;
 use loom_physics_ffi::{
@@ -1925,6 +1926,22 @@ extern "C" fn loom_physics_2d_run(
 ) -> u32 {
     fill(commands, count, answer, length, |commands, answer| {
         physics_2d::run(id, commands, answer)
+    })
+}
+
+numbers!(LoomPhysicsBody);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_physics_2d_bodies(
+    id: u64,
+    commands: *const u32,
+    count: usize,
+    bodies: *mut LoomPhysicsBody,
+    slots: usize,
+) -> u32 {
+    let (commands, none) = ((commands, count), (no_input(), 0));
+    change(commands, none, none, (bodies, slots), |commands, _, _, bodies| {
+        physics_2d::bodies(id, commands, bodies)
     })
 }
 

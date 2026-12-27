@@ -5,7 +5,7 @@ fn held<T>(list: &Vec<T>) -> usize {
 }
 
 impl World {
-    pub fn memory_report(&self) -> [(&'static str, usize); 30] {
+    pub fn memory_report(&self) -> [(&'static str, usize); 31] {
         let solving = &self.solving.work;
         [
             ("states", held(&self.states)),
@@ -34,6 +34,7 @@ impl World {
             ("joints", held(&self.joints) + held(&self.free_joints)),
             ("active_joints", self.active_joints.bytes() + self.joint_plan.bytes()),
             ("islands", self.islands.bytes()),
+            ("changes", self.changes.bytes()),
             ("begin_events", held(&self.begin_events)),
             ("end_events", held(&self.end_events)),
             ("sensor_begin_events", held(&self.sensor_begin_events)),
