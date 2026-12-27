@@ -435,6 +435,11 @@ impl Codegen<'_> {
         Some(self.type_of(expression, &origin, depth + 1))
     }
 
+    pub(super) fn state_type(&self, name: &str) -> Option<&LoomType> {
+        let slot = *self.slots.get(name)? as usize;
+        self.file.state_types.get(&self.file.state[slot].0)
+    }
+
     pub(super) fn type_of(&self, e: &Ast, scope: &Scope, depth: usize) -> LoomType {
         if !self.charge(1) || depth >= 64 {
             return LoomType::Unknown;
@@ -462,7 +467,7 @@ impl Codegen<'_> {
                 }
                 if scope.module() != 0 {
                     LoomType::Unknown
-                } else if let Some(ty) = self.file.state_types.get(name) {
+                } else if let Some(ty) = self.state_type(name) {
                     ty.clone()
                 } else if self.infers_types()
                     && (self.notes.is_some() || self.file.constant_names.contains(name))

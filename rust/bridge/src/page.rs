@@ -358,6 +358,10 @@ impl TextHost for Measurements {
         self.measure(item, width, Some((values, props)))
     }
 
+    fn text_size_only(&self) -> bool {
+        self.hosted.is_some()
+    }
+
     fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _: loom_runtime::model::Value) -> TextAnswer {
         if let Some(answer) = self.hosted.as_mut().and_then(|h| h.text(&item, width, session)) {
             return answer;

@@ -20,6 +20,26 @@ fn compiled(source: &str) -> Result<Compiled, CompileError> {
 }
 
 #[test]
+fn equivalent_spellings_declare_the_same_state() {
+    let error = compiled("state é = 1\nstate e\u{301} = 2\nText(str(é))").err().unwrap();
+    assert_eq!(error.message, "duplicate state e\u{301}");
+    assert_eq!((error.line, error.column), (2, 7));
+}
+
+#[test]
+fn state_types_follow_equivalent_names() {
+    for (assignment, message) in [
+        ("cafe\u{301} = \"bad\"", "expected int, got string"),
+        ("value = cafe\u{301}", "expected string, got int"),
+    ] {
+        let page = format!("state café: int = 1\nstate value: string = \"\"\non go {{ {assignment} }}\nText(value)");
+        let error = compiled(&page).err().unwrap();
+        assert_eq!((error.line, error.column), (3, 9));
+        assert_eq!(error.message, message);
+    }
+}
+
+#[test]
 fn a_block_in_a_color_is_an_error_at_its_modifier() {
     for (name, arguments) in [
         ("background", ".accent, opacity: {}"),

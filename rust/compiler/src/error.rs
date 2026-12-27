@@ -61,7 +61,7 @@ pub fn excerpt(source: &str, line: u32, column: u32, width: usize) -> Option<Str
     let mut text: Vec<&str> = Vec::new();
     for (start, end) in source_columns(source) {
         let cluster = &source[start as usize..end as usize];
-        if matches!(cluster, "\n" | "\r\n" | "\r") {
+        if crate::lexer::Lexer::is_newline(cluster) {
             if current == line {
                 break;
             }
@@ -69,7 +69,7 @@ pub fn excerpt(source: &str, line: u32, column: u32, width: usize) -> Option<Str
             continue;
         }
         if current == line {
-            text.push(if cluster == "\t" { " " } else { cluster });
+            text.push(if matches!(cluster, "\t" | "\r") { " " } else { cluster });
         }
         if current > line {
             break;
@@ -103,6 +103,7 @@ mod tests {
         let source = "Text(\"a\")\n\tButton(1 +)\n";
         assert_eq!(excerpt(source, 2, 12, 96).unwrap(), "2 |  Button(1 +)\n  |            ^");
         assert_eq!(excerpt(source, 9, 1, 96), None);
+        assert_eq!(excerpt("a\rb #\r\nc", 1, 5, 96).unwrap(), "1 | a b #\n  |     ^");
     }
 
     #[test]

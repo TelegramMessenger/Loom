@@ -129,7 +129,7 @@ impl<'a> Lexer<'a> {
         self.at(self.i)
     }
 
-    fn is_newline(text: &str) -> bool {
+    pub(crate) fn is_newline(text: &str) -> bool {
         text == "\n" || text == "\r\n"
     }
 
@@ -142,7 +142,8 @@ impl<'a> Lexer<'a> {
         let mut j = from;
         while j < count {
             match self.at(j) {
-                ")" | "," | "]" | "}" | ":" | ";" | "\n" | "\r\n" => return true,
+                ")" | "," | "]" | "}" | ":" | "\n" | "\r\n" => return true,
+                c if loom_strings::equal(c, ";") => return true,
                 c if is_whitespace(c) => j += c.len(),
                 "/" if j + 1 < count => {
                     if self.is(j + 1, "/") {
@@ -604,7 +605,7 @@ impl<'a> Lexer<'a> {
                 return;
             }
             let c = self.current();
-            if is_whitespace(c) || c == ";" {
+            if is_whitespace(c) || loom_strings::equal(c, ";") {
                 self.step(c);
                 continue;
             }
@@ -700,6 +701,7 @@ mod tests {
         );
         assert_eq!(kinds("(50%)")[1], String("50%".into()));
         assert_eq!(kinds("50% /* c */)")[0], String("50%".into()));
+        assert_eq!(kinds("50%\u{37e}x"), [String("50%".into()), Ident("x".into()), Eof]);
         assert_eq!(kinds("50%x")[1], Symbol("%"));
     }
 
