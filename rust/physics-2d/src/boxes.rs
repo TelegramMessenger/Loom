@@ -1,15 +1,15 @@
-use std::array::from_fn;
 use std::mem::replace;
 
-use crate::collision::{FACES_OF_B, FLUSH_TOLERANCE, Manifold, Poly, SPECULATIVE_DISTANCE};
+use crate::collision::{FACES_OF_B, FLUSH_TOLERANCE, Manifold, SPECULATIVE_DISTANCE};
 use crate::lanes::{F4, LANES, M4, transpose};
 use crate::math::V2;
+use crate::polygons::Corners;
 use crate::types::{BodySim, Shape};
 use crate::wide_vector::V2W;
 
 const CORNERS: usize = 4;
 
-pub(crate) type BoxPair<'a> = [(&'a Poly, &'a BodySim); 2];
+pub(crate) type BoxPair<'a> = [(&'a Corners, &'a BodySim); 2];
 
 #[derive(Clone, Copy)]
 struct BoxPoint {
@@ -49,19 +49,12 @@ fn vectors(of: impl Fn(usize) -> V2) -> V2W {
     V2W { x: F4([a.x, b.x, c.x, d.x]), y: F4([a.y, b.y, c.y, d.y]) }
 }
 
-#[inline(always)]
-fn columns<'a>(of: impl Fn(usize) -> &'a [f32]) -> [F4; LANES] {
-    transpose(from_fn(|lane| match *of(lane) {
-        [a, b, c, d, ..] => F4([a, b, c, d]),
-        _ => F4::ZERO,
-    }))
-}
-
 impl Boxes {
     #[inline(always)]
-    fn gather<'a>(of: impl Fn(usize) -> &'a Poly) -> Self {
-        let (x, y) = (columns(|lane| &of(lane).v.x), columns(|lane| &of(lane).v.y));
-        let (nx, ny) = (columns(|lane| &of(lane).n.x), columns(|lane| &of(lane).n.y));
+    fn gather<'a>(of: impl Fn(usize) -> &'a Corners) -> Self {
+        let four = [of(0), of(1), of(2), of(3)];
+        let (x, y) = (transpose(four.map(|c| c.x)), transpose(four.map(|c| c.y)));
+        let (nx, ny) = (transpose(four.map(|c| c.nx)), transpose(four.map(|c| c.ny)));
         Self {
             corners: [0, 1, 2, 3].map(|i| V2W { x: x[i], y: y[i] }),
             normals: [0, 1, 2, 3].map(|i| V2W { x: nx[i], y: ny[i] }),
@@ -221,8 +214,10 @@ impl BoxPoint {
 
 #[cfg(test)]
 mod tests {
+    use std::array::from_fn;
+
     use super::*;
-    use crate::collision::{collide, has_gap};
+    use crate::collision::{Poly, collide, has_gap};
     use crate::geometry::Geometry;
     use crate::math::inv_mul_transforms;
 
@@ -238,18 +233,19 @@ mod tests {
         let mut next = numbers(7);
         let (mut apart, mut single, mut double) = (0, 0, 0);
         for round in 0..4000 {
-            let boxes: Vec<(Poly, BodySim)> = (0..2 * LANES)
+            let boxes: Vec<(Poly, Corners, BodySim)> = (0..2 * LANES)
                 .map(|_| {
                     let hull = Geometry::rectangle(1.1 + next(0.9), 1.1 + next(0.9)).hull().unwrap();
                     let turn = if round % 3 == 0 { 0.0 } else { next(3.2) };
                     let mut sim = BodySim { q: V2::new(turn.cos(), turn.sin()), ..BodySim::default() };
                     (sim.c, sim.local_center) = (V2::new(next(1.2), next(1.2)), V2::new(next(0.2), next(0.2)));
-                    (hull.poly(), sim)
+                    (hull.poly(), Corners::of(&hull.poly()), sim)
                 })
                 .collect();
-            let pairs: [BoxPair; LANES] = from_fn(|i| [2 * i, 2 * i + 1].map(|i| (&boxes[i].0, &boxes[i].1)));
+            let pairs: [BoxPair; LANES] = from_fn(|i| [2 * i, 2 * i + 1].map(|i| (&boxes[i].1, &boxes[i].2)));
             let found = collide_boxes(&pairs);
-            for (lane, [(a, sim_a), (b, sim_b)]) in pairs.into_iter().enumerate() {
+            for (lane, two) in boxes.chunks_exact(2).enumerate() {
+                let ((a, corners_a, sim_a), (b, corners_b, sim_b)) = (&two[0], &two[1]);
                 let (xf_a, xf_b) = (sim_a.transform(), sim_b.transform());
                 let mut expected = collide(a, xf_a, b, xf_b);
                 for p in [&mut expected.p0, &mut expected.p1].into_iter().take(expected.count as usize) {
@@ -260,9 +256,14 @@ mod tests {
                 found.write(lane, &mut m);
                 assert_eq!(m, expected);
                 let gap_face = found.gap_face(lane);
-                assert!(gap_face == 0 || m.count == 0 && has_gap(a, b, inv_mul_transforms(xf_a, xf_b), gap_face));
+                let xf = inv_mul_transforms(xf_a, xf_b);
+                let has_gap = |face| {
+                    let count = CORNERS as i32;
+                    has_gap((corners_a, count, 0.0), (corners_b, count, 0.0), xf, face)
+                };
+                assert!(gap_face == 0 || m.count == 0 && has_gap(gap_face));
                 for face in (1..=4).chain(9..=12) {
-                    assert!(m.count == 0 || !has_gap(a, b, inv_mul_transforms(xf_a, xf_b), face));
+                    assert!(m.count == 0 || !has_gap(face));
                 }
                 match m.count {
                     0 => apart += 1,

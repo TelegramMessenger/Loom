@@ -1,6 +1,7 @@
 use crate::blocks::Blocks;
 use crate::box_tree::BoxTree;
 use crate::collision::{FLUSH_TOLERANCE, SINKING_IN_ONE_STEP};
+use crate::lanes::LANES;
 use crate::math::{Transform, V2, dot, inv_rotate, max, min, rotate};
 use crate::pair_map::{PairMap, pair_key};
 use crate::physics_world::contact_flags::{LEFT_OUT, SENSOR, TOUCHING};
@@ -27,12 +28,13 @@ impl Bodies<'_> {
         let s = &self.shapes[shape as usize];
         let (state, sim) = (&self.states[s.body as usize], &self.sims[s.body as usize]);
         let xf = pose.unwrap_or_else(|| sim.transform());
-        let v = &self.polygons[shape as usize].v;
+        let corners = self.polygons.first(shape);
         let direction = inv_rotate(xf.q, along);
         let turn = state.w * dt;
         let distance = |i: usize| {
-            let x = v.x[i] - turn * (v.y[i] - sim.local_center.y);
-            let y = v.y[i] + turn * (v.x[i] - sim.local_center.x);
+            let v = if s.count as usize > LANES { self.polygon(shape).v.get(i) } else { corners.corner(i) };
+            let x = v.x - turn * (v.y - sim.local_center.y);
+            let y = v.y + turn * (v.x - sim.local_center.x);
             x * direction.x + y * direction.y
         };
         let top = (1..s.count as usize).fold(distance(0), |top, i| max(top, distance(i)));
@@ -45,7 +47,7 @@ impl Bodies<'_> {
             return toward;
         }
         let q = self.sims[s.body as usize].q;
-        let normals = &self.polygons[shape as usize].n;
+        let normals = self.polygon(shape).n;
         let direction = inv_rotate(q, toward);
         let mut best = normals.get(0);
         for i in 1..s.count as usize {

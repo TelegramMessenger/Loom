@@ -1,7 +1,7 @@
 use std::mem::size_of;
 
 use crate::math::{Aabb, V2, dot, left_perp, normalize, vmax, vmin};
-use crate::physics_buffer::PhysicsBuffer;
+use crate::physics_buffer::{PhysicsBuffer, push_tight};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxTreeNode {
@@ -86,7 +86,7 @@ impl BoxTree {
             i
         } else {
             let i = self.nodes.len() as i32;
-            self.nodes.push(BoxTreeNode::vacant(-1));
+            push_tight(&mut self.nodes, BoxTreeNode::vacant(-1));
             i
         }
     }
@@ -156,7 +156,7 @@ impl BoxTree {
                 self.release(i);
                 i = node.child2;
             } else {
-                self.units.push(Unit { node: i, center: node.bounds.lower + node.bounds.upper });
+                push_tight(&mut self.units, Unit { node: i, center: node.bounds.lower + node.bounds.upper });
                 let Some(waiting) = self.stack.pop() else { break };
                 i = waiting;
             }

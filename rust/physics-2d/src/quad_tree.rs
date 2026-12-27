@@ -3,6 +3,7 @@ use std::mem::size_of;
 use crate::box_tree::BoxTree;
 use crate::lanes::{F4, LANES};
 use crate::math::Aabb;
+use crate::physics_buffer::push_tight;
 
 const NOBODY: i32 = i32::MIN;
 
@@ -55,7 +56,7 @@ impl QuadTree {
         if tree.root() == -1 {
             return true;
         }
-        self.quads.push(Quad::EMPTY);
+        push_tight(&mut self.quads, Quad::EMPTY);
         let mut lanes = [tree.root(), -1, -1, -1];
         let mut at = 0;
         loop {
@@ -78,7 +79,7 @@ impl QuadTree {
             let Some((id, quad, lane)) = self.waiting.pop() else { return true };
             at = self.quads.len();
             self.quads[quad as usize].children[lane as usize] = at as i32;
-            self.quads.push(Quad::EMPTY);
+            push_tight(&mut self.quads, Quad::EMPTY);
             let node = &nodes[id as usize];
             lanes = [-1; LANES];
             for (pair, child) in [node.child2, node.child1].into_iter().enumerate() {

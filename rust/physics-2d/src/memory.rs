@@ -12,7 +12,7 @@ impl World {
             ("sims", held(&self.sims)),
             ("free_bodies", held(&self.free_bodies)),
             ("shapes", held(&self.shapes)),
-            ("polygons", held(&self.polygons)),
+            ("polygons", self.polygons.bytes()),
             ("free_shapes", held(&self.free_shapes)),
             ("contacts", self.contacts.bytes()),
             ("pairs", self.pairs.bytes()),

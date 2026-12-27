@@ -9,6 +9,7 @@ use crate::distance::distance;
 use crate::lanes::LANES;
 use crate::math::{Transform, V2, cross_sv, dot, inv_mul_transforms, max, min};
 use crate::pair_map::pair_key;
+use crate::physics_buffer::clear_tight;
 use crate::physics_world::body_flags::AWAKE;
 use crate::physics_world::contact_flags::{EVENTS, LEFT_OUT, SENSOR, TOUCHING};
 use crate::support::{ContactView, collide_result};
@@ -24,7 +25,7 @@ fn anchor(p: &mut ManifoldPoint, old: &Manifold, center_a: V2, center_b: V2) {
 
 impl Bodies<'_> {
     fn sensor_overlap(&self, c: &Contact, xf_a: Transform, xf_b: Transform) -> bool {
-        let (a, b) = (&self.polygons[c.shape_a as usize], &self.polygons[c.shape_b as usize]);
+        let (a, b) = (self.polygon(c.shape_a), self.polygon(c.shape_b));
         distance(&a.v.transformed(xf_a), a.count, &b.v.transformed(xf_b), b.count).2 <= a.radius + b.radius
     }
 
@@ -57,15 +58,19 @@ impl Bodies<'_> {
     }
 
     fn is_still_apart(&self, c: &Contact) -> bool {
-        let (a, b) = (&self.polygons[c.shape_a as usize], &self.polygons[c.shape_b as usize]);
+        let side = |id: i32| {
+            let shape = &self.shapes[id as usize];
+            (self.polygons.first(id), shape.count, shape.radius)
+        };
         let xf_a = self.sims[c.body_a as usize].transform();
-        has_gap(a, b, inv_mul_transforms(xf_a, self.sims[c.body_b as usize].transform()), c.gap_face)
+        let xf = inv_mul_transforms(xf_a, self.sims[c.body_b as usize].transform());
+        has_gap(side(c.shape_a), side(c.shape_b), xf, c.gap_face)
     }
 
     fn touch(&self, c: &mut Contact) {
         let (sa, sb) = (&self.sims[c.body_a as usize], &self.sims[c.body_b as usize]);
-        let (a, b) = (&self.polygons[c.shape_a as usize], &self.polygons[c.shape_b as usize]);
-        let (mut m, gap_face) = collide_or_gap(a, sa.transform(), b, sb.transform());
+        let (a, b) = (self.polygon(c.shape_a), self.polygon(c.shape_b));
+        let (mut m, gap_face) = collide_or_gap(&a, sa.transform(), &b, sb.transform());
         if m.count > 0 {
             anchor(&mut m.p0, &c.manifold, sa.c, sb.c);
             if m.count > 1 {
@@ -95,7 +100,7 @@ impl Bodies<'_> {
 
     fn boxes(&self, c: &Contact) -> BoxPair<'_> {
         [(c.shape_a, c.body_a), (c.shape_b, c.body_b)]
-            .map(|(shape, body)| (&self.polygons[shape as usize], &self.sims[body as usize]))
+            .map(|(shape, body)| (self.polygons.first(shape), &self.sims[body as usize]))
     }
 
     pub fn update_block(&self, contacts: &mut [Contact], results: &mut Vec<u8>) {
@@ -133,7 +138,7 @@ impl World {
         for &s in &self.moves {
             self.shapes[s as usize].flags &= !shape_flags::MOVED;
         }
-        self.moves.clear();
+        clear_tight(&mut self.moves);
         let found = take(&mut self.found_pairs);
         for &(s, t) in &found {
             self.create_contact(s, t);

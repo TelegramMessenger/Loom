@@ -2,6 +2,7 @@ use crate::admission::{MAX_JOINTS, valid, valid_vector};
 use crate::collision::LINEAR_SLOP;
 use crate::contact_softness::ContactSoftness;
 use crate::math::{PI, V2, left_perp, length, max, min, normalize, relative_angle, rotate};
+use crate::physics_buffer::push_tight;
 use crate::physics_world::PhysicsJoint;
 use crate::physics_world::body_flags::AWAKE;
 use crate::types::{BodyDef, BodyType};
@@ -306,7 +307,7 @@ impl World {
             self.joints[recycled as usize] = joint;
             recycled
         } else {
-            self.joints.push(joint);
+            push_tight(&mut self.joints, joint);
             self.joints.len() as i32 - 1
         };
         self.sims[ia].first_joint = id;

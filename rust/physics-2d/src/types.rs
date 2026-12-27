@@ -258,6 +258,7 @@ pub struct Shape {
     pub fat: Aabb,
     pub centroid: V2,
     pub user_data: i32,
+    pub(crate) rest: i32,
 }
 
 impl Shape {

@@ -8,6 +8,7 @@ use crate::crew::Shift;
 use crate::joint_plan::JointPlan;
 use crate::joints::{Joint, JointType};
 use crate::math::{PI, V2, length, length_squared, min, mul_rot, normalize, vmax, vmin};
+use crate::physics_buffer::clear_tight;
 use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, KINEMATIC, SLEEP_ENABLED};
 use crate::physics_world::contact_flags::{LEFT_OUT, SENSOR, TOUCHING};
 use crate::physics_world::{IslandSim, IslandState};
@@ -49,10 +50,10 @@ const FAST: u8 = 2;
 
 impl World {
     pub fn step(&mut self, dt: f32, substeps: i32) {
-        self.begin_events.clear();
-        self.end_events.clear();
-        self.sensor_begin_events.clear();
-        self.sensor_end_events.clear();
+        clear_tight(&mut self.begin_events);
+        clear_tight(&mut self.end_events);
+        clear_tight(&mut self.sensor_begin_events);
+        clear_tight(&mut self.sensor_end_events);
         if !(1e-7..=1.0).contains(&dt) {
             return;
         }

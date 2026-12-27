@@ -7,6 +7,21 @@ pub struct PhysicsBuffer<T> {
     items: Vec<T>,
 }
 
+pub(crate) fn push_tight<T>(list: &mut Vec<T>, item: T) {
+    if list.len() == list.capacity() {
+        list.reserve_exact(list.len() / 8 + 8);
+    }
+    list.push(item);
+}
+
+pub(crate) fn clear_tight<T>(list: &mut Vec<T>) {
+    const SMALL: usize = 64;
+    if list.capacity() > SMALL && list.len() < list.capacity() / 4 {
+        list.shrink_to(SMALL.max(list.len() * 2));
+    }
+    list.clear();
+}
+
 impl<T> Default for PhysicsBuffer<T> {
     fn default() -> Self {
         Self::with_capacity(16)

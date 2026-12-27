@@ -1,8 +1,9 @@
 use crate::geometry::MAX_POLYGON_VERTICES;
-use crate::lanes::F4;
+use crate::lanes::{F4, LANES};
 use crate::math::{
     Transform, V2, cross, dot, inv_mul_transforms, left_perp, length, length_squared, max, min, normalize, rotate,
 };
+use crate::polygons::Corners;
 
 pub const LINEAR_SLOP: f32 = 0.005;
 pub const SPECULATIVE_DISTANCE: f32 = 4.0 * LINEAR_SLOP;
@@ -157,21 +158,26 @@ pub(crate) fn collide_or_gap(a: &Poly, xf_a: Transform, b: &Poly, xf_b: Transfor
     }
 }
 
-pub(crate) fn has_gap(a: &Poly, b: &Poly, xf: Transform, gap_face: u8) -> bool {
+pub(crate) fn has_gap(
+    (a, count_a, radius_a): (&Corners, i32, f32),
+    (b, count_b, radius_b): (&Corners, i32, f32),
+    xf: Transform,
+    gap_face: u8,
+) -> bool {
     let face = u32::from(gap_face) - 1;
     let of_b = face >= FACES_OF_B;
-    let i = (face % FACES_OF_B) as usize;
+    let i = (face % FACES_OF_B) as usize % LANES;
     let (normal, corner, x, y, count) = if of_b {
-        (rotate(xf.q, b.n.get(i)), xf.apply(b.v.get(i)), low_half(&a.v.x), low_half(&a.v.y), a.count)
+        (rotate(xf.q, b.normal(i)), xf.apply(b.corner(i)), a.x, a.y, count_a)
     } else {
-        let (x, y, q) = (low_half(&b.v.x), low_half(&b.v.y), xf.q);
-        let turned_x = F4::splat(q.x) * x - F4::splat(q.y) * y;
-        let turned_y = F4::splat(q.y) * x + F4::splat(q.x) * y;
-        (a.n.get(i), a.v.get(i), F4::splat(xf.p.x) + turned_x, F4::splat(xf.p.y) + turned_y, b.count)
+        let turned_x = F4::splat(xf.q.x) * b.x - F4::splat(xf.q.y) * b.y;
+        let turned_y = F4::splat(xf.q.y) * b.x + F4::splat(xf.q.x) * b.y;
+        let (x, y) = (F4::splat(xf.p.x) + turned_x, F4::splat(xf.p.y) + turned_y);
+        (a.normal(i), a.corner(i), x, y, count_b)
     };
     let along_x = F4::splat(normal.x) * (x - F4::splat(corner.x));
     let along = along_x + F4::splat(normal.y) * (y - F4::splat(corner.y));
-    let far = |j: usize| along.0[j] > SPECULATIVE_DISTANCE + (a.radius + b.radius);
+    let far = |j: usize| along.0[j] > SPECULATIVE_DISTANCE + (radius_a + radius_b);
     let is_near_enough_to_trust = xf.p.x.abs() < FARTHEST_GAP && xf.p.y.abs() < FARTHEST_GAP;
     far(0) & far(1) & (count == 2 || far(2) & far(3)) & is_near_enough_to_trust
 }

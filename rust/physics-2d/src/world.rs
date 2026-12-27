@@ -11,14 +11,16 @@ use crate::crew::Shift;
 use crate::geometry::{Geometry, Hull, MAX_POLYGON_VERTICES};
 use crate::joint_plan::JointPlan;
 use crate::joints::Joint;
+use crate::lanes::LANES;
 use crate::math::{
     Aabb, Transform, V2, angle, cross, cross_sv, dot, length_squared, max, min, nlerp_rotation, rotate, rotation,
 };
 use crate::pair_map::PairMap;
-use crate::physics_buffer::PhysicsBuffer;
+use crate::physics_buffer::{PhysicsBuffer, push_tight};
 use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, FIXED_ROTATION, KINEMATIC, SLEEP_ENABLED};
 use crate::physics_world::{IslandState, contact_flags};
-use crate::shape_bounds::shape_aabb;
+use crate::polygons::Polygons;
+use crate::shape_bounds::{bounds, shape_aabb};
 use crate::solving::Solving;
 use crate::step::Profile;
 use crate::types::{BodyDef, BodySim, BodyState, BodyType, Contact, ContactEvent, Shape, ShapeDef, shape_flags};
@@ -36,7 +38,7 @@ pub struct World {
     pub(crate) sims: Vec<BodySim>,
     pub(crate) free_bodies: Vec<i32>,
     pub(crate) shapes: Vec<Shape>,
-    pub(crate) polygons: Vec<Poly>,
+    pub(crate) polygons: Polygons,
     pub(crate) free_shapes: Vec<i32>,
     pub(crate) geometry_rows: usize,
     pub(crate) contacts: Blocks<Contact>,
@@ -77,14 +79,28 @@ pub(crate) struct Bodies<'a> {
     pub states: &'a [BodyState],
     pub sims: &'a [BodySim],
     pub shapes: &'a [Shape],
-    pub polygons: &'a [Poly],
+    pub polygons: &'a Polygons,
 }
 
 impl Bodies<'_> {
     #[inline]
     pub fn shape_aabb(&self, shape: i32, xf: Transform) -> Aabb {
-        let i = shape as usize;
-        shape_aabb(&self.shapes[i], &self.polygons[i], xf)
+        let corners = self.polygons.first(shape);
+        let s = &self.shapes[shape as usize];
+        if s.count as usize > LANES {
+            return self.large_aabb(shape, xf);
+        }
+        bounds(s, |i| corners.corner(i), xf)
+    }
+
+    #[cold]
+    fn large_aabb(&self, id: i32, xf: Transform) -> Aabb {
+        shape_aabb(&self.shapes[id as usize], &self.polygon(id), xf)
+    }
+
+    #[inline]
+    pub fn polygon(&self, shape: i32) -> Poly {
+        self.polygons.get(shape, &self.shapes[shape as usize])
     }
 
     #[inline]
@@ -203,8 +219,8 @@ impl World {
             self.states[i] = state;
             recycled
         } else {
-            self.sims.push(sim);
-            self.states.push(state);
+            push_tight(&mut self.sims, sim);
+            push_tight(&mut self.states, state);
             self.sims.len() as i32 - 1
         };
         self.body_count += 1;
@@ -242,6 +258,7 @@ impl World {
             let tree = if shape.in_static_tree { &mut self.static_tree } else { &mut self.dynamic_tree };
             tree.remove(shape.proxy);
             self.geometry_rows -= shape.count as usize;
+            self.polygons.free(shape);
             shape.flags &= shape_flags::MOVED;
             self.free_shapes.push(id);
             id = shape.next;
@@ -417,8 +434,9 @@ impl World {
         let margin = if is_static { 0.0 } else { AABB_MARGIN };
         let mut id = sim.first_shape;
         while id != -1 {
+            let fat = self.bodies().shape_aabb(id, xf).inflated(margin);
             let shape = &mut self.shapes[id as usize];
-            shape.fat = shape_aabb(shape, &self.polygons[id as usize], xf).inflated(margin);
+            shape.fat = fat;
             let tree = if shape.in_static_tree { &mut self.static_tree } else { &mut self.dynamic_tree };
             tree.move_leaf(shape.proxy, shape.fat);
             let next = shape.next;
@@ -549,16 +567,17 @@ impl World {
             fat: Aabb::default(),
             centroid: hull.centroid,
             user_data: d.user_data,
+            rest: -1,
         };
         shape.fat = shape_aabb(&shape, &polygon, sim.transform()).inflated(margin);
         let id = if let Some(recycled) = self.free_shapes.pop() {
             shape.flags |= self.shapes[recycled as usize].flags & shape_flags::MOVED;
+            self.polygons.put(recycled as usize, &mut shape, &polygon);
             self.shapes[recycled as usize] = shape;
-            self.polygons[recycled as usize] = polygon;
             recycled
         } else {
-            self.shapes.push(shape);
-            self.polygons.push(polygon);
+            self.polygons.put(self.shapes.len(), &mut shape, &polygon);
+            push_tight(&mut self.shapes, shape);
             self.shapes.len() as i32 - 1
         };
         sim.first_shape = id;
@@ -617,8 +636,7 @@ impl World {
     }
 
     fn hull(&self, id: i32) -> Hull {
-        let shape = &self.shapes[id as usize];
-        Hull::from_poly(&self.polygons[id as usize], shape.centroid)
+        Hull::from_poly(&self.bodies().polygon(id), self.shapes[id as usize].centroid)
     }
 
     fn update_mass(&mut self, body: i32) {

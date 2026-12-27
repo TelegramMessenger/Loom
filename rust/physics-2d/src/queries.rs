@@ -145,7 +145,7 @@ impl World {
         let xf = self.sims[shape.body as usize].transform();
         let from = xf.inv_apply(p1);
         let ray = Ray { from, along: xf.inv_apply(p2) - from, best: limit, normal: None };
-        let (fraction, normal) = ray.cast(&self.polygons[id as usize])?;
+        let (fraction, normal) = ray.cast(&self.bodies().polygon(id))?;
         Some(RayHit {
             shape: id,
             body: shape.body,
@@ -172,7 +172,7 @@ impl World {
                 continue;
             }
             let sim = &self.sims[shape.body as usize];
-            let polygon = &self.polygons[id as usize];
+            let polygon = self.bodies().polygon(id);
             let placed = polygon.v.transformed(sim.transform());
             let holds = placed.encloses(p, polygon.count)
                 || distance(&placed, polygon.count, &point, 1).2 <= shape.radius;
@@ -243,7 +243,7 @@ impl World {
             }
             let transform = self.sims[shape.body as usize].transform();
             let limit = best.map_or(1.0, |(_, fraction)| fraction);
-            if let Some((fraction, _)) = cast.hit(&self.polygons[id as usize], transform, limit) {
+            if let Some((fraction, _)) = cast.hit(&self.bodies().polygon(id), transform, limit) {
                 best = Some((shape.body, fraction));
                 if fraction == 0.0 {
                     break;

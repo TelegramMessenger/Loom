@@ -62,7 +62,7 @@ impl Sweep<'_> {
             return;
         }
         let other_xf = owner.transform();
-        let polygon = &bodies.polygons[other as usize];
+        let polygon = bodies.polygon(other);
         self.each_solid(|id| {
             if !should_collide(&bodies.shapes[id as usize], obstacle, bodies.sims, &self.work.joints)
                 || self.passes_one_way(id, other, other_xf)
@@ -71,7 +71,7 @@ impl Sweep<'_> {
             }
             let blocker = polygon.v.transformed(other_xf);
             let t = time_of_impact(
-                &bodies.polygons[id as usize],
+                &bodies.polygon(id),
                 self.sim(),
                 &blocker,
                 (polygon.count, polygon.radius),

@@ -6,10 +6,11 @@ use std::sync::{Mutex, PoisonError};
 use crate::admission::MAX_CONTACTS;
 use crate::blocks::{BLOCK, Blocks};
 use crate::box_tree::BoxTree;
-use crate::collision::Poly;
 use crate::crew::{Shift, Work};
 use crate::joints::Joint;
 use crate::pair_map::{PairMap, pair_key};
+use crate::physics_buffer::clear_tight;
+use crate::polygons::Polygons;
 use crate::quad_tree::QuadTree;
 use crate::types::{BodySim, BodyState, Contact, Shape, shape_flags};
 use crate::world::{Bodies, World, should_collide};
@@ -42,7 +43,7 @@ pub(crate) struct Contacting {
     pub states: Vec<BodyState>,
     pub sims: Vec<BodySim>,
     pub shapes: Vec<Shape>,
-    pub polygons: Vec<Poly>,
+    pub polygons: Polygons,
     pub joints: Vec<Joint>,
     pub contacts: Blocks<Contact>,
     pub pairs: PairMap,
@@ -63,7 +64,7 @@ impl Default for Contacting {
             states: Vec::new(),
             sims: Vec::new(),
             shapes: Vec::new(),
-            polygons: Vec::new(),
+            polygons: Polygons::default(),
             joints: Vec::new(),
             contacts: Blocks::default(),
             pairs: PairMap::with_capacity(0),
@@ -116,7 +117,7 @@ impl Contacting {
     }
 
     fn search(&self, part: usize, Search { found, stack }: &mut Search) {
-        found.clear();
+        clear_tight(found);
         for &s in self.moves.iter().skip(part * SHAPES).take(SHAPES) {
             let shape = &self.shapes[s as usize];
             if !shape.has(shape_flags::ALIVE) {
@@ -200,7 +201,7 @@ impl World {
         Shift::run(&mut self.contacting, workers, parts, |shift| shift.stage(SEARCH));
         self.lend();
         let work = Shift::work_mut(&mut self.contacting);
-        self.found_pairs.clear();
+        clear_tight(&mut self.found_pairs);
         for cell in &mut work.searches[..parts] {
             let found = &open(cell).found;
             let left = MAX_CONTACTS - self.found_pairs.len();
