@@ -631,7 +631,11 @@ impl PageLayout {
             return;
         }
         let inside = [left >= x && right <= across, top >= y && bottom <= down];
-        if leaf || inside == [false; 2] || !scope.keeps || transparent && scope.chosen.is_some() {
+        if leaf
+            || inside == [false; 2]
+            || !scope.keeps
+            || transparent && (scope.chosen.is_some() || self.has_inside(e, scope.pinned))
+        {
             return self.write_element(e, scope, grid, into);
         }
         let first = into.layers.len();
@@ -793,11 +797,9 @@ impl PageLayout {
         if empty(next) {
             return;
         }
-        let pin = if into.presenting && self.layout.tree.is_lazy(e) {
-            self.pinned_views(e)
-        } else {
-            None
-        };
+        let sticks = into.presenting && self.layout.tree.is_lazy(e) && self.has_headers(e);
+        let pin = if sticks { self.pinned_views(e) } else { None };
+        into.breaks += usize::from(sticks);
         let mut inner = Scope {
             pinned: match &pin {
                 Some((views, _)) => views,
@@ -875,7 +877,6 @@ impl PageLayout {
         }
         into.order.truncate(first);
         if let Some((views, dy)) = &pin {
-            into.breaks += 1;
             inner.pinned = &[];
             inner.local[1] += dy;
             inner.exact &= is_dyadic(*dy);
@@ -891,6 +892,15 @@ impl PageLayout {
         if !transparent {
             into.above.pop();
         }
+    }
+
+    pub(super) fn has_inside(&self, e: u32, pinned: &[u32]) -> bool {
+        let tree = &self.layout.tree;
+        let Some(mut at) = pinned.first().map(|&view| tree.n(view).parent) else { return false };
+        while at != NIL && at != e && tree.n(at).kind.transparent() {
+            at = tree.n(at).parent;
+        }
+        at == e
     }
 
     pub(super) fn reaches_into(&mut self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {

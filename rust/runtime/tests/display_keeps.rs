@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
-use loom_runtime::display::{Display, Grid, Scene, Stage, Theme};
+use loom_runtime::display::{Display, DisplayLayer, Grid, Scene, Stage, Theme};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -11,6 +11,7 @@ use loom_runtime::session::{Event, Input, Session};
 
 const PAGE: &str = include_str!("fixtures/display-rows.txt");
 const EFFECTS: &str = include_str!("fixtures/display-effects.txt");
+const PINS: &str = include_str!("fixtures/display-pins.txt");
 const FLIGHTS: &str = include_str!("fixtures/display-flights.txt");
 const TALL: Size = Size {
     width: 420.0,
@@ -108,6 +109,15 @@ impl<'a> Shown<'a> {
         let mut elements = (0..self.session.instances().len()).filter_map(|i| self.page.element(i));
         let scroll = elements.find(|&e| tree.n(e).kind == Kind::Scroll);
         tree.offset(scroll.unwrap()).y
+    }
+
+    fn present(&mut self, time: f64) {
+        self.session
+            .show(&mut self.page, &mut Lines, self.viewport)
+            .unwrap();
+        self.page
+            .display_at(Stage::at(time), self.viewport, self.grid, &mut self.display);
+        assert!(self.display.is_complete());
     }
 
     fn show(&mut self) {
@@ -418,4 +428,28 @@ fn changing_a_parent_font_remeasures_unchanged_child_text() {
         tree.n(tree.children(layout.root())[0]).frame.width
     };
     assert_eq!(width("semibold", 52.) - width("regular", 50.), 2.);
+}
+
+#[test]
+fn a_header_that_sticks_is_drawn_once_and_at_its_place_while_rows_are_kept() {
+    let bytes = page(PINS);
+    let (mut kept, mut anew) = (Shown::open(&bytes), Shown::open(&bytes));
+    let (mut held, mut stuck) = (0, [0; 2]);
+    for turn in 0..400 {
+        let by = [9.0, 17.25, 31.0, -4.0, 0.5][turn / 3 % 5] * if turn / 90 % 2 == 0 { 1.0 } else { -1.0 };
+        let act = if turn % 97 == 96 { Act::Do("drop") } else { Act::Wheel(turn / 5 % 2, by) };
+        anew.display = Display::default();
+        for shown in [&mut kept, &mut anew] {
+            shown.act(act);
+            shown.present(turn as f64 / 60.0);
+        }
+        assert_eq!(kept.display.layers, anew.display.layers, "{turn} {act:?}");
+        assert_eq!(kept.display.ops, anew.display.ops, "{turn} {act:?}");
+        held += kept.display.kept_layers();
+        for (at, top) in [60.0, 430.0].into_iter().enumerate() {
+            let sticks = |layer: &DisplayLayer| layer.frame.y == top && layer.frame.width == 420.0;
+            stuck[at] += kept.display.layers.iter().filter(|&layer| sticks(layer)).count();
+        }
+    }
+    assert!(held > 400 && stuck[0] > 100 && stuck[1] > 20, "{held} {stuck:?}");
 }
