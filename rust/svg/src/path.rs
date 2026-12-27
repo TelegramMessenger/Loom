@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::f64::consts::PI;
 
-use crate::numbers;
+use crate::numbers::{self, POWERS};
 use crate::vector::Verb;
 
 const KAPPA: f64 = 0.552_284_749_830_793_6;
@@ -13,25 +13,26 @@ pub(crate) struct PathSink {
 }
 
 impl PathSink {
-    fn push(&mut self, verb: Verb, points: &[f64]) {
+    #[inline]
+    fn push<const N: usize>(&mut self, verb: Verb, points: [f64; N]) {
         self.verbs.push(verb as u8);
-        self.points.extend(points.iter().map(|&v| v as f32));
+        self.points.extend_from_slice(&points.map(|v| v as f32));
     }
 
     pub fn move_to(&mut self, x: f64, y: f64) {
-        self.push(Verb::Move, &[x, y]);
+        self.push(Verb::Move, [x, y]);
     }
 
     pub fn line_to(&mut self, x: f64, y: f64) {
-        self.push(Verb::Line, &[x, y]);
+        self.push(Verb::Line, [x, y]);
     }
 
     fn cubic_to(&mut self, points: [f64; 6]) {
-        self.push(Verb::Cubic, &points);
+        self.push(Verb::Cubic, points);
     }
 
     pub fn close(&mut self) {
-        self.push(Verb::Close, &[]);
+        self.push(Verb::Close, []);
     }
 
     fn mark_join(&mut self) {
@@ -86,27 +87,83 @@ struct Parser<'a> {
 
 type Point = (f64, f64);
 
+const SEPARATORS: u64 = 1 << b' ' | 1 << b',' | 1 << b'\t' | 1 << b'\n' | 1 << b'\r';
+
+fn is_command(byte: u8) -> bool {
+    const LETTERS: u32 = {
+        let letters = b"mlhvcsqtaz";
+        let (mut set, mut k) = (0, 0);
+        while k < letters.len() {
+            set |= 1 << (letters[k] - b'a');
+            k += 1;
+        }
+        set
+    };
+    let letter = (byte | 0x20).wrapping_sub(b'a');
+    letter < 26 && LETTERS >> letter & 1 != 0
+}
+
 impl Parser<'_> {
+    #[inline(always)]
+    fn byte(&self, at: usize) -> u8 {
+        self.bytes.get(at).copied().unwrap_or(0)
+    }
+
+    #[inline(always)]
     fn skip_separators(&mut self) {
-        while self
-            .bytes
-            .get(self.at)
-            .is_some_and(|&c| matches!(c, b' ' | b',' | b'\t' | b'\n' | b'\r'))
-        {
+        loop {
+            let byte = self.byte(self.at);
+            if byte > b',' || SEPARATORS >> byte & 1 == 0 {
+                return;
+            }
             self.at += 1;
         }
     }
 
+    #[inline(always)]
+    fn digits(&self, at: &mut usize, significand: &mut u64) {
+        loop {
+            let digit = self.byte(*at).wrapping_sub(b'0');
+            if digit > 9 {
+                return;
+            }
+            *significand = significand.wrapping_mul(10).wrapping_add(u64::from(digit));
+            *at += 1;
+        }
+    }
+
+    #[inline(always)]
     fn number(&mut self) -> Option<f64> {
-        let mut next = self.at;
-        let value = numbers::read(self.bytes, &mut next, self.bytes.len())?;
-        self.at = next;
+        let sign = self.byte(self.at);
+        let mut at = self.at + usize::from(sign == b'-' || sign == b'+');
+        let mut significand = 0u64;
+        let integer = at;
+        self.digits(&mut at, &mut significand);
+        let mut count = at - integer;
+        let mut fraction = 0;
+        if self.byte(at) == b'.' {
+            at += 1;
+            let first = at;
+            self.digits(&mut at, &mut significand);
+            fraction = at - first;
+            count += fraction;
+        }
+        let value = if count.wrapping_sub(1) < 15 && self.byte(at) | 0x20 != b'e' {
+            let value = significand as i64 as f64 / POWERS[fraction & 31];
+            f64::from_bits(value.to_bits() | u64::from(sign == b'-') << 63)
+        } else {
+            let mut next = self.at;
+            let value = numbers::read(self.bytes, &mut next, self.bytes.len())?;
+            at = next;
+            value
+        };
+        self.at = at;
         self.skip_separators();
         Some(value)
     }
 
     fn flag(&mut self) -> Option<bool> {
-        let byte = *self.bytes.get(self.at)?;
+        let byte = self.byte(self.at);
         if byte != b'0' && byte != b'1' {
             return None;
         }
@@ -115,18 +172,21 @@ impl Parser<'_> {
         Some(byte == b'1')
     }
 
-    fn pair(&mut self, relative: bool, point: Point) -> Option<Point> {
+    #[inline(always)]
+    fn pair(&mut self, base: Point) -> Option<Point> {
         let x = self.number()?;
         let y = self.number()?;
-        Some(if relative {
-            (point.0 + x, point.1 + y)
-        } else {
-            (0.0 + x, 0.0 + y)
-        })
+        Some((base.0 + x, base.1 + y))
     }
 
-    fn parse(&mut self, maximum: i64, sink: &mut PathSink) -> bool {
-        let initial = sink.points.len() as i64;
+    #[inline(always)]
+    fn repeats(&self, sink: &PathSink, full: usize) -> bool {
+        self.at < self.bytes.len() && sink.points.len() < full && !is_command(self.byte(self.at))
+    }
+
+    fn parse(mut self, maximum: i64, sink: &mut PathSink) -> bool {
+        let room = usize::try_from(maximum).unwrap_or(0);
+        let full = sink.points.len().saturating_add(room);
         let mut command = 0u8;
         let mut point = (0.0, 0.0);
         let mut start: Option<Point> = None;
@@ -137,11 +197,11 @@ impl Parser<'_> {
             if self.at == self.bytes.len() {
                 return true;
             }
-            if sink.points.len() as i64 - initial >= maximum {
+            if sink.points.len() >= full {
                 return false;
             }
             let byte = self.bytes[self.at];
-            if b"mlhvcsqtaz".contains(&(byte | 0x20)) {
+            if is_command(byte) {
                 command = byte;
                 self.at += 1;
                 self.skip_separators();
@@ -150,8 +210,9 @@ impl Parser<'_> {
             }
             let relative = command >= b'a';
             let kind = command & !0x20;
+            let base = |point: Point| if relative { point } else { (0.0, 0.0) };
             if kind == b'M' {
-                let Some(p) = self.pair(relative, point) else {
+                let Some(p) = self.pair(base(point)) else {
                     return false;
                 };
                 sink.move_to(p.0, p.1);
@@ -165,85 +226,138 @@ impl Parser<'_> {
                 }
                 return false;
             };
-            let reflected = |control: Option<Point>| {
+            let reflected = |point: Point, control: Option<Point>| {
                 control.map_or(point, |c: Point| (2.0 * point.0 - c.0, 2.0 * point.1 - c.1))
             };
-            let mut next_cubic = None;
-            let mut next_quad = None;
             match kind {
                 b'L' => {
-                    let Some(p) = self.pair(relative, point) else {
-                        return false;
-                    };
-                    sink.line_to(p.0, p.1);
-                    point = p;
+                    loop {
+                        let Some(p) = self.pair(base(point)) else {
+                            return false;
+                        };
+                        sink.line_to(p.0, p.1);
+                        point = p;
+                        if !self.repeats(sink, full) {
+                            break;
+                        }
+                    }
+                    (cubic, quad) = (None, None);
                 }
                 b'H' => {
-                    let Some(x) = self.number() else { return false };
-                    point.0 = if relative { point.0 + x } else { 0.0 + x };
-                    sink.line_to(point.0, point.1);
+                    loop {
+                        let Some(x) = self.number() else { return false };
+                        point.0 = base(point).0 + x;
+                        sink.line_to(point.0, point.1);
+                        if !self.repeats(sink, full) {
+                            break;
+                        }
+                    }
+                    (cubic, quad) = (None, None);
                 }
                 b'V' => {
-                    let Some(y) = self.number() else { return false };
-                    point.1 = if relative { point.1 + y } else { 0.0 + y };
-                    sink.line_to(point.0, point.1);
+                    loop {
+                        let Some(y) = self.number() else { return false };
+                        point.1 = base(point).1 + y;
+                        sink.line_to(point.0, point.1);
+                        if !self.repeats(sink, full) {
+                            break;
+                        }
+                    }
+                    (cubic, quad) = (None, None);
                 }
-                b'C' | b'S' => {
-                    let first = if kind == b'C' {
-                        self.pair(relative, point)
-                    } else {
-                        Some(reflected(cubic))
-                    };
-                    let Some(c1) = first else { return false };
-                    let Some(c2) = self.pair(relative, point) else {
-                        return false;
-                    };
-                    let Some(p) = self.pair(relative, point) else {
-                        return false;
-                    };
-                    sink.cubic_to([c1.0, c1.1, c2.0, c2.1, p.0, p.1]);
-                    point = p;
-                    next_cubic = Some(c2);
+                b'C' => {
+                    loop {
+                        let from = base(point);
+                        let (Some(c1), Some(c2), Some(p)) =
+                            (self.pair(from), self.pair(from), self.pair(from))
+                        else {
+                            return false;
+                        };
+                        sink.cubic_to([c1.0, c1.1, c2.0, c2.1, p.0, p.1]);
+                        point = p;
+                        cubic = Some(c2);
+                        if !self.repeats(sink, full) {
+                            break;
+                        }
+                    }
+                    quad = None;
                 }
-                b'Q' | b'T' => {
-                    let first = if kind == b'Q' {
-                        self.pair(relative, point)
-                    } else {
-                        Some(reflected(quad))
-                    };
-                    let Some(c) = first else { return false };
-                    let Some(p) = self.pair(relative, point) else {
-                        return false;
-                    };
-                    sink.push(Verb::Quad, &[c.0, c.1, p.0, p.1]);
-                    point = p;
-                    next_quad = Some(c);
+                b'S' => {
+                    loop {
+                        let c1 = reflected(point, cubic);
+                        let from = base(point);
+                        let (Some(c2), Some(p)) = (self.pair(from), self.pair(from)) else {
+                            return false;
+                        };
+                        sink.cubic_to([c1.0, c1.1, c2.0, c2.1, p.0, p.1]);
+                        point = p;
+                        cubic = Some(c2);
+                        if !self.repeats(sink, full) {
+                            break;
+                        }
+                    }
+                    quad = None;
+                }
+                b'Q' => {
+                    loop {
+                        let from = base(point);
+                        let (Some(c), Some(p)) = (self.pair(from), self.pair(from)) else {
+                            return false;
+                        };
+                        sink.push(Verb::Quad, [c.0, c.1, p.0, p.1]);
+                        point = p;
+                        quad = Some(c);
+                        if !self.repeats(sink, full) {
+                            break;
+                        }
+                    }
+                    cubic = None;
+                }
+                b'T' => {
+                    loop {
+                        let c = reflected(point, quad);
+                        let Some(p) = self.pair(base(point)) else {
+                            return false;
+                        };
+                        sink.push(Verb::Quad, [c.0, c.1, p.0, p.1]);
+                        point = p;
+                        quad = Some(c);
+                        if !self.repeats(sink, full) {
+                            break;
+                        }
+                    }
+                    cubic = None;
                 }
                 b'A' => {
-                    let (Some(rx), Some(ry), Some(rotation)) =
-                        (self.number(), self.number(), self.number())
-                    else {
-                        return false;
-                    };
-                    let (Some(large), Some(sweep)) = (self.flag(), self.flag()) else {
-                        return false;
-                    };
-                    let Some(p) = self.pair(relative, point) else {
-                        return false;
-                    };
-                    arc(sink, point, (rx, ry), rotation, large, sweep, p);
-                    if point != p {
-                        point = p;
+                    loop {
+                        let (Some(rx), Some(ry), Some(rotation)) =
+                            (self.number(), self.number(), self.number())
+                        else {
+                            return false;
+                        };
+                        let (Some(large), Some(sweep)) = (self.flag(), self.flag()) else {
+                            return false;
+                        };
+                        let Some(p) = self.pair(base(point)) else {
+                            return false;
+                        };
+                        arc(sink, point, (rx, ry), rotation, large, sweep, p);
+                        if point != p {
+                            point = p;
+                        }
+                        if !self.repeats(sink, full) {
+                            break;
+                        }
                     }
+                    (cubic, quad) = (None, None);
                 }
                 b'Z' => {
                     sink.close();
                     point = begin;
+                    (cubic, quad) = (None, None);
                 }
                 _ => return false,
             }
-            cubic = next_cubic;
-            quad = next_quad;
         }
     }
 }
@@ -329,5 +443,76 @@ fn arc(
         }
         a = b;
         (ca, sa) = (cb, sb);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn random(state: &mut u64, below: u64) -> usize {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        (*state % below) as usize
+    }
+
+    #[test]
+    fn inline_numbers_agree_with_the_scanner() {
+        const PIECES: [&str; 24] = [
+            "0",
+            "1",
+            "2",
+            "3",
+            "5",
+            "7",
+            "9",
+            "12",
+            "345",
+            "6789012",
+            "9007199254740993",
+            ".",
+            ".",
+            "-",
+            "+",
+            "e",
+            "E",
+            " ",
+            ",",
+            "\t",
+            "x",
+            "\0",
+            "00000000000",
+            "99999999",
+        ];
+        let mut state = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..1_000_000 {
+            let mut text = String::new();
+            for _ in 0..1 + random(&mut state, 8) {
+                text.push_str(PIECES[random(&mut state, PIECES.len() as u64)]);
+            }
+            let bytes = text.as_bytes();
+            let mut parser = Parser { bytes, at: 0 };
+            let mut scanner = numbers::Scanner::new(&text);
+            loop {
+                let expected = scanner.number_here();
+                let found = parser.number();
+                assert_eq!(
+                    found.map(f64::to_bits),
+                    expected.map(f64::to_bits),
+                    "{text:?}"
+                );
+                if expected.is_none() {
+                    break;
+                }
+                while bytes
+                    .get(scanner.at)
+                    .is_some_and(|&b| numbers::is_space(b) || b == b',')
+                {
+                    scanner.at += 1;
+                }
+                assert_eq!(parser.at, scanner.at, "{text:?}");
+            }
+        }
     }
 }
