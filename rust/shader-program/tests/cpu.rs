@@ -401,3 +401,20 @@ fn a_vector_assigned_from_its_own_swizzle_after_a_branch_keeps_every_component()
         assert_eq!(m.run(15), [a, b, a, b], "{order:?}");
     }
 }
+
+#[test]
+fn a_value_read_after_an_interpreted_operation_is_not_lost_to_a_merged_copy() {
+    let zero = || Expr::Convert(Scalar::Float, Box::new(Expr::Int(0)));
+    let part = |c: Vec<u8>| Expr::Swizzle(Box::new(Expr::Local(0)), c);
+    let p = program(
+        vec![Type::FLOAT3],
+        vec![
+            Stmt::Assign(0, vec![], Expr::Unary(Unary::Negate, Box::new(Expr::Construct(Type::FLOAT3, vec![x()])))),
+            Stmt::Assign(0, vec![PathStep::Swizzle(vec![1, 0, 2])], part(vec![0, 1, 0])),
+            Stmt::Result(Some(Expr::Construct(Type::FLOAT4, vec![zero(), part(vec![1]), zero(), zero()]))),
+        ],
+    );
+    let mut m = Machine::<4>::new(&p).unwrap();
+    m.set_lanes(Input::Position, &[[1., 2., 3., 4.], [0.; 4]]);
+    assert_eq!(m.run(15), [[0.; 4], [-1., -2., -3., -4.], [0.; 4], [0.; 4]]);
+}

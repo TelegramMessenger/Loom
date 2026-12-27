@@ -307,8 +307,13 @@ fn optimize_block(block: &mut Vec<Fast>, num_regs: usize, live_out_result: Optio
             }
         }
         let mut out: Vec<Fast> = Vec::with_capacity(kept.len());
-        for step in kept {
-            if step.op == FastOp::Copy1 && use_count[step.a as usize] == 1 && !res.contains(&(step.a as usize)) {
+        let last_fallback = kept.iter().rposition(|step| step.op == FastOp::Fallback);
+        for (at, step) in kept.into_iter().enumerate() {
+            if step.op == FastOp::Copy1
+                && last_fallback.is_none_or(|fallback| fallback < at)
+                && use_count[step.a as usize] == 1
+                && !res.contains(&(step.a as usize))
+            {
                 let mut fused_copy = false;
                 let min_k = out.len().saturating_sub(4);
                 for k in (min_k..out.len()).rev() {
