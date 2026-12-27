@@ -288,10 +288,12 @@ fn a_build_that_already_keeps_a_lot_keeps_no_more() {
         for (n, kept) in [(1, true), (2, false), (1, true), (3, false)] {
             m.stack.push(Value::Int(n));
             let result = m.apply(ExprId(2), 0, 1).unwrap();
-            m.stack.clear();
             m.arena.rewind(mark);
             let other = m.arena.list(&[Value::Int(n)]).unwrap();
             assert_eq!(other != result, kept, "{n}");
+            let again = m.apply(ExprId(2), 0, 1).unwrap();
+            assert_eq!(list(m, again), [Value::Int(7)]);
+            m.stack.clear();
             m.arena.rewind(mark);
         }
     });
@@ -360,6 +362,9 @@ fn a_library_function_is_asked_once_in_a_build_and_again_after_it() {
 
     let mut doc = costly(vec![Host(0, 0)]);
     doc.functions = vec![StringId(0)];
+    let start = doc.program.instructions.len() as u32;
+    doc.program.instructions.extend([Apply(ExprId(2), 0), Push(Value::Int(0)), Binary(0)]);
+    doc.program.expressions.push(TableRange { start, count: 3 });
     let binding = Binding {
         name: "n",
         kind: Kind::Pure,
@@ -373,14 +378,16 @@ fn a_library_function_is_asked_once_in_a_build_and_again_after_it() {
     hosts.environment = Some(Box::new(Environment::default().with_pure_host(&clock)));
     run(&doc, &hosts, |m| {
         let mut asks = |m: &mut Machine<'_, '_>| {
-            m.stack.clear();
-            [m.apply(ExprId(2), 0, 1).unwrap(), m.apply(ExprId(2), 0, 1).unwrap()]
+            [2, 2, 4, 4].map(|f| {
+                m.stack.clear();
+                m.apply(ExprId(f), 0, 1).unwrap()
+            })
         };
         for build in 0..2 {
             m.arena.begin_build();
-            assert_eq!(asks(m), [Value::Int(3 * build); 2]);
+            assert_eq!(asks(m), [Value::Int(5 * build); 4]);
             m.arena.end_build();
-            assert_eq!(asks(m), [1, 2].map(|n| Value::Int(3 * build + n)));
+            assert_eq!(asks(m), [1, 2, 3, 4].map(|n| Value::Int(5 * build + n)));
         }
     });
 }

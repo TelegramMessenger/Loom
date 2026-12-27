@@ -1357,7 +1357,6 @@ impl Arena {
     }
 
     pub(crate) fn begin_build(&mut self) {
-        self.rewinds = self.rewinds.wrapping_add(1);
         self.building = Some(self.rewinds);
     }
 
