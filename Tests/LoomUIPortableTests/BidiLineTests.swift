@@ -74,7 +74,7 @@ final class EditorArrowTests: XCTestCase {
     func testArrowsVisitEveryPlaceOnceAndStopAtBothEnds() throws {
         let h = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}"
         let lines = ["abc def", "\(h) ab", "ab \(h)", "abc \(h) def", "\(h)a", "\u{0627}\u{0628} iPhone 15", "\(h) 123", "a\u{1F600}\u{05D0}e\u{0301}",
-                     "abc \(h)\nab \u{05D0}\u{05D1}\nxy", "\(h) ab\n\u{05D0} cd\n\(h)", "abcd \(h) efgh \(h) ab", "\(h) abcd \(h) efgh \(h)", "abc\r\nab \(h)\r\nxy", "\(h) ab\r\n\(h)\r\(h) 12"]
+                     "abc \(h)\nab \u{05D0}\u{05D1}\nxy", "\(h) ab\n\u{05D0} cd\n\(h)", "abcd \(h) efgh \(h) ab", "\(h) abcd \(h) efgh \(h)", "abc\r\nab \(h)\r\nxy", "\(h) ab\r\n\(h)\r\(h) 12", ". \(h) . .\n \n \(h)", "\(h) .\n \n. \(h)", "ab .\n \n \(h) .", "\(h)\n \nab"]
         let window = LoomViewWindow(size: CGSize(width: 500, height: 300)), document = try LoomCompiler.compile("Rect().fillWidth().fillHeight()")
         for (text, width, selecting) in lines.flatMap({ text in [(text, 400, ""), (text, 400, "AndModifySelection"), (text, 60, "")] }) {
             let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: width, height: 200), trust: .app), editor = LoomTypesetEditor()

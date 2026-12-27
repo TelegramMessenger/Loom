@@ -29,15 +29,13 @@ extension LoomTextEditor {
         case "moveUp:", "pageUp:", "moveDown:", "pageDown:":
             return Movement(vertical: true) { $0.verticalTarget(down: base.hasSuffix("Down:"), page: base.hasPrefix("page"), extending: name != base) }
         case "moveWordLeft:", "moveWordRight:":
-            let right = base == "moveWordRight:"
-            return Movement(vertical: false) { editor in editor.wordTarget(forward: right != editor.isRightToLeftParagraph(at: editor.head)) }
+            return Movement(vertical: false) { editor in editor.wordTarget(forward: (base == "moveWordRight:") != editor.isRightToLeftParagraph(at: editor.head)) }
         case "moveWordBackward:", "moveWordForward:":
             return Movement(vertical: false) { editor in editor.wordTarget(forward: base == "moveWordForward:") }
         case "moveToBeginningOfLine:", "moveToEndOfLine:":
             return Movement(vertical: false) { editor in editor.lineTarget(end: base == "moveToEndOfLine:") }
         case "moveToLeftEndOfLine:", "moveToRightEndOfLine:":
-            let right = base == "moveToRightEndOfLine:"
-            return Movement(vertical: false) { editor in editor.lineTarget(end: right != editor.isRightToLeftParagraph(at: editor.head)) }
+            return Movement(vertical: false) { editor in editor.lineTarget(end: (base == "moveToRightEndOfLine:") != editor.isRightToLeftParagraph(at: editor.head)) }
         case "moveToBeginningOfParagraph:":
             return Movement(vertical: false) { editor in editor.paragraphRange(at: editor.head).location }
         case "moveToEndOfParagraph:":
@@ -73,10 +71,14 @@ extension LoomTextEditor {
         if !extending, range.length > 0 { return LoomWritingDirection.edge(of: range, right: right, rightToLeft: rightToLeft) }
         let upstream = isUpstream(at: head), text = characters, current = line(at: head, upstream: upstream), bidi = current.flatMap(bidiLine).flatMap { $0.holdsCaret(at: head) ? $0 : nil }
         var target = bidi?.target(from: head, upstream: upstream, right: right, text: text) ?? (index: horizontalTarget(forward: right != rightToLeft, extending: true), upstream: false)
+        let paragraph = paragraphRange(at: head)
+        if target.index < paragraph.location || target.index > paragraphEnd(at: head) || target == (head, upstream) {
+            let forward = right != isRightToLeftParagraph(at: 0), next = forward ? NSMaxRange(paragraph) : paragraph.location - Self.breakLength(before: paragraph.location, in: text)
+            target = (forward ? next > paragraphEnd(at: head) : paragraph.location > 0) ? (right != isRightToLeftParagraph(at: next) ? paragraphRange(at: next).location : paragraphEnd(at: next), false) : (head, upstream)
+        }
         if let landed = line(at: target.index, upstream: target.upstream), landed.range != current?.range {
             if let other = bidiLine(in: landed) {
-                let inward = (right != rightToLeft) != other.rightToLeftBase
-                target = other.step(from: inward ? -.infinity : .infinity, right: inward, text: text) ?? target
+                target = other.step(from: right ? -.infinity : .infinity, right: right, text: text) ?? target
             } else if target.upstream {
                 target = (text.rangeOfComposedCharacterSequence(at: target.index - 1).location, false)
             }
@@ -93,7 +95,7 @@ extension LoomTextEditor {
         guard let range = line(at: head, upstream: caretIsUpstream)?.range else { return length }
         guard end else { return range.location }
         let limit = NSMaxRange(range)
-        let trailing = min(range.length, breakLength(before: limit))
+        let trailing = min(range.length, Self.breakLength(before: limit, in: characters))
         pendingUpstream = trailing == 0 && limit < length
         return limit - trailing
     }
@@ -163,20 +165,18 @@ extension LoomTextEditor {
         head = reversed ? filtered.location : NSMaxRange(filtered)
     }
 
-    private func breakLength(before end: Int) -> Int { Self.breakLength(before: end, in: characters) }
-
     static func breakLength(before end: Int, in text: NSString) -> Int {
         guard end > 0, end <= text.length, let last = Unicode.Scalar(text.character(at: end - 1)), TextEditorTypesetParagraph.lineBreaks.contains(last) else { return 0 }
         return last == "\n" && end > 1 && text.character(at: end - 2) == 13 ? 2 : 1
     }
 
     func isSoftLineStart(_ index: Int) -> Bool {
-        guard index > 0, index < length, breakLength(before: index) == 0 else { return false }
+        guard index > 0, index < length, Self.breakLength(before: index, in: characters) == 0 else { return false }
         return lines.line(at: index).range.location == index
     }
 
     private func line(at index: Int, upstream: Bool) -> TextEditorLine? {
-        if length == 0 || (index >= length && breakLength(before: length) > 0) { return nil }
+        if length == 0 || (index >= length && Self.breakLength(before: length, in: characters) > 0) { return nil }
         return lines.line(at: upstream && isSoftLineStart(index) ? index - 1 : min(index, length - 1))
     }
 
@@ -209,7 +209,7 @@ extension LoomTextEditor {
 
     private func bidiLine(in line: TextEditorLine) -> LoomBidiLine? {
         var range = line.range
-        range.length -= min(range.length, breakLength(before: NSMaxRange(range)))
+        range.length -= min(range.length, Self.breakLength(before: NSMaxRange(range), in: characters))
         return lines.bidiLine(range, in: line)
     }
 
@@ -224,7 +224,7 @@ extension LoomTextEditor {
             let line = lines.line(at: index - 1).rect
             return CGRect(x: min(lines.trailingX(at: index - 1), line.maxX - caretWidth), y: line.minY, width: caretWidth, height: line.height)
         }
-        if index == length, length == 0 || breakLength(before: length) > 0 {
+        if index == length, length == 0 || Self.breakLength(before: length, in: characters) > 0 {
             let line = lines.lastEmptyLine
             var empty = lines.emptyLine(typingAttributes)
             if line.width > 0 { empty.width = line.width }
@@ -302,7 +302,7 @@ extension LoomTextEditor {
             ranges.append(line)
             next = NSMaxRange(line)
         }
-        if ranges.isEmpty || breakLength(before: length) > 0 {
+        if ranges.isEmpty || Self.breakLength(before: length, in: characters) > 0 {
             ranges.append(NSRange(location: length, length: 0))
         }
         return ranges
@@ -347,7 +347,7 @@ extension LoomTextEditor {
             let limit = segment.continues && !rightToLeft ? line.maxX : .greatestFiniteMagnitude
             return joined(parts).map { CGRect(x: $0.minX + textInset.width, y: line.minY + textOriginY, width: max(0, min($0.maxX, limit) - $0.minX), height: line.height) }
         }
-        if breakLength(before: length) > 0, NSMaxRange(range) == length {
+        if Self.breakLength(before: length, in: characters) > 0, NSMaxRange(range) == length {
             let empty = lines.lastEmptyLine
             if !empty.isEmpty { rects.append(CGRect(x: empty.minX + textInset.width, y: empty.minY + textOriginY, width: caretWidth, height: empty.height)) }
         }
