@@ -36,7 +36,11 @@ pub fn keep_on_top(window: &Window, on_top: bool) {
     }
 }
 
-pub fn drop_border(_: &Window) {}
+pub fn drop_border(window: &Window) {
+    if let Some(window) = system_window(window) {
+        window.set_style(window.style() & !co::WS::MAXIMIZEBOX);
+    }
+}
 
 pub fn limit(_: &Window, _: LoomHostLimits, _: LoomHostLimits, _: f32) {}
 
