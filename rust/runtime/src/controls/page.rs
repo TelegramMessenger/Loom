@@ -5,12 +5,13 @@ use super::{
     choice::ChoiceInput,
     hit::{HitEdge, HitNode, HitTree, ProjectivePose},
     keyboard::{FocusNode, FocusOrder},
+    links::Link,
     scroll::ScrollPosition,
     widgets::Kind,
 };
 use crate::{
     layout::{
-        page::PageLayout,
+        page::{PageLayout, TextSpot},
         tree::{Kind as Element, NIL, Tree, bit},
     },
     model::{TableRange, Value},
@@ -364,6 +365,7 @@ impl ControlPage {
         let mut reveal_rows = false;
         let mut reveal_drags = false;
         let mut hover_questions = 0u8;
+        let occluder = super::links::occluder(session)?;
         for (index, item) in instances.iter().enumerate() {
             let e = page
                 .element(index)
@@ -417,6 +419,15 @@ impl ControlPage {
                     page: attached(tree, e),
                 });
             }
+            target.takes_press_first = matches!(
+                n.kind,
+                Element::ColorPicker
+                    | Element::TimePicker
+                    | Element::CodeField
+                    | Element::KeyEntry
+                    | Element::TokenField
+                    | Element::SearchField
+            );
             let props = item
                 .properties
                 .slice(session.properties())
@@ -431,6 +442,8 @@ impl ControlPage {
                 &mut self.cursors,
                 &mut self.tooltips,
             )?);
+            target.takes_text = n.kind == Element::Text && !target.control.disabled
+                || super::links::is_occluder(session.values(), props, occluder)?;
             if let Some(parent) = item.parent {
                 target.control.busy |= self.targets[parent as usize].control.busy;
             }
@@ -632,6 +645,7 @@ impl ControlPage {
         page: &mut PageLayout,
         inputs: &[TimedInput<'_>],
         tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
+        mut link: impl FnMut(TextSpot, &Session<'_>) -> Option<String>,
     ) -> Result<&'a [Change]> {
         if self.revision != session.revision() {
             return Err(Error::InvalidReference);
@@ -642,32 +656,46 @@ impl ControlPage {
         let mut dirty = false;
         controls.open_rows.clear();
         controls.open_rows.extend(page.swiped_rows());
-        if page.row_flights.is_empty() && page.tabs.element().is_none() {
-            controls.batch(&mut scene, inputs);
-        } else {
-            let mut failure = None;
-            controls.batch_with(&mut scene, inputs, |walk, scene, input, changes| {
-                if failure.is_some() {
-                    return true;
-                }
+        let has_overlays = !page.row_flights.is_empty() || page.tabs.element().is_some();
+        let mut failure = None;
+        controls.batch_with(&mut scene, inputs, |walk, scene, input, links, changes| {
+            if failure.is_some() {
+                return true;
+            }
+            if has_overlays {
                 if super::tab_press::route(page, scene, walk, input, changes) {
                     dirty = true;
                     return true;
                 }
                 match super::row_press::route(page, session, scene, walk, input, reduces, changes) {
-                    Ok((handled, changed)) => {
+                    Ok((false, changed)) => dirty |= changed,
+                    Ok((true, changed)) => {
                         dirty |= changed;
-                        handled
+                        return true;
                     }
                     Err(error) => {
                         failure = Some(error);
-                        true
+                        return true;
                     }
                 }
-            });
-            if let Some(error) = failure {
-                return Err(error);
             }
+            links.route(&input.event, changes, |point, pressing| {
+                let hit = super::links::text_at(scene, walk, point, pressing)?;
+                match page.text_spot(session, hit.instance, hit.point) {
+                    Ok(spot) => Some(Link {
+                        text: scene.targets[hit.instance as usize].identity,
+                        instance: hit.instance,
+                        target: link(spot?, session)?,
+                    }),
+                    Err(error) => {
+                        failure = Some(error);
+                        None
+                    }
+                }
+            })
+        });
+        if let Some(error) = failure {
+            return Err(error);
         }
         if let Some(gesture) = controls.passed_row.take()
             && let Some(row) = page.element(gesture.instance as usize)
@@ -703,6 +731,7 @@ impl ControlPage {
             }
         }
         let captured = controls.capture_instances(session.instances());
+        actions.links = controls.links.opened();
         actions.dispatch(session, scene.targets, controls.changes(), tap)?;
         session.report_tabs(page)?;
         self.row_dirty = dirty;
@@ -1285,6 +1314,7 @@ mod tests {
                     page,
                     batch,
                     |_, _, _| unreachable!(),
+                    |_, _| None,
                 )
                 .unwrap();
             assert!(view.row_dirty);
@@ -1400,6 +1430,7 @@ mod tests {
                     release(point),
                 ],
                 |_, _, _| unreachable!(),
+                |_, _| None,
             )
             .unwrap();
         assert_eq!(
