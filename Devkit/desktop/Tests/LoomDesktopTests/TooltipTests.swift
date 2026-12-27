@@ -145,6 +145,10 @@ final class TooltipTests: ScreenTestCase {
         window.frame(size, scale: 1, time: 1.1)
         XCTAssertEqual(window.tooltip?.text, "Inside")
         XCTAssertEqual(window.tooltip?.at, CGPoint(x: 30, y: 60))
+        child.keepsTheme = true
+        child.repaint(dark: true)
+        let pixels = try capturedPixels(paintedData(size) { _ in window.frame(self.size, scale: 1, time: 1.2) }, byteCount: 160_000) { read in _ = try paintedData(self.size) { _ in read() } }
+        XCTAssertLessThan(pixels[(84 * 200 + 33) * 4], 64)
         window.exit()
         XCTAssertNil(window.tooltip)
     }
