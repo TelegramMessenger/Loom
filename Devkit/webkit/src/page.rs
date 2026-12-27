@@ -1,5 +1,5 @@
 use crate::{
-    input, pixels::Pixels, scripts, window,
+    input, pixels::Pixels, scripts, tip::Tip, window,
     wire::{self, Host},
 };
 use glib::ControlFlow;
@@ -39,6 +39,7 @@ struct Page {
     window: Window,
     view: WebView,
     pixels: Pixels,
+    tip: Rc<Tip>,
     questions: RefCell<HashMap<u64, Question>>,
     asked: Cell<u64>,
     items: RefCell<HashMap<u64, BackForwardListItem>>,
@@ -52,6 +53,7 @@ struct Page {
     clicked: Cell<bool>,
     touched: Cell<Option<Instant>>,
     starting: Cell<bool>,
+    revived: Cell<Option<Instant>>,
 }
 
 #[derive(Default)]
@@ -65,6 +67,8 @@ const UNBOXED: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
 const WEB: [&str; 7] = ["about", "blob", "data", "file", "http", "https", "javascript"];
 
 const TOUCH: Duration = Duration::from_secs(10);
+
+const CALM: Duration = Duration::from_secs(30);
 
 const MOST_WANTED: usize = 256;
 
@@ -199,6 +203,8 @@ impl Page {
         content.register_script_message_handler_in_world(scripts::CARET, scripts::WORLD);
         let everywhere = UserContentInjectedFrames::AllFrames;
         content.add_script(&UserScript::for_world(&scripts::caret_side(), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
+        content.register_script_message_handler_in_world(scripts::TIP, scripts::WORLD);
+        content.add_script(&UserScript::for_world(&scripts::tip_side(), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         content.add_script(&UserScript::for_world(&scripts::engine_side(name), everywhere, UserScriptInjectionTime::Start, scripts::WORLD, &[], &[]));
         content.add_script(&UserScript::new(&scripts::page_side(name), everywhere, UserScriptInjectionTime::Start, &[], &[]));
         content.register_script_message_handler_in_world(scripts::ASKS, scripts::WORLD);
@@ -228,14 +234,15 @@ impl Page {
             window.set_visual(Some(&visual));
         }
         window.set_app_paintable(true);
-        window.add(&view);
-        view.show();
+        let tip = Tip::new(&view);
+        window.add(&tip.over);
         window.realize();
         let page = Rc::new(Self {
             id,
             window,
             view,
             pixels: Pixels::new(id, host.clone()),
+            tip,
             host,
             questions: RefCell::default(),
             asked: Cell::new(0),
@@ -250,6 +257,7 @@ impl Page {
             clicked: Cell::new(false),
             touched: Cell::new(None),
             starting: Cell::new(false),
+            revived: Cell::new(None),
         });
         page.listen(&context, &content, name, command);
         page
@@ -280,6 +288,13 @@ impl Page {
                 if let Some(sent) = sent {
                     with(&|page| page.focused(&sent));
                 }
+            }
+        });
+        content.connect_script_message_received(Some(scripts::TIP), {
+            let with = with.clone();
+            move |_, result| {
+                let Some(text) = result.js_value().map(|value| value.to_str()) else { return };
+                with(&|page| page.tip.aim(&text));
             }
         });
         content.connect_script_message_received(Some(scripts::ASKS), {
@@ -348,6 +363,7 @@ impl Page {
                             page.starting.set(false);
                             page.wanted.borrow_mut().clear();
                             page.touched.set(None);
+                            page.tip.hide();
                             page.history();
                             "committed"
                         }
@@ -424,7 +440,14 @@ impl Page {
         });
         view.connect_web_process_terminated({
             let with = with.clone();
-            move |_, _| with(&|page| page.tell("crashed", json!({})))
+            move |view, _| {
+                with(&|page| {
+                    page.tell("crashed", json!({}));
+                    if page.revived.replace(Some(Instant::now())).is_none_or(|time| time.elapsed() > CALM) {
+                        view.reload();
+                    }
+                });
+            }
         });
         view.connect_script_dialog({
             let with = with.clone();
@@ -749,6 +772,7 @@ impl Page {
             "size" => {
                 let side = |name| input::number(command, name).clamp(1.0, MAX_SIDE).round() as i32;
                 view.set_zoom_level(input::number(command, "scale").clamp(0.25, 8.0));
+                self.tip.scaled(view.zoom_level());
                 view.set_size_request(side("width"), side("height"));
                 self.window.resize(side("width"), side("height"));
                 self.window.show();
@@ -759,7 +783,9 @@ impl Page {
                 self.pixels.send(&self.window);
             }
             "pointer" => {
+                self.tip.moved(input::number(command, "x"), input::number(command, "y"));
                 if command["kind"] == 1 {
+                    self.tip.hide();
                     self.clicked.set(false);
                     self.touched.set(Some(Instant::now()));
                 }
@@ -768,6 +794,7 @@ impl Page {
             "wheel" => input::wheel(view, command),
             "key" => {
                 if command["down"] == true {
+                    self.tip.hide();
                     self.touched.set(Some(Instant::now()));
                 }
                 input::key(view, command);

@@ -3,6 +3,7 @@ import LoomCore
 enum AnimatedLayoutCheck {
     static let largeSubtree = 12
 
+    static let name = "animated-layout"
     static let message = "An animated size, padding or spacing on a view with a large subtree: every frame lays out all of its views again and can drop frames. Animate .offset(x:y:), .scale(…) or .opacity(…) instead, they move the view without layout, or give the animated number to a small view (loom docs animation)"
 
     static func sites(_ document: Document) -> [LoomSourceSite] {

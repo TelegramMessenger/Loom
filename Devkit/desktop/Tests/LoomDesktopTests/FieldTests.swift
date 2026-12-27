@@ -499,7 +499,8 @@ final class FieldTests: DesktopTextTestCase {
         for (kind, text, rightToLeft) in [("TextField", "a line that is longer than its field     ", false), ("TextField", "one     ", true), ("SearchField", "one     ", true)] {
             let (screen, field) = try directionScreen("", kind, width: 160, rightToLeft: rightToLeft)
             screen.type(text)
-            let layout = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
+            screen.frame(screen.size, scale: 1, time: 0.2)
+            let layout = try layout(screen, field)
             XCTAssertEqual(field.edit.caret, text.count)
             XCTAssertGreaterThan(layout.caret(field.edit.caret).minX, layout.caret(field.edit.caret - 1).minX)
             XCTAssertLessThanOrEqual(layout.caret(field.edit.caret).maxX, layout.area.maxX, kind)
@@ -521,6 +522,15 @@ final class FieldTests: DesktopTextTestCase {
             let end = note.utf16.count
             for space in end - 5..<end { try check(space..<space + 1) }
             try check(end - 5..<end)
+        }
+    }
+
+    func testASelectedLineBreakIsHighlighted() throws {
+        for (rightToLeft, range, count) in [(false, 3..<4, 1), (false, 2..<3, 1), (false, 0..<7, 3), (true, 3..<4, 1)] {
+            let (screen, field) = try directionScreen("hi\n\nyou", "TextField", ".lineLimit(5)", rightToLeft: rightToLeft)
+            let layout = try layout(screen, field), rects = layout.rects(range)
+            XCTAssertEqual(rects.count, count, "\(range)")
+            XCTAssertTrue(rects.allSatisfy { $0.width >= 4 && layout.area.insetBy(dx: -0.5, dy: -0.5).contains($0) }, "\(rects) \(layout.area)")
         }
     }
 
@@ -622,11 +632,10 @@ final class FieldTests: DesktopTextTestCase {
                 screen.key("end", modifiers: 0)
                 screen.frame(size, scale: 1, time: 0)
             }
-            func layout() throws -> FieldLayout { FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts) }
-            let before = try layout().sizes
+            let before = try layout(screen, field).sizes
             screen.send("change")
             screen.frame(size, scale: 1, time: 0)
-            let after = try layout(), caret = after.caret(field.edit.caret)
+            let after = try layout(screen, field), caret = after.caret(field.edit.caret)
             XCTAssertNotEqual(after.sizes, before, options)
             XCTAssertTrue(after.area.insetBy(dx: -1, dy: 0).contains(CGPoint(x: caret.midX, y: caret.midY)), "\(options): \(caret) in \(after.area)")
         }
@@ -646,17 +655,15 @@ final class FieldTests: DesktopTextTestCase {
 
     func testARightToLeftFieldStartsAtTheRight() throws {
         for (options, start) in [("", 10.0), (".lineLimit(3)", 10), (".padding(leading: 30)", 30), (".padding(trailing: 30)", 10)] {
-            let screen = try open("state note = \"one\"\nVStack { TextField(\"Note\", text: $note)\(options).background(.surface).id(\"note\").frame(width: 160) }", size: CGSize(width: 200, height: 40), rightToLeft: true)
-            let field = try focusedField(screen, "note"), element = try XCTUnwrap(field.element)
-            func caret() -> CGRect { FieldLayout(element, screen.type, field: field, texts: screen.painter.texts).caret(field.edit.caret) }
-            XCTAssertEqual(caret().maxX, 160 - start, accuracy: 1, options)
+            let (screen, field) = try directionScreen("one", "TextField", "\(options).background(.surface)", width: 160, rightToLeft: true)
+            XCTAssertEqual(try caret(screen, field).maxX, 160 - start, accuracy: 1, options)
             screen.key("home", modifiers: 0)
-            XCTAssertGreaterThan(caret().minX, 80, options)
-            screen.down(CGPoint(x: 20 + caret().minX, y: 20), button: 0, clicks: 1, modifiers: 0)
+            XCTAssertGreaterThan(try caret(screen, field).minX, 80, options)
+            screen.down(CGPoint(x: try caret(screen, field).minX + 20, y: screen.size.height / 2), button: 0, clicks: 1, modifiers: 0)
             XCTAssertEqual(field.edit.caret, 0, options)
             field.edit.select(0..<3)
             screen.key("backspace", modifiers: 0)
-            XCTAssertEqual(caret().maxX, 160 - start, accuracy: 1, options)
+            XCTAssertEqual(try caret(screen, field).maxX, 160 - start, accuracy: 1, options)
         }
     }
 
@@ -687,9 +694,11 @@ final class FieldTests: DesktopTextTestCase {
         return (screen, try focusedField(screen, "note") { screen.frame(screen.size, scale: 1, time: 0.1) })
     }
 
-    private func caret(_ screen: Screen, _ field: Field) throws -> CGRect {
-        FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts).caret(field.edit.caret)
+    private func layout(_ screen: Screen, _ field: Field) throws -> FieldLayout {
+        FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts)
     }
+
+    private func caret(_ screen: Screen, _ field: Field) throws -> CGRect { try layout(screen, field).caret(field.edit.caret) }
 
     func testASearchTextStartsAtTheEdgeItsFirstLetterAsksFor() throws {
         for rightToLeft in [false, true] {
@@ -1016,13 +1025,12 @@ final class FieldTests: DesktopTextTestCase {
     func testAClickGoesToThePlaceNearestToItWhereTheDirectionTurns() throws {
         for (text, width) in [("אbc", 300.0), (" aא", 90), ("abc שלום def", 300), ("שלום 12 (abc)", 300)] {
             let (screen, field) = try directionScreen(text, width: width)
-            func layout() throws -> FieldLayout { FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts) }
             for offset in 0...field.edit.length {
                 field.place(FieldSpot(offset: offset, line: .max))
-                let caret = try layout().caret(field.edit.caret)
+                let caret = try layout(screen, field).caret(field.edit.caret)
                 for x in [caret.minX - 0.4, caret.minX + 0.4] {
-                    field.place(try layout().spot(CGPoint(x: x, y: caret.midY)))
-                    XCTAssertEqual(try layout().caret(field.edit.caret).minX, caret.minX, accuracy: 1, "\(text) \(offset) \(x)")
+                    field.place(try layout(screen, field).spot(CGPoint(x: x, y: caret.midY)))
+                    XCTAssertEqual(try layout(screen, field).caret(field.edit.caret).minX, caret.minX, accuracy: 1, "\(text) \(offset) \(x)")
                 }
             }
         }

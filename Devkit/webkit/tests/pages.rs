@@ -129,6 +129,9 @@ impl Engine {
                     "app://site/drags" => DRAGS,
                     "app://site/clipboard" | "app://other/clipboard" => CLIPBOARD,
                     "app://site/form-frame" => "<body style='margin:0'><input style='position:absolute;left:20px;top:10px;width:80px;height:20px;padding:0;border:0'>",
+                    "app://site/tips" => "<title>Tips</title><body style='margin:0'><div title='A tip' style='width:60px;height:20px'><b>one</b></div><iframe src='tips-frame' style='position:absolute;left:0;top:80px;width:100px;height:20px;border:0'></iframe><form style='position:absolute;left:100px;top:0;margin:0'><input name=title style='display:none'><input name=parentNode style='display:none'><input name=getAttribute style='display:none'><b>form</b></form>\
+<div title='Outer' style='position:absolute;left:100px;top:40px'><form style='margin:0'><input name=title style='display:none'><b>form</b></form></div>",
+                    "app://site/tips-frame" => "<body style='margin:0'><svg width=60 height=20><title>Drawn</title><rect width=60 height=20 fill='#0f0'/></svg>",
                     "app://site/second" => "<title>Second</title>two",
                     "app://site/go-link" => "<body style='margin:0'><a href='second' style='position:absolute;width:100px;height:40px'>a</a>",
                     "app://site/go-script" => "<body style='margin:0'><button style='position:absolute;width:100px;height:40px' onclick=\"location.href='second'\">b</button>",
@@ -453,7 +456,7 @@ fn redirects_downloads_and_stops_end_as_on_the_mac() {
     assert_eq!(engine.until("failed")["reason"], "fileNotFound");
 }
 
-fn boxes(helper: u32) -> Vec<(String, bool)> {
+fn boxes(helper: u32) -> Vec<(String, bool, u32)> {
     let processes: Vec<(u32, u32, String)> = std::fs::read_dir("/proc")
         .unwrap()
         .filter_map(|entry| {
@@ -471,7 +474,7 @@ fn boxes(helper: u32) -> Vec<(String, bool)> {
         seen += 1;
     }
     let depth = |id: u32| std::fs::read_to_string(format!("/proc/{id}/status")).ok().and_then(|status| status.lines().find_map(|line| line.strip_prefix("NSpid:").map(|ids| ids.split_whitespace().count())));
-    processes.iter().filter(|(id, ..)| family.contains(id)).map(|(id, _, name)| (name.clone(), depth(*id) > depth(helper))).collect()
+    processes.iter().filter(|(id, ..)| family.contains(id)).map(|(id, _, name)| (name.clone(), depth(*id) > depth(helper), *id)).collect()
 }
 
 #[test]
@@ -479,8 +482,31 @@ fn every_page_runs_in_the_sandbox() {
     let mut engine = Engine::start(json!({}));
     engine.load("app://site/first");
     let boxes = boxes(engine.child.id());
-    let pages: Vec<_> = boxes.iter().filter(|(name, _)| name.starts_with("WebKitWebProces")).collect();
-    assert!(!pages.is_empty() && pages.iter().all(|(_, is_boxed)| *is_boxed), "{boxes:?}");
+    let pages: Vec<_> = boxes.iter().filter(|(name, ..)| name.starts_with("WebKitWebProces")).collect();
+    assert!(!pages.is_empty() && pages.iter().all(|(_, is_boxed, _)| *is_boxed), "{boxes:?}");
+}
+
+#[test]
+fn a_page_whose_process_ends_is_loaded_again_once() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/first");
+    engine.color(50, 120, [0, 255, 0]);
+    let end = |engine: &mut Engine| {
+        let pages: Vec<String> = boxes(engine.child.id()).into_iter().filter(|(name, ..)| name.starts_with("WebKitWebProces")).map(|(.., id)| id.to_string()).collect();
+        assert!(Command::new("kill").arg("-9").args(pages).status().unwrap().success());
+        engine.until("crashed");
+    };
+    end(&mut engine);
+    engine.until("finished");
+    engine.click(50, 20);
+    assert_eq!(engine.wait(|event| event["body"]["said"].is_string())["body"]["count"], 3);
+    engine.color(50, 20, [0, 0, 255]);
+    end(&mut engine);
+    engine.seen.clear();
+    thread::sleep(Duration::from_secs(1));
+    engine.send(json!({"do": "reload"}));
+    engine.until("finished");
+    assert_eq!(engine.seen.iter().filter(|event| event["event"] == "started").count(), 1);
 }
 
 #[test]
@@ -558,6 +584,28 @@ fn a_list_offers_its_entries_and_takes_a_choice() {
     }
     engine.wait(|event| event["body"]["chosen"] == "3");
     assert!(!engine.seen.iter().any(|event| event["body"]["chosen"] == "One"));
+}
+
+#[test]
+fn the_title_of_an_element_is_shown_in_the_page_under_the_mouse() {
+    let (mut engine, tip, page) = (Engine::start(json!({})), [51; 3], [255; 3]);
+    engine.load("app://site/tips");
+    let mouse = |engine: &mut Engine, x: u32, y: u32| engine.send(json!({"do": "pointer", "kind": 0, "x": x, "y": y}));
+    mouse(&mut engine, 10, 10);
+    engine.color(20, 32, tip);
+    mouse(&mut engine, 110, 10);
+    engine.color(20, 32, page);
+    mouse(&mut engine, 110, 50);
+    engine.color(120, 72, tip);
+    mouse(&mut engine, 110, 10);
+    engine.color(120, 72, page);
+    mouse(&mut engine, 10, 90);
+    engine.color(20, 112, tip);
+    engine.click(10, 90);
+    engine.color(20, 112, page);
+    engine.send(json!({"do": "size", "width": 200, "height": 160, "scale": 2}));
+    mouse(&mut engine, 10, 10);
+    engine.color(30, 54, tip);
 }
 
 #[test]

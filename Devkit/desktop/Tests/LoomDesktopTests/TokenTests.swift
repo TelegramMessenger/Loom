@@ -199,12 +199,9 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testTheTextMovesBackWhenARemovedTokenMakesRoom() throws {
-        let screen = try openTokens(Self.plain, query: String(repeating: "m", count: 12))
-        var session: UInt32?
-        screen.onFieldSync = { field, _ in session = field?.session }
-        screen.focus(on: "t")
+        let screen = try openTokens(Self.plain, query: String(repeating: "m", count: 12), focused: true)
         press(screen, "end")
-        let id = try XCTUnwrap(session)
+        let id = try XCTUnwrap(screen.painter.field).session
         XCTAssertEqual(screen.caret(id, 0..<0)?.width, 0)
         click(screen, point(screen, 0, clear: true))
         XCTAssertGreaterThan(try XCTUnwrap(screen.caret(id, 0..<0)).width, 0)
@@ -224,10 +221,8 @@ final class TokenTests: DesktopTextTestCase {
 
     func testTheCaretFollowsTheTokens() throws {
         func caret(_ screen: Screen) throws -> CGRect {
-            var session: UInt32?
-            screen.onFieldSync = { field, _ in session = field?.session }
             screen.focus(on: "t")
-            return try XCTUnwrap(screen.caret(XCTUnwrap(session), 0..<0))
+            return try XCTUnwrap(screen.caret(XCTUnwrap(screen.painter.field).session, 0..<0))
         }
         for people in [3, 8] {
             let screen = try openTokens(Self.plain, people: people), line = screen.type.line("Hg", Face(family: Palette.system, size: 13, weight: 400), Ink(0, 0, 0))
@@ -262,9 +257,8 @@ final class TokenTests: DesktopTextTestCase {
         XCTAssertEqual(events, ["remove 2"])
         XCTAssertEqual(tokens(screen).map(\.label), ["P1", "P3"])
         XCTAssertFalse(screen.editing)
-        click(screen, point(screen, 0, clear: true), releasedAt: point(screen, 0))
+        click(screen, point(screen, 0, clear: true), releasedAt: point(screen, 0), selects: ["P1"])
         XCTAssertEqual(events, ["remove 2"])
-        XCTAssertEqual(selected(screen), ["P1"])
     }
 
     func testAPressedTokenLeavesAnotherFieldFocusedUntilItIsReleased() throws {
@@ -284,17 +278,15 @@ final class TokenTests: DesktopTextTestCase {
         XCTAssertEqual(focused(), ["Other"])
         click(screen, point(screen, 0), releasedAt: CGPoint(x: 150, y: 150))
         XCTAssertEqual(focused(), ["Other"])
-        click(screen, point(screen, 0))
+        click(screen, point(screen, 0), selects: ["P2"])
         XCTAssertEqual(focused(), ["Find"])
-        XCTAssertEqual(selected(screen), ["P2"])
     }
 
     func testAPressDoesNotRemoveATokenThatReplacedThePressedOne() throws {
         let screen = try openTokens(Self.plain, people: 1)
         screen.down(point(screen, 0, clear: true), button: 0, clicks: 1, modifiers: 0)
-        for name in ["drop", "add"] {
-            send(screen, name, [.int(1)])
-        }
+        send(screen, "drop", [.int(1)])
+        send(screen, "add", [.int(1)])
         XCTAssertEqual(tokens(screen).map(\.label), ["Added"])
         screen.up(point(screen, 0, clear: true), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, [])
