@@ -5,6 +5,7 @@ mod queries;
 mod regions;
 mod search;
 mod shape;
+mod share;
 mod sweep;
 
 #[cfg(test)]

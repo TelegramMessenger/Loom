@@ -1,10 +1,7 @@
 use super::field::{DIAGONAL, Field};
+use super::share::share;
 use crate::Point;
-use std::{
-    ops::Range,
-    panic::resume_unwind,
-    thread::{self, available_parallelism},
-};
+use std::{ops::Range, thread::available_parallelism};
 
 pub(super) struct Region {
     radius: f32,
@@ -251,11 +248,13 @@ impl Region {
         let unsure = if threads == 1 {
             bands.flat_map(|(links, first, runs)| link(shared, links, first, runs, radius)).collect::<Vec<_>>()
         } else {
-            thread::scope(|scope| {
-                let link = |(links, first, runs)| scope.spawn(move || link(shared, links, first, runs, radius));
-                let bands: Vec<_> = bands.map(link).collect();
-                bands.into_iter().flat_map(|band| band.join().unwrap_or_else(|panic| resume_unwind(panic))).collect()
-            })
+            let mut parts: Vec<_> = bands.map(|band| (Some(band), Vec::new())).collect();
+            share(&mut parts, |(band, found)| {
+                if let Some((links, first, runs)) = band.take() {
+                    *found = link(shared, links, first, runs, radius);
+                }
+            });
+            parts.into_iter().flat_map(|(_, found)| found).collect()
         };
         for (index, directions) in unsure {
             let (cleared, tested) = field.open_edges(index as usize, directions, radius);
