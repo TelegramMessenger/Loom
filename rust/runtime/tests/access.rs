@@ -90,3 +90,24 @@ fn roles_have_the_names_that_documents_use() {
     assert!(!Role::exposes_children("group"));
     assert!(Role::RadioButton.holds_state() && !Role::Slider.holds_state());
 }
+
+#[test]
+fn a_text_label_follows_the_current_words_and_the_current_host() {
+    use loom_runtime::model::SlotId;
+    use loom_runtime::session::{Event, Input};
+
+    let document = decode(PAGE, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    for (title, expected) in [("  First ›\u{200b}", "First ›"), ("\t第二行\n", "第二行")] {
+        session.step(&[Event::Set(SlotId(1), Input::Text(title))]).unwrap();
+        page.show(&mut session, &mut Lines, Size { width: 400., height: 700. }).unwrap();
+        let plain = page.access(&session, &Unattended).unwrap();
+        let menu = page.access(&session, &Menus).unwrap();
+        let at = plain.iter().position(|node| node.label == expected).unwrap();
+        assert_eq!(plain[at].role, Role::StaticText);
+        assert_eq!(menu[at].role, Role::Group);
+        assert_eq!(menu[at].label, expected);
+        assert_eq!(plain, page.access(&session, &Unattended).unwrap());
+    }
+}
