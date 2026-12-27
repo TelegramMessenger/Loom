@@ -114,7 +114,7 @@ swift = [os.environ.get("SWIFTC","swiftc"),"-O","-j","6","-package-name","Loom",
 if args.target:
     swift.extend(["-target",args.target])
 objects = swift_bridge.build(out/"target",swift)
-for module, files in [("LoomWireBytes",["LoomInflater.swift","ByteWords.swift","WireBytes.swift"]),("LoomGame",["Sprites.swift","PixelArt.swift"])]:
+for module, files in [("LoomWireBytes",["LoomInflater.swift","WireBytes.swift"]),("LoomGame",["Sprites.swift","PixelArt.swift"])]:
     obj = out / (module + (".obj" if os.name == "nt" else ".o"))
     subprocess.run([*swift,"-parse-as-library","-whole-module-optimization","-emit-object","-emit-module","-module-name",module,
                     "-emit-module-path",out/(module+".swiftmodule"),*[src/module/f for f in files],"-o",obj],check=True,cwd=out)

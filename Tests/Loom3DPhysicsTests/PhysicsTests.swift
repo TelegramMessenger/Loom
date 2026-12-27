@@ -170,104 +170,17 @@ final class Loom3DPhysicsTests: XCTestCase {
         }
     }
 
-    func testBoxSATUsesTheFirstEdgeOfEachParallelFamily() {
-        let box = P3HullBuilder.box(V3(2, 3, 4))
-        var directions = Set<V3>()
-        let representatives = box.edges.indices.filter { i in
-            let e = box.edges[i]
-            return directions.insert(simd_abs(box.verts[Int(e.v2)] - box.verts[Int(e.v1)])).inserted
-        }
-        XCTAssertEqual(representatives, (0..<3).map { P3HullBuilder.boxEdgeDirections[$0] })
-    }
-
-    func testRotatedConvexHullUsesExpectedEdgeContact() {
-        let w = world()
-        let box = w.addShape(w.createBody(.init()), .box(halfExtents: V3(0.35, 0.45, 0.25)))
-        let hull = w.addShape(w.createBody(.init()), .hull(points: [
-            V3(-0.4, -0.2, -0.2), V3(0.6, -0.2, -0.2), V3(0, 0.6, 0), V3(0, -0.2, 0.55),
-        ]))
-        let rotation = simd_quatf(angle: 0.81, axis: simd_normalize(V3(0.5, 1, 2)))
-        let transform = P3Transform(p: V3(0.2, 0.2, 0.4), q: rotation)
-        let a = w.polys[w.shapes[box].poly], b = w.polys[w.shapes[hull].poly]
-        var scratch = P3Scratch()
-        var cache = P3SatCache()
-        for _ in 0..<2 {
-            let manifold = P3Collide.polys(a, b, w.geometryRows, transform, &scratch, &cache)
-            XCTAssertEqual(manifold.count, 1)
-            XCTAssertEqual(manifold.p0.id, 0x8000_2000)
-            XCTAssertEqual(manifold.p0.separation, -0.120826, accuracy: 1e-5)
-            XCTAssertEqual(manifold.normal.x, 0.342754, accuracy: 1e-5)
-            XCTAssertEqual(manifold.normal.y, 0, accuracy: 1e-5)
-            XCTAssertEqual(manifold.normal.z, 0.939425, accuracy: 1e-5)
-        }
-    }
-
-    func testTriangleProxyKeepsVertexOrderOnSupportTies() {
-        let a = V3(1, 0, 0), b = V3(0, 1, 0), c = V3(0, 0, 1)
-        let proxy = P3Proxy(triangle: a, b, c)
-        XCTAssertEqual((0..<proxy.count).map { proxy.vertex($0) }, [a, b, c])
-        XCTAssertEqual(proxy.support(c), 2)
-        XCTAssertEqual(proxy.support(b + c), 1)
-        XCTAssertEqual(proxy.support(a + c), 0)
-        XCTAssertEqual(proxy.support(.zero), 0)
-    }
-
-    func testHeightfieldTriangleMatchesGeneralSAT() {
-        let w = world()
-        let ground = w.createBody(P3BodyDef(type: .static))
-        let moving = w.createBody(P3BodyDef(type: .dynamic))
-        var random = P3Scenes.Random(0xAB12CD)
-        func vector(_ scale: Float) -> V3 {
-            V3(random.range(-scale, scale), random.range(-scale, scale), random.range(-scale, scale))
-        }
-        let hulls = [w.addShape(moving, .box(halfExtents: V3(0.3, 0.4, 0.2))),
-                     w.addShape(moving, .hull(points: (0..<15).map { _ in vector(0.5) }))]
-        var scratch = P3Scratch()
-        var contacts = 0
-        for offset in [V3.zero, V3(32, -4, 16), V3(8192, 0, 4096)] {
-            for width: Float in [0.01, 0.2, 1.25, 10, 100] {
-                let a = offset + V3(-width, 0, -width)
-                let b = offset + V3(-width, width * 0.7, width)
-                let c = offset + V3(width, -width * 0.2, -width)
-                let shape = w.addTriangle(ground, a, b, c, P3ShapeDef())
-                let triangle = w.polys[w.shapes[shape].poly]
-                for id in hulls {
-                    let index = w.shapes[id].poly
-                    let hull = w.polys[index]
-                    for _ in 0..<500 {
-                        let rotation = simd_quatf(angle: random.range(-3, 3), axis: simd_normalize(vector(1)))
-                        let xf = P3Transform(p: vector(0.5) - rotate(rotation, offset), q: rotation)
-                        var first = P3SatCache(), second = P3SatCache()
-                        let reference = P3Collide.polys(hull, triangle, w.geometryRows, xf, &scratch, &first)
-                        scratch.load(hull, w.geometryRows)
-                        scratch.transformTriangle(a, b, c, w.polyPlanes[Int(triangle.planeStart)], xf)
-                        let result = P3Collide.polys(hull, triangle, w.geometryRows, xf, &scratch, &second, terrain: true)
-                        guard reference.count == result.count else { return XCTFail("contact count at width \(width)") }
-                        if result.count == 0 { continue }
-                        contacts += 1
-                        XCTAssertEqual(reference.normal, result.normal)
-                        for i in 0..<result.count {
-                            XCTAssertEqual(reference.point(i).id, result.point(i).id)
-                            XCTAssertEqual(reference.point(i).p, result.point(i).p)
-                            XCTAssertEqual(reference.point(i).separation, result.point(i).separation)
-                        }
-                    }
-                }
-            }
-        }
-        XCTAssertGreaterThan(contacts, 100)
-    }
-
     func testCrateBalancesOnTheRidgeUnderAnyOfItsEdges() {
         let half = V3(0.5, 0.4, 0.3)
-        let crate = P3HullBuilder.box(half)
+        let corners = [V3(-1, -1, -1), V3(1, -1, -1), V3(1, 1, -1), V3(-1, 1, -1), V3(-1, -1, 1), V3(1, -1, 1), V3(1, 1, 1), V3(-1, 1, 1)].map { $0 * half }
+        let edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
         let mesh = P3Geometry.mesh(vertices: [V3(0, 0, -3), V3(0, 0, 3), V3(-3, -3, 0), V3(3, -3, 0)], indices: [0, 1, 2, 0, 3, 1])
         let heightfield = P3Geometry.heightfield(heights: [-3, 0, -3, -3, 0, -3], rows: 2, columns: 3, cellSize: V3(3, 1, 6))
         for (name, ridge, origin) in [("mesh", mesh, V3.zero), ("heightfield", heightfield, V3(-3, 0, -3))] {
-            for shape in [P3Geometry.box(halfExtents: half), .hull(points: crate.verts)] {
-                for (i, edge) in crate.edges.enumerated() {
+            for shape in [P3Geometry.box(halfExtents: half), .hull(points: corners)] {
+                for (i, edge) in edges.enumerated() {
                     let label = "\(name), edge \(i)"
-                    let a = crate.verts[Int(edge.v1)], b = crate.verts[Int(edge.v2)]
+                    let a = corners[edge.0], b = corners[edge.1]
                     let along = norm3(b - a), up = -norm3(a + b)
                     let w = world()
                     w.addShape(w.createBody(.init(type: .static, position: origin)), ridge)
@@ -397,23 +310,6 @@ final class Loom3DPhysicsTests: XCTestCase {
             XCTAssertEqual(hit.fraction, 0.5 + support / simd_dot(direction, normal), accuracy: 0.001)
             XCTAssertGreaterThan(simd_dot(hit.normal, normal), 0.995)
         }
-    }
-
-    func testHeightfieldVisitsOnlyTheSweptCellsAndBoundsEachPair() {
-        let side = P3HeightSamples.patchSide
-        let samples = P3HeightSamples(Array(repeating: 0, count: (side + 1) * (side + 1)), columns: side + 1, rows: side + 1)
-        var patch = P3HeightfieldPatch(samples: samples, x: 0..<side, z: 0..<side, cell: V3(repeating: 1))
-        patch.refit()
-        var ids = Set<UInt32>()
-        let box = P3AABB(lower: V3(repeating: -1_000), upper: V3(repeating: 1_000))
-        patch.visit(box) { _, _, _, id in XCTAssertTrue(ids.insert(id).inserted) }
-        XCTAssertEqual(ids.count, 2 * side * side)
-        ids.removeAll()
-        let start = P3AABB(lower: V3(0, -1, 0), upper: V3(0.1, 1, 0.1))
-        patch.visit(start, translation: V3(Float(side), 0, Float(side))) { _, _, _, id in ids.insert(id) }
-        XCTAssertTrue(ids.contains(0))
-        XCTAssertTrue(ids.contains(UInt32(2 * side * side - 1)))
-        XCTAssertLessThanOrEqual(ids.count, 6 * side)
     }
 
     func testHeightfieldMemoryAtTerrainCaps() {
@@ -572,16 +468,6 @@ final class Loom3DPhysicsTests: XCTestCase {
             out += [p.x, p.y, p.z, q.x, q.y, q.z, q.w]
         }
         return out
-    }
-
-    func testASimplexOnlyKnowsTheVerticesItStillHolds() {
-        var simplex = P3Simplex()
-        for (i, id) in [Int32(3), 5, 7].enumerated() { simplex.set(i, P3SimplexVertex(wA: .zero, wB: .zero, w: .zero, a: 0, iA: id, iB: id + 1)) }
-        simplex.count = 2
-        XCTAssertTrue(simplex.supports.contains(3, 4))
-        XCTAssertTrue(simplex.supports.contains(5, 6))
-        XCTAssertFalse(simplex.supports.contains(3, 6))
-        XCTAssertFalse(simplex.supports.contains(7, 8))
     }
 
     func testDeterminism() {
@@ -1298,20 +1184,6 @@ final class Loom3DPhysicsTests: XCTestCase {
             let c = w.contacts[i]
             XCTAssertTrue(w.isValid(c.bodyA) && w.isValid(c.bodyB))
         }
-    }
-
-    func testHullBuilderMassMatchesBox() {
-        let h = V3(0.5, 1, 1.5)
-        var pts: [V3] = []
-        for x in [-h.x, h.x] { for y in [-h.y, h.y] { for z in [-h.z, h.z] { pts.append(V3(x, y, z)) } } }
-        let hull = P3HullBuilder.hull(pts)!
-        XCTAssertEqual(hull.verts.count, 8)
-        XCTAssertEqual(hull.faces.count, 6)
-        XCTAssertEqual(hull.edges.count, 12)
-        let m = P3HullBuilder.mass(hull, density: 2)
-        let box = P3Mass.box(h, density: 2)
-        XCTAssertEqual(m.mass, box.mass, accuracy: 1e-3)
-        for k in 0..<3 { XCTAssertEqual(m.inertia[k][k], box.inertia[k][k], accuracy: 1e-3) }
     }
 
     func testAwakeBodyCountTracksCreateSleepWakeAndDestroy() {

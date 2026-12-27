@@ -17,7 +17,7 @@ final class IslandSleepTests: XCTestCase {
         var pairs: [(Int32, Int32)] = []
         for i in 0..<world.contacts.count {
             let contact = world.contacts[i]
-            if contact.flags & (P3ContactFlags.touching | P3ContactFlags.sensor) == P3ContactFlags.touching { pairs.append((contact.bodyA, contact.bodyB)) }
+            if contact.flags & 3 == 1 { pairs.append((contact.bodyA, contact.bodyB)) }
         }
         return pairs
     }

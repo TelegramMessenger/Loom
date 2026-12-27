@@ -52,7 +52,7 @@ final class CompoundBodyTests: XCTestCase {
             add(sim.mass, sim.invMass, sim.minExtent, sim.maxExtent, sim.sleepTime)
             out += [UInt32(bitPattern: sim.firstShape), UInt32(state.flags)]
         }
-        for i in 0..<world.shapes.count where world.shapes[i].flags & P3ShapeFlags.alive != 0 {
+        for i in 0..<world.shapes.count where world.shapes[i].flags & 1 != 0 {
             let shape = world.shapes[i]
             for v in [shape.fat.lower, shape.fat.upper, shape.tight.lower, shape.tight.upper, shape.worldTransform.p] { add(v) }
             add(shape.worldTransform.q)
@@ -63,13 +63,26 @@ final class CompoundBodyTests: XCTestCase {
         return out + [UInt32(world.awakeBodyCount)]
     }
 
+    private func shift(_ inertia: M3, mass: Float, offset d: V3) -> M3 {
+        var w = P3WireWriter(capacity: 64)
+        w.u8(P3WireOp.statelessMassOp)
+        w.u8(2)
+        w.m3(inertia)
+        w.f32(mass)
+        w.v3(d)
+        let (out, len) = P3FFI.statelessExec(w.bytes, initialCapacity: 64)
+        guard len >= 36 else { return M3(0) }
+        var r = P3WireReader(out, end: len)
+        return r.m3()
+    }
+
     private func checkMass(_ world: P3World, _ body: Int32, _ message: String) {
         let sim = world.sims[body]
         var parts: [P3MassData] = [], mass: Float = 0, center = V3.zero, solid = false, s = sim.firstShape
         while s != -1 {
             let shape = world.shapes[s]
             solid = solid || (shape.kind != .triangle && shape.kind != .heightfield)
-            if shape.flags & P3ShapeFlags.sensor == 0 {
+            if shape.flags & 2 == 0 {
                 let part = world.shapeMass(s)
                 parts.append(part)
                 mass += part.mass
@@ -85,9 +98,9 @@ final class CompoundBodyTests: XCTestCase {
         } else if mass.isFinite && mass >= Float.leastNormalMagnitude {
             center /= mass
             var inertia = M3(0)
-            for p in parts { inertia += P3Mass.shift(p.inertia, mass: p.mass, offset: p.center - center) }
+            for p in parts { inertia += shift(p.inertia, mass: p.mass, offset: p.center - center) }
             let scale = 1 / (inertia[0][0] + inertia[1][1] + inertia[2][2]), unit = inertia * scale, determinant = unit.determinant
-            if determinant.isFinite && determinant > 1e-12 && world.states[body].flags & P3BodyFlags.fixedRotation == 0 {
+            if determinant.isFinite && determinant > 1e-12 && world.states[body].flags & 8 == 0 {
                 let found = unit.inverse * scale
                 if (found[0][0] + found[1][1] + found[2][2]).isFinite { inverse = found }
             }

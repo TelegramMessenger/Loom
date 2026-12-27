@@ -109,7 +109,7 @@ final class JointLanesTests: XCTestCase {
         XCTAssertEqual(state.flags, 0)
         XCTAssertTrue(state.v4.w.isNormal)
         state.v = V3(1, 2, 3)
-        for flags in [P3BodyFlags.awake, P3BodyFlags.dynamic, P3BodyFlags.awake | P3BodyFlags.dynamic, 0x7F_FFFF, 0] {
+        for flags in [2, 64, 66, 0x7F_FFFF, 0] as [UInt32] {
             state.flags = flags
             XCTAssertEqual(state.flags, flags)
             XCTAssertTrue(state.v4.w.isNormal)

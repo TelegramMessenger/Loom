@@ -22,11 +22,8 @@ private enum DeformOp {
 
 private enum StatelessOp {
     static let colliderProject: UInt8 = 0x01
-    static let obstaclesProject: UInt8 = 0x02
     static let surfaceCreate: UInt8 = 0x03
     static let surfaceProject: UInt8 = 0x04
-    static let surfacesProject: UInt8 = 0x05
-    static let reachIsPassed: UInt8 = 0x06
     static let softStepGasCompliance: UInt8 = 0x0A
 }
 
@@ -70,13 +67,6 @@ private struct DeformEncoder {
         f32(v.x)
         f32(v.y)
         f32(v.z)
-    }
-
-    mutating func f4(_ v: SIMD4<Float>) {
-        f32(v.x)
-        f32(v.y)
-        f32(v.z)
-        f32(v.w)
     }
 
     mutating func quat(_ q: simd_quatf) {
@@ -175,14 +165,6 @@ private struct DeformDecoder {
         let y = f32()
         let z = f32()
         return SIMD3(x, y, z)
-    }
-
-    mutating func f4() -> SIMD4<Float> {
-        let x = f32()
-        let y = f32()
-        let z = f32()
-        let w = f32()
-        return SIMD4(x, y, z, w)
     }
 
     mutating func string() -> String {
@@ -813,88 +795,6 @@ public struct ParticleCollider {
     }
 }
 
-public struct ParticleObstacles {
-    private let colliders: [ParticleCollider]
-    private let radius: Float
-
-    public init(_ colliders: [ParticleCollider], radius: Float) {
-        self.colliders = colliders
-        self.radius = radius
-    }
-
-    public func project(_ point: SIMD3<Float>, previous: SIMD3<Float>) -> SIMD3<Float> {
-        guard !colliders.isEmpty else { return point }
-        var enc = DeformEncoder(capacity: 40 + colliders.count * 53)
-        enc.u8(StatelessOp.obstaclesProject)
-        enc.u32(UInt32(colliders.count))
-        for c in colliders { enc.collider(c) }
-        enc.f32(radius)
-        enc.u32(1)
-        enc.v3(point)
-        enc.v3(previous)
-        let res = DeformFFI.stateless(input: enc.bytes, initialCap: 24)
-        var dec = DeformDecoder(bytes: res.bytes, count: res.count)
-        _ = dec.u32()
-        return dec.v3()
-    }
-}
-
-struct ParticleReach {
-    struct Bounds {
-        let lower: SIMD4<Float>
-        let upper: SIMD4<Float>
-    }
-
-    private let collider: ParticleCollider
-    private let radius: Float
-
-    init(_ collider: ParticleCollider, radius: Float) {
-        self.collider = collider
-        self.radius = radius
-    }
-
-    var sphere: Bounds {
-        let r = query(now: .zero, before: .zero, moveSquared: 0)
-        return r.sphere
-    }
-
-    var box: Bounds {
-        let r = query(now: .zero, before: .zero, moveSquared: 0)
-        return r.box
-    }
-
-    var longestMoveSquared: Float {
-        query(now: .zero, before: .zero, moveSquared: 0).longestMoveSquared
-    }
-
-    func isPassed(_ now: SIMD4<Float>, from before: SIMD4<Float>, moveSquared: Float) -> Bool {
-        query(now: now, before: before, moveSquared: moveSquared).passed
-    }
-
-    func isPassed(lower: SIMD4<Float>, upper: SIMD4<Float>, moveSquared: Float) -> Bool {
-        query(now: lower, before: upper, moveSquared: moveSquared).passed
-    }
-
-    private func query(now: SIMD4<Float>, before: SIMD4<Float>, moveSquared: Float) -> (passed: Bool, sphere: Bounds, box: Bounds, longestMoveSquared: Float) {
-        var enc = DeformEncoder(capacity: 96)
-        enc.u8(StatelessOp.reachIsPassed)
-        enc.collider(collider)
-        enc.f32(radius)
-        enc.f4(now)
-        enc.f4(before)
-        enc.f32(moveSquared)
-        let res = DeformFFI.stateless(input: enc.bytes, initialCap: 80)
-        var dec = DeformDecoder(bytes: res.bytes, count: res.count)
-        let passed = dec.bool()
-        let sl = dec.f4()
-        let su = dec.f4()
-        let bl = dec.f4()
-        let bu = dec.f4()
-        let lms = dec.f32()
-        return (passed, Bounds(lower: sl, upper: su), Bounds(lower: bl, upper: bu), lms)
-    }
-}
-
 public struct ParticleSensor {
     public let key: Int32
     public let name: String
@@ -904,61 +804,6 @@ public struct ParticleSensor {
         self.key = key
         self.name = name
         self.shape = shape
-    }
-}
-
-public struct ParticleSensorTracker {
-    private var touched: [Int32: String] = [:]
-
-    public init() {}
-
-    public mutating func track(_ body: ParticleBody, sensors: [ParticleSensor], report: (String, Bool) -> Void) {
-        guard !sensors.isEmpty || !touched.isEmpty else { return }
-        var next: [Int32: String] = [:]
-        next.reserveCapacity(touched.count)
-        let bounds = body.bounds
-        let radius = body.radius
-        let positions = body.positions
-        for sensor in sensors {
-            guard body.category & sensor.shape.mask != 0 && body.mask & sensor.shape.category != 0 else { continue }
-            guard next[sensor.key] == nil else { continue }
-            let c = sensor.shape
-            let bound = simd_length(c.half + (radius + c.rounded))
-            if any(bounds.lower .> c.center + bound) || any(bounds.upper .< c.center - bound) { continue }
-            var enc = DeformEncoder(capacity: 72 + positions.count * 24)
-            enc.u8(StatelessOp.obstaclesProject)
-            enc.u32(1)
-            enc.collider(c)
-            enc.f32(radius)
-            enc.u32(UInt32(positions.count))
-            for p in positions {
-                enc.v3(p)
-                enc.v3(p)
-            }
-            let res = DeformFFI.stateless(input: enc.bytes, initialCap: positions.count * 12 + 16)
-            var dec = DeformDecoder(bytes: res.bytes, count: res.count)
-            let count = Int(dec.u32())
-            var overlap = false
-            for i in 0..<count {
-                if dec.v3() != positions[i] {
-                    overlap = true
-                    break
-                }
-            }
-            if overlap {
-                next[sensor.key] = sensor.name
-                if touched[sensor.key] != sensor.name { report(sensor.name, true) }
-            }
-        }
-        if !touched.isEmpty {
-            var exited: [(Int32, String)] = []
-            for (key, name) in touched where next[key] != name {
-                exited.append((key, name))
-            }
-            if exited.count > 1 { exited.sort { $0.0 < $1.0 } }
-            for (_, name) in exited { report(name, false) }
-        }
-        touched = next
     }
 }
 
@@ -1013,31 +858,6 @@ public struct ParticleSurface {
         let res = DeformFFI.stateless(input: enc.bytes, initialCap: 32)
         var dec = DeformDecoder(bytes: res.bytes, count: res.count)
         guard dec.bool() else { return point }
-        _ = dec.u32()
-        return dec.v3()
-    }
-}
-
-package struct ParticleSurfaces {
-    private let surfaces: [ParticleSurface]
-    private let radius: Float
-
-    package init(_ surfaces: [ParticleSurface], radius: Float) {
-        self.surfaces = surfaces
-        self.radius = radius
-    }
-
-    package func project(_ point: SIMD3<Float>) -> SIMD3<Float> {
-        guard !surfaces.isEmpty else { return point }
-        var enc = DeformEncoder(capacity: 64 + surfaces.count * 16)
-        enc.u8(StatelessOp.surfacesProject)
-        enc.u32(UInt32(surfaces.count))
-        for s in surfaces { enc.surfaceSource(s) }
-        enc.f32(radius)
-        enc.u32(1)
-        enc.v3(point)
-        let res = DeformFFI.stateless(input: enc.bytes, initialCap: 32)
-        var dec = DeformDecoder(bytes: res.bytes, count: res.count)
         _ = dec.u32()
         return dec.v3()
     }

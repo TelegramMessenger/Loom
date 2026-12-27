@@ -172,9 +172,9 @@ final class BodyContactsTests: XCTestCase {
                 var touched: [Int32] = []
                 world.visitTouching(body) { other, _, _, _ in if world.bodyType(other) == .dynamic { touched.append(other) } }
                 for other in touched { world.sleep(other) }
-                XCTAssertTrue(touched.allSatisfy { world.states[$0].flags & P3BodyFlags.awake == 0 })
+                XCTAssertTrue(touched.allSatisfy { world.states[$0].flags & 2 == 0 })
                 world.destroyBody(body)
-                XCTAssertTrue(touched.allSatisfy { world.states[$0].flags & P3BodyFlags.awake != 0 }, "\(count) \(body)")
+                XCTAssertTrue(touched.allSatisfy { world.states[$0].flags & 2 != 0 }, "\(count) \(body)")
                 woken += touched.count
             }
             XCTAssertGreaterThan(woken, 0)

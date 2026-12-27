@@ -31,7 +31,7 @@ rust_program = out / "target" / "release" / "examples" / "bench"
 flags = ["-O", "-wmo", "-package-name", "Loom", "-module-cache-path", str(out / "modules"), *swift_bridge.include(out / "target")]
 bridge = swift_bridge.build(out / "target", [swiftc, *flags])
 objects = []
-for module, names in (("LoomWireBytes", ["LoomInflater.swift", "ByteWords.swift", "WireBytes.swift"]), ("LoomGame", ["Sprites.swift", "PixelArt.swift"])):
+for module, names in (("LoomWireBytes", ["LoomInflater.swift", "WireBytes.swift"]), ("LoomGame", ["Sprites.swift", "PixelArt.swift"])):
     obj = out / f"{module}.o"
     subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", module,
                     "-emit-module-path", out / f"{module}.swiftmodule", *[sources / module / name for name in names], "-o", obj], check=True, cwd=out)
