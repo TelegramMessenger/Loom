@@ -1,20 +1,30 @@
 import argparse
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bridge"))
 import swift_bridge
 
 parser = argparse.ArgumentParser()
 parser.add_argument("out", type=Path)
-parser.add_argument("--swift-tree", type=Path, default=Path(__file__).resolve().parents[2])
+parser.add_argument("--swift-tree", type=Path)
 parser.add_argument("--target")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(exist_ok=True, parents=True)
-src = args.swift_tree.resolve()/"Sources"
+tree = args.swift_tree
+if tree is None:
+    last_with_swift_reader = "3f9fa226e"
+    tree = out/"swift"
+    archive = subprocess.check_output(["git", "archive", last_with_swift_reader, "Sources/LoomFuzz", "Sources/LoomGLTF",
+                                       "Sources/Loom3D/Portable", "Sources/LoomUI/Portable", "Sources/LoomPortableSIMD", "Sources/LoomSIMD",
+                                       "Sources/LoomWireBytes", "Sources/LoomModelPayload", "Tests/LoomGLTFTests"], cwd=Path(__file__).resolve().parents[2])
+    tarfile.open(fileobj=io.BytesIO(archive)).extractall(tree, filter="data")
+src = tree.resolve()/"Sources"
 fuzz = (src/"LoomFuzz/Fuzz.swift").read_text()
 gltf = (src/"LoomFuzz/FuzzGLTF.swift").read_text()
 rng = fuzz[fuzz.index("public struct LoomFuzzRng"):fuzz.index("public enum LoomFuzz")]

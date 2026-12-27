@@ -6,6 +6,7 @@ import os
 import random
 from pathlib import Path
 import struct
+import zlib
 import subprocess
 import time
 
@@ -24,6 +25,7 @@ out = args.out.resolve()
 pkg = Path(__file__).resolve().parent
 suffix = ".exe" if os.name=="nt" else ""
 swift = out/("swift-reference"+suffix)
+tests = out/"swift" if (out/"swift/Tests").exists() else pkg.parents[1]
 rust = out/"target/release/examples"/("buffers_compare"+suffix)
 record = gzip.open(args.record,"wb",compresslevel=1) if args.record else None
 if args.replay:
@@ -81,17 +83,49 @@ def fixtures():
                 case["materials"][0]["alphaMode"]=mode
                 yield base64.b64encode(json.dumps(case).encode())
         import re
-        sample=(pkg.parents[1]/"Tests/LoomGLTFTests/GLTFKTX2Tests.swift").read_text()
+        sample=(tests/"Tests/LoomGLTFTests/GLTFKTX2Tests.swift").read_text()
         for value in re.findall(r'ktx: "([^"]+)"',sample):
             image=base64.b64decode(value)
             yield from textured(image)
-        sample=(pkg.parents[1]/"Tests/LoomGLTFTests/GLTFWebPTests.swift").read_text()
+        sample=(tests/"Tests/LoomGLTFTests/GLTFWebPTests.swift").read_text()
         for value in re.findall(r'webp: "([^"]+)"',sample):
             image=base64.b64decode(value)
             yield from textured(image)
-        sample=(pkg.parents[1]/"Tests/LoomGLTFTests/GLTFJPEGTests.swift").read_text()
+        sample=(tests/"Tests/LoomGLTFTests/GLTFJPEGTests.swift").read_text()
         for value in re.findall(r'jpeg: "([^"]+)"',sample):
             yield from textured(base64.b64decode(value))
+        chunk=lambda tag,body:struct.pack(">I",len(body))+tag+body+struct.pack(">I",zlib.crc32(tag+body))
+        adam7=[(0,0,8,8),(4,0,8,8),(0,4,4,8),(2,0,4,4),(0,2,2,4),(1,0,2,2),(0,1,1,2)]
+        for kind,channels,depths in [(0,1,(1,2,4,8,16)),(2,3,(8,16)),(3,1,(1,2,4,8)),(4,2,(8,16)),(6,4,(8,16))]:
+            for depth in depths:
+                for width,height in [(1,1),(2,3),(7,5),(9,9),(33,17),(1025,3),(3,1025)]:
+                    for interlace in (0,1):
+                        raw=bytearray()
+                        for x,y,dx,dy in adam7 if interlace else [(0,0,1,1)]:
+                            if x<width and y<height:
+                                columns,rows=(width-x+dx-1)//dx,(height-y+dy-1)//dy
+                                for row in range(rows):
+                                    raw.append(rng.randrange(5))
+                                    raw+=bytes(rng.choice([0,0,1,127,254,255,rng.randrange(256)]) for _ in range((columns*channels*depth+7)//8))
+                        head=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",width,height,depth,kind,0,0,interlace))
+                        if kind==3:
+                            head+=chunk(b"PLTE",rng.randbytes(3*rng.randrange(1,min(256,1<<depth)+1)))
+                            if rng.random()<0.5:
+                                head+=chunk(b"tRNS",rng.randbytes(rng.randrange(1,9)))
+                        elif kind in (0,2) and rng.random()<0.5:
+                            head+=chunk(b"tRNS",b"".join(struct.pack(">H",rng.choice([0,1,255,rng.randrange(1<<depth)])) for _ in range(channels)))
+                        end=chunk(b"IEND",b"")
+                        yield from textured(head+chunk(b"IDAT",zlib.compress(bytes(raw)))+end)
+                        if width==7:
+                            broken=bytearray(raw)
+                            broken[0]=rng.choice([5,255])
+                            for body in (bytes(broken),bytes(raw[:-1]),bytes(raw)+b"\0"):
+                                yield from textured(head+chunk(b"IDAT",zlib.compress(body))+end)
+                            whole=head+chunk(b"IDAT",zlib.compress(bytes(raw)))+end
+                            yield from textured(whole[:-rng.randrange(1,len(whole)-8)])
+                            damaged=bytearray(whole)
+                            damaged[rng.randrange(8,len(damaged))]^=1
+                            yield from textured(bytes(damaged))
         for codec in (71,74,77,80,83,98):
             for size in (1,4,11,48):
                 header=bytearray(148)

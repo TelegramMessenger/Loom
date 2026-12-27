@@ -265,6 +265,25 @@ fn png(data: &[u8], options: Options, alpha: bool) -> Option<Image> {
                 }
                 let from = start + ((row - y) / dy) * stride + 1;
                 let data = &raw[from..from + stride - 1];
+                let pixels = out.as_chunks_mut::<4>().0;
+                if depth == 8 && dx == 1 && (kind == 6 || kind == 2 && clear.is_empty()) {
+                    if kind == 2 {
+                        for (pixel, &[r, g, b]) in pixels.iter_mut().zip(data.as_chunks::<3>().0) {
+                            *pixel = [r, g, b, 255];
+                        }
+                    } else if alpha {
+                        for (pixel, &[r, g, b, a]) in pixels.iter_mut().zip(data.as_chunks::<4>().0)
+                        {
+                            *pixel = rgba(r, g, b, a);
+                        }
+                    } else {
+                        for (pixel, &[r, g, b, _]) in pixels.iter_mut().zip(data.as_chunks::<4>().0)
+                        {
+                            *pixel = [r, g, b, 255];
+                        }
+                    }
+                    continue;
+                }
                 let sample = |n: usize| -> u16 {
                     match depth {
                         8 => data[n] as u16,
@@ -275,7 +294,6 @@ fn png(data: &[u8], options: Options, alpha: bool) -> Option<Image> {
                         }
                     }
                 };
-                let pixels = out.as_chunks_mut::<4>().0;
                 for i in 0..cols {
                     let first = i * channels;
                     let a = sample(first);

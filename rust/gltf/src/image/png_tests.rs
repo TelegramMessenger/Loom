@@ -201,6 +201,24 @@ fn alpha_and_missing_palette_entries_survive_resizing() {
 }
 
 #[test]
+fn rows_of_eight_bit_colour_are_copied_with_the_rule_for_alpha() {
+    let colour = [vec![255, 128, 0, 128, 10, 20, 30, 0]];
+    let opaque = decode(
+        &filtered_png(2, 8, 6, &colour, 4, |_| 0),
+        options(2, 2),
+        false,
+    )
+    .unwrap();
+    assert_eq!(opaque.pixels, [255, 128, 0, 255, 10, 20, 30, 255]);
+    let rows = [vec![1, 2, 3, 4, 5, 6]];
+    for alpha in [false, true] {
+        let bytes = filtered_png(2, 8, 2, &rows, 3, |_| 1);
+        let image = decode(&bytes, options(2, 2), alpha).unwrap();
+        assert_eq!(image.pixels, [1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+}
+
+#[test]
 fn resampling_visits_each_row_once_and_averages_its_pixels() {
     let mut rows = Vec::new();
     let image = Image::render(19, 23, 7, |y, out| {
