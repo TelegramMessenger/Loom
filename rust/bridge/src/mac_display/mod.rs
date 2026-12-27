@@ -1,6 +1,8 @@
 mod border;
 #[cfg(test)]
 mod card_tests;
+#[cfg(test)]
+mod shader_tests;
 mod places;
 mod slide;
 mod tree;
@@ -1655,10 +1657,15 @@ impl Presenter {
                                 style.shell(shell);
                             } else if let Some(loom_runtime::display::MaskOperand::Image {
                                 name,
+                                slice,
                                 asset_scale,
                                 ..
                             }) = scene.masks.get(operand as usize)
                             {
+                                use std::hash::{DefaultHasher, Hash, Hasher};
+                                let mut hasher = DefaultHasher::new();
+                                slice.hash(&mut hasher);
+                                node.look = hasher.finish();
                                 style.kind = 18;
                                 style.rect(bounds);
                                 style.args[0] = f64::from(cmd.element);
@@ -1992,7 +1999,7 @@ impl Presenter {
             {
                 return None;
             }
-            if matches!(style.kind, 9..=13 | 40) {
+            if matches!(style.kind, 9..=13 | 29 | 40 | 41) {
                 style.args[5] = scale;
                 use std::hash::{DefaultHasher, Hash, Hasher};
                 let mut hasher = DefaultHasher::new();

@@ -1120,7 +1120,7 @@ fn perform(
 pub(crate) mod motion_tests {
     use super::*;
 
-    fn packet(shown: Option<bool>, scroll: Option<u32>) -> Vec<u8> {
+    pub(crate) fn packet(shown: Option<bool>, scroll: Option<u32>) -> Vec<u8> {
         let mut bytes = b"LPI1".to_vec();
         let list = |out: &mut Vec<u8>, count: u32| {
             out.push(6);
