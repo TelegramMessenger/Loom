@@ -475,36 +475,59 @@ impl Tree {
         self.nodes.len() - self.free.len() - self.retired.len()
     }
 
+    #[inline]
+    fn retire_node(&mut self, e: u32, stack: &mut Vec<u32>) {
+        let node = &mut self.nodes[e as usize];
+        let mut kids = node.kids;
+        let mut laid = node.laid;
+        let style = node.style;
+        let memo = node.memo;
+        let scroll = node.scroll;
+        node.kids = Span::default();
+        node.laid = Span::default();
+        node.memo = NIL;
+        node.scroll = NIL;
+        node.parent = NIL;
+        node.bits = 0;
+        if !kids.is_empty() {
+            stack.extend_from_slice(self.lists.slice(kids));
+            self.lists.release(&mut kids);
+        }
+        if !laid.is_empty() {
+            self.lists.release(&mut laid);
+        }
+        self.styles.release(style);
+        if memo != NIL {
+            self.memos.free.push(memo);
+        }
+        if scroll != NIL {
+            let rows = self.scrolls.items[scroll as usize].rows;
+            if rows != NIL {
+                self.rows.items[rows as usize] = Default::default();
+                self.rows.free.push(rows);
+            }
+            self.scrolls.free.push(scroll);
+        }
+        self.retired.push(e);
+    }
+
     pub fn remove(&mut self, e: u32) {
+        self.remove_batch(&[e]);
+    }
+
+    pub fn remove_batch(&mut self, elements: &[u32]) {
         let mut stack = std::mem::take(&mut self.scratch);
         stack.clear();
-        stack.push(e);
-        while let Some(e) = stack.pop() {
-            if !self.is_live(e) {
+        for &root in elements {
+            if !self.is_live(root) {
                 continue;
             }
-            let mut node = *self.n(e);
-            stack.extend_from_slice(self.lists.slice(node.kids));
-            self.lists.release(&mut node.kids);
-            self.lists.release(&mut node.laid);
-            self.styles.release(node.style);
-            if node.memo != NIL {
-                self.memos.free.push(node.memo);
-            }
-            if node.scroll != NIL {
-                let rows = self.scrolls.items[node.scroll as usize].rows;
-                if rows != NIL {
-                    self.rows.items[rows as usize] = Default::default();
-                    self.rows.free.push(rows);
+            self.retire_node(root, &mut stack);
+            while let Some(e) = stack.pop() {
+                if self.is_live(e) {
+                    self.retire_node(e, &mut stack);
                 }
-                self.scrolls.free.push(node.scroll);
             }
-            node.memo = NIL;
-            node.scroll = NIL;
-            node.parent = NIL;
-            node.bits = 0;
-            *self.m(e) = node;
-            self.retired.push(e);
         }
         self.scratch = stack;
     }
@@ -570,6 +593,30 @@ impl Tree {
         self.forget_laid(e);
         self.forget_reach(e);
         self.reshape();
+    }
+
+    pub(super) fn attach_fresh_children(&mut self, e: u32, children: &[u32]) {
+        let mut span = self.n(e).kids;
+        self.lists.store(&mut span, children);
+        self.m(e).kids = span;
+        for &child in children {
+            self.m(child).parent = e;
+        }
+    }
+
+    pub(super) fn replace_list_children(&mut self, e: u32, children: &[u32], fresh: &[u32]) {
+        let mut span = self.n(e).kids;
+        self.lists.store(&mut span, children);
+        self.m(e).kids = span;
+        for &child in fresh {
+            let node = self.m(child);
+            node.bits &= !bit::REACHED;
+            node.parent = e;
+        }
+        self.forget_laid(e);
+        self.forget_reach(e);
+        self.reshape();
+        self.mark(e, true, ParentChange::None);
     }
 
     pub(crate) fn shape(&self) -> u64 {

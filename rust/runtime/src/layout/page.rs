@@ -117,6 +117,19 @@ struct Dirty {
     all: bool,
 }
 
+pub(super) mod side {
+    pub(super) const KEYS: u16 = 1 << 0;
+    pub(super) const POSE: u16 = 1 << 1;
+    pub(super) const WATCHED: u16 = 1 << 2;
+    pub(super) const MATCHING: u16 = 1 << 3;
+    pub(super) const ENTRANCE: u16 = 1 << 4;
+    pub(super) const TEXT_MORPH: u16 = 1 << 5;
+    pub(super) const COUNTER: u16 = 1 << 6;
+    pub(super) const IMAGE_FADE: u16 = 1 << 7;
+    pub(super) const STEP_SCALE: u16 = 1 << 8;
+    pub(super) const LEGEND: u16 = 1 << 9;
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Bound {
     pub(super) identity: InstanceId,
@@ -124,9 +137,12 @@ pub(super) struct Bound {
     pub(super) instance: u32,
     pub(super) content: u64,
     font: u64,
+    pub(super) side: u16,
     new_for_drawing: bool,
     dynamic_layer: bool,
 }
+
+const _: () = assert!(size_of::<Bound>() <= 40);
 
 pub struct TextItem<'a> {
     pub text: &'a str,
@@ -221,6 +237,8 @@ pub struct PageLayout {
     pub(super) bound: Vec<Bound>,
     pub(super) elements: Vec<u32>,
     pub(super) by_identity: Map<InstanceId, u32>,
+    pub(super) by_identity_synced: bool,
+    pub(super) doc_has_targets: bool,
     pub(super) first_child: Vec<u32>,
     pub(super) next_sibling: Vec<u32>,
     pub(super) last_child: Vec<u32>,
@@ -302,6 +320,8 @@ impl Default for PageLayout {
             bound: Vec::new(),
             elements: Vec::new(),
             by_identity: Map::default(),
+            by_identity_synced: false,
+            doc_has_targets: false,
             first_child: Vec::new(),
             next_sibling: Vec::new(),
             last_child: Vec::new(),
@@ -926,7 +946,28 @@ impl PageLayout {
     }
 
     pub(super) fn live(&self, id: InstanceId) -> Option<u32> {
-        self.by_identity.get(&id).copied()
+        if self.by_identity_synced {
+            return self.by_identity.get(&id).copied();
+        }
+        if let Some(&e) = self.lists.iter().find(|&&e| self.bound[e as usize].identity == id) {
+            return Some(e);
+        }
+        self.elements
+            .iter()
+            .copied()
+            .find(|&e| self.bound[e as usize].identity == id)
+    }
+
+    pub(super) fn ensure_by_identity(&mut self) {
+        if self.by_identity_synced {
+            return;
+        }
+        self.by_identity.clear();
+        self.by_identity.reserve(self.elements.len());
+        for &e in &self.elements {
+            self.by_identity.insert(self.bound[e as usize].identity, e);
+        }
+        self.by_identity_synced = true;
     }
 
     pub(super) fn is_hidden(&self, mut e: u32) -> bool {
@@ -949,30 +990,34 @@ impl PageLayout {
     }
 
     pub(super) fn note(&mut self, session: &Session<'_>) {
-        let (revision, dirty) = (session.revision(), &mut self.dirty);
-        if dirty.revision == revision {
+        let revision = session.revision();
+        if self.dirty.revision == revision {
             return;
         }
-        let next = dirty.revision + 1 == revision && self.revision != 0;
+        let next = self.dirty.revision + 1 == revision && self.revision != 0;
         match session.changed() {
-            Some(changed) if next && !dirty.rows => dirty.some.extend_from_slice(changed),
+            Some(changed) if next && !self.dirty.rows => self.dirty.some.extend_from_slice(changed),
             None if next && session.rearranged().is_some() => {
-                let known = dirty.some.drain(..).map(|index| self.elements[index as usize]);
-                dirty.elements.extend(known);
-                dirty.rows = true;
+                let elements = &self.elements;
+                let known = self.dirty.some.drain(..).map(|index| elements[index as usize]);
+                self.dirty.elements.extend(known);
+                self.dirty.rows = true;
             }
             None if next && session.animation_ms() == 0 && session.altered().is_some() => {
-                let known = dirty.some.drain(..).map(|index| self.elements[index as usize]);
-                dirty.elements.extend(known);
+                self.ensure_by_identity();
+                let elements = &self.elements;
+                let known = self.dirty.some.drain(..).map(|index| elements[index as usize]);
+                self.dirty.elements.extend(known);
                 let instances = session.instances();
                 let altered = session.altered().unwrap_or_default().iter();
-                let known = altered.filter_map(|&at| self.by_identity.get(&instances[at as usize].identity));
-                dirty.elements.extend(known);
-                dirty.rows = true;
+                let by_identity = &self.by_identity;
+                let known = altered.filter_map(|&at| by_identity.get(&instances[at as usize].identity));
+                self.dirty.elements.extend(known);
+                self.dirty.rows = true;
             }
-            _ => dirty.all = true,
+            _ => self.dirty.all = true,
         }
-        dirty.revision = revision;
+        self.dirty.revision = revision;
     }
 
     pub(super) fn is_all_dirty(&self) -> bool {
@@ -1085,7 +1130,10 @@ impl PageLayout {
         }
         let doc = session.document();
         let doc_tag = (doc.tree.nodes.len(), doc.tree.properties.len(), doc.vectors().len());
-        self.templates.sync_doc(&mut self.layout.tree, doc_tag);
+        if self.templates.sync_doc(&mut self.layout.tree, doc_tag) || self.revision == 0 {
+            self.doc_has_targets = super::geometry::has_target_bindings(&doc.tree.properties);
+        }
+        self.templates.sync_limits(&mut self.layout.tree, self.limits);
         if self.revision == 0 || self.const_inks_gen != self.theme.generation() {
             if self.revision != 0 {
                 self.worn += 1;
@@ -1120,6 +1168,7 @@ impl PageLayout {
             }
             None => false,
         };
+        let opened = !same && !joined && self.elements.is_empty();
         self.movers.updates.restructured |= !same;
         if !same && !joined {
             self.adopt(instances);
@@ -1155,7 +1204,11 @@ impl PageLayout {
             target_result?;
         } else if !same {
             self.lists.clear();
-            self.connect(session, 0..instances.len())?;
+            if opened {
+                self.connect_fresh(session, 0..instances.len())?;
+            } else {
+                self.connect(session, 0..instances.len())?;
+            }
             self.release();
             self.find_targets(session)?;
         }
@@ -1189,15 +1242,20 @@ impl PageLayout {
         self.bound.get(element as usize).is_some_and(|b| b.dynamic_layer)
     }
 
-    pub(super) fn create(&mut self, instance: &Instance) -> u32 {
+    pub(super) fn reserve_dirty(&mut self, additional: usize) {
+        self.dirty.elements.reserve(additional);
+    }
+
+    pub(super) fn create_at(&mut self, instance: &Instance, index: u32) -> u32 {
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
         let e = self.layout.tree.create_default(kind);
         let bound = Bound {
             identity: instance.identity,
             node: instance.node.0,
-            instance: 0,
+            instance: index,
             content: 0,
             font: 0,
+            side: 0,
             new_for_drawing: self.entrances.observes(),
             dynamic_layer: false,
         };
@@ -1207,7 +1265,9 @@ impl PageLayout {
         } else {
             self.bound[e as usize] = bound;
         }
-        self.by_identity.insert(instance.identity, e);
+        if self.by_identity_synced {
+            self.by_identity.insert(instance.identity, e);
+        }
         self.dirty.elements.push(e);
         e
     }
@@ -1220,42 +1280,77 @@ impl PageLayout {
     }
 
     fn release(&mut self) {
-        for e in self.removed.drain(..) {
-            if !self.keys.is_empty() {
-                self.keys.remove(&e);
+        if self.removed.is_empty() {
+            return;
+        }
+        let has_effects = !self.effects.is_empty();
+        let has_row_flights = !self.row_flights.is_empty();
+        let has_segment_widths = !self.segment_widths.is_empty();
+        for &e in &self.removed {
+            let side = self.bound[e as usize].side;
+            if side != 0 {
+                if side & side::KEYS != 0 {
+                    self.keys.remove(&e);
+                }
+                if side & side::POSE != 0 {
+                    self.poses.remove(&e);
+                }
+                if side & side::MATCHING != 0 {
+                    self.matching.forget(e);
+                }
+                if side & side::COUNTER != 0 {
+                    self.counters.forget(e);
+                }
+                if side & side::STEP_SCALE != 0 {
+                    self.step_scales.forget(e);
+                }
+                if side & side::IMAGE_FADE != 0 {
+                    self.image_fades.forget(e);
+                }
+                if side & side::TEXT_MORPH != 0 {
+                    self.text_morphs.forget(e);
+                }
+                if side & side::WATCHED != 0 {
+                    self.watched.remove(&e);
+                }
+                if side & side::ENTRANCE != 0 {
+                    self.entrances.forget(e);
+                }
+                if side & side::LEGEND != 0 {
+                    self.layout.legends.remove(&e);
+                }
             }
-            if !self.poses.is_empty() {
-                self.poses.remove(&e);
-            }
-            if !self.effects.is_empty() {
+            if has_effects {
                 self.effects.remove(&e);
             }
-            if !self.segment_widths.is_empty() {
+            if has_segment_widths && self.layout.tree.n(e).kind == Kind::Segments {
                 self.segment_widths.remove(&e);
             }
             self.movers.forget(e);
-            if !self.row_flights.is_empty() {
+            self.tilts.forget(e);
+            if has_row_flights {
                 self.row_flights.retain(|row| row.element() != e);
             }
-            self.matching.forget(e);
-            self.tilts.forget(e);
-            self.counters.forget(e);
-            self.step_scales.forget(e);
-            self.image_fades.forget(e);
-            self.text_morphs.forget(e);
-            if !self.watched.is_empty() {
-                self.watched.remove(&e);
-            }
-            self.entrances.forget(e);
-            if !self.layout.legends.is_empty() {
-                self.layout.legends.remove(&e);
-            }
-            self.layout.tree.remove(e);
         }
+        self.layout.tree.remove_batch(&self.removed);
         self.layout.tree.recycle();
+        self.removed.clear();
     }
 
     fn adopt(&mut self, instances: &[Instance]) {
+        if self.elements.is_empty() {
+            self.elements.reserve(instances.len());
+            self.bound.reserve(instances.len());
+            self.paints.reserve(instances.len());
+            self.dirty.elements.reserve(instances.len());
+            for (index, instance) in instances.iter().enumerate() {
+                let e = self.create_at(instance, index as u32);
+                self.elements.push(e);
+            }
+            self.removed.clear();
+            return;
+        }
+        self.ensure_by_identity();
         let fresh = u32::MAX;
         for &e in &self.elements {
             self.bound[e as usize].instance = fresh;
@@ -1264,10 +1359,12 @@ impl PageLayout {
         self.elements.reserve(instances.len());
         for (index, instance) in instances.iter().enumerate() {
             let e = match self.by_identity.get(&instance.identity) {
-                Some(&e) => e,
-                None => self.create(instance),
+                Some(&e) => {
+                    self.bound[e as usize].instance = index as u32;
+                    e
+                }
+                None => self.create_at(instance, index as u32),
             };
-            self.bound[e as usize].instance = index as u32;
             self.elements.push(e);
         }
         self.removed.clear();
@@ -1323,8 +1420,10 @@ impl PageLayout {
         let still = next.pose.is_still();
         if let Some(legend) = next.legend {
             self.layout.legends.insert(e, legend);
-        } else if kind == Kind::Chart && !self.layout.legends.is_empty() {
+            self.bound[e as usize].side |= side::LEGEND;
+        } else if kind == Kind::Chart && self.bound[e as usize].side & side::LEGEND != 0 {
             self.layout.legends.remove(&e);
+            self.bound[e as usize].side &= !side::LEGEND;
         }
         let tree = &mut self.layout.tree;
         let old_id = tree.style_id(e);
@@ -1350,6 +1449,8 @@ impl PageLayout {
             pose: next.pose,
             pose_still: still,
             has_text_morph: kind == Kind::Text,
+            has_watched_key: true,
+            has_image_fade: kind == Kind::Image,
             dynamic_layer,
             name: next.name,
             target: next.target,
@@ -1370,13 +1471,45 @@ impl PageLayout {
         owned_style: bool,
     ) -> Result<()> {
         self.bound[e as usize].dynamic_layer = next.dynamic_layer;
+        let mut side = self.bound[e as usize].side;
         let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
-        let id = next.matched_id.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
-        self.matching.name(e, id);
-        self.entrances.style(e, transition);
-        if kind == Kind::Chart { self.step_scales.update(e, session.values(), props); }
+        if let Some(matched_id) = next.matched_id {
+            let id = session.values().string(matched_id)?;
+            if !id.is_empty() {
+                self.matching.name(e, id);
+                side |= side::MATCHING;
+            } else if side & side::MATCHING != 0 {
+                self.matching.name(e, "");
+                side &= !side::MATCHING;
+            }
+        } else if side & side::MATCHING != 0 {
+            self.matching.name(e, "");
+            side &= !side::MATCHING;
+        }
+        if !transition.is_empty() {
+            self.entrances.style(e, transition);
+            side |= side::ENTRANCE;
+        } else if side & side::ENTRANCE != 0 {
+            self.entrances.style(e, "");
+        }
+        if kind == Kind::Chart {
+            self.step_scales.update(e, session.values(), props);
+            side |= side::STEP_SCALE;
+        }
         if kind == Kind::Image {
-            self.image_fades.update(e, session.values(), last(props, &[127]), last(props, &[IMAGE]))?;
+            if next.has_image_fade {
+                let fade = last(props, &[127]);
+                if fade.is_some() {
+                    self.image_fades.update(e, session.values(), fade, last(props, &[IMAGE]))?;
+                    side |= side::IMAGE_FADE;
+                } else if side & side::IMAGE_FADE != 0 {
+                    self.image_fades.forget(e);
+                    side &= !side::IMAGE_FADE;
+                }
+            } else if side & side::IMAGE_FADE != 0 {
+                self.image_fades.forget(e);
+                side &= !side::IMAGE_FADE;
+            }
         }
         if kind == Kind::Text {
             if next.has_text_morph
@@ -1385,27 +1518,45 @@ impl PageLayout {
                 let (text, _) = content(session.values(), kind, props)?;
                 let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
                 self.text_morphs.update(e, text, curve);
-            } else {
+                side |= side::TEXT_MORPH;
+            } else if side & side::TEXT_MORPH != 0 {
                 self.text_morphs.forget(e);
+                side &= !side::TEXT_MORPH;
             }
             if self.layout.tree.style_by_id(next.style_id).has(flag::COUNTER) {
                 self.counters.update(e, &content(session.values(), kind, props)?.0);
-            } else {
+                side |= side::COUNTER;
+            } else if side & side::COUNTER != 0 {
                 self.counters.forget(e);
+                side &= !side::COUNTER;
             }
         }
-        let watched = watched(kind, props, session.values(), next.effects.as_deref())?;
-        self.watch(e, watched);
+        if next.has_watched_key {
+            let watched = watched(kind, props, session.values(), next.effects.as_deref())?;
+            if watched.is_some() {
+                side |= side::WATCHED;
+            } else {
+                side &= !side::WATCHED;
+            }
+            self.watch(e, watched);
+        } else if side & side::WATCHED != 0 {
+            self.watch(e, None);
+            side &= !side::WATCHED;
+        }
         if std::mem::take(&mut self.bound[e as usize].new_for_drawing) {
             if let (Some(index), Some(parent)) = (instance.row_index, instance.parent)
                 && let Some(list) = session.instances().get(parent as usize)
                 && session.lazy_rows(list.identity).is_some()
             {
                 self.entrances.row(e, list.identity, index as usize);
+                side |= side::ENTRANCE;
             }
             let implicit = Self::layered(kind, &next.paint, next.effects.is_some(), next.pose_still, next.dynamic_layer);
             let animated = implicit && (self.movers.updates.records || self.structural_animation > 0.0 || self.entrances.update_duration > 0.);
-            self.entrances.inserted(e, transition, animated);
+            if animated || !transition.is_empty() {
+                self.entrances.inserted(e, transition, animated);
+                side |= side::ENTRANCE;
+            }
         }
         if self.movers.updates.records {
             let owns = next.effects.as_ref().is_some_and(|effects| effects.motions.is_some());
@@ -1421,13 +1572,25 @@ impl PageLayout {
         self.raised -= usize::from(paint.depth != 0.0);
         *paint = next.paint;
         let old = if next.pose_still {
-            if self.poses.is_empty() { None } else { self.poses.remove(&e) }
+            if side & side::POSE != 0 {
+                side &= !side::POSE;
+                self.poses.remove(&e)
+            } else {
+                None
+            }
         } else {
+            side |= side::POSE;
             self.poses.insert(e, next.pose)
         };
+        self.bound[e as usize].side = side;
         let mut spreads = old != (!next.pose_still).then_some(next.pose);
         spreads |= match next.effects {
-            Some(effects) if self.effects.get(&e).is_none_or(|old| **old != *effects) => {
+            Some(effects)
+                if self
+                    .effects
+                    .get(&e)
+                    .is_none_or(|old| !std::sync::Arc::ptr_eq(old, &effects) && **old != *effects) =>
+            {
                 self.effects.insert(e, effects);
                 true
             }
@@ -1503,10 +1666,13 @@ impl PageLayout {
         }
         self.bound[e as usize].content = next.content;
         if layout {
-            if change == ParentChange::Visibility {
-                tree.forget_laid(e);
+            let node = tree.n(e);
+            if node.parent != NIL || !node.has(bit::NEEDS) || node.has(bit::MEASURED) {
+                if change == ParentChange::Visibility {
+                    tree.forget_laid(e);
+                }
+                tree.mark(e, true, change);
             }
-            tree.mark(e, true, change);
         }
         if repaints || restyled && !self.reaches.is_empty() {
             self.repaint(e);
@@ -1530,6 +1696,7 @@ impl PageLayout {
             tree.mark(e, true, ParentChange::None);
         }
         let keys = facts.map_or(&[][..], |f| &f.keys);
+        self.bound[e as usize].side |= side::KEYS;
         let (laid, known) = self.keys.entry(e).or_default();
         if tree.rows(e).count() != count || *laid != version {
             tree.forget_laid(e);
@@ -1574,7 +1741,7 @@ impl PageLayout {
         session: &Session<'_>,
         index: usize,
         count: usize,
-        kept: &[u32],
+        rows_aligned: bool,
         removed: &[u32],
         fresh: &[u32],
     ) -> Result<()> {
@@ -1584,14 +1751,11 @@ impl PageLayout {
         let version = learned.map_or(0, |learned| learned.version);
         let headers = learned.map_or(&[][..], |learned| &learned.facts.sections);
         let tree = &mut self.layout.tree;
-        let can_reuse = tree.is_lazy(e)
+        let can_reuse = rows_aligned
+            && tree.is_lazy(e)
             && tree.rows(e).count() == count
             && self.keys.get(&e).is_some_and(|(laid, _)| *laid == version)
-            && tree.rows(e).headers == headers
-            && kept.iter().all(|&row| {
-                let inst = &instances[self.bound[row as usize].instance as usize];
-                inst.row_index.unwrap_or(NIL) == tree.n(row).row
-            });
+            && tree.rows(e).headers == headers;
         if !can_reuse {
             return self.fill_rows(session, index, count);
         }
@@ -1879,5 +2043,58 @@ mod tests {
                 page.sync(&session).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn lazy_by_identity_and_side_flags_survive_row_scroll_and_full_adopt() {
+        let pages = include_str!("../../tests/fixtures/scroll-requests.txt");
+        let hex = pages
+            .lines()
+            .filter_map(|line| line.strip_prefix("page ").filter(|h| h.starts_with("4c4f")))
+            .find(|hex| {
+                let bytes: Vec<_> = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                    .collect();
+                let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+                let mut session = Session::open(doc, Trust::App).unwrap();
+                let mut page = PageLayout::default();
+                page.learn(&mut session).unwrap();
+                page.sync(&session).unwrap();
+                page.lists.len() == 1
+            })
+            .unwrap();
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        let mut session = Session::open(document, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        page.learn(&mut session).unwrap();
+        page.sync(&session).unwrap();
+        assert!(!page.by_identity_synced);
+        assert!(page.by_identity.is_empty());
+        let list_elem = page.lists[0];
+        let outer = page.identity(list_elem);
+        assert_eq!(page.live(outer), Some(list_elem));
+        assert_eq!(page.layout.tree.live_count(), page.elements.len());
+        for range in [0..2, 1..3, 0..0] {
+            session.step(&[Event::RowsWith(outer, range, &[])]).unwrap();
+            page.learn(&mut session).unwrap();
+            page.sync(&session).unwrap();
+            assert!(!page.by_identity_synced);
+            assert!(page.by_identity.is_empty());
+            assert_eq!(page.live(outer), Some(list_elem));
+            assert_eq!(page.layout.tree.live_count(), page.elements.len());
+        }
+        session.step(&[Event::RowsWith(outer, 0..2, &[])]).unwrap();
+        session.step(&[Event::RowsWith(outer, 2..3, &[])]).unwrap();
+        page.learn(&mut session).unwrap();
+        page.sync(&session).unwrap();
+        assert!(page.by_identity_synced);
+        assert_eq!(page.by_identity.len(), page.elements.len());
+        assert_eq!(page.live(outer), Some(list_elem));
+        assert_eq!(page.layout.tree.live_count(), page.elements.len());
     }
 }

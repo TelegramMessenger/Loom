@@ -84,12 +84,21 @@ fn slots(props: &[EvaluatedProperty]) -> [Option<SlotId>; 2] {
     })
 }
 
+pub(super) fn has_target_bindings(properties: &[crate::model::Property]) -> bool {
+    properties
+        .iter()
+        .any(|p| matches!(p.key, SCROLL_BINDING | GEOMETRY_BINDING))
+}
+
 impl PageLayout {
     pub(super) fn follow_targets(
         &mut self,
         session: &Session<'_>,
         fresh: &[Range<usize>],
     ) -> Result<()> {
+        if !self.doc_has_targets {
+            return Ok(());
+        }
         for instance in fresh.iter().flat_map(|range| &session.instances()[range.clone()]) {
             let props = instance.properties.slice(session.properties());
             if slots(props.ok_or(Error::InvalidReference)?) != [None; 2] {
@@ -97,13 +106,21 @@ impl PageLayout {
             }
         }
         if !self.targets.is_empty() {
-            let live = &self.by_identity;
-            self.targets.retain(|target| live.contains_key(&target.identity));
+            let bound = &self.bound;
+            self.targets.retain(|target| {
+                bound
+                    .get(target.element as usize)
+                    .is_some_and(|b| b.instance != u32::MAX && b.identity == target.identity)
+            });
         }
         Ok(())
     }
 
     pub(super) fn find_targets(&mut self, session: &Session<'_>) -> Result<()> {
+        if !self.doc_has_targets {
+            self.targets.clear();
+            return Ok(());
+        }
         let mut old = std::mem::take(&mut self.targets);
         for (index, instance) in session.instances().iter().enumerate() {
             let props = instance

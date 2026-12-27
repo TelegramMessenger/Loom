@@ -13,7 +13,11 @@ use crate::values::Result;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+const CORNER_RADIUS: u16 = 19;
+const IMAGE: u16 = 29;
+const COLOR_PICKER: u16 = 66;
 const SVG: u16 = 112;
+const IMAGE_FADE: u16 = 127;
 const TEXT_MORPH: u16 = 149;
 const POINTER_COLOR: u16 = 250;
 const FLIPS: u16 = 258;
@@ -49,6 +53,8 @@ pub(super) struct FastDescribed {
     pub(super) pose: Pose,
     pub(super) pose_still: bool,
     pub(super) has_text_morph: bool,
+    pub(super) has_watched_key: bool,
+    pub(super) has_image_fade: bool,
     pub(super) dynamic_layer: bool,
     pub(super) name: u32,
     pub(super) target: u32,
@@ -62,6 +68,8 @@ struct NodeTemplate {
     pose: Pose,
     pose_still: bool,
     has_text_morph: bool,
+    has_watched_key: bool,
+    has_image_fade: bool,
     dynamic_layer: bool,
     content_hasher: WordHasher,
     content_hash: u64,
@@ -75,24 +83,48 @@ struct NodeTemplate {
     elastic: bool,
     insets: [f64; 2],
     const_has_effects: bool,
+    const_effects_cacheable: bool,
+    const_effects_cached: bool,
+    const_effects: Option<Arc<Effects>>,
     dyn_start: u32,
     dyn_len: u16,
     dyn_flags: u8,
 }
 
-#[derive(Default)]
 pub(super) struct NodeTemplates {
     slots: Vec<u32>,
     templates: Vec<NodeTemplate>,
     dyn_indices: Vec<u16>,
     doc_tag: (usize, usize, usize),
+    limits: MotionLimits,
+}
+
+impl Default for NodeTemplates {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            templates: Vec::new(),
+            dyn_indices: Vec::new(),
+            doc_tag: (0, 0, 0),
+            limits: MotionLimits::TRUSTED,
+        }
+    }
 }
 
 impl NodeTemplates {
-    pub(super) fn sync_doc(&mut self, tree: &mut Tree, tag: (usize, usize, usize)) {
+    pub(super) fn sync_doc(&mut self, tree: &mut Tree, tag: (usize, usize, usize)) -> bool {
         if self.doc_tag != tag {
             self.clear(tree);
             self.doc_tag = tag;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn sync_limits(&mut self, tree: &mut Tree, limits: MotionLimits) {
+        if self.limits != limits {
+            self.clear(tree);
+            self.limits = limits;
         }
     }
 
@@ -125,7 +157,7 @@ impl NodeTemplates {
         if slot == SLOT_EMPTY || slot == SLOT_FALLBACK {
             return Ok(None);
         }
-        let template = &self.templates[(slot - 1) as usize];
+        let template = &mut self.templates[(slot - 1) as usize];
         if template.kind != kind || template.prop_count as usize != props.len() {
             return Ok(None);
         }
@@ -270,8 +302,13 @@ fn build_template(
             | Kind::VoiceBlob
             | Kind::Segments
     );
+    let special_effects_kind = const_has_effects;
     let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     let mut has_text_morph = false;
+    let mut has_watched_key = false;
+    let mut has_image_fade = false;
+    let mut effects_dynamic = false;
+    let mut has_any_dynamic = false;
     let mut dynamic_layer = false;
     let mut dyn_flags = 0u8;
     let mut seen_other = 0u8;
@@ -290,8 +327,14 @@ fn build_template(
                     dyn_indices.truncate(dyn_start);
                     return Ok(None);
                 }
-                if kind == Kind::Text && prop.key == TEXT_MORPH {
-                    has_text_morph = true;
+                if prop.key == TEXT_MORPH {
+                    has_watched_key = true;
+                    if kind == Kind::Text {
+                        has_text_morph = true;
+                    }
+                }
+                if kind == Kind::Image && prop.key == IMAGE_FADE {
+                    has_image_fade = true;
                 }
                 if Paint::has_color(prop.key) {
                     if seen_paint & paint_bit(prop.key) != 0 {
@@ -408,8 +451,20 @@ fn build_template(
                     dyn_indices.truncate(dyn_start);
                     return Ok(None);
                 }
-                if kind == Kind::Text && prop.key == TEXT_MORPH {
-                    has_text_morph = true;
+                has_any_dynamic = true;
+                if prop.key == TEXT_MORPH {
+                    has_watched_key = true;
+                    if kind == Kind::Text {
+                        has_text_morph = true;
+                    }
+                }
+                if kind == Kind::Image && prop.key == IMAGE_FADE {
+                    has_image_fade = true;
+                }
+                if Effects::has(prop.key)
+                    || matches!(prop.key, CORNER_RADIUS | IMAGE | VALUE | ID | COLOR_PICKER)
+                {
+                    effects_dynamic = true;
                 }
                 if touches_style(kind, prop.key) {
                     dyn_indices.truncate(dyn_start);
@@ -524,6 +579,8 @@ fn build_template(
     let content_hash = content_hasher.finish();
     let font_hash = font_hasher.finish();
     let dyn_len = (dyn_indices.len() - dyn_start) as u16;
+    let const_effects_cacheable =
+        const_has_effects && !effects_dynamic && !(special_effects_kind && has_any_dynamic);
     Ok(Some(NodeTemplate {
         prop_count: doc_props.len() as u16,
         kind,
@@ -532,6 +589,8 @@ fn build_template(
         pose,
         pose_still,
         has_text_morph,
+        has_watched_key,
+        has_image_fade,
         dynamic_layer,
         content_hasher,
         content_hash,
@@ -545,6 +604,9 @@ fn build_template(
         elastic,
         insets: edges,
         const_has_effects,
+        const_effects_cacheable,
+        const_effects_cached: false,
+        const_effects: None,
         dyn_start: dyn_start as u32,
         dyn_len,
         dyn_flags,
@@ -552,22 +614,41 @@ fn build_template(
 }
 
 #[inline]
+fn read_template_effects(
+    t: &mut NodeTemplate,
+    has_effects: bool,
+    values: crate::values::Values<'_>,
+    theme: &mut Theme,
+    props: &[EvaluatedProperty],
+    limits: &MotionLimits,
+) -> Result<Option<Arc<Effects>>> {
+    if t.const_effects_cacheable {
+        if !t.const_effects_cached {
+            t.const_effects = Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new);
+            t.const_effects_cached = true;
+        }
+        return Ok(t.const_effects.clone());
+    }
+    if has_effects {
+        Ok(Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new))
+    } else {
+        Ok(None)
+    }
+}
+
+#[inline]
 fn eval_template(
     session: &Session<'_>,
     theme: &mut Theme,
     const_inks: &mut Vec<[Ink; 2]>,
-    t: &NodeTemplate,
+    t: &mut NodeTemplate,
     dyn_indices: &[u16],
     props: &[EvaluatedProperty],
     limits: &MotionLimits,
 ) -> Result<FastDescribed> {
     let values = session.values();
     if t.dyn_len == 0 {
-        let effects = if t.const_has_effects {
-            Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new)
-        } else {
-            None
-        };
+        let effects = read_template_effects(t, t.const_has_effects, values, theme, props, limits)?;
         let mut paint = t.paint;
         paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
         return Ok(FastDescribed {
@@ -584,6 +665,8 @@ fn eval_template(
             pose: t.pose,
             pose_still: t.pose_still,
             has_text_morph: t.has_text_morph,
+            has_watched_key: t.has_watched_key,
+            has_image_fade: t.has_image_fade,
             dynamic_layer: t.dynamic_layer,
             name: t.name,
             target: t.target,
@@ -600,11 +683,7 @@ fn eval_template(
             prop.key.hash(&mut hasher);
             hash_value(values, prop.value, &mut hasher, 0)?;
         }
-        let effects = if t.const_has_effects {
-            Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new)
-        } else {
-            None
-        };
+        let effects = read_template_effects(t, t.const_has_effects, values, theme, props, limits)?;
         let mut paint = t.paint;
         paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
         return Ok(FastDescribed {
@@ -621,6 +700,8 @@ fn eval_template(
             pose: t.pose,
             pose_still: t.pose_still,
             has_text_morph: t.has_text_morph,
+            has_watched_key: t.has_watched_key,
+            has_image_fade: t.has_image_fade,
             dynamic_layer: t.dynamic_layer,
             name: t.name,
             target: t.target,
@@ -719,11 +800,7 @@ fn eval_template(
         }
     }
 
-    let effects = if has_effects {
-        Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new)
-    } else {
-        None
-    };
+    let effects = read_template_effects(t, has_effects, values, theme, props, limits)?;
     paint.masks = effects.as_ref().is_some_and(|effects| effects.is_mask);
     let pose_still = if check_pose { pose.is_still() } else { t.pose_still };
     let content = if check_content { hasher.finish() } else { t.content_hash };
@@ -742,6 +819,8 @@ fn eval_template(
         pose,
         pose_still,
         has_text_morph: t.has_text_morph,
+        has_watched_key: t.has_watched_key,
+        has_image_fade: t.has_image_fade,
         dynamic_layer: t.dynamic_layer,
         name,
         target,
@@ -939,5 +1018,81 @@ mod tests {
             templates.clear(&mut tree);
         }
         assert!(fast_hits > 0);
+    }
+
+    #[test]
+    fn static_effects_cache_shares_arc_and_invalidates_on_limits_change() {
+        use crate::binary::DecodeProfile;
+        use crate::document::decode;
+        use crate::model::{Node, NodeTable, Property, TableRange, Trust};
+
+        let hex = include_str!("../../tests/fixtures/nested-lists.txt").trim_end();
+        let data: Vec<u8> = (0..hex.len() / 2)
+            .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
+            .collect();
+        let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+        (doc.handlers, doc.sources, doc.root) = (Vec::new(), Vec::new(), NodeId(0));
+        doc.tree = NodeTable {
+            nodes: vec![
+                Node {
+                    kind: Kind::Rect as u8,
+                    locals: 0,
+                    properties: TableRange { start: 0, count: 1 },
+                    children: TableRange { start: 0, count: 0 },
+                },
+                Node {
+                    kind: Kind::Image as u8,
+                    locals: 0,
+                    properties: TableRange { start: 1, count: 2 },
+                    children: TableRange { start: 0, count: 0 },
+                },
+            ],
+            children: Vec::new(),
+            properties: vec![
+                Property { key: 77, value: PropertyValue::Constant(Value::Double(200.0)) },
+                Property { key: IMAGE_FADE, value: PropertyValue::Constant(Value::Double(0.2)) },
+                Property { key: TEXT_MORPH, value: PropertyValue::Constant(Value::Bool(true)) },
+            ],
+        };
+        let session = Session::open(doc, Trust::App).unwrap();
+        let props0 = session.instances()[0].properties.slice(session.properties()).unwrap();
+        let (mut theme, mut inks) = (Theme::standard(false), Vec::new());
+        let (mut tree, mut templates) = (Tree::default(), NodeTemplates::default());
+
+        let first = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(0), Kind::Rect, props0, &MotionLimits::TRUSTED)
+            .unwrap()
+            .unwrap();
+        let second = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(0), Kind::Rect, props0, &MotionLimits::TRUSTED)
+            .unwrap()
+            .unwrap();
+        let fx1 = first.effects.as_ref().unwrap();
+        let fx2 = second.effects.as_ref().unwrap();
+        assert!(Arc::ptr_eq(fx1, fx2));
+        assert_eq!(fx1.blur, 200.0);
+        assert!(!first.has_watched_key);
+        assert!(!first.has_image_fade);
+
+        templates.sync_limits(&mut tree, MotionLimits::UNTRUSTED);
+        let clamped = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(0), Kind::Rect, props0, &MotionLimits::UNTRUSTED)
+            .unwrap()
+            .unwrap();
+        let fx3 = clamped.effects.as_ref().unwrap();
+        assert!(!Arc::ptr_eq(fx1, fx3));
+        assert_eq!(fx3.blur, MotionLimits::UNTRUSTED.blur);
+
+        let props1 = [
+            EvaluatedProperty { key: IMAGE_FADE, value: Value::Double(0.2), action: None, binding: None },
+            EvaluatedProperty { key: TEXT_MORPH, value: Value::Bool(true), action: None, binding: None },
+        ];
+        let img = templates
+            .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(1), Kind::Image, &props1, &MotionLimits::UNTRUSTED)
+            .unwrap()
+            .unwrap();
+        assert!(img.has_watched_key);
+        assert!(img.has_image_fade);
+        templates.clear(&mut tree);
     }
 }
