@@ -1621,3 +1621,13 @@ fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_playing_them() {
     assert_eq!((pixels[0][0], pixels[1][0], pixels[3][0]), (0, 0, 0), "{pixels:?}");
     assert!((63..=65).contains(&pixels[2][0]), "{pixels:?}");
 }
+
+#[test]
+fn a_view_that_leaves_before_its_keyframes_showed_it_goes_on_growing_too() {
+    let page = "4c4f4f4d060009000573686f776e0723666630303030086475726174696f6e076f706163697479057363616c650e7c666164652f312f6c696e6561720a746f704c656164696e67137374727563747572616c416e696d6174696f6e020303040501080001010200010101000004110005110005020a00033c0b00033c4800080003020602030003020602049a9999999999c93f0302330005060013000001000f00012601000101020003020005070a0003500b00035001020300000801030000";
+    let steps: [(f64, &[u32]); 3] = [(1., &[0]), (1.5, &[]), (2., &[])];
+    let inside = leaving_pixels(page, &steps, [8, 8]);
+    let outside = leaving_pixels(page, &steps, [4, 4]);
+    assert!((63..=65).contains(&inside[2][0]), "{inside:?}");
+    assert_eq!((inside[1][0], outside[2][0], inside[3][0]), (0, 0, 0), "{inside:?} {outside:?}");
+}

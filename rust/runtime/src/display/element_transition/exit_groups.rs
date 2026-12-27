@@ -737,7 +737,8 @@ impl ExitGroups {
         let parent = page.layout.tree.host(element).map(|e| (e, page.identity(e).0));
         let parent_origin = parent.map_or([0.; 2], |(parent, _)| page.content_origin(parent, true));
         let frame = page.shown_frame(element);
-        let steps = commands.get(range.clone())?;
+        let is_unseen = self.unseen.binary_search(&range.start).is_ok();
+        let steps = commands.get(range.start + usize::from(is_unseen)..range.end)?;
         let motion = if let Some(placement) = page.exit_geometry(element, frame, steps, &departure) {
             Some(ExitMotion::Geometry(placement))
         } else if let Some(center) = page.movers.moving_center(element)
