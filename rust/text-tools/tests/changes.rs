@@ -175,13 +175,16 @@ fn three_thousand_edits_give_the_pairs_recorded_from_swift() {
 
 #[test]
 fn hostile_texts_end() {
-    for part in ["\u{301}", "\u{200D}", "\u{200C}", "\u{600}", "क\u{94D}", "\u{1100}", "\u{F860}", "👩\u{200D}", "a "]
-    {
-        let old = units(&part.repeat(50_000));
+    let parts = ["\u{301}", "\u{200D}", "\u{200C}", "\u{600}", "क\u{94D}", "\u{1100}", "\u{F860}", "👩\u{200D}", "a "];
+    let chains = ["\u{E33}\u{903}\u{200D}", "\u{11A5}"].map(|part| part.repeat(50_000));
+    let accents = "\u{11A5}".repeat(50_000) + &"\u{301}".repeat(50_000);
+    let texts = parts.map(|part| (part.repeat(50_000), 2)).into_iter();
+    for (text, share) in texts.chain(chains.map(|text| (text, 1))).chain([(accents, 2)]) {
+        let old = units(&text);
         let mut new = old.clone();
-        new.insert(old.len() / 2, 0x78);
+        new.insert(old.len() / share - 1, 0x78);
         let found = pairs(&old, &new);
-        assert!(found.runs().iter().all(|run| ((run.old + run.count) as usize) <= old.len()), "{part}");
+        assert!(found.runs().iter().all(|run| ((run.old + run.count) as usize) <= old.len()));
         assert!(window(&new, &old, true).old.end <= new.len());
     }
 }

@@ -1,5 +1,6 @@
 use crate::unicode;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
 
 const JOINER: u16 = 0x200D;
@@ -9,11 +10,21 @@ pub(crate) struct Letters<'a> {
     pub(crate) units: &'a [u16],
     flags: Cell<(usize, usize)>,
     marks: Cell<(usize, usize)>,
+    accents: Cell<(usize, usize)>,
+    syllables: Cell<(usize, usize)>,
+    chains: RefCell<HashMap<usize, usize>>,
 }
 
 impl<'a> Letters<'a> {
     pub(crate) fn new(units: &'a [u16]) -> Self {
-        Self { units, flags: Cell::default(), marks: Cell::default() }
+        Self {
+            units,
+            flags: Cell::default(),
+            marks: Cell::default(),
+            accents: Cell::default(),
+            syllables: Cell::default(),
+            chains: RefCell::default(),
+        }
     }
 
     pub(crate) fn at(&self, index: usize) -> Range<usize> {
@@ -79,7 +90,14 @@ impl<'a> Letters<'a> {
             (letter, found.start) = (before, range.start);
         }
         self.join_syllables(letter, &mut found);
-        found.end = self.end_while(found.end, |letters, at| unicode::extends(letters.scalar(at).0.into()));
+        let (start, end) = self.accents.get();
+        if (start..end).contains(&found.end) {
+            found.end = end;
+        } else {
+            let start = found.end;
+            found.end = self.end_while(start, |letters, at| unicode::extends(letters.scalar(at).0.into()));
+            self.accents.set((start, found.end));
+        }
         found
     }
 
@@ -107,13 +125,23 @@ impl<'a> Letters<'a> {
             }
             found.start -= 1;
         }
+        let first = found.end;
+        let (start, end) = self.syllables.get();
+        let is_run = last == kind(self.unit(first - 1).into());
         loop {
+            if (start..end).contains(&found.end) && last == kind(self.unit(found.end - 1).into()) {
+                found.end = end;
+                break;
+            }
             let after = kind(self.unit(found.end).into());
             if !matches!((last, after), (1, 1 | 2 | 3 | 5 | 6) | (2 | 3 | 5, 2..=4) | (4 | 6, 4)) {
                 break;
             }
             last = after;
             found.end += 1;
+        }
+        if is_run && !(start..end).contains(&first) {
+            self.syllables.set((first, found.end));
         }
     }
 
@@ -137,11 +165,17 @@ impl<'a> Letters<'a> {
             }
             found.start = at;
         }
+        let mut passed = Vec::new();
         while found.len() > 1 && found.end < self.units.len() {
             let last = self.unit(found.end - 1);
             if last != JOINER && !unicode::joins_letters(last) {
                 break;
             }
+            if let Some(&end) = self.chains.borrow().get(&found.end) {
+                found.end = end;
+                break;
+            }
+            passed.push(found.end);
             if self.unit(found.end) == JOINER {
                 found.end += 1;
             }
@@ -149,6 +183,9 @@ impl<'a> Letters<'a> {
                 break;
             }
             found.end = self.composed(found.end).end;
+        }
+        if !passed.is_empty() {
+            self.chains.borrow_mut().extend(passed.into_iter().map(|place| (place, found.end)));
         }
     }
 
