@@ -20,10 +20,10 @@ const HANDLERS: [&str; 13] = [
     "renames", "chooses", "same",
 ];
 
-const LIST_HANDLERS: [&str; 20] = [
+const LIST_HANDLERS: [&str; 21] = [
     "chooses", "turns", "paints", "widens", "keys", "orders", "renames", "levels", "moves",
     "drops", "adds", "edits", "titles", "grows", "swaps", "ticks", "copies", "after", "limits",
-    "signs",
+    "signs", "joins",
 ];
 
 fn data(page: &str) -> Vec<u8> {
@@ -289,7 +289,7 @@ fn random_list_changes_leave_what_a_full_rebuild_leaves() {
                             to: ((from + 1 + dice.roll(count - 1)) % count) as u32,
                         }
                     }
-                    _ => Event::Handler(LIST_HANDLERS[dice.roll(20) as usize], &number),
+                    _ => Event::Handler(LIST_HANDLERS[dice.roll(LIST_HANDLERS.len() as u64) as usize], &number),
                 });
             }
             let texts = |page: &Session<'_>| -> Vec<Value> {
@@ -333,4 +333,20 @@ fn a_kept_element_shows_a_picture_that_was_loaded_later() {
     pictures.0.store(true, Ordering::Relaxed);
     page.step(&[Event::Handler("signs", &[Input::Int(1)])]).unwrap();
     assert!(shown(&page));
+}
+
+#[test]
+fn a_change_after_the_values_were_moved_reaches_every_element() {
+    let data = data(LISTS);
+    let open = || Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut whole) = (open(), open());
+    page.step(&[Event::Handler("orders", &[Input::Int(2)])]).unwrap();
+    whole.step(&[Event::Handler("orders", &[Input::Int(2)])]).unwrap();
+    for n in 0..30 {
+        let count = [Input::Int(n)];
+        let fills = Event::Handler("fills", &count);
+        page.step(std::slice::from_ref(&fills)).unwrap();
+        whole.step(&[fills, Event::Refresh]).unwrap();
+        assert_eq!(tree(&page), tree(&whole), "{n}");
+    }
 }

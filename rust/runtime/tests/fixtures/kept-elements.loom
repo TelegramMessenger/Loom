@@ -20,6 +20,7 @@ state seen = 0
 state log = []
 state order = 0
 state limit = 3
+state waste = []
 state live = [["id": 1, "at": 0.0], ["id": 2, "at": 0.5]]
 func isChosen(id) = chosen == id
 func stars(left, id) = left > 0 ? "*" + stars(left - 1, id) : isChosen(id) ? theme : ""
@@ -120,5 +121,7 @@ on limits(n) { limit = n % 4 }
 on swaps(n) { groups = reverse(groups) }
 on ticks(n) { live = live.map(l => ["id": l.id, "at": l.id == n % 3 ? n / 9.0 : l.at]) }
 on copies(n) { people = people.map(p => ["id": p.id, "name": p.name, "level": p.level, "tags": p.tags, "about": p.about]) }
-on signs(n) { people = people.map(p => ["id": p.id, "name": p.name, "level": p.id == n % 5 ? p.level * -1.0 : p.level, "tags": p.tags, "about": p.about]) }
+on signs(n) { people = people.map(p => ["id": p.id, "name": p.name, "level": p.id < n % 5 ? p.level : p.level * -1.0, "tags": p.tags, "about": p.about]) }
+on joins(n) { people = people.map(p => people.filter(other => other.id == p.id)[0]) }
+on fills(n) { waste = [padEnd("a", 600000), padEnd("b", 600000)]; prefix = "k\(n % 10)"; people = people.map(p => ["id": p.id, "name": "m\(floor(n / 3) % 10)", "level": p.level, "tags": p.tags, "about": p.about]) }
 on after(n) { after(0.3) { chosen = n; people = reverse(people) } }
