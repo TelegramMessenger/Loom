@@ -1248,6 +1248,7 @@ impl<'a> Session<'a> {
         })();
         match result {
             Ok(Some((changed_reads, local_update))) => {
+                self.frame.rearranged = None;
                 self.frame.reused.clear();
                 let changed = self.frame.changed.get_or_insert_with(Vec::new);
                 changed.clear();

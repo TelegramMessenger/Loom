@@ -961,16 +961,25 @@ fn scrolling_rebases_local_values_and_slot_subscriptions_in_both_directions() {
             .map(|p| s.values().text(p.value).unwrap())
             .collect::<Vec<_>>()
     };
+    let mut layout = loom_runtime::layout::page::PageLayout::default();
     page.step(&[Event::Rows(id, 0..2)]).unwrap();
+    layout.sync(&page).unwrap();
     assert_eq!(labels(&page), ["a!", "b!"]);
     let kept = page.instances()[5].identity;
     page.step(&[Event::Rows(id, 1..3)]).unwrap();
     assert_eq!(page.reused_instances(), &[3..4]);
     assert_eq!(kept, page.instances()[3].identity);
+    page.step(&[Event::Set(SlotId(0), Input::Text("!"))]).unwrap();
+    assert!(page.rearranged().is_some());
+    layout.sync(&page).unwrap();
+    let rows = [2, 4].map(|i| layout.element(i).unwrap());
     page.step(&[Event::Set(SlotId(0), Input::Text("x"))])
         .unwrap();
     assert_eq!(page.changed(), Some([3, 5].as_slice()));
     assert!(page.reused_instances().is_empty());
+    layout.sync(&page).unwrap();
+    assert_eq!([2, 4].map(|i| layout.element(i).unwrap()), rows);
+    assert!(page.rearranged().is_none());
     assert_eq!(labels(&page), ["bx", "cx"]);
     page.step(&[Event::Rows(id, 0..2)]).unwrap();
     assert_eq!(page.reused_instances(), &[5..6]);
@@ -983,6 +992,16 @@ fn scrolling_rebases_local_values_and_slot_subscriptions_in_both_directions() {
     page.step(&[Event::Set(SlotId(2), Input::Text("y"))])
         .unwrap();
     assert_eq!(labels(&page), ["by", "cy"]);
+
+    page.step(&[Event::Rows(id, 0..2)]).unwrap();
+    layout.sync(&page).unwrap();
+    let rows = [2, 4].map(|i| layout.element(i).unwrap());
+    page.step(&[Event::Set(SlotId(0), Input::Text("unused"))])
+        .unwrap();
+    assert_eq!(page.changed(), Some([].as_slice()));
+    assert!(page.rearranged().is_none());
+    layout.sync(&page).unwrap();
+    assert_eq!([2, 4].map(|i| layout.element(i).unwrap()), rows);
 }
 
 #[test]
