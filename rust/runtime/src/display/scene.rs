@@ -334,6 +334,7 @@ impl Scene {
         self.bends = false;
         self.commands.clear();
         self.entering_media.clear();
+        self.exits.unseen.clear();
         self.front = 0;
         self.scrubbers.clear();
         self.icons.clear();
@@ -1049,6 +1050,10 @@ impl PageLayout {
 
     pub fn mask_operand(&self, element: u32) -> Option<&MaskOperand> {
         self.effects.get(&element)?.mask.as_ref()
+    }
+
+    pub fn draws_particles(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.emitter.is_some() || fx.dust.is_some())
     }
 
     pub fn is_bare_fill(&self, element: u32) -> bool {
@@ -1861,6 +1866,11 @@ impl Traversal<'_> {
         into.breaks += usize::from(impure);
         let displacement = effects.is_some_and(|fx| fx.bends_below);
         let leaf = leaf || displacement && !into.native_loops;
+        let is_matchable = entrance.is_some() && self.matching.matches_views;
+        let returns = unseen && !is_matchable && scope.stage.is_some() && self.returns_while_leaving(e);
+        if returns {
+            paint.opacity = entrance.map_or(1., |p| p.opacity);
+        }
         let held = !unseen && entrance.is_some() && paint.opacity == 0. && self.nested_entrance(e).is_some();
         if !transparent && (paint.opacity <= UNSEEN && !held || side == Some(None) || effects.is_some_and(|fx| self.shows_back(e, fx))) {
             let enters = !unseen && entrance.is_some();
@@ -1893,6 +1903,10 @@ impl Traversal<'_> {
         }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), unseen: false, into };
+        if returns {
+            pen.into.exits.unseen.push(pen.into.commands.len());
+            pen.open(Effect::Opacity(0.));
+        }
         let swap = self.open_swap(e, scope, frame, &mut pen);
         let row_flight = if transforms && !self.row_flights.is_empty() {
             self.row_flight(e)
@@ -2140,7 +2154,7 @@ impl Traversal<'_> {
                     pen.into.emissions.insert(id, emission);
                     if let Some(wake) = wake && runs && self.movers.loops().is_some() { pen.again(wake); }
                 }
-                if let Some(dust) = effects.dust && !pen.into.native_loops {
+                if let Some(dust) = effects.dust {
                     self.put_dust(e, dust, frame, clip, scope.stage, &mut pen);
                 }
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
@@ -3393,8 +3407,8 @@ impl PageLayout {
                 let now = self.movers.loops();
                 let motion = pen.into.meters.entry(self.identity(e)).or_default();
                 let model = motion.sample(meter, frame.width, grid, now);
-                let icons = motion.icons();
-                return super::radial::draw(model, &icons, frame, paint, &self.theme, now, pen);
+                let (icons, holes) = (motion.icons(), motion.holes());
+                return super::radial::draw(model, &icons, holes, frame, paint, &self.theme, now, pen);
             }
             if let Some(text) = effects.picker {
                 let color = pen.into.pickers.entry(self.identity(e)).or_default().show(text);

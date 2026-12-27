@@ -15,57 +15,17 @@ final class LoomRustHandle {
 }
 
 struct LoomRustPacket {
-    private struct ShapeTable {
-        var ids: [ObjectIdentifier] = [], keyBase: [Int] = [], totals: [Int] = [], byteBase: [Int] = []
-        var keys: [Range<Int>] = [], longBytes: [UInt8] = []
-        var lastId: ObjectIdentifier?, lastIndex = -1
-
-        mutating func index(for shape: LoomShape) -> (Int, Bool) {
-            let id = ObjectIdentifier(shape)
-            if id == lastId { return (lastIndex, false) }
-            for i in ids.indices where ids[i] == id { lastId = id; lastIndex = i; return (i, false) }
-            let base = keys.count, bytesStart = longBytes.count
-            var total = 0
-            keys.reserveCapacity(base &+ shape.keys.count)
-            for key in shape.keys {
-                let utf8 = key.utf8, count = utf8.count, length = 4 &+ count, offset = longBytes.count, number = UInt32(count)
-                total &+= length
-                for shift in stride(from: 0, to: 32, by: 8) { longBytes.append(UInt8(truncatingIfNeeded: number &>> shift)) }
-                longBytes.append(contentsOf: utf8)
-                keys.append(offset ..< longBytes.count)
-            }
-            let index = ids.count
-            ids.append(id); keyBase.append(base); totals.append(total); byteBase.append(bytesStart)
-            lastId = id; lastIndex = index
-            return (index, true)
-        }
-
-        @inline(__always)
-        func lookup(_ shape: LoomShape, lastId: inout ObjectIdentifier?, lastIndex: inout Int) -> Int {
-            let id = ObjectIdentifier(shape)
-            if id == lastId { return lastIndex }
-            for i in ids.indices where ids[i] == id { lastId = id; lastIndex = i; return i }
-            return 0
-        }
-    }
-
     private static let hundredths: [UInt64] = (0 ..< 256).map { (Double($0) / 100.0).bitPattern }
-    private static let maxHundredthBits: UInt64 = 0x4004_6666_6666_6666
 
     let bytes: [UInt8]
 
     init(_ value: Value, compact: Bool = false) {
-        #if compiler(>=6.4)
-        if #available(macOS 26.0, *), compact, case let .list(items) = value {
+        if compact, case let .list(items) = value {
             var out = [UInt8](repeating: 0, count: 512), shapes: [LoomShape] = []
             let n = Self.encodeChunk(items, range: items.indices, into: &out, shapes: &shapes)
             out.removeLast(out.count - n)
             bytes = out
-        } else if #available(macOS 26.0, *), !compact { bytes = Self.encodeFast(value) }
-        else { bytes = Self.encodeFallback(value, compact: compact) }
-        #else
-        bytes = Self.encodeFallback(value, compact: compact)
-        #endif
+        } else { bytes = Self.encodeFallback(value, compact: compact) }
     }
 
     static func size(_ size: CGSize) -> [UInt8] {
@@ -77,50 +37,53 @@ struct LoomRustPacket {
         ]
     }
 
-    @inline(__always) private static func intSize(_ int: Int, _ compact: Bool) -> Int {
-        guard compact else { return 9 }
-        return (int >= 0 && int <= 255) ? 2 : ((int >= Int(Int16.min) && int <= Int(Int16.max)) ? 3 : 9)
-    }
-
-    @inline(__always) private static func strSize(_ string: String, _ compact: Bool) -> Int {
-        let n = string.utf8.count
-        return compact ? (n == 0 ? 1 : (n <= 255 ? 2 &+ n : 5 &+ n)) : 5 &+ n
-    }
-
-    private static func sizeOf(_ value: Value, _ st: inout PackState) -> Int {
-        switch value {
-        case .null, .bool: return 1
-        case let .int(int): return intSize(int, st.compact)
-        case .double: return 9
-        case let .string(string): return strSize(string, st.compact)
-        case let .list(items):
-            if items.isEmpty { return st.compact ? 1 : 5 }
-            if st.compact, case .double = items[0] {
-                var mode: UInt8 = 1
-                for item in items {
-                    guard case let .double(d) = item else { mode = 2; break }
-                    if mode == 1 && (d.bitPattern > maxHundredthBits || hundredths[Int(d * 100.0 + 0.5)] != d.bitPattern) { mode = 0 }
-                }
-                st.packModes.append(mode)
-                if mode != 2 { return 5 + items.count * (mode == 1 ? 1 : 8) }
-            }
-            var total = 5
-            for item in items { total += sizeOf(item, &st) }
-            return total
-        case let .record(record):
-            let (idx, isNew) = st.shapes.index(for: record.shape)
-            let base = st.compact && idx < 1024 ? (isNew ? 9 &+ st.shapes.totals[idx] : 5) : 5 &+ st.shapes.totals[idx]
-            var total = base
-            for item in record.values { total += sizeOf(item, &st) }
-            return total
-        case let .spans(parsed): let list = parsed.asValueList(); st.spans.append(list); return sizeOf(list, &st)
+    static func column(_ items: [Value], _ field: Int) -> [UInt8]? {
+        var out: [UInt8] = [0x4c, 0x50, 0x49, 0x32, 6], shapes: [LoomShape] = []
+        out.reserveCapacity(9 + 4 * items.count)
+        appendNumber(UInt32(items.count), to: &out)
+        for case let .record(row) in items {
+            guard field < row.count else { return nil }
+            switch row.values[field] { case .list, .record, .spans: return nil; default: break }
+            append(row.values[field], to: &out, compact: true, shapes: &shapes)
+            if out.count > 2 << 20 { return nil }
         }
+        return out
     }
-
-    private struct PackState {
-        var shapes = ShapeTable(), spans: [Value] = [], packModes: [UInt8] = [], defined: [Bool] = []
-        var spanIndex = 0, packIndex = 0, lastId: ObjectIdentifier?, lastIndex = -1
-        let compact: Bool
+    static func snapshot(_ items: [Value]) -> [UInt8]? {
+        guard case let .record(first)? = items.first, first.count > 0, first.count <= 32 else { return nil }
+        let shape = first.shape, keyBytes = shape.keys.reduce(0) { $0 + $1.utf8.count + 8 }
+        var bounds: [Value] = []
+        bounds.reserveCapacity((items.count + 31) / 32)
+        var amount = 0, bytes = 0
+        for i in items.indices {
+            guard case let .record(row) = items[i], row.shape === shape else { return nil }
+            bytes += keyBytes
+            guard tally(row.values, amount: &amount, bytes: &bytes, depth: 1) else { return nil }
+            if i % 32 == 31 || i + 1 == items.count {
+                bounds.append(.int(amount << 32 | bytes))
+                amount = 0
+                bytes = 0
+            }
+        }
+        return LoomRustPacket(.list([.list(shape.keys.map(Value.string)), .list(bounds)]), compact: true).bytes
+    }
+    private static func tally(_ values: [Value], amount: inout Int, bytes: inout Int, depth: Int) -> Bool {
+        amount += values.count
+        guard amount <= 32000, depth <= 16 else { return false }
+        for index in values.indices {
+            switch values[index] {
+            case let .string(value):
+                bytes += value.utf8.count
+            case let .list(list):
+                guard tally(list, amount: &amount, bytes: &bytes, depth: depth + 1) else { return false }
+            case let .record(record):
+                for key in record.keys { bytes += key.utf8.count + 8 }
+                guard tally(record.values, amount: &amount, bytes: &bytes, depth: depth + 1) else { return false }
+            case .spans: return false
+            default: break
+            }
+        }
+        return bytes <= 1 << 20
     }
 
     static func encodeChunk(_ items: [Value], range: Range<Int>, into out: inout [UInt8], shapes: inout [LoomShape]) -> Int {
@@ -208,8 +171,7 @@ struct LoomRustPacket {
             var j = 0
             while j < count {
                 guard case let .double(d) = items[start + j] else { break }
-                let rounded = d * 100 + 0x1p52
-                let candidate = UInt8(truncatingIfNeeded: rounded.bitPattern)
+                let candidate = UInt8(truncatingIfNeeded: (d * 100 + 0x1p52).bitPattern)
                 guard h[Int(candidate)] == d.bitPattern else { break }
                 span[base + j] = candidate; j += 1
             }
@@ -229,13 +191,12 @@ struct LoomRustPacket {
         guard startPos <= limit - 5 else { return -1 }
         var p = putU32(UInt32(count), tag: 6, into: &span, at: startPos), i = start
         if case let .record(first) = items[start], count > 1 {
-            let firstId = ObjectIdentifier(first.shape)
             let (wid, q) = chunkShape(first.shape, into: &span, at: p, shapes: &shapes)
             if q < 0 { return -1 }
             p = chunkValues(first.values, into: &span, at: q, shapes: &shapes); if p < 0 { return -1 }
             i = start + 1
             while i < end {
-                guard case let .record(record) = items[i], ObjectIdentifier(record.shape) == firstId else { break }
+                guard case let .record(record) = items[i], record.shape === first.shape else { break }
                 guard p <= limit - 5 else { return -1 }
                 p = chunkValues(record.values, into: &span, at: putU32(UInt32(wid), tag: 18, into: &span, at: p), shapes: &shapes)
                 if p < 0 { return -1 }; i += 1
@@ -243,12 +204,6 @@ struct LoomRustPacket {
         }
         while i < end { p = chunkValue(items[i], into: &span, at: p, shapes: &shapes); if p < 0 { return -1 }; i += 1 }
         return p
-    }
-    @available(macOS 26.0, *) private static func encodeFast(_ value: Value) -> [UInt8] {
-        var st = PackState(compact: false), out = [UInt8](repeating: 0, count: 4 &+ sizeOf(value, &st))
-        let keysArr = st.shapes.keys, longArr = st.shapes.longBytes
-        do { var span = out.mutableSpan; store4(0x3149_504c, into: &span, at: 0); _ = write(value, into: &span, at: 4, keys: keysArr.span, longSpan: longArr.span, st: &st) }
-        return out
     }
     @available(macOS 26.0, *) @inline(__always) private static func store8(_ w: UInt64, into span: inout MutableSpan<UInt8>, at p: Int) {
         guard p >= 0, p <= span.count - 8 else { preconditionFailure() }
@@ -288,118 +243,95 @@ struct LoomRustPacket {
         return p + n
     }
 
-    @available(macOS 26.0, *) @inline(never) private static func writeDoubles(_ list: Span<Value>, into span: inout MutableSpan<UInt8>, at startPos: Int) -> (Int, Int) {
-        let count = list.count; var i = 0, p = startPos
-        while i < count { guard case let .double(double) = list[i] else { break }; p = putU64(double.bitPattern, tag: 4, into: &span, at: p); i += 1 }
-        return (i, p)
-    }
-    @available(macOS 26.0, *) @inline(never) private static func writeString(_ string: String, into span: inout MutableSpan<UInt8>, at p: Int) -> Int {
-        let utf8 = string.utf8Span.span; return copy(utf8, from: 0, count: utf8.count, into: &span, at: putU32(UInt32(utf8.count), tag: 5, into: &span, at: p))
-    }
-    @available(macOS 26.0, *) @inline(__always) private static func writeFields(_ values: [Value], base: Int, into span: inout MutableSpan<UInt8>, at startPos: Int, keys: Span<Range<Int>>, longSpan: Span<UInt8>, st: inout PackState) -> Int {
-        let count = values.count; var p = putU32(UInt32(count), tag: 7, into: &span, at: startPos)
-        for at in 0 ..< count {
-            let key = keys[base + at]
-            p = copy(longSpan, from: key.lowerBound, count: key.count, into: &span, at: p)
-            p = write(values[at], into: &span, at: p, keys: keys, longSpan: longSpan, st: &st)
-        }
-        return p
-    }
-    @available(macOS 26.0, *) @inline(never) private static func writeRecordList(_ items: [Value], into span: inout MutableSpan<UInt8>, at startPos: Int, keys: Span<Range<Int>>, longSpan: Span<UInt8>, st: inout PackState) -> (Int, Int) {
-        let count = items.count; var p = startPos, i = 0
-        guard case let .record(first) = items[0] else { return (0, p) }
-        let firstId = ObjectIdentifier(first.shape), base = st.shapes.keyBase[st.shapes.lookup(first.shape, lastId: &st.lastId, lastIndex: &st.lastIndex)]
-        while i < count { guard case let .record(record) = items[i], ObjectIdentifier(record.shape) == firstId else { break }; p = writeFields(record.values, base: base, into: &span, at: p, keys: keys, longSpan: longSpan, st: &st); i += 1 }
-        return (i, p)
-    }
-    @available(macOS 26.0, *) private static func write(_ value: Value, into span: inout MutableSpan<UInt8>, at p: Int, keys: Span<Range<Int>>, longSpan: Span<UInt8>, st: inout PackState) -> Int {
-        switch value {
-        case .null: guard p >= 0, p < span.count else { preconditionFailure() }; span[p] = 0; return p + 1
-        case let .bool(flag): guard p >= 0, p < span.count else { preconditionFailure() }; span[p] = flag ? 2 : 1; return p + 1
-        case let .int(int): return putU64(UInt64(bitPattern: Int64(int)), tag: 3, into: &span, at: p)
-        case let .double(double): return putU64(double.bitPattern, tag: 4, into: &span, at: p)
-        case let .string(string): return string.isEmpty ? putU32(0, tag: 5, into: &span, at: p) : writeString(string, into: &span, at: p)
-        case let .list(items):
-            let count = items.count; var p = putU32(UInt32(count), tag: 6, into: &span, at: p), i = 0
-            if count > 0 {
-                switch items[0] {
-                case .double: (i, p) = writeDoubles(items.span, into: &span, at: p)
-                case .record where count > 1: (i, p) = writeRecordList(items, into: &span, at: p, keys: keys, longSpan: longSpan, st: &st)
-                default: break
-                }
-                while i < count { p = write(items[i], into: &span, at: p, keys: keys, longSpan: longSpan, st: &st); i += 1 }
-            }
-            return p
-        case let .record(record): return writeFields(record.values, base: st.shapes.keyBase[st.shapes.lookup(record.shape, lastId: &st.lastId, lastIndex: &st.lastIndex)], into: &span, at: p, keys: keys, longSpan: longSpan, st: &st)
-        case .spans: let list = st.spans[st.spanIndex]; st.spanIndex &+= 1; return write(list, into: &span, at: p, keys: keys, longSpan: longSpan, st: &st)
-        }
-    }
     #endif
 
     static func encodeFallback(_ value: Value, compact: Bool = false) -> [UInt8] {
-        var st = PackState(compact: compact), out: [UInt8] = []
-        out.reserveCapacity(4 &+ sizeOf(value, &st))
-        if compact { st.defined = [Bool](repeating: false, count: min(st.shapes.ids.count, 1024)) }
-        out.append(contentsOf: [0x4c, 0x50, 0x49, compact ? 0x32 : 0x31])
-        append(value, to: &out, st: &st); return out
+        var out: [UInt8] = [0x4c, 0x50, 0x49, compact ? 0x32 : 0x31], shapes: [LoomShape] = []
+        append(value, to: &out, compact: compact, shapes: &shapes)
+        return out
     }
     private static func appendNumber(_ value: UInt32, to out: inout [UInt8]) { for shift in stride(from: 0, to: 32, by: 8) { out.append(UInt8(truncatingIfNeeded: value &>> shift)) } }
     private static func appendNumber(_ tag: UInt8, _ value: UInt64, to out: inout [UInt8]) { out.append(tag); for shift in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: value &>> shift)) } }
 
-    private static func append(_ value: Value, to out: inout [UInt8], st: inout PackState) {
+    private static func append(_ value: Value, to out: inout [UInt8], compact: Bool, shapes: inout [LoomShape]) {
         switch value {
         case .null: out.append(0)
         case let .bool(flag): out.append(flag ? 2 : 1)
         case let .int(int):
-            if st.compact && int >= 0 && int <= 255 { out.append(10); out.append(UInt8(int)) }
-            else if st.compact && int >= Int(Int16.min) && int <= Int(Int16.max) { let v = UInt16(bitPattern: Int16(int)); out.append(contentsOf: [11, UInt8(truncatingIfNeeded: v), UInt8(truncatingIfNeeded: v &>> 8)]) }
+            if compact && int >= 0 && int <= 255 { out.append(10); out.append(UInt8(int)) }
+            else if compact && int >= Int(Int16.min) && int <= Int(Int16.max) { let v = UInt16(bitPattern: Int16(int)); out.append(contentsOf: [11, UInt8(truncatingIfNeeded: v), UInt8(truncatingIfNeeded: v &>> 8)]) }
             else { appendNumber(3, UInt64(bitPattern: Int64(int)), to: &out) }
         case let .double(double): appendNumber(4, double.bitPattern, to: &out)
         case let .string(string):
             let n = string.utf8.count
-            if st.compact && n == 0 { out.append(8) }
-            else if st.compact && n <= 255 { out.append(12); out.append(UInt8(n)); out.append(contentsOf: string.utf8) }
+            if compact && n == 0 { out.append(8) }
+            else if compact && n <= 255 { out.append(12); out.append(UInt8(n)); out.append(contentsOf: string.utf8) }
             else { out.append(5); appendNumber(UInt32(n), to: &out); out.append(contentsOf: string.utf8) }
         case let .list(items):
-            if st.compact && items.isEmpty { out.append(9); return }
-            if st.compact && !items.isEmpty, case .double = items[0] {
-                let mode = st.packModes[st.packIndex]; st.packIndex &+= 1
-                if mode == 1 { out.append(16); appendNumber(UInt32(items.count), to: &out); for item in items { if case let .double(d) = item { out.append(UInt8(d * 100.0 + 0.5)) } }; return }
-                if mode == 0 { out.append(14); appendNumber(UInt32(items.count), to: &out); for item in items { if case let .double(d) = item { let b = d.bitPattern; appendNumber(UInt32(truncatingIfNeeded: b), to: &out); appendNumber(UInt32(truncatingIfNeeded: b &>> 32), to: &out) } }; return }
+            if compact && items.isEmpty { out.append(9); return }
+            if compact, case .double? = items.first {
+                let start = out.count
+                out.append(16)
+                appendNumber(UInt32(items.count), to: &out)
+                for item in items {
+                    guard case let .double(d) = item else { break }
+                    let index = UInt8(truncatingIfNeeded: (d * 100 + 0x1p52).bitPattern)
+                    guard hundredths[Int(index)] == d.bitPattern else { break }
+                    out.append(index)
+                }
+                if out.count == start + 5 + items.count { return }
+                out.removeLast(out.count - start)
+                out.append(14)
+                appendNumber(UInt32(items.count), to: &out)
+                for item in items {
+                    guard case let .double(d) = item else { break }
+                    appendNumber(UInt32(truncatingIfNeeded: d.bitPattern), to: &out)
+                    appendNumber(UInt32(truncatingIfNeeded: d.bitPattern >> 32), to: &out)
+                }
+                if out.count == start + 5 + items.count * 8 { return }
+                out.removeLast(out.count - start)
             }
             out.append(6); appendNumber(UInt32(items.count), to: &out)
-            for item in items { if case let .double(double) = item { appendNumber(4, double.bitPattern, to: &out) } else { append(item, to: &out, st: &st) } }
+            for item in items { append(item, to: &out, compact: compact, shapes: &shapes) }
         case let .record(record):
-            let idx = st.shapes.lookup(record.shape, lastId: &st.lastId, lastIndex: &st.lastIndex)
-            if st.compact && idx < 1024 {
-                if !st.defined[idx] {
-                    st.defined[idx] = true; out.append(17); appendNumber(UInt32(idx), to: &out); appendNumber(UInt32(record.count), to: &out)
-                    let base = st.shapes.byteBase[idx]; out.append(contentsOf: st.shapes.longBytes[base ..< base &+ st.shapes.totals[idx]])
-                } else { out.append(18); appendNumber(UInt32(idx), to: &out) }
-                for item in record.values { append(item, to: &out, st: &st) }
-                return
+            let known = compact ? shapes.firstIndex(where: { $0 === record.shape }) : nil
+            let define = compact && known == nil && shapes.count < 1024
+            if let known { out.append(18); appendNumber(UInt32(known), to: &out) }
+            else {
+                if define { out.append(17); appendNumber(UInt32(shapes.count), to: &out); shapes.append(record.shape) }
+                else { out.append(7) }
+                appendNumber(UInt32(record.count), to: &out)
+                if define { for key in record.keys { appendKey(key, to: &out) } }
             }
-            out.append(7); appendNumber(UInt32(record.count), to: &out)
-            let base = st.shapes.keyBase[idx]
-            for at in record.values.indices {
-                out.append(contentsOf: st.shapes.longBytes[st.shapes.keys[base &+ at]])
-                append(record.values[at], to: &out, st: &st)
+            for i in record.values.indices {
+                if !define && known == nil { appendKey(record.keys[i], to: &out) }
+                append(record.values[i], to: &out, compact: compact, shapes: &shapes)
             }
-        case .spans: let list = st.spans[st.spanIndex]; st.spanIndex &+= 1; append(list, to: &out, st: &st)
+        case let .spans(parsed): append(parsed.asValueList(), to: &out, compact: compact, shapes: &shapes)
         }
+    }
+    private static func appendKey(_ key: String, to out: inout [UInt8]) {
+        appendNumber(UInt32(key.utf8.count), to: &out)
+        out.append(contentsOf: key.utf8)
     }
 }
 
-struct LoomRustReader {
+package protocol LoomPageAudio: LoomPageScene {
+    var pageAudioAllowed: Bool { get }
+    func endPageAudio()
+    func receiveAudio(_ reader: inout LoomRustReader)
+}
+
+package struct LoomRustReader {
     private let bytes: [UInt8]
     private let end: Int
     private var at = 0
 
     init(_ bytes: [UInt8], start: Int = 0, count: Int? = nil) { self.bytes = bytes; at = start; end = min(count ?? bytes.count, bytes.count) }
-    var isAtEnd: Bool { at >= end }
+    package var isAtEnd: Bool { at >= end }
     mutating func slice(_ n: Int) -> LoomRustReader? { guard at + n <= end else { return nil }; defer { at += n }; return LoomRustReader(bytes, start: at, count: at + n) }
 
-    mutating func byte() -> UInt8? {
+    package mutating func byte() -> UInt8? {
         guard at < end else { return nil }
         at += 1; return bytes[at - 1]
     }
@@ -412,9 +344,9 @@ struct LoomRustReader {
     }
 
     mutating func count() -> Int? { integer(4).map { Int($0) } }
-    mutating func double() -> Double? { integer(8).map { Double(bitPattern: $0) } }
+    package mutating func double() -> Double? { integer(8).map { Double(bitPattern: $0) } }
 
-    mutating func text() -> String? {
+    package mutating func text() -> String? {
         guard let count = count(), at + count <= end else { return nil }
         defer { at += count }
         return String(decoding: bytes[at ..< at + count], as: UTF8.self)
@@ -427,7 +359,7 @@ struct LoomRustReader {
         return items
     }
 
-    mutating func value() -> Value? {
+    package mutating func value() -> Value? {
         guard let tag = byte() else { return nil }
         switch tag {
         case 0: return .null
@@ -520,6 +452,38 @@ struct LoomRustReader {
 
 final class LoomRustPage {
     static var isOn = ProcessInfo.processInfo.environment["TG_RUST_UI"] == "1"
+    private final class OpeningText {
+        let key: TextKey, theme: Int
+        var metrics: [CGFloat: (CGSize, Bool?)] = [:]
+        var raster: (size: CGSize, scale: CGFloat, color: LoomColor, gravity: CALayerContentsGravity, image: LoomPixelImage)?
+        init(_ key: TextKey, _ theme: Int) { self.key = key; self.theme = theme }
+    }
+    private static let textAnswers: NSCache<NSNumber, OpeningText> = {
+        let cache = NSCache<NSNumber, OpeningText>()
+        cache.countLimit = 160
+        cache.totalCostLimit = 4 << 20
+        return cache
+    }()
+    private var pendingTextRasters: [() -> Void] = []
+
+    private func openingText(_ key: TextKey) -> OpeningText? {
+        guard !isLive, view.trust == .app, !key.secret, key.host == nil, !key.hostFallback, key.markdown.isEmpty,
+              key.text.utf8.count <= 512, view.textSystem.sharedBoxes === LoomSharedTextBoxes.shared else { return nil }
+        if !key.spans.isNull {
+            guard case let .list(runs) = key.spans, runs.count <= 4 else { return nil }
+            for run in runs {
+                guard case let .record(fields) = run, fields.count <= 2 else { return nil }
+                for (name, value) in fields {
+                    guard name == "text" || name == "color", case let .string(text) = value, text.utf8.count <= 512 else { return nil }
+                }
+            }
+        }
+        let id = NSNumber(value: key.hashValue), theme = view.renderer.theme.identity
+        if let prior = Self.textAnswers.object(forKey: id), prior.theme == theme, prior.key == key { return prior }
+        let entry = OpeningText(key, theme)
+        Self.textAnswers.setObject(entry, forKey: id, cost: 512)
+        return entry
+    }
     private static var pages: [UInt64: Unowned] = [:], lastHost: UInt64 = 0
 
     private struct Measured { weak var element: Element?; let size: CGSize }
@@ -539,8 +503,9 @@ final class LoomRustPage {
 
         func distance(deferred: Bool) -> CGFloat? {
             guard let element, element.rendered else { return nil }
-            if !deferred, let rows, let row, rows.offsetsLaidOut, let place = rows.verticalListPlace, place.scroll === element, rows.rowOffsets.indices.contains(row.index) {
-                return row.place - (rows.rowOffsets[row.index] + place.top - element.scrollPosition)
+            if !deferred, let rows, let row, rows.offsetsLaidOut, let place = rows.verticalListPlace, place.scroll === element, row.index <= rows.rowOffsets.count {
+                let top = row.index < rows.rowOffsets.count ? rows.rowOffsets[row.index] : rows.totalHeight
+                return row.place - (top + place.top - element.scrollPosition)
             }
             return element.kind == .hscroll ? element.scrollOffset.x - offset.x : element.scrollPosition - offset.y
         }
@@ -556,6 +521,7 @@ final class LoomRustPage {
     private var page: LoomRustHandle?, opening: Opening?, surface: Surface?, resources = 1
     private var reason: String?, deadline = Double.infinity, isMoving = false, stopFrames: (() -> Void)?, commitObserver: CFRunLoopObserver?, observing = false
     private var drawn: [UInt64: Drawn] = [:], elementBytes = [UInt8](repeating: 0, count: 4096), chunkBytes: [UInt8] = [], chunkShapes: [LoomShape] = [], isWorking = false, waiting: (reason: LoomRustTimes.Reason, swift: Double)?
+    private var snapshots: [Int: [Value]] = [:]
     private var scrollBranches: [Bool] = [], places: [Place] = [], slid: Int?, shown: CGFloat = 0
     private(set) var isLive = false, hasFailed = false
     var shownContent: CALayer? { isLive ? root : nil }
@@ -584,7 +550,10 @@ final class LoomRustPage {
         display = LoomMacDisplay(root: root)
         display.providesSearchFields = view.nativeKinds.contains(.searchField)
         display.providesTextFields = view.nativeKinds.contains(.textField)
-        display.maskImage = { [weak view] name, use in if let image = view?.renderer.theme.images?(name) { use(image) } }
+        display.maskImage = { [weak self] name, use in
+            if let image = self?.view.renderer.theme.images?(name) { use(image) }
+            else if LoomImageNames.isWatched(name) { self?.pendingImages.insert(name) }
+        }
         display.wallpaperImage = { [weak view] _, use in if case let .pattern(image, _, _, _, _)? = view?.renderer.theme.currentWallpaper.mode { use(image) } }
         display.shaderSource = { ($0.sublayers?.first as? LoomLayer)?.shader?.source }
         display.resourceContent = { [weak self] kind, identity, instance, frame in self?.resource(kind, identity, instance, frame) }
@@ -599,14 +568,35 @@ final class LoomRustPage {
         var bytes = [UInt8](repeating: 0, count: length)
         guard LoomRustRead(request, &bytes, length), let page = pages[host]?.page else { return }
         if kind == 4 { page.reason = String(decoding: bytes, as: UTF8.self) }
-        else if kind == 7 { page.replyChunk(request, LoomRustReader(bytes)) }
+        else if kind == 7 || kind == 9 { page.replyChunk(request, LoomRustReader(bytes), snapshot: kind == 9) }
         else if let answer = page.answer(kind, LoomRustReader(bytes)) { _ = LoomRustReply(request, answer, answer.count) }
     }
 
-    private func replyChunk(_ request: UInt64, _ reader: LoomRustReader) {
+    private func replyChunk(_ request: UInt64, _ reader: LoomRustReader, snapshot: Bool) {
         var r = reader
-        guard let slot = r.count(), let start = r.count(), let count = r.count(), slot < view.runtime.slots.count, case let .list(items) = view.runtime.slots[slot], start <= items.count else { return }
-        let n = LoomRustPacket.encodeChunk(items, range: start ..< min(start + count, items.count), into: &chunkBytes, shapes: &chunkShapes)
+        guard let slot = r.count(), let start = r.count(), let count = r.count(), r.isAtEnd else { return }
+        if snapshot && count == 0 {
+            let reply: [UInt8]
+            if start == 0 {
+                guard slot < view.runtime.slots.count, case let .list(items) = view.runtime.slots[slot], let bytes = LoomRustPacket.snapshot(items) else { return }
+                snapshots[slot] = items
+                reply = bytes
+            } else {
+                guard let items = snapshots[slot], let bytes = LoomRustPacket.column(items, start - 1) else { return }
+                reply = bytes
+            }
+            _ = LoomRustReply(request, reply, reply.count)
+            return
+        }
+        let items: [Value]
+        if snapshot { guard let rows = snapshots[slot] else { return }; items = rows }
+        else {
+            guard slot < view.runtime.slots.count, case let .list(rows) = view.runtime.slots[slot] else { return }
+            snapshots[slot] = nil
+            items = rows
+        }
+        guard start <= items.count, count <= items.count - start else { return }
+        let n = LoomRustPacket.encodeChunk(items, range: start ..< start + count, into: &chunkBytes, shapes: &chunkShapes)
         _ = LoomRustReply(request, chunkBytes, n)
     }
 
@@ -647,31 +637,38 @@ final class LoomRustPage {
         case 8:
             guard let count = request.count() else { return nil }
             let ts = view.textSystem, mainOnly = ts.requiresMainThreadHostText
-            var keys: [TextKey?] = [], widthsList: [[CGFloat]] = [], needsIdeal: [Bool] = [], jobs: [(key: TextKey, widths: [CGFloat])] = [], exact: Set<Int> = []
-            keys.reserveCapacity(count); widthsList.reserveCapacity(count); needsIdeal.reserveCapacity(count)
+            var results: [(TextKey?, OpeningText?, CGFloat)] = [], jobs: [(key: TextKey, widths: [CGFloat])] = [], exact: Set<Int> = []
+            results.reserveCapacity(count)
             for _ in 0 ..< count {
                 guard let wc = request.byte().map(Int.init), let ideal = request.byte() else { return nil }
                 var ws: [CGFloat] = []; ws.reserveCapacity(wc)
                 for _ in 0 ..< wc { guard let w = request.double() else { return nil }; ws.append(w.isFinite ? max(0, CGFloat(w).rounded(.down)) : .greatestFiniteMagnitude) }
                 guard let len = request.count(), var sub = request.slice(len) else { return nil }
-                var style = Style(), key: TextKey? = nil
+                var style = Style(), key: TextKey?
                 if let leaf = sub.readLeaf(into: &style), !style.hasCounter {
                     let k = ts.key(style, font: leaf.font, foreground: leaf.foreground)
-                    if !mainOnly || (k.host == nil && LoomHostText.id(k.spans) == nil) { if ideal == 0 && !ws.isEmpty { exact.insert(jobs.count) }; jobs.append((k, ws)); key = k }
+                    if !mainOnly || (k.host == nil && LoomHostText.id(k.spans) == nil) { key = k }
                 }
-                keys.append(key); widthsList.append(ws); needsIdeal.append(ideal != 0)
+                let entry = isLive ? nil : key.flatMap(openingText)
+                if ideal != 0 { results.append((key, entry, .greatestFiniteMagnitude)) }
+                for w in ws { results.append((key, entry, w)) }
+                if let key, entry == nil || (ideal != 0 && entry?.metrics[.greatestFiniteMagnitude] == nil) || ws.contains(where: { entry?.metrics[$0] == nil }) {
+                    if ideal == 0 && !ws.isEmpty { exact.insert(jobs.count) }
+                    jobs.append((key, ws))
+                }
             }
             if !jobs.isEmpty { ts.prepare(jobs, exact: exact) }
-            var out: [UInt8] = []; out.reserveCapacity(count * 34)
-            func put(_ box: TextBox?) {
-                let w = Double(box?.size.width ?? -1).bitPattern, h = Double(box?.size.height ?? -1).bitPattern
+            var out: [UInt8] = []; out.reserveCapacity(results.count * 17)
+            for (key, entry, width) in results {
+                var metric = entry?.metrics[width]
+                if metric == nil, let key, let box = ts.cachedBox(key, width: width) {
+                    metric = (box.size, ts.textBrokeLines(box))
+                    if let entry, entry.metrics.count < 4 { entry.metrics[width] = metric }
+                }
+                let w = Double(metric?.0.width ?? -1).bitPattern, h = Double(metric?.0.height ?? -1).bitPattern
                 for s in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: w &>> s)) }
                 for s in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: h &>> s)) }
-                let b = box.flatMap { ts.textBrokeLines($0) }; out.append(b == true ? 2 : b == false ? 1 : 0)
-            }
-            for i in 0 ..< count {
-                if needsIdeal[i] { put(keys[i].flatMap { ts.cachedBox($0, width: .greatestFiniteMagnitude) }) }
-                for w in widthsList[i] { put(keys[i].flatMap { ts.cachedBox($0, width: w) }) }
+                let b = metric?.1; out.append(b == true ? 2 : b == false ? 1 : 0)
             }
             return out
         default: return nil
@@ -685,7 +682,12 @@ final class LoomRustPage {
             #if (DEBUG || LOOM_BENCH) && os(macOS)
             guard !GPUIText.enabled else { return nil }
             #endif
-            let box = view.textSystem.box(s, font: font, foreground: foreground, maxWidth: size.width), color = theme.color(foreground, default: "text")
+            let color = theme.color(foreground, default: "text")
+            let entry = isLive || s.pushesContent ? nil : openingText(view.textSystem.key(s, font: font, foreground: foreground))
+            if let hit = entry?.raster, hit.size == size, hit.scale == scale, hit.color == color {
+                return LoomMacPaintImage(hit.image, scale, hit.gravity, false, ImageLayer.fullCenter, true)
+            }
+            let box = view.textSystem.box(s, font: font, foreground: foreground, maxWidth: size.width)
             guard box.spoilers.isEmpty, box.emojis.isEmpty, TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) == nil else { return nil }
             guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else {
                 return LoomMacPaintImage(nil, scale, .center, false, ImageLayer.fullCenter, true)
@@ -693,7 +695,14 @@ final class LoomRustPage {
             let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: LoomRasterSpace.sRGB)
             let gravity = TextRasterizer.Plan.gravity(plan.mode)
             if let cached = TextRasterizer.shared.hit(plan.key, box: box) { return LoomMacPaintImage(cached, scale, gravity, false, ImageLayer.fullCenter, true) }
-            let store = !TextLayer.storable(box)
+            if let entry, pendingTextRasters.count < Self.textAnswers.countLimit {
+                pendingTextRasters.append {
+                    guard let image = TextRasterizer.shared.hit(plan.key, box: box) else { return }
+                    entry.raster = (size, scale, color, gravity, image)
+                    Self.textAnswers.setObject(entry, forKey: NSNumber(value: entry.key.hashValue), cost: image.rasterByteCount)
+                }
+            }
+            let store = entry != nil || !TextLayer.storable(box)
             if let job = TextRasterizer.shared.deferDirect(plan, box: box, color: color, scale: scale, store: store) { return LoomMacPaintDeferred(job, scale, gravity) }
             let image = TextRasterizer.raster(plan, box: box, color: color, scale: scale)
             if store, let image { TextRasterizer.shared.store(plan.key, image, box: box) }
@@ -785,14 +794,32 @@ final class LoomRustPage {
                                 .double(Double(parts.size.width)), .double(Double(parts.size.height)), .list(colors)])
     }
 
+    private func hostRowWindows() -> Value? {
+        let runtime = view.runtime
+        guard runtime.hasLazyRowResources else { return nil }
+        return .list(runtime.lazyForEaches.compactMap { list in
+            guard runtime.hasLazyRowResources(for: list) else { return nil }
+            let node = Value.int(Int(list.node))
+            if list.stickyRows == nil, !list.isLazyGrid, let (scroll, top) = list.verticalListPlace,
+               let rows = list.lazyRows, !rows.isEmpty, list.rowOffsets.count == rows.count {
+                let visible = LoomRowWindow(top: scroll.scrollOffset.y - top, viewport: scroll.frame.height, padding: view.lazyViewportPadding)
+                let start = list.row(before: visible.lower), end = max(start, list.rowOffsets.prefixEnd { $0 <= visible.upper })
+                if rows[start..<end].allSatisfy({ $0 != nil }) { return .list([node, .int(start), .int(end)]) }
+            }
+            return .list([node, .list(list.children.compactMap { $0.locals.last })])
+        })
+    }
+
     private func currentSurface() -> Surface {
         Surface(size: view.bounds.size, scale: view.renderer.scale, flags: (view.renderer.theme.isDark ? 1 : 0) | (view.isRightToLeftLayout ? 2 : 0) | 16,
                 resources: resources, top: view.scrollInsets?.top ?? 0, bottom: (view.scrollInsets?.bottom ?? 0) + view.footerInset, hasInsets: view.scrollInsets != nil || view.footerInset > 0)
     }
 
     private func surfaceValues(_ s: Surface) -> [Value] {
-        let base: [Value] = [.double(Double(s.size.width)), .double(Double(s.size.height)), .double(Date().timeIntervalSince1970), .double(1), .double(Double(s.scale)), .int(s.flags), .null, .int(s.resources)]
-        return s.hasInsets ? base + [.double(Double(s.top)), .double(Double(s.bottom))] : base
+        var base: [Value] = [.double(Double(s.size.width)), .double(Double(s.size.height)), .double(Date().timeIntervalSince1970), .double(1), .double(Double(s.scale)), .int(s.flags), .null, .int(s.resources)]
+        if s.hasInsets { base += [.double(Double(s.top)), .double(Double(s.bottom))] }
+        if let rows = hostRowWindows() { if !s.hasInsets { base += [.null, .null] }; base.append(rows) }
+        return base
     }
 
     private static func sameStorage(_ a: [Value], _ b: [Value]) -> Bool {
@@ -807,7 +834,11 @@ final class LoomRustPage {
     }
 
     private func open() -> Bool {
-        page = nil
+        if page != nil { pageAudio?.endPageAudio() }
+        page = nil; snapshots.removeAll()
+        let scene = view.plugins.first { $0 is LoomPage3D } as? LoomPage3D
+        display.sceneModel = scene?.usesPageScene == true ? scene?.sceneModel : nil
+        display.sceneChanged = { [weak self] in self?.resources += 1; self?.sync(.update) }
         let runtime = view.runtime, theme = view.renderer.theme
         scrollBranches = LoomRustPage.scrollBranches(runtime.document.nodes)
         let document = [UInt8](runtime.document.withoutBehaviour().encoded())
@@ -820,7 +851,7 @@ final class LoomRustPage {
         for (name, color) in theme.colors { colors[name] = LoomTheme.srgbComponents(color).map { .list($0.map { .double(min(1, max(0, $0))) }) } }
         let current = currentSurface(); surface = current; runtime.setRustSync(true)
         let slots = Value.list(runtime.slots.enumerated().map {
-            if case let .list(items) = $0.element, items.count >= 256 { return .list([.int($0.offset), .null, .int(items.count)]) }
+            if case let .list(items) = $0.element, items.count >= 256 { return .list([.int($0.offset), .null, .int(items.count), .bool(true)]) }
             return .list([.int($0.offset), $0.element])
         })
         let packet = LoomRustPacket(.list([.list(surfaceValues(current)), .list(bindings), slots, .record(colors), wallpaper()]), compact: true)
@@ -956,26 +987,17 @@ final class LoomRustPage {
     func alignSwiftScrolls() -> Bool {
         guard isLive else { return false }
         var moved = false
-        for place in places {
+        for var place in places {
             guard let element = place.element, element.rendered else { continue }
-            let delta = slid == place.instance ? shown : 0
-            if let row = place.row, let list = view.runtime.lazyForEaches.first(where: { $0.node == row.node && $0.verticalListPlace?.scroll === element }), list.rowCount > row.index {
-                for _ in 0 ..< 4 {
-                    guard list.offsetsLaidOut, list.rowOffsets.indices.contains(row.index), let vertical = list.verticalListPlace, vertical.scroll === element else { break }
-                    let target = element.clampedScrollOffset(list.rowOffsets[row.index] + vertical.top - row.place + delta)
-                    if abs(element.scrollOffset.y - target) <= 0.01 { break }
-                    element.settleScroll(at: target)
-                    element.touchToRoot()
-                    moved = true
-                    view.settleLazyRowsForRustWake()
-                }
-            } else {
-                let target = element.clampedScrollOffset((element.kind == .hscroll ? place.offset.x : place.offset.y) + delta)
-                if abs(element.scrollPosition - target) > 0.01 {
-                    element.settleScroll(at: target)
-                    element.touchToRoot()
-                    moved = true
-                }
+            place.rows = place.row.flatMap { row in view.runtime.lazyForEaches.first { $0.node == row.node && $0.verticalListPlace?.scroll === element } }
+            for _ in 0 ..< 4 {
+                guard let distance = place.distance(deferred: false) else { break }
+                let target = element.clampedScrollOffset(element.scrollPosition - distance + (slid == place.instance ? shown : 0))
+                if abs(element.scrollPosition - target) <= 0.01 { break }
+                element.settleScroll(at: target)
+                element.touchToRoot()
+                moved = true
+                view.settleLazyRowsForRustWake()
             }
         }
         return moved
@@ -1233,9 +1255,10 @@ final class LoomRustPage {
         hasFailed = true; stop(); view.restRows(false)
     }
 
-    private func stop() {
+    func stop() {
         placeFields(inRust: false)
-        page = nil; isLive = false; view.runtime.setRustSync(false); hosted.indices.forEach(detachRoute); hosted = []
+        pageAudio?.endPageAudio()
+        page = nil; snapshots.removeAll(); isLive = false; view.runtime.setRustSync(false); hosted.indices.forEach(detachRoute); hosted = []
         root.removeFromSuperlayer(); display.lowerRoot.removeFromSuperlayer(); display.upperRoot.removeFromSuperlayer()
         paintSwift(opacity: 1)
         if observing, let commitObserver { observing = false; CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
@@ -1303,9 +1326,14 @@ final class LoomRustPage {
         guard !isWorking, !view.bounds.isEmpty else { return }
         waiting = nil
         if observing, let commitObserver { observing = false; CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
-        isWorking = true; defer { isWorking = false }
+        isWorking = true
+        defer {
+            isWorking = false
+            if sceneTick > 0 { let dt = sceneTick; sceneTick = 0; view.handleTick(dt) }
+        }
         let opened = page != nil, start = CACurrentMediaTime()
         LoomMacDisplay.performFrame { TextRasterizer.shared.beginSync(); self.present(); self.flyScrolls(); self.placeFills(); self.showSelection(); self.view.placeFocusRing(); TextRasterizer.shared.endSync() }
+        if !pendingTextRasters.isEmpty { pendingTextRasters.forEach { $0() }; pendingTextRasters.removeAll() }
         let spent = (CACurrentMediaTime() - start) * 1000
         LoomRustTimes.spent += spent
         if isLive { LoomRustTimes.note(view.runtime.document, opened ? reason : .open, swift: swift, rust: spent) }
@@ -1432,7 +1460,37 @@ final class LoomRustPage {
         if let difference = LoomRustCompare.difference(swift, rust, scale: view.renderer.scale, page: name, between: { self.placeFields(inRust: true) }) { LoomRustFallbacks.noteCompared(name, difference) }
     }
 
+    func sceneCall(_ name: String, _ args: [Value], _ action: Bool) -> Value {
+        guard let page else { return .null }
+        let packet = LoomRustPacket(.list([.string(name), .list(args), .bool(action)]), compact: true)
+        guard let bytes = LoomRustHandle.bytes(LoomRustSceneCall(page.id, packet.bytes, packet.bytes.count)) else { return .null }
+        if action { resources += 1; sync(.update) }
+        var reader = LoomRustReader(bytes)
+        return reader.value() ?? .null
+    }
+
+    var sceneTime: Double { page.map { LoomRustSceneClock($0.id, false) } ?? 0 }
+    private var sceneTick = 0.0
+    private var pageAudio: LoomPageAudio? { view.plugins.first(where: { $0 is LoomPageAudio }) as? LoomPageAudio }
+    private var pendingImages: Set<String> = []
+    static func refreshSceneImages(_ names: Set<String>) {
+        for item in pages.values {
+            guard let page = item.page, !page.pendingImages.isDisjoint(with: names) else { continue }
+            page.pendingImages.subtract(names)
+            page.display.sceneChanged?()
+        }
+    }
+
     private func schedule() {
+        if view.runtime.document.uses(.scene3d), let page {
+            if view.runtime.hasHandler("tick"), view.plugins.contains(where: { ($0 as? LoomPage3D)?.usesPageScene == true }) { sceneTick = LoomRustSceneClock(page.id, true) }
+            _ = readMotion()
+        }
+        if let page, let audio = pageAudio, audio.usesPageScene,
+           let bytes = LoomRustHandle.bytes(LoomRustAudio(page.id, audio.pageAudioAllowed)), !bytes.isEmpty {
+            var reader = LoomRustReader(bytes)
+            audio.receiveAudio(&reader)
+        }
         if isMoving || deadline.isFinite, stopFrames == nil { stopFrames = view.loomFrames(maxFps: 60) { [weak self] _ in self?.tick() } }
         else if !(isMoving || deadline.isFinite), let stop = stopFrames { stopFrames = nil; stop() }
     }

@@ -165,6 +165,7 @@ pub struct TextSpot {
     pub inner: Frame,
     pub align: Align,
     pub natural: bool,
+    pub indents_from_right: bool,
     pub point: Point,
 }
 
@@ -838,6 +839,10 @@ impl PageLayout {
         content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)
     }
 
+    pub fn indents_from_right(&self, e: u32) -> bool {
+        self.layout.tree.n(e).has(bit::RTL) && !self.paint(e).natural
+    }
+
     pub fn text_spot(&self, session: &Session<'_>, instance: u32, point: Point) -> Result<Option<TextSpot>> {
         let item = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
         let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
@@ -861,6 +866,7 @@ impl PageLayout {
             },
             align: self.text_align(e),
             natural: self.paint(e).natural,
+            indents_from_right: self.indents_from_right(e),
             point,
         }))
     }
@@ -1827,11 +1833,16 @@ impl PageLayout {
                     .get(&e)
                     .is_none_or(|old| !std::sync::Arc::ptr_eq(old, &effects) && **old != *effects) =>
             {
+                self.follow_clock(e, effects.time_offset);
                 self.effects.insert(e, effects);
                 true
             }
             Some(_) => false,
-            None => !self.effects.is_empty() && self.effects.remove(&e).is_some(),
+            None if self.effects.is_empty() => false,
+            None => {
+                self.follow_clock(e, 0.0);
+                self.effects.remove(&e).is_some()
+            }
         };
         let tree = &mut self.layout.tree;
         tree.m(e).name = next.name;
@@ -1925,16 +1936,18 @@ impl PageLayout {
         let hint = |at: usize| {
             facts.and_then(|f| f.heights.get(at)).map_or(0.0, |&h| super::rows::stored(h))
         };
-        if !tree.is_lazy(e) {
+        let keys = facts.map_or(&[][..], |f| &f.keys);
+        self.bound[e as usize].side |= side::KEYS;
+        let (laid, known) = self.keys.entry(e).or_default();
+        let fresh = !tree.is_lazy(e);
+        let changed = fresh || tree.rows(e).count() != count || *laid != version;
+        if fresh {
+            if *laid != version { tree.forget_laid(e); }
             let rows = tree.make_lazy(e);
             rows.elements = vec![NIL; count];
             rows.heights = (0..count).map(hint).collect();
             tree.mark(e, true, ParentChange::None);
-        }
-        let keys = facts.map_or(&[][..], |f| &f.keys);
-        self.bound[e as usize].side |= side::KEYS;
-        let (laid, known) = self.keys.entry(e).or_default();
-        if tree.rows(e).count() != count || *laid != version {
+        } else if changed {
             tree.forget_laid(e);
             tree.mark(e, true, ParentChange::None);
             if tree.host(e).is_some_and(|list| tree.style(list).has(flag::GRID)) {
@@ -1944,10 +1957,14 @@ impl PageLayout {
             let edit = learned.and_then(|learned| learned.edit);
             let in_place = learned.is_some_and(|learned| learned.in_place);
             tree.rows_mut(e).follow(known, keys, count, edit, in_place, hint);
+        } else {
+            tree.rows_mut(e).elements.fill(NIL);
+        }
+        let tree = &mut self.layout.tree;
+        if changed {
             known.clear();
             known.extend_from_slice(keys);
         }
-        let tree = &mut self.layout.tree;
         *laid = version;
         let headers = facts.map_or(&[][..], |f| &f.sections);
         if tree.rows(e).headers != headers {
@@ -1959,9 +1976,6 @@ impl PageLayout {
                 tree.invalidate(row);
             }
             tree.mark(e, true, ParentChange::None);
-        }
-        for element in tree.rows_mut(e).elements.iter_mut() {
-            *element = NIL;
         }
         for at in 0..tree.children(e).len() {
             let row = tree.children(e)[at];
