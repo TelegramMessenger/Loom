@@ -556,7 +556,8 @@ final class LoomRustPage {
     private var medias: [Int32: [Element]]?, measured: [ObjectIdentifier: Measured] = [:], routesChanged = false
     private var hosted: [Hosted] = [], pinnedLayers: [ObjectIdentifier: CALayer] = [:]
     private var flying: [(key: String, content: CALayer, layers: [CALayer])] = []
-    private let fieldPlaces = NSHashTable<CALayer>.weakObjects()
+    private let fieldPlaces = NSHashTable<CALayer>.weakObjects(), looseFields = NSHashTable<Element>.weakObjects()
+    private let placedFields = NSMapTable<Element, CALayer>.weakToWeakObjects()
 
     init(_ view: LoomView) {
         self.view = view
@@ -940,19 +941,35 @@ final class LoomRustPage {
         adopted = overlay
     }
 
-    private func placeFields(inRust: Bool) {
-        let places = fieldPlaces.allObjects.filter { $0.superlayer != nil }
-        guard !places.isEmpty else { return }
-        for element in elements({ $0.kind.isInkedField }).values.joined() {
+    func place(of field: Element) -> CALayer? {
+        guard isLive else { return nil }
+        if let place = placedFields.object(forKey: field), isShown(place) { return place }
+        looseFields.add(field)
+        return nil
+    }
+
+    private func isShown(_ layer: CALayer) -> Bool {
+        var top = layer, own: CALayer = root
+        while let next = top.superlayer { top = next }
+        while let next = own.superlayer { own = next }
+        return top === own
+    }
+
+    private func placeFields(_ fields: [Element]? = nil, inRust: Bool) {
+        let places = inRust ? fieldPlaces.allObjects.filter { (fields == nil || $0.sublayers?.isEmpty != false) && isShown($0) } : []
+        looseFields.removeAllObjects()
+        guard !inRust || !places.isEmpty else { return }
+        for element in fields ?? Array(elements({ $0.kind.isInkedField }).values.joined()) {
             guard let own = element.renderObject as? CALayer else { continue }
             let control = view.natives[ObjectIdentifier(element)], inked = own as? LoomInkedField
             guard control != nil || inked != nil else { continue }
-            let frame = own.convert(own.bounds, to: view.content)
-            let place = !inRust ? own : places.first { place in
+            let frame = own.convert(own.bounds, to: view.content), last = placedFields.object(forKey: element)
+            let found = places.filter { place in
                 let shown = place.convert(place.bounds, to: root)
                 return abs(shown.minX - frame.minX) < 1 && abs(shown.minY - frame.minY) < 1 && abs(shown.width - frame.width) < 1 && abs(shown.height - frame.height) < 1
             }
-            guard let place else { continue }
+            guard let place = !inRust ? own : found.first(where: { $0 === last }) ?? found.first else { continue }
+            if inRust { placedFields.setObject(place, forKey: element) } else { placedFields.removeObject(forKey: element) }
             inked?.inkPlace = inRust ? place : nil
             let host = control?.view.superview ?? view
             (control as? LoomSearchFieldControl)?.search.attach(to: place, in: host)
@@ -1218,7 +1235,10 @@ final class LoomRustPage {
         } else {
             guard page != nil else { return }
             let surface = surfaceValues()
-            if onlyScrolls(surface) { return }
+            if onlyScrolls(surface) {
+                if looseFields.count > 0 { placeFields(looseFields.allObjects, inRust: true) }
+                return
+            }
             (slid, shown) = (nil, 0)
             var events: [Value] = []
             let slots = runtime.slots

@@ -54,6 +54,115 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    private func fieldLayers(_ view: LoomView) throws -> [(name: String, layer: CALayer, own: CALayer)] {
+        try ["search", "tokens"].map { id in
+            let element = try XCTUnwrap(view.element(id: id)), control = view.nativeControl(for: element)
+            let layer = (control as? LoomSearchFieldControl)?.search.layer ?? (control as? LoomTokenFieldControl)?.field.layer
+            return (id, try XCTUnwrap(layer), try XCTUnwrap(element.renderObject as? CALayer))
+        }
+    }
+
+    private func assertFieldsAreSeen(_ view: LoomView, live: Bool = true, _ step: String, line: UInt = #line) throws {
+        XCTAssertEqual(view.rustPage?.isLive, live, step, line: line)
+        for (name, layer, own) in try fieldLayers(view) {
+            let above = Array(sequence(first: layer, next: \.superlayer))
+            XCTAssertTrue(above.contains { $0 === view.layer }, "\(step): \(name) is outside of the view", line: line)
+            XCTAssertTrue(above.allSatisfy { $0.opacity > 0 && !$0.isHidden }, "\(step): \(name) is hidden", line: line)
+            XCTAssertEqual(layer.superlayer === own, !live, "\(step): \(name) is in the wrong layer", line: line)
+            let shown = layer.convert(layer.bounds, to: view.content), place = view.rect(of: try XCTUnwrap(view.element(id: name)))
+            XCTAssertEqual(shown.minY, place.minY, accuracy: 1, "\(step): \(name)", line: line)
+        }
+    }
+
+    private static let fields = """
+    state query = ""
+    state name = ""
+    state count = 0
+    state dashed = false
+    state tokens = [["id": 1, "title": "Alice"], ["id": 2, "title": "Bob"]]
+    ScrollView {
+        VStack(spacing: 8, alignment: .leading) {
+            SearchField("Search", text: $query).id("search").frame(width: 200, height: 32)
+            TokenField("Find", text: $name, tokens: tokens).id("tokens").frame(width: 260)
+            Text("count \\(count)")
+            if dashed { Rect().border(.red, 2, dash: [4, 2]).frame(width: 40, height: 20) }
+            Rect().fill("#dddddd").frame(width: 100, height: 900)
+        }
+    }.id("list")
+    """
+
+    func testFieldsStayInTheRustLayerWhileThePageIsLive() throws {
+        try withRustUI {
+            let size = CGSize(width: 300, height: 240)
+            let (view, window) = try makeHostedView(Self.fields, state: [:], size: size), (other, otherWindow) = try makeHostedView(Self.fields, state: [:], size: size)
+            defer { window.close(); otherWindow.close() }
+            func update(_ step: String, live: Bool = true, line: UInt = #line) throws {
+                for turn in 1 ... 2 {
+                    view.updateNow(); flush(view)
+                    try assertFieldsAreSeen(view, live: live, "\(step), update \(turn)", line: line)
+                }
+            }
+            try assertFieldsAreSeen(view, "opened")
+            try update("no change")
+            let list = try XCTUnwrap(view.element(id: "list"))
+            for offset in [3.0, 17, 0] {
+                view.scroll(list, toOffset: offset, animated: false); flush(view)
+                try assertFieldsAreSeen(view, "scrolled to \(offset)")
+                try update("scrolled to \(offset)")
+            }
+            view.runtime.set("count", .int(1)); try update("a value")
+            view.theme = .dark; flush(view); try assertFieldsAreSeen(view, "dark"); try update("dark")
+            other.updateNow(); flush(other); try assertFieldsAreSeen(other, "the other page")
+            view.runtime.set("dashed", .bool(true)); try update("refused", live: false)
+            view.runtime.set("dashed", .bool(false)); try update("still refused", live: false)
+            view.theme = .light; flush(view); try update("live again")
+            try assertFieldsAreSeen(other, "the other page")
+        }
+    }
+
+    func testAHalfTypedQueryOutlivesUpdatesAndARefusal() throws {
+        try withRustUI {
+            let (view, window) = try makeHostedView(Self.fields, state: [:], size: CGSize(width: 300, height: 240))
+            defer { window.close() }
+            let field = try XCTUnwrap(view.searchField(for: try XCTUnwrap(view.element(id: "search"))))
+            field.focus()
+            let input = try XCTUnwrap(field.input), none = NSRange(location: NSNotFound, length: 0)
+            input.insertText("abc", replacementRange: none)
+            input.setMarkedText("ni", selectedRange: NSRange(location: 1, length: 1), replacementRange: none)
+            func check(_ step: String, line: UInt = #line) {
+                XCTAssertTrue(window.firstResponder === input, step, line: line)
+                XCTAssertEqual(input.string, "abcni", step, line: line)
+                XCTAssertEqual(input.markedRange(), NSRange(location: 3, length: 2), step, line: line)
+                XCTAssertEqual(input.selectedRange(), NSRange(location: 4, length: 1), step, line: line)
+            }
+            check("typed")
+            for _ in 0 ..< 2 { view.updateNow(); flush(view); try assertFieldsAreSeen(view, "typed"); check("updated") }
+            view.runtime.set("dashed", .bool(true)); view.updateNow(); flush(view)
+            try assertFieldsAreSeen(view, live: false, "refused"); check("refused")
+            view.runtime.set("dashed", .bool(false)); view.theme = .dark; view.updateNow(); flush(view)
+            try assertFieldsAreSeen(view, "live again"); check("live again")
+        }
+    }
+
+    func testAPresentedFieldIsSeenInItsHost() throws {
+        try withRustUI {
+            let source = "state query = \"\"\nZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { SearchField(\"Search\", text: $query).id(\"search\").frame(width: 160, height: 32) }.frame(width: 200, height: 120).background(\"#ffffff\").margin(leading: 50, top: 40).id(\"container\") }.frame(width: 300, height: 240)"
+            let (view, window) = try makeHostedView(source, state: [:], size: CGSize(width: 300, height: 240))
+            defer { window.close() }
+            let container = try XCTUnwrap(view.element(id: "container")), host = LoomPresentationHost(frame: view.layoutFrame(of: container))
+            view.addSubview(host)
+            view.setPresentationHosts([(container, host)])
+            let field = try XCTUnwrap(view.searchField(for: try XCTUnwrap(view.element(id: "search"))))
+            for turn in 1 ... 3 {
+                view.updateNow(); flush(view)
+                XCTAssertEqual(view.rustPage?.isLive, true)
+                let above = Array(sequence(first: field.layer, next: \.superlayer))
+                XCTAssertTrue(above.contains { $0 === host.layer }, "update \(turn)")
+                XCTAssertTrue(above.allSatisfy { $0.opacity > 0 && !$0.isHidden }, "update \(turn)")
+            }
+        }
+    }
+
     func testRevealByIdLandsRustOnSameRowAsSwift() throws {
         try withRustUI {
             let source = "state messages = []\nScrollView(anchor: .bottom) { List(spacing: 4) { for m in messages key m.id { VStack { Text(m.body) }.padding(8).fillWidth().id(\"m\\(m.id)\") } } }"
