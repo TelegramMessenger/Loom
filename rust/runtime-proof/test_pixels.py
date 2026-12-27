@@ -299,7 +299,7 @@ class PixelComparison(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "steps.gz"
             source.write_bytes(gzip.compress(b"abc" * 100000))
-            command = [Path(sys.executable), "-c", "import sys; print(len(sys.stdin.buffer.read()))"]
+            command = [Path(sys.executable), "-c", "import sys; sys.stdout.buffer.write(str(len(sys.stdin.buffer.read())).encode('ascii') + b'\\n')"]
             with capture(command, 5, os.environ, source) as output:
                 self.assertEqual(output.read(), b"300000\n")
             command[-1] = "import sys; print('renderer failed', file=sys.stderr); sys.exit(1)"
