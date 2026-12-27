@@ -428,3 +428,326 @@ mod clip_tests {
         assert_eq!(clipped(limit, limit, -5., 0., false).width, 25.);
     }
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Mark {
+    rect: ControlRect,
+    radius: f64,
+    kind: u64,
+}
+type Pair = (f64, f64);
+fn mid_y(r: ControlRect) -> f64 {
+    r.y + r.height * 0.5
+}
+fn groups(rects: &[ControlRect], min_width: f64) -> Vec<Mark> {
+    let mut sorted = rects
+        .iter()
+        .copied()
+        .filter_map(|mut r| {
+            if r.height <= 0.
+                || ![r.x, r.y, r.x + r.width, r.y + r.height]
+                    .into_iter()
+                    .all(f64::is_finite)
+            {
+                return None;
+            }
+            r.width = r.width.max(min_width);
+            Some(Mark {
+                rect: r,
+                kind: 1,
+                ..Mark::default()
+            })
+        })
+        .collect::<Vec<_>>();
+    sorted.sort_by(|a, b| mid_y(a.rect).total_cmp(&mid_y(b.rect)));
+    for i in 1..sorted.len() {
+        let (previous, next) = sorted.split_at_mut(i);
+        let a = &mut previous[i - 1].rect;
+        let r = &mut next[0].rect;
+        let end = a.y + a.height;
+        if r.y - end <= a.height.min(r.height) * 0.5
+            && r.x < a.x + a.width
+            && r.x + r.width > a.x
+            && mid_y(*r) > mid_y(*a)
+        {
+            let middle = ((end + r.y) / 2.).max(mid_y(*a)).min(mid_y(*r));
+            a.height = middle - a.y;
+            r.height = (r.y + r.height) - middle;
+            r.y = middle;
+            next[0].kind = 0;
+        }
+    }
+    sorted
+}
+fn at(p: Pair) -> Mark {
+    Mark {
+        rect: ControlRect {
+            x: p.0,
+            y: p.1,
+            ..ControlRect::default()
+        },
+        ..Mark::default()
+    }
+}
+fn cross(a: Pair, b: Pair, c: Pair) -> f64 {
+    (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0)
+}
+fn outline(rects: &[ControlRect]) -> Vec<Mark> {
+    let distinct = |a: Pair, b: Pair| (a.0 - b.0).abs() > 0.001 || (a.1 - b.1).abs() > 0.001;
+    let mut pts = Vec::with_capacity(rects.len() * 4);
+    for p in rects
+        .iter()
+        .flat_map(|r| [(r.x + r.width, r.y), (r.x + r.width, r.y + r.height)])
+        .chain(
+            rects
+                .iter()
+                .rev()
+                .flat_map(|r| [(r.x, r.y + r.height), (r.x, r.y)]),
+        )
+    {
+        if pts.last().is_none_or(|&last| distinct(last, p)) {
+            pts.push(p);
+        }
+    }
+    if pts.len() > 1 && !distinct(pts[0], pts[pts.len() - 1]) {
+        pts.pop();
+    }
+    let mut changed = true;
+    while changed && pts.len() > 3 {
+        changed = false;
+        let n = pts.len();
+        let mut kept = 0;
+        for i in 0..n {
+            let a = pts[if kept == 0 { n - 1 } else { kept - 1 }];
+            let c = pts[if i + 1 == n { 0 } else { i + 1 }];
+            if n - i + kept > 3 && cross(a, pts[i], c).abs() <= 0.0001 {
+                changed = true;
+            } else {
+                pts[kept] = pts[i];
+                kept += 1;
+            }
+        }
+        pts.truncate(kept);
+    }
+    pts.into_iter().map(at).collect()
+}
+fn outline_segments(input: &[ControlRect], outer: f64, inner: f64) -> Vec<Mark> {
+    let n = input.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    let point = |i: usize| (input[i].x, input[i].y);
+    let distance = |a: Pair, b: Pair| (a.0 - b.0).hypot(a.1 - b.1);
+    let mut result = Vec::with_capacity(n + 2);
+    let first = point(0);
+    let last = point(n - 1);
+    result.push(at(((first.0 + last.0) / 2., (first.1 + last.1) / 2.)));
+    for i in 0..n {
+        let (a, b, c) = (point((i + n - 1) % n), point(i), point((i + 1) % n));
+        let radius = if cross(a, b, c) > 0. { outer } else { inner }
+            .min(distance(a, b) / 2.)
+            .min(distance(b, c) / 2.);
+        result.push(Mark {
+            rect: ControlRect {
+                x: b.0,
+                y: b.1,
+                width: c.0,
+                height: c.1,
+            },
+            radius,
+            kind: if radius > 0.01 { 2 } else { 1 },
+        });
+    }
+    result.push(Mark {
+        kind: 3,
+        ..Mark::default()
+    });
+    result
+}
+pub fn marks(kind: u8, rects: &[ControlRect], a: f64, b: f64) -> Vec<Mark> {
+    match kind {
+        0 => groups(rects, a),
+        1 => outline(rects),
+        2 => outline_segments(rects, a, b),
+        _ => Vec::new(),
+    }
+}
+pub fn selection_band(baseline: f64, height: f64, descent: f64, leading: f64) -> ControlRect {
+    ControlRect {
+        y: baseline - height + height * 0.12,
+        height: height + (descent - leading).ceil(),
+        ..ControlRect::default()
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::*;
+    #[test]
+    fn adjoining_lines_form_a_single_rounded_rectangle() {
+        let r = ControlRect {
+            x: 3.,
+            y: 7.,
+            width: 10.,
+            height: 20.,
+        };
+        let rects = [
+            ControlRect { y: 28., ..r },
+            r,
+            ControlRect {
+                x: f64::INFINITY,
+                ..r
+            },
+        ];
+        let grouped = groups(&rects, 2.);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].kind, 1);
+        assert_eq!(grouped[1].kind, 0);
+        assert_eq!(grouped[1].rect.y, 27.5);
+        let points = outline(&[grouped[0].rect, grouped[1].rect]);
+        assert_eq!(points.len(), 4);
+        let path = outline_segments(&points.iter().map(|p| p.rect).collect::<Vec<_>>(), 8., 3.);
+        assert_eq!(path.len(), 6);
+        assert_eq!(path[1].radius, 5.);
+        assert_eq!(path[5].kind, 3);
+    }
+}
+
+use loom_runtime::controls::shown_text;
+pub fn set_selection(
+    element: bool,
+    permitted: bool,
+    start: isize,
+    length: isize,
+    limit: isize,
+) -> u8 {
+    if !element {
+        return 1;
+    }
+    if !permitted {
+        return 0;
+    }
+    if start == isize::MAX {
+        return 1;
+    }
+    if shown_text::holds(start, length, limit) {
+        2
+    } else {
+        0
+    }
+}
+pub fn menu_kind(text: bool, hidden: bool, local: bool, parent: bool, selectable: bool) -> u8 {
+    if !text || hidden {
+        0
+    } else if local || parent {
+        1
+    } else if selectable {
+        2
+    } else {
+        0
+    }
+}
+#[repr(C)]
+#[derive(Default)]
+pub struct CopyPlan {
+    source: u8,
+    all: bool,
+    attributed: bool,
+}
+pub fn copy_plan(
+    anywhere: bool,
+    start: isize,
+    length: isize,
+    limit: isize,
+    link: bool,
+    header: bool,
+    selection: bool,
+    native: bool,
+) -> CopyPlan {
+    let source = if length > 0 && shown_text::holds(start, length, limit) {
+        1
+    } else if link {
+        2
+    } else if anywhere {
+        3
+    } else {
+        0
+    };
+    CopyPlan {
+        source,
+        all: !selection && !header,
+        attributed: !native && !header,
+    }
+}
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+    #[test]
+    fn selection_precedes_a_link_and_a_word() {
+        let plan = |start, link| copy_plan(true, start, 2, 4, link, false, false, false);
+        assert_eq!(plan(1, true).source, 1);
+        assert_eq!(plan(3, true).source, 2);
+        assert_eq!(plan(isize::MAX, false).source, 3);
+        let no = copy_plan(false, 0, 0, 4, false, true, false, false);
+        assert!(!no.attributed && !no.all && no.source == 0);
+        assert_eq!(set_selection(true, false, 0, 4, 4), 0);
+        assert_eq!(set_selection(false, false, 0, 4, 4), 1);
+        assert_eq!(set_selection(true, true, 3, 2, 4), 0);
+        assert_eq!(set_selection(true, true, 0, 4, 4), 2);
+    }
+}
+
+pub fn walk(
+    processed: isize,
+    total: isize,
+    first: isize,
+    rows: isize,
+    glyphs: isize,
+    results: isize,
+    now: f64,
+    deadline: f64,
+) -> isize {
+    let policy = scan(total, first, rows, glyphs, results, false);
+    if processed >= policy.end {
+        return -1;
+    }
+    if processed > first && now >= deadline {
+        return -2;
+    }
+    if !policy.can_scan {
+        return -3;
+    }
+    processed
+}
+
+pub fn within(start: isize, count: isize, offset: isize, length: isize, total: isize) -> isize {
+    if !shown_text::holds(offset, length, total) {
+        return -1;
+    }
+    offset
+        .checked_sub(start)
+        .filter(|&i| shown_text::holds(i, length, count))
+        .unwrap_or(-1)
+}
+#[cfg(test)]
+mod walk_tests {
+    use super::*;
+    #[test]
+    fn pauses_before_charging_the_next_projection() {
+        let next = |index, now, glyphs| walk(index, 100, 7, 4, glyphs, 1, now, 1.);
+        assert_eq!(next(7, 1., 100), 7);
+        assert_eq!(next(8, 1., 0), -2);
+        assert_eq!(next(8, 0., 0), -3);
+        assert_eq!(next(11, 2., 0), -1);
+        assert_eq!(walk(7, 30, 7, 8, 1, 16384, 0., 1.), -3);
+    }
+    #[test]
+    fn scrolled_matches_must_still_fit_the_segment_and_current_text() {
+        assert_eq!(within(4, 6, 8, 2, 10), 4);
+        assert_eq!(within(4, 6, 8, 2, 9), -1);
+        assert_eq!(within(4, 6, 9, 2, 12), -1);
+        assert_eq!(within(4, 6, 3, 2, 12), -1);
+        assert_eq!(within(isize::MIN, 6, 3, 2, 12), -1);
+    }
+}

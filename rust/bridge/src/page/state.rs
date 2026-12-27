@@ -1,5 +1,40 @@
 use super::*;
-use loom_runtime::model::{ActionId, ExprId};
+use loom_runtime::model::{ActionId, ExprId, Value};
+
+fn shared(out: &mut frame::Writer, values: Values<'_>, value: Value) -> Option<()> {
+    if let Some(slot) = values.snapshot_slot(value) {
+        out.byte(9)?;
+        return out.u32(slot.0);
+    }
+    let Value::List(range) = value else { return out.value(values, value, 0) };
+    let items = values.list(range).ok()?;
+    if !items.iter().any(|&item| values.snapshot_row(item).is_some()) {
+        return out.value(values, value, 0);
+    }
+    out.byte(10)?;
+    out.count(items.len())?;
+    let mut index = 0;
+    while index < items.len() {
+        let item = items[index];
+        if let Some((slot, start)) = values.snapshot_row(item) {
+            let mut n = 1;
+            while index + n < items.len()
+                && values.snapshot_row(items[index + n]) == Some((slot, start + n))
+            {
+                n += 1;
+            }
+            out.count(n)?;
+            out.u32(slot.0)?;
+            out.count(start)?;
+            index += n;
+        } else {
+            out.count(0)?;
+            out.value(values, item, 1)?;
+            index += 1;
+        }
+    }
+    Some(())
+}
 
 fn outcome(session: &Session<'_>, before: u64) -> Option<Vec<u8>> {
     let mut out = frame::Writer(Vec::new());
@@ -30,7 +65,22 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
             let snap = live.page.snapshot().ok()?;
             let session = snap.session;
             let before = session.revision();
+            let mut drop_result = None;
             match *request {
+                [Input::Text(mode @ ("readShared" | "listCount")), index] => {
+                    let value = *session.state().get(integer::<usize>(index)?)?;
+                    let mut out = frame::Writer(Vec::new());
+                    if mode == "listCount" {
+                        let count = match value {
+                            Value::List(range) => Value::Int(i64::from(range.count)),
+                            _ => Value::Null,
+                        };
+                        out.value(session.values(), count, 0)?;
+                    } else {
+                        shared(&mut out, session.values(), value)?;
+                    }
+                    return Some(out.0);
+                }
                 [Input::Text("read"), index] => {
                     let mut out = frame::Writer(Vec::new());
                     if matches!(index, Input::Null) {
@@ -66,6 +116,18 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                             })
                         })
                         .ok()?;
+                }
+                [Input::Text("drop"), Input::Text(phase), x, y, kinds, Input::List(paths), Input::Text(content), Input::Text(board)] => {
+                    use loom_runtime::controls::{Point, drops::{DropContents, DropKinds}};
+                    let point = Point { x: number(x)?, y: number(y)? };
+                    let paths = paths.iter().map(|&path| text(path).map(str::to_owned)).collect::<Option<Vec<_>>>()?;
+                    let drop = DropContents { kinds: DropKinds::from_bits(integer(kinds)?)?, files: paths, text: content.to_owned(), board: board.to_owned() };
+                    drop_result = Some(match phase {
+                        "over" => live.page.drag_over(point, &drop, live.surface, &mut live.metrics).ok()?,
+                        "land" => live.page.drop_at(point, &drop, live.surface, &mut live.metrics).ok()?,
+                        "leave" => { live.page.drag_left(&drop, live.surface, &mut live.metrics).ok()?; false }
+                        _ => return None,
+                    });
                 }
                 [Input::Text("render"), settings, moved] => {
                     let scrolls = list(moved)?
@@ -162,7 +224,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                 }
                 _ => return None,
             }
-            outcome(live.page.snapshot().ok()?.session, before)
+            let mut reply = outcome(live.page.snapshot().ok()?.session, before)?;
+            reply.extend(drop_result.map(u8::from));
+            Some(reply)
         })
     })
 }

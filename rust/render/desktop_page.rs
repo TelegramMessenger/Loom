@@ -672,7 +672,7 @@ impl DesktopPage {
                 self.presenter
                     .update(surface, scene.revision(), scene.frame())?;
                 self.active_children = active;
-                self.last = Some(stamp);
+                self.last = (!self.presenter.awaits).then_some(stamp);
                 self.pending = self.presenter.scene.clone();
                 Ok(())
             })
@@ -736,6 +736,9 @@ impl DesktopPage {
                             .collect(),
                     )),
                     super::Shape::Group(..) => None,
+                    super::Shape::Path(path, fill) => {
+                        stage.placed_path(path, fill, by, scene.stops())
+                    }
                     shape => super::super::replay::moved(shape, by, |at, len| {
                         let next = stage.frame.stops.len() as u32;
                         stage.frame.stops.extend_from_slice(
@@ -747,6 +750,7 @@ impl DesktopPage {
                 let Some(shape) = shape else {
                     stage.frame.items.truncate(before);
                     stage.frame.stops.truncate(stops);
+                    stage.layers.forget(before);
                     return Err(Error::Effect);
                 };
                 stage.frame.items.push(super::Item {

@@ -1,7 +1,7 @@
 use super::key;
 use crate::controls::{reorder, reveal};
 use crate::layout::page::PageLayout;
-use crate::layout::tree::{Kind, NIL};
+use crate::layout::tree::NIL;
 use crate::model::Value;
 use crate::page::AccessAction;
 use crate::session::{EvaluatedProperty, Event, Input, Session};
@@ -25,26 +25,26 @@ struct Move {
     range: RangeInclusive<usize>,
 }
 
-fn properties<'a>(session: &'a Session<'_>, instance: u32) -> Result<&'a [EvaluatedProperty]> {
+pub(super) fn properties<'a>(session: &'a Session<'_>, instance: u32) -> Result<&'a [EvaluatedProperty]> {
     let found = session.instances().get(instance as usize);
     found
         .and_then(|i| i.properties.slice(session.properties()))
         .ok_or(Error::InvalidReference)
 }
 
-fn last(properties: &[EvaluatedProperty], key: u16) -> Option<&EvaluatedProperty> {
+pub(super) fn last(properties: &[EvaluatedProperty], key: u16) -> Option<&EvaluatedProperty> {
     properties.iter().rev().find(|p| p.key == key)
 }
 
-fn holds(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
+pub(super) fn holds(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
     last(properties(session, instance)?, key).map_or(Ok(false), |p| session.values().truth(p.value))
 }
 
-fn acts(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
+pub(super) fn acts(session: &Session<'_>, instance: u32, key: u16) -> Result<bool> {
     Ok(last(properties(session, instance)?, key).is_some_and(|p| p.action.is_some()))
 }
 
-fn waits(session: &Session<'_>, instance: u32) -> Result<bool> {
+pub(super) fn waits(session: &Session<'_>, instance: u32) -> Result<bool> {
     let mut at = Some(instance);
     while let Some(instance) = at {
         if holds(session, instance, key::BUSY)? {
@@ -106,9 +106,10 @@ fn is_movable(session: &Session<'_>, layout: &PageLayout, e: u32) -> Result<bool
         return Ok(false);
     }
     for &child in layout.layout.children(e) {
-        let held = match layout.layout.n(child).kind {
-            Kind::Conditional | Kind::Group | Kind::Bind => !is_movable(session, layout, child)?,
-            _ => holds(session, layout.instance_of(child), key::MOVE_DISABLED)?,
+        let held = if reorder::descends(layout.layout.n(child).kind) {
+            !is_movable(session, layout, child)?
+        } else {
+            holds(session, layout.instance_of(child), key::MOVE_DISABLED)?
         };
         if held {
             return Ok(false);
@@ -122,8 +123,7 @@ fn moving(session: &Session<'_>, layout: &PageLayout, instance: u32) -> Result<O
     let mut row = instance;
     let list = loop {
         let Some(parent) = instances[row as usize].parent else { return Ok(None) };
-        if instances[row as usize].kind == Kind::Group as u8
-            && instances[parent as usize].kind == Kind::ForEach as u8
+        if reorder::row_group(instances[row as usize].kind, instances[parent as usize].kind)
             && acts(session, parent, key::ON_MOVE)?
         {
             break parent;
@@ -153,28 +153,41 @@ pub fn offered_actions(
     layout: &PageLayout,
     instance: u32,
 ) -> Result<Vec<OfferedAction>> {
-    if waits(session, instance)? {
-        return Ok(Vec::new());
-    }
     let mut offered = Vec::new();
+    visit_actions(session, layout, instance, |action, _| offered.push(action))?;
+    Ok(offered)
+}
+
+pub fn visit_actions(
+    session: &Session<'_>,
+    layout: &PageLayout,
+    instance: u32,
+    mut visit: impl FnMut(OfferedAction, Option<(u32, String)>),
+) -> Result<()> {
+    if waits(session, instance)? {
+        return Ok(());
+    }
     if let Some(Move { list, from, range }) = moving(session, layout, instance)? {
         let host = layout.element(list as usize).and_then(|e| layout.layout.tree.host_kind(e));
-        let horizontal = matches!(host, Some(Kind::HStack | Kind::HScroll | Kind::HList));
+        let horizontal = host.is_some_and(reorder::horizontal);
         let moves = reorder::actions(from as usize, range, horizontal, |key| session.translation(key));
-        offered.extend(moves.map(|(name, by)| OfferedAction {
-            action: if by < 0 { AccessAction::MoveBack } else { AccessAction::MoveForward },
-            name: name.to_owned(),
-        }));
+        for (name, by) in moves {
+            visit(OfferedAction {
+                action: if by < 0 { AccessAction::MoveBack } else { AccessAction::MoveForward },
+                name: name.to_owned(),
+            }, None);
+        }
     }
     let named = named(session, instance)?;
     if let Some(swipe) = swipe(session, instance, &named)? {
-        offered.extend(swipe.options.into_iter().map(|(place, item)| OfferedAction {
-            action: AccessAction::Swipe(place),
-            name: item.title,
-        }));
+        for (place, item) in swipe.options {
+            visit(OfferedAction { action: AccessAction::Swipe(place), name: item.title }, Some((swipe.row, item.id)));
+        }
     }
-    offered.extend(named);
-    Ok(offered)
+    for action in named {
+        visit(action, None);
+    }
+    Ok(())
 }
 
 pub(crate) fn perform(
@@ -201,7 +214,9 @@ pub(crate) fn perform(
         }
         AccessAction::MoveBack => return shift(session, layout, instance, -1),
         AccessAction::MoveForward => return shift(session, layout, instance, 1),
-        AccessAction::Press | AccessAction::Increment | AccessAction::Decrement => return Ok(false),
+        AccessAction::Press | AccessAction::Increment | AccessAction::Decrement | AccessAction::Link(_) | AccessAction::Segment(_) => {
+            return Ok(false);
+        }
     };
     session.step(&[Event::ActivateWith { instance, property, arguments: &[argument] }])?;
     Ok(true)

@@ -9,12 +9,17 @@ pub use loom_render::{Frame, TableRange, list::*};
 
 use loom_render::drawing::{SwapMove, SwapPose};
 pub use loom_render::runtime::{Bindings, Display, DisplayLayer, Input, Op, RuntimeFrame};
+pub use soft::with_glyphs;
 
 #[cfg(feature = "capture")]
 #[path = "capture.rs"]
 mod capture;
 #[cfg(feature = "capture")]
 pub use capture::{Capture, CaptureHistory};
+
+thread_local! {
+    static AWAITS_PICTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 #[path = "desktop_dust.rs"]
 mod desktop_dust;
@@ -74,6 +79,7 @@ pub fn with_page_scene<'a, T>(
 
 #[derive(Default)]
 pub struct Presenter {
+    awaits: bool,
     exits: exit_groups::Groups,
     swaps: swap_groups::Groups,
     #[cfg(feature = "capture")]
@@ -148,6 +154,7 @@ impl Presenter {
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
         batch.previous = Some(&self.exits);
         batch.former = Some(&self.swaps);
+        AWAITS_PICTURE.set(false);
         let compiled = match list {
             Input::Commands(commands) | Input::Composed(_, commands) => {
                 batch.list = commands;
@@ -185,7 +192,8 @@ impl Presenter {
             let shown = next.items().iter().filter_map(|item| text_handle(&item.shape));
             blocks.replace(shown.chain(self.swaps.texts()).chain(self.exits.texts()));
             self.scene = Some(next);
-            self.last = Some((surface, revision));
+            self.awaits = AWAITS_PICTURE.get();
+            self.last = (!self.awaits).then_some((surface, revision));
             changed
         });
         super::swap(&mut self.stage);
@@ -303,6 +311,9 @@ struct Batch<'a> {
     bending: Option<scene_batch::Bending>,
     has_edge: bool,
     stops: Vec<(usize, Frame, f64)>,
+    wholes: Vec<exit_groups::Whole>,
+    blend: Option<super::Blend>,
+    keeps_wholes: bool,
     marks: swap_groups::Marks,
     #[cfg(feature = "capture")]
     retrying: bool,
@@ -343,6 +354,9 @@ impl<'a> Batch<'a> {
             bending: None,
             has_edge: false,
             stops: Vec::new(),
+            wholes: Vec::new(),
+            blend: None,
+            keeps_wholes: false,
             marks: Default::default(),
             #[cfg(feature = "capture")]
             retried_media: Vec::new(),
@@ -428,17 +442,7 @@ impl<'a> Batch<'a> {
         } else {
             CornerCurve::Circular
         };
-        stage.frame.items.push(Item {
-            clip,
-            curve,
-            shape: Shape::Quad(
-                bounds,
-                corners(a, b, c, d),
-                fill,
-                edges,
-                color(q.border_color),
-            ),
-        });
+        stage.filled_quad(bounds, corners(a, b, c, d), fill, edges, color(q.border_color), clip, curve, self.blend);
     }
 
     fn draw(&mut self, mut commands: &[Command], opacity: f64) -> Result<(), Error> {
@@ -660,6 +664,10 @@ impl<'a> Batch<'a> {
         );
         super::loom_smooth_corners(false);
         if !drawn && !unseen {
+            if media::awaits_pixels(p.handle) {
+                AWAITS_PICTURE.set(true);
+                return Ok(());
+            }
             return Err(Error::Resource);
         }
         Ok(())

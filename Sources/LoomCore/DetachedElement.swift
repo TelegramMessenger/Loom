@@ -10,6 +10,27 @@ package struct LoomElementRow {
     }
 }
 
+package struct LoomBackdropStyle {
+    package let backdrop: Value, mask: Value, corners: Value, pathData: String, glassSize: String
+    package let cornerRadius: CGFloat, glassGroup: CGFloat
+
+    package init(_ s: borrowing Style) {
+        (backdrop, mask, corners, pathData, glassSize, cornerRadius, glassGroup) = (s.backdrop, s.mask, s.corners, s.pathData, s.glassSize, s.cornerRadius, s.glassGroup)
+    }
+}
+
+extension Node {
+    package var hostsPlainTextField: Bool {
+        kind == .textField && !props.contains { prop in
+            if prop.key == .secure { return prop.value != .constant(.bool(false)) }
+            if prop.key == .secretField { return prop.value != .constant(.string("")) }
+            guard prop.key == .contentType else { return false }
+            guard case let .constant(value) = prop.value else { return true }
+            return ["password", "newPassword", "oneTimeCode"].contains(value.text)
+        }
+    }
+}
+
 extension Element {
     package static func isBoxKey(_ key: PropKey) -> Bool {
         switch key {
@@ -17,6 +38,43 @@ extension Element {
              .background, .cornerRadius, .mask, .borderColor, .borderWidth, .opacity, .shadow, .offsetX, .offsetY, .scale, .scaleX, .scaleY, .rotation: true
         default: false
         }
+    }
+
+    package static func hostedLeaf(kind: NodeKind, style: Style, font: FontSpec, foreground: ColorRef?, size: CGSize) -> Element {
+        let element = Element(node: 0, kind: kind, scope: LocalScope.make(capacity: 0))
+        element.updateStyle { $0 = style; $0.font = font; $0.foreground = foreground }
+        element.place(size)
+        return element
+    }
+
+    package static func hostedField(_ previous: Element?, node: Int32, props: [Prop], locals: [Value], style: Style, font: FontSpec, foreground: ColorRef?) -> Element {
+        let field = previous ?? Element(node: node, kind: .textField, scope: LocalScope.make(locals))
+        field.updateStyle { s in
+            s = style; s.font = font; s.foreground = foreground
+            for prop in props {
+                switch (prop.key, prop.value) {
+                case let (.binding, .binding(slot)): s.binding = slot
+                case let (.onChange, .action(action)): s.onChange = action
+                case let (.onRemove, .action(action)): s.onRemove = action
+                case let (.onFocus, .action(action)): s.onFocus = action
+                case let (.onTap, .action(action)): s.onTap = action
+                default: break
+                }
+            }
+        }
+        if !field.scope.elementsEqual(locals) { field.scope.assign(locals) }
+        field.styleStamp &+= 1
+        return field
+    }
+
+    package static func tapTarget(_ row: LoomElementRow, node: Int32, locals: [Value], action: Int32, frame: CGRect) -> Element {
+        let element = Element(node: node, kind: row.kind, scope: LocalScope.make(locals))
+        element.updateStyle { style in
+            for (key, value) in row.properties { style.apply(key, value) }
+            style.onTap = action
+        }
+        element.frame = frame
+        return element
     }
 
     package static func detached(_ rows: [LoomElementRow], vectors: [LoomVector], contentOnly: Bool) -> (element: Element, ancestors: [Element])? {
@@ -43,13 +101,6 @@ extension Element {
         }
         guard let element = chain.first else { return nil }
         return (element, Array(chain.dropFirst()))
-    }
-
-    private static let glassKeys: Set<PropKey> = [.backdrop, .cornerRadius, .corners, .pathData]
-
-    package static func detachedGlass(_ rows: [LoomElementRow]) -> Element? {
-        guard let row = rows.first else { return nil }
-        return detached([LoomElementRow(kind: .zstack, properties: row.properties.filter { glassKeys.contains($0.0) })], vectors: [], contentOnly: false)?.element
     }
 
     package func place(_ size: CGSize) {

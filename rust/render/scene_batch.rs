@@ -117,6 +117,7 @@ struct Painter<'a> {
     image_blur: Option<(u32, Picture, f64)>,
     blurs: usize,
     slides: bool,
+    is_settling: bool,
 }
 
 pub(super) struct Trace {
@@ -479,6 +480,15 @@ fn blurred_bitmap(batch: &Batch<'_>, canvas: Canvas, picture: Picture, radius: f
     )
 }
 
+fn can_wait(step: Step) -> bool {
+    matches!(
+        step,
+        Step::Shadow { .. } | Step::Fill { .. } | Step::Shade { .. } | Step::Border { .. } | Step::Path { .. }
+            | Step::Pixels { .. } | Step::Content(_) | Step::Letters { .. }
+            | Step::Group { effect: Effect::Transform(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Clip(_) | Effect::Mask { .. }, .. }
+    )
+}
+
 fn turned(
     [x, y]: [f64; 2],
     clip: Option<BoxShape>,
@@ -570,6 +580,7 @@ impl<'a> Painter<'a> {
             anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
             swap: 0,
             image_blur: None,
+            is_settling: false,
             departing: vec![false; frame.resources.departing_before().len()],
             blurs: 0,
             slides: !scene.exits.slides.is_empty(),
@@ -830,6 +841,21 @@ impl Painter<'_> {
         if stage == 0 {
             return self.inner(batch, first, end, canvas);
         }
+        if batch.hosted_depth == 0 && !self.is_settling && outer.alpha > 0.001
+            && look.mix.is_none() && look.deep.is_none() && look.blur == 0. && even(outer.t)
+            && let Some((opacity, turn)) = self.layout.and_then(|layout| layout.entering(own, look.origin))
+            && placed(turn) == turns
+            && scene.commands[at..end].iter().all(|command| can_wait(command.step))
+        {
+            let settled = Canvas { alpha: canvas.alpha / opacity, ..outer };
+            let look = Look { fades: settled.alpha < outer.alpha * 0.999 && !self.is_plain(at, end, own), ..look };
+            let departing = self.departing.clone();
+            self.is_settling = true;
+            let kept = super::exit_groups::keep_settled(batch, scene, first..end, outer.alpha, |batch| self.mixed(batch, at..end, settled, look));
+            self.is_settling = false;
+            self.departing = departing;
+            kept?;
+        }
         if canvas.alpha <= 0.001 {
             if batch.hosted_depth == 0 && outer.alpha > 0.001 && !has_turn && look.mix.is_none() && stage == 4
                 && let Some(motion) = self.layout.and_then(|layout| layout.nested_entrance(own))
@@ -970,8 +996,10 @@ impl Painter<'_> {
                     && !canvas.shifted
                     && !self.has_fractional(command.element)
                 {
-                    host::loom_blend(index, linear);
-                    return self.softened(batch, range, canvas, &look);
+                    let previous = std::mem::replace(&mut batch.blend, host::Blend::new(index, linear));
+                    let result = self.softened(batch, range, canvas, &look);
+                    batch.blend = previous;
+                    return result;
                 }
                 if !layer::loom_fade_begin() {
                     return self.softened(batch, range, canvas, &look);
@@ -2142,7 +2170,7 @@ impl Painter<'_> {
     ) -> Result<(), Error> {
         let frame = ops[0].frame();
         let layer = self.layer(element, instance, frame);
-        if self.between(element, frame, canvas) {
+        if self.between(element, frame, canvas) || (!canvas.t.straight() && matches!(ops[0], Op::Text { .. })) {
             let mut draw = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.draw(batch, &layer, ops, inner)
             };
@@ -2180,7 +2208,7 @@ impl Painter<'_> {
                 batch.swap_media.push(source);
             }
         }
-        if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
+        if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
             && let Some(fills) = self.frame.resources.step_fills(instance)
         {
             if kind == Kind::StepSlider
@@ -2578,7 +2606,7 @@ impl Painter<'_> {
                     let covers = style.force_blur
                         && style.custom_tint
                         && style.tint.is_some_and(|tint| tint[3] >= 1.);
-                    if !covers && self.frosted(batch, canvas, shell, self.frost(style)) {
+                    if !covers && self.scene.allows_lenses() && self.frosted(batch, canvas, shell, self.frost(style)) {
                         panel.color = 0;
                     }
                 }

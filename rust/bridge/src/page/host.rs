@@ -28,13 +28,14 @@ pub(crate) const CONTROL: u32 = 6;
 pub(crate) const SLOT_CHUNK: u32 = 7;
 pub(crate) const TEXT_BATCH: u32 = 8;
 pub(crate) const SLOT_SNAPSHOT: u32 = 9;
+pub(crate) const BASELINE: u32 = 10;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 const COPY_SHIFT: u32 = 24;
 const TEXT_KEY: u16 = 0;
 const INK_KEY: u16 = 18;
 const VALUE_KEY: u16 = 30;
-const KEYFRAMES_KEY: u16 = 72;
+pub(super) const KEYFRAMES_KEY: u16 = 72;
 const POSITION_KEY: u16 = 193;
 const OWN_TEXT: [u16; 5] = [TEXT_KEY, 37, 67, 125, 244];
 

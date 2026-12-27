@@ -76,6 +76,12 @@ impl KeyboardOutline {
                     _ => false,
                 };
                 let focus = self.index(session);
+                if let ("left" | "right", Some(instance)) = (key, focus)
+                    && page.time_field(instance).is_some()
+                {
+                    page.move_time_field(key, false, true);
+                    return Ok(op_name == "handle");
+                }
                 self.controls
                     .sync(session, page)
                     .map_err(|e| format!("keyboard scene: {e:?}"))?;
@@ -137,7 +143,11 @@ impl KeyboardOutline {
             self.focused = None;
         }
         page.focus_outline_in_window(session, focus, &mut self.controls, false)
-            .map_err(|e| format!("focus outline: {e:?}"))
+            .map_err(|e| format!("focus outline: {e:?}"))?;
+        if focus.is_some_and(|instance| page.closes_field(&self.controls, instance)) {
+            self.focused = None;
+        }
+        Ok(())
     }
 }
 

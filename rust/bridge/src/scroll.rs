@@ -1247,3 +1247,346 @@ mod wheel_route_tests {
         assert_eq!(destination(199., 100., 93., 202., true, 41., true), 41.);
     }
 }
+
+#[derive(Default)]
+#[repr(C)]
+pub struct WheelMotion {
+    reset: bool,
+    defer: bool,
+    acquire: bool,
+    release: bool,
+    prime: bool,
+    mark: bool,
+    frames: bool,
+}
+impl WheelPolicy {
+    pub fn motion(
+        self,
+        same: bool,
+        ended: bool,
+        direct: bool,
+        can_defer: bool,
+        holds: bool,
+        tracking: bool,
+        gliding: bool,
+        primed: bool,
+    ) -> WheelMotion {
+        let reset = self.may_begin || self.began || !same || ended;
+        let defer = !self.may_begin && (self.defer_start || self.defer_change && !direct);
+        let tracking = if self.may_begin {
+            can_defer && holds
+        } else {
+            (self.began || tracking) && (!self.lifted || defer)
+        };
+        WheelMotion {
+            reset,
+            defer,
+            acquire: self.touch_down && !self.lifted,
+            release: !defer && !self.may_begin && self.lifted,
+            prime: self.may_begin && tracking,
+            mark: !self.may_begin && !defer && tracking && !primed,
+            frames: defer || can_defer && (tracking || !self.may_begin && gliding),
+        }
+    }
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub struct WheelMove {
+    start: f64,
+    settle: bool,
+    report: bool,
+}
+pub fn wheel_move(value: f64, limit: f64, delta: f64) -> WheelMove {
+    let start = loom_motion::clamped(value, limit);
+    WheelMove {
+        start,
+        settle: value != start,
+        report: loom_motion::clamped(start + delta, limit) != start,
+    }
+}
+pub fn release_bounce(value: f64, limit: f64, velocity: f64) -> f64 {
+    let held = loom_motion::clamped(value, limit);
+    if value != held {
+        held
+    } else if velocity != 0. {
+        f64::INFINITY
+    } else {
+        f64::NAN
+    }
+}
+pub fn bounce_speed(delta: f64, now: f64, last: f64) -> f64 {
+    let dt = if last.is_nan() {
+        1. / 60.
+    } else {
+        (now - last).clamp(1. / 240., 0.1)
+    };
+    -delta / dt
+}
+
+#[cfg(test)]
+mod wheel_action_tests {
+    use super::*;
+    #[test]
+    fn touch_defers_until_frames_and_releases_on_lift() {
+        let motion = |phase: Phase, direct| {
+            WheelPolicy::event(phase.0, 0, true, true, true)
+                .motion(true, false, direct, true, true, true, false, true)
+        };
+        let down = motion(Phase::BEGAN, false);
+        assert!(down.reset && down.defer && down.frames && down.acquire);
+        assert!(!motion(Phase::CHANGED, true).defer);
+        let up = motion(Phase::ENDED, false);
+        assert!(up.release && !up.reset && !up.defer);
+    }
+    #[test]
+    fn wheel_at_an_edge_recovers_before_requesting_the_next_delta() {
+        let step = wheel_move(-15., 80., -1.);
+        assert_eq!(step.start, 0.);
+        assert!(step.settle && !step.report);
+        assert!(wheel_move(-15., 80., 1.).report);
+        assert_eq!(release_bounce(108., 80., 0.), 80.);
+        assert!(release_bounce(60., 80., 0.).is_nan());
+    }
+}
+
+pub fn stretches(edges: ScrollEdges, scroll: bool, offset: f64, delta: f64) -> bool {
+    scroll
+        && (if delta > 0. {
+            offset <= 0.
+        } else {
+            offset >= edges.limit
+        })
+        && stretch::reaches(edges.into(), offset - delta)
+}
+
+use loom_runtime::layout::page::PageLayout;
+
+pub fn pin_survivor(positions: &[f64], grid: bool) -> isize {
+    let mut valid = positions
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, y)| !y.is_nan());
+    let choice = if grid || positions.len() == 1 {
+        valid.next()
+    } else {
+        PageLayout::stable_row(&valid.collect::<Vec<_>>(), &mut Vec::new())
+    };
+    choice.map_or(-1, |(index, _)| index as isize)
+}
+pub fn pin_window(
+    offset: f64,
+    top: f64,
+    rtl: bool,
+    width: f64,
+    height: f64,
+    across: bool,
+) -> ControlRect {
+    let first = (if rtl { -offset } else { offset }) - top;
+    let last = first + if across { width } else { height };
+    ControlRect {
+        x: first,
+        y: last,
+        ..Default::default()
+    }
+}
+
+pub fn stay(
+    plan: Option<&GlidePlan>,
+    from: f64,
+    velocity: f64,
+    top: f64,
+    bottom: f64,
+    height: f64,
+    now: f64,
+) -> f64 {
+    let forward = plan.map_or(velocity >= 0., |p| p.rest() >= p.anchor());
+    let time = |offset: f64| {
+        if let Some(plan) = plan {
+            return plan.time_reaching(offset).max(now);
+        }
+        let distance = if forward {
+            offset - from
+        } else {
+            from - offset
+        };
+        if distance <= 0. {
+            now
+        } else if velocity == 0. {
+            f64::INFINITY
+        } else {
+            now + distance / velocity.abs()
+        }
+    };
+    let above = top - height;
+    let (enters, leaves) = if forward {
+        (time(above), time(bottom))
+    } else {
+        (time(bottom), time(above))
+    };
+    if leaves.is_finite() {
+        leaves - enters
+    } else {
+        f64::INFINITY
+    }
+}
+
+fn crossed(times: &[f64], offsets: &[f64], origin: f64, kinks: &[f64]) -> Option<GlideSamples> {
+    let count = times.len().min(offsets.len());
+    if count > 1_048_576 || kinks.len() > 1_048_576 {
+        return None;
+    }
+    let mut sorted = kinks
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect::<Vec<_>>();
+    sorted.sort_by(f64::total_cmp);
+    let mut result = GlideSamples::default();
+    result.times.reserve(count);
+    result.offsets.reserve(count);
+    for i in 0..count {
+        let track = origin + offsets[i];
+        if i > 0 && !sorted.is_empty() {
+            let prev = origin + offsets[i - 1];
+            let low = sorted.partition_point(|&v| v <= prev.min(track));
+            let high = sorted.partition_point(|&v| v < prev.max(track));
+            if high > low {
+                if high - low + result.times.len() > 1_048_576 {
+                    return None;
+                }
+                for at in low..high {
+                    let kink = sorted[if prev < track {
+                        at
+                    } else {
+                        low + (high - 1 - at)
+                    }];
+                    let p = (kink - prev) / (track - prev);
+                    result
+                        .times
+                        .push(times[i - 1] + (times[i] - times[i - 1]) * p);
+                    result.offsets.push(prev + (track - prev) * p);
+                }
+            }
+        }
+        result.times.push(times[i]);
+        result.offsets.push(track);
+    }
+    Some(result)
+}
+pub fn follow(times: &[f64], offsets: &[f64], origin: f64, kinks: &[f64]) -> LoomBridgeAnswer {
+    keep(
+        |s: &GlideSamples| s.times.len(),
+        || crossed(times, offsets, origin, kinks),
+    )
+}
+pub fn course(id: u64, from: f64, v: f64, top: f64, bottom: f64, height: f64, now: f64) -> f64 {
+    if id == 0 {
+        return stay(None, from, v, top, bottom, height, now);
+    }
+    with::<GlidePlan, _>(id, |plan| {
+        stay(Some(plan), from, v, top, bottom, height, now)
+    })
+    .unwrap_or(f64::INFINITY)
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::*;
+    #[test]
+    fn offset_crossings_follow_backwards_and_forwards_in_order() {
+        let result = crossed(&[1., 2., 3.], &[10., 0., 10.], 5., &[7., 13., 7., 5., 15.]).unwrap();
+        assert_eq!(result.offsets, [15., 13., 7., 7., 5., 7., 7., 13., 15.]);
+        assert_eq!(result.times, [1., 1.2, 1.8, 1.8, 2., 2.2, 2.2, 2.8, 3.]);
+    }
+    #[test]
+    fn order_preserves_the_earliest_surviving_anchor() {
+        assert_eq!(pin_survivor(&[50., f64::NAN, 5., 8., 8.], false), 2);
+        assert_eq!(pin_survivor(&[50., f64::NAN, 5., 8., 8.], true), 0);
+        assert_eq!(pin_survivor(&[f64::NAN], false), -1);
+        assert_eq!(stay(None, 50., -10., 30., 55., 5., 0.), 2.5);
+    }
+}
+
+#[derive(Default, Copy, Clone)]
+#[repr(C)]
+pub struct Slide {
+    pub distance: f64,
+    pub action: u8,
+}
+impl Slide {
+    pub fn step(
+        distance: f64,
+        missing: bool,
+        moved: bool,
+        vertical: bool,
+        bounce: f64,
+        scale: f64,
+    ) -> Self {
+        let invalid = Self {
+            action: 2,
+            ..Self::default()
+        };
+        if missing || !distance.is_finite() {
+            return invalid;
+        }
+        if distance.abs() <= 0.01 {
+            return Self::default();
+        }
+        if moved || !vertical {
+            return invalid;
+        }
+        let distance = if bounce == 0. {
+            distance
+        } else {
+            align_bounce(distance, scale)
+        };
+        Self {
+            distance,
+            action: 1,
+        }
+    }
+}
+pub fn align_bounce(distance: f64, scale: f64) -> f64 {
+    if scale > 0. && scale.is_finite() {
+        (distance * scale).round() / scale
+    } else {
+        distance
+    }
+}
+pub fn slide_delta(
+    current: f64,
+    offset_x: f64,
+    offset_y: f64,
+    horizontal: bool,
+    anchor: f64,
+    top: f64,
+    leading: f64,
+) -> f64 {
+    if anchor.is_finite() {
+        anchor - (top + leading - current)
+    } else {
+        current - if horizontal { offset_x } else { offset_y }
+    }
+}
+pub fn slide_request(distance: f64, bounce: f64) -> f64 {
+    let by = distance - bounce;
+    if by.abs() > 0.01 { by } else { 0. }
+}
+#[cfg(test)]
+mod slide_tests {
+    use super::*;
+    #[test]
+    fn the_page_only_slides_one_vertical_scroller() {
+        assert_eq!(Slide::step(0.01, false, true, false, 0., 2.).action, 0);
+        assert_eq!(Slide::step(0., true, false, true, 0., 2.).action, 2);
+        assert_eq!(Slide::step(1., false, true, true, 0., 2.).action, 2);
+        assert_eq!(Slide::step(1., false, false, false, 0., 2.).action, 2);
+        let step = Slide::step(-1.25, false, false, true, -0.1, 2.);
+        assert_eq!((step.action, step.distance), (1, -1.5));
+        assert_eq!(slide_delta(80., 3., 4., false, 27., 75., 2.), 30.);
+        assert_eq!(slide_delta(80., 3., 4., true, f64::NAN, 0., 0.), 77.);
+        assert_eq!(slide_request(3., 3.005), 0.);
+    }
+}

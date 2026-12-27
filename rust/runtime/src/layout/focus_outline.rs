@@ -2,11 +2,13 @@ use super::{page::PageLayout, style::flag, tree::Kind as Element};
 use crate::controls::{
     field::TextEdit,
     field_display::{ActiveField, Blink, FieldUpdate},
+    pickers::{TimeKey, TimePicker, TimeValue, time_key_name},
 };
 use crate::{
     controls::{focus::Ring, page::ControlPage, widgets::Kind},
     display::{Command, FRAME, Scene, Shell, Step, Stroke},
     identity::InstanceId,
+    model::Value,
     session::Session,
     values::Result,
 };
@@ -23,6 +25,17 @@ pub(crate) enum FocusOutline {
     Field {
         instance: u32,
         active: Box<ActiveField>,
+    },
+    Time {
+        instance: u32,
+        identity: InstanceId,
+        entry: TimePicker,
+    },
+    Code {
+        instance: u32,
+        identity: InstanceId,
+        text: String,
+        caret: usize,
     },
 }
 
@@ -61,6 +74,42 @@ impl PageLayout {
         }
     }
 
+    pub fn time_field(&self, index: u32) -> Option<usize> {
+        match self.outline.as_ref()? {
+            FocusOutline::Time { instance, entry, .. } if *instance == index => entry.focused,
+            _ => None,
+        }
+    }
+
+    pub fn active_code(&self, index: u32) -> Option<(&str, usize)> {
+        match self.outline.as_ref()? {
+            FocusOutline::Code { instance, text, caret, .. } if *instance == index => Some((text, *caret)),
+            _ => None,
+        }
+    }
+
+    pub fn closes_field(&self, controls: &ControlPage, instance: u32) -> bool {
+        controls.targets().get(instance as usize).is_some_and(|target| target.control.disabled)
+            && self.element(instance as usize).is_some_and(|e| {
+                matches!(
+                    self.layout.tree.n(e).kind,
+                    Element::TextField | Element::SearchField | Element::TokenField | Element::TimePicker
+                )
+            })
+    }
+
+    pub fn move_time_field(&mut self, key: &str, busy: bool, enabled: bool) -> bool {
+        let moved = match (&mut self.outline, time_key_name(key, false, busy, enabled)) {
+            (Some(FocusOutline::Time { entry, .. }), TimeKey::Move(right)) => {
+                entry.select(entry.neighbor(right))
+            }
+            _ => false,
+        };
+        if moved {
+            self.redraw();
+        }
+        moved
+    }
     pub fn search_is_open(&self, instance: u32, identity: InstanceId) -> bool {
         self.active_field(instance).is_some() || self.open_searches.contains(&identity)
     }
@@ -203,7 +252,49 @@ impl PageLayout {
             .properties
             .slice(session.properties())
             .ok_or(crate::values::Error::InvalidReference)?;
+        if Element::from_code(node.kind) == Some(Element::TimePicker) {
+            let identity = node.identity;
+            let mut entry = match &self.outline {
+                Some(FocusOutline::Time { identity: held, entry, .. }) if *held == identity => *entry,
+                _ => TimePicker::default(),
+            };
+            let markers = props.iter().rev().find(|p| p.key == 66 && p.action.is_none());
+            entry.show(TimeValue::read(session.values(), markers.map_or(Value::Null, |p| p.value))?);
+            if entry.focused.is_none() {
+                entry.begin(None);
+            }
+            self.set_outline(Some(FocusOutline::Time { instance, identity, entry }));
+            return Ok(());
+        }
         let values = session.values();
+        if Element::from_code(node.kind) == Some(Element::CodeField) {
+            let identity = node.identity;
+            let secret = props.iter().any(|p| p.action.is_none() && p.key == 241 && values.truth(p.value).unwrap_or(true));
+            let update = update.filter(|u| u.identity == identity);
+            let old = match self.outline.as_ref() {
+                Some(FocusOutline::Code { identity: old_id, text, caret, .. }) if *old_id == identity => Some((text.as_str(), *caret)),
+                _ => None,
+            };
+            let text = if let Some(u) = update {
+                u.edit.committed_text().to_owned()
+            } else if secret && let Some((old_text, _)) = old {
+                old_text.to_owned()
+            } else {
+                self.content(session, instance)?.0
+            };
+            let caret = if let Some(u) = update {
+                u.edit.selection().start
+            } else if let Some((old_text, old_caret)) = old && old_text == text {
+                old_caret
+            } else {
+                text.encode_utf16().count()
+            };
+            if self.active_code(instance).is_some_and(|(t, c)| t == text && c == caret) {
+                return Ok(());
+            }
+            self.set_outline(Some(FocusOutline::Code { instance, identity, text, caret }));
+            return Ok(());
+        }
         if !matches!(
             Element::from_code(node.kind),
             Some(Element::TextField | Element::SearchField | Element::TokenField)
@@ -240,7 +331,7 @@ impl PageLayout {
         }
         let string = |key| {
             props.iter().rev().find_map(|p| match p.value {
-                crate::model::Value::String(id) if p.key == key && p.action.is_none() => {
+                Value::String(id) if p.key == key && p.action.is_none() => {
                     values.string(id).ok()
                 }
                 _ => None,

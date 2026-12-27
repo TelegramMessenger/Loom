@@ -19,6 +19,11 @@ Read script.json in array order. Version 1 has a functions array of document fun
 
 Record open after immediate deliveries, then every step. Indices are zero-based. `mock` executes scenario.actions[index], `update` sets scenario.update, `fixture` executes step index in the original test block named by source (including setup in the indexing). `handle` sends source with args null parameters. `scrollIfPresent` moves the first visible scrollable by 240 points. A `hover(x, y)` step in a test block moves the pointer to that point of the page in pixel runs. `frame` advances 1000/60 ms and updates motion and layout. `idle` updates without advancing time. Tests run after scenarios with fresh state. The fixture parser evaluates each assertion. A failed fixture assertion adds an assertion row after that step and a diagnostic on stderr. Replay continues so subsequent states can be compared. The corpus command reports assertion failures separately and returns a failure status for them. Other execution errors end the recording.
 
+A logical replay plan may contain `{"op":"resize","width":160,"height":360}`.
+Both dimensions are finite points in 1…2048. The operation resizes the existing view without advancing the clock, reopening the document, or changing script. The project host header retains the initial size. The binary command argument is a list of two binary64 values; later projections use the new viewport until the next resize or open. An actual size change uses the Rust host presentation path, so document-bound width and height receive the new size in whole points. Repeating the same size does not publish again. Use `project` for checks involving layout-bound state: the standalone `core` command does not present a page. This is a logical proof, not a device pixel capture.
+
+To check a live adaptive layout, build the Swift recorder and Rust proof-session and run `python3 -B rust/runtime-proof/check_resize.py path/to/loom-runtime-record path/to/proof-session`. The test checks all four channels on every frame: adaptive choice and retained state, nested clipping, and viewport-bound slots. Negative controls change one dimension, supply an invalid value, or change its wire type without changing the observations.
+
 ## Transcript
 
 Each UTF-8 row has four fields separated by ASCII TAB and ends with LF. The fields are decimal step (starting at 0 across the whole bundle), element path or section, property, and payload. Compare bytes in order. The last row of each script repeats the last step with fields `- complete t` separated by tabs. Exit status, completion and step count must all agree.
@@ -71,3 +76,13 @@ The Rust benchmark uses five fresh processes for the same prepared chat list. It
 The replay driver starts its Release Swift recorder in `locale` mode on the first unresolved locale query. The process serves batches for the lifetime of the projection. An explicit `--locale-host PATH` or `LOOM_PROOF_LOCALE_HOST` selects another installation of the same service. The host inherits the recorder's locale and time zone.
 
 Each request is one JSON line containing an array of queries. A query is an array beginning with the numeric opcode and followed by its arguments. Strings have an s prefix, signed decimal integers an i prefix and hexadecimal IEEE binary64 bit patterns a d prefix. Record keys, booleans and null use their JSON representations. The reply uses the existing length-prefixed CoreValue encoding. It contains one array of scalar Foundation fields per query, in the same order. The service receives only the arguments supplied by Rust.
+
+## Keys and the focus
+
+`rust/runtime/tests/fixtures/focus-keys.txt` is recorded in the real LoomView of a Mac. The first line is the compiled page of `focus-keys.loom` in hex. After it come the cases, each on a freshly opened page of 400 × 400 points. A line is a step and what follows it, separated by ` | `: the id of the control with the focus, the frame of its ring and the events that the step sent. A dash means none. The steps are `key` with the name of a key, `set` with a state slot and its value, and `width` with the new width of the window.
+
+`FocusRecordingTests` plays the steps in Swift and `focus_keys` plays them in Rust. Both compare every line and count them. Swift opens the page from `focus-keys.loom`, Rust from the first line, so record the file again after every change of the page. A difference that is waiting for its repair stands in `KNOWN` of `focus_keys`, and the test asks to take it out as soon as it is gone. To add a case, write its steps without the results, record the file again and change the numbers in both tests:
+
+    bash Scripts/build-rust.sh
+    LOOM_RECORD=1 swift test --filter FocusRecordingTests
+    cargo test --manifest-path rust/Cargo.toml -p loom-runtime --test focus_keys

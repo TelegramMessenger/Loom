@@ -75,6 +75,37 @@ impl PageLayout {
         (range[0] <= range[1]).then_some((pinned, range))
     }
 
+    pub fn pin_rows(&self, scroll: u32) -> Option<(crate::identity::InstanceId, f64, &super::rows::Rows)> {
+        self.lists.iter().find_map(|&list| {
+            if !self.is_inside(list, scroll) || self.is_left_out(list, true) { return None; }
+            let seen = self.window(list, Size::default())?;
+            let rows = self.layout.tree.rows(list);
+            (seen.scroll == Some(scroll) && !seen.across && seen.length.is_finite() && rows.heights.len() == rows.offsets.len())
+                .then(|| (self.identity(list), super::window::position(&self.layout.tree, scroll) - seen.top, rows))
+        })
+    }
+
+    pub fn visible_rows(&self, scroll: u32, slide: f64) -> Option<(u32, std::ops::Range<usize>)> {
+        self.lists.iter().find_map(|&rows| {
+            if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {
+                return None;
+            }
+            let seen = self.window(rows, Size::default())?;
+            if seen.scroll != Some(scroll) || seen.across || !seen.length.is_finite() {
+                return None;
+            }
+            let table = self.layout.tree.rows(rows);
+            let top = seen.top + slide;
+            let mut first = table.index_at(top)?;
+            let end = table.offsets.partition_point(|&offset| offset < top + seen.length);
+            let height = super::rows::known(*table.heights.get(first)?, table.resolved_estimate());
+            if table.offsets[first] + height <= top {
+                first += 1;
+            }
+            Some((self.node(rows), first.min(end)..end))
+        })
+    }
+
     pub fn row_in_view(&self, scroll: u32) -> Option<(u32, usize, f64)> {
         let lists = || {
             self.lists.iter().filter_map(|&rows| {

@@ -16,6 +16,7 @@ use crate::display::{
 };
 use crate::controls::Point;
 use crate::identity::InstanceId;
+use crate::access::TextLink;
 use crate::model::{Frame, Value};
 use crate::session::{Edit, EvaluatedProperty, HostRows, Instance, Kept, RowFacts, RowInputs, Session};
 use std::collections::hash_map::Entry;
@@ -41,6 +42,7 @@ const SERIES: u16 = 207;
 const CHART_OPTIONS: u16 = 211;
 pub(super) const GLASS_WAVE: u16 = 279;
 const SPANS: u16 = 125;
+const MARKDOWN: u16 = 67;
 const MAX_SPANS: usize = 512;
 const PAINT_ONLY: [u64; 5] = [
     0x6dcffc39c0fe0000,
@@ -136,6 +138,7 @@ pub(super) mod side {
     pub(super) const LEGEND: u16 = 1 << 9;
     pub(super) const REFRESHED: u16 = 1 << 10;
     pub(super) const CHART: u16 = 1 << 11;
+    pub(super) const HIDDEN_WORDS: u16 = 1 << 12;
 }
 
 #[derive(Clone, Copy)]
@@ -217,8 +220,14 @@ pub trait TextHost {
     fn text_link(&mut self, _: TextSpot, _: &Session<'_>) -> Option<String> {
         None
     }
+    fn link_frames(&mut self, _: TextSpot, links: &[TextLink], _: &Session<'_>) -> Vec<Option<Frame>> {
+        vec![None; links.len()]
+    }
     fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
         None
+    }
+    fn text_baseline(&mut self, session: &Session<'_>, instance: u32) -> Option<f64> {
+        self.first_baseline(session.instances().get(instance as usize)?.identity)
     }
     fn field_baseline(&mut self, _: &Session<'_>, _instance: u32, _height: f64) -> Option<f64> {
         None
@@ -243,6 +252,7 @@ pub struct ImageItem<'a> {
 pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
+    pub reduces_transparency: bool,
     pub nearest_rows_only: bool,
     pub(super) overscan: Option<super::overscan::Overscan>,
     pub builds_rows_later: bool,
@@ -290,6 +300,7 @@ pub struct PageLayout {
     pub(crate) text_rolls: crate::display::TextRolls,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
+    pub(crate) partings: crate::display::Partings,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
     pub(crate) animates: bool,
@@ -401,6 +412,7 @@ impl Default for PageLayout {
         Self {
             layout: Layout::default(),
             row_keep: None,
+            reduces_transparency: false,
             overscan: None,
             nearest_rows_only: false,
             builds_rows_later: false,
@@ -446,6 +458,7 @@ impl Default for PageLayout {
             text_rolls: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
+            partings: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
             animates: false,
@@ -556,7 +569,7 @@ pub(super) fn describe(
     let mut tilt = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
-    let mut has_effects = matches!(kind, Kind::PieChart | Kind::ColorPicker | Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::FireTimer | Kind::VoiceBlob | Kind::GlassWave | Kind::Segments);
+    let mut has_effects = matches!(kind, Kind::PieChart | Kind::ColorPicker | Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::FireTimer | Kind::VoiceBlob | Kind::GlassWave | Kind::Segments | Kind::CodeField);
     let mut font = WordHasher::default();
     let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
@@ -817,6 +830,25 @@ fn plain_text_into(values: Values<'_>, value: Value, out: &mut String) -> Result
     Ok(())
 }
 
+fn hides_words(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<bool> {
+    fn hides(values: Values<'_>, spans: Value) -> Result<bool> {
+        Ok(crate::builtins::spans::rich::flags(values, spans)?[1])
+    }
+    if let Some(spans) = last(props, &[SPANS])
+        && hides(values, spans)?
+    {
+        return Ok(true);
+    }
+    let Some(style) = last(props, &[MARKDOWN]) else {
+        return Ok(false);
+    };
+    let (text, spans) = content(values, Kind::Text, props)?;
+    if !text.contains("||") {
+        return Ok(false);
+    }
+    values.with_markdown_runs(style, text, spans, |_, spans, values| hides(values, spans))?
+}
+
 fn last(props: &[EvaluatedProperty], keys: &[u16]) -> Option<Value> {
     props
         .iter()
@@ -905,6 +937,10 @@ impl PageLayout {
         let props = instance.properties.slice(session.properties());
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
         content_into(session.values(), kind, props.ok_or(Error::InvalidReference)?, text)
+    }
+
+    pub(crate) fn dusts_words(&self, e: u32) -> bool {
+        !self.native_loops && self.bound[e as usize].side & side::HIDDEN_WORDS != 0
     }
 
     pub fn indents_from_right(&self, e: u32) -> bool {
@@ -1556,8 +1592,18 @@ impl PageLayout {
 
     pub(super) fn adopt_children(&mut self, e: u32) {
         if self.layout.tree.children(e) != self.children.as_slice() {
+            self.part_children(e);
             self.layout.tree.set_children(e, &self.children);
             self.layout.tree.mark(e, true, ParentChange::None);
+        }
+    }
+
+    pub(super) fn part_children(&mut self, e: u32) {
+        if self.removed.is_empty() || !self.partings.is_watched() || !self.has_exit_styles() {
+            return;
+        }
+        if self.layout.tree.children(e).iter().any(|&child| self.bound[child as usize].instance == u32::MAX) {
+            self.keep_former_children(e);
         }
     }
 
@@ -1568,6 +1614,11 @@ impl PageLayout {
         let has_effects = !self.effects.is_empty();
         let has_row_flights = !self.row_flights.is_empty();
         let has_segment_widths = !self.segment_widths.is_empty();
+        if self.partings.is_watched() && self.has_exit_styles() {
+            for at in 0..self.removed.len() {
+                self.note_way_out(self.removed[at]);
+            }
+        }
         for &e in &self.removed {
             let side = self.bound[e as usize].side;
             if side != 0 {
@@ -1793,6 +1844,9 @@ impl PageLayout {
         } else if side & side::ENTRANCE != 0 {
             self.entrances.style(e, "");
         }
+        if kind == Kind::Text && hides_words(session.values(), props)? != (side & side::HIDDEN_WORDS != 0) {
+            side ^= side::HIDDEN_WORDS;
+        }
         if matches!(kind, Kind::Chart | Kind::ChartPreview | Kind::ChartLegend) {
             self.charts.update(e, kind, session.values(), props);
             side |= side::CHART;
@@ -1903,8 +1957,8 @@ impl PageLayout {
             side |= side::POSE;
             self.poses.insert(e, next_pose)
         };
-        self.bound[e as usize].side = side;
-        let mut spreads = old != (!pose_still).then_some(next_pose);
+        let turned = std::mem::replace(&mut self.bound[e as usize].side, side) ^ side;
+        let mut spreads = turned & side::HIDDEN_WORDS != 0 || old != (!pose_still).then_some(next_pose);
         spreads |= match next.effects {
             Some(effects)
                 if self
@@ -2465,7 +2519,7 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
     }
 
     fn first_baseline(&mut self, _: &Tree, e: u32) -> Option<f64> {
-        self.host.first_baseline(self.identity(e)?)
+        self.host.text_baseline(self.session, self.bound[e as usize].instance)
     }
 
     fn field_baseline(&mut self, _: &Tree, e: u32, height: f64) -> Option<f64> {

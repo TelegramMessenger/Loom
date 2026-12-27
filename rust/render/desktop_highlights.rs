@@ -13,6 +13,7 @@ pub(super) enum Shape {
     Plain,
     Badge,
     Pill,
+    Strike,
 }
 
 pub(super) struct Highlight {
@@ -64,7 +65,7 @@ pub(super) fn paint(
     rows: &[Row],
     metrics: &[(f64, f64)],
     bands: &[Band],
-    fixed_height: Option<f64>,
+    line_height: f64,
     origin_x: f64,
     output: &mut TextOutput<'_>,
 ) -> Result<(), Error> {
@@ -86,6 +87,10 @@ pub(super) fn paint(
             if from >= to {
                 continue;
             }
+            if highlight.shape == Shape::Strike {
+                strike(highlight, block, index, row, from..to, bands[index].origin, index + 1 == rows.len(), output)?;
+                continue;
+            }
             let extent = crate::desktop::text::loom_text_extent(block, index as u32, from, to);
             if extent.right <= extent.left {
                 continue;
@@ -94,6 +99,7 @@ pub(super) fn paint(
             let left = f64::from(extent.left);
             let right = f64::from(extent.right);
             let (frame, radius) = match highlight.shape {
+                Shape::Strike => continue,
                 Shape::Plain => {
                     let leading = if from == start { highlight.padding } else { 0. };
                     let left = origin_x.max(x + left - leading);
@@ -132,9 +138,7 @@ pub(super) fn paint(
                         continue;
                     }
                     let width = (right - left).ceil() + 2. * highlight.padding;
-                    let line_height = fixed_height
-                        .unwrap_or(bands[index].ascent + bands[index].descent)
-                        .floor();
+                    let line_height = line_height.floor();
                     let height = line_height + 5.;
                     let top = y - line_height + 2. * (line_height * 0.12).floor() - 2.;
                     (
@@ -155,6 +159,59 @@ pub(super) fn paint(
                 frame,
                 radius: radius as f32,
                 color: highlight.color,
+                covers_text: false,
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn strike(
+    highlight: &Highlight,
+    block: u32,
+    index: usize,
+    row: &Row,
+    bytes: std::ops::Range<u32>,
+    [x, baseline]: [f64; 2],
+    is_last: bool,
+    output: &mut TextOutput<'_>,
+) -> Result<(), Error> {
+    use crate::desktop::text;
+    let line = index as u32;
+    let at = |byte| f64::from(text::loom_text_x(block, line, byte));
+    let width = f64::from(text::loom_text_line_width(block, line));
+    let parts = match row.cut {
+        Some(cut) => [
+            bytes.start..bytes.end.min(cut.start),
+            bytes.start.max(cut.start + cut.count)..bytes.end,
+        ],
+        None => [bytes, 0..0],
+    };
+    for part in parts.into_iter().filter(|part| part.start < part.end) {
+        let start = at(part.start).floor();
+        let mut end = at(part.end).ceil();
+        if start > 0. && end == 0. && at(row.bytes.start + row.bytes.count) > 0. {
+            end = width.ceil();
+        }
+        if start == 0. && !part.contains(&text::loom_text_byte(block, line, 0.)) {
+            continue;
+        }
+        let (mut left, mut right) = (start.min(end), start.max(end));
+        if is_last && row.cut.is_some() {
+            (left, right) = (left.max(0.), right.min(width));
+        }
+        if left < right {
+            output.background(TextBackground {
+                frame: Frame {
+                    x: x + left,
+                    y: baseline - highlight.ascent / 2.,
+                    width: right - left,
+                    height: 1.,
+                },
+                radius: 0.,
+                color: highlight.color,
+                covers_text: true,
             })?;
         }
     }
@@ -197,14 +254,22 @@ impl Lines<'_> {
         Ok(())
     }
 
-    pub fn link(&self, bytes: TableRange, mut add: impl FnMut(Frame)) -> Result<(), Error> {
+    pub fn link(&self, bytes: TableRange, add: impl FnMut(Frame)) -> Result<(), Error> {
+        self.grown(bytes, LINK_SLOP, add)
+    }
+
+    pub fn text(&self, bytes: TableRange, add: impl FnMut(Frame)) -> Result<(), Error> {
+        self.grown(bytes, 0., add)
+    }
+
+    fn grown(&self, bytes: TableRange, by: f64, mut add: impl FnMut(Frame)) -> Result<(), Error> {
         self.pieces(bytes, |index, x, width| {
             let (ascent, descent) = self.metrics[index];
             add(Frame {
                 x,
-                y: self.bands[index].origin[1] - ascent - LINK_SLOP,
+                y: self.bands[index].origin[1] - ascent - by,
                 width,
-                height: ascent + descent + LINK_SLOP * 2.,
+                height: ascent + descent + by * 2.,
             });
             Ok(())
         })
