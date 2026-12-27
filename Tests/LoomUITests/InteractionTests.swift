@@ -79,9 +79,7 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertEqual(outer.scrollOffset.y, 0)
         XCTAssertGreaterThan(view.absoluteFrame(nested).minY, view.absoluteFrame(outer).maxY)
 
-        let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
-            isARepeat: false, keyCode: 48))
+        let tab = keyPress("\t", 48, in: window.windowNumber)
         view.focus(first)
         view.keyDown(with: tab)
         XCTAssertTrue(view.focused === nested)
@@ -91,9 +89,7 @@ final class InteractionTests: LoomUITestCase {
         XCTAssertTrue(view.absoluteFrame(inner).contains(visible))
         XCTAssertTrue(view.absoluteFrame(outer).contains(visible))
 
-        let previous = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
-            isARepeat: false, keyCode: 48))
+        let previous = keyPress("\t", 48, .shift, in: window.windowNumber)
         view.keyDown(with: previous)
         XCTAssertTrue(view.focused === first)
         XCTAssertEqual(outer.scrollOffset.y, 0)
@@ -250,9 +246,7 @@ final class InteractionTests: LoomUITestCase {
         view.routesKeys = true
         view.focus(try XCTUnwrap(view.element(id: "volume")))
         func press(_ code: UInt16, _ characters: String) throws {
-            view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: code)))
+            view.keyDown(with: keyPress(characters, code, in: window.windowNumber))
             view.updateNow()
         }
         try press(126, "\u{f700}")
@@ -272,9 +266,7 @@ final class InteractionTests: LoomUITestCase {
         defer { window.close() }
         let view = try makeView(volumeSlider, window: window)
         let slider = try XCTUnwrap(view.element(id: "volume"))
-        let right = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}",
-            isARepeat: false, keyCode: 124))
+        let right = keyPress("\u{f703}", 124, in: window.windowNumber)
         view.focus(slider)
         view.keyDown(with: right)
         view.updateNow()
@@ -605,8 +597,7 @@ final class InteractionTests: LoomUITestCase {
         try click(at: CGPoint(x: 95, y: 60))
         XCTAssertTrue(window.firstResponder === view)
         XCTAssertTrue(window.makeFirstResponder(editor))
-        let tab = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+        let tab = keyPress("\t", 48, in: window.windowNumber)
         let queuedTab = try enqueue(tab, mask: .keyDown)
         XCTAssertTrue(window.makeFirstResponder(view))
         view.keyDown(with: queuedTab)

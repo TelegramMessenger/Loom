@@ -338,7 +338,7 @@ final class NativeHostingTests: LoomUITestCase {
         XCTAssertFalse(path.contains(CGPoint(x: 20 - 20 * cos(.pi / 4) - 0.5, y: 20 - 20 * sin(.pi / 4) - 0.5)))
     }
 
-    func testADefaultNativeInAHorizontalScrollIsNotClippedToItsViewportAndKeepsItsClicks() throws {
+    private func makeStrip(clips: Bool) throws -> (LoomView, FlippedContainer, [OverflowNative]) {
         var made: [OverflowNative] = []
         let (view, container) = try host("""
         ZStack(alignment: .topLeading) {
@@ -350,13 +350,18 @@ final class NativeHostingTests: LoomUITestCase {
         }.frame(width: 300, height: 200)
         """) { view in
             view.media = { _, _ in
-                let control = OverflowNative(overflows: false, policy: .view)
+                let control = OverflowNative(overflows: false, policy: .view, clips: clips)
                 made.append(control)
                 return control
             }
         }
         let tiles = made.filter { $0.view.superview != nil }.sorted { $0.view.frame.minX < $1.view.frame.minX }
         XCTAssertGreaterThanOrEqual(tiles.count, 3)
+        return (view, container, tiles)
+    }
+
+    func testADefaultNativeInAHorizontalScrollIsNotClippedToItsViewportAndKeepsItsClicks() throws {
+        let (view, container, tiles) = try makeStrip(clips: false)
         XCTAssertTrue(tiles.allSatisfy { $0.view.layer?.mask == nil }, "without clipsToScrollViewport no native gets a viewport mask")
         let cut = tiles[2]
         XCTAssertEqual(cut.view.frame.minX, 180, accuracy: 0.5)
@@ -366,24 +371,7 @@ final class NativeHostingTests: LoomUITestCase {
     }
 
     func testAnOptedInNativeIsClippedToItsHorizontalScrollViewportAndTakesNoClicksOutsideIt() throws {
-        var made: [OverflowNative] = []
-        let (view, container) = try host("""
-        ZStack(alignment: .topLeading) {
-            ScrollView(.horizontal) {
-                HList(spacing: 0) {
-                    for i in [0, 1, 2, 3] key i { Media("tile").frame(width: 80, height: 60) }
-                }
-            }.frame(width: 200, height: 60).margin(leading: 20, top: 20)
-        }.frame(width: 300, height: 200)
-        """) { view in
-            view.media = { _, _ in
-                let control = OverflowNative(overflows: false, policy: .view, clips: true)
-                made.append(control)
-                return control
-            }
-        }
-        let tiles = made.filter { $0.view.superview != nil }.sorted { $0.view.frame.minX < $1.view.frame.minX }
-        XCTAssertGreaterThanOrEqual(tiles.count, 3)
+        let (view, container, tiles) = try makeStrip(clips: true)
         XCTAssertNil(tiles[0].view.layer?.mask)
         XCTAssertNil(tiles[1].view.layer?.mask)
         let cut = tiles[2]

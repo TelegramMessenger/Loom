@@ -18,11 +18,7 @@ final class ModalPresentationTests: XCTestCase {
         }
 
         func sendEscape() {
-            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) else {
-                XCTFail("Could not create Escape event")
-                return
-            }
-            NSApplication.shared.sendEvent(event)
+            NSApplication.shared.sendEvent(keyPress("\u{1b}", 53, in: windowNumber))
         }
 
         override func sendEvent(_ event: NSEvent) {

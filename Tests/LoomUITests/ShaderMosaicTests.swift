@@ -92,16 +92,7 @@ final class ShaderMosaicTests: XCTestCase {
         func pixels(at time: Float) throws -> [UInt8] {
             let uniforms = LoomShaderState.uniforms(size: CGSize(width: 8, height: 4), scale: 1, time: time, args: shader.args)
             let buffer = try XCTUnwrap(LoomShaderState.encode(queue: queue, pipeline: pipeline, target: target, uniforms: uniforms, texture: content, inputs: shader.inputs?.bindings ?? []))
-            if target.storageMode == .managed {
-                let blit = try XCTUnwrap(buffer.makeBlitCommandEncoder())
-                blit.synchronize(resource: target)
-                blit.endEncoding()
-            }
-            buffer.commit()
-            buffer.waitUntilCompleted()
-            var result = [UInt8](repeating: 0, count: 128)
-            target.getBytes(&result, bytesPerRow: 32, from: MTLRegionMake2D(0, 0, 8, 4), mipmapLevel: 0)
-            return result
+            return readback(target, buffer: buffer)
         }
         let early = try pixels(at: 0.05)
         XCTAssertEqual(Array(early[0..<4]), [0, 0, 255, 255], "the first cell has started")

@@ -87,10 +87,7 @@ final class PagerTests: OneWindowTestCase {
         let view = try make()
         view.runtime.set("page", .int(1))
         view.updateNow()
-        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: try XCTUnwrap(window).windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
-            isARepeat: true, keyCode: 49))
-        view.keyDown(with: event)
+        view.keyDown(with: keyPress(" ", 49, repeats: true, in: try XCTUnwrap(window).windowNumber))
         XCTAssertGreaterThan(try element(view, "p1").scrollOffset.y, 0)
         XCTAssertEqual(try element(view, "p0").scrollOffset.y, 0)
     }
@@ -115,10 +112,7 @@ final class PagerTests: OneWindowTestCase {
         let after = try element(view, "after")
         let pager = try element(view, "pager")
         func key(_ code: UInt16, _ characters: String, flags: NSEvent.ModifierFlags = []) throws {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: code))
-            view.keyDown(with: event)
+            view.keyDown(with: keyPress(characters, code, flags, in: window.windowNumber))
         }
 
         view.focus(before)

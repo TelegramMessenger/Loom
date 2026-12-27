@@ -87,8 +87,7 @@ final class KeyRoutingTests: XCTestCase {
         on key(name) { log.append(name) }
         """)
         view.focus(try XCTUnwrap(view.element(id: "slider")))
-        let right = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-                                                   characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}", isARepeat: false, keyCode: 124))
+        let right = keyPress("\u{f703}", 124)
         view.routeGameKey(right, down: true)
         view.updateNow()
         XCTAssertEqual(slot(view, "v"), .int(1))
@@ -103,8 +102,7 @@ final class KeyRoutingTests: XCTestCase {
         on key(name, mods, repeated) { if repeated { repeats += 1 } else { presses += 1 } }
         """)
         for repeated in [false, true] {
-            let right = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
-                                                       characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}", isARepeat: repeated, keyCode: 124))
+            let right = keyPress("\u{f703}", 124, repeats: repeated)
             view.routeGameKey(right, down: true)
         }
         view.updateNow()
@@ -364,8 +362,7 @@ final class ShortcutKeyRoutingTests: XCTestCase {
 
     func testShortcutNamesComeFromTheKeyEvent() throws {
         func event(_ characters: String, _ flags: NSEvent.ModifierFlags, code: UInt16 = 40) -> NSEvent {
-            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
-                             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+            keyPress(characters, code, flags)
         }
         let deleteToEnd = #selector(NSResponder.deleteToEndOfParagraph(_:))
         XCTAssertEqual(LoomView.fieldKeyName(deleteToEnd, event: event("k", .control)), "k")

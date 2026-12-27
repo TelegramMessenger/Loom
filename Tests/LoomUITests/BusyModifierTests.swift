@@ -21,8 +21,7 @@ final class BusyModifierTests: LoomUITestCase {
     }
 
     private func key(_ view: LoomView, _ characters: String, _ code: UInt16) {
-        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
-        view.keyDown(with: e)
+        view.keyDown(with: keyPress(characters, code, in: view.window?.windowNumber ?? 0))
     }
 
     private let row = """
@@ -285,8 +284,7 @@ final class BusyModifierTests: LoomUITestCase {
         let picker = try XCTUnwrap(view.element(id: "time")?.renderObject as? TimePickerLayer)
         set(view, "pending", .bool(true))
         let press = { (layer: LoomKeyFieldLayer, characters: String, keyCode: UInt16) in
-            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
-            _ = layer.keyDown(event)
+            _ = layer.keyDown(keyPress(characters, keyCode, in: view.window?.windowNumber ?? 0))
         }
         code.focus(2)
         press(code, "5", 23)

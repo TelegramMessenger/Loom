@@ -90,8 +90,7 @@ final class DocumentModalTests: XCTestCase {
     }
 
     private func press(_ code: UInt16, in window: NSWindow) throws {
-        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                                   context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+        let event = keyPress("", code, in: window.windowNumber)
         XCTAssertTrue(event.window === window)
         NSApplication.shared.sendEvent(event)
     }

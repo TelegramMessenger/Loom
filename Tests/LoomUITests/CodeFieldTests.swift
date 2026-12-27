@@ -20,20 +20,6 @@ final class CodeFieldTests: XCTestCase {
         return (window, view)
     }
 
-    func field(_ view: LoomView) throws -> CodeFieldLayer {
-        let e = try XCTUnwrap(view.element(id: "code"))
-        return try XCTUnwrap(e.renderObject as? CodeFieldLayer)
-    }
-
-    func key(_ code: UInt16, _ field: CodeFieldLayer, _ characters: String = "", modifiers: NSEvent.ModifierFlags = []) {
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: field.view?.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
-        field.responder.keyDown(with: event)
-    }
-
-    func digit(_ d: Int, _ field: CodeFieldLayer) {
-        key([29, 18, 19, 20, 21, 23, 22, 26, 28, 25][d], field, "\(d)")
-    }
-
     func kinds(_ view: LoomView) -> [String] {
         guard case let .list(items) = slot(view, "edits") else { return [] }
         return items.map { item in
@@ -53,7 +39,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testCellsUseTheLegacyGeometry() throws {
         let (w, view) = try make(count: 6, code: "12")
-        let f = try field(view)
+        let f = try codeField(view)
         XCTAssertEqual(view.element(id: "code")?.kind, .codeField)
         XCTAssertEqual(f.frame.size, CGSize(width: 300, height: 40))
         let c = cells(f)
@@ -75,7 +61,7 @@ final class CodeFieldTests: XCTestCase {
     func testABoundCodePutsOneDecimalDigitInEachCell() throws {
         let (w, view) = try make(code: "十2345")
         defer { w.close() }
-        let f = try field(view)
+        let f = try codeField(view)
         XCTAssertEqual(f.code, "2345")
         XCTAssertEqual(f.digits, [2, 3, 4, 5, nil])
         f.invoke()
@@ -88,7 +74,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testFocusBordersTheFirstEmptyCellAndLockingClearsIt() throws {
         let (w, view) = try make(code: "12")
-        let f = try field(view)
+        let f = try codeField(view)
         XCTAssertTrue(view.focusField(id: "code"))
         XCTAssertEqual(f.focusedCell, 2)
         let accent = LoomTheme.light.color(nil, default: "accent")
@@ -103,7 +89,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testTypingFillsCellsMovesRightAndSubmitsOnTheLastCell() throws {
         let (w, view) = try make(count: 4)
-        let f = try field(view)
+        let f = try codeField(view)
         XCTAssertTrue(view.focusField(id: "code"))
         digit(1, f)
         XCTAssertEqual(f.focusedCell, 1)
@@ -125,7 +111,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testLastCellMovesToTheFirstEmptyCell() throws {
         let (w, view) = try make(count: 4)
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(3)
         digit(9, f)
         XCTAssertEqual(f.focusedCell, 0)
@@ -135,7 +121,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testDeleteClearsAndMovesLeft() throws {
         let (w, view) = try make(count: 4, code: "123")
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(2)
         key(51, f)
         view.updateNow()
@@ -153,7 +139,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testTabAndArrowsWrapAndTabFromTheLastFullCellSubmits() throws {
         let (w, view) = try make(count: 3, code: "12")
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(0)
         key(123, f)
         XCTAssertEqual(f.focusedCell, 2)
@@ -184,7 +170,7 @@ final class CodeFieldTests: XCTestCase {
     func testShiftTabMovesLeftWithoutSubmitting() throws {
         let (w, view) = try make(count: 4, code: "1234")
         defer { w.close() }
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(3)
         for expected in [2, 1, 0, 3] {
             key(48, f, modifiers: .shift)
@@ -196,7 +182,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testReturnSubmitsOrShakesTheFirstEmptyCell() throws {
         let (w, view) = try make(count: 4, code: "12")
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(0)
         key(36, f)
         XCTAssertEqual(submits(view), [])
@@ -212,7 +198,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testNonDigitShakesTheCell() throws {
         let (w, view) = try make()
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(0)
         key(0, f, "a")
         XCTAssertNotNil(cells(f)[0].animation(forKey: "position"))
@@ -223,7 +209,7 @@ final class CodeFieldTests: XCTestCase {
     func testATypedDigitRisesAndGrowsAndADeletedDigitShrinksAway() throws {
         let (w, view) = try make(count: 4)
         defer { w.close() }
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(0)
         digit(7, f)
         let text = try XCTUnwrap(cells(f)[0].sublayers?.first)
@@ -249,7 +235,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testLockedIgnoresKeys() throws {
         let (w, view) = try make(locked: true)
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(0)
         digit(5, f)
         key(36, f)
@@ -267,7 +253,7 @@ final class CodeFieldTests: XCTestCase {
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
         w.contentView = view
         view.updateNow()
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(0)
         XCTAssertTrue(w.firstResponder === f.responder)
         key(48, f)
@@ -277,7 +263,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testPasteFillsAndSubmitsOnce() throws {
         let (w, view) = try make(count: 5)
-        let f = try field(view)
+        let f = try codeField(view)
         f.focus(0)
         f.insert([1, 2, 3])
         XCTAssertEqual(f.code, "")
@@ -292,7 +278,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testPasteTakesTheCodeFromAMessageWithChineseNumerals() throws {
         let (w, view) = try make(count: 5)
-        let f = try field(view)
+        let f = try codeField(view)
         let saved = NSPasteboard.general.string(forType: .string)
         defer {
             NSPasteboard.general.clearContents()
@@ -308,7 +294,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testTheBindingClearsAndFillsTheCells() throws {
         let (w, view) = try make(count: 4, code: "1234")
-        let f = try field(view)
+        let f = try codeField(view)
         XCTAssertTrue(view.focusField(id: "code"))
         XCTAssertEqual(f.focusedCell, 3)
         view.runtime.set("code", .string(""))
@@ -325,7 +311,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testShakeMovesTheWholeField() throws {
         let (w, view) = try make()
-        let f = try field(view)
+        let f = try codeField(view)
         view.shake(id: "code", silent: false)
         let a = try XCTUnwrap(f.animation(forKey: "position") as? CABasicAnimation)
         XCTAssertEqual(a.duration, 0.04)
@@ -339,7 +325,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testVoiceOverCells() throws {
         let (w, view) = try make(count: 3, code: "7")
-        let f = try field(view)
+        let f = try codeField(view)
         let group = f.accessibilityGroup
         XCTAssertEqual(group.accessibilityLabel(), "Code")
         XCTAssertEqual(group.accessibilityRole(), .group)
@@ -362,7 +348,7 @@ final class CodeFieldTests: XCTestCase {
         let (w, view) = try make(count: 4, code: "12")
         w.setFrameOrigin(NSPoint(x: -10000, y: -10000))
         w.orderFrontRegardless()
-        let f = try field(view)
+        let f = try codeField(view)
         XCTAssertTrue(view.subviews.isEmpty)
         let gap = CGPoint(x: f.cellFrame(0).maxX + 4, y: f.cellFrame(0).midY)
         click(windowPoint(f, gap, view), w)
@@ -383,7 +369,7 @@ final class CodeFieldTests: XCTestCase {
 
     func testTheFocusedCellTakesPasteAndPassesCommandKeysOn() throws {
         let (w, view) = try make(count: 4)
-        let f = try field(view)
+        let f = try codeField(view)
         XCTAssertTrue(view.focusField(id: "code"))
         XCTAssertTrue(f.responder.responds(to: #selector(NSText.paste(_:))))
         XCTAssertTrue(f.responder.nextResponder === view)
@@ -406,7 +392,7 @@ final class CodeFieldTests: XCTestCase {
         let secret = view.secretField("c")
         XCTAssertTrue(secret.isAttached)
         XCTAssertTrue(secret.focus())
-        let f = try field(view)
+        let f = try codeField(view)
         digit(3, f)
         XCTAssertEqual(secret.text, "3")
         view.runtime.set("shown", .bool(false))

@@ -131,8 +131,7 @@ final class DrawerMotionTests: XCTestCase {
         XCTAssertEqual(input.monitors.map(\.kinds), [[.keyDown]])
         let monitor = try XCTUnwrap(input.monitors.first)
         func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = [], in number: Int? = nil) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: number ?? window.windowNumber, context: nil,
-                                           characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            keyPress(characters, code, flags, in: number ?? window.windowNumber)
         }
         XCTAssertTrue(monitor.consumes(try key(0, "a")))
         XCTAssertFalse(monitor.consumes(try key(40, "k", .command)))

@@ -26,8 +26,7 @@ final class TimePickerTests: XCTestCase {
     }
 
     func key(_ code: UInt16, _ picker: TimePickerLayer, modifiers: NSEvent.ModifierFlags = []) {
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: picker.view?.window?.windowNumber ?? 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
-        picker.responder.keyDown(with: event)
+        picker.responder.keyDown(with: keyPress("", code, modifiers, in: picker.view?.window?.windowNumber ?? 0))
     }
 
     func digit(_ d: Int, _ picker: TimePickerLayer) {
@@ -195,7 +194,7 @@ final class TimePickerTests: XCTestCase {
         digit(4, p)
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "seen"), time(1, 4, 3))
-        let shiftTab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift], timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
+        let shiftTab = keyPress("\t", 48, .shift, in: w.windowNumber)
         _ = p.keyDown(shiftTab)
         XCTAssertEqual(p.focusedField, 0)
         _ = p.keyDown(shiftTab)

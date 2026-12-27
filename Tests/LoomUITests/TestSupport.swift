@@ -466,3 +466,34 @@ extension XCTestCase {
         return config
     }
 }
+
+func keyPress(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [], repeats: Bool = false, in window: Int = 0) -> NSEvent {
+    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window, context: nil,
+        characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeats, keyCode: code)!
+}
+
+func codeField(_ view: LoomView) throws -> CodeFieldLayer {
+    try XCTUnwrap(view.element(id: "code")?.renderObject as? CodeFieldLayer)
+}
+
+func key(_ code: UInt16, _ field: CodeFieldLayer, _ characters: String = "", modifiers: NSEvent.ModifierFlags = []) {
+    field.responder.keyDown(with: keyPress(characters, code, modifiers, in: field.view?.window?.windowNumber ?? 0))
+}
+
+func digit(_ d: Int, _ field: CodeFieldLayer) {
+    key([29, 18, 19, 20, 21, 23, 22, 26, 28, 25][d], field, "\(d)")
+}
+
+func readback(_ target: MTLTexture, buffer: MTLCommandBuffer) -> [UInt8] {
+    let width = target.width, height = target.height
+    if target.storageMode == .managed, let blit = buffer.makeBlitCommandEncoder() {
+        blit.synchronize(resource: target)
+        blit.endEncoding()
+    }
+    buffer.commit()
+    buffer.waitUntilCompleted()
+    XCTAssertNil(buffer.error)
+    var out = [UInt8](repeating: 0, count: width * height * 4)
+    target.getBytes(&out, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+    return out
+}

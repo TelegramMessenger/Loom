@@ -444,11 +444,11 @@ final class StepSliderTests: StepSliderTestCase {
     func testArrowKeysStepAFocusedSlider() throws {
         let (view, e, _) = try makeView(value: 1)
         view.focus(e)
-        let right = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124)!
+        let right = keyPress("", 124, in: view.window!.windowNumber)
         view.keyDown(with: right)
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "v"), .int(2))
-        let left = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 123)!
+        let left = keyPress("", 123, in: view.window!.windowNumber)
         view.keyDown(with: left)
         view.keyDown(with: left)
         view.updateNow()

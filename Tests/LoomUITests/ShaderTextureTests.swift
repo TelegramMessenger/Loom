@@ -105,17 +105,7 @@ final class ShaderTextureTests: XCTestCase {
         let uniforms = LoomShaderState.uniforms(size: CGSize(width: 4, height: 4), scale: 1, time: 0, args: shader.args)
         func pixels() throws -> [UInt8] {
             let buffer = try XCTUnwrap(LoomShaderState.encode(queue: queue, pipeline: pipeline, target: target, uniforms: uniforms, texture: nil, inputs: shader.inputs?.bindings ?? []))
-            if target.storageMode == .managed {
-                let blit = try XCTUnwrap(buffer.makeBlitCommandEncoder())
-                blit.synchronize(resource: target)
-                blit.endEncoding()
-            }
-            buffer.commit()
-            buffer.waitUntilCompleted()
-            XCTAssertNil(buffer.error)
-            var result = [UInt8](repeating: 0, count: 64)
-            target.getBytes(&result, bytesPerRow: 16, from: MTLRegionMake2D(0, 0, 4, 4), mipmapLevel: 0)
-            return result
+            return readback(target, buffer: buffer)
         }
         XCTAssertEqual(inputs.bindings.compactMap { $0 }.count, 2)
         let initial = try pixels()
@@ -189,15 +179,7 @@ final class ShaderTextureTests: XCTestCase {
             args[0] = 3
             let uniforms = LoomShaderState.uniforms(size: CGSize(width: 4, height: 4), scale: 1, time: 0, args: args)
             let buffer = try XCTUnwrap(LoomShaderState.encode(queue: queue, pipeline: pipeline, target: target, uniforms: uniforms, texture: nil, inputs: shader.inputs?.bindings ?? []))
-            if target.storageMode == .managed {
-                let blit = try XCTUnwrap(buffer.makeBlitCommandEncoder())
-                blit.synchronize(resource: target)
-                blit.endEncoding()
-            }
-            buffer.commit()
-            buffer.waitUntilCompleted()
-            var pixels = [UInt8](repeating: 0, count: 64)
-            target.getBytes(&pixels, bytesPerRow: 16, from: MTLRegionMake2D(0, 0, 4, 4), mipmapLevel: 0)
+            let pixels = readback(target, buffer: buffer)
             XCTAssertEqual(Set(pixels.enumerated().filter { $0.offset % 4 != 3 }.map(\.element)).count, 1)
             XCTAssertTrue((126...129).contains(pixels[0]))
             view.runtime.set("second", .bool(true))

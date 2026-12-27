@@ -55,16 +55,7 @@ final class ShaderInstanceTests: XCTestCase {
         let buffer = try XCTUnwrap(LoomShaderChain.encode(queue: queue, builtins: nil, target: target, inputs: bindings, steps: []) { b, t in
             LoomShaderChain.drawInstances(b, pipeline, into: t, uniforms: LoomShaderChain.uniforms(size: size, scale: 1, time: 0, args: state.args, contentScale: 1, sourceScale: 1, target: t), data: data, count: instances.count, inputs: bindings)
         })
-        if target.storageMode == .managed, let blit = buffer.makeBlitCommandEncoder() {
-            blit.synchronize(resource: target)
-            blit.endEncoding()
-        }
-        buffer.commit()
-        buffer.waitUntilCompleted()
-        XCTAssertNil(buffer.error)
-        var out = [UInt8](repeating: 0, count: width * height * 4)
-        target.getBytes(&out, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        return out
+        return readback(target, buffer: buffer)
     }
 
     static let placed = ##"""

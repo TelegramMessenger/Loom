@@ -137,7 +137,7 @@ final class DrawerTests: LoomUITestCase {
         let drawer = LoomDrawer(content: try page())
         drawer.present(in: parent)
         func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
-            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: parent.window?.windowNumber ?? 0, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+            keyPress(chars, code, flags, in: parent.window?.windowNumber ?? 0)
         }
         XCTAssertTrue(drawer.consumesKey(key(0, "a")))
         XCTAssertFalse(drawer.consumesKey(key(12, "q", .command)))
@@ -245,9 +245,9 @@ final class DrawerTests: LoomUITestCase {
         let drawer = LoomDrawer(content: try page())
         drawer.present(in: root)
         defer { drawer.removeImmediately() }
-        let plain = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
-        let command = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "k", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
-        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+        let plain = keyPress("a", 0, in: window.windowNumber)
+        let command = keyPress("k", 40, .command, in: window.windowNumber)
+        let escape = keyPress("\u{1B}", 53, in: window.windowNumber)
         NSApp.sendEvent(plain)
         NSApp.sendEvent(command)
         NSApp.sendEvent(escape)

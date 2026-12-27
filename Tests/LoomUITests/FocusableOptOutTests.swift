@@ -16,8 +16,7 @@ final class FocusableOptOutTests: LoomUITestCase {
     }
 
     private func press(_ view: LoomView, _ keyCode: UInt16, _ characters: String) {
-        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)!
-        view.keyDown(with: e)
+        view.keyDown(with: keyPress(characters, keyCode, in: view.window?.windowNumber ?? 0))
     }
 
     private func tab(_ view: LoomView) { press(view, 48, "\t") }

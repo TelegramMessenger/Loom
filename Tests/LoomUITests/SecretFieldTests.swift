@@ -88,20 +88,6 @@ final class SecretFieldTests: LoomUITestCase {
         return (window, view)
     }
 
-    private func codeField(_ view: LoomView) throws -> CodeFieldLayer {
-        let e = try XCTUnwrap(view.element(id: "code"))
-        return try XCTUnwrap(e.renderObject as? CodeFieldLayer)
-    }
-
-    private func key(_ code: UInt16, _ field: CodeFieldLayer, _ characters: String = "") {
-        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: field.view?.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
-        field.responder.keyDown(with: event)
-    }
-
-    private func digit(_ d: Int, _ field: CodeFieldLayer) {
-        key([29, 18, 19, 20, 21, 23, 22, 26, 28, 25][d], field, "\(d)")
-    }
-
     private func edits(_ view: LoomView) -> [[String: Value]] {
         guard case let .list(items)? = view.runtime.value(of: "edits") else { return [] }
         return items.compactMap { item in
@@ -114,13 +100,18 @@ final class SecretFieldTests: LoomUITestCase {
         view.runtime.document.state.map { "\($0.name)=\(String(describing: view.runtime.value(of: $0.name)))" }.joined(separator: "\n")
     }
 
-    func testCodeTypedReachesTheHostWithoutEnteringState() throws {
-        let (w, view) = try make(codeSource, native: false)
+    private func makeSecretCode() throws -> (NSWindow, LoomView, LoomSecretField, CodeFieldLayer) {
+        let (window, view) = try make(codeSource, native: false)
         let secret = LoomSecretField()
-        var received: [String] = []
-        secret.onSubmit = { received.append($0) }
         view.bindSecretField("code", secret)
         let f = try codeField(view)
+        return (window, view, secret, f)
+    }
+
+    func testCodeTypedReachesTheHostWithoutEnteringState() throws {
+        let (w, view, secret, f) = try makeSecretCode()
+        var received: [String] = []
+        secret.onSubmit = { received.append($0) }
         XCTAssertTrue(view.focusField(id: "code"))
         for d in [1, 2, 3] { digit(d, f) }
         XCTAssertEqual(received, [])
@@ -137,12 +128,9 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testTheTypedCodeSurvivesStateUpdatesAndTheHostCanClearAndFillIt() throws {
-        let (w, view) = try make(codeSource, native: false)
-        let secret = LoomSecretField()
+        let (w, view, secret, f) = try makeSecretCode()
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
-        view.bindSecretField("code", secret)
-        let f = try codeField(view)
         XCTAssertTrue(view.focusField(id: "code"))
         digit(7, f)
         digit(8, f)
@@ -165,12 +153,9 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testSubmitWithAShortCodeShakesInsteadOfSubmitting() throws {
-        let (w, view) = try make(codeSource, native: false)
-        let secret = LoomSecretField()
+        let (w, view, secret, f) = try makeSecretCode()
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
-        view.bindSecretField("code", secret)
-        let f = try codeField(view)
         XCTAssertTrue(view.focusField(id: "code"))
         digit(1, f)
         secret.submit()
@@ -183,12 +168,9 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testAPastedCodeSubmitsOnceThroughTheHost() throws {
-        let (w, view) = try make(codeSource, native: false)
-        let secret = LoomSecretField()
+        let (w, view, secret, f) = try makeSecretCode()
         var received: [String] = []
         secret.onSubmit = { received.append($0) }
-        view.bindSecretField("code", secret)
-        let f = try codeField(view)
         f.insert([4, 3, 2, 1])
         XCTAssertEqual(received, ["4321"])
         XCTAssertEqual(edits(view).map { $0["kind"] }, [.string("paste")])
@@ -240,10 +222,7 @@ final class SecretFieldTests: LoomUITestCase {
     }
 
     func testTheHostFocusesTheField() throws {
-        let (w, view) = try make(codeSource, native: false)
-        let secret = LoomSecretField()
-        view.bindSecretField("code", secret)
-        let f = try codeField(view)
+        let (w, view, secret, f) = try makeSecretCode()
         XCTAssertTrue(secret.focus())
         XCTAssertTrue(w.firstResponder === f.responder)
         w.close()

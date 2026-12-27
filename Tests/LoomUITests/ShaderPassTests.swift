@@ -96,20 +96,6 @@ final class ShaderPassTests: XCTestCase {
         return readback(target, buffer: buffer)
     }
 
-    private func readback(_ target: MTLTexture, buffer: MTLCommandBuffer) -> [UInt8] {
-        let width = target.width, height = target.height
-        if target.storageMode == .managed, let blit = buffer.makeBlitCommandEncoder() {
-            blit.synchronize(resource: target)
-            blit.endEncoding()
-        }
-        buffer.commit()
-        buffer.waitUntilCompleted()
-        XCTAssertNil(buffer.error)
-        var out = [UInt8](repeating: 0, count: width * height * 4)
-        target.getBytes(&out, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-        return out
-    }
-
     func testFailedBlurDoesNotCacheAnUnsubmittedSource() throws {
         let shaders = LoomShaders.shared
         guard LoomShaders.isAvailable, let builtins = shaders.passBuiltins else { throw XCTSkip("Metal device and LoomUI shader library required") }

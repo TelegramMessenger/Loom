@@ -94,14 +94,7 @@ final class ShaderGlyphAtlasTests: XCTestCase {
         let buffer = try XCTUnwrap(LoomShaderChain.encode(queue: queue, builtins: nil, target: target, inputs: [atlas], steps: []) { b, t in
             LoomShaderChain.drawInstances(b, pipeline, into: t, uniforms: LoomShaderChain.uniforms(size: size, scale: scale, time: 0, args: state.args, contentScale: scale, sourceScale: scale, target: t), data: data, count: instances.count, inputs: [atlas])
         })
-        if target.storageMode == .managed, let blit = buffer.makeBlitCommandEncoder() {
-            blit.synchronize(resource: target)
-            blit.endEncoding()
-        }
-        buffer.commit()
-        buffer.waitUntilCompleted()
-        var got = [UInt8](repeating: 0, count: width * height * 4)
-        target.getBytes(&got, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        let got = readback(target, buffer: buffer)
 
         let font = LoomTheme.light.font(FontSpec(size: 28, weight: "bold"))
         let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB, bitmapInfo: LoomBitmap.bgra))
