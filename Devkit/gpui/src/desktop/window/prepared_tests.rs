@@ -7,15 +7,14 @@ thread_local! {
     static WHILE_OPEN: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
-extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {
-    WHILE_OPEN.set(platform_windows());
-    loom_host_quit();
-    loom_host_signal();
-}
+extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
 extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
 extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
-extern "C" fn attend() {}
+extern "C" fn attend() {
+    WHILE_OPEN.set(platform_windows());
+    loom_host_quit();
+}
 
 fn platform_windows() -> Vec<usize> {
     let mut found = Vec::new();
@@ -29,6 +28,7 @@ fn platform_windows() -> Vec<usize> {
 }
 
 fn runs() -> bool {
+    loom_host_signal();
     loom_host_run(c"Prepared".into(), 480., 320., frame, mouse, scroll, key)
 }
 
