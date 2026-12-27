@@ -774,7 +774,8 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
 
     private struct Place {
         weak var element: Element?, rows: Element?
-        let instance: Int, offset: CGPoint, row: Row?, count: Int
+        var instance: Int
+        let offset: CGPoint, row: Row?, count: Int
         var isSameList: Bool { rows.map { $0.rowCount == count } ?? false }
         var bounce: CGFloat { element.map { $0.rendered && $0.kind == .scroll ? $0.overscroll : 0 } ?? 0 }
 
@@ -831,6 +832,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         guard e.kind == .textField || e.kind == .searchField, !fieldLayers.isEmpty else { return nil }
         return inputLayer(e)?.owner ?? fieldLayers.values.first { $0.owner?.kind == e.kind && $0.owner?.node == e.node && $0.owner?.locals.elementsEqual(e.locals) == true }?.owner
     }
+    func raisesInput(_ e: Element) -> Bool { inputLayer(e)?.isDescendant(of: display.upperRoot) == true }
     func ownsField(_ key: ObjectIdentifier) -> Bool { fieldLayers[key] != nil || mediaFrames[key] != nil }
     func inputField(id: String) -> Element? { fieldLayers.values.first { ($0.owner?.kind == .textField || $0.owner?.kind == .searchField) && $0.owner?.style.id == id }?.owner }
     func isPinned(_ key: ObjectIdentifier, by pin: Element) -> Bool { mediaPins[key].map { pagePins[$0] === pin } == true }
@@ -887,6 +889,8 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
     private let fieldPlaces = NSHashTable<CALayer>.weakObjects(), looseFields = NSHashTable<Element>.weakObjects()
     private let placedFields = NSMapTable<Element, CALayer>.weakToWeakObjects()
     private let selectionMark = CAShapeLayer()
+    private(set) lazy var scrollBars = LoomRustScrollBars(self, in: view, over: root)
+    private var hasStepped = false
 
     init(_ view: LoomView) {
         self.view = view
@@ -1399,15 +1403,14 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         }
         places.removeAll(keepingCapacity: true); guard !scrolls.isEmpty else { return [] }
         var known = elements ?? scrollElements(), counts: [Int32: Int] = [:]
+        if !adoptOffset, view.rustDeferredLayout { known.merge(pageStrips.mapValues { [$0] }) { built, _ in built } }
         if adoptOffset, view.rustDeferredLayout, !view.runtime.hasPagers, let page {
             for s in scrolls where known[s.node] == nil && view.runtime.document.nodes.indices.contains(Int(s.node)) {
-                let node = view.runtime.document.nodes[Int(s.node)]
-                guard node.kind == .hscroll, let bytes = LoomRustHandle.bytes(LoomRustElement(page.id, UInt32(s.instance))) else { continue }
+                guard case let node = view.runtime.document.nodes[Int(s.node)], node.kind.isScroll, let bytes = LoomRustHandle.bytes(LoomRustElement(page.id, UInt32(s.instance))) else { continue }
                 var reader = LoomRustReader(bytes), style = Style()
-                guard let leaf = reader.readLeaf(into: &style), leaf.kind == .hscroll else { continue }
-                let strip = Element.hostedField(pageStrips[s.node], node: s.node, props: node.props, locals: [], style: style, font: leaf.font, foreground: leaf.foreground, kind: .hscroll)
-                pageStrips[s.node] = strip
-                known[s.node] = [strip]
+                guard let leaf = reader.readLeaf(into: &style), leaf.kind == node.kind else { continue }
+                let strip = Element.hostedField(pageStrips[s.node], node: s.node, props: node.props, locals: [], style: style, font: leaf.font, foreground: leaf.foreground, kind: node.kind)
+                (pageStrips[s.node], known[s.node]) = (strip, [strip])
             }
         }
         if adoptOffset, scrolls.contains(where: { let i = counts[$0.node, default: 0]; counts[$0.node] = i + 1; return i >= (known[$0.node]?.count ?? 0) }) {
@@ -1418,31 +1421,32 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         let deferred = view.rustDeferredLayout
         for scroll in scrolls {
             let index = seen[scroll.node, default: 0]; seen[scroll.node] = index + 1
-            guard let same = known[scroll.node], index < same.count else { continue }
-            let element = same[index]
-            if adoptOffset { element.adoptRustScroll(content: scroll.content, size: scroll.size, offset: scroll.offset) }
+            guard let same = known[scroll.node], index < same.count, case let element = same[index] else { continue }
+            let isBuilt = pageStrips[scroll.node].map { $0 !== element } == true
+            if isBuilt { pageStrips[scroll.node] = nil }
+            if adoptOffset || isBuilt { element.adoptRustScroll(content: scroll.content, size: scroll.size, offset: scroll.offset) }
             let lists = adoptOffset || deferred ? [] : (scroll.row.map { row in view.runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? [])
             let place = Place(element: element, rows: lists.count == 1 ? lists[0] : nil, instance: scroll.instance, offset: scroll.offset, row: scroll.row, count: lists.first?.rowCount ?? 0)
             places.append(place)
-            if !adoptOffset, let request = place.request(deferred: deferred) { result.append(request) }
+            if !adoptOffset, !isBuilt, let request = place.request(deferred: deferred) { result.append(request) }
         }
         return result
     }
 
     private func lostScroll(from places: [Place], to scrolls: [Scroll]) -> Bool {
-        var left: [Int32: Int] = [:]
-        for place in places { if let element = place.element, element.rendered { left[element.node, default: 0] += 1 } }
+        var left = places.reduce(into: [Int32: Int]()) { if let element = $1.element, element.rendered { $0[element.node, default: 0] += 1 } }
         for scroll in scrolls { left[scroll.node]? -= 1 }
-        guard left.contains(where: { $0.value > 0 }) else { return false }
         return places.contains { place in
             guard let element = place.element, left[element.node, default: 0] > 0 else { return false }
+            guard scrolls.contains(where: { $0.node == element.node }) else { element.rendered = false; return element === view.paging.pager }
             return element.kind == .scroll || element === view.paging.pager
         }
     }
 
     func alignSwiftScrolls() -> Bool {
         guard isLive else { return false }
-        var moved = false
+        var moved = false, known: [Int32: [Element]]?
+        if !pageStrips.isEmpty { _ = distances(&known) }
         for var place in places {
             guard let element = place.element, element.rendered else { continue }
             place.rows = place.row.flatMap { row in view.runtime.lazyForEaches.first { $0.node == row.node && $0.verticalListPlace?.scroll === element } }
@@ -1558,6 +1562,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         }
         guard inputsChanged else { return }
         inputsChanged = false
+        if hasUpperPlane { raisePlane() }
         view.syncFields(resizeOnly: true)
     }
 
@@ -1584,7 +1589,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         }
     }
 
-    func isStatic(_ e: Element) -> Bool { places.isEmpty || !view.hostsNativeKinds || !sequence(first: e, next: { $0.parent }).contains { $0.kind.isScroll } }
+    func isStatic(_ e: Element) -> Bool { places.isEmpty || view.rustNativeBlocker == nil || !sequence(first: e, next: { $0.parent }).contains { $0.kind.isScroll } }
     var hasUpperPlane: Bool { display.upperRoot.sublayers?.isEmpty == false }
     func hitsForeground(_ point: CGPoint) -> Bool? {
         guard view.rustDeferredLayout, var reply = answer([.string("foreground"), .double(point.x), .double(point.y)], geometry: true) else { return nil }
@@ -1597,6 +1602,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         return plan
     }
 
+    private func raisePlane() { _ = view.raisedLayerHost(); attach(); view.raiseAboveNatives() }
     private func attach() {
         guard let layer = view.content.superlayer else { return }
         if let raised = view.raisedView, let plane = raised.content.superlayer {
@@ -1940,6 +1946,13 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         for key in moves where selectionMark.animation(forKey: key) == nil { letters.animation(forKey: key).map { selectionMark.add($0, forKey: key) } }
     }
 
+    func isScrolling(_ element: Element) -> Bool { places.contains { $0.element === element } }
+
+    func lastLayer(of element: Element, frame: inout CGRect) -> CALayer? {
+        guard let page, let place = places.first(where: { $0.element === element }) else { return nil }
+        return display.lastLayer(page: page.id, scroll: UInt32(place.instance), viewport: &frame)
+    }
+
     private func detachRoute(_ index: Int) {
         for isForeground in [false, true] { display.root(route: UInt(index), isForeground: isForeground).removeFromSuperlayer() }
         hosted[index].host?.shownBySwift.forEach { $0.opacity = $0.opacityInSwift }
@@ -1982,6 +1995,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         (view.runtime.pageSession as? LoomRustSession)?.stopPageRows()
         showSelection()
         view.placeFocusRing()
+        scrollBars.leave()
     }
 
     private func returnHostedLayers() {
@@ -2081,7 +2095,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             }
             if isLive, view.rustDeferredLayout, pinTable == nil, !view.rowPinFollowers.isEmpty { view.notePinnedRowsRendered() }
             if isLive, view.rustDeferredLayout {
-                if hasUpperPlane { _ = view.raisedLayerHost(); attach(); view.raiseAboveNatives() }
+                if hasUpperPlane { raisePlane() }
                 else if view.raisedView != nil { view.syncRaisedView(animation: 0) }
                 if view.runtime.dropTargets { view.syncDropShield() }
             }
@@ -2098,7 +2112,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
             if sceneTick > 0 { let dt = sceneTick; sceneTick = 0; view.handleTick(dt) }
         }
         let opened = page != nil, start = CACurrentMediaTime()
-        LoomMacDisplay.performFrame { TextRasterizer.shared.beginSync(); self.present(); self.flyScrolls(); self.placeFills(); self.showSelection(); self.view.placeFocusRing(); TextRasterizer.shared.endSync() }
+        LoomMacDisplay.performFrame { TextRasterizer.shared.beginSync(); self.present(); self.flyScrolls(); self.placeFills(); self.showSelection(); self.view.placeFocusRing(); if self.isLive { self.scrollBars.show(afterStep: self.hasStepped); self.hasStepped = false }; TextRasterizer.shared.endSync() }
         if !pendingTextRasters.isEmpty { pendingTextRasters.forEach { $0() }; pendingTextRasters.removeAll() }
         let spent = (CACurrentMediaTime() - start) * 1000
         LoomRustTimes.spent += spent
@@ -2163,15 +2177,24 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         }
         guard loomRustControls ? loom_slide_due(isMoving, deadline, frameTime) : isMoving || (deadline.isFinite && deadline <= frameTime) else { return true }
         self.surface = nextSurface
-        guard step([], []), let page, readMotion() != nil else { return false }
+        guard step([], []), let page, let scrolls = readMotion(), renumber(scrolls) else { return false }
         switch display.present(page: page.id, scale: view.renderer.scale) {
         case .fallback: return false
         case .changed:
-            if let instance, distance != 0, !slide(instance, by: distance) { return false }
+            hasStepped = true
+            if let slid, distance != 0, !slide(slid, by: distance) { return false }
             forgetRemoved(); placeInputs()
         default: break
         }
         schedule(); return true
+    }
+
+    private func renumber(_ scrolls: [Scroll]) -> Bool {
+        guard scrolls.count == places.count, zip(scrolls, places).allSatisfy({ $0.node == $1.element?.node }) else { return places.isEmpty && scrolls.isEmpty }
+        let index = slid.flatMap { slid in places.firstIndex { $0.instance == slid } }
+        for (at, scroll) in scrolls.enumerated() { places[at].instance = scroll.instance }
+        if let index { slid = places[index].instance }
+        return true
     }
 
     private func rounded(_ distance: CGFloat) -> CGFloat { loomRustControls ? loom_slide_align(distance, view.renderer.scale) : (distance * view.renderer.scale).rounded() / view.renderer.scale }
@@ -2533,7 +2556,7 @@ final class LoomRustPage: LoomSegmentsWheelTarget, LoomPageRows {
         let moveRows = prepareMoves()
         switch display.present(page: page.id, scale: view.renderer.scale) {
         case .fallback: return fail("draw", display.fallbackReason)
-        case .changed: forgetRemoved()
+        case .changed: hasStepped = true; forgetRemoved()
         default: break
         }
         moveRows()

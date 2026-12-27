@@ -3986,7 +3986,7 @@ ScrollView { List(spacing: 0) {
     page.show(&mut session, &mut Lines, size).unwrap();
     page.display_at(Stage::at(0.), size, Grid::default(), &mut display);
     let scroll = page.layout.tree.nodes.iter().position(|n| n.kind == Kind::Scroll).unwrap() as u32;
-    assert!(page.scroll_by(scroll, 50.));
+    assert!(page.scroll_by(scroll, 10.));
     for (now, shown) in [(1., true), (2., false), (2.1, false)] {
         session.step(&[Event::Set(SlotId(0), Input::Bool(shown))]).unwrap();
         page.show(&mut session, &mut Lines, size).unwrap();
@@ -3997,6 +3997,71 @@ ScrollView { List(spacing: 0) {
         let row = scene.commands.iter().rposition(|c| matches!(c.step, Step::Fill { color, .. } if (color[1] - 0.8).abs() < 1e-6)).unwrap();
         assert!(row < header, "{now}");
         assert!(scene.exits.samples.iter().all(|sample| sample.before.is_none_or(|before| before > header)), "{now}");
+    }
+}
+
+#[test]
+fn a_view_that_leaves_a_header_whose_row_is_scrolled_away_is_gone_at_once() {
+    use loom_render::hosted_exit::{Exits, MediaFrame};
+    use loom_runtime::{page::{Page, Scroll, Surface}, session::{Event, Input}};
+    let bytes = compiled(r##"
+state shown = true
+ScrollView { List(spacing: 0) {
+    for i in range(50) key i {
+        if i == 0 {
+            HStack(spacing: 0) {
+                if shown {
+                    Rect().fill("#cc6633").frame(width: 20, height: 10).animation(duration: 0.4, curve: "linear").transition(.fade)
+                    Media("cat").frame(width: 20, height: 10).animation(duration: 0.4, curve: "linear").transition(.fade)
+                }
+            }.frame(width: 100, height: 20).background("#003399").sticky()
+        } else {
+            Rect().fill("#33cc66").frame(width: 100, height: 20)
+        }
+    }
+} }.frame(width: 100, height: 100)
+"##);
+    for (before, meanwhile, leaving) in [(0., 0., 1), (19., 0., 1), (20., 0., 0), (50., 0., 0), (0., 20., 0), (50., -50., 1)] {
+        let mut surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 0.5;
+        page.step(&[], &[], surface, &mut Room).unwrap();
+        let instance = page.scroll_instance(None).unwrap();
+        surface.now = 1.;
+        page.step(&[], &[Scroll { instance, distance: before }], surface, &mut Room).unwrap();
+        surface.now = 2.;
+        let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+        let picture = (0..shown.session.instances().len())
+            .find(|&at| shown.layout.element(at).is_some_and(|e| shown.layout.layout.tree.n(e).kind == loom_render::Kind::Media))
+            .unwrap();
+        let (departure, owner_parent) = shown.layout.media_departure(picture).unwrap();
+        assert!(owner_parent.is_some());
+        let mut exits = Exits::default();
+        exits.begin(&shown).unwrap();
+        exits.remember(departure, MediaFrame {
+            element: shown.session.instances()[picture].identity.0,
+            source: "cat".into(),
+            mode: "fill".into(),
+            current: 0xffffffff,
+            width: 20.,
+            height: 10.,
+            picture: None,
+            sinks: false,
+            followers: Vec::new(),
+            owner_parent,
+        }).unwrap();
+        for (now, distance) in [(3., meanwhile), (3.1, 0.)] {
+            surface.now = now;
+            let next = page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[Scroll { instance, distance }], surface, &mut Room).unwrap();
+            assert_eq!(next.display.drawing().unwrap().exits.samples.len(), leaving, "views, {before} and {meanwhile} at {now}");
+            exits.begin(&next).unwrap();
+            let mut pictures = 0;
+            exits.sample(|_, _| {
+                pictures += 1;
+                Ok::<_, ()>(())
+            }).unwrap();
+            assert_eq!(pictures, leaving, "pictures, {before} and {meanwhile} at {now}");
+        }
     }
 }
 
@@ -6076,6 +6141,35 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn a_press_on_a_movable_row_belongs_to_the_row_drag() {
+    use loom_runtime::{
+        controls::Point,
+        page::{Page, Surface},
+    };
+    let rows = |stack: &str, moved: &str| {
+        format!(
+            r##"ScrollView {{ {stack}(spacing: 0) {{ for i in range(40) key i {{ HStack {{ Text("Row") }}.frame(height: 40).fillWidth().background("#111111") }}{moved} }} }}"##
+        )
+    };
+    let surface = Surface {
+        viewport: Size { width: 120., height: 120. },
+        now: 0.,
+        ..Surface::default()
+    };
+    for stack in ["List", "VStack"] {
+        for (moved, belongs) in [(r#".onMove { emit("move", from, to) }"#, true), ("", false)] {
+            let bytes = compiled(&rows(stack, moved));
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            let _ = page.snapshot().unwrap();
+            for point in [Point { x: 10., y: 20. }, Point { x: 100., y: 60. }] {
+                assert_eq!(page.needs_platform_pointer(point, true).unwrap(), belongs, "{stack} {moved}");
+                assert!(!page.needs_platform_pointer(point, false).unwrap(), "{stack} {moved}");
+            }
+        }
+    }
+}
+
+#[test]
 fn cursor_property_aliases_dynamic_updates_and_busy_suppression() {
     use loom_runtime::{
         controls::Point,
@@ -6313,70 +6407,74 @@ VStack(alignment: .leading, spacing: 0) {
     assert_eq!(page.tooltip_at(p_empty).unwrap(), None);
 
     let mut tips = TooltipState::default();
-    let t1 = page.tooltip_target_at(p_first).unwrap();
+    let t1 = page.tooltip_target_at(p_first).unwrap().map(|x| x.0);
     tips.aim(t1, Some(p_first), 0.);
-    tips.advance(0.8, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    tips.advance(0.8);
     assert!(!tips.is_shown());
 
-    tips.advance(1.1, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    tips.advance(1.1);
     assert_eq!(
-        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.0)),
         Some(ShownTooltip { text: "First", at: p_first })
     );
 
     tips.aim(t1, Some(Point { x: 150., y: 40. }), 1.2);
     assert_eq!(
-        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.0)),
         Some(ShownTooltip { text: "First", at: p_first })
     );
 
-    let t2 = page.tooltip_target_at(p_second).unwrap();
+    let t2 = page.tooltip_target_at(p_second).unwrap().map(|x| x.0);
     tips.aim(t2, Some(p_second), 1.3);
     assert_eq!(
-        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.0)),
         Some(ShownTooltip { text: "Second", at: p_second })
     );
 
     tips.dismiss();
     tips.aim(t2, Some(Point { x: 25., y: 70. }), 2.0);
-    tips.advance(4.0, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    tips.advance(4.0);
     assert!(!tips.is_shown());
 
     tips.exit();
-    let t1_again = page.tooltip_target_at(p_first).unwrap();
+    let t1_again = page.tooltip_target_at(p_first).unwrap().map(|x| x.0);
     tips.aim(t1_again, Some(p_first), 4.0);
-    tips.advance(5.1, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    tips.advance(5.1);
     assert!(tips.is_shown());
 
     page.step(&[Event::Set(SlotId(1), Input::Bool(true))], &[], surface, &mut Room)
         .unwrap();
     assert_eq!(page.tooltip_at(p_first).unwrap(), None);
     assert_eq!(
-        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.0)),
         Some(ShownTooltip { text: "First", at: p_first })
     );
 
     page.step(&[Event::Set(SlotId(1), Input::Bool(false))], &[], surface, &mut Room)
         .unwrap();
     assert_eq!(
-        tips.current(|id| page.tooltip_for_identity(id).ok().flatten()),
+        tips.current(|id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.0)),
         Some(ShownTooltip { text: "First", at: p_first })
     );
 
     page.step(&[Event::Set(SlotId(0), Input::Double(100.))], &[], surface, &mut Room)
         .unwrap();
-    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten()), None);
+    tips.follow(|id, at| {
+        let (_, frame) = page.tooltip_for_identity(id).unwrap().unwrap();
+        (frame.y..frame.y + frame.height).contains(&at.y)
+    });
+    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.0)), None);
 
     tips.exit();
     let moved_p = Point { x: 20., y: 120. };
-    let t_moved = page.tooltip_target_at(moved_p).unwrap();
+    let t_moved = page.tooltip_target_at(moved_p).unwrap().map(|x| x.0);
     tips.aim(t_moved, Some(moved_p), 6.0);
-    tips.advance(7.1, |id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.1));
+    tips.advance(7.1);
     assert!(tips.is_shown());
 
     page.step(&[Event::Set(SlotId(2), Input::Bool(true))], &[], surface, &mut Room)
         .unwrap();
-    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten()), None);
+    assert_eq!(tips.current(|id| page.tooltip_for_identity(id).ok().flatten().map(|x| x.0)), None);
 }
 
 #[test]
@@ -6717,6 +6815,73 @@ ZStack(alignment: .topLeading) {
     let grown = |width: f64| Slid { growth: [width, 0.], ..still };
     assert_eq!(slid(2), [still, by(20.), by(40.)]);
     assert_eq!(slid(0), [still, grown(20.), grown(40.)]);
+}
+
+#[test]
+fn the_sides_of_a_border_keep_their_width_while_a_leaving_element_changes_its_size() {
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let (wide, low, both) = ([80, 40], [40, 20], [80, 20]);
+    let wider: &[_] = &[[0., 0., 20., 0.]];
+    for (sides, old, new, clip, time, pieces, expected) in [
+        ("leading: 4, bottom: 6", [40, 40], both, "", 1.5, 1, &[[0., -10., 20., 0.], [0., 0., 0., -10.]][..]),
+        ("leading: 4, bottom: 6", [40, 40], both, ".clip()", 1.5, 2, &[[0., -10., 20., 0.], [0., 0., 0., -10.]]),
+        ("leading: 4", [40, 40], wide, "", 1.5, 1, &[[0.; 4]]),
+        ("trailing: 4", [40, 40], wide, "", 1.5, 1, &[[20., 0., 0., 0.]]),
+        ("top: 6", [40, 40], wide, "", 1.5, 1, wider),
+        ("bottom: 6", [40, 40], wide, "", 1.5, 1, wider),
+        ("leading: 4", [40, 40], low, "", 1.5, 1, &[[0., 0., 0., -10.]]),
+        ("trailing: 4", [40, 40], low, "", 1.5, 1, &[[0., 0., 0., -10.]]),
+        ("top: 6", [40, 40], low, "", 1.5, 1, &[[0.; 4]]),
+        ("bottom: 6", [40, 40], low, "", 1.5, 1, &[[0., -10., 0., 0.]]),
+        ("top: 6, leading: 4", [40, 40], wide, "", 1.5, 1, &[[0., 0., 20., 0.], [0.; 4]]),
+        ("bottom: 6", [40, 6], [40, 40], "", 1.5, 1, &[[0., 17., 0., 0.]]),
+        ("top: 6", [40, 6], [40, 40], "", 1.5, 1, &[[0.; 4]]),
+        ("leading: 4", [4, 40], wide, "", 1.5, 1, &[[0.; 4]]),
+        ("top: 6", [40, 40], [40, 0], "", 2.5, 1, &[[0., 0., 0., -6.]]),
+        ("leading: 4", [40, 40], [0, 40], "", 2.5, 1, &[[0., 0., -4., 0.]]),
+        ("top: 6, bottom: 6", [40, 40], [40, 6], "", 2.5, 1, &[[0.; 4], [0., -28., 0., -6.]]),
+        ("top: 6, bottom: 6", [40, 40], [40, 6], ".clip()", 2.5, 2, &[[0.; 4], [0., -28., 0., -6.]]),
+        ("leading: 4, trailing: 4", [40, 40], [4, 40], "", 2.5, 1, &[[0.; 4], [-32., 0., -4., 0.]]),
+        ("top: 6, bottom: 6, leading: 4", [40, 40], [40, 0], "", 2.5, 1, &[[0., 0., 0., -6.], [0., -34., 0., -6.], [0., -6., 0., -28.]]),
+    ] {
+        let case = format!("{sides} {old:?} {new:?}{clip} at {time}");
+        let source = format!(r##"
+state moved = false
+ZStack(alignment: .topLeading) {{
+    if !moved || moved {{
+        Rect().background("#0000ff").border("#ff0000", {sides}).frame(width: moved ? {} : {}, height: moved ? {} : {}).animation(duration: 1, curve: "linear").transition("fade|fade")
+    }}
+}}.frame(width: 100, height: 60){clip}
+"##, new[0], old[0], new[1], old[1]);
+        let bytes = compiled(&source);
+        let mut surface = Surface { viewport: Size { width: 100., height: 60. }, now: 0., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 1.;
+        let moving = page.step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room).unwrap();
+        let scene = moving.display.drawing().unwrap();
+        let slides = &scene.exits.slides;
+        let red = |at: usize| {
+            matches!(scene.commands[at].step, Step::Fill { color, .. } | Step::Path { fill: Some(color), .. } if color[0] == 1.)
+        };
+        let places = slides.places(scene.exits.sources[0].slides.clone());
+        let slid = |(part, at)| (red(at), slides.at(part, scene.exits.time, time));
+        let (borders, views): (Vec<_>, Vec<_>) = places.map(slid).partition(|&(is_border, _)| is_border);
+        let [x, y] = views[0].1.by;
+        assert_eq!(views[0].1.growth, std::array::from_fn(|at| f64::from(new[at] - old[at]) * f64::min(time - 1., 1.)), "{case}");
+        let sides: Vec<_> = borders.iter().flat_map(|(_, slid)| match slid.sides {
+            Some(sides) => (0..4).filter_map(|side| sides.get(side)).collect(),
+            None => vec![[slid.by[0] - x, slid.by[1] - y, slid.growth[0], slid.growth[1]]],
+        }).collect();
+        assert_eq!((borders.len(), &sides[..]), (pieces, expected), "{case}");
+        for sides in borders.iter().filter_map(|(_, slid)| slid.sides) {
+            assert_eq!(sides.scaled(0.5).get(0), Some(expected[0].map(|change| change / 2.)), "{case}");
+        }
+    }
 }
 
 #[test]
