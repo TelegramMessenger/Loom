@@ -144,13 +144,7 @@ pub(crate) fn call(
                     p.runs.len() as i64
                 }
             }
-            String(id) => {
-                let text = v.string(id)?;
-                match (!text.is_ascii()).then(|| letters::count(text)).flatten() {
-                    Some(count) => count as i64,
-                    None => character_count(text)?,
-                }
-            }
+            String(id) => character_count(v.string(id)?)?,
             _ => list.len() as i64,
         }),
         1 => match a {

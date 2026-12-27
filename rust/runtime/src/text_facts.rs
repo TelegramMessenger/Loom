@@ -1,10 +1,9 @@
 use crate::builtins::{batch::Reply, graphemes::Cluster};
-use crate::letters::{MAX_BYTES, is_single, joins_next};
+use crate::letters::{MAX_BYTES, is_single};
 use crate::model::Value;
 use crate::values::{Error, Result, Values};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::ops::Range;
 
 const ONE_LETTER: u32 = 1 << 31;
 const HOST: Error = Error::Unsupported("Swift grapheme boundaries");
@@ -15,99 +14,40 @@ pub(crate) fn clusters<'a>(
     text: &'a str,
     mut spellings: Option<&mut Spellings<'a>>,
 ) -> Result<Vec<Cluster>> {
-    if text.len() > MAX_BYTES || text.chars().any(joins_next) {
+    if text.len() > MAX_BYTES {
         return Err(HOST);
     }
     let mut result = Vec::with_capacity(text.len());
-    let mut letters = text.char_indices().peekable();
-    let mut start = 0;
-    while let Some((at, letter)) = letters.next() {
-        let end = at + letter.len_utf8();
-        let single = is_single(letter);
-        if letters
-            .peek()
-            .is_some_and(|&(_, next)| !single || !is_single(next))
-        {
-            continue;
-        }
-        if single && start == at {
-            result.push(Cluster {
-                end: end as u32,
-                spelling: ONE_LETTER | letter as u32,
-                whitespace: letter.is_whitespace(),
-            });
-        } else {
-            island(text, start..end, &mut spellings, &mut result)?;
-        }
-        start = end;
+    let mut end = 0;
+    for character in loom_strings::characters(text) {
+        end += character.len() as u32;
+        result.push(Cluster {
+            end,
+            spelling: match spellings.as_deref_mut() {
+                Some(spellings) => spelling(character, spellings),
+                None => 0,
+            },
+            whitespace: character.starts_with(char::is_whitespace),
+        });
     }
     Ok(result)
 }
 
-pub(crate) fn island<'a>(
-    whole: &'a str,
-    place: Range<usize>,
-    spellings: &mut Option<&mut Spellings<'a>>,
-    result: &mut Vec<Cluster>,
-) -> Result<()> {
-    let text = &whole[place.clone()];
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let ranges = loom_text_tools::clusters(&units, 0..units.len());
-    let mut scalars = text.chars();
-    let (mut index, mut end, mut start) = (0, 0, 0);
-    let mut boundary = |end: usize| {
-        if end == start || (text.as_bytes()[end - 1] == 13 && text.as_bytes().get(end) == Some(&10))
-        {
-            return;
-        }
-        let part = &text[start..end];
-        let whitespace = part.chars().next().is_some_and(char::is_whitespace);
-        let spelling = match spellings.as_deref_mut() {
-            Some(spellings) => {
-                let part = loom_strings::canonical(part);
-                let mut letters = part.chars();
-                match (letters.next(), letters.next()) {
-                    (Some(letter), None) => ONE_LETTER | letter as u32,
-                    _ => {
-                        let next = spellings.len() as u32;
-                        *spellings.entry(part).or_insert(next)
-                    }
-                }
-            }
-            None => 0,
-        };
-        result.push(Cluster {
-            end: (place.start + end) as u32,
-            spelling,
-            whitespace,
-        });
-        start = end;
-    };
-    for (range, _) in ranges {
-        if range.start != index || range.end <= index || range.end > units.len() {
-            return Err(HOST);
-        }
-        while index < range.end {
-            let ch = scalars.next().ok_or(HOST)?;
-            let control = ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}');
-            if control || (ch.is_ascii() && index > 0 && units[index - 1] == 0x200d) {
-                boundary(end);
-            }
-            index += ch.len_utf16();
-            end += ch.len_utf8();
-            if control {
-                boundary(end);
-            }
-        }
-        if index != range.end {
-            return Err(HOST);
-        }
-        boundary(end);
+fn one_letter(text: &str) -> Option<char> {
+    let mut letters = text.chars();
+    letters.next().filter(|_| letters.next().is_none())
+}
+
+fn spelling<'a>(character: &'a str, spellings: &mut Spellings<'a>) -> u32 {
+    if let Some(letter) = one_letter(character).filter(|&letter| is_single(letter)) {
+        return ONE_LETTER | letter as u32;
     }
-    if start != text.len() {
-        return Err(HOST);
+    let character = loom_strings::canonical(character);
+    if let Some(letter) = one_letter(&character) {
+        return ONE_LETTER | letter as u32;
     }
-    Ok(())
+    let next = spellings.len() as u32;
+    *spellings.entry(character).or_insert(next)
 }
 
 pub(crate) fn supported(op: u8) -> bool {
@@ -160,13 +100,14 @@ mod tests {
             ("x\u{200d}yx", &[4, 5, 6]),
             ("👨‍👩‍👧🇺🇦é", &[18, 26, 28]),
             ("e\u{301}\u{2028}\u{301}", &[3, 6, 8]),
+            ("น้ำใจ", &[9, 12, 15]),
+            ("\u{600}1 \u{1100}\u{1161}\u{11a8}", &[3, 4, 13]),
+            ("क्षम", &[9, 12]),
         ] {
             let data = clusters(s, None).unwrap();
             assert_eq!(data.iter().map(|c| c.end).collect::<Vec<_>>(), expected);
         }
-        for text in ["\u{f860}test", "\u{600} ", &"é".repeat(MAX_BYTES)] {
-            assert!(matches!(clusters(text, None), Err(HOST)));
-        }
+        assert_eq!(clusters(&"é".repeat(MAX_BYTES), None).err(), Some(HOST));
     }
 
     #[test]

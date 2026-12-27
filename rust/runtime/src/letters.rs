@@ -1,92 +1,48 @@
-use crate::text_facts::clusters;
-use loom_strings::stands_alone;
+use loom_strings::{character_length, characters, splits_between, stands_alone};
 use std::sync::OnceLock;
 
 pub(crate) const MAX_BYTES: usize = 1 << 16;
 const MAX_TRIES: usize = 8;
 
-struct Letters {
-    single: u64,
-    kept: u64,
-}
+static SINGLE: [OnceLock<u64>; 1024] = [const { OnceLock::new() }; 1024];
 
-static LETTERS: [OnceLock<Letters>; 1024] = [const { OnceLock::new() }; 1024];
-
-fn sorted(block: u32) -> Letters {
-    let mut letters = Letters { single: 0, kept: 0 };
-    for place in 0..64 {
-        let value = block * 64 + place;
-        if char::from_u32(value).is_none_or(|c| !stands_alone(c) || joins_next(c)) {
-            continue;
-        }
-        letters.kept |= 1 << place;
-        if value != 13 && loom_text_tools::is_plain(value as u16) {
-            letters.single |= 1 << place;
-        }
-    }
-    letters
-}
-
-pub(crate) fn joins_next(c: char) -> bool {
-    matches!(c as u32,
-        0x600..=0x605 | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 | 0xd4e | 0xf860..=0xf86b
-        | 0x110bd | 0x110cd | 0x111c2..=0x111c3 | 0x113d1 | 0x1193f | 0x11941 | 0x11a84..=0x11a89 | 0x11d46 | 0x11f02)
-}
-
-fn block(c: char) -> Option<&'static Letters> {
-    let block = c as u32 / 64;
-    let letters = LETTERS.get(block as usize)?;
-    Some(letters.get_or_init(|| sorted(block)))
+fn singles(block: u32) -> u64 {
+    let is_single = |c| c != '\r' && stands_alone(c) && splits_between(c, c);
+    let letters = (0..64).map(|place| char::from_u32(block * 64 + place));
+    letters.rev().fold(0, |singles, letter| {
+        singles << 1 | u64::from(letter.is_some_and(is_single))
+    })
 }
 
 pub(crate) fn is_single(c: char) -> bool {
-    block(c).is_some_and(|letters| letters.single >> (c as u32 % 64) & 1 == 1)
+    let block = c as u32 / 64;
+    SINGLE
+        .get(block as usize)
+        .is_some_and(|letters| letters.get_or_init(|| singles(block)) >> (c as u32 % 64) & 1 == 1)
 }
 
 fn single(text: &str) -> bool {
     text.len() <= MAX_BYTES && text.chars().all(is_single)
 }
 
-fn is_kept(c: char) -> bool {
-    match block(c) {
-        Some(letters) => letters.kept >> (c as u32 % 64) & 1 == 1,
-        None => stands_alone(c) && !joins_next(c),
-    }
-}
-
 fn kept(text: &str) -> bool {
-    text.len() <= MAX_BYTES && text.chars().all(is_kept)
+    text.len() <= MAX_BYTES && text.chars().all(stands_alone)
 }
 
-fn is_edge(text: &str, at: usize) -> Option<bool> {
-    let (before, after) = (&text[..at], &text[at..]);
-    let is_before = before.chars().next_back().is_none_or(is_single);
-    let is_after = after.chars().next().is_none_or(is_single);
-    if at == 0 || is_before && is_after {
-        return Some(true);
-    }
-    let island = |letters: &mut dyn Iterator<Item = char>, mut is_last: bool| {
-        let mut length = 0;
-        for c in letters {
-            let is_next = is_single(c);
-            if is_last && is_next {
-                break;
-            }
-            length += c.len_utf8();
-            is_last = is_next;
+fn is_edge(text: &str, at: usize) -> bool {
+    let mut after = text[at..].chars().next();
+    let mut end = at;
+    for before in text[..at].chars().rev() {
+        if after.is_none_or(|after| splits_between(before, after)) {
+            break;
         }
-        length
-    };
-    let from = at - island(&mut before.chars().rev(), is_after);
-    let through = at + island(&mut after.chars(), is_before);
-    let island = &text[from..through];
-    let mut joined = island.split('\u{200d}').skip(1);
-    if joined.any(|rest| rest.starts_with(is_single)) {
-        return None;
+        end -= before.len_utf8();
+        after = Some(before);
     }
-    let found = clusters(island, None).ok()?;
-    let mut ends = found.iter().map(|cluster| from + cluster.end as usize);
-    Some(ends.any(|end| end == at))
+    while end < at {
+        end += character_length(&text[end..]);
+    }
+    end == at
 }
 
 fn length(text: &str) -> usize {
@@ -101,7 +57,7 @@ pub(crate) fn count(text: &str) -> Option<usize> {
     if single(text) {
         return Some(length(text));
     }
-    clusters(text, None).ok().map(|clusters| clusters.len())
+    (text.len() <= MAX_BYTES).then(|| characters(text).count())
 }
 
 fn has_one_spelling(part: &str) -> bool {
@@ -164,7 +120,7 @@ fn place(text: &str, part: &str) -> Option<Option<usize>> {
         let Some(at) = position(&text[from..], part).map(|at| from + at) else {
             return Some(None);
         };
-        if is_edge(text, at)? && is_edge(text, at + part.len())? {
+        if is_edge(text, at) && is_edge(text, at + part.len()) {
             return Some(Some(at));
         }
         from = at + part.chars().next()?.len_utf8();
@@ -215,7 +171,7 @@ pub(crate) fn borders(text: &str, part: &str, is_end: bool) -> Option<bool> {
     if part.is_empty() {
         return Some(true);
     }
-    is_edge(text, edge)
+    Some(is_edge(text, edge))
 }
 
 pub(crate) fn slice(text: &str, from: usize, through: Option<usize>) -> Option<&str> {
@@ -242,15 +198,15 @@ mod tests {
     use crate::builtin_table::call;
     use crate::builtins::batch::{Request, finish};
     use crate::model::Value;
-    use crate::text_facts::{Spellings, clusters, island, reply};
+    use crate::text_facts::reply;
     use crate::values::{Arena, STATE_BYTES, Values};
 
     #[rustfmt::skip]
-    const PIECES: [&str; 46] = [
+    const PIECES: [&str; 51] = [
         "a", "b", "A", "K", " ", " ", "\t", "\n", "\r", "\r\n", ";", "é", "e\u{301}", "\u{301}", "П", "п", "и", "й",
         "и\u{306}", "ё", "Й", "日", "本", "か\u{3099}", "が", "ع", "ا", "آ", "ह\u{93f}", "한", "\u{1112}\u{1161}\u{11ab}",
         "\u{212a}", "\u{37e}", "\u{2028}", "\u{a0}", "\u{ad}", "\u{200d}", "👍", "👍🏽", "👩\u{200d}👧", "🇺🇦", "🇺",
-        "☀\u{fe0f}", "ß", "\u{600}", "\u{f860}",
+        "☀\u{fe0f}", "ß", "\u{600}", "\u{f860}", "क", "\u{94d}", "\u{1100}", "น้ำ", "ำ",
     ];
 
     struct Random(u64);
@@ -276,12 +232,13 @@ mod tests {
         let constants = Constants::default();
         let mut random = Random(0x9e37_79b9_7f4a_7c15);
         for round in 0..40_000 {
-            let pieces = match round % 6 {
+            let pieces = match round % 8 {
                 0 => &PIECES[..],
                 1 => &PIECES[..44],
                 2 => &PIECES[14..31],
                 3 => &PIECES[13..44],
                 4 => &PIECES[..6],
+                5 | 6 => &PIECES[44..],
                 _ => &PIECES[37..43],
             };
             let longest = if round % 7 == 0 { 90 } else { 9 };
@@ -346,19 +303,6 @@ mod tests {
     }
 
     #[test]
-    fn clusters_are_the_same_without_the_plain_letters_between() {
-        let mut random = Random(0x9e37_79b9_7f4a_7c15);
-        for round in 0..40_000 {
-            let source = random.text([9, 60][round % 2], &PIECES[..44]);
-            let (mut names, mut whole) = (Spellings::new(), Vec::new());
-            let known = island(&source, 0..source.len(), &mut Some(&mut names), &mut whole);
-            let mut names = Spellings::new();
-            let found = clusters(&source, Some(&mut names)).map(|found| format!("{found:?}"));
-            assert_eq!(found, known.map(|()| format!("{whole:?}")), "{source:?}");
-        }
-    }
-
-    #[test]
     fn letters_with_one_spelling_are_never_another_spelling() {
         let check = |text: String| {
             let whole = loom_strings::canonical(&text);
@@ -401,7 +345,7 @@ mod tests {
         for (source, is_known) in [
             (long.clone(), true),
             (long + "a", false),
-            ("é\u{600}".to_owned(), false),
+            ("é\u{600}".to_owned(), true),
         ] {
             let mut arena = Arena::default();
             let source = arena.push_text(&source).unwrap();
@@ -419,20 +363,31 @@ mod tests {
     }
 
     #[test]
-    fn unsure_borders_are_not_answered() {
+    fn letters_that_join_answer_like_swift() {
         let constants = Constants::default();
         let mut arena = Arena::default();
-        let source = arena.push_text("\u{600}éAا\u{200d}пп").unwrap();
-        let part = arena.push_text("пп").unwrap();
-        for op in [11, 47] {
-            assert!(call(&constants, &mut arena, op, &[source, part]).is_err());
-        }
-        let source = arena.push_text("é\u{600}").unwrap();
-        let part = arena.push_text("").unwrap();
-        for op in [11, 46, 47] {
-            let found = call(&constants, &mut arena, op, &[source, part]);
-            assert_eq!(found, Ok(Value::Bool(true)));
-        }
+        let mut answer = |op: u8, texts: &[&str]| {
+            let texts = texts.iter().map(|text| arena.push_text(text).unwrap());
+            let args: Vec<Value> = texts.collect();
+            let found = call(&constants, &mut arena, op, &args).unwrap();
+            let values = Values {
+                constants: &constants,
+                arena: &arena,
+            };
+            values.text(found).unwrap()
+        };
+        assert_eq!(answer(0, &["น้ำ"]), "1");
+        assert_eq!(answer(20, &["น้ำz"]), "zน้ำ");
+        assert_eq!(answer(74, &["น้ำใจ", "ใ"]), "1");
+        assert_eq!(answer(11, &["น้ำ", "น้"]), "false");
+        assert_eq!(answer(0, &["\u{600}1\u{600}क"]), "2");
+        assert_eq!(answer(0, &["\u{1000}\u{1039}\u{1000}"]), "2");
+        assert_eq!(answer(0, &["\u{f860}a"]), "2");
+        assert_eq!(answer(0, &["\u{1100}\u{1100}\u{1161}"]), "1");
+        assert_eq!(answer(0, &["क्षत्रिय"]), "3");
+        assert_eq!(answer(11, &["\u{600}éAا\u{200d}пп", "пп"]), "true");
+        assert_eq!(answer(11, &["\u{600}é", "é"]), "false");
+        assert_eq!(answer(47, &["é\u{600}", ""]), "true");
     }
 
     #[test]

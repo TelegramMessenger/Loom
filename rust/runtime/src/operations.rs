@@ -190,10 +190,11 @@ impl Values<'_> {
 }
 
 pub(crate) fn character_count(text: &str) -> Result<i64> {
-    if !text.is_ascii() {
-        return Err(Error::Unsupported("grapheme boundaries"));
+    if text.is_ascii() {
+        return Ok((text.len() - text.matches("\r\n").count()) as i64);
     }
-    Ok((text.len() - text.matches("\r\n").count()) as i64)
+    let count = crate::letters::count(text).ok_or(Error::Unsupported("grapheme boundaries"))?;
+    Ok(count as i64)
 }
 
 pub(crate) fn binary(

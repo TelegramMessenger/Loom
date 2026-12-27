@@ -25,14 +25,7 @@ const SECRET_FIELD: u16 = 241;
 const SECRET_TEXT: u16 = 244;
 
 fn mask(text: &str) -> Result<String> {
-    let count = if let Ok(count) = crate::operations::character_count(text) {
-        count as usize
-    } else {
-        let mut units: Vec<u16> = text.encode_utf16().collect();
-        let count = loom_text_tools::clusters(&units, 0..units.len()).len();
-        units.fill(0);
-        count
-    };
+    let count = loom_strings::characters(text).count();
     if count > crate::values::STRING_BYTES / "•".len() {
         return Err(Error::Limit("field mask"));
     }
@@ -630,6 +623,7 @@ mod tests {
         assert_eq!(mask("").unwrap(), "");
         assert_eq!(mask("x\r\ny").unwrap(), "•••");
         assert_eq!(mask("a\u{301}👨‍👩‍👧字").unwrap(), "•••");
+        assert_eq!(mask("น้ำใจ").unwrap(), "•••");
     }
 
     #[test]
