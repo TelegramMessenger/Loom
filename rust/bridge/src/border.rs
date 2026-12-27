@@ -7,7 +7,8 @@ use crate::{
     charts, clock, find, free,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    physics_2d, pixels, radial, read, regex, shader, spelling, svg, text_tools, tile_gids, wire_bytes,
+    physics_2d, pixels, radial, read, regex, shader, spelling, svg, text_tools, tile_gids,
+    wire_bytes,
 };
 use loom_physics_2d::Kernels;
 use loom_physics_ffi::{
