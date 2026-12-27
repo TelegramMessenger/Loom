@@ -151,7 +151,7 @@ pub struct Sample {
 impl Sample {
     fn painted_at(&self, commands: &[Command]) -> usize {
         let end = || commands.iter().rev().find_map(|command| match command.step {
-            Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_), end }
+            Step::Group { effect: Effect::Clip(_) | Effect::Opacity(_) | Effect::Blur(_) | Effect::Transform(_), end }
                 if Some(command.element) == self.host => Some(end as usize),
             _ => None,
         });
@@ -195,6 +195,7 @@ pub struct ExitGroups {
     taken_parts: Vec<(u64, u32, Option<u32>)>,
     dressed: Vec<u32>,
     dresses: Vec<u32>,
+    turned: Vec<(u32, [f64; 2])>,
     screen: Option<(InstanceId, Size, Grid)>,
     time: f64,
     memory: memory::Memory,
@@ -496,6 +497,7 @@ impl ExitGroups {
         self.trails.clear();
         self.dressed.clear();
         self.dresses.clear();
+        self.turned.clear();
         self.sources.clear();
         self.places = Vec::new();
         self.places_sorted = true;
@@ -508,6 +510,11 @@ impl ExitGroups {
 
     pub(crate) fn dresses(&self, element: u32) -> bool {
         self.dresses.binary_search(&element).is_ok()
+    }
+
+    pub fn turned(&self, element: u32) -> Option<[f64; 2]> {
+        let at = self.turned.binary_search_by_key(&element, |&(turned, _)| turned).ok()?;
+        Some(self.turned[at].1)
     }
 
     pub fn is_open(&self, element: u32) -> bool {
@@ -527,6 +534,7 @@ impl ExitGroups {
         grid: Grid,
         commands: &[Command],
         waves: &[(u32, u64)],
+        turns: &[(usize, [f64; 2])],
         wake: &mut Option<f64>,
     ) {
         self.samples.clear();
@@ -534,6 +542,7 @@ impl ExitGroups {
         self.waves.clear();
         self.trails.clear();
         self.dressed.clear();
+        self.turned.clear();
         let Some(stage) =
             stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
         else {
@@ -707,11 +716,16 @@ impl ExitGroups {
                 };
                 let container = match command.step {
                     Step::Group { effect: Effect::Clip(_), .. } => Some((start + 1, false)),
-                    _ => commands.get(start..at).and_then(dressed).map(|look| {
+                    _ => commands.get(start..at).and_then(dressed).and_then(|look| {
+                        if look.is_turned {
+                            let turn = turns.binary_search_by_key(&start, |&(at, _)| at).ok()?;
+                            let ([x, y], [left, top]) = (page.content_origin(command.element, true), turns[turn].1);
+                            self.turned.push((command.element, [x - left, y - top]));
+                        }
                         if !look.is_clipped {
                             self.dressed.push(command.element);
                         }
-                        (start + look.content, look.is_clear)
+                        Some((start + look.content, look.is_clear))
                     }),
                 };
                 if let Some((content, is_clear)) = container
@@ -810,6 +824,7 @@ impl ExitGroups {
         }
         self.dressed.sort_unstable();
         self.dressed.dedup();
+        self.turned.sort_unstable_by_key(|&(element, _)| element);
         if !self.samples.is_empty() {
             self.places.sort_by_key(|place| place.start);
             self.places_sorted = true;
@@ -948,20 +963,25 @@ fn dressed_around(page: &PageLayout, dressed: &[u32], inner: u32, outer: Option<
 
 struct Look {
     content: usize,
+    is_turned: bool,
     is_clipped: bool,
     is_clear: bool,
 }
 
 fn dressed(steps: &[Command]) -> Option<Look> {
     let first = steps.first()?;
-    let (mut content, mut is_dressed, mut is_clear, mut is_clipped) = (0, false, true, false);
+    let (mut content, mut is_dressed, mut is_turned, mut is_clear, mut is_clipped) = (0, false, false, true, false);
     while !is_clipped
         && let Some(Command { element, step: Step::Group { effect, end }, .. }) = steps.get(content)
         && *element == first.element
         && matches!(first.step, Step::Group { end: last, .. } if last == *end)
     {
         match effect {
-            Effect::Transform(by) if content == 0 && (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) => {}
+            Effect::Transform(by) if content == 0 => {
+                is_turned = (by.a, by.b, by.c, by.d) != (1., 0., 0., 1.);
+                (is_dressed, is_clear) = (is_turned, !is_turned);
+            }
+            Effect::Mix(_) | Effect::Project { .. } if is_turned => return None,
             Effect::Opacity(by) => (is_dressed, is_clear) = (true, is_clear && *by == 1.),
             Effect::Blur(_) => (is_dressed, is_clear) = (true, false),
             Effect::Clip(_) if is_dressed => (is_clipped, is_clear) = (true, false),
@@ -969,7 +989,7 @@ fn dressed(steps: &[Command]) -> Option<Look> {
         }
         content += 1;
     }
-    is_dressed.then_some(Look { content, is_clipped, is_clear })
+    is_dressed.then_some(Look { content, is_turned, is_clipped, is_clear })
 }
 
 fn only_shifts(steps: &[Command]) -> bool {
