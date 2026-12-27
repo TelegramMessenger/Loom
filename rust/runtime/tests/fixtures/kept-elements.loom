@@ -1,7 +1,7 @@
 state people = [
     ["id": 1, "name": "Ann", "level": 1.5, "tags": ["a", "b"], "about": ["city": "Oslo"]],
     ["id": 2, "name": "Bo", "level": 0.0, "tags": [], "about": ["city": "Rome"]],
-    ["id": 3, "name": "Cy", "level": 2.5, "tags": ["c"], "about": ["city": "Lima"]],
+    ["id": 3, "name": "Cy", "level": 0.0, "tags": ["c"], "about": ["city": "Lima"]],
     ["id": 4, "name": "Di", "level": 3.5, "tags": ["a", "d", "e"], "about": nil],
     ["id": 4, "name": "Di again", "level": 3.5, "tags": ["a"], "about": nil]
 ]
@@ -44,6 +44,7 @@ VStack {
             let half = p.level / 2
             HStack {
                 Text("\(p.name) \(half)").frame(width: half * 10)
+                Rect().frame(width: half * 10, height: 1)
                 if p.level > 1 { Text("\(gap)").offset(x: gap).animation(0.3) }
             }
             .onTap { log = slice(log + [i], -4) }
@@ -119,5 +120,5 @@ on limits(n) { limit = n % 4 }
 on swaps(n) { groups = reverse(groups) }
 on ticks(n) { live = live.map(l => ["id": l.id, "at": l.id == n % 3 ? n / 9.0 : l.at]) }
 on copies(n) { people = people.map(p => ["id": p.id, "name": p.name, "level": p.level, "tags": p.tags, "about": p.about]) }
-on signs(n) { people = people.map(p => ["id": p.id, "name": p.name, "level": p.level * -1.0, "tags": p.tags, "about": p.about]) }
+on signs(n) { people = people.map(p => ["id": p.id, "name": p.name, "level": p.id == n % 5 ? p.level * -1.0 : p.level, "tags": p.tags, "about": p.about]) }
 on after(n) { after(0.3) { chosen = n; people = reverse(people) } }
