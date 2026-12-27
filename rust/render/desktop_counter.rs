@@ -30,7 +30,7 @@ struct Counter {
     glyphs: HashMap<String, ShapedText>,
 }
 
-fn property<'a>(request: &TextRequest<'a>, key: u16) -> Value {
+pub(super) fn property<'a>(request: &TextRequest<'a>, key: u16) -> Value {
     request
         .properties
         .iter()
@@ -47,7 +47,7 @@ pub(super) fn is_on(request: &TextRequest<'_>) -> Result<bool, Error> {
     .map_err(|_| Error::Index)
 }
 
-fn single(text: &str, face: Face<'_>, kern: f32) -> Result<ShapedText, Error> {
+pub(super) fn single(text: &str, face: Face<'_>, kern: f32) -> Result<ShapedText, Error> {
     let bytes = TableRange {
         start: 0,
         count: u32::try_from(text.len()).map_err(|_| Error::Limit)?,
@@ -263,7 +263,7 @@ mod tests {
             PageText::default()
                 .prepare_layers(&snapshot, |layer, field, request, output| {
                     let mut theme = snapshot.layout.theme.clone();
-                    let block = super::super::desktop_rows::shape(
+                    let (block, _) = super::super::desktop_rows::shape(
                         &mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., |_| Ok(()), |_, _| Ok(()),
                     )?;
                     let whole = block.handle();

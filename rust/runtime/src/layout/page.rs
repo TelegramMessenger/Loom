@@ -238,6 +238,7 @@ pub struct PageLayout {
     pub(crate) image_fades: crate::display::ImageFades,
     pub(crate) text_morphs: crate::display::TextMorphs,
     pub(crate) text_paths: crate::display::TextPaths,
+    pub(crate) text_rolls: crate::display::TextRolls,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
@@ -324,6 +325,7 @@ impl Default for PageLayout {
             image_fades: Default::default(),
             text_morphs: Default::default(),
             text_paths: Default::default(),
+            text_rolls: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
             pinned: Vec::new(),
@@ -1414,6 +1416,7 @@ impl PageLayout {
                 self.effects.remove(&e);
                 self.text_paths.update(e, None);
             }
+            self.text_rolls.forget(e);
             if has_segment_widths {
                 self.segment_widths.remove(&e);
             }
@@ -1615,6 +1618,7 @@ impl PageLayout {
         }
         if kind == Kind::Text {
             self.text_paths.update(e, next.effects.as_ref().and_then(|fx| fx.text_path.as_deref()));
+            self.text_rolls.update(e, next.effects.as_ref().and_then(|fx| fx.text_roll.as_deref()));
             if next.has_text_morph
                 && matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph")
             {

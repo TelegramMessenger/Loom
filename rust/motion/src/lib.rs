@@ -19,6 +19,7 @@ mod rubber_band;
 mod spring;
 mod swipe;
 mod swipe_layout;
+mod text_roll;
 
 pub use counter_roll::{COUNTER_ROLL, ContentPose, CounterGlyph, CounterLine, CounterRoll};
 pub use counter_text::{CounterMatch, CounterSegment, digit, is_format, is_nondecreasing, numeric_value, segments};
@@ -55,6 +56,7 @@ pub use swipe::{SwipeButton, SwipeGeometry, SwipeMotion, SwipeParameters, SwipeS
 pub use swipe_layout::{
     ButtonFrame, ButtonLabel, SwipeHeader, SwipeIcon, SwipeLayout, SwipeMetrics, icon_plays, icon_plays_in,
 };
+pub use text_roll::RollingDigit;
 
 pub mod directional_slide;
 pub mod effects;
