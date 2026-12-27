@@ -13,7 +13,6 @@ use crate::{
         box_model::Size,
         flights::{Moment, Turn},
         page::{PageLayout, TextHost},
-        tree::Kind,
     },
     model::{SlotId, Trust},
     session::{Event, Input, OpenError, Session},
@@ -265,10 +264,10 @@ impl<'doc> Page<'doc> {
         config: OpenConfig,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
-        use crate::document::shared;
+        use crate::document::{cached, shared};
         catch_unwind(AssertUnwindSafe(|| {
             let session = if trust == Trust::App {
-                let document = shared(bytes, DecodeProfile::Bundled).map_err(OpenError::Decode)?;
+                let document = cached(bytes, DecodeProfile::Bundled).map_err(OpenError::Decode)?;
                 Session::open_with_environment(
                     document,
                     trust,
@@ -312,13 +311,10 @@ impl<'doc> Page<'doc> {
         }
         let mut display = Display::default();
         display.scene_only = config.scene_only;
+        let facts = session.document().facts();
         display.skip_exits = config.skip_exits;
-        display.skip_field_labels = !session.document().tree.nodes.iter().any(|node| {
-            matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
-        });
-        let document = session.document();
-        let reads_media = document.functions.iter().any(|&id| document.constants.string(id) == Some("time.media"))
-            || document.constants.has_string("since");
+        display.skip_field_labels = facts.skip_field_labels;
+        let reads_media = facts.reads_media;
         let mut layout = PageLayout::default();
         if config.native_loops {
             layout.set_native_loops(true);
@@ -405,6 +401,35 @@ impl<'doc> Page<'doc> {
 
     pub fn slide_targets(&mut self) -> Vec<(u32, f64)> {
         self.slides.targets(&mut self.layout)
+    }
+
+    pub fn motion_schedule(&self) -> (bool, f64) {
+        let wake = self.display.drawing().and_then(|s| s.wake);
+        let immediate = self.layout.content_moving()
+            || self.slides.moving()
+            || self.layout.is_moving()
+            || self.layout.awaits_rows()
+            || self.layout.has_entrances()
+            || self.layout.asks_for_more()
+            || self
+                .interaction
+                .as_ref()
+                .is_some_and(|i| i.controls.steps_move(self.surface.now))
+            || self
+                .display
+                .drawing()
+                .is_some_and(|s| s.physics_worlds().is_some())
+            || self.session.has_scene()
+            || wake.is_some_and(|delay| delay <= 0.0);
+        let due = [
+            self.session.next_deadline(),
+            wake.filter(|&delay| delay > 0.0)
+                .map(|delay| self.surface.now + delay),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(f64::INFINITY, f64::min);
+        (immediate, due)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot<'_, 'doc>> {

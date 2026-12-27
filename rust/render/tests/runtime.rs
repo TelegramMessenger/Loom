@@ -2222,6 +2222,33 @@ fn a_spinner_wakes_the_page_only_when_the_display_does_not_turn_it() {
 }
 
 #[test]
+fn a_radial_progress_wakes_the_page_only_when_the_display_does_not_turn_it() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled("VStack { RadialProgress(\"fetching\", progress: 0.4).frame(width: 32, height: 32) Text(\"A\") }");
+    let surface = |now| Surface { viewport: Size { width: 100., height: 100. }, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut Room).unwrap();
+    assert!(page.step(&[], &[], surface(1.2), &mut Room).unwrap().moves_on);
+    page.set_native_loops();
+    page.set_host_insets(Some([1., 0.])).unwrap();
+    assert!(!page.step(&[], &[], surface(1.4), &mut Room).unwrap().moves_on);
+    assert_eq!(page.motion_schedule(), (false, f64::INFINITY));
+    let revision = page.snapshot().unwrap().revision;
+    assert_eq!(page.step(&[], &[], surface(9.), &mut Room).unwrap().revision, revision);
+}
+
+#[test]
+fn delayed_keyframe_wake_reports_its_deadline_instead_of_immediate_motion() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled("VStack { Text(\"A\").keyframes(scale: [1, 1.5, 1], duration: 0.45) }");
+    let surface = |now| Surface { viewport: Size { width: 100., height: 100. }, now, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(10.), &mut Room).unwrap();
+    assert!(page.snapshot().unwrap().moves_on);
+    let (immediate, due) = page.motion_schedule();
+    assert!(!immediate);
+    assert!(due > 10. && due < 10.1);
+}
+
+#[test]
 fn segments_with_glass_keeps_pill_radius_unless_specified() {
     use loom_runtime::display::{Scene, Step};
     let bytes = drawing_document(r#"

@@ -153,7 +153,48 @@ impl Dependencies {
         self.by_slot.iter_mut().for_each(Vec::clear);
         for (index, consumer) in self.consumers.iter().enumerate() {
             for slot in consumer.reads.slots() {
-                self.by_slot[slot.0 as usize].push(index);
+                let slot = slot.0 as usize;
+                if self.by_slot.len() <= slot {
+                    self.by_slot.resize_with(slot + 1, Vec::new);
+                }
+                self.by_slot[slot].push(index);
+            }
+        }
+    }
+
+    pub(crate) fn remap(&mut self, to: impl Fn(usize, u32, usize) -> Option<(u32, usize)>) {
+        if self.consumers.is_empty() {
+            return;
+        }
+        let mut prev = 0;
+        let mut sorted = true;
+        let mut at = 0usize;
+        self.consumers.retain_mut(|consumer| {
+            let index = at;
+            at += 1;
+            if let Some((instance, property)) = to(index, consumer.instance, consumer.property) {
+                if property < prev {
+                    sorted = false;
+                }
+                prev = property;
+                consumer.instance = instance;
+                consumer.property = property;
+                true
+            } else {
+                false
+            }
+        });
+        if !sorted {
+            self.consumers.sort_by_key(|consumer| consumer.property);
+        }
+        self.by_slot.iter_mut().for_each(Vec::clear);
+        for (index, consumer) in self.consumers.iter().enumerate() {
+            for slot in consumer.reads.slots() {
+                let slot = slot.0 as usize;
+                if self.by_slot.len() <= slot {
+                    self.by_slot.resize_with(slot + 1, Vec::new);
+                }
+                self.by_slot[slot].push(index);
             }
         }
     }

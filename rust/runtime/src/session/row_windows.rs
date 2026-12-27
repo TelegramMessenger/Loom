@@ -4,6 +4,9 @@ pub struct Rearranged {
     pub before: u32,
     pub order: Vec<Range<u32>>,
     pub lists: Vec<InstanceId>,
+    pub dirty: Vec<u32>,
+    pub reused_in_fresh: bool,
+    pub from_list_ops: bool,
 }
 
 struct Edit {
@@ -73,12 +76,12 @@ impl Edit {
 }
 
 pub(super) struct Marks {
-    arena: crate::values::ArenaMark,
-    instances: usize,
-    properties: usize,
-    locals: usize,
-    watches: usize,
-    consumers: usize,
+    pub(super) arena: crate::values::ArenaMark,
+    pub(super) instances: usize,
+    pub(super) properties: usize,
+    pub(super) locals: usize,
+    pub(super) watches: usize,
+    pub(super) consumers: usize,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -221,7 +224,8 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
     if buf.slide(prefix_dst, tail, new_len) {
         return;
     }
-    let buf = buf.packed();
+    let (buf, scratch) = buf.packed_with_scratch();
+    scratch.clear();
     let mut left_count = 0;
     let mut dst_after_left = prefix_dst;
     let mut prev_end = 0u32;
@@ -237,9 +241,9 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
     let tail_total = new_len - prefix_dst;
     let saved_tail_len = new_len - dst_after_left;
     if left_count > 0 && saved_tail_len * 2 <= tail_total {
-        let mut saved = Vec::with_capacity(saved_tail_len);
+        scratch.reserve(saved_tail_len);
         for &(start, end) in &tail[left_count..] {
-            saved.extend_from_slice(&buf[start as usize..end as usize]);
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
         let mut dst = prefix_dst;
         for &(start, end) in &tail[..left_count] {
@@ -249,13 +253,14 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
             }
             dst += len;
         }
-        if !saved.is_empty() {
+        if !scratch.is_empty() {
             if new_len > buf.len() {
-                buf.resize(new_len, saved[0]);
+                buf.resize(new_len, scratch[0]);
             }
-            buf[dst_after_left..new_len].copy_from_slice(&saved);
+            buf[dst_after_left..new_len].copy_from_slice(scratch);
         }
         buf.truncate(new_len);
+        scratch.clear();
         return;
     }
 
@@ -283,13 +288,12 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
     if shifted_len > saved_len && shifted_len > 0 {
         let saved_head_len = dst - prefix_dst;
         let saved_back_len = new_len - mid_dst;
-        let mut saved_head = Vec::with_capacity(saved_head_len);
+        scratch.reserve(saved_head_len + saved_back_len);
         for &(start, end) in &tail[..head_end] {
-            saved_head.extend_from_slice(&buf[start as usize..end as usize]);
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
-        let mut saved_back = Vec::with_capacity(saved_back_len);
         for &(start, end) in &tail[mid_end..] {
-            saved_back.extend_from_slice(&buf[start as usize..end as usize]);
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
         if new_len > buf.len() {
             let fill = buf[0];
@@ -303,13 +307,14 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
                 buf.copy_within(start as usize..end as usize, cur_dst);
             }
         }
-        if !saved_head.is_empty() {
-            buf[prefix_dst..dst].copy_from_slice(&saved_head);
+        if saved_head_len > 0 {
+            buf[prefix_dst..dst].copy_from_slice(&scratch[..saved_head_len]);
         }
-        if !saved_back.is_empty() {
-            buf[mid_dst..new_len].copy_from_slice(&saved_back);
+        if saved_back_len > 0 {
+            buf[mid_dst..new_len].copy_from_slice(&scratch[saved_head_len..]);
         }
         buf.truncate(new_len);
+        scratch.clear();
         return;
     }
 
@@ -330,13 +335,12 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
     if left_shifted > tail_total - left_shifted && left_shifted > 0 {
         let saved_head_len = dst - prefix_dst;
         let saved_back_len = new_len - left_dst;
-        let mut saved_head = Vec::with_capacity(saved_head_len);
+        scratch.reserve(saved_head_len + saved_back_len);
         for &(start, end) in &tail[..head_end] {
-            saved_head.extend_from_slice(&buf[start as usize..end as usize]);
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
-        let mut saved_back = Vec::with_capacity(saved_back_len);
         for &(start, end) in &tail[left_end..] {
-            saved_back.extend_from_slice(&buf[start as usize..end as usize]);
+            scratch.extend_from_slice(&buf[start as usize..end as usize]);
         }
         if new_len > buf.len() {
             let fill = buf[0];
@@ -350,25 +354,27 @@ fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_le
             }
             cur_dst += len;
         }
-        if !saved_head.is_empty() {
-            buf[prefix_dst..dst].copy_from_slice(&saved_head);
+        if saved_head_len > 0 {
+            buf[prefix_dst..dst].copy_from_slice(&scratch[..saved_head_len]);
         }
-        if !saved_back.is_empty() {
-            buf[left_dst..new_len].copy_from_slice(&saved_back);
+        if saved_back_len > 0 {
+            buf[left_dst..new_len].copy_from_slice(&scratch[saved_head_len..]);
         }
         buf.truncate(new_len);
+        scratch.clear();
         return;
     }
 
-    let mut tmp = Vec::with_capacity(tail_total);
+    scratch.reserve(tail_total);
     for &(start, end) in tail {
-        tmp.extend_from_slice(&buf[start as usize..end as usize]);
+        scratch.extend_from_slice(&buf[start as usize..end as usize]);
     }
     if new_len > buf.len() {
-        buf.resize(new_len, tmp[0]);
+        buf.resize(new_len, scratch[0]);
     }
-    buf[prefix_dst..new_len].copy_from_slice(&tmp);
+    buf[prefix_dst..new_len].copy_from_slice(scratch);
     buf.truncate(new_len);
+    scratch.clear();
 }
 
 struct RangeMove {
@@ -755,6 +761,9 @@ impl Session<'_> {
                 .filter(|edit| edit.changes())
                 .map(|edit| edit.id)
                 .collect(),
+            dirty: Vec::new(),
+            reused_in_fresh: false,
+            from_list_ops: false,
         };
         if !news.lists.is_empty() {
             let order = ordered(count as u32, &edits, placed);

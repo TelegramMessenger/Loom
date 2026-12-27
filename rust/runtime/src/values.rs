@@ -1389,6 +1389,12 @@ impl Arena {
         self.bytes + ((self.limit() - self.bytes) / 8).min(STATE_BYTES / 16)
     }
 
+    pub(crate) fn is_young_list(&self, range: TableRange, mark: ArenaMark) -> bool {
+        range.start >= DYNAMIC
+            && range.start < LAZY_BASE
+            && (range.start - DYNAMIC) as usize >= mark.items
+    }
+
     pub(crate) fn last_shape(&self) -> Option<TableRange> {
         self.records.last().map(|r| r.0)
     }

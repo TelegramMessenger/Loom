@@ -107,12 +107,6 @@ fn slots(props: &[EvaluatedProperty]) -> [Option<SlotId>; 2] {
     })
 }
 
-pub(super) fn has_target_bindings(properties: &[crate::model::Property]) -> bool {
-    properties
-        .iter()
-        .any(|p| matches!(p.key, SCROLL_BINDING | GEOMETRY_BINDING))
-}
-
 impl PageLayout {
     pub(super) fn follow_targets(
         &mut self,

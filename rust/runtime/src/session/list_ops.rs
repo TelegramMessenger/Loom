@@ -40,6 +40,7 @@ pub(super) enum Extractor {
     Id,
     Identity,
     Constant(Value),
+    LocalField(StringId, ExprId, usize),
     Expression(ExprId, usize),
 }
 
@@ -75,7 +76,22 @@ impl Extractor {
             if bound {
                 return Ok(match props.iter().find(|p| p.key == 40).map(|p| p.value) {
                     Some(PropertyValue::Constant(v)) => Self::Constant(v),
-                    Some(PropertyValue::Expression(e)) => Self::Expression(e, node.locals as usize),
+                    Some(PropertyValue::Expression(e)) => {
+                        let code = doc
+                            .program
+                            .expressions
+                            .get(e.0 as usize)
+                            .and_then(|r| r.slice(&doc.program.instructions))
+                            .ok_or(Error::InvalidReference)?;
+                        match code {
+                            [Instruction::Local(at), Instruction::Field(name)]
+                                if *at == node.locals =>
+                            {
+                                Self::LocalField(*name, e, node.locals as usize)
+                            }
+                            _ => Self::Expression(e, node.locals as usize),
+                        }
+                    }
                     _ => Self::Identity,
                 });
             }
@@ -110,6 +126,19 @@ impl Keys {
             Extractor::Id => turn.values().lookup(row, "id"),
             Extractor::Identity => Ok(row),
             Extractor::Constant(v) => Ok(v),
+            Extractor::LocalField(field, expr, base) => match row {
+                Value::Record(id) => turn
+                    .state
+                    .arena
+                    .lookup_record_field(&turn.doc.constants, id, field),
+                _ => {
+                    self.scope.resize(base, Value::Null);
+                    self.scope
+                        .extend_from_slice(&[row, Value::Int(index as i64)]);
+                    turn.state.reads.clear();
+                    turn.eval(expr, &self.scope)
+                }
+            },
             Extractor::Expression(expr, base) => {
                 self.scope.resize(base, Value::Null);
                 self.scope
@@ -184,6 +213,12 @@ impl Keys {
         }
         Ok(None)
     }
+}
+
+pub(super) fn same_item(values: Values<'_>, a: Value, b: Value) -> Result<bool> {
+    Ok(a == b
+        || (std::mem::discriminant(&a) == std::mem::discriminant(&b)
+            && values.equivalent(a, b)?))
 }
 
 impl Turn<'_, '_> {
