@@ -208,3 +208,16 @@ impl ChartData {
 fn sample(value: f64) -> f64 {
     if value.is_finite() { max(-1e100, min(1e100, value)) } else { 0.0 }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Samples;
+
+    #[test]
+    fn only_a_series_of_several_groups_has_a_list_of_them() {
+        for (length, groups) in [(0, 0), (1, 0), (4_096, 0), (4_097, 2), (8_192, 2), (8_193, 3)] {
+            let samples = Samples::new(vec![1.0; length]);
+            assert_eq!((samples.groups.len(), samples.groups.capacity()), (groups, groups), "{length} values");
+        }
+    }
+}

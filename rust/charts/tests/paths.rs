@@ -146,6 +146,18 @@ fn blocks_answer_as_a_plain_scan_at_every_length() {
 }
 
 #[test]
+fn the_lowest_and_highest_values_are_found_in_later_groups() {
+    let mut values = vec![1.0; 8_193];
+    (values[4_096], values[8_192]) = (-5.0, 9.0);
+    let series = Series::new("", values.clone());
+    assert_eq!(series.min_max(0..8_193), Some((-5.0, 9.0)));
+    assert_eq!(series.min_max(0..8_192), Some((-5.0, 1.0)));
+    assert_eq!(series.min_max(4_097..8_193), Some((1.0, 9.0)));
+    let limits = y_range(&data(&[&values]), ChartKind::Line, &[], Some(&[1.0]), 0..8_193, false);
+    assert_eq!(limits, Ok((Span::new(-5.0, 9.0), None)));
+}
+
+#[test]
 fn an_index_that_stops_swift_is_an_error() {
     assert_eq!(zoom_window(29, 30), Ok(23..30));
     assert_eq!(zoom_window(i64::MIN, 30), Err(Error::OutOfRange));
