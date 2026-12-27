@@ -1,4 +1,5 @@
 use super::*;
+use std::ops::{Add, Mul, Shr, Sub};
 
 const ZIG: [usize; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
@@ -237,17 +238,27 @@ struct Plane {
     coeff: Vec<[i16; 64]>,
     samples: Vec<u8>,
 }
-fn turn([a, b, c, d, e, f, g, h]: [i64; 8], shift: usize) -> [i64; 8] {
-    let x = (a + e) * 8192;
-    let y = (a - e) * 8192;
-    let z = c * 4433 - g * 10704;
-    let w = c * 10703 + g * 4433;
-    let near = (h + d) * (-6436) + (f + b) * 9633;
-    let far = (h + d) * 9633 + (f + b) * 6437;
-    let p = near - 4927 * h - 7373 * b;
-    let q = far - 4176 * f - 20995 * d;
-    let r = near + 4177 * d - 20995 * f;
-    let s = far + 4926 * b - 7373 * h;
+fn turn<T>([a, b, c, d, e, f, g, h]: [T; 8], shift: usize) -> [T; 8]
+where
+    T: Copy
+        + From<i32>
+        + Add<Output = T>
+        + Sub<Output = T>
+        + Mul<Output = T>
+        + Shr<usize, Output = T>,
+{
+    let k = T::from;
+    let x = (a + e) * k(8192);
+    let y = (a - e) * k(8192);
+    let z = c * k(4433) - g * k(10704);
+    let w = c * k(10703) + g * k(4433);
+    let near = (h + d) * k(-6436) + (f + b) * k(9633);
+    let far = (h + d) * k(9633) + (f + b) * k(6437);
+    let p = near - k(4927) * h - k(7373) * b;
+    let q = far - k(4176) * f - k(20995) * d;
+    let r = near + k(4177) * d - k(20995) * f;
+    let s = far + k(4926) * b - k(7373) * h;
+    let round = k(1 << (shift - 1));
     [
         x + w + s,
         y + z + r,
@@ -258,8 +269,50 @@ fn turn([a, b, c, d, e, f, g, h]: [i64; 8], shift: usize) -> [i64; 8] {
         y + z - r,
         x + w - s,
     ]
-    .map(|v| (v + (1 << (shift - 1))) >> shift)
+    .map(|v| (v + round) >> shift)
 }
+const NARROW: u32 = 20_000;
+
+type Lanes = [[i32; 8]; 8];
+
+#[inline(always)]
+fn turn_lanes(input: &Lanes, shift: usize) -> Lanes {
+    let mut out = [[0; 8]; 8];
+    for lane in 0..8 {
+        let column = turn(std::array::from_fn(|index| input[index][lane]), shift);
+        for (out, value) in out.iter_mut().zip(column) {
+            out[lane] = value
+        }
+    }
+    out
+}
+
+#[inline(always)]
+fn transposed(input: &Lanes) -> Lanes {
+    std::array::from_fn(|row| std::array::from_fn(|column| input[column][row]))
+}
+
+fn narrow(values: &[i16; 64], q: &[i64; 64]) -> Option<Lanes> {
+    let mut input = [[0; 8]; 8];
+    let mut wide = false;
+    for ((value, &coefficient), &step) in input.as_flattened_mut().iter_mut().zip(values).zip(q) {
+        *value = i32::from(coefficient).wrapping_mul(step as i32);
+        wide |= value.unsigned_abs() > NARROW;
+    }
+    if wide {
+        return None;
+    }
+    let first = turn_lanes(&input, 11);
+    if first
+        .as_flattened()
+        .iter()
+        .any(|v| v.unsigned_abs() > NARROW)
+    {
+        return None;
+    }
+    Some(transposed(&turn_lanes(&transposed(&first), 18)))
+}
+
 impl Plane {
     fn draw(&mut self, values: &[i16; 64], block: usize) -> Option<()> {
         let q = self.table.as_ref()?;
@@ -271,6 +324,13 @@ impl Plane {
             for y in 0..8 {
                 let i = start + y * stride;
                 self.samples[i..i + 8].fill(dc)
+            }
+            return Some(());
+        }
+        if let Some(rows) = narrow(values, q) {
+            for (y, row) in rows.iter().enumerate() {
+                let i = start + y * stride;
+                self.samples[i..i + 8].copy_from_slice(&row.map(|v| (128 + v).clamp(0, 255) as u8))
             }
             return Some(());
         }
@@ -290,41 +350,62 @@ impl Plane {
         }
         Some(())
     }
-    fn sample(&self, x: usize, y: usize, across: usize, down: usize) -> i32 {
-        let ix = x / across;
+    fn line(&self, y: usize, across: usize, down: usize, sums: &mut Vec<u16>, out: &mut [u8]) {
+        let stride = self.cols * 8;
         let iy = y / down;
-        let near = iy * self.cols * 8;
-        let other = if y % 2 == 0 {
+        let near = iy * stride;
+        let other = if y.is_multiple_of(2) {
             iy.saturating_sub(1)
         } else {
             (iy + 1).min(self.height - 1)
-        } * self.cols
-            * 8;
-        let value = |i: usize| {
-            let v = i32::from(self.samples[near + i]);
-            if down == 2 {
-                3 * v + i32::from(self.samples[other + i])
+        } * stride;
+        let smooth = across == 2 && down <= 2 && self.w > 2;
+        if !smooth && !(across == 1 && down == 2) {
+            let near = &self.samples[near..][..stride];
+            if across == 1 {
+                out.copy_from_slice(&near[..out.len()]);
             } else {
-                v
+                for (run, &value) in out.chunks_mut(across).zip(near) {
+                    run.fill(value)
+                }
             }
-        };
-        if across == 2 && down <= 2 && self.w > 2 {
-            let odd = x % 2 != 0;
-            let next = if odd {
-                (ix + 1).min(self.w - 1)
-            } else {
-                ix.saturating_sub(1)
-            };
-            let v = 3 * value(ix) + value(next);
-            if down == 1 {
-                (v + 1 + i32::from(odd)) >> 2
-            } else {
-                (v + 8 - i32::from(odd)) >> 4
-            }
-        } else if across == 1 && down == 2 {
-            (value(ix) + 1 + (y % 2) as i32) >> 2
+            return;
+        }
+        let count = if smooth { self.w } else { out.len() };
+        let near = &self.samples[near..][..count];
+        sums.clear();
+        sums.push(0);
+        if down == 2 {
+            let other = &self.samples[other..][..count];
+            sums.extend(
+                near.iter()
+                    .zip(other)
+                    .map(|(&a, &b)| 3 * u16::from(a) + u16::from(b)),
+            );
         } else {
-            i32::from(self.samples[near + ix])
+            sums.extend(near.iter().map(|&a| u16::from(a)));
+        }
+        if !smooth {
+            let bias = 1 + (y % 2) as u16;
+            for (out, &value) in out.iter_mut().zip(&sums[1..]) {
+                *out = ((value + bias) >> 2) as u8
+            }
+            return;
+        }
+        sums[0] = sums[1];
+        sums.push(sums[count]);
+        let (even, odd, shift) = if down == 1 { (1, 2, 2) } else { (8, 7, 4) };
+        let (pairs, rest) = out.as_chunks_mut::<2>();
+        let neighbours = sums.iter().zip(&sums[1..]).zip(&sums[2..]);
+        for (pair, ((&before, &here), &after)) in pairs.iter_mut().zip(neighbours) {
+            *pair = [
+                ((3 * here + before + even) >> shift) as u8,
+                ((3 * here + after + odd) >> shift) as u8,
+            ]
+        }
+        if let [last] = rest {
+            let ix = pairs.len();
+            *last = ((3 * sums[ix + 1] + sums[ix] + even) >> shift) as u8
         }
     }
 }
@@ -524,6 +605,43 @@ impl<'a> Decoder<'a> {
         Some(())
     }
 }
+const RUN: usize = 16;
+
+#[inline(always)]
+fn color(level: u8, blue: u8, red: u8) -> [u8; 4] {
+    let rounded = |v: i32| (v + 32768) >> 16;
+    let level = i32::from(level);
+    let b = i32::from(blue) - 128;
+    let r = i32::from(red) - 128;
+    let [r, g, b] = [
+        level + r + rounded(r * 26345),
+        level - r + rounded(r * 18734 - b * 22554),
+        level + 2 * b - rounded(b * 14942 - 1),
+    ]
+    .map(|v| v.clamp(0, 255) as u8);
+    [r, g, b, 255]
+}
+
+fn colors(pixels: &mut [[u8; 4]], level: &[u8], blue: &[u8], red: &[u8]) {
+    let (runs, rest) = pixels.as_chunks_mut::<RUN>();
+    let (levels, levels_rest) = level.as_chunks::<RUN>();
+    let (blues, blues_rest) = blue.as_chunks::<RUN>();
+    let (reds, reds_rest) = red.as_chunks::<RUN>();
+    for (((run, level), blue), red) in runs.iter_mut().zip(levels).zip(blues).zip(reds) {
+        for index in 0..RUN {
+            run[index] = color(level[index], blue[index], red[index]);
+        }
+    }
+    for (((pixel, &level), &blue), &red) in rest
+        .iter_mut()
+        .zip(levels_rest)
+        .zip(blues_rest)
+        .zip(reds_rest)
+    {
+        *pixel = color(level, blue, red);
+    }
+}
+
 pub(super) fn decode(data: &[u8], options: Options) -> Option<Image> {
     let mut d = Decoder {
         data,
@@ -607,34 +725,28 @@ pub(super) fn decode(data: &[u8], options: Options) -> Option<Image> {
     let rgb = !d.jfif
         && d.adobe
             .map_or_else(|| d.planes.iter().map(|p| p.name).eq(*b"RGB"), |v| v == 0);
+    let mut lines: [Vec<u8>; 3] = std::array::from_fn(|_| vec![0; d.w]);
+    let mut sums = Vec::new();
     Some(Image::render(
         d.w,
         d.h,
         options.limits.texture_dimension,
         |y, row| {
-            let rounded = |v: i32| (v + 32768) >> 16;
-            for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let read = |plane: &Plane| plane.sample(x, y, d.mh / plane.h, d.mv / plane.v);
-                let level = read(&d.planes[0]);
-                let channels = if d.planes.len() == 1 {
-                    [level; 3]
-                } else {
-                    let blue = read(&d.planes[1]);
-                    let red = read(&d.planes[2]);
-                    if rgb {
-                        [level, blue, red]
-                    } else {
-                        let b = blue - 128;
-                        let r = red - 128;
-                        [
-                            level + r + rounded(r * 26345),
-                            level - r + rounded(r * 18734 - b * 22554),
-                            level + 2 * b - rounded(b * 14942 - 1),
-                        ]
-                    }
-                };
-                let [r, g, b] = channels.map(|v| v.clamp(0, 255) as u8);
-                *p = [r, g, b, 255]
+            for (plane, line) in d.planes.iter().zip(&mut lines) {
+                plane.line(y, d.mh / plane.h, d.mv / plane.v, &mut sums, line)
+            }
+            let pixels = row.as_chunks_mut::<4>().0;
+            let [first, second, third] = &lines;
+            if d.planes.len() == 1 {
+                for (pixel, &v) in pixels.iter_mut().zip(first) {
+                    *pixel = [v, v, v, 255]
+                }
+            } else if rgb {
+                for (((pixel, &r), &g), &b) in pixels.iter_mut().zip(first).zip(second).zip(third) {
+                    *pixel = [r, g, b, 255]
+                }
+            } else {
+                colors(pixels, first, second, third)
             }
         },
     ))
@@ -773,6 +885,61 @@ mod tests {
             };
             (sum + (1 << (shift - 1))) >> shift
         })
+    }
+
+    fn drawn(values: &[i16; 64], steps: [i64; 64]) {
+        let mut plane = Plane {
+            name: 0,
+            h: 1,
+            v: 1,
+            table_id: 0,
+            table: Some(steps),
+            w: 8,
+            height: 8,
+            cols: 1,
+            rows: 1,
+            precision: [255; 64],
+            coeff: Vec::new(),
+            samples: vec![7; 64],
+        };
+        plane.draw(values, 0).unwrap();
+        let full: [i64; 64] = std::array::from_fn(|at| i64::from(values[at]) * steps[at]);
+        let columns: [_; 8] =
+            std::array::from_fn(|x| wide(std::array::from_fn(|y| full[y * 8 + x]), 11));
+        let rows: [_; 8] =
+            std::array::from_fn(|y| wide(std::array::from_fn(|x| columns[x][y]), 18));
+        for (at, &sample) in plane.samples.iter().enumerate() {
+            let expected = (rows[at / 8][at % 8] + 128).clamp(0, 255);
+            assert_eq!(i64::from(sample), expected, "{values:?} {steps:?} at {at}");
+        }
+    }
+
+    #[test]
+    fn blocks_at_the_edge_of_the_narrow_transform_match_the_wide_one() {
+        for magnitude in [2_500i16, 19_999, 20_000, 20_001, i16::MAX] {
+            for down in 0..=255u8 {
+                for across in [0u8, 0xff, 0x55, 0xaa, 0x0f, 0x33, 0x99, down] {
+                    let values = std::array::from_fn(|at| {
+                        if (down >> (at / 8) ^ across >> (at % 8)) & 1 == 0 {
+                            magnitude
+                        } else {
+                            -magnitude
+                        }
+                    });
+                    drawn(&values, [1; 64]);
+                }
+            }
+        }
+        for value in [i16::MIN, -1, 1, i16::MAX] {
+            for step in [1, 255, 20_000, 32_768, 65_535] {
+                drawn(&[value; 64], [step; 64]);
+                for place in [1, 8, 63] {
+                    let mut values = [0; 64];
+                    values[place] = value;
+                    drawn(&values, [step; 64]);
+                }
+            }
+        }
     }
 
     #[test]
