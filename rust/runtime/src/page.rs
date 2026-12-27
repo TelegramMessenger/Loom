@@ -30,6 +30,7 @@ pub struct Surface {
     pub viewport: Size,
     pub now: f64,
     pub reduces_motion: bool,
+    pub reduces_transparency: bool,
     pub grid: Grid,
     pub dark: bool,
     pub right_to_left: bool,
@@ -882,11 +883,19 @@ impl<'doc> Page<'doc> {
         &mut self,
         clip: crate::model::Frame,
     ) -> Result<Vec<crate::controls::tooltip::TooltipRegion>> {
+        self.slid_tooltip_regions(clip, None)
+    }
+
+    pub fn slid_tooltip_regions(
+        &mut self,
+        clip: crate::model::Frame,
+        slide: Option<(u32, f64)>,
+    ) -> Result<Vec<crate::controls::tooltip::TooltipRegion>> {
         self.sync_controls()?;
         Ok(self
             .interaction
             .as_ref()
-            .map(|state| state.view.tooltip_regions(clip))
+            .map(|state| state.view.slid_tooltip_regions(clip, slide))
             .unwrap_or_default())
     }
 
@@ -1017,6 +1026,36 @@ impl<'doc> Page<'doc> {
             dispatched |= self.perform_text_action(&now, "enter", host)?;
         }
         Ok(dispatched)
+    }
+
+    pub fn popover_anchor(&mut self, id: &str) -> Result<Option<crate::model::Frame>> {
+        let mut named = Vec::new();
+        for (instance, item) in self.session.instances().iter().enumerate() {
+            let properties = item.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
+            if crate::controls::links::is_named(self.session.values(), properties, id)? {
+                named.push(instance as u32);
+            }
+        }
+        for instance in named {
+            if let Some(anchor) = self.anchor(instance, None)? {
+                return Ok(Some(anchor));
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn hosted_popover_anchor(&mut self, host: u32, inside: crate::model::Frame) -> Result<Option<crate::model::Frame>> {
+        self.anchor(host, Some(inside))
+    }
+
+    fn anchor(&mut self, instance: u32, inside: Option<crate::model::Frame>) -> Result<Option<crate::model::Frame>> {
+        self.sync_controls()?;
+        let size = self.surface.viewport;
+        let viewport = crate::model::Frame { width: size.width, height: size.height, ..Default::default() };
+        Ok(self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.popover_anchor(instance, inside, viewport)))
     }
 
     pub fn take_unhandled_link(&mut self) -> Option<String> {
@@ -1393,6 +1432,7 @@ impl<'doc> Page<'doc> {
         self.layout.layout.scale = surface.grid.factor * surface.grid.backing;
         self.layout.layout.right_to_left = surface.right_to_left;
         self.layout.row_keep = surface.row_keep;
+        self.layout.reduces_transparency = surface.reduces_transparency;
         self.layout.builds_rows_later = true;
         let theme_changed = surface.dark != self.surface.dark;
         if self.revision == 0 {

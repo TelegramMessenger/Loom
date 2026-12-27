@@ -32,7 +32,7 @@ use loom_motion::transforms::Matrix;
 use crate::model::{Frame, TableRange};
 use std::sync::Arc;
 
-const UNSEEN: f64 = 0.001;
+pub(super) const UNSEEN: f64 = 0.001;
 const EARLY: f64 = 0.004;
 const CULL_MARGIN: f64 = 60.0;
 
@@ -922,6 +922,7 @@ impl PageLayout {
         } else if into.exits.holds_items() {
             into.exits.clear();
         }
+        self.partings.drawn(track_exits, into.exits.is_leaving());
         self.movers.updates.end();
         self.movers.naps.close();
         if into.last.commands.capacity() / 4 > into.commands.len().max(256) {
@@ -1305,7 +1306,7 @@ impl PageLayout {
         }
         let frame = self.layout.tree.n(root).frame;
         let size = Size { width: frame.width, height: frame.height };
-        let mut drawing = Scene::default();
+        let mut drawing = Scene { reduced_transparency: self.reduces_transparency, ..Scene::default() };
         let scope = Scope {
             pinned: &[],
             physics: None,
@@ -1362,6 +1363,7 @@ impl PageLayout {
         let frame = self.layer(source, self.layout.tree.n(source).frame);
         let size = Size { width: frame.width, height: frame.height };
         into.clear();
+        into.set_reduced_transparency(self.reduces_transparency);
         into.exits = Default::default();
         into.shown = None;
         let scope = Scope {
@@ -1396,6 +1398,7 @@ impl PageLayout {
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();
+        into.set_reduced_transparency(self.reduces_transparency);
         into.exits = Default::default();
         into.shown = None;
         if self.root() != NIL {

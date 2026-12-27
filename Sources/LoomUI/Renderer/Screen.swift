@@ -104,7 +104,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                   document.sources.isEmpty, document.actions.isEmpty, document.functions.isEmpty else {
                 return fallback("page needs state, input or host bindings")
             }
-            let flags: UInt64 = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0)
+            let flags: UInt64 = (theme.isDark ? 1 : 0) | (rightToLeft ? 2 : 0) | (LoomStandardLibrary.reduceMotion ? 4 : 0) | (GlassSetting.reducesTransparency ? 32 : 0)
             if staticPage?.0 != size || staticPage?.1 != scale || staticPage?.2 != flags {
                 let documentBytes = Array(document.encoded())
                 var packet: [UInt8] = [76, 80, 73, 49, 6, 4, 0, 0, 0, 6, 8, 0, 0, 0]
@@ -3871,7 +3871,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if name == "c", !editing, let screen = copyingScreen { return screen.copy(screen.painter.selection?.selected ?? "", ofSelection: true) }
         if name == "escape", painter.field?.edit.marked == nil, closeSwipes() { return }
         if let entry = painter.timeEntry {
-            if window?() != true, case .leave = entry.key(name, back: extending, busy: entry.element.map(isBusy) == true) { focus(nil) }
+            if window?() != true { if entry.tabsOut(name, back: extending) { tab(back: extending) } else if case .leave = entry.key(name, back: extending, busy: entry.element.map(isBusy) == true) { focus(nil) } }
             return
         }
         if let child = keyboardChild { return child.key(name, modifiers: modifiers, window: window) }
