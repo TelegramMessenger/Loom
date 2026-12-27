@@ -789,6 +789,25 @@ impl Painter<'_> {
             return self.inner(batch, first, end, canvas);
         }
         if canvas.alpha <= 0.001 {
+            if batch.hosted_depth == 0 && outer.alpha > 0.001 && !has_turn && look.mix.is_none() && stage == 4
+                && let Some(motion) = self.layout.and_then(|layout| layout.nested_entrance(own))
+                && scene.exits.sources.iter().any(|source| source.start <= first && end <= source.end)
+                && at < end
+                && scene.commands[at..end].iter().all(|command| {
+                    matches!(command.step, Step::Content(Op::Vector { .. }) | Step::Fill { .. } | Step::Path { .. })
+                })
+            {
+                let start = super::stage(|s| s.frame.items.len());
+                let opaque = Canvas { alpha: 1., ..canvas };
+                look.fades = true;
+                self.posed(batch, at..end, opaque, &look)?;
+                let last = super::stage(|s| s.frame.items.len());
+                if start < last && let Some(record) = super::swap_groups::copied(start..last) {
+                    let child = super::exit_groups::Arrival { motion: motion.clone(), record, alpha: outer.alpha };
+                    batch.arrivals.push((first, start, std::rc::Rc::new(child)));
+                }
+                super::swap_groups::rewind(start);
+            }
             return Ok(());
         }
         if !even(canvas.t) {

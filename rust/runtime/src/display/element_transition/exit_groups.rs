@@ -327,6 +327,15 @@ impl PageLayout {
         None
     }
 
+    pub fn nested_entrance(&self, element: u32) -> Option<&loom_motion::element_transition::Moving> {
+        let moving = self.entrances.active.get(&element)?;
+        if moving.travels() || moving.pose(self.entrances.time).opacity != 0. {
+            return None;
+        }
+        let parent = self.layout.tree.n(element).parent;
+        self.exit_owner(parent, None).map(|_| moving)
+    }
+
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
             if self.entrances.has_style(e) || self.leaves_alone(e) {
