@@ -364,6 +364,7 @@ impl ScenePictures {
                     && self.scratch.capture(snapshot, cmd.instance as usize).is_some()
                     && self.scratch.0 == state.inputs.0;
                 world.document.driver.glyphs_available = self.glyph_mask.is_some();
+                world.document.driver.glyph_mask = self.glyph_mask;
                 world.document.driver.raster_size = Some([width, height]);
                 world.size = size;
                 let panels: Vec<_> = {

@@ -79,12 +79,13 @@ impl<'a> Session<'a> {
     }
 
     pub(crate) fn start_restricted(
-        doc: Document<'a>,
+        doc: impl Into<std::sync::Arc<Document<'a>>>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         environment: Environment<'a>,
     ) -> std::result::Result<Self, OpenError> {
+        let doc = doc.into();
         if doc.sources.len() > 32 {
             return Err(OpenError::Runtime(Error::Limit("source subscriptions")));
         }

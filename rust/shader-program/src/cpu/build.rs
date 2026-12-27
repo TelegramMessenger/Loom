@@ -104,6 +104,7 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
         inputs: b.inputs,
         arguments: b.arguments,
         dirty: true,
+        slopes: false,
     })
 }
 

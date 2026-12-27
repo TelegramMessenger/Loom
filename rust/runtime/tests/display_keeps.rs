@@ -473,3 +473,52 @@ fn changes_inside_a_clipped_container_invalidate_kept_display_layers() {
         assert_eq!(kept.display.ops, anew.display.ops, "{action:?}");
     }
 }
+
+#[test]
+fn what_slides_over_the_kept_rows_is_what_a_new_display_would_show() {
+    let bytes = page(PINS);
+    let (mut slid, mut pins, mut widest) = (0, 0, 0.0_f64);
+    for turn in 0..160 {
+        let way = if turn % 5 == 4 { -1.0 } else { 1.0 };
+        let mut shown = Shown::open(&bytes);
+        let scroll = (0..shown.session.instances().len())
+            .filter_map(|i| shown.page.element(i))
+            .find(|&e| shown.page.layout.n(e).kind == Kind::Scroll)
+            .unwrap();
+        let steps = [turn as f64 * 11.0 + 40.0, 9.0 * way];
+        for by in steps {
+            shown.page.scroll_by(scroll, by);
+            shown.page.look_ahead(scroll, by);
+            shown.present(turn as f64);
+        }
+        let Some((pinned, range)) = shown.page.slides_freely(&shown.session, scroll, TALL) else { continue };
+        let before = shown.display.layers.clone();
+        for part in [0.0, 0.3, 0.7, 1.0] {
+            let distance = (range[0] + (range[1] - range[0]) * part).trunc();
+            let mut moved = Shown::open(&bytes);
+            for by in steps.into_iter().chain([distance]) {
+                moved.page.scroll_by(scroll, by);
+                moved.present(turn as f64);
+            }
+            let seen = |page: &PageLayout, layers: &[DisplayLayer], by: f64| {
+                let mut seen: Vec<_> = layers
+                    .iter()
+                    .filter(|layer| layer.element != scroll && page.is_inside(layer.element, scroll))
+                    .map(|layer| {
+                        let holds = pinned.iter().any(|&e| e == layer.element || page.is_inside(layer.element, e));
+                        let y = if by != 0.0 && !holds { layer.frame.y - by } else { layer.frame.y };
+                        [y, layer.frame.height, layer.frame.width, layer.frame.x].map(|v| (v * 100.0).round() as i64)
+                    })
+                    .filter(|[y, height, ..]| *height < 30_000 && *y < 31_000 && y + height > 1_000)
+                    .collect();
+                seen.sort_unstable();
+                seen
+            };
+            assert_eq!(seen(&shown.page, &before, distance), seen(&moved.page, &moved.display.layers, 0.0), "{turn} {range:?} {distance}");
+            slid += 1;
+            pins += usize::from(!pinned.is_empty() && distance != 0.0);
+            widest = widest.max(distance);
+        }
+    }
+    assert!(slid > 200 && pins > 50 && widest > 50.0, "{slid} {pins} {widest}");
+}

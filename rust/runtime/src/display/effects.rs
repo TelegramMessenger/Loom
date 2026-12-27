@@ -206,6 +206,7 @@ pub struct Effects {
     pub mixing: Option<Mixing>,
     pub mask: Option<MaskOperand>,
     pub is_mask: bool,
+    pub bends_below: bool,
     pub line: Line,
     pub sides: Option<[f64; 4]>,
     pub path: Option<std::sync::Arc<str>>,
@@ -968,6 +969,7 @@ impl Effects {
                 key::BACKDROP => {
                     found.glass = None;
                     found.backdrop = None;
+                    found.bends_below = fields.input("material")?.text() == Some("displacement");
                     if kind == Kind::Segments && prop.value != Value::Null
                         || fields.input("material")?.text() == Some("glass")
                         || value.text() == Some("glass")

@@ -432,7 +432,7 @@ impl Turn<'_, '_> {
                         let v = self.values();
                         let (xs, ys) = (v.string(x)?, v.string(y)?);
                         let extra = (xs.len() >> 5) + (ys.len() >> 5);
-                        let decided = if xs == ys {
+                        let decided = if same_bytes(xs.as_bytes(), ys.as_bytes()) {
                             Some(true)
                         } else if xs.is_ascii() && ys.is_ascii() {
                             Some(false)

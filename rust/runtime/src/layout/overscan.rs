@@ -1,0 +1,105 @@
+use super::box_model::Size;
+use super::page::PageLayout;
+use crate::model::Frame;
+use super::tree::{Kind, NIL};
+use crate::display::crossing;
+use crate::session::Session;
+
+const AHEAD: f64 = 480.;
+const BEHIND: f64 = 96.;
+const PART_OF_VIEW: f64 = 0.5;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Overscan {
+    scroll: u32,
+    sides: [f64; 2],
+}
+
+impl PageLayout {
+    pub fn look_ahead(&mut self, scroll: u32, distance: f64) {
+        let node = self.layout.tree.n(scroll);
+        if node.kind != Kind::Scroll || distance == 0. {
+            return;
+        }
+        let ahead = AHEAD.min(node.frame.height * PART_OF_VIEW);
+        let behind = BEHIND.min(ahead);
+        let sides = if distance > 0. { [behind, ahead] } else { [ahead, behind] };
+        self.overscan = Some(Overscan { scroll, sides });
+    }
+
+    pub(crate) fn seen_through(&self, e: u32, clip: Frame, frame: Frame) -> Frame {
+        match self.overscan {
+            Some(Overscan { scroll, sides: [above, below] }) if scroll == e => {
+                let widen = |frame: Frame| Frame { y: frame.y - above, height: frame.height + above + below, ..frame };
+                crossing(widen(clip), widen(frame))
+            }
+            _ => crossing(clip, frame),
+        }
+    }
+
+    pub fn slides_freely(&self, session: &Session<'_>, scroll: u32, viewport: Size) -> Option<(Vec<u32>, [f64; 2])> {
+        let over = self.overscan.filter(|over| over.scroll == scroll)?;
+        let tree = &self.layout.tree;
+        let offset = tree.offset(scroll).y;
+        let left = tree.max_offset(scroll) - offset;
+        let mut range = [
+            if offset <= over.sides[0] { f64::NEG_INFINITY } else { -over.sides[0] },
+            if left <= over.sides[1] { f64::INFINITY } else { over.sides[1] },
+        ];
+        let mut pinned = Vec::new();
+        for &rows in &self.lists {
+            if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {
+                continue;
+            }
+            let (count, built) = session.lazy_rows(self.identity(rows))?;
+            if count == 0 {
+                continue;
+            }
+            let seen = self.window(rows, viewport)?;
+            if seen.scroll != Some(scroll) || seen.across {
+                continue;
+            }
+            if self.has_headers(rows) {
+                let (views, holds) = self.pin_holds(rows, &seen)?;
+                pinned.extend(views);
+                range = [range[0].max(holds[0]), range[1].min(holds[1])];
+            }
+            let offsets = &self.layout.tree.rows(rows).offsets;
+            if built.start > 0 {
+                range[0] = range[0].max(offsets.get(built.start as usize)? - seen.top);
+            }
+            if built.end < count {
+                range[1] = range[1].min(offsets.get(built.end as usize)? - seen.top - seen.length);
+            }
+        }
+        (range[0] <= range[1]).then_some((pinned, range))
+    }
+
+    pub fn first_whole_row(&self, scroll: u32) -> Option<(u32, usize, f64)> {
+        self.lists.iter().find_map(|&rows| {
+            if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {
+                return None;
+            }
+            let seen = self.window(rows, Size::default())?;
+            if seen.scroll != Some(scroll) || seen.across {
+                return None;
+            }
+            let offsets = &self.layout.tree.rows(rows).offsets;
+            let row = offsets.partition_point(|&offset| offset < seen.top);
+            let place = offsets.get(row)? - seen.top;
+            (place < seen.length).then_some((self.node(rows), row, place))
+        })
+    }
+
+    pub fn is_inside(&self, e: u32, container: u32) -> bool {
+        let tree = &self.layout.tree;
+        let mut at = tree.n(e).parent;
+        while at != NIL {
+            if at == container {
+                return true;
+            }
+            at = tree.n(at).parent;
+        }
+        false
+    }
+}

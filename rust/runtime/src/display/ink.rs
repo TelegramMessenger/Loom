@@ -124,7 +124,7 @@ impl InkPlan {
                     scene.shaders.get(shader as usize).ok_or(Error::InvalidReference)?;
                     damage = None;
                 }
-                Effect::Replicate { .. } | Effect::Blur(_) | Effect::Shadow { .. } => damage = None,
+                Effect::Replicate { .. } | Effect::Replica { .. } | Effect::Blur(_) | Effect::Shadow { .. } => damage = None,
                 Effect::Mix(_) | Effect::Opacity(_) | Effect::Composite(_) => {}
             }
             if damage.is_some_and(empty) {

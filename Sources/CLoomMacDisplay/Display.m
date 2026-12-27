@@ -8,6 +8,7 @@ typedef struct { uint32_t kind, flags; double frame[4], color[4], radii[4], args
 typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerStyle *,const uint8_t *,size_t,const uint64_t *,size_t);
 extern Answer loom_ca_open(void) __attribute__((weak_import));
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
+extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
 
 typedef struct { double scale, x, y; } Placement;
@@ -966,6 +967,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         }
     }
     return true;
+}
+
+- (BOOL)slidePage:(uint64_t)page scroll:(uint32_t)scroll distance:(double)distance scale:(CGFloat)scale {
+    return NSThread.isMainThread && _handle && loom_ca_slide && loom_ca_slide(_handle,page,scroll,distance,scale,(uintptr_t)(__bridge void *)self,apply);
 }
 
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale {

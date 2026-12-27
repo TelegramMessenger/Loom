@@ -26,12 +26,13 @@ impl TextHost for Host {
     }
 }
 
+fn bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
 fn conditional_page() -> Vec<u8> {
     let hex = "4c4f4f4d040007000776697369626c6504626c7565037265643b67726f7740302e352f312f6c696e6561722b626c7572382b78347c736872696e6b40302e32352f312f6c696e6561722b62656c6f772b626c7572360473686f770468696465000101010003010100010002010001020100000101000002051100030a0003100b00031011000502001100040a0003400b00032011000503330005040013000001010f000126010001020000000200030402050000060001000700";
-    (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-        .collect()
+    bytes(hex)
 }
 
 #[test]
@@ -417,4 +418,24 @@ fn a_leaving_child_moves_with_its_recentered_container() {
     };
     assert_eq!(sample.pose.offset.x, after.x - before.x);
     assert_eq!(sample.pose.offset.y, after.y - before.y);
+}
+
+#[test]
+fn the_map_of_a_bending_backdrop_is_not_drawn() {
+    let page_bytes = bytes("4c4f4f4d06000500072338303830666607233030666630300c646973706c6163656d656e74086d6174657269616c010203040000000000021100030a0003780b00037811000501000200041100050257000800032805030a0003a0010b0003a0010100010000070000");
+    let mut session = Session::open(decode(&page_bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    let viewport = Size { width: 100., height: 100. };
+    page.show(&mut session, &mut Host, viewport).unwrap();
+    page.scene_at(Stage::at(0.), viewport, Grid::default(), &mut scene);
+    let fills: Vec<_> = scene
+        .commands
+        .iter()
+        .filter_map(|c| match c.step {
+            Step::Fill { shell, .. } => Some(shell.frame.width),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fills, [100.]);
 }

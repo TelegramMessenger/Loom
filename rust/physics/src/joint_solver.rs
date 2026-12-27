@@ -965,15 +965,19 @@ fn place_bundle_special(
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 fn place_bundle_from_pose(
     on: &mut JointBundle,
-    dq_a: QuatW,
-    dq_b: QuatW,
-    dp_a: V3W,
-    dp_b: V3W,
+    dq_a: &QuatW,
+    dq_b: &QuatW,
+    dp_a: &V3W,
+    dp_b: &V3W,
     out: &mut JointRows<'_>,
 ) {
+    let dq_a = *dq_a;
+    let dq_b = *dq_b;
+    let dp_a = *dp_a;
+    let dp_b = *dp_b;
     let r_a = dq_a.rotate(on.r_a0);
     let r_b = dq_b.rotate(on.r_b0);
     let reach = on.d_center + dp_b - dp_a + r_b;
@@ -1083,7 +1087,7 @@ fn place_joints_initial(ws: &mut JointWorkspace, h: f32, soft: ContactSoftness) 
                 d.z,
             );
         } else {
-            place_bundle_from_pose(bundle, id_q, id_q, V3W::ZERO, V3W::ZERO, &mut out);
+            place_bundle_from_pose(bundle, &id_q, &id_q, &V3W::ZERO, &V3W::ZERO, &mut out);
         }
         bundle.end_row = out.rows.len() as i32;
     }
@@ -1120,10 +1124,10 @@ pub fn place_joints(ws: &mut JointWorkspace, states: &[BodyState], h: f32, soft:
         let (bx, by, bz, _) = transpose4(sb0.dp4, sb1.dp4, sb2.dp4, sb3.dp4);
         place_bundle_from_pose(
             bundle,
-            dq_a,
-            dq_b,
-            V3W::new(ax, ay, az),
-            V3W::new(bx, by, bz),
+            &dq_a,
+            &dq_b,
+            &V3W::new(ax, ay, az),
+            &V3W::new(bx, by, bz),
             &mut out,
         );
         bundle.end_row = out.rows.len() as i32;
@@ -1186,10 +1190,10 @@ pub fn place_joints_atomic(
         );
         place_bundle_from_pose(
             bundle,
-            dq_a,
-            dq_b,
-            V3W::new(ax, ay, az),
-            V3W::new(bx, by, bz),
+            &dq_a,
+            &dq_b,
+            &V3W::new(ax, ay, az),
+            &V3W::new(bx, by, bz),
             &mut out,
         );
         bundle.end_row = out.rows.len() as i32;
@@ -1230,8 +1234,8 @@ fn bundle_warm_pl_other(bundle: &JointBundle, impulses: &[F4]) -> (V3W, V3W) {
     (p, l)
 }
 
-#[inline(always)]
-fn bundle_warm_pushes(bundle: &JointBundle, impulses: &[F4]) -> (V3W, V3W, V3W, V3W) {
+#[inline(never)]
+fn bundle_warm_pushes(bundle: &JointBundle, impulses: &[F4], out: &mut [V3W; 4]) {
     let (p, l) = match bundle.joint_type {
         JointType::Ball => (V3W::new(impulses[0], impulses[1], impulses[2]), V3W::ZERO),
         JointType::Hinge => {
@@ -1250,11 +1254,10 @@ fn bundle_warm_pushes(bundle: &JointBundle, impulses: &[F4]) -> (V3W, V3W, V3W, 
         }
         _ => bundle_warm_pl_other(bundle, impulses),
     };
-    let push_a = -bundle.m_a * p;
-    let turn_a = bundle.i_a * -(bundle.arm_a.cross(p) + l);
-    let push_b = bundle.m_b * p;
-    let turn_b = bundle.i_b * (bundle.arm_b.cross(p) + l);
-    (push_a, turn_a, push_b, turn_b)
+    out[0] = -bundle.m_a * p;
+    out[1] = bundle.i_a * -(bundle.arm_a.cross(p) + l);
+    out[2] = bundle.m_b * p;
+    out[3] = bundle.i_b * (bundle.arm_b.cross(p) + l);
 }
 
 #[cold]
@@ -1321,17 +1324,15 @@ fn push_velocities(
     }
 }
 
-#[inline(always)]
-fn push_velocities_atomic(
+#[cold]
+#[inline(never)]
+fn push_velocities_atomic_partial(
     states: &[AtomicBodyState],
     bodies: [i32; 4],
     mask: u32,
-    linear: V3W,
-    angular: V3W,
+    linear: &V3W,
+    angular: &V3W,
 ) {
-    if mask == 0 {
-        return;
-    }
     let (v0, v1, v2, v3) = transpose4(linear.x, linear.y, linear.z, F4::ZERO);
     let (w0, w1, w2, w3) = transpose4(angular.x, angular.y, angular.z, F4::ZERO);
     if (mask & 1) != 0 {
@@ -1356,27 +1357,60 @@ fn push_velocities_atomic(
     }
 }
 
+#[inline(always)]
+fn push_velocities_atomic(
+    states: &[AtomicBodyState],
+    bodies: [i32; 4],
+    mask: u32,
+    linear: V3W,
+    angular: V3W,
+) {
+    if mask == 0 {
+        return;
+    }
+    if mask == 15 {
+        let (v0, v1, v2, v3) = transpose4(linear.x, linear.y, linear.z, F4::ZERO);
+        let (w0, w1, w2, w3) = transpose4(angular.x, angular.y, angular.z, F4::ZERO);
+        let s = &states[bodies[0] as usize];
+        s.v4.store(s.v4.load() + v0);
+        s.w4.store(s.w4.load() + w0);
+        let s = &states[bodies[1] as usize];
+        s.v4.store(s.v4.load() + v1);
+        s.w4.store(s.w4.load() + w1);
+        let s = &states[bodies[2] as usize];
+        s.v4.store(s.v4.load() + v2);
+        s.w4.store(s.w4.load() + w2);
+        let s = &states[bodies[3] as usize];
+        s.v4.store(s.v4.load() + v3);
+        s.w4.store(s.w4.load() + w3);
+    } else {
+        push_velocities_atomic_partial(states, bodies, mask, &linear, &angular);
+    }
+}
+
 pub fn warm_start_joints(ws: &mut JointWorkspace, states: &mut [BodyState]) {
+    let mut pushes = [V3W::ZERO; 4];
     for (bundle, impulses) in ws
         .joint_bundles
         .iter()
         .zip(ws.wide_impulses.chunks_exact(JointSlot::COUNT))
     {
-        let (push_a, turn_a, push_b, turn_b) = bundle_warm_pushes(bundle, impulses);
-        push_velocities(states, bundle.a, bundle.write_a, push_a, turn_a);
-        push_velocities(states, bundle.b, bundle.write_b, push_b, turn_b);
+        bundle_warm_pushes(bundle, impulses, &mut pushes);
+        push_velocities(states, bundle.a, bundle.write_a, pushes[0], pushes[1]);
+        push_velocities(states, bundle.b, bundle.write_b, pushes[2], pushes[3]);
     }
 }
 
 pub fn warm_start_joints_atomic(ws: &mut JointWorkspace, states: &[AtomicBodyState]) {
+    let mut pushes = [V3W::ZERO; 4];
     for (bundle, impulses) in ws
         .joint_bundles
         .iter()
         .zip(ws.wide_impulses.chunks_exact(JointSlot::COUNT))
     {
-        let (push_a, turn_a, push_b, turn_b) = bundle_warm_pushes(bundle, impulses);
-        push_velocities_atomic(states, bundle.a, bundle.write_a, push_a, turn_a);
-        push_velocities_atomic(states, bundle.b, bundle.write_b, push_b, turn_b);
+        bundle_warm_pushes(bundle, impulses, &mut pushes);
+        push_velocities_atomic(states, bundle.a, bundle.write_a, pushes[0], pushes[1]);
+        push_velocities_atomic(states, bundle.b, bundle.write_b, pushes[2], pushes[3]);
     }
 }
 
@@ -1555,7 +1589,7 @@ fn solve_point_axis_row<const USE_BIAS: bool, const AXIS: u8>(
     *bwz += applied * rb.z;
 }
 
-#[inline(always)]
+#[inline(never)]
 fn solve_bundle_rows<const USE_BIAS: bool>(
     bundle: &JointBundle,
     rows: &[JointRow],

@@ -3,7 +3,7 @@ use loom_ascii_3d::{Analyzer, Cell, Composer, Frame, Glyphs, Image, Masks};
 use loom_scene_3d::{AsciiFrame, AsciiStyle};
 use std::collections::HashMap;
 
-pub type GlyphMask = fn(char, [usize; 2], bool) -> Option<Vec<u8>>;
+pub use loom_scene_3d::GlyphMask;
 
 struct Atlas {
     slot: [usize; 2],

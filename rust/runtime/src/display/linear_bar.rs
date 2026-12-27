@@ -200,45 +200,44 @@ impl Bar {
         let track = parts.container;
         let shell = |x: f64, y: f64, rect: Rect, radius: f64| Shell {
             frame: Frame {
-                x: x + rect.origin.x,
-                y: y + rect.origin.y,
-                width: rect.size.width,
-                height: rect.size.height,
+                x: x + rect.min_x(),
+                y: y + rect.min_y(),
+                width: rect.width(),
+                height: rect.height(),
             },
             radii: [radius.max(0.).min(rect.width().min(rect.height()) / 2.); 4],
             smooth: false,
         };
-        if track.size.width <= 0. || track.size.height <= 0. {
-            return;
-        }
-        let radius = geometry.radius();
-        let clip = shell(frame.x, frame.y, track, radius);
-        let level = pen.level();
-        pen.open(Effect::Clip(clip));
-        if let Some(ink) = paint.background.shown() {
-            put(pen, clip, theme.rgba(ink));
-        }
-        let fill = |rect, radius| shell(clip.frame.x, clip.frame.y, rect, radius);
-        let loaded = theme.color(self.fetching, "disabledTrack");
-        put(pen, fill(parts.fetching, radius), loaded);
-        for range in geometry.visible_ranges(fraction) {
+        if track.width() > 0. && track.height() > 0. {
+            let radius = geometry.radius();
+            let clip = shell(frame.x, frame.y, track, radius);
+            let level = pen.level();
+            pen.open(Effect::Clip(clip));
+            if let Some(ink) = paint.background.shown() {
+                put(pen, clip, theme.rgba(ink));
+            }
+            let fill = |rect, radius| shell(clip.frame.x, clip.frame.y, rect, radius);
+            let loaded = theme.color(self.fetching, "disabledTrack");
+            put(pen, fill(parts.fetching, radius), loaded);
+            for range in geometry.visible_ranges(fraction) {
+                put(
+                    pen,
+                    fill(geometry.range_frame(range, &track, scale), radius),
+                    loaded,
+                );
+            }
+            if let Some(preview) = parts.preview
+                && let Some(ink) = self.preview.shown()
+            {
+                put(pen, fill(preview, 0.), theme.rgba(ink));
+            }
             put(
                 pen,
-                fill(geometry.range_frame(range, &track, scale), radius),
-                loaded,
+                fill(parts.progress, geometry.progress_radius()),
+                theme.color(paint.tint, "accent"),
             );
+            pen.close(level);
         }
-        if let Some(preview) = parts.preview
-            && let Some(ink) = self.preview.shown()
-        {
-            put(pen, fill(preview, 0.), theme.rgba(ink));
-        }
-        put(
-            pen,
-            fill(parts.progress, geometry.progress_radius()),
-            theme.color(paint.tint, "accent"),
-        );
-        pen.close(level);
         if !self.scrubber.is_empty() {
             pen.scrubber(
                 Scrubber {
@@ -479,5 +478,23 @@ mod tests {
         assert_eq!(draw_at(&mut scene, 0.), None);
         assert_eq!(draw_at(&mut scene, 100.), Some(10.));
         assert_eq!(draw_at(&mut scene, 120.), Some(30.));
+    }
+
+    #[test]
+    fn zero_width_bar_keeps_its_scrubber() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let record = Input::Record(&[("scrubber", Input::Text("knob"))])
+            .value(&constants, &mut arena)
+            .unwrap();
+        let mut theme = Theme::standard(false);
+        let bar = Bar::read(Values { constants: &constants, arena: &arena }, record, None, &mut theme).unwrap();
+        let mut scene = crate::display::Scene::default();
+        let frame = Frame { x: 65., y: 307., width: 0., height: 12. };
+        let mut pen = scene.pen(4, 4);
+        bar.draw(frame, Insets { leading: 4.5, trailing: 4.5, ..Default::default() }, 5., 0.25, Grid { backing: 1., factor: 1. }, &Paint::default(), &theme, None, &mut pen);
+        assert_eq!(scene.scrubber_name(4), Some("knob"));
+        assert!(scene.commands.iter().any(|c| matches!(c.step, crate::display::Step::Fill { shell, .. } if shell.frame.x == 60.5 && shell.frame.width == 2.)));
+        assert!(scene.commands.iter().any(|c| matches!(c.step, crate::display::Step::Content(_))));
     }
 }

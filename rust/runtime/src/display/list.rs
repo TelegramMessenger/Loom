@@ -228,7 +228,7 @@ impl Display {
     }
 }
 
-pub(super) fn crossing(a: Frame, b: Frame) -> Frame {
+pub(crate) fn crossing(a: Frame, b: Frame) -> Frame {
     let (x, width) = crossing_axis(a.x, a.width, b.x, b.width);
     let (y, height) = crossing_axis(a.y, a.height, b.y, b.height);
     Frame { x, y, width, height }
@@ -825,7 +825,7 @@ impl PageLayout {
             into.clips += 1;
             into.breaks += usize::from(scrolls || transparent);
         }
-        let next = if clips { crossing(clip, frame) } else { clip };
+        let next = if clips { self.seen_through(e, clip, frame) } else { clip };
         if empty(next) {
             return;
         }
@@ -1023,8 +1023,17 @@ impl PageLayout {
         let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let transparent = kind.transparent();
-        let mut sides = if hidden || transparent || empty(frame) {
+        let linear_slider = !hidden
+            && !transparent
+            && self
+                .effects
+                .get(&e)
+                .and_then(|fx| fx.slider.as_ref())
+                .is_some_and(super::slider::Slider::is_linear);
+        let mut sides = if hidden || transparent || empty(frame) && !linear_slider {
             NOWHERE
+        } else if linear_slider && empty(frame) {
+            widened(around(frame), 60.0)
         } else {
             let margin = crate::layout::slides::ink_margin(kind, frame);
             margin.map_or(around(frame), |margin| widened(around(frame), margin))

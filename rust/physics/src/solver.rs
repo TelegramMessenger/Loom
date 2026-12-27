@@ -24,24 +24,20 @@ use crate::world_types::{
 };
 
 #[derive(Clone, Copy)]
-enum Stage {
-    WarmStart,
-    Push(f32, f32),
-    Relax,
-    Restitution(f32),
-}
-
-#[derive(Clone, Copy)]
 pub struct Kernels {
-    own: fn(Stage, &mut [BodyState], &mut BundlePart),
-    shared: fn(Stage, &mut SharedStates, &mut BundlePart),
+    warm_start: fn(&mut [[VelW; 2]], &[Bundle], &[PointW]),
+    push: fn(&mut [[VelW; 2]], &[[RotW; 2]], &mut [Bundle], &mut [PointW], f32, f32),
+    relax: fn(&mut [[VelW; 2]], &mut [Bundle], &mut [PointW]),
+    restitution: fn(&mut [[VelW; 2]], &mut [Bundle], &mut [PointW], f32),
 }
 
 impl Default for Kernels {
     fn default() -> Self {
         Self {
-            own: run::<Portable, _>,
-            shared: |stage, states, part| run::<Portable, _>(stage, states, part),
+            warm_start: warm_start_batch::<Portable>,
+            push: push_batch::<Portable>,
+            relax: relax_batch::<Portable>,
+            restitution: restitution_batch::<Portable>,
         }
     }
 }
@@ -51,38 +47,48 @@ impl Kernels {
     #[target_feature(enable = "avx,fma")]
     pub fn fused() -> Self {
         Self {
-            own: run_fused,
-            shared: run_shared_fused,
+            warm_start: warm_start_batch_fused,
+            push: push_batch_fused,
+            relax: relax_batch_fused,
+            restitution: restitution_batch_fused,
         }
     }
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx,fma")]
-fn run_fused(stage: Stage, states: &mut [BodyState], part: &mut BundlePart) {
-    run::<Fused, _>(stage, states, part);
+fn warm_start_batch_fused(vels: &mut [[VelW; 2]], bundles: &[Bundle], points: &[PointW]) {
+    warm_start_batch::<Fused>(vels, bundles, points);
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx,fma")]
-fn run_shared_fused(stage: Stage, states: &mut SharedStates, part: &mut BundlePart) {
-    run::<Fused, _>(stage, states, part);
-}
-
-#[inline(always)]
-fn run<M: Multiply, S: SolverStates + ?Sized>(
-    stage: Stage,
-    states: &mut S,
-    part: &mut BundlePart,
+fn push_batch_fused(
+    vels: &mut [[VelW; 2]],
+    deltas: &[[RotW; 2]],
+    bundles: &mut [Bundle],
+    points: &mut [PointW],
+    inv_h: f32,
+    max_bias: f32,
 ) {
-    match stage {
-        Stage::WarmStart => warm_start_bundles::<M, _>(states, part),
-        Stage::Push(inv_h, max_bias) => {
-            solve_bundles::<M, true, _>(states, part, inv_h, max_bias);
-        }
-        Stage::Relax => solve_bundles::<M, false, _>(states, part, 0.0, 0.0),
-        Stage::Restitution(threshold) => restitution_bundles::<M, _>(states, part, threshold),
-    }
+    push_batch::<Fused>(vels, deltas, bundles, points, inv_h, max_bias);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx,fma")]
+fn relax_batch_fused(vels: &mut [[VelW; 2]], bundles: &mut [Bundle], points: &mut [PointW]) {
+    relax_batch::<Fused>(vels, bundles, points);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx,fma")]
+fn restitution_batch_fused(
+    vels: &mut [[VelW; 2]],
+    bundles: &mut [Bundle],
+    points: &mut [PointW],
+    threshold: f32,
+) {
+    restitution_batch::<Fused>(vels, bundles, points, threshold);
 }
 
 pub struct BundleFlags;
@@ -455,102 +461,85 @@ pub fn scatter_velocities_atomic(st: &[AtomicBodyState], i: [i32; 4], mask: u32,
     }
 }
 
-trait SolverStates {
-    fn batch(&self) -> usize;
-    fn read(&mut self, bundles: &[Bundle], deltas: bool);
-    fn write(&mut self, bundles: &[Bundle]);
-    fn velocities(&self, place: usize, i: [i32; 4]) -> VelW;
-    fn deltas(&self, place: usize, i: [i32; 4]) -> RotW;
-    fn set_velocities(&mut self, place: usize, i: [i32; 4], mask: u32, v: VelW);
+#[derive(Clone, Copy)]
+struct Vel6 {
+    vx: F4,
+    vy: F4,
+    vz: F4,
+    wx: F4,
+    wy: F4,
+    wz: F4,
 }
 
-impl SolverStates for [BodyState] {
+impl Vel6 {
     #[inline(always)]
-    fn batch(&self) -> usize {
-        usize::MAX
-    }
-
-    #[inline(always)]
-    fn read(&mut self, _: &[Bundle], _: bool) {}
-
-    #[inline(always)]
-    fn write(&mut self, _: &[Bundle]) {}
-
-    #[inline(always)]
-    fn velocities(&self, _: usize, i: [i32; 4]) -> VelW {
-        gather_velocities(self, i)
-    }
-
-    #[inline(always)]
-    fn deltas(&self, _: usize, i: [i32; 4]) -> RotW {
-        gather_deltas(self, i)
-    }
-
-    #[inline(always)]
-    fn set_velocities(&mut self, _: usize, i: [i32; 4], mask: u32, v: VelW) {
-        scatter_velocities(self, i, mask, v);
-    }
-}
-
-struct SharedStates<'a> {
-    states: &'a [AtomicBodyState],
-    batch: usize,
-    velocities: [VelW; 2 * BUNDLES],
-    deltas: [RotW; 2 * BUNDLES],
-}
-
-impl<'a> SharedStates<'a> {
-    fn new(states: &'a [AtomicBodyState], batch: usize) -> Self {
+    fn from_velw(v: &VelW) -> Self {
         Self {
-            states,
-            batch,
-            velocities: [VelW::default(); 2 * BUNDLES],
-            deltas: [RotW::default(); 2 * BUNDLES],
+            vx: v.vx,
+            vy: v.vy,
+            vz: v.vz,
+            wx: v.wx,
+            wy: v.wy,
+            wz: v.wz,
         }
+    }
+
+    #[inline(always)]
+    fn write_to(self, v: &mut VelW) {
+        v.vx = self.vx;
+        v.vy = self.vy;
+        v.vz = self.vz;
+        v.wx = self.wx;
+        v.wy = self.wy;
+        v.wz = self.wz;
     }
 }
 
-impl SolverStates for SharedStates<'_> {
-    #[inline(always)]
-    fn batch(&self) -> usize {
-        self.batch
+#[inline(never)]
+fn read_local_vels(states: &[BodyState], bundles: &[Bundle], vels: &mut [[VelW; 2]]) {
+    for (c, v) in bundles.iter().zip(vels.iter_mut()) {
+        v[0] = gather_velocities(states, c.a);
+        v[1] = gather_velocities(states, c.b);
     }
+}
 
-    #[inline(never)]
-    fn read(&mut self, bundles: &[Bundle], deltas: bool) {
-        for (c, v) in bundles.iter().zip(self.velocities.as_chunks_mut::<2>().0) {
-            v[0] = gather_velocities_atomic(self.states, c.a);
-            v[1] = gather_velocities_atomic(self.states, c.b);
-        }
-        if deltas {
-            for (c, d) in bundles.iter().zip(self.deltas.as_chunks_mut::<2>().0) {
-                d[0] = gather_deltas_atomic(self.states, c.a);
-                d[1] = gather_deltas_atomic(self.states, c.b);
-            }
-        }
+#[inline(never)]
+fn read_local_deltas(states: &[BodyState], bundles: &[Bundle], deltas: &mut [[RotW; 2]]) {
+    for (c, d) in bundles.iter().zip(deltas.iter_mut()) {
+        d[0] = gather_deltas(states, c.a);
+        d[1] = gather_deltas(states, c.b);
     }
+}
 
-    #[inline(never)]
-    fn write(&mut self, bundles: &[Bundle]) {
-        for (c, v) in bundles.iter().zip(self.velocities.as_chunks::<2>().0) {
-            scatter_velocities_atomic(self.states, c.a, c.write_a, v[0]);
-            scatter_velocities_atomic(self.states, c.b, c.write_b, v[1]);
-        }
+#[inline(never)]
+fn write_local_vels(states: &mut [BodyState], bundles: &[Bundle], vels: &[[VelW; 2]]) {
+    for (c, v) in bundles.iter().zip(vels.iter()) {
+        scatter_velocities(states, c.a, c.write_a, v[0]);
+        scatter_velocities(states, c.b, c.write_b, v[1]);
     }
+}
 
-    #[inline(always)]
-    fn velocities(&self, place: usize, _: [i32; 4]) -> VelW {
-        self.velocities[place % (2 * BUNDLES)]
+#[inline(never)]
+fn read_atomic_vels(states: &[AtomicBodyState], bundles: &[Bundle], vels: &mut [[VelW; 2]]) {
+    for (c, v) in bundles.iter().zip(vels.iter_mut()) {
+        v[0] = gather_velocities_atomic(states, c.a);
+        v[1] = gather_velocities_atomic(states, c.b);
     }
+}
 
-    #[inline(always)]
-    fn deltas(&self, place: usize, _: [i32; 4]) -> RotW {
-        self.deltas[place % (2 * BUNDLES)]
+#[inline(never)]
+fn read_atomic_deltas(states: &[AtomicBodyState], bundles: &[Bundle], deltas: &mut [[RotW; 2]]) {
+    for (c, d) in bundles.iter().zip(deltas.iter_mut()) {
+        d[0] = gather_deltas_atomic(states, c.a);
+        d[1] = gather_deltas_atomic(states, c.b);
     }
+}
 
-    #[inline(always)]
-    fn set_velocities(&mut self, place: usize, _: [i32; 4], _: u32, v: VelW) {
-        self.velocities[place % (2 * BUNDLES)] = v;
+#[inline(never)]
+fn write_atomic_vels(states: &[AtomicBodyState], bundles: &[Bundle], vels: &[[VelW; 2]]) {
+    for (c, v) in bundles.iter().zip(vels.iter()) {
+        scatter_velocities_atomic(states, c.a, c.write_a, v[0]);
+        scatter_velocities_atomic(states, c.b, c.write_b, v[1]);
     }
 }
 
@@ -575,7 +564,7 @@ fn dot3w<M: Multiply>(ax: F4, ay: F4, az: F4, bx: F4, by: F4, bz: F4) -> F4 {
 }
 
 #[inline(always)]
-fn apply_linear<M: Multiply>(a: &mut VelW, b: &mut VelW, m_a: F4, m_b: F4, px: F4, py: F4, pz: F4) {
+fn apply_linear<M: Multiply>(a: &mut Vel6, b: &mut Vel6, m_a: F4, m_b: F4, px: F4, py: F4, pz: F4) {
     a.vx = M::nmad(m_a, px, a.vx);
     a.vy = M::nmad(m_a, py, a.vy);
     a.vz = M::nmad(m_a, pz, a.vz);
@@ -585,55 +574,73 @@ fn apply_linear<M: Multiply>(a: &mut VelW, b: &mut VelW, m_a: F4, m_b: F4, px: F
 }
 
 #[inline(always)]
-fn warm_start_bundles<M: Multiply, S: SolverStates + ?Sized>(st: &mut S, part: &BundlePart) {
-    let points = &part.points;
-    for batch in part.bundles[..part.count].chunks(st.batch()) {
-        st.read(batch, false);
-        for (row, c) in batch.iter().enumerate() {
-            let mut a = st.velocities(2 * row, c.a);
-            let mut b = st.velocities(2 * row + 1, c.b);
-            let nx = c.nx;
-            let ny = c.ny;
-            let nz = c.nz;
-            let m_a = c.m_a;
-            let m_b = c.m_b;
-            let first = c.point as usize;
-            let count = c.point_count as usize;
-            let mut total = F4::ZERO;
-            for p in &points[first..first + count] {
-                let imp = p.n_imp;
-                total += imp;
-                a.wx = M::nmad(imp, p.icr_ax, a.wx);
-                a.wy = M::nmad(imp, p.icr_ay, a.wy);
-                a.wz = M::nmad(imp, p.icr_az, a.wz);
-                b.wx = M::mad(imp, p.icr_bx, b.wx);
-                b.wy = M::mad(imp, p.icr_by, b.wy);
-                b.wz = M::mad(imp, p.icr_bz, b.wz);
-            }
-            let i1 = c.t1_imp;
-            let i2 = c.t2_imp;
-            let px = M::mad(total, nx, M::mad(i1, c.t1x, i2 * c.t2x));
-            let py = M::mad(total, ny, M::mad(i1, c.t1y, i2 * c.t2y));
-            let pz = M::mad(total, nz, M::mad(i1, c.t1z, i2 * c.t2z));
-            apply_linear::<M>(&mut a, &mut b, m_a, m_b, px, py, pz);
-            let tw = c.twist_imp;
-            a.wx = M::nmad(i1, c.ic1_ax, M::nmad(i2, c.ic2_ax, M::nmad(tw, c.in_ax, a.wx)));
-            a.wy = M::nmad(i1, c.ic1_ay, M::nmad(i2, c.ic2_ay, M::nmad(tw, c.in_ay, a.wy)));
-            a.wz = M::nmad(i1, c.ic1_az, M::nmad(i2, c.ic2_az, M::nmad(tw, c.in_az, a.wz)));
-            b.wx = M::mad(i1, c.ic1_bx, M::mad(i2, c.ic2_bx, M::mad(tw, c.in_bx, b.wx)));
-            b.wy = M::mad(i1, c.ic1_by, M::mad(i2, c.ic2_by, M::mad(tw, c.in_by, b.wy)));
-            b.wz = M::mad(i1, c.ic1_bz, M::mad(i2, c.ic2_bz, M::mad(tw, c.in_bz, b.wz)));
-            st.set_velocities(2 * row, c.a, c.write_a, a);
-            st.set_velocities(2 * row + 1, c.b, c.write_b, b);
+fn warm_start_batch<M: Multiply>(vels: &mut [[VelW; 2]], bundles: &[Bundle], points: &[PointW]) {
+    for (pair, c) in vels.iter_mut().zip(bundles.iter()) {
+        let mut a = Vel6::from_velw(&pair[0]);
+        let mut b = Vel6::from_velw(&pair[1]);
+        let nx = c.nx;
+        let ny = c.ny;
+        let nz = c.nz;
+        let m_a = c.m_a;
+        let m_b = c.m_b;
+        let first = c.point as usize;
+        let count = c.point_count as usize;
+        let mut total = F4::ZERO;
+        for p in &points[first..first + count] {
+            let imp = p.n_imp;
+            total += imp;
+            a.wx = M::nmad(imp, p.icr_ax, a.wx);
+            a.wy = M::nmad(imp, p.icr_ay, a.wy);
+            a.wz = M::nmad(imp, p.icr_az, a.wz);
+            b.wx = M::mad(imp, p.icr_bx, b.wx);
+            b.wy = M::mad(imp, p.icr_by, b.wy);
+            b.wz = M::mad(imp, p.icr_bz, b.wz);
         }
-        st.write(batch);
+        let i1 = c.t1_imp;
+        let i2 = c.t2_imp;
+        let px = M::mad(total, nx, M::mad(i1, c.t1x, i2 * c.t2x));
+        let py = M::mad(total, ny, M::mad(i1, c.t1y, i2 * c.t2y));
+        let pz = M::mad(total, nz, M::mad(i1, c.t1z, i2 * c.t2z));
+        apply_linear::<M>(&mut a, &mut b, m_a, m_b, px, py, pz);
+        let tw = c.twist_imp;
+        a.wx = M::nmad(i1, c.ic1_ax, M::nmad(i2, c.ic2_ax, M::nmad(tw, c.in_ax, a.wx)));
+        a.wy = M::nmad(i1, c.ic1_ay, M::nmad(i2, c.ic2_ay, M::nmad(tw, c.in_ay, a.wy)));
+        a.wz = M::nmad(i1, c.ic1_az, M::nmad(i2, c.ic2_az, M::nmad(tw, c.in_az, a.wz)));
+        b.wx = M::mad(i1, c.ic1_bx, M::mad(i2, c.ic2_bx, M::mad(tw, c.in_bx, b.wx)));
+        b.wy = M::mad(i1, c.ic1_by, M::mad(i2, c.ic2_by, M::mad(tw, c.in_by, b.wy)));
+        b.wz = M::mad(i1, c.ic1_bz, M::mad(i2, c.ic2_bz, M::mad(tw, c.in_bz, b.wz)));
+        a.write_to(&mut pair[0]);
+        b.write_to(&mut pair[1]);
     }
 }
 
 #[inline(always)]
-fn solve_bundles<M: Multiply, const USE_BIAS: bool, S: SolverStates + ?Sized>(
-    st: &mut S,
-    part: &mut BundlePart,
+fn push_batch<M: Multiply>(
+    vels: &mut [[VelW; 2]],
+    deltas: &[[RotW; 2]],
+    bundles: &mut [Bundle],
+    points: &mut [PointW],
+    inv_h: f32,
+    max_bias: f32,
+) {
+    solve_batch::<M, true>(vels, deltas, bundles, points, inv_h, max_bias);
+}
+
+#[inline(always)]
+fn relax_batch<M: Multiply>(
+    vels: &mut [[VelW; 2]],
+    bundles: &mut [Bundle],
+    points: &mut [PointW],
+) {
+    solve_batch::<M, false>(vels, &[], bundles, points, 0.0, 0.0);
+}
+
+#[inline(always)]
+fn solve_batch<M: Multiply, const USE_BIAS: bool>(
+    vels: &mut [[VelW; 2]],
+    deltas: &[[RotW; 2]],
+    bundles: &mut [Bundle],
+    points: &mut [PointW],
     inv_h: f32,
     max_bias: f32,
 ) {
@@ -642,195 +649,256 @@ fn solve_bundles<M: Multiply, const USE_BIAS: bool, S: SolverStates + ?Sized>(
     let neg_max_bias = F4::splat(-max_bias);
     let inv_h_w = F4::splat(inv_h);
     let eps = F4::splat(1e-30);
-    let points = &mut part.points;
-    for batch in part.bundles[..part.count].chunks_mut(st.batch()) {
-        st.read(batch, USE_BIAS);
-        for (row, c) in batch.iter_mut().enumerate() {
-            let mut a = st.velocities(2 * row, c.a);
-            let mut b = st.velocities(2 * row + 1, c.b);
-            let nx = c.nx;
-            let ny = c.ny;
-            let nz = c.nz;
-            let m_a = c.m_a;
-            let m_b = c.m_b;
-            let mut dpn = zero;
-            let mut d_a = RotW::default();
-            let mut d_b = RotW::default();
-            if USE_BIAS {
-                d_a = st.deltas(2 * row, c.a);
-                d_b = st.deltas(2 * row + 1, c.b);
-                dpn = dot3w::<M>(
-                    d_b.dpx - d_a.dpx,
-                    d_b.dpy - d_a.dpy,
-                    d_b.dpz - d_a.dpz,
-                    nx,
-                    ny,
-                    nz,
-                );
-            }
-            let bias_rate = c.bias_rate;
-            let mass_scale = c.mass_scale;
-            let impulse_scale = c.impulse_scale;
-            let first = c.point as usize;
-            let count = c.point_count as usize;
-            let mut total = zero;
-            for p in &mut points[first..first + count] {
-                let vn = dot3w::<M>(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
-                    + dot3w::<M>(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
-                    - dot3w::<M>(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
-                let old = p.n_imp;
-                let impulse = if USE_BIAS {
-                    let s = dpn
-                        + dot3w::<M>(d_b.tx, d_b.ty, d_b.tz, p.cr_bx, p.cr_by, p.cr_bz)
-                        - dot3w::<M>(d_a.tx, d_a.ty, d_a.tz, p.cr_ax, p.cr_ay, p.cr_az)
-                        + p.base;
-                    let soft = vstep(s, zero);
-                    let hard = one - soft;
-                    let bias = soft * vmax(bias_rate * s, neg_max_bias) + hard * (s * inv_h_w);
-                    let ms = M::mad(soft, mass_scale, hard);
-                    let isc = soft * impulse_scale;
-                    M::nmad(p.n_mass * ms, vn + bias, -(isc * old))
-                } else {
-                    M::nmad(p.n_mass, vn, zero)
-                };
-                let new_impulse = vmax(old + impulse, zero);
-                let applied = new_impulse - old;
-                p.n_imp = new_impulse;
-                p.max_n = vmax(p.max_n, applied);
-                total += new_impulse;
-                apply_linear::<M>(
-                    &mut a,
-                    &mut b,
-                    m_a,
-                    m_b,
-                    applied * nx,
-                    applied * ny,
-                    applied * nz,
-                );
-                a.wx = M::nmad(applied, p.icr_ax, a.wx);
-                a.wy = M::nmad(applied, p.icr_ay, a.wy);
-                a.wz = M::nmad(applied, p.icr_az, a.wz);
-                b.wx = M::mad(applied, p.icr_bx, b.wx);
-                b.wy = M::mad(applied, p.icr_by, b.wy);
-                b.wz = M::mad(applied, p.icr_bz, b.wz);
-            }
-            let max_f = c.friction * total;
-            let dvx = b.vx - a.vx;
-            let dvy = b.vy - a.vy;
-            let dvz = b.vz - a.vz;
-            let v1 = dot3w::<M>(dvx, dvy, dvz, c.t1x, c.t1y, c.t1z)
-                + dot3w::<M>(b.wx, b.wy, b.wz, c.c1_bx, c.c1_by, c.c1_bz)
-                - dot3w::<M>(a.wx, a.wy, a.wz, c.c1_ax, c.c1_ay, c.c1_az);
-            let v2 = dot3w::<M>(dvx, dvy, dvz, c.t2x, c.t2y, c.t2z)
-                + dot3w::<M>(b.wx, b.wy, b.wz, c.c2_bx, c.c2_by, c.c2_bz)
-                - dot3w::<M>(a.wx, a.wy, a.wz, c.c2_ax, c.c2_ay, c.c2_az);
-            let o1 = c.t1_imp;
-            let o2 = c.t2_imp;
-            let mut n1 = M::nmad(c.t1_mass, v1, o1);
-            let mut n2 = M::nmad(c.t2_mass, v2, o2);
-            let mag2 = M::mad(n1, n1, n2 * n2);
-            let limit2 = max_f * max_f;
-            let over = vstep(limit2, mag2);
-            let scale = over * (max_f * (one / (mag2 + eps)).sqrt()) + (one - over);
-            n1 *= scale;
-            n2 *= scale;
-            c.t1_imp = n1;
-            c.t2_imp = n2;
-            let a1 = n1 - o1;
-            let a2 = n2 - o2;
+    for (row, (pair, c)) in vels.iter_mut().zip(bundles.iter_mut()).enumerate() {
+        let mut a = Vel6::from_velw(&pair[0]);
+        let mut b = Vel6::from_velw(&pair[1]);
+        let nx = c.nx;
+        let ny = c.ny;
+        let nz = c.nz;
+        let m_a = c.m_a;
+        let m_b = c.m_b;
+        let mut dpn = zero;
+        let mut d_a = RotW::default();
+        let mut d_b = RotW::default();
+        if USE_BIAS {
+            let dp = &deltas[row];
+            d_a = dp[0];
+            d_b = dp[1];
+            dpn = dot3w::<M>(
+                d_b.dpx - d_a.dpx,
+                d_b.dpy - d_a.dpy,
+                d_b.dpz - d_a.dpz,
+                nx,
+                ny,
+                nz,
+            );
+        }
+        let bias_rate = c.bias_rate;
+        let mass_scale = c.mass_scale;
+        let impulse_scale = c.impulse_scale;
+        let first = c.point as usize;
+        let count = c.point_count as usize;
+        let mut total = zero;
+        for p in &mut points[first..first + count] {
+            let vn = dot3w::<M>(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
+                + dot3w::<M>(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
+                - dot3w::<M>(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
+            let old = p.n_imp;
+            let impulse = if USE_BIAS {
+                let s = dpn
+                    + dot3w::<M>(d_b.tx, d_b.ty, d_b.tz, p.cr_bx, p.cr_by, p.cr_bz)
+                    - dot3w::<M>(d_a.tx, d_a.ty, d_a.tz, p.cr_ax, p.cr_ay, p.cr_az)
+                    + p.base;
+                let soft = vstep(s, zero);
+                let hard = one - soft;
+                let bias = soft * vmax(bias_rate * s, neg_max_bias) + hard * (s * inv_h_w);
+                let ms = M::mad(soft, mass_scale, hard);
+                let isc = soft * impulse_scale;
+                M::nmad(p.n_mass * ms, vn + bias, -(isc * old))
+            } else {
+                M::nmad(p.n_mass, vn, zero)
+            };
+            let new_impulse = vmax(old + impulse, zero);
+            let applied = new_impulse - old;
+            p.n_imp = new_impulse;
+            p.max_n = vmax(p.max_n, applied);
+            total += new_impulse;
             apply_linear::<M>(
                 &mut a,
                 &mut b,
                 m_a,
                 m_b,
-                M::mad(a1, c.t1x, a2 * c.t2x),
-                M::mad(a1, c.t1y, a2 * c.t2y),
-                M::mad(a1, c.t1z, a2 * c.t2z),
+                applied * nx,
+                applied * ny,
+                applied * nz,
             );
-            a.wx = M::nmad(a1, c.ic1_ax, M::nmad(a2, c.ic2_ax, a.wx));
-            a.wy = M::nmad(a1, c.ic1_ay, M::nmad(a2, c.ic2_ay, a.wy));
-            a.wz = M::nmad(a1, c.ic1_az, M::nmad(a2, c.ic2_az, a.wz));
-            b.wx = M::mad(a1, c.ic1_bx, M::mad(a2, c.ic2_bx, b.wx));
-            b.wy = M::mad(a1, c.ic1_by, M::mad(a2, c.ic2_by, b.wy));
-            b.wz = M::mad(a1, c.ic1_bz, M::mad(a2, c.ic2_bz, b.wz));
-            let vt = dot3w::<M>(b.wx - a.wx, b.wy - a.wy, b.wz - a.wz, nx, ny, nz);
-            let max_t = max_f * c.twist_r;
-            let ot = c.twist_imp;
-            let nt = vmin(vmax(M::nmad(c.twist_mass, vt, ot), -max_t), max_t);
-            c.twist_imp = nt;
-            let at = nt - ot;
-            a.wx = M::nmad(at, c.in_ax, a.wx);
-            a.wy = M::nmad(at, c.in_ay, a.wy);
-            a.wz = M::nmad(at, c.in_az, a.wz);
-            b.wx = M::mad(at, c.in_bx, b.wx);
-            b.wy = M::mad(at, c.in_by, b.wy);
-            b.wz = M::mad(at, c.in_bz, b.wz);
-            st.set_velocities(2 * row, c.a, c.write_a, a);
-            st.set_velocities(2 * row + 1, c.b, c.write_b, b);
+            a.wx = M::nmad(applied, p.icr_ax, a.wx);
+            a.wy = M::nmad(applied, p.icr_ay, a.wy);
+            a.wz = M::nmad(applied, p.icr_az, a.wz);
+            b.wx = M::mad(applied, p.icr_bx, b.wx);
+            b.wy = M::mad(applied, p.icr_by, b.wy);
+            b.wz = M::mad(applied, p.icr_bz, b.wz);
         }
-        st.write(batch);
+        let max_f = c.friction * total;
+        let dvx = b.vx - a.vx;
+        let dvy = b.vy - a.vy;
+        let dvz = b.vz - a.vz;
+        let v1 = dot3w::<M>(dvx, dvy, dvz, c.t1x, c.t1y, c.t1z)
+            + dot3w::<M>(b.wx, b.wy, b.wz, c.c1_bx, c.c1_by, c.c1_bz)
+            - dot3w::<M>(a.wx, a.wy, a.wz, c.c1_ax, c.c1_ay, c.c1_az);
+        let v2 = dot3w::<M>(dvx, dvy, dvz, c.t2x, c.t2y, c.t2z)
+            + dot3w::<M>(b.wx, b.wy, b.wz, c.c2_bx, c.c2_by, c.c2_bz)
+            - dot3w::<M>(a.wx, a.wy, a.wz, c.c2_ax, c.c2_ay, c.c2_az);
+        let o1 = c.t1_imp;
+        let o2 = c.t2_imp;
+        let mut n1 = M::nmad(c.t1_mass, v1, o1);
+        let mut n2 = M::nmad(c.t2_mass, v2, o2);
+        let mag2 = M::mad(n1, n1, n2 * n2);
+        let limit2 = max_f * max_f;
+        let over = vstep(limit2, mag2);
+        let scale = over * (max_f * (one / (mag2 + eps)).sqrt()) + (one - over);
+        n1 *= scale;
+        n2 *= scale;
+        c.t1_imp = n1;
+        c.t2_imp = n2;
+        let a1 = n1 - o1;
+        let a2 = n2 - o2;
+        apply_linear::<M>(
+            &mut a,
+            &mut b,
+            m_a,
+            m_b,
+            M::mad(a1, c.t1x, a2 * c.t2x),
+            M::mad(a1, c.t1y, a2 * c.t2y),
+            M::mad(a1, c.t1z, a2 * c.t2z),
+        );
+        a.wx = M::nmad(a1, c.ic1_ax, M::nmad(a2, c.ic2_ax, a.wx));
+        a.wy = M::nmad(a1, c.ic1_ay, M::nmad(a2, c.ic2_ay, a.wy));
+        a.wz = M::nmad(a1, c.ic1_az, M::nmad(a2, c.ic2_az, a.wz));
+        b.wx = M::mad(a1, c.ic1_bx, M::mad(a2, c.ic2_bx, b.wx));
+        b.wy = M::mad(a1, c.ic1_by, M::mad(a2, c.ic2_by, b.wy));
+        b.wz = M::mad(a1, c.ic1_bz, M::mad(a2, c.ic2_bz, b.wz));
+        let vt = dot3w::<M>(b.wx - a.wx, b.wy - a.wy, b.wz - a.wz, nx, ny, nz);
+        let max_t = max_f * c.twist_r;
+        let ot = c.twist_imp;
+        let nt = vmin(vmax(M::nmad(c.twist_mass, vt, ot), -max_t), max_t);
+        c.twist_imp = nt;
+        let at = nt - ot;
+        a.wx = M::nmad(at, c.in_ax, a.wx);
+        a.wy = M::nmad(at, c.in_ay, a.wy);
+        a.wz = M::nmad(at, c.in_az, a.wz);
+        b.wx = M::mad(at, c.in_bx, b.wx);
+        b.wy = M::mad(at, c.in_by, b.wy);
+        b.wz = M::mad(at, c.in_bz, b.wz);
+        a.write_to(&mut pair[0]);
+        b.write_to(&mut pair[1]);
     }
 }
 
 #[inline(always)]
-fn restitution_bundles<M: Multiply, S: SolverStates + ?Sized>(
-    st: &mut S,
-    part: &mut BundlePart,
+fn restitution_batch<M: Multiply>(
+    vels: &mut [[VelW; 2]],
+    bundles: &mut [Bundle],
+    points: &mut [PointW],
     threshold: f32,
 ) {
     let zero = F4::ZERO;
     let one = F4::ONE;
     let neg_threshold = F4::splat(-threshold);
-    let points = &mut part.points;
-    for batch in part.bundles[..part.count].chunks(st.batch()) {
-        st.read(batch, false);
-        for (row, c) in batch.iter().enumerate() {
-            if (c.flags & BundleFlags::RESTITUTION) == 0 {
-                continue;
-            }
-            let mut a = st.velocities(2 * row, c.a);
-            let mut b = st.velocities(2 * row + 1, c.b);
-            let nx = c.nx;
-            let ny = c.ny;
-            let nz = c.nz;
-            let m_a = c.m_a;
-            let m_b = c.m_b;
-            let e = c.restitution;
-            let has_e = one - vstep(e, zero);
-            let first = c.point as usize;
-            let count = c.point_count as usize;
-            for p in &mut points[first..first + count] {
-                let active = has_e * vstep(p.rel_v, neg_threshold) * (one - vstep(p.max_n, zero));
-                let vn = dot3w::<M>(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
-                    + dot3w::<M>(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
-                    - dot3w::<M>(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
-                let impulse = -p.n_mass * M::mad(e, p.rel_v, vn);
-                let old = p.n_imp;
-                let candidate = vmax(old + impulse, zero);
-                let new_impulse = active * candidate + (one - active) * old;
-                let applied = new_impulse - old;
-                p.n_imp = new_impulse;
-                p.max_n = vmax(p.max_n, applied);
-                apply_linear::<M>(
-                    &mut a,
-                    &mut b,
-                    m_a,
-                    m_b,
-                    applied * nx,
-                    applied * ny,
-                    applied * nz,
-                );
-                a.wx = M::nmad(applied, p.icr_ax, a.wx);
-                a.wy = M::nmad(applied, p.icr_ay, a.wy);
-                a.wz = M::nmad(applied, p.icr_az, a.wz);
-                b.wx = M::mad(applied, p.icr_bx, b.wx);
-                b.wy = M::mad(applied, p.icr_by, b.wy);
-                b.wz = M::mad(applied, p.icr_bz, b.wz);
-            }
-            st.set_velocities(2 * row, c.a, c.write_a, a);
-            st.set_velocities(2 * row + 1, c.b, c.write_b, b);
+    for (pair, c) in vels.iter_mut().zip(bundles.iter()) {
+        if (c.flags & BundleFlags::RESTITUTION) == 0 {
+            continue;
         }
-        st.write(batch);
+        let mut a = Vel6::from_velw(&pair[0]);
+        let mut b = Vel6::from_velw(&pair[1]);
+        let nx = c.nx;
+        let ny = c.ny;
+        let nz = c.nz;
+        let m_a = c.m_a;
+        let m_b = c.m_b;
+        let e = c.restitution;
+        let has_e = one - vstep(e, zero);
+        let first = c.point as usize;
+        let count = c.point_count as usize;
+        for p in &mut points[first..first + count] {
+            let active = has_e * vstep(p.rel_v, neg_threshold) * (one - vstep(p.max_n, zero));
+            let vn = dot3w::<M>(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
+                + dot3w::<M>(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
+                - dot3w::<M>(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
+            let impulse = -p.n_mass * M::mad(e, p.rel_v, vn);
+            let old = p.n_imp;
+            let candidate = vmax(old + impulse, zero);
+            let new_impulse = active * candidate + (one - active) * old;
+            let applied = new_impulse - old;
+            p.n_imp = new_impulse;
+            p.max_n = vmax(p.max_n, applied);
+            apply_linear::<M>(
+                &mut a,
+                &mut b,
+                m_a,
+                m_b,
+                applied * nx,
+                applied * ny,
+                applied * nz,
+            );
+            a.wx = M::nmad(applied, p.icr_ax, a.wx);
+            a.wy = M::nmad(applied, p.icr_ay, a.wy);
+            a.wz = M::nmad(applied, p.icr_az, a.wz);
+            b.wx = M::mad(applied, p.icr_bx, b.wx);
+            b.wy = M::mad(applied, p.icr_by, b.wy);
+            b.wz = M::mad(applied, p.icr_bz, b.wz);
+        }
+        a.write_to(&mut pair[0]);
+        b.write_to(&mut pair[1]);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_local_slice(
+    states: &mut [BodyState],
+    bundles: &mut [Bundle],
+    points: &mut [PointW],
+    batch: usize,
+    vels: &mut [[VelW; 2]; BUNDLES],
+    deltas: &mut [[RotW; 2]; BUNDLES],
+    need_deltas: bool,
+    mut work: impl FnMut(&mut [[VelW; 2]], &[[RotW; 2]], &mut [Bundle], &mut [PointW]),
+) {
+    for chunk in bundles.chunks_mut(batch) {
+        let n = chunk.len();
+        read_local_vels(states, chunk, &mut vels[..n]);
+        if need_deltas {
+            read_local_deltas(states, chunk, &mut deltas[..n]);
+        }
+        work(&mut vels[..n], &deltas[..n], chunk, points);
+        write_local_vels(states, chunk, &vels[..n]);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_local_parts(
+    states: &mut [BodyState],
+    parts: &mut BundleParts,
+    coloring: &ContactColoring,
+    overflow_parts: usize,
+    vels: &mut [[VelW; 2]; BUNDLES],
+    deltas: &mut [[RotW; 2]; BUNDLES],
+    need_deltas: bool,
+    only_restitution: bool,
+    mut work: impl FnMut(&mut [[VelW; 2]], &[[RotW; 2]], &mut [Bundle], &mut [PointW]),
+) {
+    for (idx, part) in parts.used_mut().enumerate() {
+        if only_restitution && !part.has_restitution {
+            continue;
+        }
+        if idx < overflow_parts {
+            run_local_slice(
+                states,
+                &mut part.bundles[..part.count],
+                &mut part.points,
+                1,
+                vels,
+                deltas,
+                need_deltas,
+                &mut work,
+            );
+        } else {
+            for color in 0..ContactColoring::OVERFLOW {
+                let range = coloring.bundles_of(color);
+                if !range.is_empty() {
+                    run_local_slice(
+                        states,
+                        &mut part.bundles[range],
+                        &mut part.points,
+                        BUNDLES,
+                        vels,
+                        deltas,
+                        need_deltas,
+                        &mut work,
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -1027,6 +1095,7 @@ struct BundlePart {
     first: usize,
     count: usize,
     batch: usize,
+    has_restitution: bool,
 }
 
 impl BundlePart {
@@ -1035,6 +1104,7 @@ impl BundlePart {
             self.bundles.resize(BUNDLES, Bundle::default());
             self.points.resize(4 * BUNDLES, PointW::default());
         }
+        self.has_restitution = false;
         let mut point = 0;
         for i in 0..self.count {
             point = self.prepare_bundle(i, point, coloring, rows);
@@ -1155,6 +1225,9 @@ impl BundlePart {
         b.write_a = write_a;
         b.write_b = write_b;
         b.flags = flags;
+        if flags != 0 {
+            self.has_restitution = true;
+        }
         point + count
     }
 }
@@ -1297,14 +1370,61 @@ impl Work for SolveJob {
                     };
                     return part.prepare(&self.coloring, &rows);
                 }
-                let states = &mut SharedStates::new(&self.atomic_states, part.batch);
-                let stage = match task {
-                    WARM_START => Stage::WarmStart,
-                    PUSH => Stage::Push(self.inv_h, self.max_bias),
-                    RELAX => Stage::Relax,
-                    _ => Stage::Restitution(self.threshold),
-                };
-                (self.kernels.shared)(stage, states, part);
+                if task == RESTITUTION && !part.has_restitution {
+                    return;
+                }
+                let batch = part.batch;
+                let bundles = &mut part.bundles[..part.count];
+                let points = &mut part.points;
+                let mut vels = [[VelW::default(); 2]; BUNDLES];
+                match task {
+                    WARM_START => {
+                        for chunk in bundles.chunks(batch) {
+                            let n = chunk.len();
+                            read_atomic_vels(&self.atomic_states, chunk, &mut vels[..n]);
+                            (self.kernels.warm_start)(&mut vels[..n], chunk, points);
+                            write_atomic_vels(&self.atomic_states, chunk, &vels[..n]);
+                        }
+                    }
+                    PUSH => {
+                        let mut deltas = [[RotW::default(); 2]; BUNDLES];
+                        for chunk in bundles.chunks_mut(batch) {
+                            let n = chunk.len();
+                            read_atomic_vels(&self.atomic_states, chunk, &mut vels[..n]);
+                            read_atomic_deltas(&self.atomic_states, chunk, &mut deltas[..n]);
+                            (self.kernels.push)(
+                                &mut vels[..n],
+                                &deltas[..n],
+                                chunk,
+                                points,
+                                self.inv_h,
+                                self.max_bias,
+                            );
+                            write_atomic_vels(&self.atomic_states, chunk, &vels[..n]);
+                        }
+                    }
+                    RELAX => {
+                        for chunk in bundles.chunks_mut(batch) {
+                            let n = chunk.len();
+                            read_atomic_vels(&self.atomic_states, chunk, &mut vels[..n]);
+                            (self.kernels.relax)(&mut vels[..n], chunk, points);
+                            write_atomic_vels(&self.atomic_states, chunk, &vels[..n]);
+                        }
+                    }
+                    _ => {
+                        for chunk in bundles.chunks_mut(batch) {
+                            let n = chunk.len();
+                            read_atomic_vels(&self.atomic_states, chunk, &mut vels[..n]);
+                            (self.kernels.restitution)(
+                                &mut vels[..n],
+                                chunk,
+                                points,
+                                self.threshold,
+                            );
+                            write_atomic_vels(&self.atomic_states, chunk, &vels[..n]);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1559,6 +1679,10 @@ pub(crate) fn solve_step_with_runner<R>(
             part.prepare(coloring, &rows);
         }
         let states = states.as_mut_slice();
+        let overflow_parts = ws.parts.colors[ContactColoring::OVERFLOW].end;
+        let kernels = ws.kernels;
+        let mut vels = [[VelW::default(); 2]; BUNDLES];
+        let mut deltas = [[RotW::default(); 2]; BUNDLES];
         for _ in 0..substeps {
             for (k, &body_id) in awake.iter().enumerate() {
                 let i = body_id as usize;
@@ -1580,13 +1704,29 @@ pub(crate) fn solve_step_with_runner<R>(
                 states[i].set_w(w);
             }
             warm_start_joints(joint_ws, states);
-            for part in ws.parts.used_mut() {
-                (ws.kernels.own)(Stage::WarmStart, states, part);
-            }
+            run_local_parts(
+                states,
+                &mut ws.parts,
+                coloring,
+                overflow_parts,
+                &mut vels,
+                &mut deltas,
+                false,
+                false,
+                |v, _, b, p| (kernels.warm_start)(v, b, p),
+            );
             solve_joints(joint_ws, states, true);
-            for part in ws.parts.used_mut() {
-                (ws.kernels.own)(Stage::Push(inv_h, max_bias), states, part);
-            }
+            run_local_parts(
+                states,
+                &mut ws.parts,
+                coloring,
+                overflow_parts,
+                &mut vels,
+                &mut deltas,
+                true,
+                false,
+                |v, d, b, p| (kernels.push)(v, d, b, p, inv_h, max_bias),
+            );
             for &body_id in awake.iter() {
                 let st = &mut states[body_id as usize];
                 let w = st.w();
@@ -1599,13 +1739,31 @@ pub(crate) fn solve_step_with_runner<R>(
             }
             place_joints(joint_ws, states, h, joint_soft);
             solve_joints(joint_ws, states, false);
-            for part in ws.parts.used_mut() {
-                (ws.kernels.own)(Stage::Relax, states, part);
-            }
+            run_local_parts(
+                states,
+                &mut ws.parts,
+                coloring,
+                overflow_parts,
+                &mut vels,
+                &mut deltas,
+                false,
+                false,
+                |v, _, b, p| (kernels.relax)(v, b, p),
+            );
         }
         store_joints(joint_ws);
+        run_local_parts(
+            states,
+            &mut ws.parts,
+            coloring,
+            overflow_parts,
+            &mut vels,
+            &mut deltas,
+            false,
+            true,
+            |v, _, b, p| (kernels.restitution)(v, b, p, threshold),
+        );
         for part in ws.parts.used_mut() {
-            (ws.kernels.own)(Stage::Restitution(threshold), states, part);
             store_bundles(part, contacts);
         }
         return;

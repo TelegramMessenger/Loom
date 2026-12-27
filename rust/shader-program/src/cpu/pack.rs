@@ -8,7 +8,9 @@ impl Op {
             Self::Eval(kernel, dst, args) => {
                 reg(dst);
                 let n = match kernel {
-                    Kernel::Copy | Kernel::RemainderMask(_) | Kernel::Unary(..) | Kernel::Convert(..) => 1,
+                    Kernel::Copy | Kernel::RemainderMask(_) | Kernel::Unary(..) | Kernel::Convert(..) | Kernel::Slope(_) => {
+                        1
+                    }
                     Kernel::Binary(..) => 2,
                     Kernel::Select => 3,
                     Kernel::Intrinsic(k, _) => k.arity(),

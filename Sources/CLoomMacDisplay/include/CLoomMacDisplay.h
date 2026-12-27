@@ -24,6 +24,7 @@ typedef NS_ENUM(uint32_t, LoomMacResource) {
 @property (nonatomic) BOOL requiresResolvedPictures;
 @property (nonatomic) BOOL providesSearchFields;
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame);
+- (BOOL)slidePage:(uint64_t)page scroll:(uint32_t)scroll distance:(double)distance scale:(CGFloat)scale NS_SWIFT_NAME(slide(page:scroll:distance:scale:));
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale NS_SWIFT_NAME(present(page:scale:));
 @end
 

@@ -197,6 +197,11 @@ impl Outline {
         (start != end).then_some(Run { start, end, pace })
     }
 
+    pub fn look(&mut self, now: f64) {
+        self.shown = self.run.as_ref().and_then(|r| encoded(&r.sample(now)));
+    }
+
+    #[cfg(test)]
     pub fn aim(
         &mut self,
         next: &Arc<str>,
@@ -206,6 +211,20 @@ impl Outline {
         keeps: bool,
         now: f64,
     ) {
+        self.aim_after(next, fits, frame, pace, keeps, now, 0.);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn aim_after(
+        &mut self,
+        next: &Arc<str>,
+        fits: bool,
+        frame: Frame,
+        pace: Option<Pace>,
+        keeps: bool,
+        now: f64,
+        tail: f64,
+    ) {
         if !Arc::ptr_eq(&self.data, next) && self.data != *next {
             self.run = self.retarget(next, fits, frame, pace, keeps, now);
             self.data = next.clone();
@@ -213,7 +232,7 @@ impl Outline {
         self.shown = self
             .run
             .as_ref()
-            .filter(|r| !r.pace.is_over(now))
+            .filter(|r| !r.pace.is_over(now, tail))
             .and_then(|r| encoded(&r.sample(now)));
         if self.shown.is_none() {
             self.run = None;

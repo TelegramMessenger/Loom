@@ -600,6 +600,60 @@ impl<'a> Batch<'a> {
             .coordinates
             .slice(self.list.coordinates)
             .ok_or(Error::Index)?;
+        let dashes = match path.style {
+            PathStyle::Fill { .. } => &[][..],
+            PathStyle::Stroke { dash, .. } => dash.slice(self.list.dashes).ok_or(Error::Index)?,
+        };
+        if let Some(gradient) = path.gradient {
+            super::loom_path_begin();
+            super::loom_path_trace(
+                verbs.into(),
+                points.into(),
+                super::LoomPathPlace {
+                    a: t.a,
+                    b: t.b,
+                    c: t.c,
+                    d: t.d,
+                    tx: t.tx,
+                    ty: t.ty,
+                },
+            );
+            self.brush(gradient, opacity)?;
+            let color = faded(path.color, opacity);
+            match path.style {
+                PathStyle::Fill { even_odd } => super::loom_path_fill(color, even_odd),
+                PathStyle::Stroke {
+                    width,
+                    miter,
+                    cap,
+                    join,
+                    ..
+                } => {
+                    if !dashes.is_empty() {
+                        stage(|s| s.dash.extend(dashes.iter().map(|v| (v * scale).max(0.01))));
+                    }
+                    super::loom_path_miter(miter);
+                    super::loom_path_stroke(color, width, cap, join);
+                }
+            }
+            return Ok(());
+        }
+        self.path_direct(verbs, points, dashes, t, path.style, path.color, opacity, scale);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn path_direct(
+        &self,
+        verbs: &[u8],
+        points: &[f32],
+        dashes: &[f32],
+        t: loom_render::geometry::Affine,
+        style: PathStyle,
+        color: u32,
+        opacity: f64,
+        scale: f32,
+    ) {
         super::loom_path_begin();
         super::loom_path_trace(
             verbs.into(),
@@ -613,26 +667,23 @@ impl<'a> Batch<'a> {
                 ty: t.ty,
             },
         );
-        if let Some(gradient) = path.gradient {
-            self.brush(gradient, opacity)?;
-        }
-        let color = faded(path.color, opacity);
-        match path.style {
+        let color = faded(color, opacity);
+        match style {
             PathStyle::Fill { even_odd } => super::loom_path_fill(color, even_odd),
             PathStyle::Stroke {
                 width,
                 miter,
                 cap,
                 join,
-                dash,
+                ..
             } => {
-                let dashes = dash.slice(self.list.dashes).ok_or(Error::Index)?;
-                stage(|s| s.dash.extend(dashes.iter().map(|v| (v * scale).max(0.01))));
+                if !dashes.is_empty() {
+                    stage(|s| s.dash.extend(dashes.iter().map(|v| (v * scale).max(0.01))));
+                }
                 super::loom_path_miter(miter);
                 super::loom_path_stroke(color, width, cap, join);
             }
         }
-        Ok(())
     }
 
     fn spend(&mut self, count: usize) -> Result<(), Error> {

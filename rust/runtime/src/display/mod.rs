@@ -85,7 +85,7 @@ pub use effects::{Shape, Shades, Cap, Join, MaskKind, Mixing};
 pub(crate) use effects::Effects;
 pub use motion::{Shown, ShownShadow, Stage, Tone, Turn};
 pub(crate) use motion::Movers;
-pub(crate) use list::Reach;
+pub(crate) use list::{Reach, crossing};
 pub use list::{Display, DisplayLayer, Grid, Op};
 pub use paint::{Paint, Pose};
 pub(crate) use scene::game_art::GameQueries;

@@ -229,6 +229,12 @@ fn shape_ok(shape: BoxShape) -> bool {
     frame_ok(shape.frame) && shape.radii.iter().all(|r| r.is_finite() && *r >= 0.0)
 }
 
+impl BoxShape {
+    pub fn valid(self) -> bool {
+        shape_ok(self)
+    }
+}
+
 fn opacity_ok(value: f32) -> bool {
     (0.0..=1.0).contains(&value)
 }

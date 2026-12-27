@@ -74,6 +74,7 @@ pub struct Machine<const N: usize = 8> {
     inputs: [Option<usize>; Input::ALL.len()],
     arguments: [Option<usize>; 8],
     dirty: bool,
+    slopes: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -108,6 +109,26 @@ impl<const N: usize> Machine<N> {
         }
         program.validate()?;
         build::compile(program)
+    }
+    pub fn with_slopes(program: &Program) -> Result<Self> {
+        if N % 4 != 0 {
+            return Err("expected two rows of an even number of shader lanes".into());
+        }
+        let mut machine = Self::new(program)?;
+        for code in [&mut machine.code, &mut machine.prepare] {
+            for op in Arc::make_mut(code) {
+                if let Op::Eval(kernel, ..) = op
+                    && let Kernel::Intrinsic(k @ (Intrinsic::Fwidth | Intrinsic::Dfdx | Intrinsic::Dfdy), _) = *kernel
+                {
+                    *kernel = Kernel::Slope(k);
+                    machine.slopes = true;
+                }
+            }
+        }
+        Ok(machine)
+    }
+    pub fn has_slopes(&self) -> bool {
+        self.slopes
     }
     pub fn kind(&self) -> Kind {
         self.kind

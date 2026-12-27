@@ -7,42 +7,54 @@ use loom_runtime::{
     display::{Command, Scene, Step},
     layout::tree::Kind,
 };
-use std::collections::HashMap;
 
 #[derive(Default)]
-pub struct FieldLabels(HashMap<u32, (Frame, Op)>);
+pub struct FieldLabels {
+    instances: Vec<u32>,
+    entries: Vec<Option<(Frame, Op)>>,
+}
 
 impl FieldLabels {
     pub fn read(scene: &Scene, display: &Display) -> Result<Self, Error> {
-        let mut labels = Self::default();
-        if scene.commands.iter().any(|cmd| {
-            matches!(
+        let mut instances = Vec::new();
+        for cmd in &scene.commands {
+            if matches!(
                 cmd.step,
                 Step::Control {
                     kind: Kind::TextField | Kind::SearchField | Kind::TokenField,
                     ..
                 }
-            )
-        }) {
-            for (i, layer) in display.layers.iter().enumerate() {
-                let end = display
-                    .layers
-                    .get(i + 1)
-                    .map_or(display.ops.len(), |next| next.ops as usize);
-                let ops = display
-                    .ops
-                    .get(layer.ops as usize..end)
-                    .ok_or(Error::Index)?;
-                if let Some(op) = ops.iter().find(|op| matches!(op, Op::Text { .. })) {
-                    labels.0.insert(layer.instance, (layer.frame, *op));
-                }
+            ) {
+                instances.push(cmd.instance);
             }
         }
-        Ok(labels)
+        if instances.is_empty() {
+            return Ok(Self::default());
+        }
+        instances.sort_unstable();
+        instances.dedup();
+        let mut entries = vec![None; instances.len()];
+        for (i, layer) in display.layers.iter().enumerate() {
+            let end = display
+                .layers
+                .get(i + 1)
+                .map_or(display.ops.len(), |next| next.ops as usize);
+            let ops = display
+                .ops
+                .get(layer.ops as usize..end)
+                .ok_or(Error::Index)?;
+            if let Ok(pos) = instances.binary_search(&layer.instance)
+                && let Some(op) = ops.iter().find(|op| matches!(op, Op::Text { .. }))
+            {
+                entries[pos] = Some((layer.frame, *op));
+            }
+        }
+        Ok(Self { instances, entries })
     }
 
     pub fn at(&self, instance: u32, frame: Frame) -> Option<Op> {
-        let &(base, op) = self.0.get(&instance)?;
+        let pos = self.instances.binary_search(&instance).ok()?;
+        let (base, op) = self.entries[pos]?;
         if base == frame {
             return Some(op);
         }

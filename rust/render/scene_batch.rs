@@ -225,15 +225,85 @@ fn join(join: Join) -> u32 {
     }
 }
 
-fn parsed(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<Trace> {
+const MAX_PARSED_PATHS: usize = 256;
+const MAX_PARSED_BYTES: usize = 4096;
+
+struct ParsedEntry {
+    text: Box<str>,
+    offset: [u64; 2],
+    trace: Option<std::rc::Rc<Trace>>,
+}
+
+#[derive(Default)]
+struct ParsedCache {
+    map: std::collections::HashMap<u64, ParsedEntry>,
+    order: std::collections::VecDeque<u64>,
+}
+
+thread_local! {
+    static PARSED: std::cell::RefCell<ParsedCache> = std::cell::RefCell::default();
+}
+
+fn parsed_key(text: &str, offset: [u64; 2]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    offset.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn build_trace(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<std::rc::Rc<Trace>> {
     let path = loom_render::scene_strokes::path_prefix(data)?;
     let points = loom_render::scene_strokes::placed_points(&path.points, offset);
     let bounds = path_bounds(&path.verbs, &points, Affine::IDENTITY, true).ok()??;
-    Some(Trace {
+    Some(std::rc::Rc::new(Trace {
         verbs: path.verbs,
         points,
         bounds,
-    })
+    }))
+}
+
+fn parsed(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<std::rc::Rc<Trace>> {
+    if let drawing::Outline::Text(text) = data
+        && text.len() <= MAX_PARSED_BYTES
+    {
+        let offset_bits = [
+            if offset[0] == 0. { 0 } else { offset[0].to_bits() },
+            if offset[1] == 0. { 0 } else { offset[1].to_bits() },
+        ];
+        let key = parsed_key(text, offset_bits);
+        let hit = PARSED.with_borrow(|cache| {
+            cache
+                .map
+                .get(&key)
+                .filter(|entry| entry.text.as_ref() == text && entry.offset == offset_bits)
+                .map(|entry| entry.trace.clone())
+        });
+        if let Some(found) = hit {
+            return found;
+        }
+        let built = build_trace(data, offset);
+        PARSED.with_borrow_mut(|cache| {
+            if !cache.map.contains_key(&key) {
+                while cache.order.len() >= MAX_PARSED_PATHS {
+                    if let Some(old) = cache.order.pop_front() {
+                        cache.map.remove(&old);
+                    }
+                }
+                cache.order.push_back(key);
+            }
+            cache.map.insert(
+                key,
+                ParsedEntry {
+                    text: text.into(),
+                    offset: offset_bits,
+                    trace: built.clone(),
+                },
+            );
+        });
+        return built;
+    }
+    build_trace(data, offset)
 }
 
 fn fitted(bounds: Frame, frame: Frame) -> Affine {
@@ -274,25 +344,29 @@ fn fill(batch: &mut Batch<'_>, canvas: Canvas, shape: BoxShape, color: Rgba) -> 
     if shape.frame.width <= 0. || shape.frame.height <= 0. || color & 255 == 0 {
         return Ok(());
     }
+    if !shape.valid() {
+        return Err(Error::Geometry);
+    }
+    batch.spend(1)?;
     let quad = Quad {
         shape,
         color,
         ..Default::default()
     };
-    list(
-        batch,
-        canvas,
-        DisplayList {
-            commands: &[Draw::Quad(0)],
-            quads: &[quad],
-            ..Default::default()
-        },
-        1.,
-    )
+    if canvas.t != Affine::IDENTITY || quad.shape.needs_contour() {
+        batch.exact_quad(quad, canvas.t, 1.)
+    } else {
+        stage(|s| batch.quad(s, quad, 1.))
+    }
 }
 
 fn unclipped<T>(batch: &mut Batch<'_>, body: impl FnOnce(&mut Batch<'_>) -> T) -> T {
     let depth = std::mem::take(&mut batch.depth);
+    if depth == 0 {
+        let result = body(batch);
+        batch.depth = 0;
+        return result;
+    }
     let clips = batch.clips;
     let result = body(batch);
     (batch.clips, batch.depth) = (clips, depth);
@@ -351,22 +425,33 @@ fn clipped(
         return result;
     }
     let [a, b, c, d] = points.radii;
-    let (clips, depth) = (batch.clips, batch.depth);
-    let mut kept = 0;
-    for index in 0..depth {
-        if clips[index].reaches(round.rect) {
-            batch.clips[kept] = clips[index];
-            kept += 1;
+    let depth = batch.depth;
+    let saved = if depth == 0 {
+        batch.clips[0] = round;
+        batch.depth = 1;
+        None
+    } else {
+        let clips = batch.clips;
+        let mut kept = 0;
+        for index in 0..depth {
+            if clips[index].reaches(round.rect) {
+                batch.clips[kept] = clips[index];
+                kept += 1;
+            }
         }
-    }
-    *batch.clips.get_mut(kept).ok_or(Error::Limit)? = round;
-    batch.depth = kept + 1;
+        *batch.clips.get_mut(kept).ok_or(Error::Limit)? = round;
+        batch.depth = kept + 1;
+        Some(clips)
+    };
     host::loom_clip_push(x, y, w, h);
     layer::loom_round_begin();
     let result = body(batch);
     layer::loom_round_end(x, y, w, h, a, b, c, d, shape.smooth);
     host::loom_clip_pop();
-    (batch.clips, batch.depth) = (clips, depth);
+    if let Some(clips) = saved {
+        batch.clips = clips;
+    }
+    batch.depth = depth;
     result
 }
 
@@ -977,12 +1062,6 @@ impl Painter<'_> {
         self.layout.is_some_and(|layout| loom_render::clip::is_fractional(layout, element))
     }
 
-    fn fractional(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
-        even(canvas.t) && self.layout.is_some_and(|layout| {
-            loom_render::clip::fractional_layer(layout, element, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)))
-        })
-    }
-
     fn between(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
         even(canvas.t) && self.layout.is_some_and(|layout| {
             let scale = stage(|s| f64::from(s.scale));
@@ -1027,7 +1106,7 @@ impl Painter<'_> {
                     canvas
                 };
                 let mixes = canvas.mixing || self.layout.is_some_and(|layout| layout.contains_blend(command.element));
-                if !mixes && self.fractional(command.element, frame, canvas)
+                if !mixes && self.between(command.element, frame, canvas)
                     && !self.layout.is_some_and(|layout| matches!(layout.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll))
                 {
                     let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.walk(batch, body.clone(), inner);
@@ -1067,6 +1146,14 @@ impl Painter<'_> {
             }
             Effect::Replicate { copies, frame } => {
                 self.repeated(batch, body, canvas, copies, frame)?;
+            }
+            Effect::Replica { transform, opacity } => {
+                let inner = Canvas {
+                    t: placed(transform).then(canvas.t),
+                    alpha: canvas.alpha * opacity,
+                    ..canvas
+                };
+                self.walk(batch, body, inner)?;
             }
             Effect::Mask {
                 kind,
@@ -2059,34 +2146,35 @@ impl Painter<'_> {
         } else {
             moved(frame.x, frame.y)
         };
-        let mut paint = |verbs: &[u8], points: &[f32], dashes: &[f32], style, color| {
-            let path = Path {
-                verbs: TableRange {
-                    start: 0,
-                    count: verbs.len() as u32,
-                },
-                coordinates: TableRange {
-                    start: 0,
-                    count: points.len() as u32,
-                },
-                transform: place,
-                style,
-                color,
-                gradient: None,
+        let mut paint = |verbs: &[u8], points: &[f32], dashes: &[f32], mut style: PathStyle, color| {
+            if verbs.len() > 1 << 20 || dashes.len() > 32 {
+                return Err(Error::Limit);
+            }
+            if !place.is_finite() || !points.iter().all(|p| p.is_finite()) {
+                return Err(Error::Geometry);
+            }
+            if let PathStyle::Stroke { width, miter, cap, join, .. } = style
+                && (!width.is_finite()
+                    || width < 0.
+                    || !miter.is_finite()
+                    || cap > 2
+                    || join > 2
+                    || !dashes.iter().all(|v| v.is_finite() && *v >= 0.))
+            {
+                return Err(Error::Geometry);
+            }
+            batch.spend(1)?;
+            let (t, scale) = if canvas.t != Affine::IDENTITY {
+                let scale = canvas.t.magnitude();
+                if let PathStyle::Stroke { width, .. } = &mut style {
+                    *width = (f64::from(*width) * scale) as f32;
+                }
+                (place.then(canvas.t), scale as f32)
+            } else {
+                (place, 1.)
             };
-            list(
-                batch,
-                canvas,
-                DisplayList {
-                    commands: &[Draw::Path(0)],
-                    paths: &[path],
-                    verbs,
-                    coordinates: points,
-                    dashes,
-                    ..Default::default()
-                },
-                1.,
-            )
+            batch.path_direct(verbs, points, dashes, t, style, color, 1., scale);
+            Ok(())
         };
         if let Some(color) = fill {
             let color = packed(color, canvas.alpha);
@@ -2106,6 +2194,30 @@ impl Painter<'_> {
         let dash = stroke.dash.slice(&self.scene.dashes).ok_or(Error::Index)?;
         let [start, end] = stroke.trim.unwrap_or([0., 1.]);
         let inner = place.magnitude();
+        if dash.is_empty()
+            && start <= 0.
+            && end >= 1.
+            && stroke.phase.is_finite()
+            && inner.is_finite()
+            && trace.verbs.len() <= 1 << 16
+        {
+            if trace.verbs.is_empty() {
+                return Ok(());
+            }
+            return paint(
+                &trace.verbs,
+                &trace.points,
+                &[],
+                PathStyle::Stroke {
+                    width: stroke.width as f32,
+                    miter: 10.,
+                    cap: cap(stroke.cap),
+                    join: join(stroke.join),
+                    dash: TableRange::default(),
+                },
+                packed(stroke.color, canvas.alpha),
+            );
+        }
         let mut traced = Outline::default();
         self.outlines.trace(
             &trace.verbs,

@@ -440,18 +440,38 @@ impl BoxTree {
     where
         F: FnMut(i32),
     {
+        let root = self.root;
+        if root == -1 {
+            return;
+        }
         let nodes = &self.nodes;
-        let mut i = self.root;
-        while i != -1 {
+        let mut stack = [0i32; 64];
+        let mut top = 0usize;
+        let mut overflow = Vec::new();
+        let mut i = root;
+        loop {
             let node = &nodes[i as usize];
-            if !node.bounds.overlaps(bounds) {
-                i = self.following(i, node.parent);
-            } else if node.is_leaf() {
-                let data = node.data;
-                i = self.following(i, node.parent);
-                body(data);
+            if node.bounds.overlaps(bounds) {
+                if node.is_leaf() {
+                    body(node.data);
+                } else {
+                    if top < stack.len() {
+                        stack[top] = node.child1;
+                        top += 1;
+                    } else {
+                        overflow.push(node.child1);
+                    }
+                    i = node.child2;
+                    continue;
+                }
+            }
+            if let Some(next) = overflow.pop() {
+                i = next;
+            } else if top > 0 {
+                top -= 1;
+                i = stack[top];
             } else {
-                i = node.child2;
+                break;
             }
         }
     }

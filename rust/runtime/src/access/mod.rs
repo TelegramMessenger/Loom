@@ -85,6 +85,17 @@ struct Spoken {
     state: Option<Role>,
 }
 
+#[derive(Default)]
+struct Traits {
+    role: String,
+    tap: bool,
+    press: bool,
+    adjust: bool,
+    has_label: bool,
+    describes_text: bool,
+    plain: Option<String>,
+}
+
 struct Link {
     range: std::ops::Range<usize>,
     target: String,
@@ -196,12 +207,28 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         role == "none" || role == "sensitive" && !self.host.reads_sensitive()
     }
 
-    fn links(&self, e: u32) -> Result<Option<(String, Vec<Link>)>> {
-        let values = self.session.values();
-        let (_, spans) = self.page.content(self.session, self.page.instance_of(e))?;
-        if matches!(spans, Value::Null) {
-            return Ok(None);
+    fn traits(&self, e: u32) -> Result<Traits> {
+        let mut found = Traits::default();
+        let mut role = Value::Null;
+        for property in self.properties(e)? {
+            match (property.key, property.action.is_some()) {
+                (key::ON_TAP, true) => found.tap = true,
+                (key::ON_PRESS, true) => found.press = true,
+                (key::ON_ADJUST, true) => found.adjust = true,
+                (key::ROLE, false) => role = property.value,
+                (key::LABEL, false) => found.has_label = true,
+                (key::HELP | key::SPOKEN | key::SECRET_TEXT | key::SELECTED, false) => found.describes_text = true,
+                _ => {}
+            }
         }
+        if role != Value::Null {
+            found.role = self.session.values().text(role)?;
+        }
+        Ok(found)
+    }
+
+    fn links(&self, spans: Value) -> Result<(String, Vec<Link>)> {
+        let values = self.session.values();
         let text = crate::layout::page::plain_text(values, spans)?;
         let mut links: Vec<Link> = Vec::new();
         let mut add = |target: Option<Value>, range: std::ops::Range<usize>| -> Result<()> {
@@ -239,7 +266,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             }
             _ => {}
         }
-        Ok(Some((text, links)))
+        Ok((text, links))
     }
 
     fn single_link(&self, e: u32, text: &str, links: &[Link]) -> Result<bool> {
@@ -254,17 +281,11 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(!whole.is_empty() && trim(&part) == whole)
     }
 
-    fn role(&mut self, e: u32) -> Result<Option<Role>> {
-        let explicit = self.string(e, key::ROLE)?;
-        if explicit == "none" {
-            return Ok(None);
-        }
-        if let Some(role) = Role::named(&explicit) {
+    fn role(&mut self, e: u32, traits: &mut Traits) -> Result<Option<Role>> {
+        if let Some(role) = Role::named(&traits.role) {
             return Ok(Some(role));
         }
-        let taps = self.acts(e, key::ON_TAP)?;
-        let presses = self.acts(e, key::ON_PRESS)?;
-        if self.acts(e, key::ON_ADJUST)? && !taps && !presses {
+        if traits.adjust && !traits.tap && !traits.press {
             return Ok(Some(Role::Slider));
         }
         Ok(match self.kind(e) {
@@ -277,15 +298,24 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 {
                     return Ok(None);
                 }
-                if presses {
+                if traits.press {
                     return Ok(Some(Role::Button));
                 }
-                match self.links(e)? {
-                    Some((text, links)) if !links.is_empty() => {
-                        let single = self.single_link(e, &text, &links)?;
-                        Some(if single { Role::Link } else { Role::Group })
+                let (text, spans) = self.page.content(self.session, self.page.instance_of(e))?;
+                if matches!(spans, Value::Null) {
+                    if !traits.has_label && !traits.describes_text {
+                        traits.plain = Some(text);
                     }
-                    _ => Some(Role::StaticText),
+                    return Ok(Some(Role::StaticText));
+                }
+                drop(text);
+                let (text, links) = self.links(spans)?;
+                if links.is_empty() {
+                    Some(Role::StaticText)
+                } else if self.single_link(e, &text, &links)? {
+                    Some(Role::Link)
+                } else {
+                    Some(Role::Group)
                 }
             }
             Kind::Button => Some(Role::Button),
@@ -305,7 +335,8 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             Kind::Segments => Some(Role::RadioGroup),
             Kind::Chart => Some(Role::Image),
             Kind::ChartLegend => Some(Role::Group),
-            _ if taps || presses => Some(Role::Button),
+            _ if traits.tap || traits.press => Some(Role::Button),
+            _ if !traits.has_label => None,
             _ => {
                 let label = self.string(e, key::LABEL)?;
                 let silent = label.is_empty() || self.holds_readable(e)?;
@@ -342,15 +373,18 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         let chosen = self.chosen(e);
         for at in 0..self.page.layout.children(e).len() {
             let child = self.page.layout.children(e)[at];
-            let silent = self.hidden(child) || self.string(child, key::ROLE)? == "none";
-            if silent || !self.speaks(child, chosen) {
+            if self.hidden(child) {
+                continue;
+            }
+            let mut traits = self.traits(child)?;
+            if traits.role == "none" || !self.speaks(child, chosen) {
                 continue;
             }
             let kind = self.kind(child);
             if matches!(kind, Kind::Scroll | Kind::HScroll)
                 || crate::layout::page::is_field(kind)
-                || !self.string(child, key::LABEL)?.is_empty()
-                || self.role(child)?.is_some()
+                || (traits.has_label && !self.string(child, key::LABEL)?.is_empty())
+                || self.role(child, &mut traits)?.is_some()
                 || self.holds_readable(child)?
             {
                 return Ok(true);
@@ -371,9 +405,13 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 spans => crate::layout::page::plain_text(self.session.values(), spans)?,
             }
         };
+        Ok(Self::trim_text(raw))
+    }
+
+    fn trim_text(raw: String) -> String {
         let solid = |c: char| matches!(c, '!'..='~') || c.is_alphabetic();
         let whole = raw.chars().next().is_none_or(solid) && raw.chars().next_back().is_none_or(solid);
-        Ok(if whole { raw } else { trim(&raw).to_owned() })
+        if whole { raw } else { trim(&raw).to_owned() }
     }
 
     fn given(&self, e: u32) -> Result<Value> {
@@ -383,7 +421,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(if empty { Value::Null } else { value })
     }
 
-    fn spoken(&mut self, e: u32, role: Role) -> Result<Spoken> {
+    fn spoken(&mut self, e: u32, role: Role, name: &str) -> Result<Spoken> {
         let values = self.session.values();
         let explicit = self.given(e)?;
         let given = match explicit {
@@ -397,7 +435,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         };
         let unnamed = view.label.is_empty();
         match self.kind(e) {
-            Kind::Text if self.string(e, key::ROLE)? == "staticTextValue" => {
+            Kind::Text if name == "staticTextValue" => {
                 view.value = Some(given.map_or_else(|| self.text(e), Ok)?);
             }
             Kind::Text => {
@@ -456,7 +494,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 }
                 view.value = Some(given.unwrap_or(value));
             }
-            _ => self.read_content(e, role, explicit, &mut view)?,
+            _ => self.read_content(e, role, name, explicit, &mut view)?,
         }
         Ok(view)
     }
@@ -513,9 +551,9 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         values.text(option).map(Some)
     }
 
-    fn read_content(&mut self, e: u32, role: Role, explicit: Value, view: &mut Spoken) -> Result<()> {
+    fn read_content(&mut self, e: u32, role: Role, name: &str, explicit: Value, view: &mut Spoken) -> Result<()> {
         let values = self.session.values();
-        let is_named = Role::named(&self.string(e, key::ROLE)?).is_some();
+        let is_named = Role::named(name).is_some();
         let mut content = Content::default();
         self.gather(e, &mut content)?;
         let (label, mut details) = content.named(std::mem::take(&mut view.label));
@@ -592,16 +630,19 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         if self.hidden(e) {
             return Ok(());
         }
-        let explicit = self.string(e, key::ROLE)?;
-        if self.withheld(&explicit) {
+        let mut traits = self.traits(e)?;
+        if self.withheld(&traits.role) {
             return Ok(());
         }
         let mut parent = parent;
-        if let Some(role) = self.role(e)? {
+        if let Some(role) = self.role(e, &mut traits)? {
             if self.nodes.len() >= MAX_NODES {
                 return Err(Error::Limit("access nodes"));
             }
-            let spoken = self.spoken(e, role)?;
+            let spoken = match traits.plain {
+                Some(text) => Spoken { label: Self::trim_text(text), ..Spoken::default() },
+                None => self.spoken(e, role, &traits.role)?,
+            };
             self.nodes.push(AccessNode {
                 element: e,
                 instance: self.page.instance_of(e),
@@ -615,7 +656,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 enabled: !self.truth(e, key::DISABLED)?,
                 focused: false,
             });
-            if !Role::exposes_children(&explicit) {
+            if !Role::exposes_children(&traits.role) {
                 return Ok(());
             }
             parent = Some(self.nodes.len() as u32 - 1);

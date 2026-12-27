@@ -315,6 +315,16 @@ fn appended(start: usize, end: usize) -> Result<TableRange, Error> {
     })
 }
 
+#[derive(Clone, Copy)]
+pub struct TextLayer<'a> {
+    pub lines: &'a [TextLine],
+    pub attachments: &'a [Picture],
+    pub backgrounds: &'a [TextBackground],
+    pub spoilers: &'a [Frame],
+    pub quote: Option<QuoteBox>,
+    pub clip: Option<Frame>,
+}
+
 impl PageText {
     pub fn prepare(
         &mut self,
@@ -564,6 +574,20 @@ impl PageText {
             .binary_search_by_key(&layer.instance, |item| item.instance)
             .map(|n| self.entries[n])
             .map_err(|_| Error::Resource)
+    }
+    pub fn layer(&self, layer: &DisplayLayer) -> Result<TextLayer<'_>, Error> {
+        let entry = self.entry(layer)?;
+        Ok(TextLayer {
+            lines: entry.lines.slice(&self.lines).ok_or(Error::Index)?,
+            attachments: entry.pictures.slice(&self.pictures).ok_or(Error::Index)?,
+            backgrounds: entry
+                .backgrounds
+                .slice(&self.backgrounds)
+                .ok_or(Error::Index)?,
+            spoilers: entry.spoilers.slice(&self.spoilers).ok_or(Error::Index)?,
+            quote: entry.quote,
+            clip: entry.clip,
+        })
     }
     pub fn lines(&self, layer: &DisplayLayer) -> Result<&[TextLine], Error> {
         self.entry(layer)?.lines.slice(&self.lines).ok_or(Error::Index)

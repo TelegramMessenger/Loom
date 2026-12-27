@@ -244,9 +244,11 @@ impl PageImages {
                 used += 1;
                 return Ok(());
             }
-            let mut request = scrubber::request(snapshot, layer).map_or_else(|| page.image(snapshot.layout, layer, op), Ok)?;
+            let scrubber = scrubber::request(snapshot, layer);
+            let is_scrubber = scrubber.is_some();
+            let mut request = scrubber.map_or_else(|| page.image(snapshot.layout, layer, op), Ok)?;
             let frame = request.shape.frame;
-            if frame.width <= 0. || frame.height <= 0. {
+            if !is_scrubber && (frame.width <= 0. || frame.height <= 0.) {
                 self.instances.push((layer.instance, None));
                 return Ok(());
             }
@@ -295,7 +297,13 @@ impl PageImages {
                 if slot == self.drawings.len() {
                     self.drawings.push(ImageDrawing::default());
                 }
-                if let Some(rect) = snapshot.display.drawing().and_then(|s| s.scrubber_frame(layer.element, asset.size)) { request.shape.frame = rect; }
+                if let Some(rect) = snapshot.display.drawing().and_then(|s| s.scrubber_frame(layer.element, asset.size)) {
+                    request.shape.frame = rect;
+                }
+                if request.shape.frame.width <= 0. || request.shape.frame.height <= 0. {
+                    self.instances.push((layer.instance, None));
+                    return Ok(());
+                }
                 let place =
                     transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 let drawing = &mut self.drawings[slot];

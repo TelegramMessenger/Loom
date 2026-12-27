@@ -22,7 +22,7 @@ impl Style {
         matches!(self.kind, 3..=8 | 14 | 18 | 19 | 21 | 25..=27 | 33)
     }
 
-    fn slides_inside(&self) -> bool {
+    pub(super) fn slides_inside(&self) -> bool {
         match self.kind {
             0 | 5..=8 | 26 | 27 => true,
             4 => {

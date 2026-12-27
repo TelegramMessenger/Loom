@@ -1,6 +1,6 @@
 use super::page::PageLayout;
 use super::tree::{Kind, NIL};
-use crate::session::{Rearranged, Session};
+use crate::session::{Kept, Rearranged, Session};
 use crate::values::{Error, Result};
 use std::ops::Range;
 
@@ -345,34 +345,45 @@ impl PageLayout {
         Ok(())
     }
 
-    pub(super) fn connect(&mut self, session: &Session<'_>, range: Range<usize>) -> Result<()> {
-        let instances = &session.instances()[range.clone()];
-        let start = range.start;
+    pub(super) fn connect(&mut self, session: &Session<'_>, kept: &[Kept]) -> Result<()> {
+        let instances = session.instances();
         for list in [&mut self.first_child, &mut self.last_child, &mut self.next_sibling] {
             list.clear();
-            list.resize(range.len(), NIL);
+            list.resize(instances.len(), NIL);
         }
-        for (at, instance) in instances.iter().enumerate() {
-            let Some(parent) = instance.parent else {
-                self.root = self.elements[start + at];
+        let whole = || kept.iter().filter(|rows| !rows.lists).peekable();
+        let (mut at, mut rows) = (0, whole());
+        while let Some(instance) = instances.get(at) {
+            if let Some(rows) = rows.next_if(|rows| rows.start == at) {
+                at += rows.count;
                 continue;
-            };
-            let Some(parent) = (parent as usize).checked_sub(start) else {
-                continue;
-            };
-            match self.last_child[parent] {
-                NIL => self.first_child[parent] = at as u32,
-                before => self.next_sibling[before as usize] = at as u32,
             }
-            self.last_child[parent] = at as u32;
+            match instance.parent.map(|parent| parent as usize) {
+                None => self.root = self.elements[at],
+                Some(parent) => {
+                    match self.last_child[parent] {
+                        NIL => self.first_child[parent] = at as u32,
+                        before => self.next_sibling[before as usize] = at as u32,
+                    }
+                    self.last_child[parent] = at as u32;
+                }
+            }
+            at += 1;
         }
-        for (at, instance) in instances.iter().enumerate() {
-            let e = self.elements[start + at];
-            let mut child = self.first_child[at];
+        let (mut at, mut rows) = (0, whole());
+        while let Some(instance) = instances.get(at) {
+            let index = at;
+            at += 1;
+            if let Some(rows) = rows.next_if(|rows| rows.start == at) {
+                at += rows.count;
+                continue;
+            }
+            let e = self.elements[index];
+            let mut child = self.first_child[index];
             if child != NIL {
                 self.children.clear();
                 while child != NIL {
-                    self.children.push(self.elements[start + child as usize]);
+                    self.children.push(self.elements[child as usize]);
                     child = self.next_sibling[child as usize];
                 }
                 self.adopt_children(e);
@@ -384,7 +395,7 @@ impl PageLayout {
                 && let Some((count, _)) = session.lazy_rows(instance.identity)
             {
                 self.lists.push(e);
-                self.fill_rows(session, start + at, count as usize)?;
+                self.fill_rows(session, index, count as usize)?;
             }
         }
         Ok(())

@@ -1,5 +1,7 @@
 use super::*;
 use loom_raster_3d::Light;
+pub type GlyphMask = fn(char, [usize; 2], bool) -> Option<Vec<u8>>;
+
 pub struct Driver {
     pub scene: Scene,
     pub(crate) ascii: Option<AsciiStyle>,
@@ -7,6 +9,9 @@ pub struct Driver {
     pub(crate) deformables: document::soft_scene::Deformables,
     pub(crate) materials: std::collections::HashMap<u64, document::material::MaterialProgram>,
     pub glyphs_available: bool,
+    pub glyph_mask: Option<GlyphMask>,
+    pub(crate) glyphs: Vec<char>,
+    pub(crate) masked: Vec<char>,
     pub raster_size: Option<[usize; 2]>,
     pub(crate) sprites: std::collections::HashMap<u64, document::shaders::Sprites>,
     pub(crate) clouds: std::collections::HashMap<u64, document::particles::Cloud>,
@@ -59,6 +64,9 @@ impl Driver {
             ascii: None,
             ascii_nodes: Default::default(),
             glyphs_available: true,
+            glyph_mask: None,
+            glyphs: Vec::new(),
+            masked: Vec::new(),
             raster_size: None,
             clouds: Default::default(),
             scene: Scene::new(trust),
@@ -276,6 +284,9 @@ impl Driver {
             self.trust,
             self.wind.map(|v| v * self.phases.gust as f32),
         );
+        if let Some(mask) = self.glyph_mask {
+            document::particles::masks(&mut picture.detail, &self.glyphs, &mut self.masked, mask);
+        }
         let ascii_moves = picture.view.ascii && self.ascii.as_ref().is_some_and(|style| {
             style.config.animates_without_nodes()
                 || (style.config.animate && self.ascii_nodes.values().any(|n| matches!(n, 1 | 2)))

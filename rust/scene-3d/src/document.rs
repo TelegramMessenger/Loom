@@ -269,7 +269,6 @@ pub struct DocumentScene {
     geometry: [Option<Bounds>; 4],
     updates: Vec<AuthoredNode>,
     programs: shaders::Programs,
-    glyphs: Vec<char>,
     emitters: Vec<(u64, EmitterSpec)>,
 }
 impl DocumentScene {
@@ -338,7 +337,6 @@ impl DocumentScene {
             geometry: [None; 4],
             updates: vec![],
             programs: Default::default(),
-            glyphs: vec![],
             emitters: vec![],
         }
     }
@@ -571,7 +569,7 @@ impl DocumentScene {
                 let spec = Record::new(r.values, r.get("particles").unwrap_or(Value::Null));
                 self.driver.clouds.insert(
                     element.key,
-                    particles::Cloud::read(element.index, spec, &mut self.glyphs),
+                    particles::Cloud::read(element.index, spec, &mut self.driver.glyphs),
                 );
             }
             "group" | "navgrid" => (),
@@ -903,7 +901,7 @@ impl DocumentScene {
         let values = session.values();
         if self.stamp.is_none_or(|s| s.0 != session_id) {
             self.programs.begin(values, session.document().meta);
-            self.glyphs.clear();
+            self.driver.glyphs.clear();
             self.layers = Default::default();
         }
         let dirty = session.changed().filter(|_| {

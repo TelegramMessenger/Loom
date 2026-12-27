@@ -70,6 +70,12 @@ pub trait Bindings {
     fn corners(&self, _layer: &DisplayLayer) -> Result<([f32; 4], bool), Error> {
         Err(Error::Resource)
     }
+    fn text_layer(
+        &self,
+        _layer: &DisplayLayer,
+    ) -> Option<Result<crate::page_text::TextLayer<'_>, Error>> {
+        None
+    }
     fn text(
         &self,
         _layer: &DisplayLayer,

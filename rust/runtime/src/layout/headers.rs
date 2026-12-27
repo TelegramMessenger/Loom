@@ -155,6 +155,42 @@ impl PageLayout {
         Some((row as u32, (y.min(end - span.end) - origin).max(0.0)))
     }
 
+    pub(super) fn pin_holds(&self, rows: u32, seen: &Window) -> Option<(Vec<u32>, [f64; 2])> {
+        let tree = &self.layout.tree;
+        let facts = &self.facts.get(&self.identity(rows))?.facts;
+        let state = tree.rows(rows);
+        let headers = Headers {
+            layout: self,
+            rows,
+            sticky: &facts.sticky,
+            nodes: &facts.sticky_nodes,
+        };
+        let top = seen.top + inset(tree, rows);
+        let start = |index: usize| state.offsets.get(index).map(|&offset| offset + headers.span(index).lead);
+        let row = headers.at(top);
+        let next = facts.sticky.partition_point(|&index| row.is_some_and(|row| index <= row));
+        let next = facts.sticky.get(next).copied().and_then(start).map_or(f64::INFINITY, |start| start - top);
+        let Some(row) = row else { return Some((Vec::new(), [f64::NEG_INFINITY, next])) };
+        let (index, dy) = self.sticking(rows, seen)?;
+        if index as usize != row {
+            return None;
+        }
+        let origin = *state.offsets.get(row)?;
+        let free = top - headers.span(row).lead;
+        if origin + dy < free {
+            return Some((Vec::new(), [origin + dy - free, next - 0.01]));
+        }
+        if dy <= 0. {
+            let is_first = facts.sticky.first() == Some(&row);
+            return Some((Vec::new(), [if is_first { f64::NEG_INFINITY } else { 0. }, 0.]));
+        }
+        let mut last = tree.rows(rows).total - headers.span(row).end;
+        if !facts.fixed && next.is_finite() {
+            last = last.min(next + top - headers.span(row).end);
+        }
+        Some((self.pinned_views(rows)?.0, [origin - free, (last - free).max(0.)]))
+    }
+
     pub(crate) fn has_headers(&self, rows: u32) -> bool {
         self.facts.get(&self.identity(rows)).is_some_and(|learned| !learned.facts.sticky.is_empty())
     }

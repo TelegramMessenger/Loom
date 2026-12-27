@@ -1,4 +1,6 @@
 mod property_lists;
+mod shared;
+pub(crate) use shared::shared;
 use crate::binary::{Constants, DecodeError, DecodeProfile, Reader, Result, StateSlot};
 use crate::model::*;
 pub use loom_vectors::vector::{

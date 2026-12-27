@@ -87,6 +87,11 @@ fn input(w: &mut Writer, v: Input<'_>) -> Option<()> {
             }
             Some(())
         }
+        Input::Rows(rows) => {
+            w.byte(6)?;
+            w.count(rows.count())?;
+            w.put(rows.bytes())
+        }
         Input::Record(fields) => {
             w.byte(7)?;
             w.count(fields.len())?;

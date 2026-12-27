@@ -1,9 +1,9 @@
-use super::page::PageLayout;
+use super::page::{Bound, PageLayout};
 use super::tree::{Kind, NIL};
 use super::window::leading_offset;
 use crate::identity::InstanceId;
 use crate::model::{SlotId, Value};
-use crate::session::{EvaluatedProperty, Event, Input, Session};
+use crate::session::{EvaluatedProperty, Event, Input, Kept, Session};
 use crate::values::{Error, Result};
 use std::ops::Range;
 
@@ -102,7 +102,7 @@ impl PageLayout {
         for instance in fresh.iter().flat_map(|range| &session.instances()[range.clone()]) {
             let props = instance.properties.slice(session.properties());
             if slots(props.ok_or(Error::InvalidReference)?) != [None; 2] {
-                return self.find_targets(session);
+                return self.find_targets(session, &[]);
             }
         }
         if !self.targets.is_empty() {
@@ -116,13 +116,26 @@ impl PageLayout {
         Ok(())
     }
 
-    pub(super) fn find_targets(&mut self, session: &Session<'_>) -> Result<()> {
+    pub(super) fn find_targets(&mut self, session: &Session<'_>, kept: &[Kept]) -> Result<()> {
         if !self.doc_has_targets {
             self.targets.clear();
             return Ok(());
         }
         let mut old = std::mem::take(&mut self.targets);
-        for (index, instance) in session.instances().iter().enumerate() {
+        let instances = session.instances();
+        let (mut next, mut kept) = (0, kept.iter().peekable());
+        while let Some(instance) = instances.get(next) {
+            let index = next;
+            if let Some(rows) = kept.next_if(|rows| rows.start == index) {
+                next += rows.count;
+                let first = self.targets.len();
+                let place = |bound: &[Bound], target: &Target| bound[target.element as usize].instance as usize;
+                let bound = &self.bound;
+                self.targets.extend(old.extract_if(.., |target| (index..next).contains(&place(bound, target))));
+                self.targets[first..].sort_unstable_by_key(|target| place(bound, target));
+                continue;
+            }
+            next += 1;
             let props = instance
                 .properties
                 .slice(session.properties())

@@ -82,6 +82,7 @@ pub enum Effect {
     Project { matrix: u32, anchor: [f64; 2] },
     AlphaFilter(u32),
     Replicate { copies: super::Replicas, frame: Frame },
+    Replica { transform: Affine, opacity: f64 },
     Composite(Frame),
     Mix(Mixing),
     Opacity(f64),
@@ -257,7 +258,7 @@ impl Scene {
 
     pub fn flat_turn(&self, effect: Effect) -> Option<Affine> {
         match effect {
-            Effect::Transform(t) => Some(t),
+            Effect::Transform(t) | Effect::Replica { transform: t, .. } => Some(t),
             Effect::Project { matrix, anchor } => Some(flat_around(self.matrices.get(matrix as usize)?, anchor)),
             _ => None,
         }
@@ -1406,6 +1407,7 @@ impl Traversal<'_> {
             leaning = look.matrix;
         }
         let effects = effects.as_deref();
+        let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
         if !transparent && (paint.opacity <= UNSEEN || effects.is_some_and(|fx| fx.one_sided)) {
             if !unseen && entrance.is_some() && self.movers.lending {
                 let inner = Scope { origin: [frame.x, frame.y], ..*scope };
@@ -1625,7 +1627,10 @@ impl Traversal<'_> {
         }
         let clips = self.clips_children(e, kind);
         let body = pen.into.open.len();
-        let shows = seen && (!is_plain(kind) || effects.is_some_and(|fx| fx.game_art.is_some() || fx.sprite.is_some())) && !empty(frame);
+        let linear_slider = effects.and_then(|fx| fx.slider.as_ref()).is_some_and(super::slider::Slider::is_linear)
+            && touches_margin(wide, clip, CULL_MARGIN);
+        let shows = seen && (!is_plain(kind) || effects.is_some_and(|fx| fx.game_art.is_some() || fx.sprite.is_some())) && !empty(frame)
+            || !transparent && linear_slider;
         if shows && clips_itself(kind) {
             self.put_content(e, kind, &paint, content, ink, grid, clip, &mut pen);
         }
@@ -1636,7 +1641,7 @@ impl Traversal<'_> {
         if shows && !clips_itself(kind) {
             self.put_content(e, kind, &paint, content, ink, grid, clip, &mut pen);
         }
-        let mut next = if clips { crossing(clip, frame) } else { clip };
+        let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
             && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN)
@@ -1668,8 +1673,12 @@ impl Traversal<'_> {
             }
         }
         if kind != Kind::Scene3D && !leaf && !empty(next) {
-            if let Some(copies) = effects.and_then(|e| e.replicas).filter(|r| r.count > 1) {
+            let copies = effects.and_then(|e| e.replicas).filter(|r| r.count > 1);
+            let delayed = copies.filter(|r| r.delay != 0. && scope.stage.is_some());
+            if let Some(copies) = copies.filter(|_| delayed.is_none()) {
                 pen.open(Effect::Replicate { copies, frame });
+                next = all_source();
+            } else if delayed.is_some() {
                 next = all_source();
             }
             if !transparent && self.effects.has_cuts() && self.holds_cut(e, 0) {
@@ -1725,11 +1734,49 @@ impl Traversal<'_> {
                 filmed = Some(Scope { clip: inverse.bounds(inner.clip), shift: Some(&turned), ..inner });
                 pen.open(Effect::Transform(t));
             }
-            let ties = scope.stage.is_some() && self.effects.has_ties() && effects.is_some_and(|fx| fx.physics.is_some());
-            let ties = ties.then(|| self.open_ties(e, &mut pen));
-            self.show_children(e, filmed.as_ref().unwrap_or(&inner), grid, pen.into);
-            if let Some(ties) = ties {
-                self.close_ties(e, content, ties, pen.into);
+            let child_scope = filmed.as_ref().unwrap_or(&inner);
+            if let Some(copies) = delayed {
+                let (cx, cy) = (frame.x + frame.width / 2., frame.y + frame.height / 2.);
+                let step = Affine::scaled(copies.scale, copies.scale)
+                    .then(Affine::turned(copies.rotation))
+                    .then(Affine::moved(copies.offset[0], copies.offset[1]));
+                let mut place = Affine::moved(0., 0.);
+                let outer_timing = match self {
+                    Self::Layout(page) => Some((page.movers.lag, page.movers.tail)),
+                    Self::Displayed(_) => None,
+                };
+                let span = (f64::from(copies.count - 1) * copies.delay).max(0.);
+                for copy in 0..copies.count {
+                    let opacity = copies.opacity(copy);
+                    if opacity <= 0. {
+                        break;
+                    }
+                    let transform = Affine::moved(-cx, -cy).then(place).then(Affine::moved(cx, cy));
+                    let level = pen.level();
+                    pen.open(Effect::Replica { transform, opacity });
+                    if let (Self::Layout(page), Some((outer_lag, outer_tail))) = (&mut *self, outer_timing) {
+                        page.movers.lag = outer_lag + f64::from(copy) * copies.delay;
+                        page.movers.tail = outer_tail + span;
+                    }
+                    let ties = scope.stage.is_some() && self.effects.has_ties() && effects.is_some_and(|fx| fx.physics.is_some());
+                    let ties = ties.then(|| self.open_ties(e, &mut pen));
+                    self.show_children(e, child_scope, grid, pen.into);
+                    if let Some(ties) = ties {
+                        self.close_ties(e, content, ties, pen.into);
+                    }
+                    if let (Self::Layout(page), Some((outer_lag, outer_tail))) = (&mut *self, outer_timing) {
+                        (page.movers.lag, page.movers.tail) = (outer_lag, outer_tail);
+                    }
+                    pen.close(level);
+                    place = place.then(step);
+                }
+            } else {
+                let ties = scope.stage.is_some() && self.effects.has_ties() && effects.is_some_and(|fx| fx.physics.is_some());
+                let ties = ties.then(|| self.open_ties(e, &mut pen));
+                self.show_children(e, child_scope, grid, pen.into);
+                if let Some(ties) = ties {
+                    self.close_ties(e, content, ties, pen.into);
+                }
             }
             pen.close(above);
             if let Some(index) = group && let Some((range, _)) = pen.into.glass_groups.get_mut(index) {
@@ -1991,7 +2038,7 @@ impl Traversal<'_> {
 impl PageLayout {
     pub(crate) fn clips_children(&self, e: u32, kind: Kind) -> bool {
         let effects = self.effects.get(&e);
-        if effects.is_some_and(|fx| fx.backdrop.is_some() || fx.glass.is_some_and(|g| g.clip)) {
+        if effects.is_some_and(|fx| fx.glass.is_some_and(|g| g.clip)) {
             return true;
         }
         let is_glass = effects.is_some_and(|fx| fx.glass.is_some_and(|g| g.lens || g.baked));

@@ -1450,6 +1450,47 @@ fn ascii_cells_use_the_desktop_masks_and_the_physical_pixel_grid() {
 }
 
 #[test]
+fn particles_of_a_scene_are_drawn_with_the_masks_of_their_glyphs() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+
+    fn mask(c: char, size: [usize; 2], bold: bool) -> Option<Vec<u8>> {
+        assert_eq!((c, size, bold), ('●', [40, 64], false));
+        Some(vec![255; 40 * 64])
+    }
+
+    let bytes = loom_compiler::compile(
+        r##"Scene3D(camera: .perspective(fov: 50, position: [0, 0, 4], target: [0, 0, 0]), background: "#000000") {
+            Particles3D(count: 40, area: [1, 1, 0.1], life: [1, 2], size: [0.2, 0.1], color: ["#ffffff", "#ffffff"], glyphs: "●", lit: false, seed: 7)
+        }.frame(width: 96, height: 80)"##,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface { viewport: Size { width: 96., height: 80. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let bright = |glyphs| {
+        let mut scenes = ScenePictures::default();
+        scenes.glyph_mask = glyphs;
+        scenes.prepare_frame(&page.snapshot().unwrap(), 1., true).unwrap();
+        scenes.images()[0].pixels.chunks_exact(4).filter(|p| p[0] > 200).count()
+    };
+    assert_eq!(bright(None), 0);
+    assert!(bright(Some(mask)) > 50);
+}
+
+#[test]
 fn expired_timer_keeps_its_final_disc_in_the_display() {
     use loom_runtime::display::{Scene, Step};
     let bytes = drawing_document(r##"
@@ -2500,4 +2541,46 @@ ZStack {
         })
         .unwrap();
     assert_eq!(seen, vec!["anim"]);
+}
+
+#[test]
+fn delayed_replicate_lags_child_keyframes_per_copy() {
+    use loom_render::drawing::{Effect, Step};
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+ZStack(alignment: .topLeading) {
+    Path("M0 0L40 0").contentMode("original").border("#ffffff", 2).stroke(start: 0, end: 1)
+        .frame(width: 40, height: 40)
+        .keyframes(strokeStart: [0, 1], duration: 1, repeat: true, curve: "linear")
+}.frame(width: 40, height: 40).replicate(count: 3, rotation: 90, delay: 0.25)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface {
+        viewport: Size { width: 40., height: 40. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+    surface.now = 0.5;
+    let snap = page.step(&[], &[], surface, &mut Room).unwrap();
+    let drawing = snap.display.drawing().expect("drawing");
+    let replicas = drawing
+        .commands
+        .iter()
+        .filter(|c| matches!(c.step, Step::Group { effect: Effect::Replica { .. }, .. }))
+        .count();
+    assert_eq!(replicas, 3);
+    let starts: Vec<f64> = drawing
+        .commands
+        .iter()
+        .filter_map(|c| match c.step {
+            Step::Path { stroke: Some(stroke), .. } => stroke.trim.map(|trim| trim[0]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 3);
+    assert!((starts[0] - 0.5).abs() < 1e-6);
+    assert!((starts[1] - 0.25).abs() < 1e-6);
+    assert!((starts[2] - 0.0).abs() < 1e-6);
 }

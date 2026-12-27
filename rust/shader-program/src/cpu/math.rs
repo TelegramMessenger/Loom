@@ -9,6 +9,7 @@ pub(super) enum Kernel {
     Binary(B, S),
     Convert(S, S),
     Intrinsic(I, S),
+    Slope(I),
     Select,
 }
 
@@ -117,6 +118,18 @@ impl Kernel {
         }}}
         match self {
             Copy => r[dst] = r[a],
+            Slope(k) => {
+                let (x, half) = (r[a], N / 2);
+                r[dst] = std::array::from_fn(|i| {
+                    let across = x[i | 1] - x[i & !1];
+                    let down = x[i % half + half] - x[i % half];
+                    match k {
+                        I::Dfdx => across,
+                        I::Dfdy => down,
+                        _ => across.abs() + down.abs(),
+                    }
+                });
+            }
             Select => three!(|x, y, z| if x != 0. { y } else { z }),
             Unary(U::Negate, S::Float) => one!(|x: f32| -x),
             Unary(U::Negate, _) => one!(|x| bits(signed(x).wrapping_neg())),

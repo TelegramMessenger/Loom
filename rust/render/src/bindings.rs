@@ -123,6 +123,17 @@ impl Bindings for Prepared<'_> {
         Ok((shape.radii, shape.smooth))
     }
 
+    fn text_layer(
+        &self,
+        layer: &DisplayLayer,
+    ) -> Option<Result<crate::page_text::TextLayer<'_>, Error>> {
+        let (rows, expected) = self.text_rows?;
+        if rows.revision() != Some(expected) {
+            return Some(Err(Error::Resource));
+        }
+        Some(rows.layer(layer))
+    }
+
     fn text(
         &self,
         layer: &DisplayLayer,

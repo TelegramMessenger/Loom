@@ -69,11 +69,14 @@ pub(super) fn walk(
     scope: Range<usize>,
     mut draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if batch.hosted_depth != 0 {
+    let ghosts = batch.previous;
+    if batch.hosted_depth != 0
+        || (scene.exits.sources.is_empty()
+            && ghosts.is_none_or(|_| scene.exits.samples.is_empty()))
+    {
         return draw(batch, scope);
     }
     let sources = || scene.exits.sources.iter().filter(|source| source.scope == scope.start);
-    let ghosts = batch.previous;
     let mut cuts = vec![scope.start, scope.end];
     for source in sources() {
         if source.start < scope.start || source.start >= source.end || source.end > scope.end {
@@ -128,7 +131,9 @@ pub(super) fn clipped(
     body: Range<usize>,
     draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if let Some(groups) = batch.previous.filter(|_| batch.hosted_depth == 0) {
+    if !scene.exits.samples.is_empty()
+        && let Some(groups) = batch.previous.filter(|_| batch.hosted_depth == 0)
+    {
         groups.draw(scene, batch, true, None, |sample| sample.host == Some(element))?;
         walk(batch, scene, body, draw)?;
         groups.draw(scene, batch, false, None, |sample| sample.host == Some(element))

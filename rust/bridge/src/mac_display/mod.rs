@@ -2,7 +2,9 @@ mod border;
 #[cfg(test)]
 mod card_tests;
 mod places;
+mod slide;
 mod tree;
+pub(crate) use slide::slide;
 use places::Change;
 use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
@@ -102,6 +104,7 @@ struct Presenter {
     stamp: Option<(u64, u64, u64, u64)>,
     next: u64,
     previous: Tree,
+    slide: Option<slide::Plan>,
     pictures: loom_render::scene_pictures::ScenePictures,
     scene: Scene,
     reason: String,
@@ -113,7 +116,7 @@ fn open() -> LoomBridgeAnswer {
     keep(|_| 0, || Some(Mutex::new(Presenter::default())))
 }
 
-type Sink =
+pub(crate) type Sink =
     extern "C" fn(usize, u32, u64, u64, u32, &Style, *const u8, usize, *const u64, usize) -> bool;
 
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
@@ -1513,7 +1516,7 @@ impl Presenter {
                                 node.operands.extend(stage);
                             }
                         }
-                        Effect::Shader { .. } => return None,
+                        Effect::Replica { .. } | Effect::Shader { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
                             node.name = match mode {
@@ -1892,6 +1895,8 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         return None;
     };
     let Some(mut next) = next else { return Some(0) };
+    let slid = state.slide.take();
+    let slid = |id| slid.as_ref().is_some_and(|plan| plan.moved(id));
     places::follow(&state.previous, &mut next);
     let old = &state.previous.nodes;
     let mut gone = vec![true; old.len()];
@@ -1906,7 +1911,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
             &old[at].1
         });
         if *id == 0 {
-            slides = before.map_or([0.; 2], |o| o.style.inner) != n.style.inner;
+            slides = slid(0) || before.map_or([0.; 2], |o| o.style.inner) != n.style.inner;
         } else {
             match before {
                 Some(o) if o.pixels == n.pixels
@@ -1919,6 +1924,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     && (o.instance == n.instance || n.keeps_its_look())
                     && o.look == n.look
                     && (!renewed || n.is_plain()) => match o.style.change(&n.style) {
+                    Change::Same if slid(*id) => moves.push((*id, n)),
                     Change::Same => {}
                     Change::Place => moves.push((*id, n)),
                     Change::Look => changes.push((*id, n)),

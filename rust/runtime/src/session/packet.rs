@@ -1,7 +1,10 @@
 use super::Input;
+use super::packed::Rows;
 
 const MAX_VALUES: usize = 2_000_000 - 2;
 
+const MANY_ROWS: usize = 256;
+const WHOLE_VALUE: usize = 3;
 const BLOCK_BYTES: usize = 32 << 10;
 
 struct Blocks<T> {
@@ -44,6 +47,7 @@ struct Level<'a> {
     items: Blocks<Input<'a>>,
     fields: Blocks<(&'a str, Input<'a>)>,
     groups: Vec<Group>,
+    rows: Vec<(Place, Rows<'a>)>,
     below: Option<Box<Level<'a>>>,
 }
 
@@ -75,6 +79,7 @@ impl Level<'_> {
 struct Reader {
     left: usize,
     recording: bool,
+    packs: bool,
 }
 
 fn take<'a, const N: usize>(data: &mut &'a [u8]) -> Option<&'a [u8; N]> {
@@ -103,6 +108,7 @@ impl Reader {
         level: &mut Option<Box<Level<'a>>>,
         depth: usize,
         parent: Place,
+        inside: bool,
     ) -> Option<Input<'a>> {
         let [tag] = *take(data)?;
         Some(match tag {
@@ -121,7 +127,7 @@ impl Reader {
                         Input::List(&[])
                     });
                 }
-                *data = self.group(data, n, level, depth, record, parent)?;
+                *data = self.group(data, n, level, depth, record, parent, inside)?;
                 Input::Null
             }
             _ => return None,
@@ -137,6 +143,7 @@ impl Reader {
         depth: usize,
         record: bool,
         parent: Place,
+        inside: bool,
     ) -> Option<&'a [u8]> {
         self.left = self.left.checked_sub(n)?;
         let most = data.len() / if record { 5 } else { 1 };
@@ -145,6 +152,13 @@ impl Reader {
             return None;
         }
         let level = level.get_or_insert_default();
+        let whole = self.packs && (inside || depth == WHOLE_VALUE);
+        if whole && !record && n >= MANY_ROWS && data[0] == 7 {
+            let rows = Rows::read(&mut data, n, depth + 1, &mut self.left)?;
+            level.rows.push((parent, rows));
+            return Some(data);
+        }
+        let inside = inside || record && depth >= WHOLE_VALUE;
         let block = if record {
             level.fields.with_room(n, most)
         } else {
@@ -165,7 +179,7 @@ impl Reader {
                 }
                 let name = self.text(&mut data)?;
                 place.at = at as u32;
-                let value = self.node(&mut data, &mut level.below, depth + 1, place)?;
+                let value = self.node(&mut data, &mut level.below, depth + 1, place, inside)?;
                 fields.push((name, value));
             }
         } else {
@@ -173,7 +187,7 @@ impl Reader {
             first = items.len();
             for at in first..first + n {
                 place.at = at as u32;
-                items.push(self.node(&mut data, &mut level.below, depth + 1, place)?);
+                items.push(self.node(&mut data, &mut level.below, depth + 1, place, inside)?);
             }
         }
         place.at = first as u32;
@@ -186,42 +200,73 @@ impl Reader {
     }
 
     fn read<T>(mut self, mut data: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+        let tree = self.tree(&mut data)?;
+        if !self.recording && !data.is_empty() {
+            return None;
+        }
+        tree.visit(work)
+    }
+
+    fn tree<'a>(&mut self, data: &mut &'a [u8]) -> Option<Tree<'a>> {
         let mut top = None;
         let outside = Place {
             record: false,
             block: 0,
             at: 0,
         };
-        let root = self.node(&mut data, &mut top, 0, outside)?;
-        if !self.recording && !data.is_empty() {
-            return None;
-        }
-        let Some(mut level) = top.map(|level| *level) else {
-            return Some(work(root));
+        let root = self.node(data, &mut top, 0, outside, false)?;
+        Some(Tree { root, top })
+    }
+}
+
+struct Tree<'a> {
+    root: Input<'a>,
+    top: Option<Box<Level<'a>>>,
+}
+
+impl Tree<'_> {
+    fn visit<T>(self, work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+        let Some(mut level) = self.top.map(|level| *level) else {
+            return Some(work(self.root));
         };
         let mut above = Vec::new();
         while let Some(below) = level.below.take() {
             above.push(level);
             level = *below;
         }
-        Some(visit(above, &level, work))
+        visit(above, &level, work)
     }
 }
 
-fn visit<T>(mut above: Vec<Level<'_>>, level: &Level<'_>, work: impl FnOnce(Input<'_>) -> T) -> T {
+fn visit<T>(
+    mut above: Vec<Level<'_>>,
+    level: &Level<'_>,
+    work: impl FnOnce(Input<'_>) -> T,
+) -> Option<T> {
     let Some(mut next) = above.pop() else {
-        return work(level.input(&level.groups[0]));
+        return Some(work(level.input(&level.groups[0])));
     };
-    for group in &level.groups {
-        let Place { record, block, at } = group.parent;
+    let groups = level.groups.iter().map(|group| (group.parent, level.input(group)));
+    let rows = level.rows.iter().map(|(parent, rows)| (*parent, Input::Rows(rows)));
+    for (Place { record, block, at }, input) in groups.chain(rows) {
         let target = if record {
             &mut next.fields.blocks[block as usize][at as usize].1
         } else {
             &mut next.items.blocks[block as usize][at as usize]
         };
-        *target = level.input(group);
+        *target = input;
     }
-    visit(above, &next, work)
+    let done = visit(above, &next, work)?;
+    (!level.rows.iter().any(|(_, rows)| rows.is_broken())).then_some(done)
+}
+
+pub(super) fn one<T>(data: &mut &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+    let mut reader = Reader {
+        left: MAX_VALUES,
+        recording: false,
+        packs: false,
+    };
+    reader.tree(data)?.visit(work)
 }
 
 pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
@@ -231,6 +276,7 @@ pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
     Reader {
         left: MAX_VALUES,
         recording: false,
+        packs: true,
     }
     .read(bytes.strip_prefix(b"LPI1")?, work)
 }
@@ -239,6 +285,7 @@ pub fn recorded<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T>
     Reader {
         left: MAX_VALUES,
         recording: true,
+        packs: false,
     }
     .read(bytes, work)
 }
@@ -318,6 +365,10 @@ mod tests {
             Input::Double(v) => Tree::Double(v.to_bits()),
             Input::Text(v) => Tree::Text(v.to_owned()),
             Input::List(v) => Tree::List(v.iter().map(|&v| copy(v)).collect()),
+            Input::Rows(rows) => {
+                let mut data = rows.bytes();
+                Tree::List((0..rows.count()).map(|_| one(&mut data, copy).unwrap()).collect())
+            }
             Input::Record(v) => {
                 Tree::Record(v.iter().map(|&(k, v)| (k.to_owned(), copy(v))).collect())
             }

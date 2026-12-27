@@ -300,11 +300,13 @@ impl<'a> Coster<'a> {
             Expr::Intrinsic(k, args) => {
                 let mut cost = 0u64;
                 let mut steady = true;
+                let mut last = true;
                 let mut ts = Vec::with_capacity(args.len());
                 for arg in args {
                     let (c, s, aty) = self.expr(arg);
                     cost = cost.saturating_add(c);
                     steady &= s;
+                    last = s;
                     ts.push(aty);
                 }
                 let res = k.result(&ts).unwrap_or(Type::FLOAT);
@@ -331,13 +333,14 @@ impl<'a> Coster<'a> {
                     Intrinsic::Fract | Intrinsic::Rsqrt | Intrinsic::Step => emit(1, 2 * w, steady),
                     Intrinsic::Fwidth => emit(1, 5 * w, steady),
                     Intrinsic::Fmod | Intrinsic::Mod => emit(1, 4 * w, steady),
+                    Intrinsic::Dot => emit(1, aw, steady),
                     Intrinsic::Length => emit(1, aw + 1, steady),
                     Intrinsic::Distance => emit(1, 2 * aw + 1, steady),
                     Intrinsic::Normalize => emit(1, 2 * aw + 2, steady),
                     Intrinsic::Cross => emit(1, 12, steady),
                     Intrinsic::Reflect => emit(1, 3 * aw + 1, steady),
                     Intrinsic::Faceforward => emit(1, 2 * aw + 2, steady),
-                    Intrinsic::Refract => emit(1, 5 * aw + 7, steady),
+                    Intrinsic::Refract => emit(1, 5 * aw + 9 - usize::from(last), steady),
                     Intrinsic::Determinant => {
                         let ops = match ts[0].size {
                             2 => 3,
@@ -552,7 +555,7 @@ impl DocumentFills {
             .programs
             .lookup(session.values(), &shader.name, Kind::Fill)?;
         let cost = Coster::cost(&program);
-        let machine = Machine::<16>::new(&program).ok()?;
+        let machine = Machine::<16>::with_slopes(&program).ok()?;
         self.draw(machine, cost, shader, size, scale)
     }
 
@@ -751,22 +754,26 @@ impl DocumentFills {
             Image::Input1 => shader.textures[1].as_ref().map_or([0.; 4], |t| sample_texture(t, uv)),
             _ => [0.; 4],
         };
-        let mut pixels = Vec::with_capacity(width * height * 4);
-        for y in 0..height {
-            let py = (y as f32 + 0.5) / density[1];
-            for start in (0..width).step_by(16) {
-                let count = (width - start).min(16);
+        let (across, down) = if machine.has_slopes() { (8, 2) } else { (16, 1) };
+        let mut pixels = vec![0; width * height * 4];
+        for top in (0..height).step_by(down) {
+            for start in (0..width).step_by(across) {
+                let column = |i: usize| start + i % across;
+                let row = |i: usize| top + i / across;
                 machine.set_lanes(
                     Input::Position,
                     &[
-                        std::array::from_fn(|i| ((start + i) as f32 + 0.5) / density[0]),
-                        [py; 16],
+                        std::array::from_fn(|i| (column(i) as f32 + 0.5) / density[0]),
+                        std::array::from_fn(|i| (row(i) as f32 + 0.5) / density[1]),
                     ],
                 );
-                let lanes = machine.run_with((1 << count) - 1, &mut sampler);
-                for i in 0..count {
+                let count = (width - start).min(across);
+                let mask = if down == 1 { (1 << count) - 1 } else { u32::MAX };
+                let lanes = machine.run_with(mask, &mut sampler);
+                for i in (0..16).filter(|&i| column(i) < width && row(i) < height) {
                     let [r, g, b, a] = lanes.map(|v| (v[i].clamp(0., 1.) * 255.).round() as u8);
-                    pixels.extend([r.min(a), g.min(a), b.min(a), a]);
+                    let at = (row(i) * width + column(i)) * 4;
+                    pixels[at..at + 4].copy_from_slice(&[r.min(a), g.min(a), b.min(a), a]);
                 }
             }
         }
@@ -825,6 +832,71 @@ mod tests {
         assert_eq!(image.pixels.len(), 17 * 4);
         assert_eq!(&image.pixels[..4], &[128, 64, 191, 191]);
         assert_eq!(&image.pixels[64..], &[191, 64, 191, 191]);
+    }
+    #[test]
+    fn a_fill_reads_the_slopes_between_neighbour_pixels() {
+        use loom_shader_program::{Binary, Expr, Function, Program, Stmt, Type};
+        let part = |k| Expr::Swizzle(Box::new(Expr::Input(Input::Position)), vec![k]);
+        let square = |k| Expr::Binary(Binary::Multiply, Box::new(part(k)), Box::new(part(k)));
+        let slope = |k, x| {
+            Expr::Binary(Binary::Divide, Box::new(Expr::Intrinsic(k, vec![x])), Box::new(Expr::Float(51.)))
+        };
+        let program = Program {
+            kind: Kind::Fill,
+            globals: vec![],
+            global_values: vec![],
+            functions: vec![Function {
+                parameters: 0,
+                locals: vec![],
+                returns: Type::FLOAT4,
+                body: vec![Stmt::Result(Some(Expr::Construct(
+                    Type::FLOAT4,
+                    vec![
+                        slope(Intrinsic::Dfdx, square(0)),
+                        slope(Intrinsic::Dfdy, square(1)),
+                        slope(Intrinsic::Fwidth, Expr::Binary(Binary::Add, Box::new(square(0)), Box::new(square(1)))),
+                        Expr::Float(1.),
+                    ],
+                )))],
+            }],
+        };
+        let mut fills = DocumentFills { remaining: 1024, ..Default::default() };
+        let shader = SceneShader {
+            name: "test".into(),
+            arguments: Default::default(),
+            seconds: 0.,
+            moving: false,
+            blurs: Vec::new(),
+            starts: Vec::new(),
+            columns: 0,
+            textures: [None, None],
+            instances: None,
+            glyph_atlas: None,
+        };
+        let machine = Machine::with_slopes(&program).unwrap();
+        let image = fills.draw(machine, Coster::cost(&program), &shader, [9., 3.], 1.).unwrap();
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&image.pixels[(y * 9 + x) * 4..][..4]).unwrap();
+        assert_eq!(at(0, 0), [10, 10, 20, 255]);
+        assert_eq!(at(1, 1), [10, 10, 20, 255]);
+        assert_eq!(at(2, 0), [30, 10, 40, 255]);
+        assert_eq!(at(8, 2), [90, 30, 120, 255]);
+    }
+    #[test]
+    fn the_cost_of_a_dot_product_and_a_refraction_counts_every_component() {
+        use loom_shader_program::{Expr, Function, Program, Stmt, Type};
+        let place = || Expr::Input(Input::Position);
+        let cost = |value: Expr, returns: Type| {
+            Coster::cost(&Program {
+                kind: Kind::Fill,
+                globals: vec![],
+                global_values: vec![],
+                functions: vec![Function { parameters: 0, locals: vec![], returns, body: vec![Stmt::Result(Some(value))] }],
+            })
+        };
+        assert_eq!(cost(Expr::Intrinsic(Intrinsic::Dot, vec![place(), place()]), Type::FLOAT), 1 + 1 + 2 + 1);
+        let bent = |ratio| cost(Expr::Intrinsic(Intrinsic::Refract, vec![place(), place(), ratio]), Type::FLOAT2);
+        assert_eq!(bent(Expr::Float(0.5)), 1 + 2 + 18 + 2);
+        assert_eq!(bent(Expr::Swizzle(Box::new(place()), vec![0])), 1 + 2 + 19 + 2);
     }
     #[test]
     fn fills_sample_value_textures_through_input_zero() {

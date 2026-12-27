@@ -309,7 +309,10 @@ impl PageLayout {
     #[inline(always)]
     pub(super) fn may_nap(&self, e: u32) -> bool {
         const MOVES: u16 = bit::REACHED | bit::ROAMS;
-        self.movers.naps.listens && self.layout.tree.n(e).bits & MOVES == MOVES
+        self.movers.naps.listens
+            && self.movers.lag == 0.0
+            && self.movers.tail == 0.0
+            && self.layout.tree.n(e).bits & MOVES == MOVES
     }
 
     pub(super) fn far_visit(&mut self, e: u32, clip: Frame, origin: [f64; 2], into: &mut Scene) -> Option<Option<Visit>> {

@@ -1767,6 +1767,21 @@ extern "C" fn loom_page_motion(id: u64) -> LoomBridgeAnswer {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ca_slide(
+    handle: u64,
+    page: u64,
+    scroll: u32,
+    distance: f64,
+    scale: f64,
+    context: usize,
+    sink: Option<crate::mac_display::Sink>,
+) -> bool {
+    guard(false, || {
+        sink.and_then(|sink| crate::mac_display::slide(handle, page, scroll, distance, scale, context, sink)) == Some(true)
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_requirements(
     document: *const u8,
     length: usize,

@@ -45,6 +45,7 @@ impl FrameState {
 
     pub(super) fn apply(&mut self, update: Update, constants: &crate::binary::Constants<'_>) {
         self.reused.clear();
+        self.kept.clear();
         self.rearranged = None;
         self.altered = None;
         let changed = self.changed.get_or_insert_with(Vec::new);

@@ -132,6 +132,32 @@ impl Cloud {
     }
 }
 
+pub(crate) fn masks(
+    detail: &mut loom_raster_3d::Details,
+    table: &[char],
+    known: &mut Vec<char>,
+    mask: crate::driver::GlyphMask,
+) {
+    use loom_raster_3d::Glyph;
+    detail.masks.resize(256, None);
+    known.resize(256, '\0');
+    for card in &detail.particles {
+        let code = usize::from(card.code);
+        let shown = match code {
+            0..=32 => continue,
+            33..=127 => char::from(card.code),
+            _ => match table.get(code - 128) {
+                Some(&shown) => shown,
+                None => continue,
+            },
+        };
+        if known[code] != shown {
+            known[code] = shown;
+            detail.masks[code] = mask(shown, [Glyph::WIDTH, Glyph::HEIGHT], false).and_then(|a| Glyph::card(&a, false));
+        }
+    }
+}
+
 pub(crate) fn draw(
     clouds: &HashMap<u64, Cloud>,
     snapshot: &Snapshot<'_>,

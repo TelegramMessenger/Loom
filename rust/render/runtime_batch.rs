@@ -289,7 +289,13 @@ pub(super) fn draw(
                 color,
                 align,
             } => {
-                let _text_clip = if let Some(clip) = resources.text_clip(layer)? {
+                let cached = resources.text_layer(layer).transpose()?;
+                let text_clip = if let Some(entry) = cached {
+                    entry.clip
+                } else {
+                    resources.text_clip(layer)?
+                };
+                let _text_clip = if let Some(clip) = text_clip {
                     if clip.width <= 0. || clip.height <= 0. {
                         continue;
                     }
@@ -299,7 +305,12 @@ pub(super) fn draw(
                 } else {
                     None
                 };
-                if let Some(quote) = resources.text_quote(layer)? {
+                let quote = if let Some(entry) = cached {
+                    entry.quote
+                } else {
+                    resources.text_quote(layer)?
+                };
+                if let Some(quote) = quote {
                     batch.spend(3)?;
                     let backdrop = |batch: &mut Batch<'_>, frame, radii, ink| {
                         quad(batch, Quad {
@@ -325,11 +336,18 @@ pub(super) fn draw(
                         result?;
                     }
                 }
-                let backgrounds = resources.text_backgrounds(layer)?;
+                let (backgrounds, lines, images, spoilers) = if let Some(entry) = cached {
+                    (entry.backgrounds, entry.lines, entry.attachments, entry.spoilers)
+                } else {
+                    (
+                        resources.text_backgrounds(layer)?,
+                        resources.text(layer, frame, color, align)?,
+                        resources.attachments(layer)?,
+                        resources.text_spoilers(layer)?,
+                    )
+                };
                 batch.spend(backgrounds.len())?;
-                let lines = resources.text(layer, frame, color, align)?;
                 batch.spend(lines.len())?;
-                let images = resources.attachments(layer)?;
                 let clip = resources.layout().and_then(|layout| {
                     loom_render::page_text::field_clip(layout, layer, frame, images)
                 });
@@ -371,7 +389,7 @@ pub(super) fn draw(
                 super::desktop_dust::paint(
                     batch,
                     input.display,
-                    resources.text_spoilers(layer)?,
+                    spoilers,
                     exact.unwrap_or(Affine::IDENTITY),
                     color,
                     opacity,
@@ -468,11 +486,25 @@ pub(super) fn drawing(
     if list.commands.len() > batch.remaining.min(MAX_COMMANDS) {
         return Err(Error::Limit);
     }
+    if let [Command::Quad(0)] = list.commands
+        && let Some(&q) = list.quads.first()
+        && q.gradient.is_none()
+    {
+        if !q.shape.valid() || !q.border.is_finite() || q.border < 0. {
+            return Err(Error::Geometry);
+        }
+        batch.spend(1)?;
+        return if let Some(t) = exact {
+            batch.exact_quad(q, t, opacity)
+        } else {
+            stage(|s| batch.quad(s, q, opacity))
+        };
+    }
     list.validate()?;
     let mut nested = Batch::new(list, batch.effects);
     nested.remaining = batch.remaining;
     nested.depth = batch.depth;
-    nested.clips = batch.clips;
+    nested.clips[..batch.depth].copy_from_slice(&batch.clips[..batch.depth]);
     if let Some(t) = exact {
         nested.exact(t, list.commands, opacity)?;
     } else {

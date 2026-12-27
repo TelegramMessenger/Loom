@@ -66,7 +66,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         return None;
     };
     let flags: u8 = integer(flags)?;
-    if flags > 15 {
+    if flags > 31 {
         return None;
     }
     Some(Surface {
@@ -89,6 +89,10 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         },
         resources: integer(resources)?,
     })
+}
+
+fn looks_ahead(value: Input<'_>) -> bool {
+    list(value).and_then(|all| integer::<u8>(*all.get(5)?)).is_some_and(|flags| flags & 16 != 0)
 }
 
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
@@ -646,6 +650,12 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             w.u32(at)?;
             w.u32(instance.node.0)?;
             w.floats(&[offset.x, offset.y])?;
+            if let Some((node, row, place)) = snapshot.layout.first_whole_row(e) {
+                w.u32(u32::MAX)?;
+                w.u32(node)?;
+                w.u32(u32::try_from(row).ok()?)?;
+                w.floats(&[place])?;
+            }
         }
         live.scrolls = ScrollPlaces { revision, range };
         Some(w.0)
@@ -940,6 +950,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 };
                 let replies = library::Replies::read(extra)?;
                 live.page.set_host_insets(insets(*settings)?).ok()?;
+                live.page.set_looks_ahead(looks_ahead(*settings));
                 let surface = surface(*settings)?;
                 let metrics = Measurements::new(*metrics)?;
                 let inputs = list(*events)?;

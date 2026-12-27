@@ -156,8 +156,8 @@ impl Pace {
         Self { curve, start }
     }
 
-    fn is_over(&self, now: f64) -> bool {
-        now - self.start >= self.curve.delay + self.curve.duration
+    fn is_over(&self, now: f64, tail: f64) -> bool {
+        now - self.start >= self.curve.delay + self.curve.duration + tail
     }
 
     fn progress(&self, now: f64) -> f64 {
@@ -182,7 +182,18 @@ impl<T: Blended> Track<T> {
     }
 
     pub fn aim(&mut self, target: T, pace: Option<Pace>, keeps: bool, now: f64) -> T {
-        if self.start.is_some_and(|(_, pace)| pace.is_over(now)) {
+        self.aim_after(target, pace, keeps, now, 0.0)
+    }
+
+    pub fn aim_after(
+        &mut self,
+        target: T,
+        pace: Option<Pace>,
+        keeps: bool,
+        now: f64,
+        tail: f64,
+    ) -> T {
+        if self.start.is_some_and(|(_, pace)| pace.is_over(now, tail)) {
             self.start = None;
         }
         if target != self.target {
@@ -220,6 +231,14 @@ impl MovingShadow {
         self.opacity.runs() || self.radius.runs() || self.offset.runs()
     }
 
+    fn value(&self, now: f64) -> Option<ShownShadow> {
+        let mut shown = self.plan?;
+        shown.offset = self.offset.value(now);
+        shown.radius = self.radius.value(now).max(0.0);
+        shown.opacity = f64::from((self.opacity.value(now) as f32).clamp(0.0, 1.0));
+        Some(shown)
+    }
+
     fn aim(
         &mut self,
         next: Option<ShownShadow>,
@@ -227,11 +246,14 @@ impl MovingShadow {
         fading: Option<Pace>,
         keeps: bool,
         now: f64,
+        tail: f64,
     ) -> Option<ShownShadow> {
         if self.plan.is_none() && next.is_none() {
             return None;
         }
-        let strength = self.opacity.aim(next.map_or(0.0, |next| next.opacity), fading, keeps, now);
+        let strength =
+            self.opacity
+                .aim_after(next.map_or(0.0, |next| next.opacity), fading, keeps, now, tail);
         let kept = if self.opacity.runs() { self.plan } else { None };
         let Some(mut shown) = next.or(kept) else {
             *self = Self::new(None);
@@ -239,8 +261,8 @@ impl MovingShadow {
         };
         let glide = self.plan.and(dress);
         self.plan = Some(shown);
-        shown.offset = self.offset.aim(shown.offset, glide, keeps, now);
-        shown.radius = self.radius.aim(shown.radius, glide, keeps, now).max(0.0);
+        shown.offset = self.offset.aim_after(shown.offset, glide, keeps, now, tail);
+        shown.radius = self.radius.aim_after(shown.radius, glide, keeps, now, tail).max(0.0);
         shown.opacity = f64::from((strength as f32).clamp(0.0, 1.0));
         Some(shown)
     }
@@ -359,28 +381,51 @@ impl Motion {
             || self.shadow.runs()
     }
 
-    fn aim(&mut self, model: &Shown, traits: &Traits, by: &Paces, now: f64) -> Shown {
+    fn look(&self, model: &Shown, now: f64) -> Shown {
+        let mut shown = *model;
+        if self.size.runs() || self.center.runs() {
+            let [width, height] = self.size.value(now).0;
+            let center = self.center.value(now);
+            shown.frame = Frame { x: center[0] - width / 2.0, y: center[1] - height / 2.0, width, height };
+        }
+        shown.opacity = self.opacity.value(now).clamp(0.0, 1.0);
+        shown.turn = self.turn.value(now);
+        shown.radii = self.radii.value(now).0;
+        shown.fill = self.fill.value(now);
+        shown.border = self.border.value(now).max(0.0);
+        shown.edge = self.edge.value(now);
+        if self.blur.runs() {
+            shown.blur = Some(self.blur.value(now).max(0.0));
+        }
+        shown.shadow = self.shadow.value(now);
+        if self.trim.runs() {
+            shown.trim = Some(self.trim.value(now));
+        }
+        shown
+    }
+
+    fn aim(&mut self, model: &Shown, traits: &Traits, by: &Paces, now: f64, tail: f64) -> Shown {
         let Paces { slide, dress: move_by, tint: color_by, keeps } = *by;
         let mut shown = *model;
         let Frame { x, y, width, height } = model.frame;
-        let size = self.size.aim(Lengths([width, height]), slide, keeps, now).0;
-        let center = self.center.aim([x + width / 2.0, y + height / 2.0], slide, keeps, now);
+        let size = self.size.aim_after(Lengths([width, height]), slide, keeps, now, tail).0;
+        let center = self.center.aim_after([x + width / 2.0, y + height / 2.0], slide, keeps, now, tail);
         if self.size.runs() || self.center.runs() {
             let [width, height] = size;
             shown.frame = Frame { x: center[0] - width / 2.0, y: center[1] - height / 2.0, width, height };
         }
-        shown.opacity = self.opacity.aim(model.opacity, move_by, keeps, now).clamp(0.0, 1.0);
-        shown.turn = self.turn.aim(model.turn, move_by, keeps, now);
-        shown.radii = self.radii.aim(Lengths(model.radii), move_by, keeps, now).0;
-        shown.fill = self.fill.aim(model.fill, color_by, keeps, now);
-        shown.border = self.border.aim(model.border, move_by, keeps, now).max(0.0);
-        shown.edge = self.edge.aim(model.edge, color_by, keeps, now);
-        let blur = self.blur.aim(traits.blur, move_by, keeps, now);
+        shown.opacity = self.opacity.aim_after(model.opacity, move_by, keeps, now, tail).clamp(0.0, 1.0);
+        shown.turn = self.turn.aim_after(model.turn, move_by, keeps, now, tail);
+        shown.radii = self.radii.aim_after(Lengths(model.radii), move_by, keeps, now, tail).0;
+        shown.fill = self.fill.aim_after(model.fill, color_by, keeps, now, tail);
+        shown.border = self.border.aim_after(model.border, move_by, keeps, now, tail).max(0.0);
+        shown.edge = self.edge.aim_after(model.edge, color_by, keeps, now, tail);
+        let blur = self.blur.aim_after(traits.blur, move_by, keeps, now, tail);
         if self.blur.runs() {
             shown.blur = Some(blur.max(0.0));
         }
-        shown.shadow = self.shadow.aim(model.shadow, move_by, color_by, keeps, now);
-        let trim = self.trim.aim(traits.trim, move_by, keeps, now);
+        shown.shadow = self.shadow.aim(model.shadow, move_by, color_by, keeps, now, tail);
+        let trim = self.trim.aim_after(traits.trim, move_by, keeps, now, tail);
         shown.trim = self.trim.runs().then_some(trim);
         shown
     }
@@ -425,6 +470,8 @@ pub(crate) struct Movers {
     pub lending: bool,
     pub time: Option<f64>,
     pub media_offset: f64,
+    pub lag: f64,
+    pub tail: f64,
     pub is_calm: bool,
     pub updates: Updates,
     pub naps: super::Naps,
@@ -652,7 +699,7 @@ impl PageLayout {
         if moving.is_none() && !owns {
             self.movers.drop(e);
             self.layout.tree.forget_reach(e);
-        } else if let Some(motion) = self.movers.motions.get_mut(&e) {
+        } else if self.movers.lag == 0.0 && let Some(motion) = self.movers.motions.get_mut(&e) {
             motion.shown = moving.map(|(shown, _)| shown);
         }
         moving
@@ -665,6 +712,8 @@ impl PageLayout {
         let motions = effects.motions.as_ref().unwrap_or(&defaults);
         let traits = self.traits(e, kind);
         let now = stage.time;
+        let (lag, tail) = (self.movers.lag, self.movers.tail);
+        let played = now - lag;
         let lands = self.movers.is_still || stage.is_tracking;
         let known = self.movers.motions.contains_key(&e);
         let left = if known { None } else { self.movers.updates.left.get(&e).copied() };
@@ -698,48 +747,57 @@ impl PageLayout {
         motion.paint = paint;
         let mut shown = *model;
         if !is_new {
-            let own = motions.moves();
-            let curve = own.or(update.map(|update| limits.curve(update.curve))).filter(|_| !lands);
-            if owns {
-                motion.lent = own.is_none() && (curve.is_some() || motion.lent && motion.runs());
-            }
-            let scrolled = movers.updates.scrolled;
-            let Frame { x, y, width, height } = model.frame;
-            let center = [x + width / 2.0, y + height / 2.0];
-            if scrolled.moved && is_in_list {
-                motion.center.carry(center);
-            }
-            let origin = motion.origin();
-            if scrolled.carry != [0.0; 2] && !is_carried && !is_near(origin, [x, y]) {
-                let carried = [0, 1].map(|axis| motion.center.target[axis] + scrolled.carry[axis]);
-                motion.center.carry(if is_near(carried, center) { center } else { carried });
-                movers.updates.carriers.push(e);
-            }
-            let stands = is_hollow && motion.lent && !motion.runs() && is_near(motion.origin(), [x, y]);
-            let dress = curve.filter(|_| own.is_some() || update.is_some_and(|update| !update.only_moves));
-            let tint = motions.color.filter(|_| !lands).or(dress);
-            let by = Paces {
-                slide: Paces::of(curve.filter(|_| !stands), now),
-                dress: Paces::of(dress, now),
-                tint: Paces::of(tint, now),
-                keeps: motion.lent && !lands,
-            };
-            shown = motion.aim(model, &traits, &by, now);
-            if let Some(data) = traits.path.as_ref() {
-                let path = motion.path.get_or_insert_with(|| path_motion::Outline::new(data));
-                path.aim(data, !effects.original_size, shown.frame, by.dress, by.keeps, now);
+            if lag != 0.0 {
+                shown = motion.look(model, played);
+                if let Some(path) = motion.path.as_mut() {
+                    path.look(played);
+                }
             } else {
-                motion.path = None;
+                let own = motions.moves();
+                let curve = own.or(update.map(|update| limits.curve(update.curve))).filter(|_| !lands);
+                if owns {
+                    motion.lent = own.is_none() && (curve.is_some() || motion.lent && motion.runs());
+                }
+                let scrolled = movers.updates.scrolled;
+                let Frame { x, y, width, height } = model.frame;
+                let center = [x + width / 2.0, y + height / 2.0];
+                if scrolled.moved && is_in_list {
+                    motion.center.carry(center);
+                }
+                let origin = motion.origin();
+                if scrolled.carry != [0.0; 2] && !is_carried && !is_near(origin, [x, y]) {
+                    let carried = [0, 1].map(|axis| motion.center.target[axis] + scrolled.carry[axis]);
+                    motion.center.carry(if is_near(carried, center) { center } else { carried });
+                    movers.updates.carriers.push(e);
+                }
+                let stands = is_hollow && motion.lent && !motion.runs() && is_near(motion.origin(), [x, y]);
+                let dress = curve.filter(|_| own.is_some() || update.is_some_and(|update| !update.only_moves));
+                let tint = motions.color.filter(|_| !lands).or(dress);
+                let by = Paces {
+                    slide: Paces::of(curve.filter(|_| !stands), played),
+                    dress: Paces::of(dress, played),
+                    tint: Paces::of(tint, played),
+                    keeps: motion.lent && !lands,
+                };
+                shown = motion.aim(model, &traits, &by, played, tail);
+                if let Some(data) = traits.path.as_ref() {
+                    let path = motion.path.get_or_insert_with(|| path_motion::Outline::new(data));
+                    path.aim_after(data, !effects.original_size, shown.frame, by.dress, by.keeps, played, tail);
+                } else {
+                    motion.path = None;
+                }
             }
         }
         let mut wake = motion.runs().then_some(FRAME);
         if stage.reduces_motion {
             (motion.playing, motion.settling, motion.settled) = (None, None, false);
-            movers.naps.visit(e);
+            if lag == 0.0 && tail == 0.0 {
+                movers.naps.visit(e);
+            }
             return wake.is_some().then_some((shown, wake));
         }
         let aimed = shown;
-        if motion.settling.is_some_and(|settling| !settle(&settling, &mut shown, now)) {
+        if motion.settling.is_some_and(|settling| !settle(&settling, &mut shown, played)) {
             motion.settling = None;
         }
         let next = motions.keyframes.as_ref();
@@ -751,9 +809,9 @@ impl PageLayout {
         if !is_same {
             if let Some(old) = motion.playing.take() {
                 let mut left = shown;
-                let progress = motions.scrub.or_else(|| old.progress(now));
+                let progress = motions.scrub.or_else(|| old.progress(played));
                 let plays = progress.is_some_and(|u| play(&old, &traits, &mut left, theme, blur_limit, u));
-                let settling = Settling::leaving(&old.source, now).filter(|_| plays && !lands);
+                let settling = Settling::leaving(&old.source, played).filter(|_| plays && !lands);
                 motion.settling = settling.map(|settling| Settling {
                     opacity: left.opacity,
                     scale: left.turn.scale,
@@ -763,7 +821,7 @@ impl PageLayout {
                 });
                 shown = aimed;
                 if let Some(settling) = &motion.settling {
-                    settle(settling, &mut shown, now);
+                    settle(settling, &mut shown, played);
                 }
             }
             motion.playing = next.map(|next| Playing::new(next, now, stage.media_offset));
@@ -772,7 +830,7 @@ impl PageLayout {
         let mut is_scrubbed = false;
         let mut keeps_shown = false;
         if let Some(playing) = &motion.playing {
-            let progress = motions.scrub.or_else(|| playing.progress(now));
+            let progress = motions.scrub.or_else(|| playing.progress(played));
             shown.rect_mask = playing.rect_mask(progress);
             if traits.is_path || matches!(effects.mask, Some(super::MaskOperand::Path { .. })) {
                 motion.keyed_path = progress.and_then(|u| playing.source.path.as_ref()?.sample(u));
@@ -784,8 +842,8 @@ impl PageLayout {
                 is_scrubbed = motions.scrub.is_some();
                 if playing.is_still() {
                     keeps_shown = true;
-                } else if !is_scrubbed && wake.is_none() {
-                    let rest = playing.rest(now, |channel| traits.sees(channel, has_shadow));
+                } else if !is_scrubbed && wake.is_none() && lag == 0.0 {
+                    let rest = playing.rest(played, |channel| traits.sees(channel, has_shadow));
                     wake = Some(rest.unwrap_or(0.0).max(FRAME));
                 } else if !is_scrubbed {
                     wake = Some(FRAME);
@@ -795,7 +853,9 @@ impl PageLayout {
         if motion.settling.is_some() {
             wake = Some(FRAME);
         }
-        movers.naps.visit(e);
+        if lag == 0.0 && tail == 0.0 {
+            movers.naps.visit(e);
+        }
         (wake.is_some() || is_scrubbed || keeps_shown || shown.rect_mask.is_some()).then_some((shown, wake))
     }
 

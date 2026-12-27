@@ -77,7 +77,23 @@ impl FrameState {
             && self.properties.len() == prior.properties.len();
         let mut places: Option<HashMap<InstanceId, usize>> = None;
         let mut next = 0;
-        for (index, current) in self.instances.iter().enumerate() {
+        let mut index = 0;
+        let mut kept = self.kept.iter().peekable();
+        while let Some(current) = self.instances.get(index) {
+            if let Some(rows) = kept.next_if(|rows| rows.start == index) {
+                debug_assert!((0..rows.count).all(|at| {
+                    let (new, old) = (&self.instances[index + at], &prior.instances[rows.from + at]);
+                    let new = (new.identity, new.properties.slice(&self.properties).unwrap());
+                    let old = (old.identity, old.properties.slice(&prior.properties).unwrap());
+                    let mut same = new.1.iter().zip(old.1).map(|(a, b)| same_property(values, a, b, &mut usize::MAX.clone()));
+                    new.0 == old.0 && new.1.len() == old.1.len() && same.all(|same| same)
+                }));
+                same_shape &= rows.from == index;
+                index += rows.count;
+                next = rows.from + rows.count;
+                continue;
+            }
+            index += 1;
             let mut old = prior.instances.get(next);
             if old.is_none_or(|old| old.identity != current.identity) {
                 same_shape = false;
@@ -117,7 +133,7 @@ impl FrameState {
                 .zip(b)
                 .all(|(x, y)| same_property(values, x, y, &mut remaining))
             {
-                changed.push(index as u32);
+                changed.push(index as u32 - 1);
             }
         }
         if same_shape {
@@ -206,6 +222,7 @@ impl Turn<'_, '_> {
                 .collect();
             self.state.watches.clear();
             self.state.instances.clear();
+            self.state.kept.clear();
             for order in self.state.orders.values_mut() {
                 order.seen = false;
             }

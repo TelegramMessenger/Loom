@@ -361,6 +361,12 @@ fn surface_groups_limit_replication_and_backdrop_filters_by_document_trust() {
             })
             .unwrap();
         assert_eq!((filter.blur, filter.saturation, filter.brightness), (blur, 1.5, -0.25));
+        assert!(
+            !scene
+                .commands
+                .iter()
+                .any(|c| matches!(c.step, Step::Group { effect: Effect::Clip(_), .. }))
+        );
         let next = page.step(&[Event::Set(SlotId(0), Input::Int(-3))], &[], surface, &mut Cells).unwrap();
         assert!(next.layout.display_scene(next.display, &mut scene));
         assert!(

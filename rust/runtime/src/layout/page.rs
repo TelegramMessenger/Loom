@@ -16,7 +16,7 @@ use crate::display::{
 };
 use crate::identity::InstanceId;
 use crate::model::Value;
-use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
+use crate::session::{Edit, EvaluatedProperty, Instance, Kept, RowFacts, RowInputs, Session};
 use std::collections::hash_map::Entry;
 use crate::values::{Error, Result, Values};
 use std::hash::{Hash, Hasher};
@@ -187,6 +187,7 @@ pub struct ImageItem<'a> {
 pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
+    pub(super) overscan: Option<super::overscan::Overscan>,
     pub builds_rows_later: bool,
     pub(super) openings: Vec<super::opening::Opening>,
     pub theme: Theme,
@@ -270,6 +271,7 @@ impl Default for PageLayout {
         Self {
             layout: Layout::default(),
             row_keep: None,
+            overscan: None,
             builds_rows_later: false,
             openings: Vec::new(),
             theme: Theme::standard(false),
@@ -1168,10 +1170,15 @@ impl PageLayout {
             }
             None => false,
         };
+        let kept = if all || self.revision + 1 != session.revision() {
+            &[]
+        } else {
+            session.kept()
+        };
         let opened = !same && !joined && self.elements.is_empty();
         self.movers.updates.restructured |= !same;
         if !same && !joined {
-            self.adopt(instances);
+            self.adopt(instances, kept);
         }
         if all {
             for index in 0..instances.len() {
@@ -1207,10 +1214,10 @@ impl PageLayout {
             if opened {
                 self.connect_fresh(session, 0..instances.len())?;
             } else {
-                self.connect(session, 0..instances.len())?;
+                self.connect(session, kept)?;
             }
             self.release();
-            self.find_targets(session)?;
+            self.find_targets(session, kept)?;
         }
         self.layout.tree.end_marks();
         self.dirty.some.clear();
@@ -1337,7 +1344,7 @@ impl PageLayout {
         self.removed.clear();
     }
 
-    fn adopt(&mut self, instances: &[Instance]) {
+    fn adopt(&mut self, instances: &[Instance], kept: &[Kept]) {
         if self.elements.is_empty() {
             self.elements.reserve(instances.len());
             self.bound.reserve(instances.len());
@@ -1357,7 +1364,17 @@ impl PageLayout {
         }
         let old = std::mem::take(&mut self.elements);
         self.elements.reserve(instances.len());
-        for (index, instance) in instances.iter().enumerate() {
+        let mut kept = kept.iter().peekable();
+        while let Some(instance) = instances.get(self.elements.len()) {
+            let index = self.elements.len();
+            if let Some(rows) = kept.next_if(|rows| rows.start == index) {
+                for (at, &e) in old[rows.from..rows.from + rows.count].iter().enumerate() {
+                    debug_assert_eq!(self.bound[e as usize].identity, instances[index + at].identity);
+                    self.bound[e as usize].instance = (index + at) as u32;
+                    self.elements.push(e);
+                }
+                continue;
+            }
             let e = match self.by_identity.get(&instance.identity) {
                 Some(&e) => {
                     self.bound[e as usize].instance = index as u32;

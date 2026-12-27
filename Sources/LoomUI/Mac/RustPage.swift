@@ -187,6 +187,40 @@ final class LoomRustPage {
         override func layoutSublayers() { show?() }
     }
 
+    private struct Row {
+        let node: Int32
+        let index: Int
+        let place: CGFloat
+    }
+
+    private struct Scroll {
+        let instance: Int
+        let node: Int32
+        let offset: CGPoint
+        var row: Row?
+    }
+
+    private struct Place {
+        weak var element: Element?
+        let instance: Int
+        let offset: CGPoint
+        weak var rows: Element?
+        let row: Row?
+
+        var distance: CGFloat? {
+            guard let element, element.rendered else { return nil }
+            if let rows, let row, rows.offsetsLaidOut, let place = rows.verticalListPlace, place.scroll === element, rows.rowOffsets.indices.contains(row.index) {
+                return row.place - (rows.rowOffsets[row.index] + place.top - element.scrollPosition)
+            }
+            return element.kind == .hscroll ? element.scrollOffset.x - offset.x : element.scrollPosition - offset.y
+        }
+
+        var bounce: CGFloat {
+            guard let element, element.rendered, element.kind == .scroll else { return 0 }
+            return element.overscroll
+        }
+    }
+
     private let root = Root()
     private let display: LoomMacDisplay
     private var page: LoomRustHandle?
@@ -202,6 +236,9 @@ final class LoomRustPage {
     private var isWorking = false
     private var waiting: (reason: LoomRustTimes.Reason, swift: Double)?
     private var scrollBranches: [Bool] = []
+    private var places: [Place] = []
+    private var slid: Int?
+    private var shown: CGFloat = 0
     private(set) var isLive = false
     private(set) var hasFailed = false
     private var comparison: DispatchWorkItem?
@@ -332,7 +369,7 @@ final class LoomRustPage {
 
     private func surfaceValues() -> [Value] {
         let theme = view.renderer.theme
-        let flags = (theme.isDark ? 1 : 0) | (view.isRightToLeftLayout ? 2 : 0)
+        let flags = (theme.isDark ? 1 : 0) | (view.isRightToLeftLayout ? 2 : 0) | 16
         let isInset = view.scrollInsets != nil || view.footerInset > 0
         let insets: [Value] = isInset ? [.double(Double(view.scrollInsets?.top ?? 0)), .double(Double((view.scrollInsets?.bottom ?? 0) + view.footerInset))] : []
         return [.double(Double(view.bounds.width)), .double(Double(view.bounds.height)), .double(Date().timeIntervalSince1970), .double(1),
@@ -398,16 +435,22 @@ final class LoomRustPage {
         return LoomRustAdvance(page.id, packet.bytes, packet.bytes.count).state == 0
     }
 
-    private func readMotion() -> [(instance: Int, node: Int32, offset: CGPoint)]? {
+    private func readMotion() -> [Scroll]? {
         guard let page, let bytes = LoomRustHandle.bytes(LoomRustMotion(page.id)) else { return nil }
         var reader = LoomRustReader(bytes)
         guard let moving = reader.byte(), let due = reader.double() else { return nil }
         isMoving = moving != 0
         deadline = due
-        var scrolls: [(instance: Int, node: Int32, offset: CGPoint)] = []
+        var scrolls: [Scroll] = []
         while !reader.isAtEnd {
-            guard let instance = reader.count(), let node = reader.integer(4), let x = reader.double(), let y = reader.double() else { return nil }
-            scrolls.append((instance, Int32(truncatingIfNeeded: node), CGPoint(x: x, y: y)))
+            guard let instance = reader.count(), let node = reader.integer(4) else { return nil }
+            if instance == UInt32.max {
+                guard !scrolls.isEmpty, let index = reader.count(), let place = reader.double() else { return nil }
+                scrolls[scrolls.count - 1].row = Row(node: Int32(truncatingIfNeeded: node), index: index, place: place)
+                continue
+            }
+            guard let x = reader.double(), let y = reader.double() else { return nil }
+            scrolls.append(Scroll(instance: instance, node: Int32(truncatingIfNeeded: node), offset: CGPoint(x: x, y: y)))
         }
         return scrolls
     }
@@ -439,6 +482,7 @@ final class LoomRustPage {
 
     private func distances(_ elements: inout [Int32: [Element]]?) -> [Value]? {
         guard let scrolls = readMotion() else { return nil }
+        places = []
         guard !scrolls.isEmpty else { return [] }
         let known = elements ?? scrollElements()
         elements = known
@@ -448,9 +492,10 @@ final class LoomRustPage {
             let index = seen[scroll.node, default: 0]
             seen[scroll.node] = index + 1
             guard let same = known[scroll.node], index < same.count else { continue }
-            let element = same[index]
-            let distance = element.kind == .hscroll ? element.scrollOffset.x - scroll.offset.x : element.scrollPosition - scroll.offset.y
-            if abs(distance) > 0.01 { result.append(.list([.int(scroll.instance), .double(Double(distance))])) }
+            let lists = scroll.row.map { row in view.runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === same[index] } } ?? []
+            let place = Place(element: same[index], instance: scroll.instance, offset: scroll.offset, rows: lists.count == 1 ? lists[0] : nil, row: scroll.row)
+            places.append(place)
+            if let distance = place.distance.map({ $0 - place.bounce }), abs(distance) > 0.01 { result.append(.list([.int(scroll.instance), .double(Double(distance))])) }
         }
         return result
     }
@@ -526,6 +571,44 @@ final class LoomRustPage {
         if isLive { LoomRustTimes.note(view.runtime.document, opened ? reason : .open, swift: swift, rust: spent) }
     }
 
+    private func onlyScrolls(_ surface: [Value]) -> Bool {
+        guard isLive, view.runtime.slots == sent, surface.count == self.surface.count,
+              surface.indices.allSatisfy({ $0 == 2 || surface[$0] == self.surface[$0] }) else { return false }
+        var moved: (instance: Int, distance: CGFloat)?
+        for place in places {
+            guard let distance = place.distance else { return false }
+            guard abs(distance) > 0.01 else { continue }
+            guard moved == nil, place.element?.kind == .scroll else { return false }
+            moved = (place.instance, place.bounce == 0 ? distance : rounded(distance))
+        }
+        let distance = moved?.distance ?? 0, instance = moved?.instance ?? slid
+        if let instance, distance != shown {
+            guard slide(instance, by: distance) else { return false }
+            slid = instance
+            shown = distance
+        }
+        guard isMoving || deadline <= Date().timeIntervalSince1970 else { return true }
+        self.surface = surface
+        guard step([], []), let page, readMotion() != nil, display.present(page: page.id, scale: view.renderer.scale) != .fallback else { return false }
+        if let instance, distance != 0, !slide(instance, by: distance) { return false }
+        forgetRemoved()
+        schedule()
+        return true
+    }
+
+    private func rounded(_ distance: CGFloat) -> CGFloat { (distance * view.renderer.scale).rounded() / view.renderer.scale }
+
+    private func showBounce() {
+        guard let place = places.first(where: { abs($0.bounce) > 0.01 }), slide(place.instance, by: rounded(place.bounce)) else { return }
+        slid = place.instance
+        shown = rounded(place.bounce)
+    }
+
+    private func slide(_ instance: Int, by distance: CGFloat) -> Bool {
+        guard let page else { return false }
+        return display.slide(page: page.id, scroll: UInt32(instance), distance: Double(distance), scale: view.renderer.scale)
+    }
+
     private func present() {
         let runtime = view.runtime
         let theme = view.renderer.theme
@@ -537,12 +620,16 @@ final class LoomRustPage {
             guard open() else { return fail("open", reason) }
         } else {
             guard page != nil else { return }
+            let surface = surfaceValues()
+            if onlyScrolls(surface) { return }
+            slid = nil
+            shown = 0
             var events: [Value] = []
             let slots = runtime.slots
             if slots.count != sent.count { return fail("step", "the number of slots changed") }
             for index in slots.indices where slots[index] != sent[index] { events.append(contentsOf: LoomRustPage.change(index, from: sent[index], to: slots[index])) }
             sent = slots
-            surface = surfaceValues()
+            self.surface = surface
             guard let moved = events.isEmpty ? distances(&elements) : [], step(events, moved) else { return fail("step", reason) }
         }
         for _ in 0 ..< 3 {
@@ -561,6 +648,7 @@ final class LoomRustPage {
         case .changed: forgetRemoved()
         default: break
         }
+        showBounce()
         view.plugin(LoomTabGroupPlugin.self)?.show(in: self)
         view.content.opacity = 0
         view.belowView?.content.opacity = 0
