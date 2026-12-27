@@ -994,6 +994,7 @@ extern "C" fn loom_charts_data(
 }
 
 use charts::LoomChartRun;
+use loom_charts::{HitTest, Span};
 
 numbers!(LoomChartRun);
 
@@ -1157,6 +1158,100 @@ extern "C" fn loom_charts_spreads(
             let is_done =
                 spreads.is_some_and(|spreads| charts::spreads(series, first, end, size, spreads));
             if is_done { DONE } else { REFUSED }
+        })
+    })
+}
+
+fn chart_window(
+    x: *const f64,
+    length: usize,
+    work: impl FnOnce(&[f64]) -> std::ops::Range<usize>,
+) -> LoomChartRun {
+    lend(x, length, |x| x.map_or(0..0, work).into())
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_window(
+    x: *const f64,
+    length: usize,
+    lower: f64,
+    upper: f64,
+    leading: f64,
+    bleed: usize,
+) -> LoomChartRun {
+    guard((0..0).into(), || {
+        chart_window(x, length, |x| {
+            loom_charts::visible_window(x, Span::new(lower, upper), bleed, leading)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_scale_window(
+    x: *const f64,
+    length: usize,
+    lower: f64,
+    upper: f64,
+    leading: f64,
+) -> LoomChartRun {
+    guard((0..0).into(), || {
+        chart_window(x, length, |x| {
+            loom_charts::scale_window(x, Span::new(lower, upper), leading)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_scale(
+    lower: f64,
+    upper: f64,
+    height: f64,
+    percent: bool,
+) -> charts::LoomChartScale {
+    guard(charts::LoomChartScale::default(), || {
+        charts::scale(Span::new(lower, upper), height, percent)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_ticks(
+    x: *const f64,
+    length: usize,
+    axis: charts::LoomChartAxis,
+    ticks: *mut usize,
+    capacity: usize,
+) -> usize {
+    guard(0, || {
+        let mut count = None;
+        fill(x, length, ticks, capacity, |x, ticks| {
+            count = charts::ticks(x, axis, ticks);
+            count.is_some()
+        });
+        count.unwrap_or(0)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_hit(
+    x: *const f64,
+    length: usize,
+    lower: f64,
+    upper: f64,
+    position: f64,
+    step: f64,
+    midpoint: bool,
+    leading: f64,
+) -> charts::LoomChartPoint {
+    guard(charts::LAST, || {
+        let test = HitTest {
+            range: Span::new(lower, upper),
+            normalized_x: position,
+            step_interval: step,
+            midpoint,
+            leading_interval: leading,
+        };
+        lend(x, length, |x| {
+            x.map_or(charts::LAST, |x| charts::hit(x, test))
         })
     })
 }
@@ -7183,13 +7278,13 @@ control_calls! {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, anchor:*const u8, length:usize, value:f64, animated:bool)->bool{
-    guard(false, || shown_string(id,count,|name|shown_string(anchor,length,|a|{
+extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, anchor:*const u8, length:usize, value:f64, animated:bool, queues:bool)->crate::page::ScrollJump{
+    guard(crate::page::ScrollJump::default(), || shown_string(id,count,|name|shown_string(anchor,length,|a|{
         let number = if matches!(kind, 5 | 6) {
             crate::page::reveal_location(page, a, u32::MAX).map_or(0., |r| r.frame.height)
         } else { value };
-        crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?)
-    })).is_some())
+        crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?,queues)
+    })).unwrap_or_default())
 }
 
 control_calls! {
@@ -7406,5 +7501,19 @@ extern "C" fn loom_selection_lines(input:*const find_text::Line,count:usize,widt
             find_text::line_rects(lines,rects,width,join,side,top,bottom);
             true
         }))
+    })
+}
+
+numbers!(find_text::Ink find_text::Run find_text::Exclusion);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_find_ink(text:*const u16,units:usize,hidden:*const find_text::Exclusion,exclusions:usize,runs:*const find_text::Run,lines:usize,ink:*const find_text::Ink,count:usize,output:*mut find_text::Glyph,capacity:usize)->usize {
+    guard(0, || {
+        if units > 16*1024*1024 || exclusions > 1_048_576 || count > 1_048_576 || lines > count || capacity != count
+            || overlaps(text,units,output,capacity) || overlaps(hidden,exclusions,output,capacity)
+            || overlaps(runs,lines,output,capacity) || overlaps(ink,count,output,capacity) {return 0;}
+        lend(text,units,|text| lend(hidden,exclusions,|hidden| lend(runs,lines,|runs| lend(ink,count,|ink| {
+            lend_written(output,capacity,|output| find_text::ink(text?,hidden?,runs?,ink?,output?))
+        })))).unwrap_or(0)
     })
 }

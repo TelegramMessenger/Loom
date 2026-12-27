@@ -474,6 +474,16 @@ pub(super) fn draw(
                     let outer = exact.unwrap_or(Affine::IDENTITY);
                     icon.draw(outer, |list| drawing(batch, list, opacity, None))?;
                 }
+                let found = resources.layout().map_or(&[][..], |layout| layout.found_marks(layer.element));
+                batch.spend(found.len())?;
+                for &(mark, ink) in found {
+                    let frame = super::Frame { x: frame.x + mark.x, y: frame.y + mark.y, ..mark };
+                    quad(batch, Quad {
+                        shape: BoxShape { frame, ..Default::default() },
+                        color: packed(ink, opacity),
+                        ..Default::default()
+                    })?;
+                }
             }
             Op::Vector {
                 frame,
@@ -484,7 +494,9 @@ pub(super) fn draw(
                 let _clip = vector_clip::push(frame, exact);
                 if let Some((sources, trust)) = resources.vector_source(layer) {
                     let stroke = resources.layout().map(|layout| layout.vector_stroke(layer.element)).unwrap_or_default();
-                    let plan = loom_render::vector::VectorDrawing::stroked(sources, op, trust, stroke)?;
+                    let Some(plan) = vector_clip::prepare(batch, sources, trust, op, stroke, opacity, exact)? else {
+                        continue;
+                    };
                     drawing(batch, plan.list(), opacity, exact)?;
                 } else {
                     let list = resources.vector(layer, frame, picture, color, tint)?;
@@ -507,8 +519,8 @@ pub(super) fn draw(
             .then(|| stage(|s| s.frame.items.len()));
         batch.picture(picture, opacity)?;
         if let Some(at) = mark && let Some(layout) = resources.layout()
-            && stage(|s| s.frame.items.len()) == at + 1 {
-            batch.exit_media.insert(at, layout.identity(layer.element).0);
+            && let Some(hosted) = super::exit_groups::Hosted::drawn(layout.identity(layer.element).0, at) {
+            batch.exit_media.insert(at, hosted);
         }
     }
     if let Some(page) = input.hosted(layer.instance) {

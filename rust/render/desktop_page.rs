@@ -21,6 +21,8 @@ mod desktop_rows;
 mod desktop_text;
 #[path = "desktop_text_cache.rs"]
 mod desktop_text_cache;
+#[path = "desktop_tooltip.rs"]
+mod desktop_tooltip;
 #[path = "desktop_protection.rs"]
 mod protection;
 use crate::desktop::window::loom_host_active;
@@ -58,6 +60,7 @@ pub struct NativePage {
     rolls: desktop_roll::Rolls,
     tokens: desktop_tokens::Fields,
     counters: desktop_counter::Counters,
+    tooltip: desktop_tooltip::Tooltip,
     pictures: resources::NamedPictures,
     players: resources::MediaPlayers,
     slots: Vec<(u32, super::Picture)>,
@@ -72,6 +75,7 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
         .unwrap_or((13., 400.));
     let family = match font.design {
         Some("rounded") if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
+        Some("rounded") => ".SystemUIFont",
         Some("serif") if cfg!(target_os = "macos") => ".AppleSystemUIFontSerif",
         Some("serif") if cfg!(target_os = "windows") => "Georgia",
         Some("serif") => "DejaVu Serif",
@@ -142,19 +146,9 @@ impl NativePage {
         let places = paint
             .media_places(snapshot.layout, snapshot.display, true)
             .map_err(|e| format!("hosted slot: {e:?}"))?;
-        let mut order: Vec<(u32, u64, usize)> = Vec::new();
-        if (!places.is_empty() || exits.has_active())
-            && let Some(drawing) = snapshot.display.drawing()
-        {
-            let instances = snapshot.session.instances();
-            let mut seen = std::collections::HashSet::new();
-            for (at, cmd) in drawing.commands.iter().enumerate() {
-                if let Some(inst) = instances.get(cmd.instance as usize)
-                    && seen.insert(inst.identity.0)
-                {
-                    order.push((cmd.instance, inst.identity.0, at));
-                }
-            }
+        let mut order: Vec<(u32, u64)> = Vec::new();
+        if exits.has_active() {
+            order.extend(loom_render::hosted_exit::painted(snapshot));
         }
         for media in places {
             let (layer, slot) = (media.layer, media.slot);
@@ -175,14 +169,10 @@ impl NativePage {
             let style = snapshot.layout.paint(layer.element);
             let current = packed(snapshot.layout.theme.color(style.foreground, "text"), 1.);
             let index = layer.instance as usize;
-            let position = order.iter().position(|&(inst, ..)| inst == layer.instance);
-            let followers: Vec<u64> = position
-                .map(|at| order[at + 1..].iter().take(512).map(|&(_, id, _)| id).collect())
-                .unwrap_or_default();
             let element = snapshot.session.instances().get(index).map_or(0, |i| i.identity.0);
             let mut remember = |picture| {
                 if let Some((departure, owner_parent)) = snapshot.layout.media_departure(index) {
-                    let mut saved = loom_render::hosted_exit::MediaFrame {
+                    let saved = loom_render::hosted_exit::MediaFrame {
                         element,
                         source: slot.source.to_string(),
                         mode: mode.to_string(),
@@ -196,8 +186,8 @@ impl NativePage {
                     };
                     let animated = ["lottie:", "sticker:", "emoji:"].iter().any(|p| saved.source.starts_with(p));
                     if (animated || saved.picture.is_none())
-                        && let Some(at) = position.map(|i| order[i].2)
                         && let Some(scene) = snapshot.display.drawing()
+                        && let Some(at) = scene.commands.iter().position(|command| command.instance == layer.instance)
                     {
                         for source in &scene.exits.sources {
                             if source.id != element && (source.start..source.end).contains(&at) {
@@ -208,8 +198,8 @@ impl NativePage {
                             }
                         }
                     }
-                    saved.followers = followers.clone();
                     exits.remember(departure, saved).map_err(|e| format!("hosted exits: {e:?}"))?;
+                    exits.remember_order(snapshot);
                 }
                 Ok::<_, String>(())
             };
@@ -289,7 +279,7 @@ impl NativePage {
             picture.handle = image.id;
             picture.time = players.time(saved.element, &saved.source, image.id);
             if !saved.sinks
-                && let Some(&(before, ..)) = order.iter().find(|&&(_, id, _)| saved.followers.contains(&id))
+                && let Some(&(before, ..)) = order.iter().find(|&&(_, id)| saved.followers.contains(&id))
             {
                 leaving_before.push((before, picture));
             } else {
@@ -334,6 +324,7 @@ impl NativePage {
             return Err("protected capture".into());
         }
         Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &mut self.players, snapshot, missing, |_| false)?;
+        self.prepare_tooltip(snapshot).map_err(|error| format!("tooltip: {error:?}"))?;
         Ok(self.resources.scene(
             snapshot,
             Prepared {
@@ -344,8 +335,12 @@ impl NativePage {
         ).with_scene_generation(self.generation()))
     }
 
+    fn prepare_tooltip(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
+        self.tooltip.prepare(&mut self.resources.tooltip, &mut self.paragraphs, snapshot)
+    }
+
     fn generation(&self) -> u64 {
-        self.scenes.generation().wrapping_add(self.tokens.generation).wrapping_add(self.pictures.arrivals())
+        self.scenes.generation().wrapping_add(self.tokens.generation).wrapping_add(self.pictures.arrivals()).wrapping_add(self.tooltip.generation())
     }
 
     fn asks_again(&mut self) -> bool {
@@ -535,7 +530,7 @@ impl NativePage {
                                 snapshot.layout.text_morph_lasts(layer.element, seconds);
                             }
                         }
-                        Ok((block, _)) if field_lines.is_none() && !ranged && desktop_counter::Counters::tracked(&request)? => {
+                        Ok((block, _)) if field_lines.is_none() && !ranged && desktop_counter::Counters::tracked(layer, &request)? => {
                             self.counters.prepare(
                                 &mut self.paragraphs,
                                 &request,
@@ -673,6 +668,7 @@ impl DesktopPage {
         loom_bridge::with_page_snapshot(handle, |snapshot| {
             let stamp = (surface, Revision::from(&snapshot));
             if self.last == Some(stamp)
+                && self.root.tooltip.is_current(&snapshot)
                 && !self.root.scenes.refining()
                 && !self.root.tokens.moving
                 && self.root.players.waits(loom_host_active())
@@ -695,6 +691,7 @@ impl DesktopPage {
                 self.empty.iter().any(|s| s == name)
                     || self.children.iter().any(|(slot, _, _)| slot == name)
             })?;
+            self.root.prepare_tooltip(&snapshot)?;
             let snapshot = protection::snapshot(&snapshot, self.root.public.as_ref());
             let paint = PagePaint::new(snapshot.session);
             let mut slots = Vec::new();

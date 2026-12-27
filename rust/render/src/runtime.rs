@@ -14,7 +14,7 @@ pub use loom_runtime::{
     layout::page::PageLayout,
     layout::style::Align,
     model::SlotId,
-    page::{Page, Scroll, Snapshot, Surface as PageSurface, hosted::recolor_animation},
+    page::{AccessAction, Page, Scroll, Snapshot, Surface as PageSurface, hosted::recolor_animation},
     session::{Event as PageEvent, Input as StateInput},
 };
 
@@ -33,6 +33,7 @@ pub trait Bindings {
     fn mask_image(&self, _operand: u32) -> Option<&crate::page_images::ImageAsset> { None }
     fn segment_icon(&self, _element: u32, _index: usize) -> Option<&crate::page_images::ImageAsset> { None }
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
+    fn tooltip(&self) -> Option<DisplayList<'_>> { None }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
     fn effect(&self, _name: &str) -> Option<&crate::bindings::SceneEffect> { None }

@@ -43,6 +43,10 @@ Run first_causes.py RESULTS.jsonl FIRST-CAUSES.tsv after a complete comparison. 
 
 Run `python3 -B rust/runtime-proof/check_pixel_tilt.py SWIFT_RECORDER NATIVE_RECORDER` to compare a card that follows the pointer. Its test block uses `hover(x, y)`, which the recorder delivers to the desktop surface as a pointer move and the Rust runtime takes as `PageLayout::point_at`. Each page is hovered at six points and then far outside, with frame steps between, so the lean, the settling and the return to rest are compared at both scales. The pages cover pitch, yaw, perspective, origin, scale, depth, fit, thickness, shift, rotate, the return spring, raw, the colors of a tint along both axes, clips, shadows and two layers of one card.
 
+## Tooltips
+
+Run `python3 -B rust/runtime-proof/check_pixel_tooltips.py SWIFT_RECORDER NATIVE_RECORDER` to compare the tooltip of a view at the backing scales 1, 1.25, 1.5 and 2. The pointer rests at the middle and near the edges of the window until the tooltip is open, then until it has closed. The pages cover one word, wrapped text, lines of their own, more than twenty lines, Hebrew, Arabic, emoji, light and dark, a window smaller than the tooltip, a right-to-left page and a tooltip that moves on to its neighbour. An LPX1 header carries a scale of 1 or 2 as it is and any other scale in hundredths.
+
 ## Hosted media
 
 Run `python3 -B rust/runtime-proof/check_hosted_resize.py SWIFT_RECORDER NATIVE_RECORDER` to check requested sizes, padding and sampling during a resize. The test supplies stripes at the two layout sizes and checks every intermediate checkpoint on both scales. It is separate from the page corpus.
@@ -87,4 +91,4 @@ When a view-size retry encounters an unrecorded action, the recorder collects th
 
 The pixel host includes the source replies for `theme.scale` and `theme.components` when recording drawing calls. Run `python3 -B rust/runtime-proof/check_pixel_theme.py SWIFT_RECORDER` to check both replies and compare the traced and untraced pixels at both scales.
 
-While drawing, `theme.scale` is recorded at the backing scale being drawn, and every `effects.fly` and `effects.play` call with the handlers it sends and when. Run `python3 -B rust/runtime-proof/check_pixel_drawing_answers.py SWIFT_RECORDER NATIVE_RECORDER` to compare a page that measures text, reads both theme sources beside a bound host source and flies a sticker.
+While drawing, `theme.scale` is recorded at the backing scale being drawn, and every `effects.fly` and `effects.play` call with the handlers it sends and when. Run `python3 -B rust/runtime-proof/check_pixel_drawing_answers.py SWIFT_RECORDER NATIVE_RECORDER` to compare a page that measures text, reads both theme sources beside a bound host source and flies a sticker. Recording swaps the libraries of the open page, which binds its sources again. A source call the swap repeats with the same arguments is recorded once.

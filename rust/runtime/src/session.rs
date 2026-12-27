@@ -272,6 +272,7 @@ pub enum Event<'a> {
         instance: u32,
         property: u16,
     },
+    LeaveHovered,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -296,6 +297,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    hovered: appearance::Hovered,
     views: Vec<appearance::View>,
     local_plan: Option<locals::Plan>,
     usage: restricted::StateUsage,
@@ -485,6 +487,7 @@ pub struct Session<'a> {
     identities: std::cell::Cell<Option<Identities>>,
     places: HashMap<InstanceId, usize>,
     revision: u64,
+    list_patch_base: u64,
     next_identity: u64,
     plans: kept_rows::Plans,
     calls: crate::vm::Calls,
@@ -1547,6 +1550,7 @@ impl<'a> Session<'a> {
             identities: Default::default(),
             places: HashMap::new(),
             revision: 1,
+            list_patch_base: 1,
             plans: Default::default(),
             calls,
         })
@@ -1755,6 +1759,13 @@ impl<'a> Session<'a> {
         self.frame.rearranged.as_ref()
     }
 
+    pub(crate) fn rearranged_since(&self, revision: u64) -> Option<&Rearranged> {
+        self.rearranged().filter(|change| {
+            revision == self.revision - 1
+                || change.from_list_ops && (self.list_patch_base..self.revision).contains(&revision)
+        })
+    }
+
     pub fn reused_instances(&self) -> &[Range<u32>] {
         &self.frame.reused
     }
@@ -1845,10 +1856,18 @@ impl<'a> Session<'a> {
     }
 
     pub fn project<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        let prior = std::mem::replace(&mut self.projecting, true);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(self)))
+        Self::project_with(self, |session| session, work)
+    }
+
+    pub(crate) fn project_with<C, T>(
+        context: &mut C,
+        session: impl Fn(&mut C) -> &mut Self,
+        work: impl FnOnce(&mut C) -> Result<T>,
+    ) -> Result<T> {
+        let prior = std::mem::replace(&mut session(context).projecting, true);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(context)))
             .unwrap_or(Err(Error::PageFault));
-        self.projecting = prior;
+        session(context).projecting = prior;
         result
     }
 
@@ -2046,6 +2065,7 @@ impl<'a> Session<'a> {
                 let mut next = FrameState {
                     list_nodes: self.frame.list_nodes.clone(),
                     moved: self.frame.moved.clone(),
+                    hovered: self.frame.hovered.clone(),
                     views: self.frame.views.clone(),
                     timers: self.frame.timers.clone(),
                     pending: self.frame.pending.clone(),
@@ -2178,6 +2198,7 @@ impl<'a> Session<'a> {
             next.views
                 .push(view.transfer(self.values(), &mut next.arena)?);
         }
+        next.hovered = self.frame.hovered.transfer(self.values(), &mut next.arena)?;
         next.usage = self.frame.usage.clone();
         next.list_nodes.clone_from(&self.frame.list_nodes);
         next.moved.clone_from(&self.frame.moved);
@@ -2303,6 +2324,12 @@ impl<'a> Session<'a> {
                     }
                 }
                 Event::Refresh => (),
+                Event::LeaveHovered => {
+                    if let Some(mut view) = turn.state.hovered.left.take() && let Some(action) = view.leave {
+                        turn.target = Some(view.id);
+                        turn.action(action, &mut view.locals, 0)?;
+                    }
+                }
                 Event::Clock(time) => turn.advance(time)?,
                 Event::Reply {
                     request,

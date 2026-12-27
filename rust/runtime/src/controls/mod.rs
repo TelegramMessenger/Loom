@@ -9,10 +9,12 @@ pub mod caret_places;
 pub mod chain;
 pub mod characters;
 pub(crate) mod charts;
+pub mod child_document;
 pub mod choice;
 pub mod clipboard;
 pub mod code_entry;
 pub mod drops;
+mod edge;
 pub mod editing;
 pub mod editor_menu;
 pub mod field;
@@ -69,6 +71,7 @@ pub mod tab_feedback;
 mod tab_press;
 pub mod tab_session;
 pub mod tabs;
+pub mod token_input;
 pub mod tokens;
 pub mod tooltip;
 pub mod track;
@@ -103,5 +106,7 @@ mod drops_tests;
 mod track_tests;
 #[cfg(test)]
 mod focus_tests;
+#[cfg(test)]
+mod edge_tests;
 #[cfg(test)]
 mod scroll_bar_tests;

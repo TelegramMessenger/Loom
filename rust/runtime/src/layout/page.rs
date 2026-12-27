@@ -11,8 +11,9 @@ use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
 use crate::display::{
+    View,
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
-    MotionLimits, Movers, Paint, Pose, Reach, Theme,
+    MotionLimits, Movers, Paint, Pose, Reach, Rgba, Theme,
 };
 use crate::controls::Point;
 use crate::identity::InstanceId;
@@ -33,7 +34,6 @@ pub(super) const LINE_WIDTH: u16 = 119;
 pub(super) const LINEAR: u16 = 169;
 const LINE_LIMIT: u16 = 27;
 const IMAGE: u16 = 29;
-pub(super) const ELASTIC: u16 = 225;
 pub(super) const BINDING: u16 = 37;
 pub(crate) const STEPS: u16 = 65;
 pub(crate) const MARKERS: u16 = 66;
@@ -168,6 +168,7 @@ pub struct TextSpot {
     pub text: String,
     pub spans: Value,
     pub inner: Frame,
+    pub color: Rgba,
     pub align: Align,
     pub natural: bool,
     pub indents_from_right: bool,
@@ -214,6 +215,19 @@ pub enum TextPress {
     Link(String),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownLetter {
+    pub units: Range<usize>,
+    pub frame: Frame,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownText {
+    pub text: String,
+    pub letters: Vec<ShownLetter>,
+}
+
 #[derive(Clone, Copy)]
 pub struct TextPrep {
     pub instance: u32,
@@ -226,7 +240,7 @@ pub trait TextHost {
     fn media_time(&mut self) -> Option<f64> { None }
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
     fn marker_width(&mut self, _size: f32) -> Option<f64> { None }
-    fn line_size(&mut self, _text: &str, _size: f32, _weight: f32) -> Option<Size> { None }
+    fn line_size(&mut self, _text: &str, _size: f32, _weight: f32, _room: Option<f64>) -> Option<Size> { None }
     fn weighted_width(&mut self, _label: &str, _size: f32, _weight: &str) -> Option<f64> { None }
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer;
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, _: Values<'_>, _: &[EvaluatedProperty]) -> TextAnswer {
@@ -268,6 +282,9 @@ pub trait TextHost {
     }
     fn text_press(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {
         self.text_link(spot, session).map(TextPress::Link)
+    }
+    fn shown_text(&mut self, _: TextSpot, _: &Session<'_>) -> Option<ShownText> {
+        None
     }
     fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
         None
@@ -314,6 +331,7 @@ pub struct PageLayout {
     pub(crate) outline: Option<super::focus_outline::FocusOutline>,
     pub(super) open_searches: Vec<InstanceId>,
     pub(crate) search_turns: Vec<(InstanceId, f64)>,
+    pub(super) misspelled: Vec<super::Misspelled>,
     pub(super) outlined: (f64, u64, u64),
     worn: u64,
     pub(crate) passes: u64,
@@ -341,12 +359,14 @@ pub struct PageLayout {
     pub(crate) tabs: crate::display::Tabs,
     pub(crate) step_scales: crate::display::StepScales,
     pub(crate) charts: crate::controls::charts::Charts,
+    pub(crate) tokens: crate::controls::token_input::TokenInput,
     pub(crate) counters: crate::display::Counters,
     pub(crate) image_fades: crate::display::ImageFades,
     pub(crate) text_morphs: crate::display::TextMorphs,
     pub(crate) text_paths: crate::display::TextPaths,
     pub(crate) text_rolls: crate::display::TextRolls,
     pub(crate) uncovered_texts: crate::display::UncoveredTexts,
+    pub(crate) found_marks: crate::display::FoundMarks,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
@@ -378,6 +398,7 @@ pub struct PageLayout {
     pub(super) removed: Vec<u32>,
     pub(super) flights: Flights,
     pub(super) lists: Vec<u32>,
+    pub(crate) scrolls: Vec<u32>,
     pub(super) margins: Margins,
     keys: Map<u32, (u64, Vec<u64>)>,
     row_buffers: Option<RowLayoutBuffers>,
@@ -477,6 +498,7 @@ impl Default for PageLayout {
             outline: None,
             open_searches: Vec::new(),
             search_turns: Vec::new(),
+            misspelled: Vec::new(),
             outlined: (0., 0, 0),
             worn: 0,
             passes: 0,
@@ -502,12 +524,14 @@ impl Default for PageLayout {
             tabs: Default::default(),
             step_scales: Default::default(),
             charts: Default::default(),
+            tokens: Default::default(),
             counters: Default::default(),
             image_fades: Default::default(),
             text_morphs: Default::default(),
             text_paths: Default::default(),
             text_rolls: Default::default(),
             uncovered_texts: Default::default(),
+            found_marks: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
             partings: Default::default(),
@@ -541,6 +565,7 @@ impl Default for PageLayout {
             removed: Vec::new(),
             flights: Flights::default(),
             lists: Vec::new(),
+            scrolls: Vec::new(),
             margins: Margins::default(),
             keys: Map::default(),
             row_buffers: None,
@@ -570,7 +595,6 @@ pub(super) struct Described {
     pub(super) content: u64,
     pub(super) font: u64,
     pub(super) value: f64,
-    pub(super) elastic: bool,
     pub(super) insets: [f64; 2],
     pub(super) paint: Paint,
     pub(super) pose: Pose,
@@ -614,7 +638,6 @@ pub(super) fn describe(
     let mut transition = None;
     let mut matched_id = None;
     let mut value = 0.0;
-    let mut elastic = false;
     let mut edges = [0.0; 2];
     let mut legend = None;
     let mut loading_chart = None;
@@ -657,7 +680,6 @@ pub(super) fn describe(
                     values.text(prop.value)?.hash(&mut hasher);
                 }
             }
-            ELASTIC => elastic = v.truthy(),
             SERIES if kind == Kind::ChartLegend => {
                 hash_value(values, prop.value, &mut hasher, 0)?;
                 legend = Some(shapes::legend(values, prop.value)?);
@@ -742,7 +764,6 @@ pub(super) fn describe(
         content: hasher.finish(),
         font: font.finish(),
         value,
-        elastic,
         insets: edges,
         paint,
         pose,
@@ -1028,7 +1049,10 @@ impl PageLayout {
         let e = self.element(instance as usize).ok_or(Error::InvalidReference)?;
         let (text, spans) = content(session.values(), Kind::Text, props)?;
         let (frame, padding) = (self.layout.tree.n(e).frame, self.insets(e));
+        let ink = self.paint(e).foreground;
+        let ink = if ink.is_none() { self.inherited_ink(e, NIL, ink) } else { ink };
         Ok(Some(TextSpot {
+            color: self.theme.color(ink, "text"),
             layout: self.shape(),
             press_index: None,
             instance,
@@ -1181,6 +1205,10 @@ impl PageLayout {
         changed
     }
 
+    pub(crate) fn content_print(&self, e: u32) -> u64 {
+        self.bound[e as usize].content
+    }
+
     pub(crate) fn redraw(&mut self) {
         self.worn += 1;
     }
@@ -1295,6 +1323,14 @@ impl PageLayout {
         self.bound[element as usize].identity
     }
 
+    pub(crate) fn view(&self, element: u32) -> View {
+        View { element, id: self.identity(element) }
+    }
+
+    pub(crate) fn has(&self, view: View) -> bool {
+        self.layout.tree.is_live(view.element) && self.identity(view.element) == view.id
+    }
+
     pub(crate) fn live(&self, id: InstanceId) -> Option<u32> {
         if self.by_identity_synced {
             return self.by_identity.get(&id).copied();
@@ -1347,7 +1383,7 @@ impl PageLayout {
         let next = self.dirty.revision + 1 == revision && self.revision != 0;
         match session.changed() {
             Some(changed) if next && !self.dirty.rows => self.dirty.some.extend_from_slice(changed),
-            None if next && session.rearranged().is_some() => {
+            None if self.revision != 0 && session.rearranged_since(self.dirty.revision).is_some() => {
                 let elements = &self.elements;
                 let known = self.dirty.some.drain(..).map(|index| elements[index as usize]);
                 self.dirty.elements.extend(known);
@@ -1658,6 +1694,9 @@ impl PageLayout {
         if self.by_identity_synced {
             self.by_identity.insert(instance.identity, e);
         }
+        if matches!(kind, Kind::Scroll | Kind::HScroll) {
+            self.scrolls.push(e);
+        }
         self.dirty.elements.push(e);
         e
     }
@@ -1734,6 +1773,7 @@ impl PageLayout {
             }
             self.text_rolls.forget(e);
             self.uncovered_texts.forget(e);
+            self.found_marks.forget(e);
             if has_segment_widths {
                 self.segment_widths.remove(&e);
             }
@@ -1745,6 +1785,10 @@ impl PageLayout {
             if has_row_flights {
                 self.row_flights.retain(|row| row.element() != e);
             }
+        }
+        if !self.scrolls.is_empty() {
+            let bound = &self.bound;
+            self.scrolls.retain(|&e| bound[e as usize].instance != u32::MAX);
         }
         self.layout.tree.remove_batch(&self.removed);
         self.layout.tree.recycle();
@@ -1867,7 +1911,6 @@ impl PageLayout {
             content: next.content,
             font: next.font,
             value: next.value,
-            elastic: next.elastic,
             insets: next.insets,
             paint: next.paint,
             pose: next.pose,
@@ -2122,7 +2165,6 @@ impl PageLayout {
             let scroll = tree.own_scroll(e);
             layout |= pager && scroll.value != next.value;
             scroll.value = next.value;
-            scroll.elastic = next.elastic;
             scroll.target = next.target;
             let insets = self.host_insets.filter(|_| e == self.inset_scroll && next.insets == [0.; 2]).unwrap_or(next.insets);
             layout |= [scroll.inset_top, scroll.inset_bottom] != insets;
@@ -2558,6 +2600,9 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
             );
         }
         let (_, props) = self.properties(e);
+        if matches!(tree.n(e).kind, Kind::Chart | Kind::ChartLegend) {
+            return crate::controls::charts::size(tree.n(e).kind, self.session.values(), props, max_width, self.host);
+        }
         if tree.n(e).kind == Kind::StepSlider {
             let sizes = last(props, &[MARKERS]).and_then(|v| crate::controls::step_slider::markers(self.session.values(), v).ok()?);
             let widths = self.segment_widths.as_mut()?;

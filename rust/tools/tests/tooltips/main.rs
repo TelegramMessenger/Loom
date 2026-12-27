@@ -310,6 +310,31 @@ fn a_scroll_by_the_host_and_a_taller_window_change_the_tooltip_under_a_resting_p
 }
 
 #[test]
+fn a_look_without_a_move_leaves_the_end_of_a_hover_to_the_host() {
+    let source = [Value::from(
+        r#"state gone = false
+VStack(spacing: 0) {
+    if !gone { Rect().frame(width: 100, height: 50).tooltip("First").onHover { emit("hover", hovering) } }
+    Rect().frame(width: 100, height: 50).tooltip("Second")
+    Spacer()
+}"#,
+    )];
+    let (width, height) = (100., 100.);
+    let mut player = Player::new(&source, Size { width, height }, 0.);
+    player.page.set_keeps_hovered(true);
+    let point = Point { x: 20., y: 20. };
+    let tip = |name: &str| Some(name.to_owned());
+    player.rest(point, 0.);
+    assert_eq!(player.wake(1.).0, tip("First"));
+    let gone = player.slot("gone");
+    player.step(&[Call::Set(gone, Input::Bool(true))]);
+    assert_eq!(player.wake(2.).0, tip("Second"));
+    assert_eq!(std::mem::take(&mut player.happened), ["hover"]);
+    assert_eq!(player.rest(point, 3.).0, tip("Second"));
+    assert_eq!(player.happened, ["hover"]);
+}
+
+#[test]
 fn a_page_wakes_up_when_its_tooltip_opens_and_when_it_closes() {
     let source = [Value::from("Rect().frame(width: 100, height: 100).tooltip(\"Tip\")")];
     let (width, height) = (100., 100.);

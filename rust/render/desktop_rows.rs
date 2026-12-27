@@ -1,5 +1,5 @@
 use super::{Error, TableRange, desktop_field, resources};
-use loom_render::text::TextPress;
+use loom_render::{runtime::Size, text::TextPress};
 use resources::{Face, Paragraphs, Row, Span};
 use std::{
     borrow::Cow,
@@ -582,6 +582,7 @@ pub(super) struct Laid<'a> {
     emoji: Vec<(loom_render::inline::Mark, loom_render::page_paint::ImageRequest<'static>)>,
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
+    pictured: Vec<TableRange>,
     links: Vec<super::desktop_highlights::Link<'a>>,
     quotes: Option<super::desktop_quotes::Layout<'a>>,
     counts: bool,
@@ -671,6 +672,22 @@ impl<'t> Laid<'t> {
             frames.push(frame);
         }
         Ok(frames)
+    }
+
+    pub fn shown_letters(
+        &self,
+        request: &loom_render::page_text::TextRequest<'_>,
+    ) -> Result<Vec<loom_render::text::ShownLetter>, Error> {
+        let is_hidden = |span: &&Span<'_>| {
+            let is_picture = || self.pictured.binary_search_by_key(&span.bytes.start, |range| range.start).is_ok();
+            span.bytes.count > 0 && (span.face.color & 255 == 0 || is_picture())
+        };
+        let hidden: Vec<_> = self.spans.iter().filter(is_hidden).map(|span| span.bytes).collect();
+        let mut widths = Vec::new();
+        let measured = self.measured(&mut widths, request.inner.width)?;
+        let bands = self.bands(measured.origin(request), request, &measured)?;
+        let metrics = self.line_metrics()?;
+        self.lines(&metrics, &bands).letters(&request.text, &hidden)
     }
 
     fn line_metrics(&self) -> Result<Vec<(f64, f64)>, Error> {
@@ -785,6 +802,7 @@ pub(super) fn lay<'a>(
             span.kern = dots.kern as f32;
         }
     }
+    let pictured = inline.iter().map(|picture| spans[picture.span].bytes).collect();
     let mut marks = Vec::new();
     let mut emoji = Vec::new();
     if !inline.is_empty() {
@@ -903,7 +921,7 @@ pub(super) fn lay<'a>(
     }
     let indent = FirstLineIndent::new(indent, width, request.indents_from_right);
     let quotes = super::desktop_quotes::Quotes { ranges: &quotes, length: bytes.count };
-    let (rows, token_color, cut_width, narrowest, end) = rows(
+    let (mut rows, token_color, cut_width, narrowest, end) = rows(
         cache,
         &request.text,
         &spans,
@@ -913,6 +931,9 @@ pub(super) fn lay<'a>(
         limit,
         cut,
     )?;
+    if field_lines.is_some_and(|field| field.opens_line(&request.text)) {
+        rows.push(Row { bytes: range(bytes.count, bytes.count), cut: None });
+    }
     let metrics = font.metrics()?;
     let ascent = f64::from(metrics.ascent);
     let descent = f64::from(metrics.descent);
@@ -960,10 +981,48 @@ pub(super) fn lay<'a>(
         emoji,
         highlights,
         spoilers,
+        pictured,
         links,
         quotes,
         height,
         descent,
+    })
+}
+
+pub(super) fn plain<'a>(
+    cache: &mut Paragraphs,
+    text: &str,
+    face: Face<'a>,
+    width: f64,
+    limit: usize,
+) -> Result<Laid<'a>, Error> {
+    let bytes = TableRange { start: 0, count: text.len().try_into().map_err(|_| Error::Limit)? };
+    let spans = vec![Span { bytes, face, gap: 0., kern: 0., attachment: None }];
+    let (rows, _, cut_width, narrowest, end) =
+        rows(cache, text, &spans, face, width, Inset::First(0.), limit, Cut::End)?;
+    let metrics = face.metrics()?;
+    let height = (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor();
+    Ok(Laid {
+        counts: false,
+        cut_width,
+        narrowest,
+        block: resources::ShapedText::prepare(text, face, &spans, &rows)?,
+        rows,
+        grid: loom_render::text::LineGrid::new(height, (height * 0.12).floor(), 0.),
+        indent: loom_render::text::FirstLineIndent::new(0., width, false),
+        font: face,
+        end,
+        fixed: None,
+        spans,
+        marks: Vec::new(),
+        emoji: Vec::new(),
+        pictured: Vec::new(),
+        highlights: Vec::new(),
+        spoilers: Vec::new(),
+        links: Vec::new(),
+        quotes: None,
+        height,
+        descent: f64::from(metrics.descent),
     })
 }
 
@@ -1074,8 +1133,8 @@ pub(super) fn shape<'a>(
         let size = measured.answer(true).size;
         let mut origin = search.paint([size.width, size.height], scale, &assets, output)?;
         let area = search.query_area(output);
-        let end = rows[0].bytes.count as usize;
-        origin[0] -= desktop_field::shift(output, area, [measured.reach.ceil(), size.height], block.handle(), end, false);
+        let size = Size { width: measured.reach.ceil(), ..size };
+        origin[0] -= desktop_field::shift(output, area, size, block.handle(), rows, &laid.grid, false)[0];
         measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
     } else if let Some(field) = field_lines {
         let mut origin = measured.origin(request);
@@ -1092,10 +1151,10 @@ pub(super) fn shape<'a>(
         if field.text_field() {
             origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
         }
-        if field.single_line() && !field.wraps() {
-            let size = [measured.reach.ceil(), measured.size.height];
-            let end = rows[0].bytes.count as usize;
-            origin[0] -= desktop_field::shift(output, request.inner, size, block.handle(), end, request.suffix.is_some());
+        if field.editing() || !field.wraps() {
+            let size = Size { width: measured.reach.ceil(), height: measured.size.height };
+            let shift = desktop_field::shift(output, request.inner, size, block.handle(), rows, &laid.grid, request.suffix.is_some());
+            origin = [origin[0] - shift[0], origin[1] - shift[1]];
         }
         if let Some(font) = spans.first().map(|span| span.face)
             && let Some(dots) = field.dots(font.size.into(), font.weight.into())

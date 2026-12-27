@@ -1025,6 +1025,53 @@ fn a_zoomed_window_stands_its_views_on_pixels() {
 }
 
 #[test]
+fn a_legend_is_as_high_as_the_rows_of_its_chips() {
+    use loom_runtime::{layout::tree::Kind, model::SlotId, session::Input};
+
+    struct Letters;
+    impl AccessHost for Letters {}
+    impl TextHost for Letters {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer { size: Size::default(), reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+        fn segment_width(&mut self, title: &str, _: f32) -> Option<f64> {
+            let width = |letter| match letter {
+                'W' | 'M' => 13.,
+                'i' | 'l' | ' ' => 4.,
+                _ => 7.,
+            };
+            Some(title.chars().map(width).sum())
+        }
+    }
+    let hex = include_str!("fixtures/chart-legend.txt").trim();
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let surface = Surface { viewport: Size { width: 300., height: 480. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Letters).unwrap();
+    let heights = |page: &Page| {
+        let nodes = &page.snapshot().unwrap().layout.layout.tree.nodes;
+        let charts = nodes.iter().filter(|n| matches!(n.kind, Kind::Chart | Kind::ChartLegend));
+        charts.map(|n| n.frame.height).collect::<Vec<_>>()
+    };
+    assert_eq!(heights(&page), [68., 30., 338.]);
+    for (names, height) in [
+        (["iiiiiiiiii", "llllllllll"], 30.),
+        (["WWWWWWWWWW", "llllllllll"], 30.),
+        (["WWWWWWWWWW   ", "llllllllll"], 30.),
+        (["WWWWWWWWWWWWWWWWWWWWWWWWW", "l"], 68.),
+        (["😀WWWWWWWWWWWWWWWWWWWWWWWW", "l"], 68.),
+    ] {
+        let names = names.map(|name| [("name", Input::Text(name))]);
+        let series = names.each_ref().map(|name| Input::Record(name));
+        let named = Event::Set(SlotId(0), Input::List(&series));
+        page.step(&[named], &[], surface, &mut Letters).unwrap();
+        assert_eq!(heights(&page), [height, 30., 338.]);
+    }
+}
+
+#[test]
 fn a_dragged_pager_shows_the_neighbor_and_glides_back_when_it_is_let_go() {
     use loom_runtime::layout::tree::Kind;
     let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
@@ -1328,4 +1375,42 @@ fn a_secure_field_with_the_focus_holds_dots_and_never_the_letters() {
     };
     assert_eq!(switched(false), (text, 2, length));
     assert_eq!(switched(true), ("••••".into(), 1, 4));
+}
+
+#[test]
+fn only_a_readable_field_with_several_lines_keeps_marks_and_only_for_its_own_text() {
+    use loom_runtime::{layout::tree::Kind, model::SlotId, session::Input as State};
+    let open = |hex: &str| -> Vec<u8> {
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+    };
+    let lines = open(include_str!("fixtures/field-lines.txt").trim_end());
+    let secure = open(include_str!("fixtures/secure-field.txt").trim_end());
+    for (data, takes_marks) in [(&lines, true), (&secure, false)] {
+        let mut host = Host::default();
+        let mut page = Page::open_bytes(data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+        let mut shown = |events: &[Event<'_>], marks: Option<&[std::ops::Range<usize>]>| {
+            let instances = page.snapshot().unwrap().session.instances();
+            let at = instances.iter().position(|i| i.kind == Kind::TextField as u8).unwrap();
+            let identity = instances[at].identity;
+            if let Some(marks) = marks {
+                page.mark_misspelled(identity, "the wrold", marks).unwrap();
+            }
+            let before = page.snapshot().unwrap().revision;
+            let snapshot = page.step(events, &[], surface(), &mut host).unwrap();
+            let layout = snapshot.layout;
+            let field = layout.misspelled(layout.element(at).unwrap());
+            (field.map(|field| (field.edit.text().to_owned(), field.marks.clone())), snapshot.revision != before)
+        };
+        let text = |text| [Event::Set(SlotId(0), State::Text(text))];
+        let kept = takes_marks.then(|| ("the wrold".to_owned(), vec![4..9]));
+        assert_eq!(shown(&text("the wrold"), None), (None, true));
+        assert_eq!(shown(&[], Some(&[4..9])), (kept.clone(), takes_marks));
+        assert_eq!(shown(&[], Some(&[4..9])), (kept.clone(), false));
+        assert_eq!(shown(&[], None), (kept.clone(), false));
+        assert_eq!(shown(&text("the world"), None), (None, true));
+        assert_eq!(shown(&text("the wrold"), None), (None, true));
+        assert_eq!(shown(&[], Some(&[4..9])), (kept, takes_marks));
+        assert_eq!(shown(&[], Some(&[])), (None, takes_marks));
+        assert_eq!(shown(&[], Some(&[])), (None, false));
+    }
 }
