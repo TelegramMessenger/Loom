@@ -90,7 +90,7 @@ impl DesktopMeasurer {
                     .is_some_and(|rest| !rest.is_empty() && rest != "\n")
         });
         let shape = Shape {
-            broke: (!laid.rows.is_empty()).then_some(cut || laid.rows.len() > 1),
+            broke: (!request.text.is_empty()).then_some(cut || laid.rows.len() > 1),
             baseline: laid.grid.baseline(0),
         };
         Some((size, shape))
