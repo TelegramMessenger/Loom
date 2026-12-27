@@ -674,6 +674,16 @@ impl Store<'_> {
         );
         Ok(out)
     }
+    pub fn packed_float_view(&self, i: usize) -> Option<usize> {
+        let a = self.accessors[i];
+        let view = a.view?;
+        (a.component == 5126
+            && a.sparse.is_none()
+            && self.views[view].stride <= a.components * 4
+            && !self.decoded.contains_key(&i)
+            && !matches!(self.cache[i], FloatCache::Shared(_)))
+        .then_some(view)
+    }
     pub fn editable(&mut self, i: usize, allowed: &[&str], what: &str) -> Result<Vec<f32>> {
         let a = self.get(i, allowed, what)?;
         match &self.cache[i] {
@@ -681,12 +691,7 @@ impl Store<'_> {
             FloatCache::Packed(view) => return self.packed(*view, a, what),
             FloatCache::Empty => {}
         }
-        if let Some(view) = a.view
-            && a.component == 5126
-            && a.sparse.is_none()
-            && self.views[view].stride <= a.components * 4
-            && !self.decoded.contains_key(&i)
-        {
+        if let Some(view) = self.packed_float_view(i) {
             self.spend(
                 a.count
                     .checked_mul(a.components)

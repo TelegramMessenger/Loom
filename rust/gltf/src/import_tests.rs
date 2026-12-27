@@ -105,6 +105,20 @@ fn with_normals(normals: &[f32]) -> Writer {
 }
 
 #[test]
+fn shared_vertex_colors() {
+    let mut w = Writer::triangle(false);
+    let colors = w.floats(&[0., 0.5, 1., 0.25].repeat(4), "VEC4");
+    let primitive = format!(r#"{{"attributes":{{"POSITION":0,"COLOR_0":{colors}}}}}"#);
+    w.meshes = vec![format!(r#"{{"primitives":[{primitive},{primitive}]}}"#)];
+    let bytes = payload(&w.glb()).unwrap();
+    let model = decode(&bytes, Limits::STANDARD).unwrap();
+    assert_eq!(model.meshes().len(), 2);
+    for mesh in model.meshes() {
+        assert_eq!(mesh.colors, [0, 188, 255, 64].repeat(4));
+    }
+}
+
+#[test]
 fn small_node_scales_keep_rigid_binding_and_normals() {
     for scale in [0.1f64, 0.001, 0.0001] {
         let mut w = with_normals(&[1., 1., 0.].repeat(4));
