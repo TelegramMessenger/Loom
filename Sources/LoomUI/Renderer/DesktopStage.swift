@@ -1222,7 +1222,7 @@ public final class DesktopStage: LoomWindowSystem {
     public var isWriting: Bool { editing?.input.string.isEmpty == false || screen.isWriting }
     public var takesTyping: Bool { isTyping && RenderWindows.current.screen?.showsMenu != true }
 
-    public func takesPaste(plain: Bool = false) -> Bool { takesTyping && editing?.input.performCommand(plain ? "pasteAsPlainText:" : "paste:") == true }
+    public func takesPaste(plain: Bool = false) -> Bool { menuHearsText || (takesTyping && editing?.input.performCommand(plain ? "pasteAsPlainText:" : "paste:") == true) }
 
     public func openFocusedMenu() -> Bool {
         guard takesTyping, let (view, input) = editing, let opens = view.onHostSecondaryPointer else { return false }
@@ -2045,7 +2045,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func menuTakesText(_ kind: UInt32, _ text: String) -> Bool {
         guard menuHearsText else { return false }
-        if kind == 1 { return true }
+        if kind == 1 || kind == 4 { return true }
         let isSpace = text == " "
         guard kind == 0 || kind == Screen.repeatedText, isSpace || !LoomMenuNavigation.typed(text).isEmpty else { return false }
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
@@ -2261,7 +2261,7 @@ public final class DesktopStage: LoomWindowSystem {
         let isHeld = window.isPressingText || holdsField || LoomView.holdsOpeningPress && button == (kind == 0 ? 1 : 0)
         if kind == 1 || !isHeld, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
-        if kind == 1, button == 2, pastesSelection(at: p) { return true }
+        if kind == 1, button == 2, !LoomMenuPresenter.isShown, pastesSelection(at: p) { return true }
         let pressed = editor(window.pressedTextInput)
         if kind == 1 { untouchedSelection = selectedText() }
         defer {
