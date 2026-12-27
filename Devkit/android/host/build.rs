@@ -30,6 +30,10 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
         }
         return Ok(());
     }
+    if from.extension().is_some_and(|kind| kind == "rs") {
+        let render = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../rust/render").canonicalize()?;
+        return fs::write(to, fs::read_to_string(from)?.replace("\"../../../../rust/render/", &format!("\"{}/", render.display())));
+    }
     fs::write(to, fs::read(from)?)
 }
 
