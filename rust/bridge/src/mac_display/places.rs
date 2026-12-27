@@ -1,5 +1,5 @@
-use super::{Node, Style, Tree};
-use std::collections::HashMap;
+use super::{Style, Tree};
+use loom_runtime::hashing::Map;
 
 pub(super) enum Change {
     Same,
@@ -55,12 +55,12 @@ impl Style {
     }
 }
 
-pub(super) fn follow(old: &HashMap<u64, &Node>, next: &mut Tree) {
-    let index: HashMap<u64, usize> = next.nodes.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
+pub(super) fn follow(old: &Tree, next: &mut Tree) {
+    let index: Map<u64, usize> = next.nodes.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
     let mut deltas: Vec<(Point, usize)> = Vec::new();
     for at in 0..next.nodes.len() {
-        let (id, node) = &next.nodes[at];
-        let Some(before) = old.get(id) else { continue };
+        let node = &next.nodes[at].1;
+        let Some(before) = old.before(next, at) else { continue };
         if node.children.is_empty() {
             continue;
         }
@@ -71,7 +71,8 @@ pub(super) fn follow(old: &HashMap<u64, &Node>, next: &mut Tree) {
             deltas.clear();
             let mut total = 0;
             for child in &node.children {
-                let (Some(old), Some(&new)) = (old.get(child), index.get(child)) else { continue };
+                let Some(&new) = index.get(child) else { continue };
+                let Some(old) = old.before(next, new) else { continue };
                 let by = moved(&old.style, &next.nodes[new].1.style);
                 total += 1;
                 if let Some(known) = deltas.iter_mut().find(|known| near(known.0, by)) {
@@ -101,6 +102,7 @@ pub(super) fn follow(old: &HashMap<u64, &Node>, next: &mut Tree) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Node;
     use super::*;
 
     fn at(kind: u32, x: f64, width: f64) -> Style {
@@ -127,12 +129,16 @@ mod tests {
 
     fn step(old: &Tree, new: &[(u64, u32, f64, &[u64])]) -> (Tree, Vec<(u64, bool)>) {
         let mut new = tree(new);
-        let old: HashMap<_, _> = old.nodes.iter().map(|(id, n)| (*id, n)).collect();
-        follow(&old, &mut new);
+        for (id, _) in &new.nodes {
+            let before = old.nodes.iter().position(|known| known.0 == *id);
+            new.places.push(((*id, 0, 0), before));
+        }
+        follow(old, &mut new);
         let sent = new
             .nodes
             .iter()
-            .filter_map(|(id, n)| match old.get(id)?.style.change(&n.style) {
+            .enumerate()
+            .filter_map(|(at, (id, n))| match old.before(&new, at)?.style.change(&n.style) {
                 Change::Same => None,
                 Change::Place => Some((*id, true)),
                 Change::Look => Some((*id, false)),

@@ -1,0 +1,9 @@
+title "Uneven cards"
+meta width = 200
+meta height = 100
+HStack(spacing: 10) {
+    VStack { Rect().gradient(colors: [.red, .blue], angle: 60).frame(width: 90, height: 90) }
+        .frame(width: 60, height: 60).background(.accent).cornerRadius(topLeading: 16, topTrailing: 4).clip()
+    VStack { Rect().gradient(colors: [.red, .blue], angle: 60).frame(width: 90, height: 90) }
+        .frame(width: 60, height: 60).gradient(colors: [.red, .blue], angle: 60).cornerRadius(12).clip()
+}

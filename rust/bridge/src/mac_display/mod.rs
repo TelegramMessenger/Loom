@@ -2,10 +2,13 @@ mod border;
 #[cfg(test)]
 mod card_tests;
 mod places;
+mod tree;
 use places::Change;
+use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
 use loom_runtime::display::{AlphaFilter, Effect, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
+use loom_runtime::hashing::Map;
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
@@ -94,13 +97,6 @@ impl Node {
     }
 }
 
-type Key = (u64, u32, u32);
-#[derive(Default)]
-struct Tree {
-    keys: HashMap<Key, u64>,
-    underlays: std::collections::HashSet<(u64, u64)>,
-    nodes: Vec<(u64, Node)>,
-}
 #[derive(Default)]
 struct Presenter {
     stamp: Option<(u64, u64, u64, u64)>,
@@ -109,6 +105,8 @@ struct Presenter {
     pictures: loom_render::scene_pictures::ScenePictures,
     scene: Scene,
     reason: String,
+    spare: Tree,
+    counts: Map<(u64, u32), u32>,
 }
 
 fn open() -> LoomBridgeAnswer {
@@ -460,29 +458,28 @@ impl Presenter {
             height: size.height,
         };
         let mut look = Vec::with_capacity(4096);
-        let mut tree = Tree {
-            keys: HashMap::with_capacity(self.previous.keys.len()),
-            underlays: Default::default(),
-            nodes: Vec::with_capacity(self.previous.nodes.len()),
-        };
-        tree.nodes.push((0, Node::default()));
+        let mut tree = std::mem::take(&mut self.spare);
+        tree.add(0, Node::default(), self.previous.root());
         let mut groups = vec![(scene.commands.len(), 0usize)];
-        let mut occurrences = HashMap::with_capacity(self.previous.keys.len());
-        let mut reserve = |identity: u64, kind: u32| -> Option<(Key, u64)> {
-            let ordinal = occurrences.entry((identity, kind)).or_insert(0);
+        self.counts.clear();
+        let (mut near, mut all) = (1, None);
+        let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
+            let ordinal = self.counts.entry((identity, kind)).or_insert(0);
             let key = (identity, kind, *ordinal);
             *ordinal += 1;
-            let id = if let Some(id) = self.previous.keys.get(&key) {
-                *id
+            let before = self.previous.find(key, near, &mut all);
+            let id = if let Some(at) = before {
+                near = at + 1;
+                self.previous.nodes[at].0
             } else {
                 self.next = self.next.checked_add(1)?;
                 self.next
             };
-            Some((key, id))
+            Some(((key, before), id))
         };
         let mut stencil_starts = HashMap::new();
         let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
-        let mut first_child = HashMap::new();
+        let mut first_child = Map::default();
         let mut clip_fill = None;
         let mut clip_opacity: Option<(usize, f64)> = None;
         let mut fill_opacity: Option<(usize, f64)> = None;
@@ -1808,7 +1805,7 @@ impl Presenter {
                 node.look = hasher.finish();
             }
             if let Some(panel) = gradient_clip {
-                let (key, id) = reserve(node.identity, style.kind)?;
+                let (place, id) = reserve(node.identity, style.kind)?;
                 let wrapper = Node {
                     identity: node.identity,
                     instance: node.instance,
@@ -1816,11 +1813,10 @@ impl Presenter {
                     children: vec![id],
                     ..Node::default()
                 };
-                tree.keys.insert(key, id);
-                tree.nodes.push((id, node));
+                tree.add(id, node, place);
                 node = wrapper;
             }
-            let (key, id) = reserve(node.identity, node.style.kind)?;
+            let (place, id) = reserve(node.identity, node.style.kind)?;
             let owner = &mut tree.nodes.get_mut(parent)?.1;
             if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
                 owner.style.args[0] += 1.;
@@ -1848,24 +1844,20 @@ impl Presenter {
                 owner.children.push(id);
             }
             if let Some(fill) = shape_fill {
-                let (fill_key, fill_id) = reserve(node.identity, fill.kind)?;
+                let (fill_place, fill_id) = reserve(node.identity, fill.kind)?;
                 node.children.push(fill_id);
-                tree.keys.insert(fill_key, fill_id);
-                tree.nodes.push((
-                    fill_id,
-                    Node {
-                        identity: node.identity,
-                        instance: node.instance,
-                        style: fill,
-                        ..Node::default()
-                    },
-                ));
+                let fill = Node {
+                    identity: node.identity,
+                    instance: node.instance,
+                    style: fill,
+                    ..Node::default()
+                };
+                tree.add(fill_id, fill, fill_place);
             }
             if let Some(end) = end {
                 groups.push((end, tree.nodes.len()));
             }
-            tree.keys.insert(key, id);
-            tree.nodes.push((id, node));
+            tree.add(id, node, place);
         }
         Some(tree)
     }
@@ -1900,20 +1892,19 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         return None;
     };
     let Some(mut next) = next else { return Some(0) };
-    let old: HashMap<_, _> = state
-        .previous
-        .nodes
-        .iter()
-        .map(|(id, n)| (*id, n))
-        .collect();
-    places::follow(&old, &mut next);
+    places::follow(&state.previous, &mut next);
+    let old = &state.previous.nodes;
+    let mut gone = vec![true; old.len()];
     let renewed = state.stamp.is_some_and(|old| old.0 != stamp.0);
     let mut changes = Vec::new();
     let mut moves = Vec::new();
     let mut orders = Vec::new();
     let mut slides = false;
-    for (id, n) in &next.nodes {
-        let before = old.get(id);
+    for ((id, n), place) in next.nodes.iter().zip(&next.places) {
+        let before = place.1.map(|at| {
+            gone[at] = false;
+            &old[at].1
+        });
         if *id == 0 {
             slides = before.map_or([0.; 2], |o| o.style.inner) != n.style.inner;
         } else {
@@ -1941,13 +1932,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
             orders.push((*id, n));
         }
     }
-    let gone: Vec<_> = state
-        .previous
-        .keys
-        .iter()
-        .filter(|(k, _)| !next.keys.contains_key(k))
-        .map(|(_, id)| *id)
-        .collect();
+    let gone: Vec<_> = old.iter().zip(gone).filter(|(_, gone)| *gone).map(|(node, _)| node.0).collect();
     let changed = slides || !(changes.is_empty() && moves.is_empty() && orders.is_empty() && gone.is_empty());
     let empty = Node::default();
     if changed {
@@ -1975,7 +1960,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         }
         send(sink, ctx, 5, 0, &empty);
     }
-    state.previous = next;
+    state.spare = std::mem::replace(&mut state.previous, next).emptied();
     state.stamp = Some(stamp);
     Some(changed.into())
 }
