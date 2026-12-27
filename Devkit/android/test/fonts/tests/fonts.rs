@@ -3,7 +3,7 @@
 mod fonts;
 
 use fonts::{AndroidTextSystem, follow};
-use gpui::{Font, FontRun, FontWeight, GlyphId, LineLayout, PlatformTextSystem, TestAppContext, font, px};
+use gpui::{Font, FontRun, FontStyle, FontWeight, GlyphId, LineLayout, PlatformTextSystem, TestAppContext, font, px};
 use skrifa::{FontRef, MetadataProvider, string::StringId};
 use std::{
     cell::{Cell, RefCell},
@@ -16,6 +16,7 @@ use std::{
 };
 
 const PLEX: &[u8] = include_bytes!("../../../../gpui/fonts/IBMPlexSans-Regular.ttf");
+const PLEX_ITALIC: &[u8] = include_bytes!("../../../../gpui/fonts/IBMPlexSans-Italic.ttf");
 const ROBOTO: (&str, &str, &[RangeInclusive<char>]) = ("Roboto-Regular.ttf", "Roboto", &[' '..='~']);
 const THAI: &[RangeInclusive<char>] = &['\u{e01}'..='\u{e5b}'];
 const HEBREW: &[RangeInclusive<char>] = &['\u{5d0}'..='\u{5ea}'];
@@ -48,15 +49,19 @@ fn weights_table() -> Vec<u8> {
 }
 
 fn font_file(family: &str, letters: &[RangeInclusive<char>], weight: u16, from: usize) -> Vec<u8> {
-    let count = u16_at(PLEX, 4) as usize;
-    let mut file = PLEX[..12 + 16 * count].to_vec();
+    font_face(PLEX, family, letters, weight, from, family == "Roboto")
+}
+
+fn font_face(source: &[u8], family: &str, letters: &[RangeInclusive<char>], weight: u16, from: usize, variable: bool) -> Vec<u8> {
+    let count = u16_at(source, 4) as usize;
+    let mut file = source[..12 + 16 * count].to_vec();
     for record in (12..12 + 16 * count).step_by(16) {
-        let start = u32_at(PLEX, record + 8);
-        let mut table = PLEX[start..start + u32_at(PLEX, record + 12)].to_vec();
-        match &PLEX[record..record + 4] {
+        let start = u32_at(source, record + 8);
+        let mut table = source[start..start + u32_at(source, record + 12)].to_vec();
+        match &source[record..record + 4] {
             b"cmap" => table = letters_table(letters),
             b"name" => table = names_table(family),
-            b"gasp" if family == "Roboto" => {
+            b"gasp" if variable => {
                 file[record..record + 4].copy_from_slice(b"fvar");
                 table = weights_table();
             }
@@ -113,6 +118,53 @@ fn lay_out_in(system: &AndroidTextSystem, font: &Font, text: &str) -> (LineLayou
 
 fn boxes(layout: &LineLayout) -> usize {
     layout.runs.iter().flat_map(|run| &run.glyphs).filter(|glyph| glyph.id == GlyphId(0)).count()
+}
+
+#[test]
+fn split_roboto_faces_are_available_without_a_missing_glyph() {
+    let face = |source, weight| font_face(source, "Roboto", ROBOTO.2, weight, 0, false);
+    let folder = phone("split-roboto", &[
+        ("Roboto-Regular.ttf", face(PLEX, 400)),
+        ("Roboto-Medium.ttf", face(PLEX, 500)),
+        ("Roboto-Bold.ttf", face(PLEX, 700)),
+        ("Roboto-Italic.ttf", face(PLEX_ITALIC, 400)),
+        ("Roboto-BoldItalic.ttf", face(PLEX_ITALIC, 700)),
+        plain(("RobotoCondensed-Regular.ttf", "Roboto Condensed", ROBOTO.2)),
+        plain(("NotoSansThai-Regular.ttf", "Noto Sans Thai", THAI)),
+    ]);
+    let system = AndroidTextSystem::open(&folder, "en-US");
+    for (weight, italic) in [(400., false), (500., false), (700., false), (400., true), (700., true)] {
+        let requested = Font { weight: FontWeight(weight), style: if italic { FontStyle::Italic } else { FontStyle::Normal }, ..font("Roboto") };
+        let (layout, families) = lay_out_in(&system, &requested, "Hello");
+        assert_eq!((boxes(&layout), families), (0, vec!["Roboto".to_owned()]));
+        let data = system.font_data(layout.runs[0].font_id).unwrap();
+        let face = FontRef::from_index(data.data.as_ref().as_ref(), data.index).unwrap();
+        assert_eq!(face.attributes().weight.value(), weight);
+        assert_eq!(face.attributes().style, if italic { skrifa::attribute::Style::Italic } else { skrifa::attribute::Style::Normal });
+    }
+    assert_eq!(system.all_font_names(), ["Roboto"]);
+}
+
+#[test]
+fn roboto_variable_files_need_no_regular_alias() {
+    let face = |source| font_face(source, "Roboto", ROBOTO.2, 400, 0, true);
+    let folder = phone("variable-roboto", &[
+        ("Roboto[wdth,wght].ttf", face(PLEX)),
+        ("Roboto-Italic[wdth,wght].ttf", face(PLEX_ITALIC)),
+        plain(("RobotoFlex-Regular.ttf", "Roboto Flex", ROBOTO.2)),
+        plain(("NotoSansThai-Regular.ttf", "Noto Sans Thai", THAI)),
+    ]);
+    let system = AndroidTextSystem::open(&folder, "en-US");
+    for (style, expected) in [(FontStyle::Normal, skrifa::attribute::Style::Normal), (FontStyle::Italic, skrifa::attribute::Style::Italic)] {
+        let requested = Font { weight: FontWeight::BOLD, style, ..font("Roboto") };
+        let (layout, families) = lay_out_in(&system, &requested, "Hello");
+        assert_eq!((boxes(&layout), families), (0, vec!["Roboto".to_owned()]));
+        let data = system.font_data(layout.runs[0].font_id).unwrap();
+        let face = FontRef::from_index(data.data.as_ref().as_ref(), data.index).unwrap();
+        assert_eq!(face.attributes().style, expected);
+        assert!(face.axes().iter().any(|axis| axis.tag() == skrifa::raw::types::Tag::new(b"wght")));
+    }
+    assert_eq!(system.all_font_names(), ["Roboto"]);
 }
 
 #[test]

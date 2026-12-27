@@ -155,12 +155,14 @@ impl AndroidTextSystem {
         let listed = fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok());
         let mut names: Vec<String> = listed.filter(|name| !FIRST.contains(&name.as_str())).collect();
         names.sort_by_cached_key(|name| (!is_fallback(name), name.clone()));
+        let mut roboto_paths: HashSet<_> = folder.join(FIRST[0]).canonicalize().into_iter().collect();
+        names.retain(|name| !is_roboto_face(&name.to_ascii_lowercase()) || folder.join(name).canonicalize().map_or(true, |path| roboto_paths.insert(path)));
         let face = face_ending(locale);
         let file = |name: &str| FontFile { path: folder.join(name), name: name.to_lowercase(), face, font: OnceLock::new(), is_added: AtomicBool::new(false) };
         let files: Vec<_> = FIRST.into_iter().chain(names.iter().map(String::as_str)).map(file).collect();
         let system = CosmicTextSystem::new_without_system_fonts(FAMILY);
         let own = script_of(locale).map(file_part).and_then(|script| files.iter().find(|file| file.name.contains(&script))).map(FontFile::group);
-        add(&system, files.iter().enumerate().filter(|(index, file)| *index < FIRST.len() || own == Some(file.group())).map(|(_, file)| file));
+        add(&system, files.iter().enumerate().filter(|(index, file)| *index < FIRST.len() || is_roboto_face(&file.name) || own == Some(file.group())).map(|(_, file)| file));
         Self { system, files, asked: Mutex::default(), opening: Mutex::default(), choices: RwLock::default(), fonts: RwLock::default(), fallbacks: RwLock::default(), listener: Mutex::default() }
     }
 
@@ -349,6 +351,13 @@ fn face_ending(locale: &str) -> &'static str {
 
 fn is_fallback(name: &str) -> bool {
     name.starts_with("NotoSans") || name.starts_with("NotoNaskhArabicUI") || name.starts_with("NotoNaskhArabic-")
+}
+
+fn is_roboto_face(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".ttf") else { return false };
+    ["roboto", "robotostatic"].iter().any(|family| {
+        stem.strip_prefix(family).is_some_and(|face| face.is_empty() || face.starts_with('-') || face.starts_with('['))
+    })
 }
 
 fn map(path: &Path, face: &str) -> std::io::Result<&'static [u8]> {
