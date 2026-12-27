@@ -3,6 +3,7 @@ use crate::clip::MorphTrack;
 use loom_model_payload as payload;
 use loom_scene_3d::Submesh;
 use loom_terrain_particles::rig_math::{Vec3, add, length, scale};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vertex {
@@ -11,7 +12,8 @@ pub struct Vertex {
 }
 
 #[derive(Debug)]
-struct Target {
+pub struct Target {
+    count: usize,
     vertices: Vec<u32>,
     moves: Vec<Vec3>,
     turns: Vec<Vec3>,
@@ -20,7 +22,7 @@ struct Target {
 #[derive(Debug)]
 pub struct Morph {
     rest: Vec<f32>,
-    targets: Vec<Target>,
+    targets: Vec<Arc<Target>>,
     touched: Vec<u32>,
     dense: bool,
     count: usize,
@@ -28,18 +30,63 @@ pub struct Morph {
 
 impl Target {
     fn new(target: &payload::Target<'_>, mesh: &payload::Mesh<'_>) -> Self {
+        let vector =
+            |rows: &[[[u8; 4]; 3]], i: usize| rows.get(i).map(|v| v.map(f32::from_le_bytes));
+        let rows = target
+            .positions
+            .rows::<3>()
+            .len()
+            .max(target.normals.rows::<3>().len());
+        Self::collect(mesh.positions.rows::<3>().len(), rows, |i| {
+            (
+                vector(target.positions.rows(), i),
+                vector(target.normals.rows(), i),
+                vector(mesh.normals.rows(), i),
+            )
+        })
+    }
+
+    pub fn from_deltas(
+        count: usize,
+        positions: &[Vec3],
+        normals: &[Vec3],
+        base: &[Vec3],
+    ) -> Option<Self> {
+        if count > u32::MAX as usize
+            || (!positions.is_empty() && positions.len() != count)
+            || (!normals.is_empty() && (normals.len() != count || base.len() != count))
+        {
+            return None;
+        }
+        Some(Self::collect(
+            count,
+            positions.len().max(normals.len()),
+            |i| {
+                (
+                    positions.get(i).copied(),
+                    normals.get(i).copied(),
+                    base.get(i).copied(),
+                )
+            },
+        ))
+    }
+
+    fn collect(
+        count: usize,
+        rows: usize,
+        get: impl Fn(usize) -> (Option<Vec3>, Option<Vec3>, Option<Vec3>),
+    ) -> Self {
         let mut result = Self {
+            count,
             vertices: Vec::new(),
             moves: Vec::new(),
             turns: Vec::new(),
         };
-        let vector =
-            |rows: &[[[u8; 4]; 3]], i: usize| rows.get(i).map(|v| v.map(f32::from_le_bytes));
-        let (moves, turns) = (target.positions.rows(), target.normals.rows());
-        for i in 0..moves.len().max(turns.len()) {
-            let shift = vector(moves, i).unwrap_or_default();
-            let turn = vector(turns, i).map(|turn| {
-                let long = vector(mesh.normals.rows(), i).map_or(0.0, length);
+        for i in 0..rows {
+            let (shift, turn, normal) = get(i);
+            let shift = shift.unwrap_or_default();
+            let turn = turn.map(|turn| {
+                let long = normal.map_or(0.0, length);
                 if long > 1e-6 {
                     turn.map(|v| v / long)
                 } else {
@@ -52,10 +99,34 @@ impl Target {
                 result.turns.extend(turn);
             }
         }
-        if result.vertices.len() == moves.len().max(turns.len()) {
+        if result.vertices.len() == count {
             result.vertices = Vec::new();
         }
         result
+    }
+
+    pub fn deltas(&self) -> impl ExactSizeIterator<Item = (u32, Vec3, Vec3)> + '_ {
+        self.moves.iter().enumerate().map(|(i, &v)| {
+            (
+                self.vertices.get(i).copied().unwrap_or(i as u32),
+                v,
+                self.turns.get(i).copied().unwrap_or_default(),
+            )
+        })
+    }
+}
+
+pub trait MorphVertex: Copy {
+    fn position(&mut self) -> &mut Vec3;
+    fn normal(&mut self) -> &mut Vec3;
+}
+
+impl MorphVertex for Vertex {
+    fn position(&mut self) -> &mut Vec3 {
+        &mut self.position
+    }
+    fn normal(&mut self) -> &mut Vec3 {
+        &mut self.normal
     }
 }
 
@@ -64,36 +135,54 @@ impl Morph {
         if mesh.targets.is_empty() {
             return None;
         }
-        let targets: Vec<_> = mesh
+        let targets = mesh
             .targets
             .iter()
-            .map(|target| Target::new(target, mesh))
+            .map(|target| Arc::new(Target::new(target, mesh)))
             .collect();
+        Self::from_targets(mesh.morph_weights.floats().collect(), targets)
+    }
+
+    pub fn from_targets(rest: Vec<f32>, targets: Vec<Arc<Target>>) -> Option<Self> {
+        let count = targets.first()?.count;
+        if rest.len() != targets.len() || targets.iter().any(|target| target.count != count) {
+            return None;
+        }
         let dense = targets
             .iter()
             .any(|t| t.vertices.is_empty() && !t.moves.is_empty());
-        let mut touched: Vec<u32> = targets
-            .iter()
-            .take_while(|_| !dense)
-            .flat_map(|target| &target.vertices)
-            .copied()
-            .collect();
-        touched.sort_unstable();
-        touched.dedup();
+        let mut touched = Vec::new();
+        if !dense && targets.iter().any(|t| !t.vertices.is_empty()) {
+            let mut marks = vec![false; count];
+            for target in &targets {
+                for &v in &target.vertices {
+                    marks[v as usize] = true;
+                }
+            }
+            touched.extend((0..count).filter(|&i| marks[i]).map(|i| i as u32));
+        }
         Some(Self {
-            rest: mesh.morph_weights.floats().collect(),
+            rest,
             targets,
             touched,
             dense,
-            count: mesh.positions.rows::<3>().len(),
+            count,
         })
+    }
+
+    pub fn touched_count(&self) -> usize {
+        if self.dense {
+            self.count
+        } else {
+            self.touched.len()
+        }
     }
 
     fn active(&self, weights: &[f32]) -> impl Iterator<Item = (&Target, f32)> {
         self.targets
             .iter()
             .zip(weights.iter().zip(&self.rest))
-            .map(|(target, (weight, rest))| (target, weight - rest))
+            .map(|(target, (weight, rest))| (target.as_ref(), weight - rest))
             .filter(|(target, change)| *change != 0.0 && !target.moves.is_empty())
     }
 
@@ -120,37 +209,78 @@ impl Morph {
             out.clear();
             out.extend((0..base.positions.len()).map(source));
         }
+        self.deform(weights, out, |i| base.normals[i]);
+        true
+    }
+
+    pub fn apply_into<V: MorphVertex>(&self, weights: &[f32], base: &[V], out: &mut [V]) -> bool {
+        if base.len() != self.count || out.len() != self.count || !self.moves(weights) {
+            return false;
+        }
+        if self.dense {
+            out.copy_from_slice(base);
+        } else {
+            for &i in &self.touched {
+                out[i as usize] = base[i as usize];
+            }
+        }
+        self.deform(weights, out, |i| {
+            let mut v = base[i];
+            *v.normal()
+        });
+        true
+    }
+
+    fn deform<V: MorphVertex>(
+        &self,
+        weights: &[f32],
+        out: &mut [V],
+        base_normal: impl Fn(usize) -> Vec3,
+    ) {
         let mut dense_passes = 0;
         for (target, change) in self.active(weights) {
+            let shift = |vertex: &mut V, delta| {
+                let p = vertex.position();
+                *p = add(*p, scale(delta, change));
+            };
+            let update = |vertex: &mut V, (&delta, &turn): (&Vec3, &Vec3)| {
+                shift(vertex, delta);
+                let n = vertex.normal();
+                *n = add(*n, scale(turn, change));
+            };
+            let pairs = target.moves.iter().zip(&target.turns);
             if target.vertices.is_empty() {
-                for (vertex, &shift) in out.iter_mut().zip(&target.moves) {
-                    vertex.position = add(vertex.position, scale(shift, change));
+                if target.turns.is_empty() {
+                    for (vertex, &delta) in out.iter_mut().zip(&target.moves) {
+                        shift(vertex, delta);
+                    }
+                } else {
+                    for (vertex, pair) in out.iter_mut().zip(pairs) {
+                        update(vertex, pair);
+                    }
+                    dense_passes += 1;
                 }
-                for (vertex, &turn) in out.iter_mut().zip(&target.turns) {
-                    vertex.normal = add(vertex.normal, scale(turn, change));
+            } else if target.turns.is_empty() {
+                for (&v, &delta) in target.vertices.iter().zip(&target.moves) {
+                    shift(&mut out[v as usize], delta);
                 }
-                dense_passes += usize::from(!target.turns.is_empty());
             } else {
-                for (&v, &shift) in target.vertices.iter().zip(&target.moves) {
-                    let vertex = &mut out[v as usize];
-                    vertex.position = add(vertex.position, scale(shift, change));
-                }
-                for (&v, &turn) in target.vertices.iter().zip(&target.turns) {
-                    let vertex = &mut out[v as usize];
-                    vertex.normal = add(vertex.normal, scale(turn, change));
+                for (&v, pair) in target.vertices.iter().zip(pairs) {
+                    update(&mut out[v as usize], pair);
                 }
             }
         }
-        let normalize = |v: &mut Vertex, i: usize, passes: usize| {
+        let normalize = |v: &mut V, i: usize, passes: usize| {
+            let normal = v.normal();
             for _ in 0..passes {
-                let long = length(v.normal);
-                if long == 1.0 {
+                let long = length(*normal);
+                if passes > 1 && long == 1.0 {
                     break;
                 }
-                v.normal = if long > 1e-6 && long.is_finite() {
-                    v.normal.map(|n| n / long)
+                *normal = if long > 1e-6 && long.is_finite() {
+                    normal.map(|n| n / long)
                 } else {
-                    base.normals[i]
+                    base_normal(i)
                 };
             }
         };
@@ -162,12 +292,17 @@ impl Morph {
                 normalize(&mut out[v as usize], v as usize, 1);
             }
         }
-        if dense_passes != 0 {
+        if dense_passes <= 4 {
+            for _ in 0..dense_passes {
+                for (i, vertex) in out.iter_mut().enumerate() {
+                    normalize(vertex, i, 1);
+                }
+            }
+        } else {
             for (i, vertex) in out.iter_mut().enumerate() {
                 normalize(vertex, i, dense_passes);
             }
         }
-        true
     }
 }
 

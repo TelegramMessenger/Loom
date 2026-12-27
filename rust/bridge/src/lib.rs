@@ -11,6 +11,7 @@ mod markdown;
 mod mixer;
 mod page;
 pub use page::with_page_snapshot;
+mod morph;
 mod physics_2d;
 mod pixels;
 mod radial;

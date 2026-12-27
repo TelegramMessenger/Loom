@@ -12,6 +12,7 @@ crate-type = ["staticlib", "rlib"]
 loom-asset-values = { path = "../asset-values" }
 loom-charts = { path = "../charts" }
 loom-audio-mixer = { path = "../audio-mixer" }
+loom-model-poses = { path = "../model-poses" }
 loom-motion = { path = "../motion" }
 loom-game = { path = "../game" }
 loom-ascii-3d = { path = "../ascii-3d" }

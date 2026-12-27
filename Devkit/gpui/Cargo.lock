@@ -3270,6 +3270,7 @@ dependencies = [
  "loom-charts",
  "loom-game",
  "loom-glass",
+ "loom-model-poses",
  "loom-motion",
  "loom-physics-2d",
  "loom-physics-ffi",
@@ -3364,6 +3365,15 @@ name = "loom-model-payload"
 version = "0.1.0"
 dependencies = [
  "loom-strings",
+]
+
+[[package]]
+name = "loom-model-poses"
+version = "0.1.0"
+dependencies = [
+ "loom-model-payload",
+ "loom-scene-3d",
+ "loom-terrain-particles",
 ]
 
 [[package]]

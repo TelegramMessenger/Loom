@@ -1,10 +1,12 @@
 import argparse
+import io
 import math
 import os
 import random
 import struct
 import subprocess
 import sys
+import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -17,7 +19,7 @@ args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+swift_base = "d190a4e6e413d63fc66375c9331dc7fefa5fc6b2"
 env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"))
 suffix = ".exe" if os.name == "nt" else ""
 swift_program, rust_program = out / f"swift-reference{suffix}", out / f"target/release/examples/compare{suffix}"
@@ -27,6 +29,11 @@ EXTREMES = [0.0, -0.0, 1e-45, -1e-40, 1e-20, 1e-7, 1e-6, 1.0, -1.0, 1e6, 1e9, -1
 
 
 def build():
+    folders = [f"Sources/{name}" for name in ("LoomPortableSIMD", "LoomSIMD", "LoomWireBytes", "LoomModelPayload", "Loom3D/Portable")]
+    archive = subprocess.check_output(["git", "archive", swift_base, *folders], cwd=crate.parents[1])
+    with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+        files.extractall(out / "reference", filter="data")
+    sources = out / "reference/Sources"
     swiftc = os.environ.get("SWIFTC", "swiftc")
     flags = ["-O", "-wmo", "-swift-version", "5", "-package-name", "loom", "-I", out]
     if sys.platform == "darwin":

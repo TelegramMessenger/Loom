@@ -1,29 +1,13 @@
+import CLoomBridge
 import Foundation
 import LoomSIMD
 import LoomCore
 import LoomModelPayload
 import protocol LoomUI.LoomModelAssetSource
 
-public struct ModelVertex3D {
-    public var px: Float
-    public var py: Float
-    public var pz: Float
-    public var u: Float
-    public var nx: Float
-    public var ny: Float
-    public var nz: Float
-    public var v: Float
-    public var w0: Float
-    public var w1: Float
-    public var w2: Float
-    public var w3: Float
-    public var j0: UInt16
-    public var j1: UInt16
-    public var j2: UInt16
-    public var j3: UInt16
-    public var pad0: UInt32
-    public var pad1: UInt32
+public typealias ModelVertex3D = LoomModelVertex3D
 
+extension ModelVertex3D {
     public init(
         position: F3,
         normal: F3,
@@ -31,6 +15,7 @@ public struct ModelVertex3D {
         weights: F4,
         joints: SIMD4<UInt16>
     ) {
+        self.init()
         px = position.x
         py = position.y
         pz = position.z

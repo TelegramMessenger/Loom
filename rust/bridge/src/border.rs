@@ -1271,6 +1271,80 @@ extern "C" fn loom_tile_gids_decode(
     fill(text, length, gids, count, tile_gids::decode)
 }
 
+use crate::morph::{self, LoomModelVertex3D, LoomMorphDelta};
+
+numbers!(LoomModelVertex3D LoomMorphDelta);
+
+const _: () = {
+    assert!(size_of::<LoomModelVertex3D>() == 64);
+    assert!(size_of::<LoomMorphDelta>() == 28);
+};
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_morph_target(
+    vertices: usize,
+    positions: *const f32,
+    position_count: usize,
+    normals: *const f32,
+    normal_count: usize,
+    base: *const f32,
+    base_count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(positions, position_count, |positions| {
+            lend(normals, normal_count, |normals| {
+                lend(base, base_count, |base| match (positions, normals, base) {
+                    (Some(positions), Some(normals), Some(base)) => {
+                        morph::target(vertices, positions, normals, base)
+                    }
+                    _ => REFUSED_ANSWER,
+                })
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_morph_make(
+    targets: *const u64,
+    rest: *const f32,
+    count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(targets, count, |targets| {
+            lend(rest, count, |rest| match (targets, rest) {
+                (Some(targets), Some(rest)) => morph::make(targets, rest),
+                _ => REFUSED_ANSWER,
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_morph_deltas(target: u64, output: *mut LoomMorphDelta, count: usize) -> u32 {
+    fill(no_input(), 0, output, count, |_, out| {
+        morph::deltas(target, out)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_morph_apply(
+    id: u64,
+    weights: *const f32,
+    count: usize,
+    base: *const LoomModelVertex3D,
+    output: *mut LoomModelVertex3D,
+    vertices: usize,
+) -> u32 {
+    change(
+        (weights, count),
+        (base, vertices),
+        (no_input(), 0),
+        (output, vertices),
+        |weights, base, _, output| morph::apply(id, weights, base, output),
+    )
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_raster_renderer() -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, raster::renderer)
