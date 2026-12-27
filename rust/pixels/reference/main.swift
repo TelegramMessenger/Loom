@@ -124,16 +124,17 @@ struct Cases {
         return result
     }
 
-    mutating func box() {
+    mutating func box(_ index: Int) {
         let width = dice.pick([0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 64, 65, 130]), height = dice.pick([0, 1, 2, 3, 4, 5, 6, 9, 17, 40, 67])
         let row = max(0, width * 4 + dice.pick([0, 0, 1, 4, 12, -1])), kernel = dice.pick([0, 1, 2, 3, 4, 5, 9, 19, 64, 129, 511, 8190, 8191, 8192, 8193, 65535, 1 << 31, Int(UInt32.max)])
         let passes = dice.pick([0, 1, 2, 3, 3, 3]), source = bytes(max(0, height * row + dice.pick([0, 0, 7, -1])))
         var pixels = source
         LoomImageBlur.boxBlurARGB8888(&pixels, width: width, height: height, bytesPerRow: row, kernel: kernel, passes: passes)
+        if index < 1000 { answers.add("box-\(index)", pixels) }
         add(box: source, pixels, [width, height, row, kernel, passes])
     }
 
-    mutating func gauss() {
+    mutating func gauss(_ index: Int) {
         let width = dice.pick([1, 2, 3, 5, 8, 9, 31, 32, 33, 70]), height = dice.pick([1, 2, 3, 4, 5, 9, 20, 41])
         let radii: [Double] = [0, 0.001, 0.01, 0.02, 0.4, 1, 3, 7.5, 16, 40, 5000, -2] + odd
         let kind = dice.next(4), source: [Float]
@@ -150,6 +151,7 @@ struct Cases {
         let size = dice.chance(5) ? CGSize(width: CGFloat(dice.pick(odd)), height: CGFloat(dice.pick(odd))) : CGSize(width: CGFloat(width), height: CGFloat(height))
         var bitmap = LoomSoftwarePasses.Bitmap(width: width, height: height, pixels: source)
         LoomSoftwarePasses.blur(&bitmap, radius: radius, radiusY: radiusY, within: within, extendsEdges: extends, linearLight: light, size: size, scale: CGFloat(scale))
+        if index < 1000 { answers.add("blur-\(index)", LoomSoftwarePasses.rgbaBytes(bitmap)) }
         add(gauss: .init(width: width, height: height, pixels: source), bitmap, radius: (radius, radiusY), within: within, extends: extends, light: light, size: size, scale: scale)
     }
 
@@ -314,8 +316,8 @@ if arguments[1] == "heavy" {
         cases.dice = Dice(state: (seed &+ UInt64(index)) &* 0x9E37_79B9_7F4A_7C15 | 1)
         for _ in 0 ..< 8 { _ = cases.dice.bits() }
         switch index % 10 {
-        case 0: cases.box()
-        case 1: cases.gauss()
+        case 0: cases.box(index)
+        case 1: cases.gauss(index)
         case 2: cases.joined("\(index)")
         case 3: cases.painted("\(index)")
         case 4, 5: cases.picture("\(index)")
@@ -331,6 +333,6 @@ if arguments.count > 6 {
     try (lines + cases.answers.made).map { $0 + "\n" }.joined().write(to: recorded, atomically: true, encoding: .utf8)
 } else if arguments[1] == "heavy" || arguments[5] == "1" {
     let wrong = cases.answers.wrong(in: Set(lines))
-    if !cases.answers.made.isEmpty { print("pictures and shapes: \(cases.answers.made.count) compared with the recorded answers of Swift, \(wrong.count) differ", wrong.prefix(9)) }
+    if !cases.answers.made.isEmpty { print("pictures, shapes and blurs: \(cases.answers.made.count) compared with the recorded answers of Swift, \(wrong.count) differ", wrong.prefix(9)) }
     exit(wrong.isEmpty ? 0 : 1)
 }

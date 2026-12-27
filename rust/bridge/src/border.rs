@@ -1598,6 +1598,115 @@ extern "C" fn loom_pixels_bounds(
     fill(path, count, bounds, length, pixels::bounds)
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_box_blur(
+    pixels: *mut u8,
+    length: usize,
+    width: usize,
+    height: usize,
+    stride: usize,
+    kernel: usize,
+    passes: usize,
+) -> u32 {
+    change(
+        (no_input(), 0),
+        (no_input(), 0),
+        (no_input(), 0),
+        (pixels, length),
+        |_, _, _, pixels| {
+            loom_pixels::box_blur(pixels, width, height, stride, kernel, passes);
+            true
+        },
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_blur(
+    pixels: *mut f32,
+    length: usize,
+    width: usize,
+    height: usize,
+    look: pixels::LoomPixelBlur,
+) -> u32 {
+    change(
+        (no_input(), 0),
+        (no_input(), 0),
+        (no_input(), 0),
+        (pixels, length),
+        |_, _, _, pixels| look.apply(pixels, width, height),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_convolve(
+    pixels: *mut f32,
+    length: usize,
+    width: usize,
+    height: usize,
+    horizontal: bool,
+    kernel: *const f32,
+    count: usize,
+    extends_edges: bool,
+) -> u32 {
+    change(
+        (kernel, count),
+        (no_input(), 0),
+        (no_input(), 0),
+        (pixels, length),
+        |kernel, _, _, pixels| {
+            loom_pixels::convolve(pixels, width, height, horizontal, kernel, extends_edges)
+        },
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_kernel(
+    sigma: f32,
+    paired: bool,
+    weights: *mut f32,
+    length: usize,
+) -> usize {
+    guard(0, || {
+        lend_mut(weights, length, |output| {
+            let values = if paired {
+                loom_pixels::taps(sigma)
+            } else {
+                loom_pixels::kernel(sigma)
+            };
+            let Some(out) = output.and_then(|out| out.get_mut(..values.len())) else {
+                return 0;
+            };
+            out.copy_from_slice(&values);
+            values.len()
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_floats(
+    bytes: *const u8,
+    count: usize,
+    width: usize,
+    height: usize,
+    stride: usize,
+    pixels: *mut f32,
+    length: usize,
+) -> u32 {
+    fill(bytes, count, pixels, length, |bytes, pixels| {
+        length <= 4096 * 4096 * 4 && loom_pixels::floats_into(bytes, width, height, stride, pixels)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pixels_bytes(
+    pixels: *const f32,
+    count: usize,
+    bytes: *mut u8,
+    length: usize,
+) -> u32 {
+    fill(pixels, count, bytes, length, loom_pixels::bytes_into)
+}
+
 use loom_terrain_particles::tiles::{FULL_INDICES, QUAD_INDICES, STRIP_INDICES};
 use scene::terrain::{
     LoomTerrainBrush, LoomTerrainEntry, LoomTerrainGrid, LoomTerrainHeightEdit, LoomTerrainNoise,

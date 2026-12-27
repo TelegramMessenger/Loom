@@ -14,21 +14,48 @@ pub struct Blur {
     pub scale: f64,
 }
 
-pub fn floats(bytes: &[u8], width: usize, height: usize, stride: usize) -> Option<Vec<f32>> {
+fn float_count(bytes: &[u8], width: usize, height: usize, stride: usize) -> Option<usize> {
     let row = width.checked_mul(4).filter(|&row| row > 0 && row <= stride)?;
     let count = row.checked_mul(height).filter(|&count| count > 0)?;
     if bytes.len() < row || height - 1 > (bytes.len() - row) / stride {
         return None;
     }
-    let mut result = Vec::with_capacity(count);
-    for y in 0..height {
-        result.extend(bytes[y * stride..][..row].iter().map(|&byte| f32::from(byte) / 255.0));
-    }
+    Some(count)
+}
+
+pub fn floats(bytes: &[u8], width: usize, height: usize, stride: usize) -> Option<Vec<f32>> {
+    let count = float_count(bytes, width, height, stride)?;
+    let mut result = vec![0.0; count];
+    read_rows(bytes, width * 4, stride, &mut result);
     Some(result)
+}
+
+pub fn floats_into(bytes: &[u8], width: usize, height: usize, stride: usize, result: &mut [f32]) -> bool {
+    if float_count(bytes, width, height, stride) != Some(result.len()) {
+        return false;
+    }
+    read_rows(bytes, width * 4, stride, result);
+    true
+}
+
+fn read_rows(bytes: &[u8], row: usize, stride: usize, result: &mut [f32]) {
+    for (input, output) in bytes.chunks(stride).zip(result.chunks_exact_mut(row)) {
+        for (out, &byte) in output.iter_mut().zip(input) {
+            *out = f32::from(byte) / 255.0;
+        }
+    }
 }
 
 pub fn bytes(floats: &[f32]) -> Vec<u8> {
     let mut bytes = vec![0; floats.len()];
+    bytes_into(floats, &mut bytes);
+    bytes
+}
+
+pub fn bytes_into(floats: &[f32], bytes: &mut [u8]) -> bool {
+    if floats.len() != bytes.len() {
+        return false;
+    }
     let (blocks, rest) = floats.as_chunks();
     for (out, colors) in bytes.chunks_mut(64).zip(blocks) {
         out.copy_from_slice(rounded(colors).as_flattened());
@@ -36,7 +63,7 @@ pub fn bytes(floats: &[f32]) -> Vec<u8> {
     let mut colors = [0.0; 64];
     colors[..rest.len()].copy_from_slice(rest);
     bytes[blocks.len() * 64..].copy_from_slice(&rounded(&colors).as_flattened()[..rest.len()]);
-    bytes
+    true
 }
 
 fn is_full(pixels: &[f32], width: usize, height: usize) -> bool {
@@ -77,6 +104,33 @@ pub fn kernel(sigma: f32) -> Vec<f32> {
     let weights: Vec<f32> = (-reach..=reach).map(|k| (-((k * k) as f64) / spread).exp() as f32).collect();
     let total = weights.iter().fold(0.0, |total: f32, weight| total + weight);
     weights.iter().map(|weight| weight / total).collect()
+}
+
+pub fn taps(sigma: f32) -> Vec<f32> {
+    if !sigma.is_finite() || sigma <= 0.01 {
+        return vec![0.0, 1.0];
+    }
+    let reach = (sigma * 3.0).ceil().clamp(1.0, 126.0) as usize;
+    let spread = f64::from(2.0 * sigma * sigma);
+    let mut total = 1.0;
+    let mut taps = Vec::with_capacity(2 + 2 * reach.div_ceil(2));
+    taps.extend([0.0, 1.0]);
+    let weight = |k: usize| (-((k * k) as f64) / spread).exp() as f32;
+    for k in (1..=reach).step_by(2) {
+        let first = weight(k);
+        let second = if k < reach { weight(k + 1) } else { 0.0 };
+        let sum = first + second;
+        if sum == 0.0 {
+            break;
+        }
+        total += 2.0 * first;
+        total += 2.0 * second;
+        taps.extend([(k as f32 * first + (k + 1) as f32 * second) / sum, sum]);
+    }
+    for value in taps.iter_mut().skip(1).step_by(2) {
+        *value /= total;
+    }
+    taps
 }
 
 pub fn extend(pixels: &mut [f32], width: usize, height: usize, within: [f32; 4]) -> bool {

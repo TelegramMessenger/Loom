@@ -160,3 +160,36 @@ mod tests {
         assert_eq!(found, [1.0, 2.0, 3.0, 6.0]);
     }
 }
+
+#[repr(C)]
+pub struct LoomPixelBlur {
+    radius: f32,
+    radius_y: f32,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    width: f64,
+    height: f64,
+    scale: f64,
+    has_rect: bool,
+    extends_edges: bool,
+    linear_light: bool,
+}
+
+impl LoomPixelBlur {
+    pub(crate) fn apply(self, pixels: &mut [f32], width: usize, height: usize) -> bool {
+        let look = loom_pixels::Blur {
+            radius: self.radius,
+            radius_y: self.radius_y,
+            within: self
+                .has_rect
+                .then_some([self.left, self.top, self.right, self.bottom]),
+            extends_edges: self.extends_edges,
+            linear_light: self.linear_light,
+            size: [self.width, self.height],
+            scale: self.scale,
+        };
+        loom_pixels::blur(pixels, width, height, &look)
+    }
+}

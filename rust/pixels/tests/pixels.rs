@@ -168,3 +168,19 @@ fn canvases_refuse_runs_that_are_not_sound() {
     assert_eq!(canvas.whole(), &Area { columns: -2..3, rows: 3..7 });
     assert!(Canvas::new(i64::MAX, 0, 1, 1).is_none());
 }
+
+#[test]
+fn software_blur_keeps_the_shader_and_bitmap_limits() {
+    use loom_pixels::{floats_into, kernel, taps};
+
+    assert_eq!(taps(0.06), [0.0, 1.0]);
+    assert_eq!(taps(0.08).len(), 4);
+    assert_eq!(taps(f32::MAX).len(), 128);
+    assert_eq!(kernel(f32::MAX).len(), 8193);
+    let mut pixels = [0.0; 8];
+    let rows = [0, 1, 2, 3, 99, 4, 5, 6, 7];
+    assert!(floats_into(&rows, 1, 2, 5, &mut pixels));
+    assert_eq!(loom_pixels::bytes(&pixels), [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert!(!floats_into(&rows[..8], 1, 2, 5, &mut pixels));
+    assert!(!floats_into(&rows, 1, 2, usize::MAX, &mut pixels));
+}
