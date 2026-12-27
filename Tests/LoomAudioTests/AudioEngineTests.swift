@@ -350,7 +350,7 @@ final class AudioEngineTests: XCTestCase {
 
     func testStereoClipsUseStereoVoicesAndPitchUsesSpatialVoices() {
         let n = 24000
-        let stereo = LoomAudioClip.stereo(name: "st", left: (0..<n).map { Float(sin(Double($0) * 0.05)) * 0.5 }, right: [Float](repeating: 0, count: n))
+        let stereo = LoomAudioClip(name: "st", samples: (0..<n).map { Float(sin(Double($0) * 0.05)) * 0.5 } + [Float](repeating: 0, count: n), channels: 2, sourceRate: 48000)
         session.play(stereo)
         XCTAssertFalse(session.voices[0].spatial)
         let b = render(0.2)

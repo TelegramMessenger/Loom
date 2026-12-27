@@ -411,13 +411,14 @@ public final class LoomAudioPlugin {
         }
     }
 
-    func resolve(_ name: String, smallHostPayloadOnly: Bool = false, _ completion: @escaping (LoomAudioClip?) -> Void) {
+    func resolve(_ name: String, smallHostPayloadOnly: Bool = false, plays: Bool = true, _ completion: @escaping (LoomAudioClip?) -> Void) {
         guard (1...200).contains(name.utf8.count), !name.contains("/"), !name.contains("\\"), !name.hasPrefix("."), !missing.contains(name) else {
             completion(nil)
             return
         }
         let done: (LoomAudioClip?) -> Void = { [weak self] clip in
             if clip == nil, let self, self.missing.count < 64 { self.missing.insert(name) }
+            if plays, let clip, self?.session.engine.driver is LoomAudioMixer { return clip.ready(completion) }
             completion(clip)
         }
         if LoomAudioSynth.isBuiltin(name) {
@@ -528,7 +529,7 @@ public final class LoomAudioPlugin {
             guard let first = args.first, case let .list(items) = first else { return }
             for item in items.prefix(32) {
                 guard let n = item.asString else { continue }
-                resolve(n) { _ in }
+                resolve(n, plays: false) { _ in }
             }
         default:
             break

@@ -180,9 +180,7 @@ final class AudioLibraryTests: XCTestCase {
     func testRegisteredPayloadsAreDecodedOnFirstUse() {
         let name = "bell-\(UUID().uuidString)"
         defer { LoomAudioLibrary.unregister(name: name) }
-        XCTAssertFalse(LoomAudioLibrary.hasRegistered(name))
         LoomAudioLibrary.registerPayload(name: name, data: Data([1, 2, 3]))
-        XCTAssertTrue(LoomAudioLibrary.hasRegistered(name))
         XCTAssertNil(LoomAudioLibrary.registeredClip(name))
 
         LoomAudioLibrary.registerPayload(name: name, data: LoomAudioPayload(sampleRate: 8000, channels: 1, frames: 2, samples: [0.5, -1]).encoded())
@@ -195,7 +193,6 @@ final class AudioLibraryTests: XCTestCase {
         LoomAudioLibrary.register(name: name, clip: replacement)
         XCTAssertTrue(LoomAudioLibrary.registeredClip(name) === replacement)
         LoomAudioLibrary.unregister(name: name)
-        XCTAssertFalse(LoomAudioLibrary.hasRegistered(name))
         XCTAssertNil(LoomAudioLibrary.registeredClip(name))
     }
 

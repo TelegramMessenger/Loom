@@ -83,6 +83,26 @@ final class AudioEmitterTests: XCTestCase {
         XCTAssertEqual(plugin.session.stats.plays, 1)
     }
 
+    func testALargeSoundThatStartsAgainIsCopiedInTheBackground() throws {
+        let host = try Host("Text(\"Quiet\").audio(volume: 1)"), sounds = LateSounds(), plugin = try XCTUnwrap(host.audioPlugin)
+        let song = LoomAudioPayload(sampleRate: 48000, channels: 1, frames: 144_000, samples: [Float](repeating: 0.5, count: 144_000)).encoded()
+        host.sounds = sounds
+        for start in 1...3 {
+            for key in ["one", "two", "stopped"] {
+                plugin.perform("audio.start", [.string(key), "song"])
+                sounds.finish?(song)
+            }
+            plugin.perform("audio.stop", ["stopped"])
+            XCTAssertEqual(plugin.session.activeVoices, 0, "start \(start)")
+            let end = Date(timeIntervalSinceNow: 30)
+            while plugin.session.activeVoices == 0, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            XCTAssertEqual(["one", "two", "stopped"].map(plugin.session.isPlaying), [true, true, false], "start \(start)")
+            plugin.perform("audio.stopAll", [])
+            for _ in 0..<10 { XCTAssertTrue(plugin.session.engine.pump(frames: 4800)) }
+            plugin.session.update()
+        }
+    }
+
     func testALoopFollowsTheRowThatReplacedItsOwn() throws {
         let host = try host("\"builtin:hum\", loop: true, fade: 0")
         for step in 0..<20 {

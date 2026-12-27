@@ -20,6 +20,7 @@ public final class LoomAudioClip {
     private(set) var storage: Storage
     private weak var copy: LoomBridgeObject?
     private var smallCopy: LoomBridgeObject?
+    private var waiting: [(LoomAudioClip?) -> Void] = []
 
     public var frames: Int { Int((Double(sourceFrames) * Self.outputRate / Double(sourceRate)).rounded()) }
     public var duration: Double { Double(sourceFrames) / Double(sourceRate) }
@@ -72,10 +73,6 @@ public final class LoomAudioClip {
         self.init(name: name, samples: payload.samples, channels: payload.channels, sourceRate: payload.sampleRate)
     }
 
-    public convenience init(name: String, wave: Data, limits: LoomAudioLimits) throws {
-        try self.init(name: name, payload: LoomAudioPayload.decodeWave(wave, limits: limits))
-    }
-
     public convenience init(name: String, file: Data, limits: LoomAudioLimits) throws {
         try self.init(name: name, payload: LoomAudioPayload.decodeFile(file, limits: limits))
     }
@@ -88,12 +85,6 @@ public final class LoomAudioClip {
 
     public static func mono(name: String, samples: [Float]) -> LoomAudioClip {
         LoomAudioClip(name: name, samples: samples.isEmpty ? [0] : samples, channels: 1, sourceRate: Int(outputRate))
-    }
-
-    public static func stereo(name: String, left: [Float], right: [Float]) -> LoomAudioClip {
-        let count = min(left.count, right.count)
-        guard count > 0 else { return LoomAudioClip(name: name, samples: [0, 0], channels: 2, sourceRate: Int(outputRate)) }
-        return LoomAudioClip(name: name, samples: Array(left.prefix(count)) + Array(right.prefix(count)), channels: 2, sourceRate: Int(outputRate))
     }
 
     func read(channel: Int, from frame: Int, count: Int, into output: inout [Float], at offset: Int) {
@@ -114,7 +105,28 @@ public final class LoomAudioClip {
 
     func mixed() -> LoomBridgeObject? {
         if case let .kept(clip) = storage { return clip }
-        if let copy { return copy }
+        guard let made = copy ?? makeCopy() else { return nil }
+        if case .floats = storage { storage = .kept(made) }
+        if byteCost <= LoomAudioLibrary.syncBuildBytes { smallCopy = made }
+        copy = made
+        return made
+    }
+
+    func ready(_ completion: @escaping (LoomAudioClip?) -> Void) {
+        guard case .pcm = storage, copy == nil, byteCost > LoomAudioLibrary.syncBuildBytes else { return completion(self) }
+        waiting.append(completion)
+        guard waiting.count == 1 else { return }
+        LoomAudioLibrary.buildQueue.async {
+            let made = self.makeCopy()
+            LoomAudioTimers.shared.main {
+                let calls = self.waiting
+                (self.copy, self.waiting) = (made, [])
+                withExtendedLifetime(made) { for call in calls { call(self) } }
+            }
+        }
+    }
+
+    private func makeCopy() -> LoomBridgeObject? {
         let answer = loom_mixer_clip(UInt32(channels), UInt32(clamping: sourceRate), sourceFrames)
         guard let made = try? LoomBridgeObject(answer) else { return nil }
         var part = [Float](repeating: 0, count: min(sourceFrames, 1 << 14))
@@ -125,9 +137,6 @@ public final class LoomAudioClip {
                 _ = loom_mixer_clip_add(made.id, part, count)
             }
         }
-        if case .floats = storage { storage = .kept(made) }
-        if byteCost <= LoomAudioLibrary.syncBuildBytes { smallCopy = made }
-        copy = made
         return made
     }
 
@@ -135,22 +144,6 @@ public final class LoomAudioClip {
         var out = [Float](repeating: 0, count: sourceFrames)
         read(channel: channel, from: 0, count: sourceFrames, into: &out, at: 0)
         return out
-    }
-
-    public func peak() -> Float {
-        var p: Float = 0
-        let step = 4096
-        var scratch = [Float](repeating: 0, count: step)
-        for c in 0..<channels {
-            var frame = 0
-            while frame < sourceFrames {
-                let n = min(step, sourceFrames - frame)
-                read(channel: c, from: frame, count: n, into: &scratch, at: 0)
-                for i in 0..<n { p = max(p, abs(scratch[i])) }
-                frame += n
-            }
-        }
-        return p
     }
 }
 
@@ -201,10 +194,6 @@ public enum LoomAudioLibrary {
         guard let data = registeredPayloads[name], let clip = try? LoomAudioClip(name: name, data: data, limits: .standard) else { return nil }
         registered[name] = clip
         return clip
-    }
-
-    public static func hasRegistered(_ name: String) -> Bool {
-        registered[name] != nil || registeredPayloads[name] != nil
     }
 
     public static var cachedByteCount: Int { cachedBytes }

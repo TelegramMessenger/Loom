@@ -11,7 +11,7 @@ final class AudioClipTests: XCTestCase {
         wave.append(contentsOf: [16, 0, 0, 0, 1, 0, 2, 0, 64, 31, 0, 0, 128, 62, 0, 0, 2, 0, 8, 0])
         wave.append(Data("data".utf8))
         wave.append(contentsOf: [4, 0, 0, 0, 128, 0, 192, 64])
-        let clip = try LoomAudioClip(name: "effect", wave: wave, limits: .standard)
+        let clip = try LoomAudioClip(name: "effect", payload: LoomAudioPayload.decodeWave(wave, limits: .standard))
         XCTAssertEqual(clip.sourceRate, 8000)
         XCTAssertEqual(clip.sourceFrames, 2)
         XCTAssertEqual(clip.samples(channel: 0), [0, 0.5])
@@ -63,20 +63,10 @@ final class AudioClipTests: XCTestCase {
         XCTAssertEqual(odd.frames, 109)
     }
 
-    func testSamplesBuiltInCodeAreNeverEmptyAndStereoSidesMatch() {
+    func testSamplesBuiltInCodeAreNeverEmpty() {
         let silence = LoomAudioClip.mono(name: "silence", samples: [])
         XCTAssertEqual(silence.samples(channel: 0), [0])
         XCTAssertEqual(silence.sourceRate, 48_000)
-
-        let stereo = LoomAudioClip.stereo(name: "uneven", left: [1, 2, 3], right: [4, 5])
-        XCTAssertEqual(stereo.channels, 2)
-        XCTAssertEqual(stereo.samples(channel: 0), [1, 2])
-        XCTAssertEqual(stereo.samples(channel: 1), [4, 5])
-        XCTAssertEqual(stereo.sourceRate, 48_000)
-
-        let missing = LoomAudioClip.stereo(name: "missing", left: [1], right: [])
-        XCTAssertEqual(missing.samples(channel: 0), [0])
-        XCTAssertEqual(missing.samples(channel: 1), [0])
     }
 
     func testPayloadClipsReferenceTheirDataAndMatchOwnedClips() throws {
@@ -89,7 +79,6 @@ final class AudioClipTests: XCTestCase {
         for clip in [referenced, owned] {
             XCTAssertEqual(clip.samples(channel: 0), [0.25, -3, 0.5])
             XCTAssertEqual(clip.samples(channel: 1), [-0.125, 1, 2])
-            XCTAssertEqual(clip.peak(), 3)
             XCTAssertEqual(clip.sourceRate, 16_000)
         }
         XCTAssertThrowsError(try LoomAudioClip(name: "cut", data: framed[3..<(framed.count - 2)], limits: .plugin)) {

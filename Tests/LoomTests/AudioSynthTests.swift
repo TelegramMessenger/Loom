@@ -55,8 +55,9 @@ final class AudioSynthTests: XCTestCase {
             let a = LoomAudioSynth.make(full)!
             let b = LoomAudioSynth.make(full)!
             XCTAssertGreaterThan(a.frames, 1000, name)
-            XCTAssertGreaterThan(a.peak(), 0.05, name)
-            XCTAssertLessThanOrEqual(a.peak(), 1.5, name)
+            let peak = (0..<a.channels).flatMap { a.samples(channel: $0) }.map(abs).max() ?? 0
+            XCTAssertGreaterThan(peak, 0.05, name)
+            XCTAssertLessThanOrEqual(peak, 1.5, name)
             XCTAssertEqual(a.samples(channel: 0)[a.frames / 3], b.samples(channel: 0)[b.frames / 3], name)
         }
         XCTAssertNil(LoomAudioSynth.make("builtin:nope"))
