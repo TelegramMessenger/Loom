@@ -6,7 +6,7 @@ use crate::model::{ExprId, SlotId, Trust, Value};
 use crate::operations::binary;
 use crate::values::{Arena, Error, Result, Values};
 
-const IMAGE_SIZE: u8 = 107;
+pub(crate) const IMAGE_SIZE: u8 = 107;
 const CALL_DEPTH: usize = 32;
 const TAIL_DEPTH: usize = 96;
 const DEPTH_UNIT: usize = 128;
@@ -26,6 +26,10 @@ impl Budget {
             action_floor: None,
             expression: 0,
         }
+    }
+
+    pub(crate) fn left(&self) -> usize {
+        self.work
     }
 
     pub(crate) fn in_action(&self) -> bool {
@@ -262,7 +266,54 @@ impl Machine<'_, '_> {
         Ok(if full { n } else { n >> 4 })
     }
 
-    fn run(&mut self, expr: ExprId, outer: &[Value], mut depth: usize) -> Result<Value> {
+    fn run(&mut self, expr: ExprId, outer: &[Value], depth: usize) -> Result<Value> {
+        self.run_from(expr, outer, depth, 0, usize::MAX, 0)
+    }
+
+    pub(crate) fn eval_prefix(
+        &mut self,
+        expr: ExprId,
+        locals: &[Value],
+        stop: usize,
+    ) -> Result<()> {
+        self.budget.expression = if self.trust == Trust::App {
+            4_000_000
+        } else {
+            100_000
+        };
+        self.stack.clear();
+        let result = self.run_from(expr, locals, 0, 0, stop, 0);
+        result.map(|_| ())
+    }
+
+    pub(crate) fn eval_resume(
+        &mut self,
+        expr: ExprId,
+        locals: &[Value],
+        start: usize,
+        held: &[Value],
+    ) -> Result<Value> {
+        self.budget.expression = if self.trust == Trust::App {
+            4_000_000
+        } else {
+            100_000
+        };
+        self.stack.clear();
+        self.stack.extend_from_slice(held);
+        let result = self.run_from(expr, locals, 0, start, usize::MAX, held.len());
+        self.stack.clear();
+        result
+    }
+
+    fn run_from(
+        &mut self,
+        expr: ExprId,
+        outer: &[Value],
+        mut depth: usize,
+        start: usize,
+        stop: usize,
+        held: usize,
+    ) -> Result<Value> {
         use Instruction::*;
         let doc = self.document;
         let program = &doc.program;
@@ -273,12 +324,15 @@ impl Machine<'_, '_> {
         let mut code = range
             .slice(&program.instructions)
             .ok_or(Error::InvalidReference)?;
-        let base = self.stack.len();
+        let base = self.stack.len() - held;
         let mut locals = std::borrow::Cow::Borrowed(outer);
         let mut frame = false;
         let mut returns = 0usize;
-        let mut pc = 0;
+        let mut pc = start;
         while let Some(instr) = code.get(pc) {
+            if pc >= stop {
+                return Ok(Value::Null);
+            }
             self.budget.instruction(1)?;
             if self.stack.len() - base > 256 {
                 return Err(Error::Limit("stack limit"));

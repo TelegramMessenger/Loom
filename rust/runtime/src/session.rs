@@ -335,6 +335,56 @@ impl Turn<'_, '_> {
         .eval(expr, locals)
     }
 
+    fn eval_prefix(
+        &mut self,
+        expr: ExprId,
+        scope: TableRange,
+        stop: usize,
+        held: &mut [Value; 4],
+    ) -> Result<usize> {
+        let locals = scope
+            .slice(&self.state.locals)
+            .ok_or(Error::InvalidReference)?;
+        let mut machine = Machine {
+            hosts: self.hosts,
+            document: self.doc,
+            arena: &mut self.state.arena,
+            trust: self.trust,
+            slots: &self.state.slots,
+            budget: &mut self.budget,
+            reads: &mut self.state.reads,
+            stack: &mut self.state.stack,
+        };
+        machine.eval_prefix(expr, locals, stop)?;
+        let count = machine.stack.len().min(held.len());
+        held[..count].copy_from_slice(&machine.stack[..count]);
+        machine.stack.clear();
+        Ok(count)
+    }
+
+    fn eval_resume(
+        &mut self,
+        expr: ExprId,
+        scope: TableRange,
+        start: usize,
+        held: &[Value],
+    ) -> Result<Value> {
+        let locals = scope
+            .slice(&self.state.locals)
+            .ok_or(Error::InvalidReference)?;
+        Machine {
+            hosts: self.hosts,
+            document: self.doc,
+            arena: &mut self.state.arena,
+            trust: self.trust,
+            slots: &self.state.slots,
+            budget: &mut self.budget,
+            reads: &mut self.state.reads,
+            stack: &mut self.state.stack,
+        }
+        .eval_resume(expr, locals, start, held)
+    }
+
     fn arguments(&mut self, range: TableRange, locals: &[Value]) -> Result<Vec<Value>> {
         let args = range
             .slice(&self.doc.program.arguments)
@@ -1235,7 +1285,7 @@ impl<'a> Session<'a> {
                 self.frame.reused.clear();
                 let changed = self.frame.changed.get_or_insert_with(Vec::new);
                 changed.clear();
-                if let (Some(plan), Some(update)) = (&self.frame.local_plan, local_update) {
+                if let (Some(plan), Some(update)) = (self.frame.local_plan.as_mut(), local_update) {
                     plan.apply(
                         update,
                         &mut self.frame.locals,
