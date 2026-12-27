@@ -39,6 +39,16 @@ final class SpellingCheckerTests: XCTestCase {
         XCTAssertEqual(marked(checker, "hello world"), [])
     }
 
+    func testSignsInsideCatalanAndHebrewWordsAreNoMistakes() throws {
+        let latin = try SpellingSamples.dictionary("SET UTF-8\nTRY ií\n", "6\npel·lícula\npel\nactuel\nle\nétudiant\ncol\n"), hebrew = try SpellingSamples.dictionary("SET UTF-8\n", "4\nמנכ\"ל\nצ'ק\nהגדרות\nשלום\n")
+        let checker = LoomSpellingChecker { script, done in done([script == .latin ? latin : hebrew]) }
+        XCTAssertEqual(marked(checker, "pel·lícula מנכ\"ל מנכ״ל צ׳ק ה-מנכ\"ל"), [])
+        XCTAssertEqual(marked(checker, "pel·licula col·pel-pel·licula"), ["pel·licula", "pel·licula"])
+        XCTAssertEqual(checker.suggestions(for: "pel·licula").first, "pel·lícula")
+        XCTAssertEqual(marked(checker, "étudiant·e·s actuel·le·s ב\"הגדרות\" שלום׳הגדרות"), [])
+        XCTAssertEqual(marked(checker, "étudiant·pelk ב\"הגדררות מנכ\"ק"), ["pelk", "הגדררות", "מנכ"])
+    }
+
     func testInvisibleAndUnbreakableHyphensAndLooseMarksAreNoMistakes() throws {
         let checker = try checker()
         XCTAssertEqual(marked(checker, "hel\u{AD}lo кто\u{2011}то по\u{2011}русски"), [])
