@@ -35,6 +35,14 @@ pub(crate) fn checksum(kind: u32, bytes: &[u8], sum: &mut [u64]) -> bool {
     true
 }
 
+pub(crate) fn write_digest(output: &mut [u8], digest: impl FnOnce() -> [u8; 32]) -> bool {
+    if output.len() != loom_wire_bytes::sha256::DIGEST_LENGTH {
+        return false;
+    }
+    output.copy_from_slice(&digest());
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -52,7 +52,8 @@ fn compress(state: &mut [u32; 8], blocks: &[[u8; BLOCK_LENGTH]]) {
     }
 }
 
-#[derive(Clone)]
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Hasher {
     state: [u32; 8],
     buffer: [u8; BLOCK_LENGTH],

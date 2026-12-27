@@ -344,6 +344,78 @@ extern "C" fn loom_markdown_plain_runs(
     })
 }
 
+use loom_wire_bytes::sha256::{self, Hasher as LoomWireSHA256State};
+
+numbers!(LoomWireSHA256State);
+
+const _: () = assert!(size_of::<LoomWireSHA256State>() == 104);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_sha256_init(state: *mut LoomWireSHA256State) -> u32 {
+    fill(no_input(), 0, state, 1, |_, state| {
+        state[0] = LoomWireSHA256State::new();
+        true
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_sha256_update(
+    state: *mut LoomWireSHA256State,
+    bytes: *const u8,
+    count: usize,
+) -> u32 {
+    change(
+        (bytes, count),
+        (no_input(), 0),
+        (no_input(), 0),
+        (state, 1),
+        |bytes, _, _, state| {
+            state[0].update(bytes);
+            true
+        },
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_sha256_finish(
+    state: LoomWireSHA256State,
+    output: *mut u8,
+    length: usize,
+) -> u32 {
+    fill(no_input(), 0, output, length, |_, output| {
+        wire_bytes::write_digest(output, || state.finalize())
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_sha256_digest(
+    bytes: *const u8,
+    count: usize,
+    output: *mut u8,
+    length: usize,
+) -> u32 {
+    fill(bytes, count, output, length, |bytes, output| {
+        wire_bytes::write_digest(output, || sha256::digest(bytes))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_wire_sha256_hmac(
+    key: *const u8,
+    key_length: usize,
+    bytes: *const u8,
+    count: usize,
+    output: *mut u8,
+    length: usize,
+) -> u32 {
+    fill_from_two(
+        (key, key_length),
+        (bytes, count),
+        (output, length),
+        |key, bytes, output| wire_bytes::write_digest(output, || sha256::hmac(key, bytes)),
+    )
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_wire_bytes_unpack(
     kind: u32,
@@ -3069,6 +3141,26 @@ mod tests {
             let number = numbers.as_ptr().wrapping_byte_add(shift);
             let first = lend::<f64, _>(number, 1, |numbers| numbers.map(|numbers| numbers[0]));
             assert_eq!(first.is_some(), shift % 8 == 0);
+        }
+    }
+
+    #[test]
+    fn copied_hashes_keep_their_own_partial_block() {
+        let mut state = LoomWireSHA256State::new();
+        assert_eq!(loom_wire_sha256_update(&mut state, b"ab".as_ptr(), 2), DONE);
+        let mut copy = state;
+        assert_eq!(loom_wire_sha256_update(&mut state, b"c".as_ptr(), 1), DONE);
+        assert_eq!(loom_wire_sha256_update(&mut copy, b"d".as_ptr(), 1), DONE);
+        let mut output = [0; 33];
+        for length in [31, 33] {
+            assert_eq!(
+                loom_wire_sha256_finish(state, output.as_mut_ptr(), length),
+                REFUSED
+            );
+        }
+        for (hash, text) in [(state, b"abc"), (copy, b"abd"), (state, b"abc")] {
+            assert_eq!(loom_wire_sha256_finish(hash, output.as_mut_ptr(), 32), DONE);
+            assert_eq!(output[..32], sha256::digest(text));
         }
     }
 

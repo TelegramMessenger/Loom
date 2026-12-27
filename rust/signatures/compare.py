@@ -54,12 +54,11 @@ while let line = readLine() {
     print(answer)
 }
 """
-names = ["LoomAssetWire/CMSVerifierProtocol", "LoomCMSVerifierServer/CMSSignature", "LoomCMSVerifierServer/CMSSignerExtractor",
+names = ["LoomWireBytes/SHA256", "LoomAssetWire/CMSVerifierProtocol", "LoomCMSVerifierServer/CMSSignature", "LoomCMSVerifierServer/CMSSignerExtractor",
          "LoomCMSVerifierServer/SignatureKey", "LoomCMSVerifierServer/CurveField"]
 last_swift = "3036ee4ee97596c840deaa3f46f8a67f9654092d"
 sources = {f"{name.split('/')[1]}.swift": subprocess.run(["git", "show", f"{last_swift}:Sources/{name}.swift"], cwd=root, encoding="utf-8", capture_output=True, check=True).stdout
            for name in names}
-sources |= {path.name: path.read_text() for path in (root / "Sources/LoomWireBytes").glob("*.swift") if "LoomWireSHA256" in path.read_text()}
 copies = []
 for name, text in sources.items():
     copies.append(out / name)
