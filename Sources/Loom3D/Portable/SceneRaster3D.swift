@@ -127,6 +127,7 @@ final class SceneRaster3D {
                 try shade(scene, view, sharpens: sharpens)
             }
         } catch {
+            renderer = nil
             return false
         }
         view.vignette = strength
@@ -210,7 +211,7 @@ final class SceneRaster3D {
         return true
     }
 
-    private func render(_ drawn: Range<Int>? = nil) throws {
+    private func render() throws {
         defer { packet.assets.removeAll(keepingCapacity: true) }
         if renderer == nil { renderer = try LoomBridgeObject(loom_raster_renderer()) }
         guard let renderer else { throw LoomBridgeError.failed }
@@ -225,21 +226,10 @@ final class SceneRaster3D {
                 asciiInfo = Array(repeating: SIMD4(255, 0, 0, 128), count: size)
             }
         } else { releaseAscii() }
-        packet.seal()
-        let step = width * RasterShaderBand3D.bandHeight
-        let first = (drawn?.lowerBound ?? 0) * step
-        let length = min(size, drawn.map { $0.upperBound * step } ?? size) - first
-        let result = packet.words.withUnsafeBufferPointer { stream in
-            pixels.withUnsafeMutableBufferPointer { output in
-                asciiDepth.withUnsafeMutableBufferPointer { z in
-                    asciiInfo.withUnsafeMutableBytes { info in
-                        let start = z.isEmpty ? 0 : first
-                        return loom_raster_draw(renderer.id, stream.baseAddress!, stream.count, output.baseAddress! + first * 4, length * 4,
-                                                z.baseAddress.map { $0 + start }, info.bindMemory(to: UInt8.self).baseAddress.map { $0 + start * 4 },
-                                                z.isEmpty ? 0 : length)
-                    }
-                }
-            }
+        try packet.seal()
+        let result = withExtendedLifetime(renderer) {
+            loom_raster_draw(renderer.id, packet.words, packet.words.count, &pixels, pixels.count,
+                             &asciiDepth, &asciiInfo, asciiDepth.count)
         }
         let status = UInt32(truncatingIfNeeded: result)
         guard status == LOOM_BRIDGE_DONE else { throw status == LOOM_BRIDGE_REFUSED ? LoomBridgeError.refused : LoomBridgeError.failed }
@@ -248,7 +238,7 @@ final class SceneRaster3D {
     }
 
     func add(_ data: MeshData, _ instance: M4, color: UInt32, _ surface: RasterSurface3D, _ view: SceneView3D) {
-        guard let mesh = try? RasterAsset3D.mesh(data) else { return }
+        guard packet.fits(), let mesh = try? RasterAsset3D.mesh(data) else { return }
         _ = packet.instance(mesh, instance, color, surface)
     }
 
@@ -272,7 +262,7 @@ final class SceneRaster3D {
             packet.count(drawn.lowerBound)
             packet.count(drawn.upperBound)
         } else { packet.count(0) }
-        do { try render(drawn) } catch { pixels = []; releaseAscii() }
+        do { try render() } catch { renderer = nil; pixels = []; releaseAscii() }
     }
 
     private func shade(_ scene: Scene3DModel, _ view: SceneView3D, sharpens: Bool) throws {
@@ -298,8 +288,8 @@ final class SceneRaster3D {
         releaseAscii()
         if renderer == nil { renderer = try LoomBridgeObject(loom_raster_renderer()) }
         guard let renderer else { throw LoomBridgeError.failed }
-        packet.seal()
-        let answer = packet.words.withUnsafeBufferPointer { loom_raster_materials(renderer.id, $0.baseAddress!, $0.count) }
+        try packet.seal()
+        let answer = withExtendedLifetime(renderer) { loom_raster_materials(renderer.id, packet.words, packet.words.count) }
         let prepared = try LoomBridgeObject(answer)
         movingGrass = answer.length & 1 != 0
         animatesClouds = answer.length & 2 != 0
@@ -318,13 +308,19 @@ final class SceneRaster3D {
         let size = width * height * 4
         if pixels.count != size { pixels = Array(repeating: 0, count: size) }
         let lanes = lanes
-        pixels.withUnsafeMutableBufferPointer { output in
-            let start = output.baseAddress!
-            DispatchQueue.concurrentPerform(iterations: count) { lane in
-                lanes[lane].draw(frames[lane], prepared, lane, stride(from: drawn.lowerBound + lane, to: drawn.upperBound, by: count), start)
+        let strideBytes = width * RasterShaderBand3D.bandHeight * 4
+        for first in stride(from: drawn.lowerBound, to: drawn.upperBound, by: count) {
+            let active = min(count, drawn.upperBound - first)
+            DispatchQueue.concurrentPerform(iterations: active) { lane in
+                lanes[lane].draw(frames[lane], prepared, lane, first + lane)
+            }
+            for lane in 0..<active {
+                guard lanes[lane].done else { throw LoomBridgeError.failed }
+                let offset = (first + lane) * strideBytes
+                let range = offset..<min(size, offset + strideBytes)
+                pixels.replaceSubrange(range, with: lanes[lane].pixels.prefix(range.count))
             }
         }
-        guard lanes.allSatisfy({ $0.done }) else { throw LoomBridgeError.failed }
         if var still {
             still.bands = drawn.upperBound..<still.bands.upperBound
             rest = still.bands.isEmpty ? nil : still

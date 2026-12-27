@@ -6,6 +6,10 @@ The functions are in `include/loom_raster.h`. The Swift writer is `RasterPacket3
 
 ## Kept inputs
 
+There is one whole upload and at most four recent part uploads per mesh or morph. Active draws retain their handles through completion. If there are fewer indices than vertices, the uploader keeps the referenced vertices in first-use order, including normals, UVs, colors and joint data. It rewrites the indices without changing triangle order.
+
+Swift sends complete instances in display order up to the renderer's 20,000-instance and four-million-triangle budgets. The 64 Miword stream reserves four Miwords for effects, panels and masks. For a skinned node, the first visible skinned part writes a positive joint count and its matrices. A zero count on subsequent skinned parts reuses that same list by reference. Each new skinned node writes its own list.
+
 * Mesh 0 has five words per vertex, XYZ, the three signed normal bytes and RGBA. Mesh 1 has sixteen, XYZ, normal XYZ, UV, four weights, four u16 joints, two i16 billboard offsets and inverted RGBA. Triangle indices are u32. Kinds 2 and 3 take the existing packed smooth and block terrain words with no index buffer.
 * Texture 0 is RGBA. Texture 1 builds the sprite mip chain. Kinds 2, 3 and 4 are 40 by 64 masks for a surface, a card and a heavy card. Each mask pixel takes one byte.
 
@@ -21,4 +25,4 @@ The functions are in `include/loom_raster.h`. The Swift writer is `RasterPacket3
 
 ## Custom materials
 
-`loom_raster_materials` prepares the same stream and returns a kept frame. Rust computes depth and coverage. In each active band of up to 16 rows, `loom_raster_owners` writes four u32 triangle numbers per pixel, with zero for ordinary samples. Swift evaluates the existing programs using the projected attributes of the custom triangles. `loom_raster_resolve` takes four RGBA words per pixel for the same lane and band. It shades the remaining samples in Rust, adds overlays and writes the final band into Swift's buffer. Each active lane therefore needs 32 bytes per band pixel in Swift. No shader or pointer outlives a call on the other side. The Swift scheduler still chooses the detail level and which bands to sharpen.
+`loom_raster_materials` prepares the same stream and returns a kept frame. Rust computes depth and coverage. In each active band of up to 16 rows, `loom_raster_owners` writes four u32 triangle numbers per pixel, with zero for ordinary samples. Swift evaluates the existing programs using the projected attributes of the custom triangles. `loom_raster_resolve` takes four RGBA words per pixel for the same lane and band. It shades the remaining samples in Rust, adds overlays and writes the final band into the lane's array. After each group of lanes finishes, Swift copies their bands into the picture in order. Each active lane needs 36 bytes per band pixel in Swift. No shader or pointer outlives a call on the other side. The Swift scheduler still chooses the detail level and which bands to sharpen.

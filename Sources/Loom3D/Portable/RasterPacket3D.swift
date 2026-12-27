@@ -15,6 +15,9 @@ extension GlyphGPU {
 }
 
 final class RasterPacket3D {
+    private static let maxWords = 64 << 20
+    private static let detailWords = 4 << 20
+    private var overflow = false
     var words: [UInt32] = []
     var assets: [LoomBridgeObject] = []
     var sets: AsciiNodeSets?
@@ -41,7 +44,14 @@ final class RasterPacket3D {
         absent.removeAll()
     }
 
-    func word(_ value: UInt32) { words.append(value) }
+    func word(_ value: UInt32) {
+        guard words.count < Self.maxWords else { overflow = true; return }
+        words.append(value)
+    }
+
+    func fits(_ joints: Int = 0) -> Bool {
+        instances < 20_000 && joints <= 256 && words.count + 64 + joints * 16 <= Self.maxWords - Self.detailWords
+    }
     func count(_ n: Int) { word(UInt32(clamping: n)) }
     func float(_ x: Float) { word(x.bitPattern) }
     func long(_ x: UInt64) { word(UInt32(truncatingIfNeeded: x)); word(UInt32(x >> 32)) }
@@ -66,6 +76,7 @@ final class RasterPacket3D {
         assets.removeAll(keepingCapacity: true)
         sets = v.ascii ? AsciiNodeSets() : nil
         instances = 0
+        overflow = false
         custom.removeAll(keepingCapacity: true)
         budget = min(4_000_000, max(0, v.triangles))
         if model !== scene { resetMasks(); model = scene; particles = nil }
@@ -112,21 +123,21 @@ final class RasterPacket3D {
     }
 
     func instance(_ mesh: LoomBridgeObject, _ transform: M4, _ color: UInt32, _ surface: RasterSurface3D,
-                  bones: [M4] = [], maps: Bool = false, finish: Bool = false) -> Int {
+                  bones: [M4]? = nil, maps: Bool = false, finish: Bool = false) -> Int {
         instances += 1
         handle(mesh); matrix(transform); word(color)
         var flags: UInt8 = surface.culls ? 1 : 0
         if surface.flipsBack { flags |= 2 }
         if surface.casts { flags |= 4 }
         if surface.receives { flags |= 8 }
-        if !bones.isEmpty { flags |= 16 }
+        if bones != nil { flags |= 16 }
         if maps { flags |= 32 }
         if finish { flags |= 64 }
         bytes(surface.kind, surface.roughnessByte, surface.metalnessByte, flags)
         let slot = words.count
         bytes(surface.asciiStyle, surface.asciiSet, UInt8(clamping: surface.glyph + 1))
         if surface.glyph >= 0 { float(surface.motion) }
-        if !bones.isEmpty { count(bones.count); for bone in bones { matrix(bone) } }
+        if let bones { count(bones.count); for bone in bones { matrix(bone) } }
         return slot
     }
 
@@ -149,6 +160,7 @@ final class RasterPacket3D {
         glyphs = !view.ascii && !view.linear && provider != nil && !scene.glyphTable.isEmpty
         for panel in panels { _ = sets?.index(panel.node) }
         func submit(_ n: Node3D) throws {
+            guard fits() else { return }
             if !view.ascii && !view.linear && n.material == RasterSurface3D.glyphs && !glyphs { return }
             if n.kind == .model {
                 let slots = try addModel(n, view, sprites, scene.time)
@@ -218,7 +230,7 @@ final class RasterPacket3D {
     private func addModel(_ n: Node3D, _ view: SceneView3D, _ sprites: [String: SceneSprite3D], _ time: Double) throws -> [Int] {
         guard let asset = n.modelAsset, n.partName.isEmpty || n.modelPart != nil else { return [] }
         let part = n.partName.isEmpty ? nil : n.modelPart
-        var bones: [M4] = [], slots: [Int] = []
+        var bones: [M4] = [], slots: [Int] = [], sent = false
         if !view.linear {
             let cost = part?.triangles ?? asset.totalTriangles
             guard cost <= budget else { return [] }
@@ -231,6 +243,8 @@ final class RasterPacket3D {
         func piece(_ index: Int, _ range: Range<Int>) throws {
             let sub = asset.submeshes[index], k = sub.materialIndex, paint = asset.material(at: k)
             guard !n.hiddenSubmeshes.contains(ObjectIdentifier(sub)), !range.isEmpty, range.lowerBound >= 0, range.upperBound <= sub.indices.count else { return }
+            let pose: [M4]? = sub.isSkinned && !bones.isEmpty ? (sent ? [] : bones) : nil
+            guard fits(pose?.count ?? 0) else { return }
             let look = view.linear ? Gloss3D.surface(n, paint) : nil
             if let look {
                 guard available(look, sprites), range.count / 3 <= budget else { return }
@@ -261,7 +275,8 @@ final class RasterPacket3D {
             let finish = lit && !n.hasMaterialOverride && (!view.linear || n.gloss == nil) ? try asset.texture(at: paint.finishIndex)?.rasterTexture() : nil
             let maps = (!view.linear && texture != nil) || normal != nil || finish != nil
             let extra = !view.linear && !view.ascii && s.glyph < 0 && !paint.isPlain
-            let slot = instance(mesh, n.instance, color, s, bones: !view.linear && sub.isSkinned ? bones : [], maps: maps, finish: extra)
+            let slot = instance(mesh, n.instance, color, s, bones: pose, maps: maps, finish: extra)
+            if pose != nil { sent = true }
             if view.ascii { slots.append(slot) }
             if maps { handle(view.linear ? nil : texture); handle(normal); float(paint.normalScale); handle(finish) }
             if extra {
@@ -286,7 +301,10 @@ final class RasterPacket3D {
         return slots
     }
 
-    func seal() { words[first] = UInt32(instances) }
+    func seal() throws {
+        guard !overflow else { throw LoomBridgeError.refused }
+        words[first] = UInt32(instances)
+    }
 }
 
 extension RasterPacket3D {
@@ -334,7 +352,7 @@ extension RasterPacket3D {
             guard code > 32, !surface || code < 127 || extended.indices.contains(index),
                   code < GlyphCodes3D.firstExtended || extended.indices.contains(index), let scalar = Unicode.Scalar(value),
                   let pixels = provider?(String(scalar), 40, 64, style), pixels.count == 2560,
-                  let made = try? pixels.withUnsafeBytes({ try RasterAsset3D.image(surface ? 2 : weight == 2 ? 4 : 3, 40, 64, $0) }) else {
+                  let made = try? RasterAsset3D.image(surface ? 2 : weight == 2 ? 4 : 3, 40, 64, pixels) else {
                 if !surface { absent.insert(slot) }
                 return
             }
@@ -363,6 +381,7 @@ extension RasterPacket3D {
                 float(card.x); float(card.y); float(card.z); float(card.height); word(card.color); word(card.glyph)
             }
         }
+        guard words.count < Self.maxWords else { throw LoomBridgeError.refused }
         let cards = words.count
         count(0)
         if showsParticles {
@@ -385,6 +404,7 @@ extension RasterPacket3D {
             if n.receiveShadow { flags |= 4 }
             bytes(flags, n.asciiStyle & 7, sets?.index(n) ?? 0)
         }
+        guard words.count < Self.maxWords else { throw LoomBridgeError.refused }
         let countAt = words.count
         count(0)
         for n in scene.emitterNodes where n.shown {

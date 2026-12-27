@@ -1010,33 +1010,36 @@ fn fill_picture(
     if count > 64 << 20 || length > 256 << 20 || samples > (256 << 20) / 12 {
         return REFUSED;
     }
-    if samples == 0 {
-        return fill(input, count, pixels, length, |frame, pixels| {
-            work(frame, pixels, &mut [], &mut [])
-        });
-    }
-    let Some(bytes) = samples.checked_mul(4) else {
-        return REFUSED;
-    };
-    if !is_whole(depth, samples)
-        || !is_whole(info, bytes)
-        || overlaps(input, count, depth, samples)
-        || overlaps(input, count, info, bytes)
-        || overlaps(pixels, length, depth, samples)
-        || overlaps(pixels, length, info, bytes)
-        || overlaps(depth, samples, info, bytes)
+    let bytes = samples * 4;
+    if samples != 0
+        && (!is_whole(depth, samples)
+            || !is_whole(info, bytes)
+            || overlaps(input, count, depth, samples)
+            || overlaps(input, count, info, bytes)
+            || overlaps(pixels, length, depth, samples)
+            || overlaps(pixels, length, info, bytes)
+            || overlaps(depth, samples, info, bytes))
     {
         return REFUSED;
     }
-    fill(input, count, pixels, length, |frame, pixels| {
-        lend_mut(depth, samples, |depth| {
-            lend_mut(info, bytes, |info| {
-                depth
-                    .zip(info)
-                    .is_some_and(|(z, meta)| work(frame, pixels, z, meta.as_chunks_mut::<4>().0))
+    change(
+        (input, count),
+        (no_input(), 0),
+        (no_input(), 0),
+        (pixels, length),
+        |frame, _, _, pixels| {
+            if samples == 0 {
+                return work(frame, pixels, &mut [], &mut []);
+            }
+            lend_written(depth, samples, |depth| {
+                lend_written(info, bytes, |info| {
+                    depth.zip(info).is_some_and(|(z, meta)| {
+                        work(frame, pixels, z, meta.as_chunks_mut::<4>().0)
+                    })
+                })
             })
-        })
-    })
+        },
+    )
 }
 
 #[unsafe(no_mangle)]

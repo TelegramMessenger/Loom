@@ -252,7 +252,7 @@ impl Input<'_> {
         Some(())
     }
 
-    fn instance(&mut self, linear: bool) -> Option<Instance> {
+    fn instance(&mut self, linear: bool, pose: &mut Option<Arc<[Matrix]>>) -> Option<Instance> {
         let mut mesh = (*find::<Mesh>(self.id()?)?).clone();
         let transform = self.matrix()?;
         let color = self.word()?;
@@ -283,8 +283,11 @@ impl Input<'_> {
         }
         if flags & 16 != 0 {
             let n = self.count(256)?;
-            let pose = (0..n).map(|_| self.matrix()).collect::<Option<Vec<_>>>()?;
-            mesh = mesh.posed(pose.into()).ok()?;
+            if n != 0 {
+                let matrices = (0..n).map(|_| self.matrix()).collect::<Option<Vec<_>>>()?;
+                *pose = Some(matrices.into());
+            }
+            mesh = mesh.posed(Arc::clone(pose.as_ref()?)).ok()?;
         }
         if flags & 32 != 0 {
             s.texture = self.texture()?;
@@ -518,6 +521,19 @@ pub fn draw(
         {
             return None;
         }
+        let area = width * height;
+        let samples = if scene.view.ascii { area } else { 0 };
+        if pixels.len() != area * 4 || depth.len() != samples || info.len() != samples {
+            return None;
+        }
+        let range = bands.as_ref().map_or(0..area, |b| {
+            b.start * 16 * width..(b.end * 16).min(height) * width
+        });
+        let aux = if scene.view.ascii {
+            range.clone()
+        } else {
+            0..0
+        };
         renderer.set_lanes(lanes);
         renderer
             .draw_into(
@@ -526,9 +542,9 @@ pub fn draw(
                     bands,
                     width,
                     height,
-                    pixels,
-                    depth,
-                    info,
+                    pixels: pixels.get_mut(range.start * 4..range.end * 4)?,
+                    depth: depth.get_mut(aux.clone())?,
+                    info: info.get_mut(aux)?,
                 },
             )
             .ok()?;
@@ -554,8 +570,9 @@ fn parse(words: &[u32], next: &mut Scene) -> Option<Picture> {
     input.view(&mut next.view)?;
     let mut remaining = 4_000_000usize;
     let mut vertices = 12_000_000usize;
+    let mut pose = None;
     for _ in 0..input.count(20_000)? {
-        let object = input.instance(next.view.linear)?;
+        let object = input.instance(next.view.linear, &mut pose)?;
         remaining = remaining.checked_sub(object.mesh.indices().len() / 3)?;
         vertices = vertices.checked_sub(object.mesh.vertices().len())?;
         next.instances.push(object);
