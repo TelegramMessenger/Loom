@@ -1,11 +1,11 @@
 import argparse
-import io
 import os
 import random
 import struct
 import subprocess
-import tarfile
 from pathlib import Path
+
+from swift_clock import build_swift_clock
 
 parser = argparse.ArgumentParser(description="Compare Rust and Swift animation clock results by the bits of every number.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
@@ -15,25 +15,9 @@ args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-last_with_swift_timeline = "f4b8d98af"
-archive = subprocess.check_output(["git", "archive", last_with_swift_timeline, "Sources/LoomGeometry", "Sources/LoomCoreAnimation"], cwd=crate.parents[1])
-tarfile.open(fileobj=io.BytesIO(archive)).extractall(out / "swift", filter="data")
-sources = out / "swift" / "Sources"
-reference = out / "main.swift"
-reference.write_text((crate / "reference.swift").read_text())
-env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"), RUSTFLAGS="-C overflow-checks=on")
-swiftc = os.environ.get("SWIFTC", "swiftc")
-module = out / "LoomGeometry.swiftmodule"
-obj = out / "geometry.o"
-swift_program = out / "swift-reference"
+swift_program = build_swift_clock(out, "reference.swift", "swift-reference")
 rust_program = out / "target" / "release" / "examples" / "compare"
-flags = ["-O", "-wmo", "-package-name", "Loom", "-module-cache-path", str(out / "modules")]
-exports = out / "exports.swift"
-exports.write_text("#if canImport(CoreGraphics)\n@_exported import CoreGraphics\n#endif\n")
-subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", "LoomGeometry",
-                "-emit-module-path", module, *sorted((sources / "LoomGeometry").glob("*.swift")), exports, "-o", obj], check=True, cwd=out)
-subprocess.run([swiftc, *flags, "-I", out, *sorted((sources / "LoomCoreAnimation").glob("*.swift")), reference, obj, "-o", swift_program],
-               check=True, cwd=out)
+env = dict(os.environ, CARGO_TARGET_DIR=str(out / "target"), RUSTFLAGS="-C overflow-checks=on")
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                env=env, check=True)
 
