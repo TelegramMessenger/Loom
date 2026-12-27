@@ -41,16 +41,16 @@ def build_reference():
     clang = modules / "module.modulemap"
     header = sources / "Loom2DAtomics" / "include" / "Loom2DAtomics.h"
     write_changed(clang, 'module Loom2DAtomics { header "' + header.as_posix() + '" export * }\n')
-    physics = root / "rust" / "physics-ffi" / "c" / "include"
-    subprocess.run(["cargo", "build", "--release", "-p", "loom-physics-ffi", "--target-dir", out / "target"],
+    bridge = root / "rust" / "bridge" / "include"
+    subprocess.run(["cargo", "build", "--release", "-p", "loom-bridge", "--target-dir", out / "target"],
                    cwd=crate, check=True)
-    library = out / "target" / "release" / ("loom_physics_ffi.lib" if os.name == "nt" else "libloom_physics_ffi.a")
+    library = out / "target" / "release" / ("loom_bridge.lib" if os.name == "nt" else "libloom_bridge.a")
     libraries = []
     if os.name == "nt":
-        libraries = ["-lws2_32", "-luserenv", "-lntdll", "-lbcrypt"]
+        libraries = ["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"]
     elif sys.platform.startswith("linux"):
         libraries = ["-lpthread", "-ldl", "-lm"]
-    swiftc = ["swiftc", "-O", "-wmo", "-j", "8", "-package-name", "loom", "-I", modules, "-I", physics]
+    swiftc = ["swiftc", "-O", "-wmo", "-j", "8", "-package-name", "loom", "-I", modules, "-I", bridge]
     objects = []
 
     def compile_module(name, files, destination=modules):
@@ -58,7 +58,8 @@ def build_reference():
         obj = destination / (name + ".o")
         dependencies = [*files, *objects, clang, header]
         if name in ("LoomDeformables", "Loom3DPhysics"):
-            dependencies.extend((physics / "module.modulemap", physics / "loom_physics.h"))
+            dependencies.append(bridge / "module.modulemap")
+            dependencies.extend(bridge.glob("*.h"))
         if not obj.exists() or not module.exists() or any(p.stat().st_mtime > obj.stat().st_mtime for p in dependencies):
             listing = destination / (name + ".rsp")
             write_changed(listing, "".join('"' + p.as_posix() + '"\n' for p in files))
