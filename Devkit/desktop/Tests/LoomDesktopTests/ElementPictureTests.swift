@@ -6,7 +6,7 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class ElementPictureTests: XCTestCase {
+final class ElementPictureTests: OpenStageTestCase {
     private static let button = """
     ZStack(alignment: .topLeading) {
         Rect().fill("#ffff00").frame(width: 60, height: 60)
@@ -15,14 +15,6 @@ final class ElementPictureTests: XCTestCase {
         Rect().fill("#00ff00").frame(width: 10, height: 10).margin(leading: 45, top: 45).id("lock")
     }.frame(width: 60, height: 60, alignment: .topLeading)
     """
-    private var stage: DesktopStage?
-
-    override func setUp() { DesktopStage.install() }
-
-    override func tearDown() {
-        Desktop.leaveStage()
-        stage = nil
-    }
 
     private func show(_ source: String, images: Set<String> = []) throws -> LoomView {
         let window = LoomViewWindow(size: CGSize(width: 60, height: 60))

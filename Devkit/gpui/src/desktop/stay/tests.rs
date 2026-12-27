@@ -12,6 +12,8 @@ impl Drop for Kept {
         HIDES.set(false);
         ASKED.set(false);
         WAITS.set(None);
+        STARTS_HIDDEN.set(false);
+        FRESH.set(false);
         ICON.store(false, Ordering::Relaxed);
     }
 }
@@ -39,6 +41,68 @@ fn ask(cx: &mut TestAppContext, window: AnyWindowHandle) {
     .unwrap();
     cx.update(settle);
     cx.run_until_parked();
+}
+
+fn begin(cx: &mut TestAppContext, main: AnyWindowHandle) {
+    STARTS_HIDDEN.set(true);
+    cx.update_window(main, |_, window, _| began(window)).unwrap();
+}
+
+#[test]
+fn only_the_first_window_of_a_program_that_starts_hidden_is_opened_unshown() {
+    open(|cx, _| {
+        for (hidden, id, shown) in [(false, 0, true), (true, 0, false), (true, 1, true)] {
+            STARTS_HIDDEN.set(hidden);
+            assert_eq!(cx.update(|cx| window::options(id, String::new(), size(px(300.), px(200.)), None, cx).show), shown, "{hidden} {id}");
+        }
+    });
+}
+
+#[test]
+fn a_window_that_started_hidden_comes_by_an_activation_and_is_hidden_again_by_the_close_button() {
+    open(|cx, main| {
+        begin(cx, main);
+        assert!(is_hidden() && !STARTS_HIDDEN.get());
+        ask(cx, main);
+        assert!(is_hidden());
+        window::loom_host_activate_main();
+        ask(cx, main);
+        assert!(!is_hidden());
+        assert!(cx.update_window(main, |_, window, _| window.is_window_active()).unwrap());
+        assert!(!closes(cx, main));
+        assert!(is_hidden());
+    });
+}
+
+#[test]
+fn a_window_that_started_hidden_shows_without_an_icon_but_not_before_the_icon_had_its_time() {
+    for icon_comes in [false, true] {
+        open(|cx, main| {
+            icon_shown(false);
+            begin(cx, main);
+            ask(cx, main);
+            if icon_comes {
+                icon_shown(true);
+                ask(cx, main);
+            }
+            cx.executor().advance_clock(PATIENCE);
+            cx.run_until_parked();
+            assert!(is_hidden());
+            cx.executor().advance_clock(LOGIN_PATIENCE - PATIENCE);
+            cx.run_until_parked();
+            assert_eq!(is_hidden(), icon_comes);
+        });
+    }
+}
+
+#[test]
+fn a_program_that_did_not_ask_keeps_its_window_shown() {
+    open(|cx, main| {
+        cx.update_window(main, |_, window, _| began(window)).unwrap();
+        assert!(!is_hidden());
+        ask(cx, main);
+        assert!(!is_hidden());
+    });
 }
 
 #[test]

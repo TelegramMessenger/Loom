@@ -78,7 +78,11 @@ final class RowMotionStageTests: OpenStageTestCase {
             return true
         }
         show(at: 0)
-        return LoomRowMotion(policy: LoomRowMotionPolicy(document: try LoomCompiler.compile("""
+        return try linearMotion()
+    }
+
+    private func linearMotion() throws -> LoomRowMotion {
+        LoomRowMotion(policy: LoomRowMotionPolicy(document: try LoomCompiler.compile("""
         meta duration = 0.4
         meta curve = "linear"
         state entryDirectives = map(range(128), n => (floor(n / 4) % 2 == 1 ? 1 : 0) + (floor(n / 32) % 2 == 1 ? 4 : 0))
@@ -87,10 +91,10 @@ final class RowMotionStageTests: OpenStageTestCase {
         """)))
     }
 
-    private func change(_ state: [String: Int], _ motion: LoomRowMotion, _ plan: LoomRowMotionPlan = LoomRowMotionPlan(slides: true, resizes: true), animated duration: Double = 0) {
-        func rows() -> [AnyHashable: Element] { view.element(id: "row-1").map { [1: $0] } ?? [:] }
-        motion.begin(view: view, reshaping: [1], rows: rows)
-        state.forEach { view.runtime.set($0, .int($1)) }
+    private func change(_ state: [String: Value], _ motion: LoomRowMotion, _ plan: LoomRowMotionPlan = LoomRowMotionPlan(slides: true, resizes: true), animated duration: Double = 0) {
+        func rows() -> [AnyHashable: Element] { Dictionary(uniqueKeysWithValues: (0...3).compactMap { row in view.element(id: "row-\(row)").map { (AnyHashable(row), $0) } }) }
+        motion.begin(view: view, removing: plan.fadeOut, reshaping: [1], rows: rows)
+        state.forEach { view.runtime.set($0, $1) }
         view.updateNow(movingRows: duration)
         motion.end(plan, view: view, rows: rows)
     }
@@ -137,35 +141,21 @@ final class RowMotionStageTests: OpenStageTestCase {
     }
 
     private func checkMovingRows() throws {
-        let motion = LoomRowMotion(policy: LoomRowMotionPolicy(document: try LoomCompiler.compile("""
-        meta duration = 0.4
-        meta curve = "linear"
-        state entryDirectives = map(range(128), n => (floor(n / 4) % 2 == 1 ? 1 : 0) + (floor(n / 32) % 2 == 1 ? 4 : 0))
-        Spacer()
-        """)))
-        func rows() -> [AnyHashable: Element] {
-            Dictionary(uniqueKeysWithValues: (0...3).compactMap { row in view.element(id: "row-\(row)").map { (AnyHashable(row), $0) } })
-        }
-        func change(_ next: [Int], _ plan: LoomRowMotionPlan) {
-            motion.begin(view: view, removing: plan.fadeOut, rows: rows)
-            view.runtime.set("rows", .list(next.map { .int($0) }))
-            view.updateNow()
-            motion.end(plan, view: view, rows: rows)
-        }
+        let motion = try linearMotion()
         try check([0, 40, 80], at: 0)
-        change([0, 1, 2, 3], LoomRowMotionPlan(slides: true, fadeIn: [0]))
+        change(["rows": [0, 1, 2, 3]], motion, LoomRowMotionPlan(slides: true, fadeIn: [0]))
         try check([0, 40, 80], at: 0)
         try check([0, 10, 50, 90], at: 0.1)
         try check([0, 20, 60, 100], at: 0.2)
-        change([1, 2, 3], LoomRowMotionPlan(slides: true))
+        change(["rows": [1, 2, 3]], motion, LoomRowMotionPlan(slides: true))
         try check([20, 60, 100], at: 0.2)
         try check([15, 55, 95], at: 0.3)
         try check([0, 40, 80], at: 0.7)
-        try check([0, 40, 70], at: 0.8) { change([1, 3], LoomRowMotionPlan(slides: true, fadeOut: [2])) }
+        try check([0, 40, 70], at: 0.8) { self.change(["rows": [1, 3]], motion, LoomRowMotionPlan(slides: true, fadeOut: [2])) }
         try check([0, 40], at: 1.2)
-        change([0, 1, 3], LoomRowMotionPlan(slides: true))
+        change(["rows": [0, 1, 3]], motion, LoomRowMotionPlan(slides: true))
         try check([0, 10, 50], at: 1.3)
-        try check([0, 25, 50], at: 1.5) { change([0, 1], LoomRowMotionPlan(slides: true, fadeOut: [3])) }
+        try check([0, 25, 50], at: 1.5) { self.change(["rows": [0, 1]], motion, LoomRowMotionPlan(slides: true, fadeOut: [3])) }
     }
 
     func testThePartsOfARowThatChangesItsHeightAreDrawnWhereTheyWereAndSlide() throws {
@@ -189,6 +179,18 @@ final class RowMotionStageTests: OpenStageTestCase {
         check(["text": 0, "more": 20, "time": 20, "mark": 30], at: 0)
         check(["text": 0, "more": 20, "time": 50 - 30 * CGFloat(1 - LoomTimingCurve(.named("easeOut")).value(at: 0.5)), "mark": 60], at: 0.2)
         check(["text": 0, "more": 20, "time": 50, "mark": 60], at: 0.5)
+    }
+
+    func testARowOfAListHeldAtItsEndSlidesOnceWhenTheContentBelowItGetsLower() throws {
+        let motion = try showMessage("""
+        state below = 40
+        ScrollView(anchor: .bottom) { VStack(spacing: 0) {
+            Image("text").frame(width: 60, height: 20).id("row-1").margin(top: 200)
+            Rect().frame(width: 10, height: below)
+        } }.frame(width: 60, height: 160)
+        """)
+        change(["below": 10], motion, animated: 0.4)
+        check(["text": 115], at: 0.2)
     }
 
     func testTheBubbleOfAMessageIsDrawnWhereItWasAndSlidesSideways() throws {

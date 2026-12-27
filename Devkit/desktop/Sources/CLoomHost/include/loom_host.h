@@ -7,6 +7,7 @@
 
 #ifdef __ANDROID__
 void loom_android_log(const char *_Nonnull text);
+void loom_android_restart(void);
 void loom_android_ime_state(uint64_t session, uint32_t flags, int32_t limit, const char *_Nonnull text, int32_t sel_start, int32_t sel_end, int32_t comp_start, int32_t comp_end, uint64_t commits, uint64_t ack_seq, bool restart);
 uint32_t loom_android_ime_text_len(void);
 uint8_t loom_android_ime_text_byte(uint32_t index);
@@ -381,6 +382,7 @@ void loom_turn_depth(float p, float q, float r);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
 typedef struct { uint32_t state, width, height; } LoomPanel;
 void loom_panel_begin(float width, float height);
+void loom_panel_crop(int32_t left, int32_t top, uint32_t width, uint32_t height);
 LoomPanel loom_panel_end(uint32_t id, float resolution);
 bool loom_panel_read(uint32_t id, LoomMaskBuffer rgba);
 static inline bool loom_panel_copy(uint32_t id, void *_Nonnull data, size_t length) {
@@ -488,6 +490,7 @@ void loom_host_activate(void);
 void loom_host_activate_main(void);
 void loom_host_hide(void);
 void loom_host_stay_in_tray(bool wanted);
+void loom_host_start_hidden(bool wanted);
 bool loom_host_hide_in_tray(void);
 void loom_host_attention(void);
 void loom_host_wake(double seconds);

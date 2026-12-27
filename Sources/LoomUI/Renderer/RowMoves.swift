@@ -163,12 +163,9 @@ extension Screen {
     public func movesItself(_ element: Element) -> Bool { painter.animations.displaces(element) }
 
     public func moveRow(_ row: Element, by offset: CGPoint?, fades: Bool, from height: CGFloat?, duration: Double, curve: String) {
+        if offset != nil, let scroll = sequence(first: row, next: \.parent).first(where: { $0.kind.isScroll }) { painter.animations.shifts[ObjectIdentifier(scroll)]?.slid = .zero }
         painter.rowMoves.add(row, offset: offset, fades: fades, height: height, duration: duration, curve: curve, at: clock.now)
         if !painter.rowMoves.isEmpty { loom_host_redraw() }
-    }
-
-    func pictureMovingRows(_ rows: [Element]) {
-        for row in rows { painter.rowMoves.pictures[ObjectIdentifier(row)] = FlightPicture.taken(of: row, in: self) }
     }
 
     public func ghost(of row: Element) -> AnyObject? { FlightPicture.taken(of: row, in: self) }

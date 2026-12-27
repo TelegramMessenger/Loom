@@ -154,6 +154,16 @@ pub fn leave() {
     with_activity(|env, activity| env.call_method(activity, jni_str!("leave"), jni_sig!("()V"), &[]).map(drop));
 }
 
+pub fn end() {
+    with_activity(|env, activity| env.call_method(activity, jni_str!("end"), jni_sig!("()V"), &[]).map(drop));
+}
+
+#[ffi_export]
+pub fn loom_android_restart() {
+    with_activity(|env, activity| env.call_method(activity, jni_str!("restart"), jni_sig!("()V"), &[]).map(drop));
+    unsafe { libc::_exit(0) }
+}
+
 pub fn show_keyboard(visible: bool) {
     with_activity(|env, activity| env.call_method(activity, jni_str!("showKeyboard"), jni_sig!("(Z)V"), &[JValue::Bool(visible)]).map(drop));
 }

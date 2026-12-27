@@ -204,7 +204,8 @@ pub(super) struct Layers {
     glyphs: Glyphs,
     sprites: sprite::Sprites,
     panels: panel::Panels,
-    open_panels: usize,
+    panel_crops: Vec<Option<tiny_skia::IntRect>>,
+    region_page: Option<(Vec<u32>, Pixmap)>,
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
     depth: Option<[f32; 3]>,
     passes: Vec<f32>,
@@ -239,7 +240,7 @@ impl Layers {
     }
 
     pub(super) fn is_in_panel(&self) -> bool {
-        self.open_panels > 0
+        !self.panel_crops.is_empty()
     }
 
     fn changes(&mut self, key: &[u32]) -> bool {
@@ -287,7 +288,8 @@ impl Layers {
 
     pub(super) fn begin(&mut self) {
         self.open.clear();
-        self.open_panels = 0;
+        self.panel_crops.clear();
+        self.region_page = None;
         self.lenses.begin();
         self.fill_pixels = 0;
         self.flat_pixels = 0;
@@ -315,6 +317,7 @@ impl Layers {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
         }
+        self.region_page = None;
         self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
         self.stencils.sweep();

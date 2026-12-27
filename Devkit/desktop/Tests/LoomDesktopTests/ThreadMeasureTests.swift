@@ -22,7 +22,6 @@ final class ThreadMeasureTests: DesktopStageTextTestCase {
     }
 
     override func tearDown() {
-        Desktop.leaveStage()
         LoomTextShapers.reset()
         super.tearDown()
     }

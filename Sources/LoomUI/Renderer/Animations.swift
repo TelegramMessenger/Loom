@@ -827,7 +827,7 @@ final class Animations {
     private var nextUpdate: (curve: LoomCurve, onlyMoves: Bool)?
     private var left: [ObjectIdentifier: (element: Element, frame: CGRect)] = [:]
     private var size = CGSize.zero
-    private var shifts: [ObjectIdentifier: (element: Element, carried: CGPoint, slid: CGPoint)] = [:]
+    var shifts: [ObjectIdentifier: (element: Element, carried: CGPoint, slid: CGPoint)] = [:]
     private var slides: [ObjectIdentifier: Slide] = [:]
     private let matching: Set<Int32>
     private var matched = LoomMatchedViews<(frame: CGRect, radii: Radii)>()
@@ -966,6 +966,7 @@ final class Animations {
         let time = clock(e, at: time), center = motion.center.value(at: time), size = motion.size.value(at: time)
         return CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2) - motion.origin
     }
+    func blurs(_ e: Element) -> Bool { found(e)?.blur.running == true }
     func slides(_ e: Element) -> Bool { found(e)?.center.running == true }
 
     func land(_ e: Element) {

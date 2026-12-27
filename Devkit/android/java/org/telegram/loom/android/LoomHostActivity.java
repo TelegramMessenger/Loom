@@ -163,6 +163,14 @@ public class LoomHostActivity extends LoomActivity {
         runOnUiThread(() -> moveTaskToBack(true));
     }
 
+    public void end() {
+        finishAndRemoveTask();
+    }
+
+    public void restart() {
+        startActivity(Intent.makeRestartActivityTask(getComponentName()));
+    }
+
     public void showKeyboard(boolean visible) {
         runOnUiThread(() -> {
             View input = getInputView();

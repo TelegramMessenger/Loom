@@ -21,12 +21,15 @@ mod x11;
 
 pub const MAIN: u32 = 0;
 const PATIENCE: Duration = Duration::from_secs(3);
+const LOGIN_PATIENCE: Duration = Duration::from_secs(10);
 
 enum Way {
     #[cfg(target_os = "linux")]
     X11(x11::Withdrawn),
     #[cfg(target_os = "linux")]
     Minimized,
+    #[cfg(any(target_os = "linux", target_os = "windows", test))]
+    Unmapped,
     #[cfg(target_os = "windows")]
     Handle(u64),
     #[cfg(any(test, target_os = "macos"))]
@@ -41,6 +44,8 @@ thread_local! {
     static TURN: Cell<u64> = const { Cell::new(0) };
     static WAITS: Cell<Option<u64>> = const { Cell::new(None) };
     static QUITS: Cell<bool> = const { Cell::new(false) };
+    static STARTS_HIDDEN: Cell<bool> = const { Cell::new(false) };
+    static FRESH: Cell<bool> = const { Cell::new(false) };
     static HIDDEN: RefCell<Option<Way>> = const { RefCell::new(None) };
 }
 
@@ -49,6 +54,38 @@ static ICON: AtomicBool = AtomicBool::new(false);
 #[ffi_export]
 pub fn loom_host_stay_in_tray(wanted: bool) {
     WANTED.set(wanted);
+    window::loom_host_signal();
+}
+
+#[ffi_export]
+pub fn loom_host_start_hidden(wanted: bool) {
+    STARTS_HIDDEN.set(wanted);
+}
+
+pub fn shows_main_at_start() -> bool {
+    !STARTS_HIDDEN.get()
+}
+
+pub fn began(window: &Window) {
+    if !STARTS_HIDDEN.take() {
+        return;
+    }
+    let way = match HasWindowHandle::window_handle(window).ok().map(|handle| handle.as_raw()) {
+        #[cfg(target_os = "linux")]
+        Some(RawWindowHandle::Xcb(_) | RawWindowHandle::Xlib(_)) => Some(Way::Unmapped),
+        #[cfg(target_os = "linux")]
+        Some(RawWindowHandle::Wayland(_)) if window.window_controls().minimize => {
+            window.minimize_window();
+            Some(Way::Minimized)
+        }
+        #[cfg(target_os = "windows")]
+        Some(RawWindowHandle::Win32(_)) => Some(Way::Unmapped),
+        #[cfg(test)]
+        None => Some(Way::Unmapped),
+        _ => None,
+    };
+    FRESH.set(way.is_some());
+    HIDDEN.replace(way);
     window::loom_host_signal();
 }
 
@@ -149,6 +186,13 @@ fn show(window: &Window, cx: &App, asked: bool) {
             };
             window.ShowWindowAsync(way).is_ok()
         }),
+        #[cfg(any(target_os = "linux", target_os = "windows", test))]
+        Way::Unmapped => {
+            if !asked {
+                window.activate_window();
+            }
+            true
+        }
         #[cfg(any(test, target_os = "macos"))]
         Way::Test => true,
     };
@@ -199,7 +243,7 @@ pub fn settle(cx: &mut App) {
     TURN.set(turn);
     WAITS.set(Some(turn));
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(PATIENCE).await;
+        cx.background_executor().timer(if FRESH.get() { LOGIN_PATIENCE } else { PATIENCE }).await;
         cx.update(|cx| {
             if WAITS.get() == Some(turn) && !stays() {
                 come(cx, false);
@@ -211,6 +255,7 @@ pub fn settle(cx: &mut App) {
 
 fn come(cx: &mut App, asked: bool) {
     WAITS.set(None);
+    FRESH.set(false);
     if let Some(handle) = panes::handle(MAIN) {
         let _ = handle.update(cx, |_, window, cx| show(window, cx, asked));
     }

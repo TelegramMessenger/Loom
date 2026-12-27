@@ -267,8 +267,8 @@ enum LoomLayerRaster {
         return canvas.image().map { ($0, CGRect(x: frame.minX / scale, y: frame.minY / scale, width: frame.width / scale, height: frame.height / scale)) }
     }
 
-    static func composed(_ hosted: [(layer: SimpleLayer, frame: CGRect, scale: CGSize, opacity: Float)], over document: LoomPixelImage, scale: CGFloat) -> LoomPixelImage? {
-        let bounds = CGRect(x: 0, y: 0, width: document.width, height: document.height)
+    static func composed(_ hosted: [(layer: SimpleLayer, frame: CGRect, scale: CGSize, opacity: Float)], over document: LoomPixelImage, scale: CGFloat, origin: CGPoint) -> LoomPixelImage? {
+        let bounds = CGRect(origin: origin, size: document.pixelSize)
         guard var canvas = LoomLayerCanvas(covering: bounds) else { return nil }
         draw(document, in: bounds, into: &canvas, .identity, nearest: true, tint: nil, clip: nil)
         let device = LoomTransform(scaleX: scale, y: scale)
