@@ -5,7 +5,7 @@ import struct
 import tempfile
 import unittest
 
-from picture_requests import frame_requests, requests
+from picture_requests import frame_requests, inline_names, requests
 
 
 class PictureRequestsTests(unittest.TestCase):
@@ -13,6 +13,13 @@ class PictureRequestsTests(unittest.TestCase):
         rect = b",".join(b"d" + struct.pack(">d", n).hex().encode() for n in (0, 0, width, height))
         return (b"0\t" + path + b"\tdisplay.2\t[saW1hZ2U=,[" + rect + b"],n]\n" +
                 b"0\t" + path + b"\tpaint.image\ts" + base64.b64encode(name.encode()) + b"\n")
+
+    def test_inline_pictures_come_from_drawn_text_and_keep_their_host_prefix(self):
+        span = b"r[[sZW1vamk=,s" + base64.b64encode(b"image:star_small") + b"]]"
+        plain = b"r[[sZW1vamk=,s" + base64.b64encode(b"emoji:12") + b"]]"
+        frame = (b"0\tstate\tkey\t[" + span + b"]\n" +
+                 b"0\t@1\tdisplay.0\t[group,[[text,[" + span + b"," + plain + b"]]]]\n")
+        self.assertEqual(list(inline_names(frame)), ["image:star_small"])
 
     def test_text_supplies_the_picture_only_when_image_is_empty(self):
         text = b"0\t@1\tpaint.text\ts" + base64.b64encode(b"fallback") + b"\n"

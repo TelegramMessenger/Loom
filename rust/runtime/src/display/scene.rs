@@ -397,7 +397,6 @@ fn clips_itself(kind: Kind) -> bool {
         Kind::Image
             | Kind::Media
             | Kind::ColorPicker
-            | Kind::Scene3D
             | Kind::TextField
             | Kind::SearchField
             | Kind::TokenField
@@ -510,7 +509,7 @@ impl PageLayout {
         let shown = |ink: Ink| (ink, ink.shown().map(|ink| theme.rgba(ink)));
         match kind {
             Kind::Circle | Kind::Rect => shown(paint.background.or(paint.foreground)),
-            Kind::TextField | Kind::SearchField => {
+            Kind::TextField | Kind::SearchField | Kind::TokenField => {
                 (paint.background, crate::controls::field_display::surface(kind, paint.background, theme))
             }
             Kind::Divider
@@ -791,7 +790,7 @@ impl Traversal<'_> {
             height: frame.height + 2.0 * spread,
         };
         let seen = !transparent && !empty(wide) && !empty(crossing(wide, clip));
-        let bare = kind == Kind::SearchField && self.layout.tree.style(e).has(flag::BARE_SEARCH);
+        let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
             if !bare {
                 self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
@@ -1180,6 +1179,9 @@ impl PageLayout {
     ) {
         if let Some(titles) = self.effects.get(&e).and_then(|fx| fx.segments.as_deref()) {
             let strip = pen.into.strips.entry(self.identity(e)).or_default();
+            if let Some(widths) = self.segment_widths.get(&e).filter(|w| w.len() == titles.labels.len()) {
+                strip.place(titles, frame, self.layout.tree.n(e).has(bit::RTL), widths);
+            }
             if strip.update(titles, self.movers.loops()) { pen.again(FRAME); }
         }
         if kind == Kind::Spinner {
@@ -1210,6 +1212,7 @@ impl PageLayout {
         }
         match self.content_op(e, kind, paint, frame, ink, grid) {
             Some(op) => pen.put(Step::Content(op)),
+            None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
             None => pen.put(Step::Control { kind, frame }),
         }
     }

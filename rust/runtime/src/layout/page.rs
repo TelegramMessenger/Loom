@@ -168,6 +168,7 @@ pub struct PageLayout {
     pub(crate) reaches: Vec<Reach>,
     pub(crate) turn: u64,
     pub(crate) effects: EffectTable,
+    pub(crate) segment_widths: Map<u32, Vec<f64>>,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
@@ -219,6 +220,7 @@ impl Default for PageLayout {
             paints: Vec::new(),
             reaches: Vec::new(),
             effects: EffectTable::default(),
+            segment_widths: Map::default(),
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
@@ -319,7 +321,7 @@ fn describe(
             paint.apply(theme, prop.key, v);
         }
         match prop.key {
-            227 if kind == Kind::SearchField => style.set_flag(flag::BARE_SEARCH, v.truthy()),
+            227 if matches!(kind, Kind::SearchField | Kind::TokenField) => style.set_flag(flag::BARE_SEARCH, v.truthy()),
             51 => transition = if let Value::String(id) = prop.value { Some(id) } else { None },
             VALUE => value = v.double().unwrap_or(0.0),
             BINDING => {
@@ -565,6 +567,7 @@ impl PageLayout {
         width: f64,
     ) -> Result<Size> {
         let mut measurer = PageMeasurer {
+            segment_widths: None,
             session,
             bound: &self.bound,
             host,
@@ -920,6 +923,7 @@ impl PageLayout {
             self.keys.remove(&e);
             self.poses.remove(&e);
             self.effects.remove(&e);
+            self.segment_widths.remove(&e);
             self.movers.forget(e);
             self.row_flights.retain(|row| row.element() != e);
             self.matching.forget(e);
@@ -1152,6 +1156,7 @@ impl PageLayout {
             return Err(Error::InvalidReference);
         }
         let mut measure = PageMeasurer {
+            segment_widths: Some(&mut self.segment_widths),
             session,
             bound: &self.bound,
             host,
@@ -1171,6 +1176,7 @@ impl PageLayout {
 }
 
 struct PageMeasurer<'a, 'd, H> {
+    segment_widths: Option<&'a mut Map<u32, Vec<f64>>>,
     session: &'a Session<'d>,
     bound: &'a [Bound],
     host: &'a mut H,
@@ -1215,7 +1221,14 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         if tree.n(e).kind != Kind::Segments { return None; }
         let (_, props) = self.properties(e);
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
-        titles.measure(tree.style(e), max_width, |label, size| self.host.segment_width(label, size))
+        let widths = self.segment_widths.as_mut()?.entry(e).or_default();
+        widths.clear();
+        for (index, label) in titles.labels.iter().enumerate() {
+            let width = self.host.segment_width(label, titles.font_size())?;
+            widths.push(titles.item(index, Size { width, height: 0. }).width);
+        }
+        let mut measured = widths.iter().copied();
+        titles.measure(tree.style(e), max_width, |_, _| measured.next())
     }
 
     fn text(&mut self, _: &Tree, e: u32, max_width: f64) -> TextAnswer {

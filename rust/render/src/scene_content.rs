@@ -18,7 +18,7 @@ impl FieldLabels {
             matches!(
                 cmd.step,
                 Step::Control {
-                    kind: Kind::TextField | Kind::SearchField,
+                    kind: Kind::TextField | Kind::SearchField | Kind::TokenField,
                     ..
                 }
             )
@@ -71,7 +71,7 @@ pub(crate) fn visit_text(
         let op = match step {
             Step::Content(op @ Op::Text { .. }) => op,
             Step::Control {
-                kind: Kind::TextField | Kind::SearchField,
+                kind: Kind::TextField | Kind::SearchField | Kind::TokenField,
                 ..
             } => match fields.get(instance) {
                 Some(op) => op,

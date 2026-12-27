@@ -103,8 +103,8 @@ impl crate::Pass<'_> {
         std::array::from_fn(|j| r[j] | g[j] << 8 | b[j] << 16 | 0xff00_0000)
     }
 
-    pub fn shade(&self, t: &Triangle, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
-        if let Some(color) = self.shader_color(t, x, y) {
+    pub fn shade(&self, index: usize, t: &Triangle, x: usize, y: usize, info: Option<&mut [u8; 4]>) -> u32 {
+        if let Some(color) = self.shader_color(index, t, x, y) {
             return color;
         }
         let v = t.corners(self);

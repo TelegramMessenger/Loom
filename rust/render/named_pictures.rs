@@ -136,7 +136,7 @@ impl NamedPictures {
             self.missing.clear();
         }
         rows.prepare_placed(page, Affine::IDENTITY, |request, instance| {
-            self.resolve(request, page.layout.layout.scale, instance.map(|i| (page, i)))
+            self.resolve(request, page.layout.layout.scale, Some((page, instance)))
         })?;
         self.revision = Some(revision);
         Ok(())
@@ -227,7 +227,7 @@ impl NamedPictures {
         &mut self,
         request: &mut ImageRequest<'_>,
         scale: f64,
-        element: Option<(&Snapshot<'_, '_>, u32)>,
+        source: Option<(&Snapshot<'_, '_>, Option<u32>)>,
     ) -> Result<Option<ImageAsset>, Error> {
         if request.name.is_empty() {
             return Ok(None);
@@ -257,11 +257,22 @@ impl NamedPictures {
             });
         }
         if image.id == 0 && let Some(dark) = self.proof_appearance {
-            image = self.proof(request.name.as_ref(), dark);
+            #[cfg(feature = "capture")]
+            if let Some((page, _)) = source {
+                image = hosted_frames::fixture(
+                    request.name.as_ref(),
+                    frame.width.max(frame.height) * scale,
+                    page.seconds,
+                );
+            }
+            if image.id == 0 {
+                image = self.proof(request.name.as_ref(), dark);
+            }
         }
         if image.id == 0
             && let Some(name) = name.as_ref()
         {
+            let element = source.and_then(|(page, instance)| instance.map(|i| (page, i)));
             image = self.symbol_fill(request, name.as_ref(), scale, element)?;
         }
         if image.id == 0 {

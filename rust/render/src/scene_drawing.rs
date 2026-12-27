@@ -207,10 +207,7 @@ impl SceneDrawing {
                     drawing.pictures.push(Picture {
                         handle,
                         time: 0.,
-                        shape: BoxShape {
-                            frame,
-                            ..Default::default()
-                        },
+                        shape: resources.scene_shape(item.instance, item.element, frame)?,
                         image: frame,
                         tint: None,
                         opacity: 1.,
@@ -230,7 +227,7 @@ impl SceneDrawing {
                         None => drawing.quad(Quad::default()),
                     }
                 }
-                Step::Control { kind: Kind::TextField | Kind::SearchField, frame } => {
+                Step::Control { kind: Kind::TextField | Kind::SearchField | Kind::TokenField, frame } => {
                     let label = fields.get(item.instance).ok_or(Error::Resource)?;
                     drawing.content(item.instance, item.element, frame, viewport, Some(label))
                 }

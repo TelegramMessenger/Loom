@@ -330,29 +330,29 @@ Scene3D(camera: .ortho) {
     assert_eq!(scene.query(&session, 1, "g3d.navPath", &args, 0.), None);
 }
 
-fn render_panel(nodes: &str, width: usize, pixels: Vec<u8>) -> Vec<u8> {
-    use loom_runtime::{
-        access::AccessHost,
-        layout::{
-            box_model::Size,
-            engine::TextAnswer,
-            page::{TextHost, TextItem},
-        },
-        page::{Page, Surface},
-    };
-    struct Host;
-    impl AccessHost for Host {}
-    impl TextHost for Host {
-        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
-            TextAnswer {
-                size: Size::default(),
-                reusable: true,
-            }
-        }
-        fn image(&mut self, _: &str) -> Size {
-            Size::default()
+use loom_runtime::{
+    access::AccessHost,
+    layout::{
+        box_model::Size,
+        engine::TextAnswer,
+        page::{TextHost, TextItem},
+    },
+};
+struct Host;
+impl AccessHost for Host {}
+impl TextHost for Host {
+    fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+        TextAnswer {
+            size: Size::default(),
+            reusable: true,
         }
     }
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+}
+fn render_panel(nodes: &str, width: usize, pixels: Vec<u8>) -> Vec<u8> {
+    use loom_runtime::page::{Page, Surface};
     let bytes = compile(&format!(
         r##"Scene3D(camera: .ortho(size: 4,position:[0,0,10],target:[0,0,0]),background:"#000000") {{
         {nodes}
@@ -687,4 +687,42 @@ Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background
     let right = (32 * 64 + 48) * 4;
     assert_eq!(&pixels[left..left + 4], [191, 64, 0, 255]);
     assert_eq!(&pixels[right..right + 4], [128, 64, 0, 255]);
+}
+
+#[test]
+fn scene_picture_is_inside_the_authored_rounded_clip() {
+    use loom_runtime::{
+        display::{Effect, Grid, Scene, Step},
+        layout::{page::PageLayout, tree::Kind},
+    };
+    let bytes = compile(
+        r##"Scene3D(background:"#1d2433"){Mesh(.box)}.frame(width:100,height:100).cornerRadius(12).clip()"##,
+    );
+    let mut session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let mut layout = PageLayout::default();
+    let viewport = Size {
+        width: 100.,
+        height: 100.,
+    };
+    layout.show(&mut session, &mut Host, viewport).unwrap();
+    let mut scene = Scene::default();
+    layout.scene(viewport, Grid::default(), &mut scene);
+    let at = scene
+        .commands
+        .iter()
+        .position(|c| {
+            matches!(
+                c.step,
+                Step::Control {
+                    kind: Kind::Scene3D,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert!(scene.commands[..at].iter().any(|c|matches!(c.step,Step::Group{effect:Effect::Clip(shell),end} if shell.radii==[12.;4]&&end as usize>at)));
 }

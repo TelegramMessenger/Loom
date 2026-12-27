@@ -191,6 +191,7 @@ def page(row, swift, rust, timeout, corpus):
     profile = corpus / "telegram/profile"
     env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1")
     env["LOOM_PROOF_SLOT_AUDIT"] = "1"
+    env["LOOM_CAPTURE_RETAIN_RESOURCES"] = "1"
     if profile.parent in Path(row["page"]).parents or "/Devkit/desktop/fixtures/" in row["page"]:
         env["LOOM_PROOF_PROFILE"] = str(profile)
         env["LOOM_PROOF_STRINGS"] = str(corpus / "projection/strings")
@@ -300,7 +301,10 @@ def main():
     corpus = args.manifest.resolve().parent
 
     def run(row):
-        return page(row, swift, rust, args.timeout, corpus)
+        result = page(row, swift, rust, args.timeout, corpus)
+        if row["recorded"] and (label := first_cause(result, Path(row["bundle"]))):
+            result["firstCause"] = label
+        return result
 
     with args.manifest.open() as source:
         rows = list(map(json.loads, source))

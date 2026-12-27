@@ -46,12 +46,27 @@ def frame_requests(frame):
             yield name, width, height
 
 
-def requests(projection, steps):
+DISPLAY = re.compile(rb"^\d+\t[^\t]+\tdisplay\.\d+\t\[(?:text|group|sdGV4dA==|sZ3JvdXA=),[^\n]+", re.M)
+EMOJI = re.compile(rb"\[sZW1vamk=,s([A-Za-z0-9+/=]+)\]")
+
+
+def inline_names(frame):
+    for command in DISPLAY.finditer(frame):
+        for match in EMOJI.finditer(frame, command.start(), command.end()):
+            name = base64.b64decode(match[1], validate=True).decode()
+            if name.startswith("image:") and name[6:]:
+                yield name
+
+
+def requests(projection, steps, inline=None):
     entries = set()
     with gzip.open(projection, "rb") as stream:
         for _ in range(steps):
             packet(stream)
-            entries.update(frame_requests(packet(stream)))
+            frame = packet(stream)
+            entries.update(frame_requests(frame))
+            if inline is not None:
+                inline.update(inline_names(frame))
         if stream.read(1):
             raise ValueError("unexpected extra projection steps")
     for name, width, height in sorted(entries):
@@ -70,8 +85,9 @@ def main():
                 continue
             bundle = Path(row["bundle"])
             projection = corpus / "projection" / bundle.name / "steps.gz"
-            images = list(requests(projection, int((bundle / "steps").read_text())))
-            print(json.dumps(dict(page=row["page"], bundle=str(bundle), requests=images)))
+            inline = set()
+            images = list(requests(projection, int((bundle / "steps").read_text()), inline))
+            print(json.dumps(dict(page=row["page"], bundle=str(bundle), requests=images, inline=sorted(inline))))
 
 
 if __name__ == "__main__":

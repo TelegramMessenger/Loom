@@ -22,6 +22,8 @@ use loom_render::{
 
 #[path = "desktop_scenes.rs"]
 mod desktop_scenes;
+#[path = "desktop_steps.rs"]
+mod desktop_steps;
 
 #[derive(Default)]
 pub struct NativePage {
@@ -247,6 +249,7 @@ impl NativePage {
                 .prepare(&mut self.resources.images, snapshot)
                 .map_err(|e| ("picture placement".into(), e))?;
             self.blocks.clear();
+            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, snapshot).map_err(|e| ("step labels".into(), e))?;
             let mut palette = snapshot.layout.theme.clone();
             let mut resource = None;
 
