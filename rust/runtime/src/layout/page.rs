@@ -849,6 +849,10 @@ impl PageLayout {
         changed
     }
 
+    pub(crate) fn redraw(&mut self) {
+        self.worn += 1;
+    }
+
     pub(crate) fn stamp(&self) -> [u64; 5] {
         let edits = self.layout.tree.scroll_print();
         [self.serial, self.revision, self.worn, edits, self.passes]

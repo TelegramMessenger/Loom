@@ -10,6 +10,7 @@ use crate::{
         box_model::Size,
         engine::TextAnswer,
         page::{TextHost, TextItem},
+        tree::Kind,
     },
     model::Trust,
     page::{AccessAction, Page, Surface},
@@ -307,4 +308,86 @@ fn the_wheel_moves_a_vertical_slider() {
     assert!((second - 40.).abs() < 1e-9, "{second}");
     test.wheel(150., -14., true);
     assert_eq!(test.state()[LEVEL], second.to_string());
+}
+
+impl Test {
+    fn pill(&self) -> Option<f64> {
+        let page = self.page.snapshot().unwrap();
+        let tab = |i: &usize| page.session.instances()[*i].kind == Kind::Segments as u8;
+        let first = (0..page.session.instances().len()).find(tab).unwrap();
+        let element = page.layout.element(first).unwrap();
+        let scene = page.display.drawing().unwrap();
+        scene.moved_selection(page.layout, element)
+    }
+
+    fn thumb(&self) -> Option<f64> {
+        let page = self.page.snapshot().unwrap();
+        let items = page.session.instances();
+        let step = items.iter().find(|i| i.kind == Kind::StepSlider as u8);
+        page.display.thumb(step.unwrap().identity)
+    }
+}
+
+#[test]
+fn the_pill_follows_the_finger_and_slides_when_it_is_let_go() {
+    for right_to_left in [false, true] {
+        let mut test = Test::new(right_to_left);
+        test.press(150., 15.);
+        assert!(test.wait(0.1));
+        assert!(test.pill().is_some_and(|p| p > 0. && p < 2.));
+        test.drag(110., 15.);
+        let held = test.pill().unwrap();
+        assert!(held > 1. && held < 1.5, "{held}");
+        test.wait(0.5);
+        assert_eq!(test.pill(), Some(held));
+        test.release(110., 15., false);
+        assert_eq!(test.state()[TAB], "1");
+        assert!(test.wait(0.1));
+        assert!(test.pill().is_some_and(|p| p > 1. && p < held));
+        assert!(!test.wait(1.));
+        assert_eq!(test.pill(), None);
+        test.press(150., 15.);
+        test.drag(170., 15.);
+        assert_eq!(test.pill(), Some(2.));
+        test.release(170., 15., true);
+        assert!(test.wait(0.1));
+        assert!(test.pill().is_some_and(|p| p > 1. && p < 2.));
+        test.wait(1.);
+        assert_eq!(test.pill(), None);
+    }
+}
+
+#[test]
+fn the_thumb_follows_the_finger_and_stays_on_the_step_that_waits() {
+    for right_to_left in [false, true] {
+        let mut test = Test::new(right_to_left);
+        test.press(20., 124.);
+        test.drag(105., 124.);
+        let held = test.thumb().unwrap();
+        assert!(held > 1.5 && held < 2., "{held}");
+        test.release(105., 124., false);
+        assert!(test.wait(0.1));
+        assert!(test.thumb().is_some_and(|p| p > held));
+        test.wait(0.3);
+        assert_eq!((test.thumb(), &*test.state()[STEP]), (Some(2.), "0"));
+        test.wait(0.05);
+        assert_eq!(test.state()[STEP], "2");
+        assert!(!test.wait(0.1));
+        assert_eq!(test.thumb(), None);
+    }
+}
+
+#[test]
+fn nothing_slides_when_the_system_reduces_motion() {
+    let mut test = Test::new(false);
+    test.surface.reduces_motion = true;
+    test.wait(0.);
+    test.press(150., 15.);
+    assert_eq!(test.pill(), Some(2.));
+    test.release(150., 15., true);
+    assert_eq!(test.pill(), None);
+    test.press(20., 124.);
+    test.drag(105., 124.);
+    test.release(105., 124., false);
+    assert_eq!(test.thumb(), Some(2.));
 }

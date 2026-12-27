@@ -1,6 +1,6 @@
 use super::{
     Point,
-    segments::{Change as Look, Segments, Style},
+    segments::{Segments, Style, Touch},
     step_slider::{self, Geometry, StepSlider},
     widgets::SegmentSelection,
 };
@@ -133,14 +133,13 @@ impl ChoiceInput {
         self.follow(&mut state);
         state.scroll_offset = offset;
         state.press(point).then(|| {
-            state.lift(false);
             state
         })
     }
 
-    pub(super) fn drag(&self, state: &mut Segments, point: Point) -> Option<f64> {
+    pub(super) fn drag(&self, state: &mut Segments, point: Point) {
         self.follow(state);
-        (state.drag(point) == Look::Layout).then_some(state.scroll_offset)
+        state.touch(Touch::Drag(point));
     }
 
     pub(super) fn title(&self, point: Point) -> Option<usize> {
@@ -156,13 +155,28 @@ struct Thumb {
     waiting: Option<(usize, f64)>,
 }
 
+impl Thumb {
+    fn moving(&self, time: f64) -> bool {
+        self.waiting.is_some()
+            || self.state.held_until().is_some()
+            || self.state.settle(time).is_some()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Steps(Vec<Thumb>);
 
 impl Steps {
-    pub fn wakes_at(&self) -> Option<f64> {
-        let times = self.0.iter().filter_map(|t| t.waiting.map(|w| w.1));
-        times.min_by(f64::total_cmp)
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn moving(&self, time: f64) -> bool {
+        self.0.iter().any(|thumb| thumb.moving(time))
+    }
+
+    pub fn places(&self, time: f64) -> Vec<(InstanceId, f64)> {
+        self.0.iter().map(|t| (t.id, t.state.position(time))).collect()
     }
 
     pub fn follow(
@@ -175,11 +189,11 @@ impl Steps {
                 return false;
             };
             thumb.state.show(current, count, false, time);
-            thumb.state.tracking() || thumb.waiting.is_some() || thumb.state.held_until().is_some()
+            thumb.state.tracking() || thumb.moving(time)
         });
     }
 
-    pub fn press(&mut self, id: InstanceId, choice: &ChoiceInput, point: Point, time: f64) -> bool {
+    pub fn press(&mut self, id: InstanceId, choice: &ChoiceInput, point: Point, calm: bool, time: f64) -> bool {
         let Shape::Steps(geometry) = &choice.shape else {
             return false;
         };
@@ -198,7 +212,7 @@ impl Steps {
         });
         let thumb = &mut self.0[index];
         thumb.waiting = None;
-        thumb.state.press(point, geometry, false, true, time);
+        thumb.state.press(point, geometry, false, calm, time);
         true
     }
 
@@ -210,14 +224,14 @@ impl Steps {
         }
     }
 
-    pub fn release(&mut self, id: InstanceId, time: f64) {
+    pub fn release(&mut self, id: InstanceId, calm: bool, time: f64) {
         self.0.retain_mut(|thumb| {
             if thumb.id != id {
                 return true;
             }
-            let release = thumb.state.release(true, time).filter(|r| r.changes);
+            let release = thumb.state.release(calm, time).filter(|r| r.changes);
             thumb.waiting = release.map(|r| (r.index, time + APPLY_DELAY));
-            thumb.waiting.is_some()
+            thumb.moving(time)
         });
     }
 
@@ -226,10 +240,10 @@ impl Steps {
     }
 
     pub fn step(&mut self, id: InstanceId, direction: i32) -> Option<Option<usize>> {
-        let thumb = self.0.iter_mut().find(|t| t.id == id)?;
-        let next = thumb.state.step(direction as isize);
+        let at = self.0.iter().position(|t| t.id == id)?;
+        let next = self.0[at].state.step(direction as isize);
         if next.is_some() {
-            thumb.waiting = None;
+            self.0.remove(at);
         }
         Some(next)
     }

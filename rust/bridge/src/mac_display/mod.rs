@@ -2058,7 +2058,7 @@ impl Presenter {
                 style.args[5] = scale;
                 use std::hash::{DefaultHasher, Hash, Hasher};
                 let mut hasher = DefaultHasher::new();
-                crate::page::host::element_into(s.session, cmd.instance, &mut look)
+                crate::page::host::element_into(&s, cmd.instance, &mut look)
                     .map(|()| look.as_slice())
                     .hash(&mut hasher);
                 node.look = hasher.finish();

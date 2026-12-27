@@ -167,10 +167,10 @@ impl Hosted {
         Some(answer)
     }
 
-    fn title(&mut self, title: &str, size: f32) -> Option<f64> {
+    fn title(&mut self, title: &str, size: f32, weight: Option<&str>) -> Option<f64> {
         let mut request = f64::INFINITY.to_le_bytes().to_vec();
         request.extend(1i64.to_le_bytes());
-        request.extend(host::title(title, size)?);
+        request.extend(host::title(title, size, weight)?);
         if let Some(known) = self.texts.get(&request) {
             return Some(known.size.width);
         }
@@ -343,7 +343,11 @@ impl TextHost for Measurements {
     }
 
     fn segment_width(&mut self, title: &str, size: f32) -> Option<f64> {
-        self.hosted.as_mut()?.title(title, size)
+        self.hosted.as_mut()?.title(title, size, Some("medium"))
+    }
+
+    fn marker_width(&mut self, size: f32) -> Option<f64> {
+        self.hosted.as_mut()?.title("A", size, None)
     }
 
     fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {

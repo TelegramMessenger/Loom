@@ -2745,6 +2745,40 @@ StepSlider(value: 1, steps: ["Off", "On", "Max"], markers: [11, 15]).offTint("#1
 }
 
 #[test]
+fn a_held_step_slider_draws_its_thumb_under_the_finger() {
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::{
+        controls::{Point, actions::Tap, batch::{Input, TimedInput}},
+        page::{Page, Surface},
+    };
+    let source = r##"
+state step = 0
+StepSlider(value: step, steps: ["A", "B", "C"]).onChange { step = newValue }.frame(width: 240, height: 40)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 240., height: 40. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let knob = |page: &Page| {
+        let mut items = Vec::new();
+        let line = |_: &str, _, _| Ok(Label { block: 1, width: 8., height: 14., ascent: 11. });
+        StepFills::prepare(&mut items, &page.snapshot().unwrap(), line).unwrap();
+        let frame = items[0].1.list().quads.last().unwrap().shape.frame;
+        frame.x + frame.width / 2.
+    };
+    let first = knob(&page);
+    let point = |x| Point { x, y: 34. };
+    let events = [
+        Input::ClickPress { point: point(first), clicks: 1 },
+        Input::MovePress { point: point(first + 60.), threshold: 3. },
+    ];
+    let inputs = events.map(|event| TimedInput { time: 0., event });
+    let tap = |_, _, _| Tap { local: point(0.), window: point(0.), modifiers: 0 };
+    page.step_inputs(&[], &inputs, surface, &mut Room, tap).unwrap();
+    let held = knob(&page);
+    assert!((held - first - 60.).abs() < 0.01, "{first} {held}");
+}
+
+#[test]
 fn hosted_media_exit_follows_ancestor_transition_when_ancestor_leaves() {
     let picture = loom_render::list::Picture {
         handle: 1,

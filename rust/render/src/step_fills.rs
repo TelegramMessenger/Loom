@@ -116,11 +116,12 @@ impl StepFills {
                 .nodes
                 .get(cmd.element as usize)
                 .ok_or(Error::Index)?;
-            let props = page
+            let item = page
                 .session
                 .instances()
                 .get(cmd.instance as usize)
-                .ok_or(Error::Index)?
+                .ok_or(Error::Index)?;
+            let props = item
                 .properties
                 .slice(page.session.properties())
                 .ok_or(Error::Index)?;
@@ -163,6 +164,7 @@ impl StepFills {
                     prop(66),
                     prop(154),
                     value,
+                    page.display.thumb(item.identity),
                     &mut line,
                 )?,
             ));
@@ -179,6 +181,7 @@ impl StepFills {
         markers: Value,
         off_tint: Value,
         value: f64,
+        thumb: Option<f64>,
         line: &mut impl FnMut(&str, f32, f32) -> Result<Label, Error>,
     ) -> Result<Self, Error> {
         let mut drawing = Self::default();
@@ -237,7 +240,7 @@ impl StepFills {
             y: frame.y + r.y,
             ..r
         };
-        let position = StepSlider::index(value, count) as f64;
+        let position = thumb.unwrap_or_else(|| StepSlider::index(value, count) as f64);
         let knob = track.thumb(position);
         let bar = track.line();
         let split = knob.x + knob.width * 0.5;
